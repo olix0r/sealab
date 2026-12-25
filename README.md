@@ -105,6 +105,8 @@ A kernel with no Landlock, or with an ABI below 6, runs no task.
 The feature `misbehave` builds a binary whose processes attempt, on purpose, what a captured process would: see `src/misbehave.rs`.
 No release build has the feature.
 
+The opener asks the host's kernel for its route to each address, with the protocol and the port of the opening, over one netlink socket that it holds from its start. It asks for routes alone. The kernel also lists the host's links, addresses, neighbours and rules on such a socket, and a captured opener reads them.
+
 A task reaches the host's loopback under `out tcp to host:PORT` or `out udp to host:PORT`. It dials `host.rasta.internal`, `10.255.255.1` or `[fd00:7261::1]`.
 
 The host must hold `podman`, `ip` and `nft`.

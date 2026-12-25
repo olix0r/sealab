@@ -274,8 +274,16 @@ struct Live<'a>(&'a Opener);
 impl World for Live<'_> {
     /// The kernel's route to the address, at this moment. An error of the
     /// question counts as "the host holds it".
-    fn host_holds(&self, addr: IpAddr) -> bool {
-        let held = self.0.routes.as_ref().map(|routes| routes.host_holds(addr));
+    fn host_holds(&self, addr: IpAddr, towards: Option<(Transport, u16)>) -> bool {
+        let towards = towards.map(|(transport, port)| match transport {
+            Transport::Tcp => (libc::IPPROTO_TCP as u8, port),
+            Transport::Udp => (libc::IPPROTO_UDP as u8, port),
+        });
+        let held = self
+            .0
+            .routes
+            .as_ref()
+            .map(|routes| routes.host_holds(addr, towards));
         !matches!(held, Some(Ok(false)))
     }
 
@@ -606,7 +614,7 @@ impl Opener {
         // The decision asked the kernel before the connect, and the connect
         // took time. An address that became the host's since then is refused
         // now: the kernel holds it by an interface or by a local route.
-        if !to.is_loopback() && world.host_holds(to) {
+        if !to.is_loopback() && world.host_holds(to, Some((Transport::Tcp, port))) {
             reset(far);
             reset(task);
             return close(fields, AT_THE_HOST.to_string());

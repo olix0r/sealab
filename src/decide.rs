@@ -86,8 +86,10 @@ pub enum Verdict {
 
 /// What the decision knows beyond the set.
 pub trait World {
-    /// True when the host holds this address at this moment.
-    fn host_holds(&self, addr: IpAddr) -> bool;
+    /// True when the host holds this address at this moment. `towards` is
+    /// the transport and the port of the opening in question: the host may
+    /// route the packets of one port apart.
+    fn host_holds(&self, addr: IpAddr, towards: Option<(Transport, u16)>) -> bool;
     /// The names for which the name map holds this address.
     fn names_of(&self, addr: IpAddr) -> Vec<Name>;
     /// The addresses that the name map holds for this name.
@@ -134,7 +136,8 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
         return Verdict::Refuse(Why::DnsPort);
     }
     let addr = plain(opening.addr);
-    let good = |a: &IpAddr| is_public(*a) && !never(*a) && !world.host_holds(*a);
+    let towards = Some((opening.transport, opening.port));
+    let good = |a: &IpAddr| is_public(*a) && !never(*a) && !world.host_holds(*a, towards);
     let (class, mut why) = if addr == IpAddr::V4(HOST_V4) {
         (
             Class::Host(IpAddr::V4(Ipv4Addr::LOCALHOST)),
@@ -147,7 +150,7 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
         )
     } else if never(addr) {
         return Verdict::Refuse(Why::NeverAddress);
-    } else if world.host_holds(addr) {
+    } else if world.host_holds(addr, towards) {
         (Class::Held, Why::HostAddress)
     } else {
         (Class::Other, Why::NoAllowance)
@@ -353,7 +356,7 @@ pub fn admit(
     world: &dyn World,
 ) -> Option<usize> {
     let peer = plain(peer);
-    let on_host = || peer.is_loopback() || world.host_holds(peer);
+    let on_host = || peer.is_loopback() || world.host_holds(peer, None);
     set.0.iter().position(|allowance| match allowance {
         Allowance::In {
             proto,
@@ -412,7 +415,7 @@ pub mod tests {
     const HELD: &[&str] = &["192.168.1.10", "198.41.0.4", "2606:4700::99"];
 
     impl World for Model {
-        fn host_holds(&self, addr: IpAddr) -> bool {
+        fn host_holds(&self, addr: IpAddr, _towards: Option<(Transport, u16)>) -> bool {
             HELD.iter().any(|held| ip(held) == addr)
         }
         fn names_of(&self, addr: IpAddr) -> Vec<Name> {
