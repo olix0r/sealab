@@ -128,6 +128,10 @@ fn walk(body: &[u8]) -> Option<Found> {
 }
 
 /// Reads the extension `server_name`: a list with one name of type `host_name`.
+///
+/// RFC 6066 gives the name no final dot. `Name::from_bytes` takes one away, as
+/// a DNS question needs. The far side reads the bytes of the task and not the
+/// `Name`, and can take such a name for another one. So it is no name here.
 fn server_name(data: &[u8]) -> Option<Name> {
     let mut r = Reader(data);
     let len = r.u16()?;
@@ -142,6 +146,9 @@ fn server_name(data: &[u8]) -> Option<Name> {
         let name = list.take(len)?;
         if kind == 0 {
             if found.is_some() {
+                return None;
+            }
+            if name.ends_with(b".") {
                 return None;
             }
             found = Some(Name::from_bytes(name)?);
@@ -310,6 +317,11 @@ pub mod tests {
             b"",
             b"1.2.3.4",
             b"a.example\0",
+            // A final dot, which an allowance's text and a DNS question treat
+            // by rules of their own.
+            b"a.example.",
+            b"a.example..",
+            b".",
             b"b\xc3\xbccher.example",
         ] {
             assert_eq!(
