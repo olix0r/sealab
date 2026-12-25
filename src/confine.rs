@@ -727,4 +727,119 @@ pub mod tests {
         let rights = file_rights();
         assert_eq!(rights & 0xffff, 0xffff, "{rights:x}");
     }
+
+    #[test]
+    fn a_process_with_more_than_one_thread_is_not_confined() {
+        // The test harness has threads. The first step refuses, and changes nothing.
+        let error = confine(Who::Mover, &[], false).unwrap_err();
+        assert!(
+            error.starts_with("confinement: the process has "),
+            "{error}"
+        );
+        assert!(std::fs::File::open("/proc/self/status").is_ok());
+    }
+
+    /// The name of each call that a list holds.
+    fn name(nr: i64) -> &'static str {
+        const NAMES: [(i64, &str); 43] = [
+            (libc::SYS_read, "read"),
+            (libc::SYS_write, "write"),
+            (libc::SYS_close, "close"),
+            (libc::SYS_futex, "futex"),
+            (libc::SYS_mmap, "mmap"),
+            (libc::SYS_mprotect, "mprotect"),
+            (libc::SYS_munmap, "munmap"),
+            (libc::SYS_madvise, "madvise"),
+            (libc::SYS_brk, "brk"),
+            (libc::SYS_mremap, "mremap"),
+            (libc::SYS_rt_sigaction, "rt_sigaction"),
+            (libc::SYS_rt_sigprocmask, "rt_sigprocmask"),
+            (libc::SYS_rt_sigreturn, "rt_sigreturn"),
+            (libc::SYS_sigaltstack, "sigaltstack"),
+            (libc::SYS_clock_gettime, "clock_gettime"),
+            (libc::SYS_clock_nanosleep, "clock_nanosleep"),
+            (libc::SYS_restart_syscall, "restart_syscall"),
+            (libc::SYS_sched_yield, "sched_yield"),
+            (libc::SYS_sched_getaffinity, "sched_getaffinity"),
+            (libc::SYS_getrandom, "getrandom"),
+            (libc::SYS_rseq, "rseq"),
+            (libc::SYS_set_robust_list, "set_robust_list"),
+            (libc::SYS_clone3, "clone3"),
+            (libc::SYS_clone, "clone"),
+            (libc::SYS_gettid, "gettid"),
+            (libc::SYS_exit, "exit"),
+            (libc::SYS_exit_group, "exit_group"),
+            (libc::SYS_fcntl, "fcntl"),
+            (libc::SYS_accept4, "accept4"),
+            (libc::SYS_recvfrom, "recvfrom"),
+            (libc::SYS_recvmsg, "recvmsg"),
+            (libc::SYS_sendmsg, "sendmsg"),
+            (libc::SYS_sendto, "sendto"),
+            (libc::SYS_getsockname, "getsockname"),
+            (libc::SYS_getpeername, "getpeername"),
+            (libc::SYS_getsockopt, "getsockopt"),
+            (libc::SYS_setsockopt, "setsockopt"),
+            (libc::SYS_shutdown, "shutdown"),
+            (libc::SYS_socket, "socket"),
+            (libc::SYS_bind, "bind"),
+            (libc::SYS_connect, "connect"),
+            (libc::SYS_wait4, "wait4"),
+            (libc::SYS_poll, "poll"),
+        ];
+        NAMES
+            .iter()
+            .find(|(number, _)| *number == nr)
+            .map(|(_, name)| *name)
+            .unwrap_or("a call with no name here")
+    }
+
+    /// The whole list of each process, by name. A change of a list is a
+    /// change of this test. A call with `?` passes with some arguments alone,
+    /// and `clone3` fails with `ENOSYS`.
+    #[test]
+    fn the_lists() {
+        let list = |who| -> String {
+            let mut names: Vec<String> = rules(who, false)
+                .iter()
+                .filter(|rule| rule.number() != libc::SYS_fcntl)
+                .map(|rule| match rule {
+                    Rule::Any(nr) => name(*nr).to_string(),
+                    Rule::When(nr, _) => format!("{}?", name(*nr)),
+                    Rule::Absent(nr) => format!("{}=ENOSYS", name(*nr)),
+                })
+                .collect();
+            names.sort();
+            names.join(" ")
+        };
+        let plain = "brk clock_gettime clock_nanosleep clone3=ENOSYS clone? close exit \
+                     exit_group futex gettid madvise mmap? mprotect? mremap munmap read \
+                     restart_syscall rseq rt_sigaction rt_sigprocmask rt_sigreturn \
+                     sched_getaffinity sched_yield set_robust_list sigaltstack write";
+        let with = |more: &str| {
+            let mut names: Vec<&str> = plain.split_whitespace().chain(more.split(' ')).collect();
+            names.sort();
+            names.join(" ")
+        };
+        assert_eq!(
+            list(Who::Gate),
+            with("accept4 bind connect getrandom getsockname recvfrom recvmsg sendmsg sendto setsockopt shutdown socket?")
+        );
+        assert_eq!(
+            list(Who::Opener),
+            with("connect getpeername getsockname getsockopt recvmsg sendmsg setsockopt shutdown socket?")
+        );
+        assert_eq!(
+            list(Who::Mover),
+            with("recvfrom? recvmsg sendto? setsockopt? shutdown")
+        );
+        assert_eq!(
+            list(Who::Resolver),
+            with("getrandom recvmsg sendto? setsockopt? shutdown")
+        );
+        // The one call more in a build with debug assertions.
+        let fcntl = rules(Who::Mover, false)
+            .iter()
+            .any(|rule| rule.number() == libc::SYS_fcntl);
+        assert_eq!(fcntl, cfg!(debug_assertions));
+    }
 }

@@ -325,3 +325,25 @@ fn run_refuses_before_it_starts_anything() {
         assert_eq!(stderr(&out), format!("{why}\n"), "{args:?}");
     }
 }
+
+#[test]
+fn a_process_of_a_run_is_no_command_of_a_caller() {
+    // Each of the four takes the word of its confinement first, and then its descriptors.
+    for process in ["gate", "opener", "mover", "resolver"] {
+        let out = rasta(&[process]);
+        assert_eq!(out.status.code(), Some(2), "{process}");
+        assert!(stderr(&out).contains("\"rasta run\" starts this process"));
+        let out = rasta(&[process, "64", "65"]);
+        assert_eq!(out.status.code(), Some(2), "{process}");
+    }
+    // With the word and no descriptor, the process ends before it confines itself.
+    let out = rasta(&["mover", "confine"]);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(
+        stderr(&out),
+        "rasta mover: the mover takes two descriptors\n"
+    );
+    let out = rasta(&["mover", "no-confine", "3999", "3998"]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).starts_with("rasta mover: descriptor 3999: "));
+}

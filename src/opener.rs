@@ -557,13 +557,11 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let me = Arc::clone(&opener);
     thread::Builder::new()
         .spawn(move || {
-            // With no mover, no opening moves a byte. The run ends.
-            let end = me.closes();
-            eprintln!(
-                "rasta opener: the mover is gone{}",
-                end.err().map(|e| format!(": {e}")).unwrap_or_default()
-            );
-            std::process::exit(crate::run::FAILED);
+            // With no mover, no opening moves a byte. The opener ends in good
+            // order, as a process does whose peer is gone: the run then
+            // blames the mover, which failed first.
+            let _ = me.closes();
+            std::process::exit(0);
         })
         .map_err(|e| e.to_string())?;
     opener.serve().map_err(|e| e.to_string())

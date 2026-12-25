@@ -512,8 +512,9 @@ fn the_opener_ends_when_the_mover_is_killed() {
     let (_far_side, port) = listener();
     let mut run = Run::start(&format!("out tcp to host:{port}"), true);
     run.mover.kill().unwrap();
+    // The opener ends in good order: the run blames the process that failed.
     let status = run.opener.wait().unwrap();
-    assert_eq!(status.code(), Some(3));
+    assert_eq!(status.code(), Some(0));
     // The resolver ends in good order when the opener is gone.
     assert_eq!(run.resolver.wait().unwrap().code(), Some(0));
 }
