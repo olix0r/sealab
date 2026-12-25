@@ -125,7 +125,7 @@ func TestARestThatIsRefused(t *testing.T) {
 	}
 	// The name and the endpoint.
 	refused = append(refused,
-		"/1a/b/Call", "/a/1b/Call", "/a/b/1Call", "/a/b/100", "/a/b/100/x", "/a/b/Ca|l/x", "/a/b/bad-endpoint/100",
+		"/1a/b/Call", "/a/1b/Call", "/a/b/1Call", "/a/b/100", "/a/b/100/x", "/a/b/Ca|l/x", "/test.A/bad-endpoint/100",
 		"/set/1git/Call", "/set/git/1Call", "/set/100", "/set/100/Call", "/set/git/é",
 		"/test.A/100", "/1test.A/Call", "/none/100", "/none/Call/100")
 	for _, path := range []string{"./svc/git/100", "./svc/git/Call/100"} {

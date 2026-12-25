@@ -735,11 +735,21 @@ func (m *Realm) notFound(path string) string {
 }
 
 // badEndpoint reports whether the caller's path of parts writes the first part
-// below the server, and writes it in no form of an endpoint. Where a right side
-// goes on below the server, that first part is the right side's, and each part
-// that the caller writes is rest.
+// below the server in a form that the server does not take: below the name of a
+// server, what is no part of a path, and below a service of the host or of the
+// system, what is no endpoint name. Where a right side goes on below the server,
+// that first part is the right side's, and each part that the caller writes is
+// rest.
 func badEndpoint(parts []string, f found) bool {
-	return len(f.below) > 0 && len(f.below) == len(parts)-f.used && !validPart(f.below[0])
+	if len(f.below) == 0 || len(f.below) != len(parts)-f.used {
+		return false
+	}
+	// A server refuses what it does not serve, and can serve a set, whose
+	// names are parts of a path.
+	if isToken(f.target) {
+		return !validKey(f.below[0])
+	}
+	return !validPart(f.below[0])
 }
 
 // serveRead answers the host's GET of the path of parts of the realm: the

@@ -331,7 +331,7 @@ func TestPoint5TheRestOfThePathGoesToTheServer(t *testing.T) {
 	task := f.taskIn(t, "d")
 	reaches(t, task, "/a/b/Call/x/y.git/info", "svc /git/Call/x/y.git/info")
 	reaches(t, task, "/test.A/Call/x", hostAnswer("test.A", "/Call/x"))
-	for _, path := range []string{"/a/b/Call/..", "/a/b/Call//x", "/a/b/Call/x%2f", "/a/b/bad-endpoint"} {
+	for _, path := range []string{"/a/b/Call/..", "/a/b/Call//x", "/a/b/Call/x%2f", "/test.A/bad-endpoint"} {
 		reaches(t, task, path, "not_found")
 	}
 }

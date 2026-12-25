@@ -164,17 +164,20 @@ func TestAServersSetIsChecked(t *testing.T) {
 	}
 }
 
-// A label alone is a name, an entry that cannot be called is not handed on, and
-// no text of an entry holds a control character.
+// A label alone is a name, each part of a path is a name, and no text of an
+// entry holds a control character.
 func TestAnEntryOfAServersSetIsHandedOnClean(t *testing.T) {
 	_, _, _, b := farFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"entries":[{"service":"saw","set":false},{"service":"/apple/my-git"},{"service":"/apple/test.A"},`+
+		io.WriteString(w, `{"entries":[{"service":"saw","set":false},{"service":"/apple/my-app"},{"service":"/apple/v1"},`+
+			`{"service":"/apple/a-b-c"},{"service":"/apple/`+longPart+`"},`+
 			`{"service":"/apple/down","error":{"code":"un\u001bavailable","message":"a\u001b[2J\u0085b\u202ec\nd"}}]}`)
 	}))
-	wantBody(t, b, "/inbox", `{"entries":[{"service":"/inbox/saw"},{"service":"/inbox/down","error":{"code":"un?available","message":"a?[2J?b?c?d"}}]}`)
+	wantBody(t, b, "/inbox", `{"entries":[{"service":"/inbox/saw"},{"service":"/inbox/my-app"},{"service":"/inbox/v1"},`+
+		`{"service":"/inbox/a-b-c"},{"service":"/inbox/`+longPart+`"},`+
+		`{"service":"/inbox/down","error":{"code":"un?available","message":"a?[2J?b?c?d"}}]}`)
 }
 
-// Below a set, a name that is no endpoint name can be called, and is handed on.
+// A set below a server's name hands on its entries with their names too.
 func TestAnEntryBelowASetOfAServerKeepsItsName(t *testing.T) {
 	_, _, _, b := farFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"entries":[{"service":"/apple/tools/my-git"}]}`)

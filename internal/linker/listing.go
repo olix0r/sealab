@@ -278,9 +278,7 @@ func isSet(body []byte) bool {
 // one part more than the path that was asked: a deeper one would give its
 // last part to another path. The member server of an entry is not read.
 //
-// Directly below the name of a server, an entry whose name is no endpoint name
-// is left out: serve refuses each path of it. Each string that is handed on has
-// no control character.
+// Each string that is handed on has no control character.
 func checkSet(as string, asked int, body []byte) ([]setEntry, error) {
 	var d struct {
 		Entries []struct {
@@ -324,9 +322,7 @@ func checkSet(as string, asked int, body []byte) ([]setEntry, error) {
 		if e.Error != nil {
 			entry.Error = &service.Error{Code: printable.Line(e.Error.Code), Message: printable.Line(e.Error.Message)}
 		}
-		if asked > 1 || validPart(name) {
-			out = append(out, entry)
-		}
+		out = append(out, entry)
 	}
 	return out, nil
 }

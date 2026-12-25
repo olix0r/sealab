@@ -62,9 +62,10 @@ func cutRest(path string) (names string, rest []string) {
 type explanation struct {
 	explainOutput
 	// passes says that a call of the path, with more parts after it, passes
-	// the check of an endpoint: the server gets a first part below its name
-	// that has the form of one, or one of a right side. With the end above,
-	// the answer does not say it, but a call of the path shows it.
+	// the check of the first part below the server: the server gets one of the
+	// path, which below a service of the host is an endpoint name, or one of a
+	// right side. With the end above, the answer does not say it, but a call of
+	// the path shows it.
 	passes bool
 	// afterBind says that each part of the path is one that binds name, so that
 	// a part that follows the path stands directly after them.
@@ -161,7 +162,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 		at := l.leadLocked(x, parts, len(parts), len(parts), false)
 		l.explainLead(&out.explainOutput, b, at, in.Path)
 		l.explainMet(&out.explainOutput, x, parts)
-		out.passes = passesBelow(at.rest)
+		out.passes = len(at.rest) > 0
 		return out, nil
 	}
 	id, hid, above, hidden := l.hiddenLocked(r)
@@ -194,7 +195,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 			out.End = endAbove
 			if s, ok := r.local(); ok && !hidden {
 				at := l.leadStepLocked(r, s)
-				out.passes = out.passes || at.kind == paths.Server && passesBelow(at.rest)
+				out.passes = out.passes || at.kind == paths.Server && len(at.rest) > 0
 			}
 			return out, nil
 		}
@@ -216,7 +217,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	}()
 	if s, ok := r.local(); ok {
 		at := l.leadStepLocked(r, s)
-		out.passes = out.passes || passesBelow(at.rest)
+		out.passes = out.passes || len(at.rest) > 0
 		l.explainLead(&out.explainOutput, b, at, s.Path.String())
 		// A realm that is gone has no bind to meet.
 		id := r.sets[len(s.Realm)].id
@@ -230,7 +231,8 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	case served && named < len(r.answer.Rest) && todayKey(strings.Join(r.answer.Rest[:named], "/")) != strings.Join(r.answer.Rest[:named], "/") && r.named > named:
 		out.End, out.Reason = endUnavailable, "a bind leads to nothing"
 	case served:
-		out.passes = out.passes || passesBelow(r.answer.Rest[named:])
+		rest := r.answer.Rest[named:]
+		out.passes = out.passes || len(rest) > 0 && validPart(rest[0])
 		out.End, out.Name, out.Rest = endServer, strings.Join(r.answer.Rest[:named], "/"), strings.Join(r.answer.Rest[named:], "/")
 	case l.listLocked(h, parts).set:
 		out.End = endSet
@@ -273,10 +275,6 @@ func (l *Linker) leadsNowhereLocked(r route) bool {
 	}
 	return !l.listLocked(h, strings.Split(key, "/")).set
 }
-
-// passesBelow reports whether rest, the parts below a server's name, begins
-// with a part that has the form of an endpoint.
-func passesBelow(rest []string) bool { return len(rest) > 0 && validPart(rest[0]) }
 
 // rightSide returns the right side of the first step, and "" with no step or
 // none that says it.

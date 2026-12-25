@@ -281,11 +281,12 @@ func TestLentSetsOfBindsBelowServersAnswerAsAbove(t *testing.T) {
 		"/peers/apple/described", "/peers/apple/v1.0", "/peers/apple/my-app", "/peers/apple/set",
 		"/peers/apple/set/leaf", "/peers/apple/described/x", "/peers/apple/none", "/peers/apple",
 		"/peers/apple/set/leaf/x", "/peers/apple/a/b/c", "/peers/apple/Cap", "/peers/apple/sealab.task",
+		"/peers/apple/a-b-c", "/peers/apple/" + longPart,
 		"/peers/pear", "/peers/pear/my-app", "/peers/pear/a/b/c", "/peers", "/peers/none",
 		"/test.A", "/test.A/v1", "/test.A/none", "/test.A/v1/a/b",
 	}
 	rests := []string{"", "", "/foo", "/.foo", "/my-app", "/leaf", "/press/x", "/x/.foo", "/apple", "/apple/v1.0",
-		"/a/b/c", "/x/.foo/y", "/Cap", "/sealab.task"}
+		"/a/b/c", "/x/.foo/y", "/Cap", "/sealab.task", "/a-b-c/1", "/apple/my-app/1"}
 	for i := range 200 {
 		var binds []string
 		var bound []string
