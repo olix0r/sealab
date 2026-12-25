@@ -67,7 +67,7 @@ const common = "The body and the answer are those of the provider, which publish
 	"The body is one JSON object of any size, and passes as it arrives, unread: the service does not stop a tool of the provider's own that a body asks for. " +
 	"A client uses this endpoint through tooling that speaks that format, such as agy behind a wrapper that maps its path to this one, and not by hand. " +
 	"The provider's status, its headers, its body and its error bodies pass. " +
-	"The service removes the headers of one hop, Sealab-Realm and trailers, keeps the content length of an answer that is no 2xx and sends none for a 2xx, asks the provider for no encoding, and drops informational answers. " +
+	"The service removes the headers of one hop, trailers, each header of the call whose name starts with Sealab-, and Sealab-Realm of the answer, keeps the content length of an answer that is no 2xx and sends none for a 2xx, asks the provider for no encoding, and drops informational answers. " +
 	"It answers 502 for a status 101 and for every redirect. " +
 	"A failure inside the service's relay has the provider's error format, with the canonical status of its code: 429 RESOURCE_EXHAUSTED, with retry-after: 1, when the service or the caller's realm has as many calls at once as its bound allows, " +
 	"500 INTERNAL when the service cannot read its login or the login cannot serve, " +

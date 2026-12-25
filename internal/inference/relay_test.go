@@ -420,3 +420,38 @@ func TestTheProviderReceivesNoTraceContext(t *testing.T) {
 		t.Errorf("the record is %q, want the trace %s", line, trace)
 	}
 }
+
+// The provider is outside the host, and receives no header whose name starts
+// with Sealab-, in any letter case.
+func TestTheProviderReceivesNoSealabHeader(t *testing.T) {
+	got := make(chan http.Header, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		got <- r.Header.Clone()
+		io.WriteString(w, "{}")
+	}))
+	defer srv.Close()
+	s, err := New(Config{Name: "main.llama", Provider: noKeyProvider(), Upstream: srv.URL, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	req := servicetest.NewRequest("/ab/cd", "POST", "/main.llama/Call", "{}")
+	req.Header.Set("Sealab-Duplex", "1")
+	req.Header["sealab-anything"] = []string{"x"}
+	req.Header.Set("Sealabs-Own", "kept")
+	w := httptest.NewRecorder()
+	service.Handler(s.Services()...).ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the answer is %d %s", w.Code, w.Body.String())
+	}
+	header := <-got
+	for name := range header {
+		if strings.HasPrefix(strings.ToLower(name), "sealab-") {
+			t.Errorf("the provider received %s: %q", name, header[name])
+		}
+	}
+	if header.Get("Sealabs-Own") != "kept" {
+		t.Errorf("the provider received Sealabs-Own %q, want the caller's", header.Get("Sealabs-Own"))
+	}
+}

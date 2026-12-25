@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
@@ -896,6 +897,34 @@ func TestTheNotesOfTheKindsStayApart(t *testing.T) {
 	for i, c := range kindCases {
 		if !strings.Contains(lines[i], strings.TrimPrefix(c.target, "/")) {
 			t.Errorf("notes %q, want the line %d to name %s", lines, i, c.target)
+		}
+	}
+}
+
+// A message of a server's error reaches the client, the notes and a terminal
+// with no control character.
+func TestTheProxyPrintsNoControlCharacterOfAnError(t *testing.T) {
+	const body = `{"code":"unavailable\u001b]0;x\u0007","message":"no \u001b[2Jpath \u009b31m"}`
+	rl := &realm{answer: func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, body)
+	}}
+	notes := NewNotes()
+	client, _, _ := proxyKind(t, rl, kindCases[0].name, linker.StillTimeout, notes)
+	resp, err := client.Post("http://localhost"+kindCases[0].call, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	_, _, message := kindCases[0].read(t, answer)
+	_, judged := Kind{Protocol: "x.example/y/v1"}.judge(realmHolds{Entries: []entry{{Service: "/x", Error: &struct {
+		Message string `json:"message"`
+	}{"down \u001b[2J"}}}}, "/x")
+	for what, text := range map[string]string{"the client's error": message, "the note": strings.Join(notes.Lines(), ""), "the refusal of a kind": judged.Error()} {
+		if strings.ContainsFunc(text, unicode.IsControl) || !strings.Contains(text, "?[2J") {
+			t.Errorf("%s is %q", what, text)
 		}
 	}
 }

@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
@@ -43,6 +44,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/paths"
+	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -364,8 +366,9 @@ func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 			// makes the call of the provider's own method.
 			out.Method = http.MethodPost
 			out.URL = &url.URL{Path: find.URL(name, endpoint), RawQuery: query}
-			// The Linker sets the one scope; a stated one goes nowhere.
-			out.Header.Del(service.ScopeHeader)
+			// The relay goes to a provider, so no header of sealab's passes. The
+			// Linker sets the one scope.
+			hop.RemoveOwn(out.Header)
 			tr := &translator{ResponseWriter: w, kind: k, service: name, endpoint: endpoint}
 			// A relay that panics has cut the answer: the panic goes
 			// on, and finish does not run.
@@ -569,7 +572,9 @@ func sealabError(body []byte) (code, message string, ok bool) {
 	if service.Decode(body, &e) != nil || e.Code == nil || e.Message == nil || *e.Code == "" {
 		return "", "", false
 	}
-	return *e.Code, *e.Message, true
+	// The code and the message are another program's words, and the proxy
+	// prints them.
+	return printable.Line(*e.Code), printable.Line(*e.Message), true
 }
 
 // explain says what an error of sealab's own means for a call of the kind,
@@ -862,7 +867,7 @@ func (k Kind) judge(h realmHolds, service string) (absent bool, err error) {
 		// the proxy runs in a task of this realm. A service that is down has
 		// no protocol to compare.
 		if s.Error != nil {
-			return false, fmt.Errorf("this realm's name %s leads to a service that is unavailable now, so its protocol is not known: %s", service, strings.Join(strings.Fields(s.Error.Message), " "))
+			return false, fmt.Errorf("this realm's name %s leads to a service that is unavailable now, so its protocol is not known: %s", service, printable.Line(strings.Join(strings.Fields(s.Error.Message), " ")))
 		}
 		now := "no protocol"
 		if s.Protocol != "" {

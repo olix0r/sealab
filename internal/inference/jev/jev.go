@@ -43,7 +43,7 @@ const endpointProse = "Passes one call to the provider's POST /v1/systemone, wit
 	"The body is one JSON object, or a multipart body with the part request and one part for each image, and passes as it arrives. " +
 	"The answer is one JSON object, with no stream. " +
 	"The provider's status, its headers, such as retry-after, and its body pass, error bodies too. " +
-	"The service removes the headers of one hop, Sealab-Realm and trailers, keeps the content length of an answer that is no 2xx and sends none for a 2xx, asks the provider for no encoding, and drops informational answers. " +
+	"The service removes the headers of one hop, trailers, each header of the call whose name starts with Sealab-, and Sealab-Realm of the answer, keeps the content length of an answer that is no 2xx and sends none for a 2xx, asks the provider for no encoding, and drops informational answers. " +
 	"It answers 502 for a status 101 and for every redirect. " +
 	"A failure inside the service's relay has the provider's form of an error, {\"detail\":\"...\"}: 429, with retry-after: 1, when the service or the caller's realm has as many calls at once as its bound allows, " +
 	"500 when the service cannot read its key, 502 when it cannot reach the provider or the provider redirects, 504 when an answer does not begin within 11 minutes, and 400 when the body of the call breaks off. " +

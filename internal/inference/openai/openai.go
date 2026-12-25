@@ -111,7 +111,7 @@ const endpointProse = "Passes one call to the provider's Responses API, at the a
 	"The answer is one JSON response, or, for a body with \"stream\": true, a stream of server-sent events that passes as the provider sends it. " +
 	"A client uses this endpoint through tooling that speaks that format, such as the Codex CLI behind a wrapper that maps its path to this one, and not by hand. " +
 	"The provider's status, its headers, such as retry-after and x-request-id, its body and its error bodies pass. " +
-	"The service removes the headers of one hop, Sealab-Realm and trailers, keeps the content length of an answer that is no 2xx and sends none for a 2xx, asks the provider for no encoding, and drops informational answers. " +
+	"The service removes the headers of one hop, trailers, each header of the call whose name starts with Sealab-, and Sealab-Realm of the answer, keeps the content length of an answer that is no 2xx and sends none for a 2xx, asks the provider for no encoding, and drops informational answers. " +
 	"It answers 502 for a status 101 and for every redirect. " +
 	"A failure inside the service's relay has the provider's error format: 429 rate_limit_error, with retry-after: 1, when the service or the caller's realm has as many calls at once as its bound allows, " +
 	"500 server_error when the service cannot read its credential or the credential cannot serve, " +

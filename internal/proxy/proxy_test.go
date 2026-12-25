@@ -1114,3 +1114,35 @@ func TestTheProxyAddressAnswersNoHTTP2(t *testing.T) {
 		t.Fatalf("the proxy answered the preface with frames: % x", head)
 	}
 }
+
+// The proxy relays to a provider, so no header of a call whose name starts
+// with Sealab- passes it, in any letter case.
+func TestTheProxyRelaysNoSealabHeader(t *testing.T) {
+	rl := holdsAnthropic()
+	client, _ := anthropicProxy(t, rl)
+	req, err := http.NewRequest("POST", "http://anthropic/v1/messages", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Sealab-Duplex", "1")
+	req.Header.Set(service.ScopeHeader, "/forged")
+	req.Header["sealab-anything"] = []string{"x"}
+	req.Header.Set("Sealabs-Own", "kept")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	seen := rl.seen()
+	if len(seen) != 1 {
+		t.Fatalf("%d requests reached the socket", len(seen))
+	}
+	for name := range seen[0].header {
+		if strings.HasPrefix(strings.ToLower(name), "sealab-") {
+			t.Errorf("the socket received %s: %q", name, seen[0].header[name])
+		}
+	}
+	if seen[0].header.Get("Sealabs-Own") != "kept" {
+		t.Errorf("the socket received Sealabs-Own %q, want the caller's", seen[0].header.Get("Sealabs-Own"))
+	}
+}

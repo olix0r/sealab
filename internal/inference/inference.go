@@ -1053,7 +1053,7 @@ func diagnosis(err error) string {
 func outboundHeader(in http.Header) http.Header {
 	header := in.Clone()
 	hop.Remove(header)
-	removeScope(header)
+	hop.RemoveOwn(header)
 	for name := range header {
 		if IsCredential(name) || isTraceContext(name) {
 			delete(header, name)
