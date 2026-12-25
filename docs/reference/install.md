@@ -8,7 +8,7 @@
   Each of the first four is the default of a flag of `sealab runner` (`--podman`, `--journalctl`, `--systemd-cat`, `--cat`).
 - Go 1.27, the version that `go.mod` names, or a later one, and `git` for the repository.
 - The network at each build: Go fetches the modules of `go.mod`, and podman fetches a Debian image and Debian's packages.
-- A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, on a disk that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`).
+- A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`), as ext4, XFS, Btrfs and tmpfs can.
 - For the service of a model: its key, and the host's certificate authorities, by default `/etc/ssl/certs/ca-certificates.crt`.
 - For the image for the work alone: a static `jj` ("The images").
 
@@ -17,11 +17,11 @@ sealab runs on a host with systemd 259 and podman 5.7, and older versions are no
 ## Install
 
 Run every command from the repository root.
-Run `loginctl enable-linger` once, before the first `systemctl --user start`.
-It needs no root on a host with systemd's own policy.
+`loginctl enable-linger` needs no root on a host with systemd's own policy.
 Without it, the user manager ends at the last logout, with every task, and no unit starts at a boot before a login.
 
 ```
+loginctl enable-linger
 CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab
 cp images/base/sealab.py bin/sealab.py
 podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
@@ -33,17 +33,26 @@ systemctl --user daemon-reload
 systemctl --user start sealab-runner sealab-linker
 ```
 
-The start of each of the two units comes back when that program serves, because both units have `Notify=true`.
+`systemctl start` returns when both programs are ready to serve, because both units have `Notify=true`.
 
 The directory `~/.config/containers/systemd` is Quadlet's directory for a user whose `XDG_CONFIG_HOME` is not set.
 
 This is the whole core.
-The last four commands of `README.md`, "Try it", run a first task on it.
+These commands run a first task on it, which prints `hello`:
 
-`sealab realm bind --image base=localhost/sealab-base:dev` gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
-The directory of the host's services is empty, so the root holds the services `/sys/realm`, `/sys/task` and `/sys/volume` alone.
+```
+bin/sealab realm bind --image base=localhost/sealab-base:dev
+bin/sealab realm new first --image base
+bin/sealab task run --realm first base -- echo hello
+bin/sealab realm remove first
+```
 
-This document writes `bin/sealab`, and others write `sealab`: for that form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
+The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
+`realm new` with no `--memory` and no `--processes` gives a realm directly below the root 2 GiB and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
+No service of the host is installed yet, so the root holds the services `/sys/realm`, `/sys/task` and `/sys/volume` alone.
+The Linker's log then has a line with `status=404` for `model` and for `telemetry` at a task's start, where the proxy of the task looks for them: that is no fault.
+
+The commands of the documents are written as `bin/sealab` or as `sealab`: for the second form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
 
 Check that the components run:
 
@@ -53,8 +62,7 @@ bin/sealab realm list
 ```
 
 The first command prints a table of the root's services, each with its protocol and its endpoints: `/sys/realm`, `/sys/task`, `/sys/volume`, and each service of the host.
-`sealab volume list` lists the volumes that the host offers, with `-` under `OWNER`, and it prints only its header on a new host.
-When the host has made no realm, `sealab realm list` prints only the header `REALM  ID  HOLDS  RUNNING  ENDED`.
+The second prints only the header `REALM  ID  HOLDS  RUNNING  ENDED` when the host has made no realm.
 `bin/sealab service describe /sys/task` lists the endpoints of one service, each with the first sentence of its description, and `bin/sealab service describe /sys/task/Spawn` shows how to call one endpoint: its input, its output and examples.
 When a unit does not start, `journalctl --user -u sealab-linker` or `journalctl --user -u sealab-runner` holds the cause.
 
