@@ -1108,11 +1108,13 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
     drop(last);
     let deadline = Instant::now() + Duration::from_secs(10);
     let flows = |pid: u32, base: usize| sockets_of(pid).saturating_sub(base);
-    while flows(mover, of_mover) > 2 * (40 + 32) && Instant::now() < deadline {
+    // A flow that ends closes its two sockets one after the other: an odd
+    // count is a flow on its way out.
+    let settled = |count: usize| count <= 2 * (40 + 32) && count % 2 == 0;
+    while !settled(flows(mover, of_mover)) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
-    assert!(flows(mover, of_mover) <= 2 * (40 + 32));
-    assert_eq!(flows(mover, of_mover) % 2, 0);
+    assert!(settled(flows(mover, of_mover)));
     // The opener holds one unconnected socket for each port of a flow that
     // lives, and no socket of a flow.
     let flows_live = flows(mover, of_mover) / 2;

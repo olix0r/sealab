@@ -331,7 +331,7 @@ fn run_refuses_before_it_starts_anything() {
         ),
         (
             &["run", "--", "podman", "run", "--pid=host", "image"],
-            "rasta: the command shows the container each process of the host: \"--pid=host\"",
+            "rasta: the command gives the container a pid namespace that is not its own: \"--pid=host\"",
         ),
         (
             &["run", "--", "podman", "run", "--userns=keep-id", "image"],
