@@ -11,7 +11,7 @@ use crate::flow::{self, Limits, Watch};
 use crate::join::join_on;
 use crate::pool::Pool;
 use crate::sys;
-use crate::wire::{Chan, Move, Moved, ToMover};
+use crate::wire::{Chan, FromMover, Move, Moved, ToMover};
 use socket2::Socket;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -20,29 +20,41 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+/// One flow that the mover holds.
+struct Held {
+    watch: Arc<Watch>,
+    task: Arc<Socket>,
+    /// True when a peer opened the flow, and false when the task did.
+    inward: bool,
+}
+
 /// The flows that the mover holds, by the opener's number. The map is
 /// ordered: a map with a hash asks the kernel for a random key, and the
 /// mover's list has no such call.
-type Held = BTreeMap<u64, (Arc<Watch>, Arc<Socket>)>;
-type Flows = Mutex<Held>;
+type Flows = Mutex<BTreeMap<u64, Held>>;
 
-fn lock(flows: &Flows) -> std::sync::MutexGuard<'_, Held> {
+fn lock(flows: &Flows) -> std::sync::MutexGuard<'_, BTreeMap<u64, Held>> {
     flows
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Ends the flow that has moved no datagram for the longest time. Its
-/// report follows.
-fn evict(flows: &Flows) {
+/// Ends the flow that has moved no datagram for the longest time, among the
+/// flows of one side. Its report follows. False says that there is none.
+///
+/// A flow leaves the map before its report, under the same lock. So a flow
+/// that this call finds has not reported, and its report says `replaced`.
+fn evict(flows: &Flows, inward: bool) -> bool {
     let flows = lock(flows);
     let oldest = flows
         .values()
-        .filter(|(watch, _)| !watch.stop.load(Ordering::SeqCst))
-        .min_by_key(|(watch, _)| watch.last());
-    if let Some((watch, task)) = oldest {
-        flow::end(watch, task);
+        .filter(|held| held.inward == inward && !held.watch.stop.load(Ordering::SeqCst))
+        .min_by_key(|held| held.watch.last());
+    if let Some(held) = oldest {
+        held.watch.replaced.store(true, Ordering::SeqCst);
+        flow::end(&held.watch, &held.task);
     }
+    oldest.is_some()
 }
 
 /// Moves the bytes of each pair and the datagrams of each flow that the
@@ -63,8 +75,11 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
         let (id, flow) = match ToMover::decode(&bytes) {
             Ok(ToMover::Pair(Move { id })) => (id, None),
             Ok(ToMover::Flow { id, by_task }) => (id, Some(by_task)),
-            Ok(ToMover::Evict) => {
-                evict(&flows);
+            Ok(ToMover::Evict { inward }) => {
+                let none = FromMover::NoFlow { inward }.encode();
+                if !evict(&flows, inward) && opener.send_plain(&none).is_err() {
+                    return Ok(());
+                }
                 continue;
             }
             Err(_) => continue,
@@ -75,6 +90,7 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
             up: 0,
             down: 0,
             reset: true,
+            replaced: false,
         };
         let (Some(far), Some(task)) = (fds.pop(), fds.pop()) else {
             // A report that does not leave says that the opener is gone:
@@ -87,13 +103,21 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
         let started = if let Some(by_task) = flow {
             let (task, far) = (Arc::new(Socket::from(task)), Socket::from(far));
             let watch = Arc::new(Watch::new());
-            lock(&flows).insert(id, (Arc::clone(&watch), Arc::clone(&task)));
+            lock(&flows).insert(
+                id,
+                Held {
+                    watch: Arc::clone(&watch),
+                    task: Arc::clone(&task),
+                    inward: !by_task,
+                },
+            );
             let held = Arc::clone(&flows);
             let started = thread::Builder::new().stack_size(64 * 1024).spawn(move || {
                 let flowed = flow::copy(&task, &far, by_task, &watch, limits);
                 // The sockets close before the report: the opener counts
                 // the flow as gone when it reads the report.
                 lock(&held).remove(&id);
+                let replaced = watch.replaced.load(Ordering::SeqCst);
                 drop((task, far));
                 let _ = report.send_plain(
                     &Moved {
@@ -101,6 +125,7 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
                         up: flowed.up,
                         down: flowed.down,
                         reset: false,
+                        replaced,
                     }
                     .encode(),
                 );
@@ -120,6 +145,7 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
                         up: joined.up,
                         down: joined.down,
                         reset: joined.reset,
+                        replaced: false,
                     }
                     .encode(),
                 );
@@ -195,7 +221,8 @@ mod tests {
                 id: 7,
                 up: 4,
                 down: 5,
-                reset: false
+                reset: false,
+                replaced: false
             }
         );
         // A reset of one side is a reset in the report.
@@ -246,32 +273,38 @@ mod tests {
         assert_eq!(far.recv(&mut buf).unwrap(), 4);
         far.send(b"pong!").unwrap();
         assert_eq!(task.recv(&mut buf).unwrap(), 5);
-        opener.send(&ToMover::Evict.encode()).unwrap();
+        opener.send(&ToMover::Evict { inward: false }.encode()).unwrap();
         assert_eq!(
             moved(&opener),
             Moved {
                 id: 2,
                 up: 0,
                 down: 0,
-                reset: false
+                reset: false,
+                replaced: true
             }
         );
         // The next order ends flow 3, and then flow 1 with its count.
-        opener.send(&ToMover::Evict.encode()).unwrap();
+        opener.send(&ToMover::Evict { inward: false }.encode()).unwrap();
         assert_eq!(moved(&opener).id, 3);
-        opener.send(&ToMover::Evict.encode()).unwrap();
+        opener.send(&ToMover::Evict { inward: false }.encode()).unwrap();
         assert_eq!(
             moved(&opener),
             Moved {
                 id: 1,
                 up: 4,
                 down: 5,
-                reset: false
+                reset: false,
+                replaced: true
             }
         );
-        // An order with no flow left changes nothing, and a flow with one
-        // socket closes at once.
-        opener.send(&ToMover::Evict.encode()).unwrap();
+        // An order with no flow left gets an answer, and so does an order
+        // for the other side. A flow with one socket closes at once.
+        for inward in [false, true] {
+            opener.send(&ToMover::Evict { inward }.encode()).unwrap();
+            let answer = FromMover::decode(&opener.recv().unwrap().unwrap().0);
+            assert_eq!(answer, Ok(FromMover::NoFlow { inward }));
+        }
         let (_task, inner_task) = udp_pair();
         opener
             .send_with(
@@ -304,7 +337,8 @@ mod tests {
                     id,
                     up: 0,
                     down: 0,
-                    reset: true
+                    reset: true,
+                    replaced: false
                 }
             );
         }

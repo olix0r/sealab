@@ -46,6 +46,8 @@ pub struct Watch {
     last: AtomicU64,
     /// Set by the mover: the flow ends at its next look.
     pub stop: AtomicBool,
+    /// Set by the mover before `stop`, when another flow replaces this one.
+    pub replaced: AtomicBool,
 }
 
 /// Ends a flow now. The flow's thread sleeps in a wait on its two sockets.
@@ -62,6 +64,7 @@ impl Watch {
             start: Instant::now(),
             last: AtomicU64::new(0),
             stop: AtomicBool::new(false),
+            replaced: AtomicBool::new(false),
         }
     }
 

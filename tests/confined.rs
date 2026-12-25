@@ -1072,12 +1072,51 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
     let (opener, mover) = (run.opener.id(), run.mover.id());
     let (of_opener, of_mover) = (sockets_of(opener), sockets_of(mover));
 
-    // 300 flows from 300 ports of the task. Each new flow at the bound ends
-    // the one that rests longest, and each first datagram arrives.
+    // Fifteen flows of the task live beside the peers.
     let mut buf = [0u8; 8];
     let mut tasks = Vec::new();
+    for id in 1..=15u32 {
+        tasks.push(run.flow(id, 10_000 + id as u16, HOST, sink_port, &id.to_be_bytes()));
+        assert_eq!(sink.recv_from(&mut buf).unwrap().0, 4, "flow {id}");
+    }
+
+    // 100 peers at the claimed port, 20 at one time: the half of the bound.
+    for round in 0..5 {
+        let mut peers = Vec::new();
+        for _ in 0..20 {
+            let peer = TcpStream::connect(("127.0.0.1", claimed_port)).unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            peers.push(peer);
+        }
+        let mut inners = Vec::new();
+        let mut asked = 0;
+        while asked < 20 {
+            let request = run.recv();
+            // No flow ends for a peer.
+            assert_eq!(request[0], 6);
+            asked += 1;
+            let (inner, island) = pair();
+            run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &island);
+            inners.push(inner);
+        }
+        for peer in &mut peers {
+            peer.write_all(b"x").unwrap();
+        }
+        for inner in &mut inners {
+            inner.read_exact(&mut [0u8; 1]).unwrap_or_else(|error| {
+                panic!("round {round}: a peer's byte does not arrive: {error}")
+            });
+        }
+        // The places of this round are free again at its closes.
+        drop((peers, inners));
+        run.facts("close", 20 * (round + 1));
+    }
+
+    // 300 flows from 300 ports of the task. Each new flow at the bound ends
+    // the one that rests longest, and each first datagram arrives.
     let mut ended = 0;
-    for id in 1..=300u32 {
+    for id in 16..=300u32 {
         tasks.push(run.flow(id, 10_000 + id as u16, HOST, sink_port, &id.to_be_bytes()));
         assert_eq!(sink.recv_from(&mut buf).unwrap().0, 4, "flow {id}");
         assert_eq!(buf[..4], id.to_be_bytes());
@@ -1096,38 +1135,16 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
         "the mover holds {live} sockets of flows"
     );
 
-    // 100 peers at the claimed port, 20 at one time.
-    for round in 0..5 {
-        let mut peers = Vec::new();
-        for _ in 0..20 {
-            let peer = TcpStream::connect(("127.0.0.1", claimed_port)).unwrap();
-            peer.set_read_timeout(Some(Duration::from_secs(20)))
-                .unwrap();
-            peers.push(peer);
-        }
-        let mut inners = Vec::new();
-        let mut asked = 0;
-        while asked < 20 {
-            let request = run.recv();
-            // A flow that ends for a peer is reported between the requests.
-            if request[0] != 6 {
-                continue;
-            }
-            asked += 1;
-            let (inner, island) = pair();
-            run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &island);
-            inners.push(inner);
-        }
-        for peer in &mut peers {
-            peer.write_all(b"x").unwrap();
-        }
-        for inner in &mut inners {
-            inner.read_exact(&mut [0u8; 1]).unwrap_or_else(|error| {
-                panic!("round {round}: a peer's byte does not arrive: {error}")
-            });
-        }
-    }
-    run.facts("close", 100);
+    // The task holds the whole bound, and a peer ends no flow of the task.
+    let mut peer = TcpStream::connect(("127.0.0.1", claimed_port)).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    assert_eq!(
+        peer.read(&mut [0u8; 1]).unwrap_err().kind(),
+        std::io::ErrorKind::ConnectionReset
+    );
+    assert_eq!(run.facts("refuse", 1)[0]["why"], "full");
+
     // A flow still opens, and the mover holds the flows that live and no
     // other socket: each ended flow and each closed connection left none.
     let last = run.flow(999, 9_999, HOST, sink_port, b"last");

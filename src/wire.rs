@@ -131,8 +131,10 @@ pub enum ToMover {
     /// moved before this record: the task sent it, or else a peer.
     Flow { id: u64, by_task: bool },
     /// The task is at its bound of openings: end the flow that has moved no
-    /// datagram for the longest time.
-    Evict,
+    /// datagram for the longest time, among those that a peer opened
+    /// (`inward`) or among those that the task opened. The mover answers
+    /// each such record: with the close of that flow, or with `NoFlow`.
+    Evict { inward: bool },
 }
 
 impl ToMover {
@@ -144,7 +146,7 @@ impl ToMover {
                 out.extend_from_slice(&id.to_be_bytes());
                 out
             }
-            ToMover::Evict => vec![4],
+            ToMover::Evict { inward } => vec![4, *inward as u8],
         }
     }
 
@@ -156,7 +158,7 @@ impl ToMover {
                 id: r.u64()?,
                 by_task: kind == 3,
             },
-            4 => ToMover::Evict,
+            4 => ToMover::Evict { inward: r.bool()? },
             _ => return Err(BadRecord),
         };
         r.end(record)
@@ -172,6 +174,36 @@ pub struct Moved {
     pub down: u64,
     /// True for a reset, false for an end of both directions.
     pub reset: bool,
+    /// True for a flow that ended by a `ToMover::Evict`.
+    pub replaced: bool,
+}
+
+/// Each record from the mover to the opener.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FromMover {
+    Moved(Moved),
+    /// The answer to a `ToMover::Evict` that found no flow to end.
+    NoFlow { inward: bool },
+}
+
+impl FromMover {
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            FromMover::Moved(moved) => moved.encode(),
+            FromMover::NoFlow { inward } => vec![3, *inward as u8],
+        }
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<FromMover, BadRecord> {
+        let mut r = Reader(bytes);
+        match r.u8()? {
+            3 => {
+                let inward = r.bool()?;
+                r.end(FromMover::NoFlow { inward })
+            }
+            _ => Moved::decode(bytes).map(FromMover::Moved),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,6 +223,14 @@ impl<'a> Reader<'a> {
 
     fn u8(&mut self) -> Result<u8, BadRecord> {
         Ok(self.take(1)?[0])
+    }
+
+    fn bool(&mut self) -> Result<bool, BadRecord> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(BadRecord),
+        }
     }
 
     fn u16(&mut self) -> Result<u16, BadRecord> {
@@ -556,7 +596,7 @@ impl Moved {
         for field in [self.id, self.up, self.down] {
             out.extend_from_slice(&field.to_be_bytes());
         }
-        out.push(self.reset as u8);
+        out.extend([self.reset as u8, self.replaced as u8]);
         out
     }
 
@@ -566,16 +606,13 @@ impl Moved {
             return Err(BadRecord);
         }
         let (id, up, down) = (r.u64()?, r.u64()?, r.u64()?);
-        let reset = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(BadRecord),
-        };
+        let (reset, replaced) = (r.bool()?, r.bool()?);
         r.end(Moved {
             id,
             up,
             down,
             reset,
+            replaced,
         })
     }
 }
@@ -908,7 +945,8 @@ mod tests {
                 id: 9,
                 by_task: false,
             },
-            ToMover::Evict,
+            ToMover::Evict { inward: false },
+            ToMover::Evict { inward: true },
         ] {
             let bytes = record.encode();
             assert_eq!(ToMover::decode(&bytes), Ok(record));
@@ -990,6 +1028,7 @@ mod tests {
             up: 1,
             down: 2,
             reset: false,
+            replaced: false,
         };
         for bytes in [Move { id: 7 }.encode(), moved.encode()] {
             for cut in 0..bytes.len() {
@@ -1000,6 +1039,21 @@ mod tests {
             assert_eq!(Move::decode(&longer), Err(BadRecord));
             assert_eq!(Moved::decode(&longer), Err(BadRecord));
         }
+        for record in [
+            FromMover::Moved(moved),
+            FromMover::NoFlow { inward: false },
+            FromMover::NoFlow { inward: true },
+        ] {
+            let bytes = record.encode();
+            assert_eq!(FromMover::decode(&bytes), Ok(record));
+            for cut in 0..bytes.len() {
+                assert_eq!(FromMover::decode(&bytes[..cut]), Err(BadRecord));
+            }
+            let longer = [bytes, vec![0]].concat();
+            assert_eq!(FromMover::decode(&longer), Err(BadRecord));
+        }
+        assert_eq!(FromMover::decode(&[3, 2]), Err(BadRecord));
+        assert_eq!(ToMover::decode(&[4, 2]), Err(BadRecord));
         // Each record is no record of the other kind, and a reset is 0 or 1.
         assert_eq!(Move::decode(&moved.encode()), Err(BadRecord));
         assert_eq!(Moved::decode(&Move { id: 7 }.encode()), Err(BadRecord));
@@ -1095,6 +1149,7 @@ mod tests {
             up: 5,
             down: u64::MAX,
             reset: true,
+            replaced: false,
         };
         b.send_plain(&moved.encode()).unwrap();
         let (bytes, fds) = a.recv().unwrap().unwrap();

@@ -25,7 +25,7 @@ use crate::netlink::Routes;
 use crate::pool::Pool;
 use crate::resolver;
 use crate::sys;
-use crate::wire::{Chan, Down, Move, Moved, Packet, ToMover, Up, MAX_DATAGRAM};
+use crate::wire::{Chan, Down, FromMover, Move, Packet, ToMover, Up, MAX_DATAGRAM};
 use serde_json::Value;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -63,6 +63,11 @@ const MAX_EVENTS: usize = 1024;
 const OVER: usize = 32;
 /// How long a new flow waits for the mover's report of such an end.
 const EVICT_WAIT: Duration = Duration::from_millis(200);
+
+/// The most records of the gate that wait for the thread of one opening. An
+/// opening takes a hello and a socket. A gate that sends more is wrong: the
+/// record is dropped, and a socket that came with it closes.
+const MAX_LATER: usize = 2;
 
 /// The most openings between the gate's record and the mover's close, and the
 /// most questions at one time. A gate that asks for more gets refusals.
@@ -131,15 +136,50 @@ type Fields = Vec<(&'static str, Value)>;
 /// The threads that wait for the answer to one question.
 type Waiters = Vec<Sender<Option<Answered>>>;
 
+/// Who opens: the task, or a peer at a claimed port. The number is the
+/// place in each pair of `Counts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Out = 0,
+    In = 1,
+}
+
+/// The counts under the bound of openings, for each side.
+#[derive(Default)]
+struct Counts {
+    /// The openings: each `Slot` that lives.
+    openings: [usize; 2],
+    /// The flows that the mover holds. The mover may report the end of a
+    /// flow before the opener has counted its start, so a count may stand
+    /// below zero for a moment.
+    flows: [i64; 2],
+    /// The orders to end a flow that the mover has not answered yet.
+    ordered: [i64; 2],
+}
+
+/// What the bound says to one more opening.
+enum Room {
+    Free(Slot),
+    /// The opening replaces a flow: the mover gets the order to end one.
+    Replaces(Slot),
+    /// The mover has so many orders that one more flow waits for an answer.
+    Wait,
+    /// The bound is reached, and the mover has no flow to end.
+    Full,
+}
+
 /// The place of one opening under the bound. An opening takes its place
 /// when the opener first hears of it, and keeps it until its close: while a
-/// thread decides and connects it, and while the mover holds it. One counter
-/// counts each place, so no opening stands outside the bound at any moment.
-struct Slot(Arc<AtomicUsize>);
+/// thread decides and connects it, and while the mover holds it. One lock
+/// guards each count, so no opening stands outside the bound at any moment.
+struct Slot {
+    counts: Arc<Mutex<Counts>>,
+    side: Side,
+}
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        lock(&self.counts).openings[self.side as usize] -= 1;
     }
 }
 
@@ -150,7 +190,7 @@ struct Moving {
     /// True for a UDP flow: the thread of the flows learns of its end.
     flow: bool,
     /// The place of the opening, which is free again at its close.
-    _slot: Slot,
+    slot: Slot,
 }
 
 /// A peer's flow that waits for the island's socket: the host's socket of
@@ -241,7 +281,7 @@ type Answered = (u8, u32, Vec<IpAddr>);
 pub struct Opener {
     set: Set,
     gate: Arc<Chan>,
-    /// The most openings at one time.
+    /// The most openings at one time. Peers hold the half of them at most.
     pub most: usize,
     /// The records of the reader of the gate's records, for the thread that
     /// sends them. The reader never waits for a send: the gate may wait for
@@ -265,10 +305,10 @@ pub struct Opener {
     routes: Option<Routes>,
     names: Mutex<Names>,
     /// The openings that wait for the gate, by the gate's number.
-    connections: Mutex<HashMap<u32, Sender<Later>>>,
+    connections: Mutex<HashMap<u32, SyncSender<Later>>>,
     /// The connections of peers that wait for the gate, by the opener's
     /// number of the request.
-    inbound: Mutex<HashMap<u32, Sender<Later>>>,
+    inbound: Mutex<HashMap<u32, SyncSender<Later>>>,
     next_request: AtomicU32,
     /// The claimed TCP listeners with their ports, until `serve` starts a
     /// thread for each.
@@ -281,10 +321,8 @@ pub struct Opener {
     evented: Mutex<Option<Receiver<Event>>>,
     /// The flows whose close found the queue of events full.
     closed: Mutex<Vec<u64>>,
-    /// The count of the flows, for the threads that open connections.
-    flows_live: AtomicUsize,
-    /// The count of the openings: each `Slot` that lives.
-    opens: Arc<AtomicUsize>,
+    /// The openings and the flows of each side.
+    counts: Arc<Mutex<Counts>>,
     /// The openings that the mover holds, by the opener's own number. A gate
     /// that repeats a number changes no fact of another opening.
     moving: Mutex<HashMap<u64, Moving>>,
@@ -384,8 +422,7 @@ impl Opener {
             events,
             evented: Mutex::new(Some(evented)),
             closed: Mutex::default(),
-            flows_live: AtomicUsize::new(0),
-            opens: Arc::default(),
+            counts: Arc::default(),
             moving: Mutex::default(),
             next_opening: AtomicU64::new(1),
             pool: Pool::new(256 * 1024),
@@ -717,7 +754,7 @@ impl Opener {
                 fields,
                 started,
                 flow: false,
-                _slot: slot,
+                slot,
             },
         );
         let passed = self
@@ -762,28 +799,57 @@ impl Opener {
         Ok(())
     }
 
-    /// Takes the place of one more opening, when fewer than `bound` live.
-    fn slot(&self, bound: usize) -> Option<Slot> {
-        if self.opens.fetch_add(1, Ordering::SeqCst) >= bound {
-            self.opens.fetch_sub(1, Ordering::SeqCst);
-            return None;
+    /// The place of one more opening, when the bound has room for it. An
+    /// opening that `replaces` takes the place of a flow of its own side at
+    /// the bound, and of no flow of the other side: the task ends no flow of
+    /// a peer, and a peer ends no flow of the task.
+    fn take(&self, side: Side, replaces: bool) -> Room {
+        let mut counts = lock(&self.counts);
+        let at = side as usize;
+        let all: usize = counts.openings.iter().sum();
+        let own = match side {
+            Side::Out => self.most,
+            Side::In => self.most.div_ceil(2),
+        };
+        let slot = |counts: &mut Counts| {
+            counts.openings[at] += 1;
+            Slot {
+                counts: Arc::clone(&self.counts),
+                side,
+            }
+        };
+        if all < self.most && counts.openings[at] < own {
+            return Room::Free(slot(&mut counts));
         }
-        Some(Slot(Arc::clone(&self.opens)))
+        if !replaces || counts.flows[at] <= counts.ordered[at] {
+            return Room::Full;
+        }
+        // Each opening above the bound stands for one order that the mover
+        // has not answered yet.
+        if all < self.most + OVER && counts.openings[at] < own + OVER {
+            counts.ordered[at] += 1;
+            return Room::Replaces(slot(&mut counts));
+        }
+        Room::Wait
     }
 
-    /// The place of one more connection, when the task may have one. At the
-    /// bound, a connection replaces the flow that has rested longest, as a
-    /// new flow does: a task whose flows rest still connects. With no flow
-    /// to end, there is no place, and the connection is reset.
+    /// Tells the mover to end the flow of this side that rests longest. The
+    /// mover answers each such order.
+    fn evict(&self, side: Side) -> io::Result<()> {
+        let inward = side == Side::In;
+        self.mover.send(&ToMover::Evict { inward }.encode())
+    }
+
+    /// The place of one more connection of the task. At the bound, it
+    /// replaces the flow of the task that has rested longest, as a new flow
+    /// does: a task whose flows rest still connects. With no flow to end,
+    /// there is no place, and the connection is reset.
     fn slot_for_a_connection(&self) -> Option<Slot> {
-        self.slot(self.most).or_else(|| {
-            if self.flows_live.load(Ordering::SeqCst) == 0 {
-                return None;
-            }
-            let slot = self.slot(self.most + OVER)?;
-            self.mover.send(&ToMover::Evict.encode()).ok()?;
-            Some(slot)
-        })
+        match self.take(Side::Out, true) {
+            Room::Free(slot) => Some(slot),
+            Room::Replaces(slot) => self.evict(Side::Out).ok().map(|()| slot),
+            Room::Wait | Room::Full => None,
+        }
     }
 
     /// The fact of a packet that the island's table refused. The table
@@ -864,8 +930,9 @@ impl Opener {
                 }
             };
             let id = self.next_request.fetch_add(1, Ordering::Relaxed);
-            let (sender, later) = mpsc::channel();
-            let Some(slot) = self.slot_for_a_connection() else {
+            let (sender, later) = mpsc::sync_channel(MAX_LATER);
+            // A connection of a peer replaces nothing.
+            let Room::Free(slot) = self.take(Side::In, false) else {
                 reset(far);
                 self.refuse("in", "tcp", peer.ip(), port, "full");
                 continue;
@@ -942,7 +1009,7 @@ impl Opener {
                 fields,
                 started,
                 flow: false,
-                _slot: slot,
+                slot,
             },
         );
         let passed = self
@@ -978,31 +1045,22 @@ impl Opener {
         }
     }
 
-    /// The place of one more flow, when the task may have one. At the bound
-    /// of openings, a new flow replaces the one that has rested longest: the
-    /// mover ends that one, and its report follows.
-    fn room(&self, flows: &Flows) -> Option<Slot> {
-        if let Some(slot) = self.slot(self.most) {
-            return Some(slot);
-        }
-        if flows.by_opening.is_empty() {
-            return None;
-        }
-        // Each flow above the bound stands for one order that the mover has
-        // not yet reported. A burst of new flows waits here for the mover,
-        // for a bounded time.
+    /// The place of one more flow. At the bound of openings, a new flow
+    /// replaces the one of its own side that has rested longest: the mover
+    /// ends that one, and its report follows. A burst of new flows waits
+    /// here for the mover, for a bounded time. With no flow to end, nothing
+    /// waits.
+    fn room(&self, side: Side) -> Option<Slot> {
         let deadline = Instant::now() + EVICT_WAIT;
-        let slot = loop {
-            if let Some(slot) = self.slot(self.most + OVER) {
-                break slot;
+        loop {
+            match self.take(side, true) {
+                Room::Free(slot) => return Some(slot),
+                Room::Replaces(slot) => return self.evict(side).ok().map(|()| slot),
+                Room::Full => return None,
+                Room::Wait if Instant::now() >= deadline => return None,
+                Room::Wait => thread::sleep(Duration::from_millis(1)),
             }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            thread::sleep(Duration::from_millis(1));
-        };
-        self.mover.send(&ToMover::Evict.encode()).ok()?;
-        Some(slot)
+        }
     }
 
     /// Hands the two sockets of a flow to the mover, and keeps neither.
@@ -1017,13 +1075,14 @@ impl Opener {
         slot: Slot,
     ) -> bool {
         let started = Instant::now();
+        let side = slot.side as usize;
         lock(&self.moving).insert(
             opening,
             Moving {
                 fields,
                 started,
                 flow: true,
-                _slot: slot,
+                slot,
             },
         );
         let passed = self.mover.send_with(
@@ -1044,6 +1103,9 @@ impl Opener {
                 ]);
                 self.facts.flow("close", &moving.fields);
             }
+        } else {
+            // The mover has the flow now: an order that follows can end it.
+            lock(&self.counts).flows[side] += 1;
         }
         passed.is_ok()
     }
@@ -1120,7 +1182,7 @@ impl Opener {
             Verdict::Refuse(why) => return refuse(why.text()),
             Verdict::NeedHello => return refuse(Why::NoAllowance.text()),
         };
-        let Some(slot) = self.room(flows) else {
+        let Some(slot) = self.room(Side::Out) else {
             return refuse("full");
         };
         // Each flow of one local port of the task leaves from one port of
@@ -1205,7 +1267,7 @@ impl Opener {
             Ok(admitted) => admitted,
             Err(why) => return refuse(why),
         };
-        let Some(slot) = self.room(flows) else {
+        let Some(slot) = self.room(Side::In) else {
             return refuse("full");
         };
         let v6 = peer.is_ipv6();
@@ -1425,8 +1487,6 @@ impl Opener {
             for opening in closed {
                 self.forget(&mut flows, opening);
             }
-            self.flows_live
-                .store(flows.by_opening.len(), Ordering::SeqCst);
             if swept.elapsed() >= SWEEP_EACH {
                 self.sweep(&mut flows);
                 swept = Instant::now();
@@ -1434,22 +1494,42 @@ impl Opener {
         }
     }
 
+    /// Counts the mover's answer to one order. A mover that answers more than
+    /// it was asked changes nothing.
+    fn answered(&self, side: usize) {
+        let mut counts = lock(&self.counts);
+        counts.ordered[side] = (counts.ordered[side] - 1).max(0);
+    }
+
     /// Writes the fact of each close that the mover reports, until the mover
     /// is gone. A report for no opening of this opener changes nothing.
     pub fn closes(&self) -> io::Result<()> {
         while let Some((bytes, _)) = self.mover.recv()? {
-            let Ok(moved) = Moved::decode(&bytes) else {
-                continue;
+            let moved = match FromMover::decode(&bytes) {
+                Ok(FromMover::Moved(moved)) => moved,
+                Ok(FromMover::NoFlow { inward }) => {
+                    self.answered(inward as usize);
+                    continue;
+                }
+                Err(_) => continue,
             };
             let Some(Moving {
                 mut fields,
                 started,
                 flow,
-                _slot,
+                slot,
             }) = lock(&self.moving).remove(&moved.id)
             else {
                 continue;
             };
+            let side = slot.side as usize;
+            if flow {
+                lock(&self.counts).flows[side] -= 1;
+            }
+            if moved.replaced {
+                self.answered(side);
+            }
+            drop(slot);
             // This thread waits for no other: the mover waits for it. With
             // a full queue, the thread of the flows finds the close here.
             if flow
@@ -1506,7 +1586,7 @@ impl Opener {
             };
             match record {
                 Up::Tcp { id, addr, port } => {
-                    let (sender, later) = mpsc::channel();
+                    let (sender, later) = mpsc::sync_channel(MAX_LATER);
                     let slot = {
                         let mut connections = lock(&self.connections);
                         // The number of an opening that still waits for the
@@ -1541,13 +1621,13 @@ impl Opener {
                 }
                 Up::Hello { id, hello } => {
                     if let Some(sender) = lock(&self.connections).get(&id) {
-                        let _ = sender.send(Later::Hello(hello));
+                        let _ = sender.try_send(Later::Hello(hello));
                     }
                 }
                 Up::Sock { id } => {
                     let fd = passed.into_iter().next();
                     if let (Some(sender), Some(fd)) = (lock(&self.connections).get(&id), fd) {
-                        let _ = sender.send(Later::Sock(fd));
+                        let _ = sender.try_send(Later::Sock(fd));
                     }
                 }
                 // The reader waits for no thread: with a full queue, the
@@ -1569,7 +1649,7 @@ impl Opener {
                     let island = passed.into_iter().next();
                     match lock(&self.inbound).get(&id) {
                         Some(sender) => {
-                            let _ = sender.send(match island {
+                            let _ = sender.try_send(match island {
                                 Some(fd) => Later::Sock(fd),
                                 None => Later::NoSock,
                             });
@@ -3259,6 +3339,185 @@ pub mod tests {
         );
         assert_eq!((flows.by_opening.len(), flows.waiting.len()), (1, 1));
         let _ = std::fs::remove_file(facts);
+    }
+
+    /// Sends a datagram of `peer` to the claimed port, and answers the
+    /// opener's request with a socket of the island. It gives the task's end.
+    fn peer_flow(bench: &Bench, peer: &UdpSocket, port: u16) -> UdpSocket {
+        peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
+        loop {
+            match bench.recv_big() {
+                Down::InUdp { id, .. } => {
+                    let (task, island) = crate::flow::tests::pair();
+                    bench.send_with(Up::InSock { id }, &island);
+                    return task;
+                }
+                // The end of a flow that this one replaces.
+                Down::FlowEnd { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn idle_peers_leave_the_task_half_of_its_bound() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let out = listener.local_addr().unwrap().port();
+        let (set, sockets, port, _) =
+            claimed(|port, _| format!("in tcp {port} from host, out tcp to host:{out}"));
+        let bench = bench_flows(&set, "in-half", Limits::default(), sockets, Some(4));
+        // Two idle peers hold the half of the bound. The third is reset.
+        let mut idle = Vec::new();
+        for _ in 0..2 {
+            idle.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
+            assert!(matches!(bench.recv_big(), Down::InTcp { .. }));
+        }
+        let mut third = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        third
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert_eq!(
+            third.read(&mut [0u8; 1]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        let refusal = &bench.facts_of("refuse", 1)[0];
+        assert_eq!(
+            (&refusal["dir"], &refusal["proto"], &refusal["why"]),
+            (&"in".into(), &"tcp".into(), &"full".into())
+        );
+        // The task's own two connections still open.
+        for id in [1, 2] {
+            bench.send(Up::Tcp {
+                id,
+                addr: HOST_V4.into(),
+                port: out,
+            });
+            assert_eq!(bench.recv_big(), Down::Go { id });
+        }
+    }
+
+    #[test]
+    fn a_new_peer_replaces_a_peer_and_no_flow_of_the_task() {
+        let (far, far_port) = far_side();
+        let (set, sockets, port, _) =
+            claimed(|port, _| format!("in udp {port} from host, out udp to host:{far_port}"));
+        let bench = bench_flows(&set, "in-replaces", Limits::default(), sockets, Some(4));
+        let mut buf = [0u8; 16];
+        // The task's flow rests longest of all.
+        let own = start_flow(&bench, 1, 5000, host_at(far_port), b"own");
+        let (_, source) = far.recv_from(&mut buf).unwrap();
+        bench.facts_of("open", 1);
+        let peers: Vec<(UdpSocket, UdpSocket)> = (0..6)
+            .map(|_| {
+                thread::sleep(Duration::from_millis(30));
+                let peer = far_side().0;
+                let task = peer_flow(&bench, &peer, port);
+                (peer, task)
+            })
+            .collect();
+        // Two peers live, four ended, and the task's flow is none of them.
+        let closes = bench.facts_of("close", 4);
+        assert_eq!(closes.len(), 4);
+        assert!(closes.iter().all(|close| close["dir"] == "in"), "{closes:?}");
+        far.send_to(b"back", source).unwrap();
+        assert_eq!(own.recv(&mut buf).unwrap(), 4);
+        // The peers that came last are those that live.
+        for (peer, task) in &peers[4..] {
+            task.send(b"hello").unwrap();
+            assert_eq!(peer.recv(&mut buf).unwrap(), 5);
+        }
+    }
+
+    #[test]
+    fn a_flow_of_the_task_replaces_no_peer() {
+        let (far, far_port) = far_side();
+        let (set, sockets, port, _) =
+            claimed(|port, _| format!("in udp {port} from host, out udp to host:{far_port}"));
+        let bench = bench_flows(&set, "out-replaces", Limits::default(), sockets, Some(2));
+        let mut buf = [0u8; 16];
+        // The peer's flow rests longest of all.
+        let peer = far_side().0;
+        let task = peer_flow(&bench, &peer, port);
+        thread::sleep(Duration::from_millis(50));
+        for id in 1..=4 {
+            let _own = start_flow(&bench, id, 5000 + id as u16, host_at(far_port), b"own");
+            assert_eq!(far.recv_from(&mut buf).unwrap().0, 3);
+            thread::sleep(Duration::from_millis(30));
+        }
+        let closes = bench.facts_of("close", 3);
+        assert!(closes.iter().all(|close| close["dir"] == "out"), "{closes:?}");
+        task.send(b"hello").unwrap();
+        assert_eq!(peer.recv(&mut buf).unwrap(), 5);
+    }
+
+    #[test]
+    fn a_flow_that_can_replace_none_is_refused_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let out = listener.local_addr().unwrap().port();
+        let (set, sockets, port, _) = claimed(|port, _| {
+            format!("in udp {port} from host, out tcp to host:{out}, out udp to host:{out}")
+        });
+        let bench = bench_flows(&set, "no-wait", Limits::default(), sockets, Some(4));
+        // A peer's flow waits for the gate, so the mover holds no flow.
+        let peer = far_side().0;
+        peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
+        assert!(matches!(bench.recv_big(), Down::InUdp { .. }));
+        // Connections fill the bound, and what stands above it.
+        for id in 1..=60 {
+            bench.send(Up::Tcp {
+                id,
+                addr: HOST_V4.into(),
+                port: out,
+            });
+        }
+        for _ in 1..=60 {
+            assert!(matches!(
+                bench.recv_big(),
+                Down::Go { .. } | Down::Refuse { .. }
+            ));
+        }
+        let started = Instant::now();
+        let mut flows = Vec::new();
+        for id in 101..=105 {
+            flows.push(start_flow(&bench, id, 5000, host_at(out), b"x"));
+            assert_eq!(bench.recv_big(), Down::FlowEnd { id, refused: true });
+        }
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(400), "{took:?} for 5 flows");
+    }
+
+    #[test]
+    fn records_that_an_opening_does_not_take_are_dropped_with_their_sockets() {
+        // A listener that accepts nothing and whose queue is full: the
+        // opener's connect waits, and the opening reads no record.
+        let listener = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        listener
+            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        listener.listen(0).unwrap();
+        let at = listener.local_addr().unwrap().as_socket().unwrap();
+        let _full = TcpStream::connect(at).unwrap();
+        let bench = bench(&format!("out tcp to host:{}", at.port()), "later");
+        bench.send(Up::Tcp {
+            id: 1,
+            addr: HOST_V4.into(),
+            port: at.port(),
+        });
+        assert_eq!(bench.recv(), Down::Go { id: 1 });
+        let mut tasks = Vec::new();
+        for _ in 0..40 {
+            let (task, passed) = pair();
+            bench.pass(1, passed);
+            tasks.push(task);
+        }
+        let mut closed = 0;
+        for task in &mut tasks {
+            task.set_read_timeout(Some(Duration::from_millis(50)))
+                .unwrap();
+            closed += matches!(task.read(&mut [0u8; 1]), Ok(0)) as usize;
+        }
+        // The opening holds one socket, and two records wait for it.
+        assert!(closed >= 37, "{closed} of 40 sockets closed");
     }
 
     #[test]
