@@ -28,6 +28,8 @@ mod name;
 mod netlink;
 mod opener;
 mod pool;
+mod profile;
+mod refused;
 mod resolver;
 mod run;
 mod seccomp;

@@ -248,6 +248,10 @@ fn detaches(word: &str) -> bool {
 /// podman: a word of the task's own command that reads as a refused option is
 /// refused too.
 fn refusal(words: &[String]) -> Option<String> {
+    // A task with no seccomp filter opens a socket beside the island.
+    if let Some(refusal) = crate::profile::refusal(words) {
+        return Some(refusal);
+    }
     for (at, word) in words.iter().enumerate() {
         let is = |option: &str| value(words, at, option).is_some();
         // The option as the caller wrote it, with its value.
@@ -1127,6 +1131,10 @@ const END_SIGNALS: [i32; 2] = [sys::SIGTERM, sys::SIGINT];
 /// Runs the processes of rasta and podman. It gives the exit status of the whole.
 fn supervise(run: &Run) -> Result<i32, String> {
     let dir = runtime_dir()?;
+    // The task's seccomp profile is a file of this run, unless the command
+    // names a profile. A machine with no profile ends the start here.
+    let profile = crate::profile::File::write(&dir, &run.command)?;
+    let command = profile.command(&run.command);
     let mut files = Files::new(&dir);
     let mut running = Running::new();
     // This thread holds the signals back before it makes any other, so one
@@ -1167,7 +1175,7 @@ fn supervise(run: &Run) -> Result<i32, String> {
     });
     // The opener holds the claimed sockets now.
     drop(claims);
-    let code = started.map(|()| tend(&mut running, &run.command, &files));
+    let code = started.map(|()| tend(&mut running, &command, &files));
     running.end_processes();
     code
 }
@@ -1974,5 +1982,55 @@ mod tests {
         assert_eq!(status_code(Some(ExitStatus::from_raw(0))), 0);
         assert_eq!(status_code(Some(ExitStatus::from_raw(9))), 137);
         assert_eq!(status_code(None), FAILED);
+    }
+
+    #[test]
+    fn refuses_a_command_that_takes_the_seccomp_filter_away() {
+        assert!(refused(&["--security-opt", "seccomp=unconfined", "image"])
+            .is_some_and(|refusal| refusal.contains("seccomp=unconfined")));
+        assert!(refused(&["--seccomp-policy=image", "image"]).is_some());
+        assert_eq!(
+            refused(&["--security-opt", "seccomp=/p.json", "image"]),
+            None
+        );
+        assert_eq!(refused(&["--security-opt=label=disable", "image"]), None);
+        // The whole command line, with exit 2 for the caller.
+        let error = parse(&args(&[
+            "--",
+            "podman",
+            "run",
+            "--security-opt=seccomp=unconfined",
+            "image",
+        ]))
+        .unwrap_err();
+        assert!(error.contains("seccomp=unconfined"), "{error}");
+    }
+
+    #[test]
+    fn podman_gets_the_profile_before_the_words_of_the_caller() {
+        let dir =
+            std::env::temp_dir().join(format!("rasta-test-{}-run-profile", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let command = args(&["podman", "run", "--rm", "image", "sh"]);
+        let profile = crate::profile::File::write(&dir, &command).unwrap();
+        let got = podman_args(
+            Path::new("/island"),
+            Path::new("/container"),
+            1024,
+            &profile.command(&command),
+        );
+        let option = format!(
+            "--security-opt=seccomp={}/seccomp-{}.json",
+            dir.display(),
+            std::process::id()
+        );
+        let at = got
+            .iter()
+            .position(|word| *word == *option)
+            .expect("no profile");
+        assert_eq!(got[at + 1..], args(&["--rm", "image", "sh"]));
+        assert_eq!(got[0], "run");
+        drop(profile);
+        std::fs::remove_dir(&dir).unwrap();
     }
 }

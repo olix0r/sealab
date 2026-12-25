@@ -371,6 +371,28 @@ fn run_refuses_before_it_starts_anything() {
 }
 
 #[test]
+fn run_refuses_a_task_with_no_seccomp_filter() {
+    for (words, line) in [
+        (
+            &["--security-opt", "seccomp=unconfined", "image"][..],
+            "rasta: the command takes the seccomp filter from the container, and a socket of another family than IP passes beside the island: \"seccomp=unconfined\"\n",
+        ),
+        (
+            &["--security-opt=seccomp:unconfined", "image"],
+            "rasta: the command takes the seccomp filter from the container, and a socket of another family than IP passes beside the island: \"seccomp=unconfined\"\n",
+        ),
+        (
+            &["--seccomp-policy=image", "image"],
+            "rasta: the command lets the image name the seccomp profile: \"--seccomp-policy image\"\n",
+        ),
+    ] {
+        let out = rasta(&[&["run", "--", "podman", "run"][..], words].concat());
+        assert_eq!(out.status.code(), Some(2), "{words:?}");
+        assert_eq!(stderr(&out), line);
+    }
+}
+
+#[test]
 fn a_process_of_a_run_is_no_command_of_a_caller() {
     // Each of the four takes the word of its confinement first, and then its descriptors.
     for process in ["gate", "opener", "mover", "resolver"] {

@@ -143,6 +143,22 @@ fn port_list(ports: impl Iterator<Item = Ports>) -> String {
     list
 }
 
+/// The two lines that reject the packets of `matching`, with the fact of
+/// each for the gate.
+///
+/// The first line logs the headers of a packet to the group of the gate's
+/// log socket, under a rate, and gives no verdict. The second rejects each
+/// packet. `limit` is a match: one line with both would reject no packet
+/// over the rate. A task makes a refused packet for nothing, so the rate
+/// bounds what the gate reads.
+fn rejected(matching: &str, reject: &str) -> String {
+    let group = crate::refused::GROUP;
+    format!(
+        "    {matching} limit rate 100/second burst 200 packets log group {group}\n\
+         \x20   {matching} counter {reject}\n"
+    )
+}
+
 /// The lines of the chain `refuse` for one protocol.
 ///
 /// The first line lets each packet pass that leaves a claimed port: the
@@ -184,18 +200,14 @@ fn refuse_lines(
         }
     }
     ports.sort_by_key(|range| range.lo);
-    match ports.is_empty() {
-        true => {
-            let _ = writeln!(lines, "    meta l4proto {l4} counter {reject}");
-        }
+    let matching = match ports.is_empty() {
+        true => format!("meta l4proto {l4}"),
         false => {
             let list = port_list(ports.into_iter());
-            let _ = writeln!(
-                lines,
-                "    meta l4proto {l4} {l4} dport != {{ {list} }} counter {reject}"
-            );
+            format!("meta l4proto {l4} {l4} dport != {{ {list} }}")
         }
-    }
+    };
+    lines.push_str(&rejected(&matching, reject));
     lines
 }
 
@@ -203,7 +215,8 @@ fn refuse_lines(
 ///
 /// `mark_out` marks what the task sends, `pre` hands marked packets to the gate,
 /// and `last` drops what would leave. `refuse` is no wall: it lets a program
-/// learn at once that a port, or a protocol, is outside every allowance.
+/// learn at once that a port, or a protocol, is outside every allowance, and
+/// it logs the packet for the gate, which tells the opener.
 ///
 /// `pre` serves a connection that the gate opens for a peer too. The gate's
 /// socket is transparent and bound to the peer's address. The task's answer
@@ -238,6 +251,7 @@ pub fn nft_text(set: &Set) -> String {
         &[crate::decide::DNS_PORT],
         &claimed(Proto::Udp),
     );
+    let refuse_other = rejected("meta l4proto != { tcp, udp }", "reject");
     format!(
         "table inet rasta {{\n\
          \x20 chain mark_out {{\n\
@@ -257,7 +271,7 @@ pub fn nft_text(set: &Set) -> String {
          \x20   fib daddr type local accept\n\
          {refuse_tcp}\
          {refuse_udp}\
-         \x20   meta l4proto != {{ tcp, udp }} counter reject\n\
+         {refuse_other}\
          \x20 }}\n\
          \x20 chain last {{\n\
          \x20   type filter hook postrouting priority 300;\n\
@@ -317,6 +331,12 @@ pub fn make(set: &Set, families: Families) -> io::Result<()> {
     // task asked. It keeps `CAP_NET_ADMIN` alone, so the island lets a process
     // with no capability bind each port. The one setting holds for both families.
     std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0")?;
+    // A process of group 0 of the container makes a ping socket, as under
+    // podman's default for a container's own network namespace. The task has
+    // no `CAP_NET_RAW`, so without this its ping fails before a packet
+    // exists. With it, the table rejects the echo request and logs it, and a
+    // fact states the attempt.
+    std::fs::write("/proc/sys/net/ipv4/ping_group_range", "0 0")?;
     feed("nft", &["-f", "-"], &nft_text(set))
 }
 
@@ -441,8 +461,51 @@ mod tests {
             .unwrap();
         lines[first + 1..last]
             .iter()
+            .filter(|line| !line.contains("log group"))
             .map(|l| l.to_string())
             .collect()
+    }
+
+    #[test]
+    fn each_reject_has_a_line_that_logs_the_same_packets_under_a_rate() {
+        const LOG: &str = " limit rate 100/second burst 200 packets log group 5";
+        for (set, rejects) in [
+            ("", 3),
+            ("out tls to public:443, out udp to public:4433", 3),
+            ("in tcp 8080 from host, in udp 4433 from public", 3),
+            ("out tcp to public:1-65535", 2),
+            ("out tcp to public:1-65535, out udp to public:1-65535", 1),
+        ] {
+            let text = nft_text(&Set::parse(set).unwrap());
+            let lines: Vec<&str> = text.lines().collect();
+            let mut seen = 0;
+            for (at, line) in lines.iter().enumerate() {
+                // The line of a verdict names no rate: a packet over the
+                // rate is rejected, and not logged.
+                let Some((matching, _)) = line.split_once(" counter reject") else {
+                    let next = lines
+                        .get(at + 1)
+                        .is_some_and(|next| next.contains("reject"));
+                    assert_eq!(line.contains("log group"), next, "{line}");
+                    continue;
+                };
+                assert!(!line.contains("limit") && !line.contains("log"), "{line}");
+                assert_eq!(lines[at - 1], format!("{matching}{LOG}"), "{set}");
+                seen += 1;
+            }
+            assert_eq!(seen, rejects, "{set}");
+            assert_eq!(text.matches("log group").count(), rejects, "{set}");
+        }
+        // The whole of two lines.
+        let text = nft_text(&Set::parse("out tls to public:443").unwrap());
+        assert!(text.contains(
+            "    meta l4proto tcp tcp dport != { 443 } limit rate 100/second burst 200 packets log group 5\n\
+             \x20   meta l4proto tcp tcp dport != { 443 } counter reject with tcp reset\n"
+        ));
+        assert!(text.contains(
+            "    meta l4proto != { tcp, udp } limit rate 100/second burst 200 packets log group 5\n\
+             \x20   meta l4proto != { tcp, udp } counter reject\n"
+        ));
     }
 
     #[test]
