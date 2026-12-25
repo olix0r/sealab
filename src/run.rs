@@ -387,6 +387,8 @@ const WHO: [&str; 5] = [
     "the gate",
     "podman",
 ];
+/// The name of each process, as its command line and its lines have it.
+const NAMES: [&str; 5] = ["resolver", "mover", "opener", "gate", "podman"];
 /// The processes of rasta: each but podman.
 const OURS: [usize; 4] = [RESOLVER, MOVER, OPENER, GATE];
 
@@ -407,6 +409,8 @@ struct Running {
     children: [Option<Child>; 5],
     events: Sender<Event>,
     inbox: Receiver<Event>,
+    /// The threads that copy the standard error of the processes of rasta.
+    relays: Vec<thread::JoinHandle<()>>,
 }
 
 fn failed(status: Option<ExitStatus>) -> bool {
@@ -420,13 +424,21 @@ impl Running {
             children: [None, None, None, None, None],
             events,
             inbox,
+            relays: Vec::new(),
         }
     }
 
     /// Watches one child from a thread of its own. The thread sees the end
     /// and leaves the status: `reap` takes it.
-    fn watch(&mut self, who: usize, child: Child) {
+    fn watch(&mut self, who: usize, mut child: Child) {
         let pid = child.id();
+        // A process of rasta has a pipe as standard error, and podman has
+        // the caller's own.
+        if let Some(said) = child.stderr.take() {
+            let copy = thread::Builder::new().spawn(move || relay(NAMES[who], said, io::stderr()));
+            // With no thread, the pipe closed, and the process writes to nothing.
+            self.relays.extend(copy.ok());
+        }
         self.children[who] = Some(child);
         let events = self.events.clone();
         thread::spawn(move || {
@@ -458,6 +470,11 @@ impl Running {
         for who in OURS {
             self.signal(who, sys::SIGKILL);
             self.reap(who);
+        }
+        // Each process is gone, and so is each writer of each pipe: the
+        // copies end with the last words of each.
+        for copy in self.relays.drain(..) {
+            let _ = copy.join();
         }
     }
 
@@ -504,41 +521,142 @@ impl Running {
 /// Starts one process with its descriptors. The numbers follow `args` on its
 /// command line, after the word that says whether it confines itself.
 fn process(name: &str, confine: bool, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
+    process_of(&std::env::current_exe()?, name, confine, args, fds)
+}
+
+/// Starts `program` as one process of rasta.
+fn process_of(
+    program: &Path,
+    name: &str,
+    confine: bool,
+    args: &[String],
+    fds: &[&OwnedFd],
+) -> io::Result<Child> {
     let borrowed: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
     let pass = Pass::new(&borrowed)?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(program);
     // A process of rasta reads no standard input and writes no standard
-    // output. It keeps standard error for its last words.
+    // output. Its standard error is a pipe to `rasta`, for its last words:
+    // the caller's own standard error is often a terminal, and a captured
+    // process would read it and write to it.
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
+        .stderr(Stdio::piped())
         .arg(name)
         .arg(if confine { CONFINE } else { NO_CONFINE })
         .args(args)
         .args(pass.numbers().iter().map(|n| n.to_string()));
+    // The caller's environment holds its secrets, and no process of rasta
+    // reads a variable. The gate alone runs programs, `ip` and `nft`, and
+    // gets the path to them.
+    command.env_clear();
+    if name == "gate" {
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+    }
     #[cfg(feature = "misbehave")]
-    if std::env::var(crate::misbehave::WHO).is_ok_and(|who| who == name) {
-        return misbehaving(command, pass);
+    {
+        // The build that misbehaves keeps the variables that steer it.
+        command.envs(
+            std::env::vars_os()
+                .filter(|(key, _)| key.to_string_lossy().starts_with(crate::misbehave::WHO)),
+        );
+        if std::env::var(crate::misbehave::WHO).is_ok_and(|who| who == name) {
+            return misbehaving(command, pass);
+        }
     }
     pass.spawn(&mut command)
 }
 
-/// Starts the process that misbehaves, with one more descriptor: the file
-/// for its lines, or standard error.
+/// Starts the process that misbehaves. With a file for its lines, it gets
+/// one more descriptor. Without, its lines go to its standard error.
 #[cfg(feature = "misbehave")]
 fn misbehaving(mut command: Command, pass: Pass) -> io::Result<Child> {
     use crate::misbehave::{FD, OUT};
-    let out: OwnedFd = match std::env::var_os(OUT) {
-        Some(path) => std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?
-            .into(),
-        None => io::stderr().as_fd().try_clone_to_owned()?,
+    let Some(path) = std::env::var_os(OUT) else {
+        return pass.spawn(&mut command);
     };
+    let out: OwnedFd = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .into();
     let extra = Pass::new(&[out.as_fd()])?;
     command.env(FD, extra.numbers()[0].to_string());
     pass.spawn_with(extra, &mut command)
+}
+
+/// The most bytes of one line, and the most lines, that `rasta` copies from
+/// the standard error of one of its processes.
+const LINE_MOST: usize = 512;
+const LINES_MOST: usize = 100;
+
+/// Copies the standard error of the process `name` to `to`, line by line,
+/// until the process closes it. Each line starts with `rasta NAME: `: the
+/// copy writes that before a line that lacks it. So no line of a process
+/// starts as a fact does.
+/// A byte that is no printable ASCII is written as `\xNN`: a terminal acts
+/// on no byte of a process. The copy reads on beyond its bounds, so a
+/// process never waits for it, and its last line counts what it left out.
+fn relay(name: &str, mut from: impl Read, mut to: impl io::Write) {
+    let mut lines = 0usize;
+    let mut left_out = 0u64;
+    // The start of the line that is being read, and the bytes of it beyond the bound.
+    let mut line: Vec<u8> = Vec::with_capacity(LINE_MOST);
+    let mut beyond = 0u64;
+    let mut end_line = |line: &mut Vec<u8>, beyond: &mut u64| {
+        if line.is_empty() && *beyond == 0 {
+            return;
+        }
+        if lines == LINES_MOST {
+            left_out += 1;
+        } else {
+            lines += 1;
+            let named = format!("rasta {name}: ");
+            let mut text = match line.starts_with(named.as_bytes()) {
+                true => String::new(),
+                false => named,
+            };
+            for byte in line.iter() {
+                match byte {
+                    b' '..=b'~' => text.push(*byte as char),
+                    _ => text.push_str(&format!("\\x{byte:02x}")),
+                }
+            }
+            if *beyond > 0 {
+                text.push_str(&format!(" ({beyond} bytes more are left out)"));
+            }
+            text.push('\n');
+            let _ = to.write_all(text.as_bytes());
+        }
+        line.clear();
+        *beyond = 0;
+    };
+    let mut buf = [0u8; 4096];
+    loop {
+        let len = match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(len) => len,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        for byte in &buf[..len] {
+            if *byte == b'\n' {
+                end_line(&mut line, &mut beyond);
+            } else if line.len() < LINE_MOST {
+                line.push(*byte);
+            } else {
+                beyond += 1;
+            }
+        }
+    }
+    end_line(&mut line, &mut beyond);
+    if left_out > 0 {
+        let text = format!("rasta {name}: {left_out} lines more are left out\n");
+        let _ = to.write_all(text.as_bytes());
+    }
 }
 
 fn status_code(status: Option<ExitStatus>) -> i32 {
@@ -1292,6 +1410,105 @@ mod tests {
         assert_eq!(theirs.trim_end(), ours.to_string_lossy());
         running.end_processes();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A program in the place of a process of rasta. It writes each variable
+    /// that it exports to the file `env.NAME` beside it, and one line to its
+    /// standard error. It uses no program but the shell.
+    fn fake_process(tag: &str) -> (PathBuf, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("rasta-test-{}-process-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script =
+            "#!/bin/sh\nexport -p >\"${0%/*}/env.$1\"\necho \"the last words of $1\" >&2\n";
+        let program = dir.join("rasta");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o700)
+            .open(&program)
+            .and_then(|mut file| io::Write::write_all(&mut file, script.as_bytes()))
+            .unwrap();
+        (dir, program)
+    }
+
+    #[test]
+    fn a_process_gets_a_pipe_as_standard_error_and_an_empty_environment() {
+        let (dir, program) = fake_process("walls");
+        // The test has a variable of the caller, as each caller of rasta has.
+        assert!(std::env::var_os("PATH").is_some());
+        for name in ["gate", "mover"] {
+            let mut child = process_of(&program, name, true, &[], &[]).unwrap();
+            // Standard error is a pipe of rasta, and not that of the caller.
+            let mut said = String::new();
+            child
+                .stderr
+                .take()
+                .expect("standard error is no pipe")
+                .read_to_string(&mut said)
+                .unwrap();
+            assert_eq!(said, format!("the last words of {name}\n"));
+            assert!(child.wait().unwrap().success());
+            let exported = std::fs::read_to_string(dir.join(format!("env.{name}"))).unwrap();
+            // A shell exports what it makes itself, and nothing of the caller.
+            for line in exported.lines() {
+                let made = ["PWD", "OLDPWD", "SHLVL", "_"]
+                    .iter()
+                    .any(|own| line.contains(&format!(" {own}=")) || line.ends_with(own));
+                let path = name == "gate" && line.contains(" PATH=");
+                assert!(made || path, "{name} holds: {line}");
+            }
+            // The gate runs `ip` and `nft`, and gets the path for them.
+            assert_eq!(exported.contains(" PATH="), name == "gate", "{exported}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_last_words_of_a_process_have_its_name_and_two_bounds() {
+        let copied = |said: &[u8]| {
+            let mut out = Vec::new();
+            relay("gate", said, &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(
+            copied(b"the island: no nft\nrasta gate: second\n\nno end"),
+            "rasta gate: the island: no nft\nrasta gate: second\nrasta gate: no end\n"
+        );
+        assert_eq!(copied(b""), "");
+        // No line starts as a fact does, and a terminal gets no byte to act
+        // on: no escape, no carriage return, and no byte above ASCII.
+        assert_eq!(
+            copied(b"{\"ev\":\"open\"}\nx\r{\"ev\":\"open\"}\n\x1b[2J\xff\n"),
+            "rasta gate: {\"ev\":\"open\"}\nrasta gate: x\\x0d{\"ev\":\"open\"}\nrasta gate: \\x1b[2J\\xff\n"
+        );
+        // 512 bytes of a line, and the count of the others.
+        let long = [vec![b'a'; 600], b"\nnext\n".to_vec()].concat();
+        assert_eq!(
+            copied(&long),
+            format!(
+                "rasta gate: {} (88 bytes more are left out)\nrasta gate: next\n",
+                "a".repeat(512)
+            )
+        );
+        // 100 lines of a process, and the count of the others.
+        let many = "line\n".repeat(250);
+        let out = copied(many.as_bytes());
+        assert_eq!(out.lines().count(), 101);
+        assert_eq!(
+            out.lines().last(),
+            Some("rasta gate: 150 lines more are left out")
+        );
+        // A line with no end and no bound costs no memory: its bytes are counted.
+        let endless = vec![b'z'; 3 << 20];
+        let out = copied(&endless);
+        assert!(
+            out.ends_with(&format!(" ({} bytes more are left out)\n", (3 << 20) - 512)),
+            "{}",
+            &out[out.len() - 60..]
+        );
     }
 
     #[test]

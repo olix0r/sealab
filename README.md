@@ -86,6 +86,11 @@ Each process confines itself after its setup and before it reads its first input
 - Landlock, ABI 6 or later: no file opens, no signal and no abstract unix socket leaves the process, and TCP connects to the stated ports alone;
 - a seccomp allow list. Each other call kills the process, and the kernel logs the kill: look for `type=SECCOMP` in the audit log, or for `audit:` in `dmesg`, with the number of the call.
 
+Each process starts with an empty environment. The gate alone gets `PATH`, for `ip` and `nft`.
+Standard input and standard output of each process are `/dev/null`, and standard error is a pipe to `rasta`.
+`rasta` copies each line of that pipe to its own standard error, with `rasta NAME: ` before it and each byte outside printable ASCII as `\xNN`. It copies at most 512 bytes of a line and 100 lines of a process, and writes how many it left out.
+No process holds a descriptor of the caller but the file of `--facts` and the claimed sockets, which the opener holds.
+
 A step that fails ends the process and the run, with the step and the kernel's error.
 A kernel with no Landlock, or with an ABI below 6, runs no task.
 `--no-confine` skips the confinement, for debugging alone.
