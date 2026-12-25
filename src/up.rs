@@ -10,6 +10,7 @@ use crate::claim;
 use crate::processes::{self, Event, Plan, Running, Stop, FAILED, GATE, USAGE, WHO};
 use crate::sys;
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::linux::net::SocketAddrExt;
@@ -20,6 +21,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const FORM: &str = "rasta up [--allow A]... [--facts FILE] --at PATH";
+
+/// What the name of the lock of a `PATH` has after the name of `PATH`.
+const LOCK: &str = ".lock";
 
 /// How long the reader of `NOTIFY_SOCKET` has to make room for one message.
 const NOTIFY_WAIT: Duration = Duration::from_secs(5);
@@ -63,7 +67,80 @@ fn parse(args: &[OsString]) -> Result<Up, String> {
     if at.file_name().is_none() || text.ends_with(b"/") || text.ends_with(b"/.") {
         return Err(format!("\"--at {shown}\": the path names no file"));
     }
+    // The island there would replace the lock of another path.
+    if text.ends_with(LOCK.as_bytes()) {
+        return Err(format!(
+            "\"--at {shown}\": a name that ends in \"{LOCK}\" is that of a lock"
+        ));
+    }
     Ok(Up { plan, at })
+}
+
+/// The lock of one `PATH`: the file `PATH.lock`, which one living `rasta up`
+/// holds. The kernel frees the lock of one that it kills, and the file stays
+/// for the next one to take. No process of rasta gets the descriptor.
+struct Lock {
+    path: PathBuf,
+    file: File,
+}
+
+impl Lock {
+    /// Takes the lock of `at`. It waits for no other holder.
+    fn take(at: &Path) -> Result<Lock, String> {
+        let mut path = at.as_os_str().to_os_string();
+        path.push(LOCK);
+        let path = PathBuf::from(path);
+        let shown = path.display();
+        let failed = |e: io::Error| format!("{shown}: {e}");
+        loop {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+                .open(&path)
+                .map_err(failed)?;
+            // The end removes the file, so it is one that rasta can have made.
+            let found = file.metadata().map_err(failed)?;
+            if !found.is_file() || found.len() != 0 || found.uid() != sys::euid() {
+                return Err(format!(
+                    "{shown} exists, and is no empty file of the user of \"rasta up\""
+                ));
+            }
+            if !sys::lock(file.as_fd()).map_err(failed)? {
+                return Err(format!(
+                    "another \"rasta up\" holds {}: it has locked {shown}",
+                    at.display()
+                ));
+            }
+            // Between the open and the lock, a holder can end and remove the
+            // file. The next one then makes and locks another.
+            if names(&path, &file).map_err(failed)? {
+                return Ok(Lock { path, file });
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    /// Removes the file, and then frees the lock. A file that somebody else
+    /// put at the path stays.
+    fn drop(&mut self) {
+        if names(&self.path, &self.file).unwrap_or(false) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// True when `path` is this open file.
+fn names(path: &Path, file: &File) -> io::Result<bool> {
+    let held = file.metadata()?;
+    match std::fs::symlink_metadata(path) {
+        Ok(found) => Ok((found.dev(), found.ino()) == (held.dev(), held.ino())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Makes `path` free. It takes away a mount of a network namespace, which a
@@ -167,7 +244,8 @@ fn hold(running: &mut Running) -> Result<(), String> {
 }
 
 /// Makes the island and holds it until the end. When it returns, no process,
-/// no claimed port and no `PATH` is left. An error is the reason of the end.
+/// no claimed port, no `PATH` and no lock is left. An error is the reason of
+/// the end.
 fn supervise(up: &Up) -> Result<(), String> {
     // This thread holds the signals back before it makes any other, so one
     // thread alone takes them. A signal that the caller ignores, such as
@@ -181,11 +259,14 @@ fn supervise(up: &Up) -> Result<(), String> {
     if !directory.is_dir() {
         return Err(format!("{} is no directory", directory.display()));
     }
-    // What a killed `rasta up` left goes first: a start that fails later
+    // From here to the return, `PATH` is this process's alone.
+    let _lock = Lock::take(&up.at)?;
+    // The claim comes before any process: a port in use ends the start, and
+    // the file at `PATH` is as it was.
+    let claims = claim::claim(&up.plan.set)?;
+    // What a killed `rasta up` left goes now: a start that fails later
     // leaves no file.
     clear(&up.at)?;
-    // The claim comes before any process: a port in use ends the start.
-    let claims = claim::claim(&up.plan.set)?;
     let mut made = false;
     let started = processes::start(&up.plan, &mut running, &claims).and_then(|()| {
         bind(running.pid(GATE), &up.at, &mut made)
@@ -238,6 +319,7 @@ mod tests {
     use super::*;
     use crate::processes::tests::sleepers;
     use crate::processes::{ALL, MOVER};
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::symlink;
     use std::thread;
 
@@ -292,6 +374,7 @@ mod tests {
             (&["--at", "/run/"], "names no file"),
             (&["--at", "/run/."], "names no file"),
             (&["--at", "/run/.."], "names no file"),
+            (&["--at", "/run/island.lock"], "that of a lock"),
             (&["--at=/x"], "no option of \"rasta up\""),
             (&["--at", "/x", "--no-confine"], "no option of \"rasta up\""),
             (&["--at", "/x", "--", "podman"], "no option of \"rasta up\""),
@@ -304,6 +387,76 @@ mod tests {
             assert!(error.contains(why), "{bad:?}: {error}");
             assert!(!error.contains('\n'));
         }
+    }
+
+    #[test]
+    fn a_path_has_one_holder_and_its_end_removes_the_lock() {
+        let dir = dir("lock");
+        let (at, path) = (dir.join("island"), dir.join("island.lock"));
+        let lock = Lock::take(&at).unwrap();
+        let error = Lock::take(&at).err().expect("two holders");
+        assert!(error.contains("another \"rasta up\" holds"), "{error}");
+        assert!(!error.contains('\n') && path.exists());
+        // The path itself is not touched, and no program that this process
+        // starts gets the descriptor.
+        assert!(!at.exists());
+        let info = format!("/proc/self/fdinfo/{}", lock.file.as_raw_fd());
+        let info = std::fs::read_to_string(info).unwrap();
+        let flags = info.lines().find_map(|line| line.strip_prefix("flags:"));
+        let flags = i32::from_str_radix(flags.unwrap().trim(), 8).unwrap();
+        assert_eq!(flags & libc::O_CLOEXEC, libc::O_CLOEXEC);
+        drop(lock);
+        assert!(!path.exists());
+        // A lock whose file is another's by now leaves that one alone.
+        let lock = Lock::take(&at).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let next = Lock::take(&at).unwrap();
+        drop(lock);
+        assert!(path.exists() && Lock::take(&at).is_err());
+        drop(next);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn many_that_take_and_free_one_lock_never_hold_it_together() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let dir = dir("race");
+        let at = dir.join("island");
+        let (holders, taken) = (AtomicU32::new(0), AtomicU32::new(0));
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..2000 {
+                        if let Ok(lock) = Lock::take(&at) {
+                            assert_eq!(holders.fetch_add(1, Ordering::SeqCst), 0);
+                            taken.fetch_add(1, Ordering::SeqCst);
+                            holders.fetch_sub(1, Ordering::SeqCst);
+                            drop(lock);
+                        }
+                    }
+                });
+            }
+        });
+        assert!(taken.into_inner() > 0);
+        assert!(!dir.join("island.lock").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_lock_file_that_rasta_did_not_make_is_refused_and_stays() {
+        let dir = dir("lock-refuse");
+        let (at, path) = (dir.join("island"), dir.join("island.lock"));
+        std::fs::write(&path, "content").unwrap();
+        assert!(Lock::take(&at).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "content");
+        std::fs::remove_file(&path).unwrap();
+        let empty = dir.join("empty");
+        std::fs::write(&empty, "").unwrap();
+        symlink(&empty, &path).unwrap();
+        assert!(Lock::take(&at).is_err());
+        assert_eq!(std::fs::read_link(&path).unwrap(), empty);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

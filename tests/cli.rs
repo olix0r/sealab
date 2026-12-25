@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -361,11 +362,7 @@ fn up_refuses_a_command_with_the_status_of_a_wrong_usage() {
 }
 
 /// `rasta up` at a new directory, with the island's path in it.
-fn up_in(
-    tag: &str,
-    args: &[&str],
-    prepare: impl Fn(&std::path::Path),
-) -> (Output, std::path::PathBuf) {
+fn up_in(tag: &str, args: &[&str], prepare: impl FnOnce(&Path)) -> (Output, PathBuf) {
     let dir = std::env::temp_dir().join(format!("rasta-test-{}-cli-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -432,7 +429,9 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
     });
     assert_eq!(out.status.code(), Some(3));
     assert!(stderr(&out).contains(&format!("port {port} of the host (tcp) is in use")));
-    assert!(!path.exists() && out.stdout.is_empty());
+    // The claim comes before the island, so the file at the path stays.
+    assert!(path.exists() && out.stdout.is_empty());
+    assert!(!lock_of(&path).exists());
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
     if own_status("CapEff") != "0000000000000000" {
         eprintln!("skip: this test may make an island");
@@ -455,7 +454,7 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
         said.ends_with("rasta: the gate ends before the start is whole\n"),
         "{said}"
     );
-    assert!(!path.exists() && out.stdout.is_empty());
+    assert!(!path.exists() && !lock_of(&path).exists() && out.stdout.is_empty());
     std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
     for process in std::fs::read_dir("/proc").unwrap().flatten() {
         let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();
@@ -526,6 +525,90 @@ fn a_start_that_fails_ends_when_nobody_reads_standard_error() {
     assert_eq!(out.status.code(), Some(3));
     assert!(!path.exists() && out.stdout.is_empty());
     drop(reader);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The file that a `rasta up` at `path` locks.
+fn lock_of(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.lock", path.display()))
+}
+
+#[test]
+fn a_path_that_another_up_holds_is_refused_and_nothing_changes() {
+    if !root_below() {
+        eprintln!("skip: this test needs root of a user namespace");
+        return;
+    }
+    let mut held = None;
+    let (out, path) = up_in("held", &[], |path| {
+        std::fs::write(path, "").unwrap();
+        let lock = std::fs::File::create(lock_of(path)).unwrap();
+        lock.try_lock().unwrap();
+        held = Some(lock);
+    });
+    let said = stderr(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains("another \"rasta up\" holds"), "{said}");
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(path.exists() && lock_of(&path).exists() && out.stdout.is_empty());
+    drop(held);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn a_lock_file_that_nobody_holds_is_taken_and_goes_at_the_end() {
+    if !root_below() || own_status("CapEff") != "0000000000000000" {
+        eprintln!("skip: this test needs root of a user namespace with no capability");
+        return;
+    }
+    // A `rasta up` that the kernel killed leaves both files.
+    let (out, path) = up_in("stale", &[], |path| {
+        std::fs::write(path, "").unwrap();
+        std::fs::write(lock_of(path), "").unwrap();
+    });
+    let said = stderr(&out);
+    assert!(said.contains("the gate ends before"), "{said}");
+    assert!(!path.exists() && !lock_of(&path).exists());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn a_signal_at_any_moment_of_a_start_leaves_nothing() {
+    if !root_below() || own_status("CapEff") != "0000000000000000" {
+        eprintln!("skip: this test needs root of a user namespace with no capability");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rasta-test-{}-cli-moments", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("island");
+    // The opener and the gate have the set on their command lines.
+    let port = 10_000 + std::process::id() as u16 % 10_000;
+    let claim = format!("in tcp {port} from host");
+    for moment in 0..20 {
+        let up = Command::new(env!("CARGO_BIN_EXE_rasta"))
+            .args(["up", "--at", path.to_str().unwrap(), "--allow", &claim])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_micros(500 * moment));
+        // The child has not been waited for, so the number is its own.
+        let _ = Command::new("sh")
+            .args(["-c", "kill -TERM \"$1\"", "sh", &up.id().to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        ends_within(up, 10);
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert!(left.is_empty(), "moment {moment}: {left:?}");
+        for process in std::fs::read_dir("/proc").unwrap().flatten() {
+            let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();
+            let line = String::from_utf8_lossy(&line).into_owned();
+            assert!(!line.contains(&claim), "moment {moment}: {line}");
+        }
+        std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

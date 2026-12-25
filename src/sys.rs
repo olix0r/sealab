@@ -700,6 +700,18 @@ pub fn set_blocking(file: BorrowedFd<'_>) -> io::Result<()> {
     Ok(())
 }
 
+/// Locks this open file for this process alone. `false` says that another
+/// holds it. The kernel frees the lock when the last descriptor of the open
+/// file closes, also when it kills the process.
+pub fn lock(file: BorrowedFd<'_>) -> io::Result<bool> {
+    // SAFETY: the call takes integers alone.
+    match check(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn signal_set(signals: &[c_int]) -> libc::sigset_t {
     // SAFETY: `sigset_t` is plain data, and the two calls write it whole.
     unsafe {

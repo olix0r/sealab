@@ -43,17 +43,23 @@ A supervisor starts it, gives `PATH` to a container as its network namespace, an
   The host shows an empty file there.
 - When `PATH` exists, `rasta up` replaces a mount of a network namespace, or an empty regular file of its own user.
   It refuses anything else with exit 3, also a symbolic link, and leaves it as it is.
-- Two `rasta up` that live at one time need two paths.
-  The second takes the first one's island from `PATH`, and nothing reports it: that is the caller's fault.
-- It claims the ports of the set first, and then starts its four processes.
-  A start that fails exits with 3 and a line on standard error, and leaves no `PATH`, no claimed port and no process.
+- One `PATH` has one living `rasta up`.
+  It locks the file `PATH.lock` before it touches `PATH`, and holds the lock until `PATH` is gone.
+  While another holds the lock, `rasta up` exits with 3 and one line, and changes nothing.
+  An end removes the lock file while it holds the lock.
+  After a `SIGKILL` the file stays with no lock on it, and the next `rasta up` takes it.
+  `PATH.lock` is an empty regular file of the user of `rasta up`: anything else there is refused with exit 3, and stays.
+  So `PATH` itself has no name that ends in `.lock`: that is a refused command, with exit 2.
+- It claims the ports of the set, then makes `PATH` free, and then starts its four processes.
+  A port in use ends the start before that, and what stands at `PATH` stays.
+  A start that fails exits with 3 and a line on standard error, and leaves no island at `PATH`, no lock, no claimed port and no process.
   The last words of a process that fails stand before that line.
 - When each process is confined and the island is bound, it sends `READY=1` to the socket that `NOTIFY_SOCKET` names, when that is set, and then writes the line `ready` to standard output.
   `NOTIFY_SOCKET` is an absolute path, or an abstract name after `@`.
   A message or a line that does not pass is a failed start.
   Standard output gets no other line.
 - `SIGTERM`, `SIGINT`, `SIGQUIT` and `SIGHUP` end it with status 0, during the start too, and also when its caller ignores the signal.
-  It ends its processes, frees the ports and removes `PATH`.
+  It ends its processes, frees the ports and removes `PATH` and its lock.
   A signal to its whole process group does the same: its four processes hold these signals back, and `rasta up` ends them.
 - When one of its processes ends by itself, it ends the others in the same way, and exits with 3 and a line that names the process.
 - It writes the reason of a failed end after its processes, its ports and `PATH` are gone.
@@ -260,7 +266,7 @@ The host must hold `ip` and `nft`.
 - The scripts below `tests/host/` run on a host with podman.
   `tests/host/run.sh` starts each of their containers: it starts `rasta up`, waits for `ready`, runs podman with what the container must be, and ends both.
   It is for these scripts and the walk alone, and checks no option of its caller.
-- `tests/host/up.sh RASTA IMAGE` holds `rasta up` itself: a `PATH` that it refuses; the end at each of the four signals, at a signal to its process group, and at the kill of each of its processes, with no `PATH`, no claimed port and no process left; a port in use; `READY=1` at both kinds of socket; the first connection of a container that starts after `ready`; and a `SIGKILL` under a container that lives on, which then has no way out.
+- `tests/host/up.sh RASTA IMAGE` holds `rasta up` itself: a `PATH` that it refuses; the end at each of the four signals, at a signal to its process group, and at the kill of each of its processes, with no `PATH`, no claimed port and no process left; the same with a standard error that nobody reads; a signal at 20 moments of a start; a port in use, and a second `rasta up` at the `PATH` of a living one, whose container still fetches; `READY=1` at both kinds of socket; the first connection of a container that starts after `ready`; and a `SIGKILL` under a container that lives on, which then has no way out.
 - `tests/host/slice1.sh RASTA IMAGE` holds steps 1, 2 and 3 of "Done" in RFC 0001.
 - `tests/host/slice3.sh RASTA RASTA_MISBEHAVE IMAGE` runs `slice1.sh`, and holds step 8: the mover, the confinement and the descriptors of each process, and the build that misbehaves. `RASTA_MISBEHAVE` is a binary of `cargo build --release --features misbehave`, from a target directory of its own.
 - `tests/host/slice26.sh RASTA IMAGE` runs alone, and holds step 7 and the profile: one fact for a refused TCP port, a refused UDP port and a ping; the rate of the facts under 1,000 refused connections; and, in a task, the socket families, `unshare(CLONE_NEWUSER)`, `io_uring_setup` and a fetch.

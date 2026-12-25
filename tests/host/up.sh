@@ -106,10 +106,11 @@ ended() {
     ! runs "$1"
 }
 
-# up NAME ARGS...: `rasta up` in the background, with the island NAME. LEAD is
-# a program that starts it, or nothing. The shell under `podman unshare`
-# writes its number, and becomes `rasta up`.
+# up NAME ARGS...: `rasta up` in the background, with the island NAME, or AT
+# when that is set. LEAD is a program that starts it, or nothing. The shell
+# under `podman unshare` writes its number, and becomes `rasta up`.
 LEAD=
+AT=
 up() {
     name=$1
     shift
@@ -117,7 +118,7 @@ up() {
     # The words in single quotes are for the shell below.
     # shellcheck disable=SC2016
     $LEAD podman unshare sh -c 'echo "$$" >"$1"; shift; exec "$@"' sh "$WORK/$name.pid" \
-        "$RASTA" up --at "$DIR/$name" --facts "$WORK/$name.facts" "$@" \
+        "$RASTA" up --at "$DIR/${AT:-$name}" --facts "$WORK/$name.facts" "$@" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null &
     STARTED=$!
 }
@@ -175,10 +176,13 @@ four_ended() {
     return 0
 }
 
-# nothing WHAT NAME: the checks after an end: no path, no port, no process.
+# nothing WHAT NAME: the checks after an end: no path, no lock, no port, no
+# process.
 nothing() {
     WHY="there is: $(there "$2" | tr '\n' ' ')"
     check "$1: no PATH is left, on the host and in podman's mount namespace" [ -z "$(there "$2")" ]
+    WHY="the file $2.lock is there"
+    check "$1: no PATH.lock is left" [ ! -e "$DIR/$2.lock" ]
     WHY="ss shows: $(holders "$CLAIM" | tr '\n' ' ')"
     check "$1: no socket of the host holds port $CLAIM" [ -z "$(holders "$CLAIM")" ]
     WHY="the processes were: $FOUR"
@@ -329,8 +333,8 @@ if starts first --allow "$CLAIMS"; then
     up second --allow "in tcp $CLAIM from host"
     waits
     WHY="it exits $STATUS and says: $(said second); there is: $(there second | tr '\n' ' ')"
-    check "a port in use: the second rasta up exits 3, names the port, is not ready, and leaves no PATH" \
-        sh -c "[ $STATUS -eq 3 ] && grep -q 'port $CLAIM of the host (tcp) is in use' '$WORK/second.err' && [ ! -s '$WORK/second.out' ] && [ ! -e '$DIR/second' ]"
+    check "a port in use: the second rasta up exits 3, names the port, is not ready, and leaves the file at its PATH and no lock" \
+        sh -c "[ $STATUS -eq 3 ] && grep -q 'port $CLAIM of the host (tcp) is in use' '$WORK/second.err' && [ ! -s '$WORK/second.out' ] && [ -f '$DIR/second' ] && [ ! -e '$DIR/second.lock' ]"
     STARTED=$first PID=$first_pid FOUR=$first_four
     WHY="the first is gone, and said: $(said first)"
     check "a port in use: the first rasta up lives on" runs "$PID"
@@ -339,6 +343,75 @@ if starts first --allow "$CLAIMS"; then
 else
     waits
     not_ok "a port in use: the first rasta up is ready" "it exits $STATUS and says: $(said first)"
+fi
+
+# --- 4b. A signal at 20 moments of a start, from its first moment until a
+# little after "ready". The first start gives the length of one.
+milliseconds() {
+    echo $(($(date +%s%N) / 1000000))
+}
+has_number() {
+    [ -s "$WORK/moment.pid" ] || ended "$STARTED"
+}
+# number: waits for the number of the last `up moment`, in PID.
+number() {
+    left=1000
+    until has_number || [ "$left" -eq 0 ]; do
+        left=$((left - 1))
+        sleep 0.01
+    done
+    PID=$(cat "$WORK/moment.pid")
+}
+up moment --allow "$CLAIMS"
+number
+begin=$(milliseconds)
+until ready_or_ended moment; do
+    sleep 0.01
+done
+length=$(($(milliseconds) - begin))
+if says_ready moment; then
+    kill -TERM "$PID"
+    waits
+    good=0 whole=0 bad=
+    for moment in $(seq 0 19); do
+        up moment --allow "$CLAIMS"
+        number
+        wait_ms=$((length * moment / 17))
+        sleep "$((wait_ms / 1000)).$(printf %03d $((wait_ms % 1000)))"
+        says_ready moment && whole=$((whole + 1))
+        kill -TERM "$PID" 2>/dev/null
+        # Each child that it has until its end.
+        FOUR=
+        left=1000
+        while runs "$PID" && [ "$left" -gt 0 ]; do
+            FOUR="$FOUR $(pgrep -P "$PID" | tr '\n' ' ')"
+            left=$((left - 1))
+            sleep 0.01
+        done
+        waits
+        found=
+        # Before `rasta up` holds the signals back, SIGTERM kills it, and it
+        # has touched nothing. Podman gives 255 for that, and a shell 143.
+        case $STATUS in
+            0 | 143 | 255) ;;
+            *) found="exit $STATUS, $(said moment)" ;;
+        esac
+        [ -z "$(there moment)" ] || found="$found PATH"
+        [ ! -e "$DIR/moment.lock" ] || found="$found PATH.lock"
+        [ -z "$(holders "$CLAIM")" ] || found="$found a socket at port $CLAIM"
+        four_ended || found="$found a process of $FOUR"
+        if [ -z "$found" ]; then
+            good=$((good + 1))
+        else
+            bad="$bad; after $wait_ms ms: $found"
+        fi
+    done
+    echo "# note: a start takes $length ms, and $whole of the 20 signals came after \"ready\""
+    WHY="$good of 20 are good$bad"
+    check "a signal at 20 moments of a start: no process, port, PATH or lock is left" [ "$good" -eq 20 ]
+else
+    waits
+    not_ok "a signal at 20 moments of a start: rasta up is ready" "it exits $STATUS and says: $(said moment)"
 fi
 
 # --- 5. NOTIFY_SOCKET: a path, and an abstract name. The reader is a container
@@ -438,6 +511,63 @@ WHY="$passed of 5 pass; the last gave: $(tail -n 2 "$WORK/once-5.got" 2>/dev/nul
 check "ready: the first connection of a container that starts after \"ready\" passes, in 5 of 5 islands" \
     [ "$passed" -eq 5 ]
 
+# A second `rasta up` at the path of a living one. The container of the first
+# connects, waits for a file, and connects again.
+mkdir "$WORK/second"
+if starts live --allow "out tcp to host:$PORT, $CLAIMS"; then
+    first=$STARTED first_pid=$PID first_four=$FOUR
+    join live live -v "$WORK/second:/word:ro" "$IMAGE" python3 -c '
+import os, socket, sys, time
+def fetch(name):
+    s = socket.socket()
+    s.settimeout(5)
+    try:
+        s.connect(("10.255.255.1", int(sys.argv[1])))
+        print(name, s.recv(16).decode(), flush=True)
+    except OSError as e:
+        print(name, "fails", type(e).__name__, flush=True)
+fetch("before")
+until = time.monotonic() + 60
+while not os.path.exists("/word/go") and time.monotonic() < until:
+    time.sleep(0.05)
+fetch("after")
+' "$PORT" >"$WORK/live.got" 2>&1 &
+    container=$!
+    fetched() {
+        grep -q '^before' "$WORK/live.got" || ended "$container"
+    }
+    until_true 300 fetched
+    island=$(podman unshare stat -c '%d %i' "$DIR/live" 2>&1)
+    # The first set claims nothing, and the second claims the port of the first.
+    for round in free claimed; do
+        # `waits` kills the process PID at its bound, and the first one stays.
+        AT=live PID=
+        case $round in
+            free) up "live-$round" --allow "out tcp to public:443" ;;
+            claimed) up "live-$round" --allow "$CLAIMS" ;;
+        esac
+        AT=
+        waits
+        now=$(podman unshare stat -c '%d %i' "$DIR/live" 2>&1)
+        WHY="it exits $STATUS and says: $(said "live-$round"); PATH was \"$island\" and is \"$now\""
+        check "a living PATH: a second rasta up with a $round port exits 3 with one line, and leaves the PATH and the lock of the first" \
+            sh -c "[ $STATUS -eq 3 ] && [ ! -s '$WORK/live-$round.out' ] && [ \"\$(wc -l <'$WORK/live-$round.err')\" -eq 1 ] && grep -q 'another \"rasta up\" holds' '$WORK/live-$round.err' && [ '$now' = '$island' ] && [ -e '$DIR/live.lock' ]"
+    done
+    touch "$WORK/second/go"
+    until_true 300 ended "$container" || podman rm -f "rastatryup-live-$$" >/dev/null 2>&1
+    wait "$container" 2>/dev/null
+    STARTED=$first PID=$first_pid FOUR=$first_four
+    WHY="the container gave: $(tr '\n' ' ' <"$WORK/live.got")"
+    check "a living PATH: the container of the first fetches before and after" \
+        sh -c "grep -q '^before pong$' '$WORK/live.got' && grep -q '^after pong$' '$WORK/live.got'"
+    kill -TERM "$PID" 2>/dev/null
+    waits
+    nothing "a living PATH, and the end of its rasta up" live
+else
+    waits
+    not_ok "a living PATH: rasta up is ready" "it exits $STATUS and says: $(said live)"
+fi
+
 # --- 7. SIGKILL of `rasta up` under a container that lives on. The container
 # holds a connection to the host, waits for a file, and then tries each way
 # out that the set gave it.
@@ -527,5 +657,8 @@ else
     waits
     not_ok "SIGKILL: rasta up is ready" "it exits $STATUS and says: $(said killed)"
 fi
+
+WHY="there is: $(cd "$DIR" && echo *.lock)"
+check "no rasta up of this script leaves a lock" sh -c "! ls '$DIR' | grep -q '\.lock\$'"
 
 exit "$FAILED"
