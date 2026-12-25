@@ -22,6 +22,17 @@ pub const BIG: usize = 64 + MAX_DATAGRAM;
 /// The most addresses in one answer between two processes.
 pub const MAX_ADDRS: usize = 32;
 
+/// What the gate keeps of a packet that the island's table refused, beside
+/// its destination address: the protocol, and the destination port when the
+/// protocol has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Packet {
+    Tcp(u16),
+    Udp(u16),
+    /// Another protocol, or a packet whose port the gate did not read.
+    Other,
+}
+
 /// A record toward the host: from the gate to the opener, and from the opener to the resolver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Up {
@@ -49,6 +60,9 @@ pub enum Up {
     /// The gate has no socket for the opener's request `id`: the task does
     /// not listen, or the island binds no such peer.
     InNone { id: u32 },
+    /// The island's table refused a packet of the task to `addr`. The record
+    /// belongs to no request, and the place of its number holds 0.
+    Refused { addr: IpAddr, packet: Packet },
 }
 
 /// A record toward the task: from the opener to the gate, and from the resolver to the opener.
@@ -314,6 +328,20 @@ impl Up {
                 out.push(8);
                 out.extend_from_slice(&id.to_be_bytes());
             }
+            Up::Refused { addr, packet } => {
+                out.push(9);
+                out.extend_from_slice(&0u32.to_be_bytes());
+                let (kind, port) = match packet {
+                    Packet::Other => (0, None),
+                    Packet::Tcp(port) => (1, Some(port)),
+                    Packet::Udp(port) => (2, Some(port)),
+                };
+                out.push(kind);
+                put_addr(&mut out, addr);
+                if let Some(port) = port {
+                    out.extend_from_slice(&port.to_be_bytes());
+                }
+            }
         }
         out
     }
@@ -355,6 +383,17 @@ impl Up {
             },
             7 => Up::InSock { id },
             8 => Up::InNone { id },
+            9 if id == 0 => {
+                let kind = r.u8()?;
+                let addr = r.addr()?;
+                let packet = match kind {
+                    0 => Packet::Other,
+                    1 => Packet::Tcp(r.u16()?),
+                    2 => Packet::Udp(r.u16()?),
+                    _ => return Err(BadRecord),
+                };
+                Up::Refused { addr, packet }
+            }
             _ => return Err(BadRecord),
         };
         r.end(record)
@@ -647,7 +686,41 @@ mod tests {
             },
             Up::InSock { id: 7 },
             Up::InNone { id: 8 },
+            Up::Refused {
+                addr: "1.1.1.1".parse().unwrap(),
+                packet: Packet::Tcp(22),
+            },
+            Up::Refused {
+                addr: "2001:db8::7".parse().unwrap(),
+                packet: Packet::Udp(65535),
+            },
+            Up::Refused {
+                addr: "9.9.9.9".parse().unwrap(),
+                packet: Packet::Other,
+            },
         ]
+    }
+
+    #[test]
+    fn a_refused_packet_has_a_port_when_its_protocol_has_one() {
+        let refused = |rest: &[u8]| Up::decode(&[&[9u8, 0, 0, 0, 0][..], rest].concat());
+        assert_eq!(
+            refused(&[1, 4, 1, 1, 1, 1, 0, 22]),
+            Ok(Up::Refused {
+                addr: "1.1.1.1".parse().unwrap(),
+                packet: Packet::Tcp(22)
+            })
+        );
+        assert!(refused(&[0, 4, 1, 1, 1, 1]).is_ok());
+        // A port with no protocol for it, a protocol that is none, and a
+        // number of a request, which a refusal lacks.
+        assert_eq!(refused(&[0, 4, 1, 1, 1, 1, 0, 22]), Err(BadRecord));
+        assert_eq!(refused(&[3, 4, 1, 1, 1, 1, 0, 22]), Err(BadRecord));
+        assert_eq!(refused(&[1, 4, 1, 1, 1, 1]), Err(BadRecord));
+        assert_eq!(
+            Up::decode(&[9, 0, 0, 0, 1, 1, 4, 1, 1, 1, 1, 0, 22]),
+            Err(BadRecord)
+        );
     }
 
     fn downs() -> Vec<Down> {

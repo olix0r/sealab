@@ -11,6 +11,7 @@ use crate::dns::{self, NoQuestion, Question};
 use crate::hello::{self, Found};
 use crate::island::{self, Families, Listeners};
 use crate::join::reset;
+use crate::refused::Log;
 use crate::sys;
 use crate::wire::{Chan, Down, Up, MAX_DATAGRAM};
 use socket2::{Domain, Socket, Type};
@@ -670,6 +671,23 @@ impl Gate {
         });
     }
 
+    /// Starts the thread that reads the log of the island's table, and tells
+    /// the opener each refused packet of the task. The thread never waits
+    /// for the opener: with a full queue, the refusal is dropped. The rate of
+    /// the table's log bounds what the thread reads.
+    pub fn refusals(self: &Arc<Self>, log: Log) -> io::Result<()> {
+        let me = Arc::clone(self);
+        thread::Builder::new().spawn(move || {
+            while let Ok(refused) = log.read() {
+                for (addr, packet) in refused {
+                    let record = Up::Refused { addr, packet };
+                    let _ = me.queue.try_send(Queued::Record(record));
+                }
+            }
+        })?;
+        Ok(())
+    }
+
     /// Serves the island until the opener is gone.
     pub fn serve(self: &Arc<Self>, listeners: Listeners) -> io::Result<()> {
         for listener in listeners.tcp {
@@ -717,6 +735,9 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     sys::unshare_net().map_err(|e| format!("the island's namespace: {e}"))?;
     island::make(&set, families).map_err(|e| format!("the island: {e}"))?;
     let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
+    // The socket of the table's log. The gate's filter permits no socket of
+    // netlink, so this one is made here, and its thread starts behind the walls.
+    let log = Log::open().map_err(|e| format!("the log of the island's table: {e}"))?;
     // A connection that waits costs one descriptor. The opener says what the
     // bound is when the limit lowers it.
     let limit = sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
@@ -725,7 +746,9 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     drop(ready);
     let mut gate = Gate::new(opener);
     gate.most = crate::opener::openings(limit);
-    Arc::new(gate).serve(listeners).map_err(|e| e.to_string())
+    let gate = Arc::new(gate);
+    gate.refusals(log).map_err(|e| e.to_string())?;
+    gate.serve(listeners).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -995,6 +1018,34 @@ mod tests {
 
     fn up(opener: &Chan) -> Up {
         Up::decode(&opener.recv().unwrap().expect("the gate is gone").0).unwrap()
+    }
+
+    #[test]
+    fn the_gate_tells_the_opener_each_packet_that_the_table_refused() {
+        use crate::refused::tests::{message, ports, v4};
+        use crate::wire::Packet;
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let gate = Arc::new(Gate::new(gate_end));
+        // A socket of datagrams stands for the log socket of the kernel.
+        let (kernel, log) = Socket::pair(Domain::UNIX, Type::DGRAM, None).unwrap();
+        gate.refusals(crate::refused::Log::of(log.into())).unwrap();
+        let tcp = v4(6, [1, 1, 1, 1], 0, 0, &ports(22));
+        let udp = v4(17, [9, 9, 9, 9], 0, 0, &ports(123));
+        let ping = v4(1, [8, 8, 8, 8], 0, 0, &[8, 0, 0, 0, 0, 1, 0, 1]);
+        kernel.send(&message(libc::AF_INET, true, &tcp)).unwrap();
+        // The kernel's own packet, and bytes that are no message.
+        kernel.send(&message(libc::AF_INET, false, &ping)).unwrap();
+        kernel.send(&[7u8; 40]).unwrap();
+        kernel.send(&message(libc::AF_INET, true, &udp)).unwrap();
+        kernel.send(&message(libc::AF_INET, true, &ping)).unwrap();
+        for (addr, packet) in [
+            ("1.1.1.1", Packet::Tcp(22)),
+            ("9.9.9.9", Packet::Udp(123)),
+            ("8.8.8.8", Packet::Other),
+        ] {
+            let addr = addr.parse().unwrap();
+            assert_eq!(up(&opener), Up::Refused { addr, packet });
+        }
     }
 
     #[test]

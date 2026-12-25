@@ -24,7 +24,7 @@ use crate::name::Name;
 use crate::netlink::Routes;
 use crate::resolver;
 use crate::sys;
-use crate::wire::{Chan, Down, Move, Moved, ToMover, Up, MAX_DATAGRAM};
+use crate::wire::{Chan, Down, Move, Moved, Packet, ToMover, Up, MAX_DATAGRAM};
 use serde_json::Value;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -680,6 +680,29 @@ impl Opener {
             || (live < self.most + OVER
                 && self.flows_live.load(Ordering::SeqCst) > 0
                 && self.mover.send(&ToMover::Evict.encode()).is_ok())
+    }
+
+    /// The fact of a packet that the island's table refused. The table
+    /// refuses what goes to a port, or by a protocol, that no allowance
+    /// names, and `by` says that no decision of the opener stands behind
+    /// the fact. A protocol with no port gives no member `port`.
+    fn refused_by_table(&self, addr: IpAddr, packet: Packet) {
+        let (proto, port) = match packet {
+            Packet::Tcp(port) => ("tcp", Some(port)),
+            Packet::Udp(port) => ("udp", Some(port)),
+            Packet::Other => ("other", None),
+        };
+        let mut fields: Vec<(&str, Value)> = vec![
+            ("dir", "out".into()),
+            ("proto", proto.into()),
+            ("addr", plain(addr).to_string().into()),
+        ];
+        if let Some(port) = port {
+            fields.push(("port", port.into()));
+        }
+        fields.push(("why", Why::NoAllowance.text().into()));
+        fields.push(("by", "table".into()));
+        self.facts.refusal("refuse", &fields);
     }
 
     /// The fact of a refusal that concerns a peer or a flow.
@@ -1427,6 +1450,7 @@ impl Opener {
                         }
                     }
                 }
+                Up::Refused { addr, packet } => self.refused_by_table(addr, packet),
                 Up::Ask { id, qtype, name } => {
                     let me = Arc::clone(self);
                     let busy = self.questions.fetch_add(1, Ordering::SeqCst) >= MAX_QUESTIONS;
@@ -2970,5 +2994,71 @@ pub mod tests {
         ] {
             assert_eq!(refusal[key], value, "{key}");
         }
+    }
+    #[test]
+    fn a_refusal_of_the_table_is_a_fact_under_the_rate() {
+        let bench = bench("out tls to public:443", "table");
+        for (addr, packet) in [
+            ("1.1.1.1", Packet::Tcp(22)),
+            ("::ffff:9.9.9.9", Packet::Udp(123)),
+            ("2001:db8::7", Packet::Other),
+        ] {
+            bench.send(Up::Refused {
+                addr: addr.parse().unwrap(),
+                packet,
+            });
+        }
+        bench.facts_of("refuse", 3);
+        let text = std::fs::read_to_string(&bench.facts).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        // The members stand in this order after the time.
+        let rest = "\"why\":\"no-allowance\",\"by\":\"table\"}";
+        for (line, members) in [
+            (
+                lines[0],
+                "\"ev\":\"refuse\",\"dir\":\"out\",\"proto\":\"tcp\",\"addr\":\"1.1.1.1\",\"port\":22,",
+            ),
+            (
+                lines[1],
+                "\"dir\":\"out\",\"proto\":\"udp\",\"addr\":\"9.9.9.9\",\"port\":123,",
+            ),
+            // A protocol with no port has no member `port`.
+            (
+                lines[2],
+                "\"dir\":\"out\",\"proto\":\"other\",\"addr\":\"2001:db8::7\",",
+            ),
+        ] {
+            assert!(line.ends_with(&format!("{members}{rest}")), "{line}");
+        }
+        // More refusals than the rate permits: a fact counts those left out.
+        for port in 0..1000 {
+            bench.send(Up::Refused {
+                addr: "1.1.1.1".parse().unwrap(),
+                packet: Packet::Tcp(port),
+            });
+        }
+        // The rate permits one more after a moment, and the count stands before it.
+        thread::sleep(Duration::from_millis(400));
+        bench.send(Up::Refused {
+            addr: "1.1.1.1".parse().unwrap(),
+            packet: Packet::Tcp(65535),
+        });
+        let mut facts = Vec::new();
+        for _ in 0..400 {
+            facts = bench.facts_of("refuse", 4);
+            if facts.iter().any(|fact| fact["port"] == 65535) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let written = facts.iter().filter(|fact| fact["by"] == "table").count();
+        let left_out: Vec<u64> = facts
+            .iter()
+            .filter(|fact| fact["why"] == "left-out")
+            .map(|fact| fact["count"].as_u64().unwrap())
+            .collect();
+        assert!((50..=150).contains(&written), "{written}");
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        assert_eq!(written as u64 + left_out[0], 1004);
     }
 }
