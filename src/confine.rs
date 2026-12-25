@@ -1,0 +1,849 @@
+//! The confinement of each process: what it may still do after its setup.
+//!
+//! A process calls `confine` once, with one thread, before it reads its first
+//! input. The steps, in their order: one arena for the allocator, no new
+//! privileges, Landlock, the capabilities, no dump, seccomp. A step that fails
+//! ends the process, and the error names the step and holds the kernel's own
+//! words.
+//!
+//! The seccomp filter is the outer wall: it kills on each call that the list of
+//! the process lacks. Landlock stands behind it, and holds what a filter
+//! cannot say: the port of a TCP connection, and the files, should a later
+//! change of a list let a call through.
+
+#![forbid(unsafe_code)]
+
+use crate::allow::Ports;
+use crate::seccomp::{self, Arg, Rule};
+use crate::sys;
+use std::os::fd::AsFd;
+
+/// The four processes that confine themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Gate,
+    Opener,
+    Mover,
+    Resolver,
+}
+
+impl Who {
+    #[cfg(test)]
+    pub const ALL: [Who; 4] = [Who::Gate, Who::Opener, Who::Mover, Who::Resolver];
+
+    #[cfg(any(test, feature = "misbehave"))]
+    pub fn name(self) -> &'static str {
+        match self {
+            Who::Gate => "gate",
+            Who::Opener => "opener",
+            Who::Mover => "mover",
+            Who::Resolver => "resolver",
+        }
+    }
+
+    /// The one capability that the process keeps. The gate makes transparent
+    /// sockets in the island for as long as it runs.
+    fn capability(self) -> Option<u32> {
+        match self {
+            Who::Gate => Some(sys::CAP_NET_ADMIN),
+            _ => None,
+        }
+    }
+
+    /// True when Landlock handles TCP connect and TCP bind for the process.
+    /// The gate never leaves the island, so Landlock leaves its network alone.
+    fn landlock_net(self) -> bool {
+        self != Who::Gate
+    }
+}
+
+/// The lowest Landlock ABI that has the scopes.
+const LANDLOCK_ABI: u32 = 6;
+
+/// `LANDLOCK_ACCESS_NET_BIND_TCP`, `LANDLOCK_ACCESS_NET_CONNECT_TCP`, and both
+/// scopes: abstract unix sockets and signals.
+const NET_BIND_TCP: u64 = 1;
+const NET_CONNECT_TCP: u64 = 2;
+const SCOPES: u64 = 3;
+
+/// The opener dials a nameserver over TCP for a truncated answer, so
+/// Landlock permits the port of DNS on each address. The decision refuses it
+/// for a task.
+use crate::decide::DNS_PORT;
+
+/// The flags of `clone` with which glibc makes a thread, and no process:
+/// `CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD |
+/// CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID`.
+const THREAD_FLAGS: u32 = 0x003d_0f00;
+
+/// The flags of a socket's type that say nothing of its kind.
+const TYPE_FLAGS: u32 = (libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK) as u32;
+
+/// The calls that a Rust program with threads makes, whatever it does: memory,
+/// futex, clock, exit, the return from a signal, `read`, `write`, `close`.
+fn plain() -> Vec<Rule> {
+    let no_exec = |nr| Rule::When(nr, vec![vec![Arg::Bits(2, libc::PROT_EXEC as u32, 0)]]);
+    let mut rules = vec![
+        Rule::Any(libc::SYS_read),
+        Rule::Any(libc::SYS_write),
+        Rule::Any(libc::SYS_close),
+        Rule::Any(libc::SYS_futex),
+        // No page of the process becomes code.
+        no_exec(libc::SYS_mmap),
+        no_exec(libc::SYS_mprotect),
+        Rule::Any(libc::SYS_munmap),
+        Rule::Any(libc::SYS_madvise),
+        Rule::Any(libc::SYS_brk),
+        Rule::Any(libc::SYS_mremap),
+        // glibc sets the handler of a signal of its own when a process makes
+        // its first thread.
+        Rule::Any(libc::SYS_rt_sigaction),
+        Rule::Any(libc::SYS_rt_sigprocmask),
+        Rule::Any(libc::SYS_rt_sigreturn),
+        Rule::Any(libc::SYS_sigaltstack),
+        Rule::Any(libc::SYS_clock_gettime),
+        Rule::Any(libc::SYS_clock_nanosleep),
+        // The kernel makes this call itself, to go on with a sleep after a stop.
+        Rule::Any(libc::SYS_restart_syscall),
+        // The channel of the standard library yields when two threads meet in it.
+        Rule::Any(libc::SYS_sched_yield),
+        // glibc's allocator counts the processors when a second thread first
+        // allocates.
+        Rule::Any(libc::SYS_sched_getaffinity),
+        Rule::Any(libc::SYS_rseq),
+        Rule::Any(libc::SYS_set_robust_list),
+        // A filter cannot read the flags of `clone3`, which lie behind a
+        // pointer. glibc takes `ENOSYS` as an old kernel and calls `clone`.
+        Rule::Absent(libc::SYS_clone3),
+        Rule::When(libc::SYS_clone, vec![vec![Arg::Int(0, THREAD_FLAGS)]]),
+        // The standard library asks for the number of each new thread.
+        Rule::Any(libc::SYS_gettid),
+        Rule::Any(libc::SYS_exit),
+        Rule::Any(libc::SYS_exit_group),
+    ];
+    // In a build with debug assertions, the standard library asks whether a
+    // descriptor is open before it closes it. The call reads one flag. The
+    // release build makes no such call, and its lists lack it.
+    if cfg!(debug_assertions) {
+        rules.push(Rule::When(
+            libc::SYS_fcntl,
+            vec![vec![Arg::Int(1, libc::F_GETFD as u32)]],
+        ));
+    }
+    rules
+}
+
+/// A socket of one of these families, of any type.
+fn socket_of_families(families: &[i32]) -> Rule {
+    Rule::When(
+        libc::SYS_socket,
+        families
+            .iter()
+            .map(|family| vec![Arg::Int(0, *family as u32)])
+            .collect(),
+    )
+}
+
+/// A TCP or a UDP socket of IPv4 or IPv6. The protocol is stated, or 0: a
+/// stream socket of another protocol, such as MPTCP, passes Landlock's rule
+/// for a TCP port.
+fn socket_tcp_udp() -> Rule {
+    let mut lists = Vec::new();
+    for family in [libc::AF_INET, libc::AF_INET6] {
+        for (kind, protocol) in [
+            (libc::SOCK_STREAM, libc::IPPROTO_TCP),
+            (libc::SOCK_DGRAM, libc::IPPROTO_UDP),
+        ] {
+            for protocol in [0, protocol] {
+                lists.push(vec![
+                    Arg::Int(0, family as u32),
+                    Arg::Bits(1, !TYPE_FLAGS, kind as u32),
+                    Arg::Int(2, protocol as u32),
+                ]);
+            }
+        }
+    }
+    Rule::When(libc::SYS_socket, lists)
+}
+
+/// `setsockopt` for one option of the level `SOL_SOCKET`.
+fn one_option(name: i32) -> Rule {
+    Rule::When(
+        libc::SYS_setsockopt,
+        vec![vec![
+            Arg::Int(1, libc::SOL_SOCKET as u32),
+            Arg::Int(2, name as u32),
+        ]],
+    )
+}
+
+/// `sendto` with a null address: the socket's own peer gets the bytes.
+fn send_to_peer() -> Rule {
+    Rule::When(libc::SYS_sendto, vec![vec![Arg::Null(4)]])
+}
+
+/// The allow list of a process. `forks` adds what the build that misbehaves
+/// needs for a child of each attempt.
+pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
+    let mut rules = plain();
+    match who {
+        Who::Gate => rules.extend([
+            // The keys of the maps of connections and of questions.
+            Rule::Any(libc::SYS_getrandom),
+            Rule::Any(libc::SYS_accept4),
+            Rule::Any(libc::SYS_recvfrom),
+            Rule::Any(libc::SYS_recvmsg),
+            Rule::Any(libc::SYS_sendmsg),
+            Rule::Any(libc::SYS_sendto),
+            Rule::Any(libc::SYS_getsockname),
+            Rule::Any(libc::SYS_setsockopt),
+            Rule::Any(libc::SYS_shutdown),
+            socket_of_families(&[libc::AF_INET, libc::AF_INET6]),
+            Rule::Any(libc::SYS_bind),
+            Rule::Any(libc::SYS_connect),
+        ]),
+        Who::Opener => rules.extend([
+            socket_tcp_udp(),
+            Rule::Any(libc::SYS_connect),
+            Rule::Any(libc::SYS_getsockopt),
+            Rule::Any(libc::SYS_setsockopt),
+            Rule::Any(libc::SYS_recvmsg),
+            Rule::Any(libc::SYS_sendmsg),
+            Rule::Any(libc::SYS_getsockname),
+            Rule::Any(libc::SYS_getpeername),
+            Rule::Any(libc::SYS_shutdown),
+        ]),
+        Who::Mover => rules.extend([
+            Rule::Any(libc::SYS_recvmsg),
+            // The standard library reads a TCP socket with `recvfrom` and a
+            // null address, and writes it with `sendto` and a null address.
+            Rule::When(libc::SYS_recvfrom, vec![vec![Arg::Null(4)]]),
+            send_to_peer(),
+            // The wait of a thread that the other side lets wait.
+            Rule::Any(libc::SYS_poll),
+            // The reset of a pair.
+            one_option(libc::SO_LINGER),
+            Rule::Any(libc::SYS_shutdown),
+        ]),
+        Who::Resolver => rules.extend([
+            // The id of each question to a nameserver.
+            Rule::Any(libc::SYS_getrandom),
+            Rule::Any(libc::SYS_recvmsg),
+            send_to_peer(),
+            // The time that a nameserver has for its answer.
+            one_option(libc::SO_RCVTIMEO),
+            Rule::Any(libc::SYS_shutdown),
+        ]),
+    }
+    if forks {
+        rules.retain(|rule| rule.number() != libc::SYS_clone);
+        rules.extend([
+            // A thread, or a child that ends with `SIGCHLD` and shares nothing.
+            Rule::When(
+                libc::SYS_clone,
+                vec![
+                    vec![Arg::Int(0, THREAD_FLAGS)],
+                    vec![Arg::Int(0, libc::SIGCHLD as u32)],
+                ],
+            ),
+            Rule::Any(libc::SYS_wait4),
+        ]);
+    }
+    rules
+}
+
+fn step<T>(name: &str, result: std::io::Result<T>) -> Result<T, String> {
+    result.map_err(|error| format!("confinement: {name}: {error}"))
+}
+
+/// The number of threads of this process, as the kernel counts them.
+fn threads() -> std::io::Result<usize> {
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Threads:"))
+        .and_then(|count| count.trim().parse().ok())
+        .ok_or_else(|| std::io::Error::other("/proc/self/status names no count of threads"))
+}
+
+/// Each file access right that this kernel's Landlock knows. The kernel
+/// refuses a rule set with a right that it does not know, so each bit that it
+/// takes alone is a right of its ABI.
+fn file_rights() -> u64 {
+    (0..64)
+        .map(|bit| 1u64 << bit)
+        .filter(|right| sys::landlock_ruleset(*right, 0, 0).is_ok())
+        .fold(0, |all, right| all | right)
+}
+
+/// Puts this thread into a Landlock domain: every file access right handled
+/// and no rule, so no file opens; both scopes, so no signal and no abstract
+/// unix socket leaves the domain; and, but for the gate, TCP bind to no port
+/// and TCP connect to `connect` alone.
+fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
+    let abi = sys::landlock_abi()
+        .map_err(|error| format!("confinement: Landlock: the kernel has none: {error}"))?;
+    if abi < LANDLOCK_ABI {
+        return Err(format!(
+            "confinement: Landlock: the kernel has ABI {abi}, and rasta needs {LANDLOCK_ABI}"
+        ));
+    }
+    let net = if who.landlock_net() {
+        NET_BIND_TCP | NET_CONNECT_TCP
+    } else {
+        0
+    };
+    let ruleset = step(
+        "landlock_create_ruleset",
+        sys::landlock_ruleset(file_rights(), net, SCOPES),
+    )?;
+    if who.landlock_net() {
+        for range in connect {
+            for port in range.lo..=range.hi {
+                step(
+                    "landlock_add_rule",
+                    sys::landlock_allow_port(ruleset.as_fd(), NET_CONNECT_TCP, port),
+                )?;
+            }
+        }
+    }
+    step(
+        "landlock_restrict_self",
+        sys::landlock_restrict(ruleset.as_fd()),
+    )
+}
+
+/// The TCP ports that the opener may connect to: each port that an `out`
+/// allowance of the set names, and the port of DNS.
+pub fn opener_ports(set: &crate::allow::Set) -> Vec<Ports> {
+    let mut ports = crate::island::tcp_ports(set);
+    if !ports
+        .iter()
+        .any(|range| (range.lo..=range.hi).contains(&DNS_PORT))
+    {
+        ports.push(Ports {
+            lo: DNS_PORT,
+            hi: DNS_PORT,
+        });
+    }
+    ports
+}
+
+/// Each step but the filter: no new privileges, Landlock, the capabilities, no dump.
+fn walls(who: Who, connect: &[Ports]) -> Result<(), String> {
+    step("PR_SET_NO_NEW_PRIVS", sys::no_new_privs())?;
+    landlock(who, connect)?;
+    step("PR_CAPBSET_DROP", sys::drop_bounding_capabilities())?;
+    step("capset", sys::keep_capability(who.capability()))?;
+    // A change of capabilities can make a process dumpable again, so this
+    // step follows it.
+    step("PR_SET_DUMPABLE", sys::not_dumpable())
+}
+
+/// Confines this process as `who`. `connect` holds the TCP ports of the
+/// opener, and is empty for each other process. `forks` is true only in the
+/// build that misbehaves.
+pub fn confine(who: Who, connect: &[Ports], forks: bool) -> Result<(), String> {
+    // Landlock and the capabilities belong to a thread. With one thread, they
+    // belong to each thread that the process ever has.
+    match step("the count of threads", threads())? {
+        1 => {}
+        count => {
+            return Err(format!(
+                "confinement: the process has {count} threads, and it must have one"
+            ))
+        }
+    }
+    step("mallopt", sys::one_arena())?;
+    walls(who, connect)?;
+    let program = seccomp::program(&rules(who, forks))
+        .map_err(|error| format!("confinement: the seccomp filter: {error}"))?;
+    step("seccomp", sys::seccomp(&program, false))
+}
+
+/// What each process calls after its setup and before it reads its first
+/// input. Without `on`, which `rasta run --no-confine` gives, the process
+/// stays as it is.
+pub fn enter(who: Who, connect: &[Ports], on: bool) -> Result<(), String> {
+    #[cfg(feature = "misbehave")]
+    {
+        let plan = crate::misbehave::plan(who);
+        if on {
+            confine(who, connect, plan.is_some())?;
+        }
+        if let Some(plan) = plan {
+            plan.run();
+        }
+        Ok(())
+    }
+    #[cfg(not(feature = "misbehave"))]
+    {
+        if on {
+            confine(who, connect, false)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::allow::Set;
+    use crate::seccomp::tests::run;
+    use crate::seccomp::{ALLOW, ARCH_X86_64, KILL};
+
+    /// The action of the filter of `who` for one call.
+    pub fn action(who: Who, nr: i64, args: &[u64]) -> u32 {
+        let mut all = [0u64; 6];
+        all[..args.len()].copy_from_slice(args);
+        let program = seccomp::program(&rules(who, false)).unwrap();
+        run(&program, ARCH_X86_64, nr as u32, all)
+    }
+
+    #[test]
+    fn each_process_is_refused_what_the_design_names() {
+        let never = [
+            libc::SYS_execve,
+            libc::SYS_execveat,
+            libc::SYS_ptrace,
+            libc::SYS_kill,
+            libc::SYS_tkill,
+            libc::SYS_tgkill,
+            libc::SYS_rt_sigqueueinfo,
+            libc::SYS_rt_tgsigqueueinfo,
+            libc::SYS_pidfd_send_signal,
+            libc::SYS_pidfd_open,
+            libc::SYS_setns,
+            libc::SYS_unshare,
+            libc::SYS_mount,
+            libc::SYS_umount2,
+            libc::SYS_open,
+            libc::SYS_openat,
+            libc::SYS_openat2,
+            libc::SYS_creat,
+            libc::SYS_open_by_handle_at,
+            libc::SYS_io_uring_setup,
+            libc::SYS_io_uring_enter,
+            libc::SYS_io_uring_register,
+            libc::SYS_bpf,
+            libc::SYS_process_vm_readv,
+            libc::SYS_process_vm_writev,
+            libc::SYS_ioctl,
+            libc::SYS_fork,
+            libc::SYS_vfork,
+            libc::SYS_prctl,
+            libc::SYS_seccomp,
+            libc::SYS_socketpair,
+            libc::SYS_memfd_create,
+            libc::SYS_dup,
+            libc::SYS_dup2,
+            libc::SYS_dup3,
+            libc::SYS_listen,
+            libc::SYS_accept,
+            libc::SYS_sendmmsg,
+            libc::SYS_capset,
+            libc::SYS_setuid,
+            libc::SYS_chroot,
+            libc::SYS_landlock_restrict_self,
+        ];
+        for who in Who::ALL {
+            for nr in never {
+                assert_eq!(action(who, nr, &[]), KILL, "{} {nr}", who.name());
+            }
+            // A thread passes. A child process and a new namespace do not.
+            assert_eq!(action(who, libc::SYS_clone, &[THREAD_FLAGS as u64]), ALLOW);
+            for flags in [
+                libc::SIGCHLD as u64,
+                THREAD_FLAGS as u64 | libc::CLONE_NEWUSER as u64,
+                THREAD_FLAGS as u64 | libc::CLONE_NEWNET as u64,
+                (THREAD_FLAGS & !(libc::CLONE_THREAD as u32)) as u64,
+                0,
+            ] {
+                assert_eq!(action(who, libc::SYS_clone, &[flags]), KILL, "{flags:x}");
+            }
+            assert_eq!(action(who, libc::SYS_clone3, &[]), 0x0005_0000 | 38);
+            // The one `fcntl` reads a flag, in a build with debug assertions.
+            // No other copies or changes a descriptor.
+            let reads_flag = if cfg!(debug_assertions) { ALLOW } else { KILL };
+            assert_eq!(
+                action(who, libc::SYS_fcntl, &[5, libc::F_GETFD as u64]),
+                reads_flag
+            );
+            for command in [libc::F_DUPFD, libc::F_SETFL, libc::F_SETFD, libc::F_SETOWN] {
+                assert_eq!(action(who, libc::SYS_fcntl, &[5, command as u64]), KILL);
+            }
+            // Memory that is code.
+            let exec = libc::PROT_EXEC as u64;
+            assert_eq!(action(who, libc::SYS_mmap, &[0, 4096, 3]), ALLOW);
+            assert_eq!(action(who, libc::SYS_mmap, &[0, 4096, 3 | exec]), KILL);
+            assert_eq!(action(who, libc::SYS_mprotect, &[0, 4096, exec]), KILL);
+        }
+    }
+
+    #[test]
+    fn sockets_by_process() {
+        let (inet, inet6) = (libc::AF_INET as u64, libc::AF_INET6 as u64);
+        let (stream, dgram) = (libc::SOCK_STREAM as u64, libc::SOCK_DGRAM as u64);
+        let cloexec = libc::SOCK_CLOEXEC as u64;
+        let socket = |who, args: &[u64]| action(who, libc::SYS_socket, args);
+        // The mover and the resolver make no socket and name no address.
+        for who in [Who::Mover, Who::Resolver] {
+            assert_eq!(socket(who, &[inet, stream, 0]), KILL);
+            assert_eq!(socket(who, &[libc::AF_UNIX as u64, stream, 0]), KILL);
+            for nr in [
+                libc::SYS_connect,
+                libc::SYS_bind,
+                libc::SYS_sendmsg,
+                libc::SYS_accept4,
+                libc::SYS_getsockopt,
+            ] {
+                assert_eq!(action(who, nr, &[]), KILL, "{nr}");
+            }
+            assert_eq!(action(who, libc::SYS_sendto, &[5, 1, 1, 0, 0, 0]), ALLOW);
+            assert_eq!(action(who, libc::SYS_sendto, &[5, 1, 1, 0, 4096, 16]), KILL);
+            assert_eq!(action(who, libc::SYS_recvmsg, &[]), ALLOW);
+            assert_eq!(
+                action(who, libc::SYS_recvfrom, &[5, 1, 1, 0, 4096, 4096]),
+                KILL
+            );
+        }
+        assert_eq!(
+            action(Who::Mover, libc::SYS_recvfrom, &[5, 1, 1, 0, 0, 0]),
+            ALLOW
+        );
+        assert_eq!(
+            action(Who::Resolver, libc::SYS_recvfrom, &[5, 1, 1, 0, 0, 0]),
+            KILL
+        );
+        let option = |who, name: i32| {
+            action(
+                who,
+                libc::SYS_setsockopt,
+                &[5, libc::SOL_SOCKET as u64, name as u64],
+            )
+        };
+        assert_eq!(option(Who::Mover, libc::SO_LINGER), ALLOW);
+        assert_eq!(option(Who::Mover, libc::SO_RCVTIMEO), KILL);
+        assert_eq!(option(Who::Mover, libc::SO_BINDTODEVICE), KILL);
+        assert_eq!(option(Who::Resolver, libc::SO_RCVTIMEO), ALLOW);
+        assert_eq!(option(Who::Resolver, libc::SO_LINGER), KILL);
+        let tcp_option = &[5, libc::IPPROTO_TCP as u64, libc::SO_LINGER as u64];
+        assert_eq!(action(Who::Mover, libc::SYS_setsockopt, tcp_option), KILL);
+        // The opener: TCP and UDP of both families, and no other socket.
+        for family in [inet, inet6] {
+            assert_eq!(socket(Who::Opener, &[family, stream | cloexec, 0]), ALLOW);
+            assert_eq!(socket(Who::Opener, &[family, stream, 6]), ALLOW);
+            assert_eq!(socket(Who::Opener, &[family, dgram, 17]), ALLOW);
+            assert_eq!(socket(Who::Opener, &[family, dgram | cloexec, 0]), ALLOW);
+            // MPTCP, SCTP, a ping socket, a raw socket.
+            assert_eq!(socket(Who::Opener, &[family, stream, 262]), KILL);
+            assert_eq!(socket(Who::Opener, &[family, stream, 132]), KILL);
+            assert_eq!(socket(Who::Opener, &[family, dgram, 1]), KILL);
+            assert_eq!(socket(Who::Opener, &[family, dgram, 6]), KILL);
+            assert_eq!(
+                socket(Who::Opener, &[family, libc::SOCK_RAW as u64, 6]),
+                KILL
+            );
+        }
+        for who in [Who::Opener, Who::Gate] {
+            for (family, kind, protocol) in [
+                (libc::AF_UNIX, libc::SOCK_STREAM, 0),
+                (libc::AF_VSOCK, libc::SOCK_STREAM, 0),
+                (libc::AF_PACKET, libc::SOCK_RAW, 0),
+                (libc::AF_NETLINK, libc::SOCK_RAW, libc::NETLINK_NETFILTER),
+                (libc::AF_NETLINK, libc::SOCK_RAW, libc::NETLINK_ROUTE),
+            ] {
+                let args = [family as u64, kind as u64, protocol as u64];
+                assert_eq!(socket(who, &args), KILL, "{} {args:?}", who.name());
+            }
+        }
+        assert_eq!(action(Who::Opener, libc::SYS_bind, &[]), KILL);
+        assert_eq!(action(Who::Opener, libc::SYS_sendto, &[]), KILL);
+        assert_eq!(action(Who::Opener, libc::SYS_accept4, &[]), KILL);
+        assert_eq!(socket(Who::Gate, &[inet, stream, 0]), ALLOW);
+        assert_eq!(socket(Who::Gate, &[inet6, dgram, 0]), ALLOW);
+        assert_eq!(action(Who::Gate, libc::SYS_bind, &[]), ALLOW);
+    }
+
+    #[test]
+    fn the_build_that_misbehaves_adds_a_child_and_its_wait_alone() {
+        for who in Who::ALL {
+            let (plain, forks) = (rules(who, false), rules(who, true));
+            let added: Vec<i64> = forks
+                .iter()
+                .map(Rule::number)
+                .filter(|nr| !plain.iter().any(|rule| rule.number() == *nr))
+                .collect();
+            assert_eq!(added, [libc::SYS_wait4]);
+            let program = seccomp::program(&forks).unwrap();
+            let clone = |flags: u64| {
+                run(
+                    &program,
+                    ARCH_X86_64,
+                    libc::SYS_clone as u32,
+                    [flags, 0, 0, 0, 0, 0],
+                )
+            };
+            assert_eq!(clone(libc::SIGCHLD as u64), ALLOW);
+            assert_eq!(clone(THREAD_FLAGS as u64), ALLOW);
+            assert_eq!(clone((libc::SIGCHLD | libc::CLONE_NEWNET) as u64), KILL);
+        }
+    }
+
+    #[test]
+    fn the_opener_connects_to_the_ports_of_the_set_and_to_dns() {
+        let ports = |set: &str| -> Vec<(u16, u16)> {
+            opener_ports(&Set::parse(set).unwrap())
+                .iter()
+                .map(|range| (range.lo, range.hi))
+                .collect()
+        };
+        assert_eq!(ports(""), [(53, 53)]);
+        assert_eq!(
+            ports("out tls to public:443\nout tcp to host:8000-8002"),
+            [(443, 443), (8000, 8002), (53, 53)]
+        );
+        assert_eq!(ports("out tcp to public:1-65535"), [(1, 65535)]);
+        assert_eq!(ports("out tcp to public:50-60"), [(50, 60)]);
+    }
+
+    /// The variable that makes the test below a child behind the walls: the
+    /// pid of the test, its TCP port, its other TCP port, and the name of its
+    /// abstract unix socket.
+    const BEHIND: &str = "RASTA_TEST_WALLS";
+
+    /// What the child finds behind Landlock, with no seccomp filter before it:
+    /// one line for each thing that is not as the design says.
+    fn behind_the_walls(text: &str) -> Vec<String> {
+        use std::io::ErrorKind::PermissionDenied;
+        use std::os::linux::net::SocketAddrExt;
+        let fields: Vec<&str> = text.split(',').collect();
+        let (parent, allowed, other): (u32, u16, u16) = (
+            fields[0].parse().unwrap(),
+            fields[1].parse().unwrap(),
+            fields[2].parse().unwrap(),
+        );
+        let ports = [Ports {
+            lo: allowed,
+            hi: allowed,
+        }];
+        // A UDP socket from before the walls, as the resolver holds one.
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        if let Err(error) = walls(Who::Opener, &ports) {
+            return vec![error];
+        }
+        let mut wrong = Vec::new();
+        let mut refused = |what: &str, result: std::io::Result<()>| match result {
+            Err(error) if error.kind() == PermissionDenied => {}
+            other => wrong.push(format!("{what}: {other:?}")),
+        };
+        refused("open", std::fs::File::open("/etc/passwd").map(drop));
+        refused("list", std::fs::read_dir("/").map(drop));
+        refused(
+            "create",
+            std::fs::File::create(std::env::temp_dir().join("rasta-walls")).map(drop),
+        );
+        refused(
+            "execute",
+            std::process::Command::new("/bin/true").status().map(drop),
+        );
+        refused("signal", sys::may_signal(parent));
+        refused(
+            "abstract unix socket",
+            std::os::unix::net::SocketAddr::from_abstract_name(fields[3])
+                .and_then(|addr| std::os::unix::net::UnixStream::connect_addr(&addr))
+                .map(drop),
+        );
+        refused(
+            "TCP connect to a port outside the set",
+            std::net::TcpStream::connect(("127.0.0.1", other)).map(drop),
+        );
+        refused(
+            "TCP bind",
+            std::net::TcpListener::bind("127.0.0.1:0").map(drop),
+        );
+        let mut passes = |what: &str, result: std::io::Result<()>| {
+            if let Err(error) = result {
+                wrong.push(format!("{what}: {error}"));
+            }
+        };
+        passes(
+            "TCP connect to the port of the set",
+            std::net::TcpStream::connect(("127.0.0.1", allowed)).map(drop),
+        );
+        // Landlock says nothing of UDP: the filter alone bounds it.
+        passes("UDP", udp.send_to(b"x", ("127.0.0.1", other)).map(drop));
+        passes(
+            "a new UDP socket",
+            std::net::UdpSocket::bind("127.0.0.1:0").map(drop),
+        );
+        wrong
+    }
+
+    /// The seccomp filter kills before Landlock answers, so no other test
+    /// shows what Landlock holds. This one runs a child with each step but
+    /// the filter.
+    #[test]
+    fn landlock_holds_files_signals_and_tcp_ports() {
+        use std::os::linux::net::SocketAddrExt;
+        if let Ok(text) = std::env::var(BEHIND) {
+            let wrong = behind_the_walls(&text);
+            for line in &wrong {
+                eprintln!("{line}");
+            }
+            eprintln!("behind the walls: {} wrong", wrong.len());
+            std::process::exit(wrong.len().min(100) as i32);
+        }
+        let allowed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let name = format!("rasta-walls-{}", std::process::id());
+        let addr = std::os::unix::net::SocketAddr::from_abstract_name(&name).unwrap();
+        let _unix = std::os::unix::net::UnixListener::bind_addr(&addr).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "confine::tests::landlock_holds_files_signals_and_tcp_ports",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(
+                BEHIND,
+                format!(
+                    "{},{},{},{name}",
+                    std::process::id(),
+                    allowed.local_addr().unwrap().port(),
+                    other.local_addr().unwrap().port()
+                ),
+            )
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        // The child ran this test, and no other end gave the status.
+        assert!(said.contains("behind the walls: 0 wrong"), "{said}");
+    }
+
+    #[test]
+    fn a_kernel_with_this_landlock_gives_each_file_right() {
+        // ABI 6 has sixteen file access rights. A later ABI has no fewer.
+        let abi = sys::landlock_abi().unwrap();
+        assert!(abi >= LANDLOCK_ABI, "{abi}");
+        let rights = file_rights();
+        assert_eq!(rights & 0xffff, 0xffff, "{rights:x}");
+    }
+
+    #[test]
+    fn a_process_with_more_than_one_thread_is_not_confined() {
+        // The test harness has threads. The first step refuses, and changes nothing.
+        let error = confine(Who::Mover, &[], false).unwrap_err();
+        assert!(
+            error.starts_with("confinement: the process has "),
+            "{error}"
+        );
+        assert!(std::fs::File::open("/proc/self/status").is_ok());
+    }
+
+    /// The name of each call that a list holds.
+    fn name(nr: i64) -> &'static str {
+        const NAMES: [(i64, &str); 43] = [
+            (libc::SYS_read, "read"),
+            (libc::SYS_write, "write"),
+            (libc::SYS_close, "close"),
+            (libc::SYS_futex, "futex"),
+            (libc::SYS_mmap, "mmap"),
+            (libc::SYS_mprotect, "mprotect"),
+            (libc::SYS_munmap, "munmap"),
+            (libc::SYS_madvise, "madvise"),
+            (libc::SYS_brk, "brk"),
+            (libc::SYS_mremap, "mremap"),
+            (libc::SYS_rt_sigaction, "rt_sigaction"),
+            (libc::SYS_rt_sigprocmask, "rt_sigprocmask"),
+            (libc::SYS_rt_sigreturn, "rt_sigreturn"),
+            (libc::SYS_sigaltstack, "sigaltstack"),
+            (libc::SYS_clock_gettime, "clock_gettime"),
+            (libc::SYS_clock_nanosleep, "clock_nanosleep"),
+            (libc::SYS_restart_syscall, "restart_syscall"),
+            (libc::SYS_sched_yield, "sched_yield"),
+            (libc::SYS_sched_getaffinity, "sched_getaffinity"),
+            (libc::SYS_getrandom, "getrandom"),
+            (libc::SYS_rseq, "rseq"),
+            (libc::SYS_set_robust_list, "set_robust_list"),
+            (libc::SYS_clone3, "clone3"),
+            (libc::SYS_clone, "clone"),
+            (libc::SYS_gettid, "gettid"),
+            (libc::SYS_exit, "exit"),
+            (libc::SYS_exit_group, "exit_group"),
+            (libc::SYS_fcntl, "fcntl"),
+            (libc::SYS_accept4, "accept4"),
+            (libc::SYS_recvfrom, "recvfrom"),
+            (libc::SYS_recvmsg, "recvmsg"),
+            (libc::SYS_sendmsg, "sendmsg"),
+            (libc::SYS_sendto, "sendto"),
+            (libc::SYS_getsockname, "getsockname"),
+            (libc::SYS_getpeername, "getpeername"),
+            (libc::SYS_getsockopt, "getsockopt"),
+            (libc::SYS_setsockopt, "setsockopt"),
+            (libc::SYS_shutdown, "shutdown"),
+            (libc::SYS_socket, "socket"),
+            (libc::SYS_bind, "bind"),
+            (libc::SYS_connect, "connect"),
+            (libc::SYS_wait4, "wait4"),
+            (libc::SYS_poll, "poll"),
+        ];
+        NAMES
+            .iter()
+            .find(|(number, _)| *number == nr)
+            .map(|(_, name)| *name)
+            .unwrap_or("a call with no name here")
+    }
+
+    /// The whole list of each process, by name. A change of a list is a
+    /// change of this test. A call with `?` passes with some arguments alone,
+    /// and `clone3` fails with `ENOSYS`.
+    #[test]
+    fn the_lists() {
+        let list = |who| -> String {
+            let mut names: Vec<String> = rules(who, false)
+                .iter()
+                .filter(|rule| rule.number() != libc::SYS_fcntl)
+                .map(|rule| match rule {
+                    Rule::Any(nr) => name(*nr).to_string(),
+                    Rule::When(nr, _) => format!("{}?", name(*nr)),
+                    Rule::Absent(nr) => format!("{}=ENOSYS", name(*nr)),
+                })
+                .collect();
+            names.sort();
+            names.join(" ")
+        };
+        let plain = "brk clock_gettime clock_nanosleep clone3=ENOSYS clone? close exit \
+                     exit_group futex gettid madvise mmap? mprotect? mremap munmap read \
+                     restart_syscall rseq rt_sigaction rt_sigprocmask rt_sigreturn \
+                     sched_getaffinity sched_yield set_robust_list sigaltstack write";
+        let with = |more: &str| {
+            let mut names: Vec<&str> = plain.split_whitespace().chain(more.split(' ')).collect();
+            names.sort();
+            names.join(" ")
+        };
+        assert_eq!(
+            list(Who::Gate),
+            with("accept4 bind connect getrandom getsockname recvfrom recvmsg sendmsg sendto setsockopt shutdown socket?")
+        );
+        assert_eq!(
+            list(Who::Opener),
+            with("connect getpeername getsockname getsockopt recvmsg sendmsg setsockopt shutdown socket?")
+        );
+        assert_eq!(
+            list(Who::Mover),
+            with("poll recvfrom? recvmsg sendto? setsockopt? shutdown")
+        );
+        assert_eq!(
+            list(Who::Resolver),
+            with("getrandom recvmsg sendto? setsockopt? shutdown")
+        );
+        // The one call more in a build with debug assertions.
+        let fcntl = rules(Who::Mover, false)
+            .iter()
+            .any(|rule| rule.number() == libc::SYS_fcntl);
+        assert_eq!(fcntl, cfg!(debug_assertions));
+    }
+}

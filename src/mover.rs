@@ -1,0 +1,173 @@
+//! The mover: it copies bytes between the two sockets of an opening, and
+//! reports each close to the opener. It inspects no byte, makes no socket and
+//! names no address.
+
+#![forbid(unsafe_code)]
+
+use crate::confine::{self, Who};
+use crate::join::join;
+use crate::sys;
+use crate::wire::{Chan, Move, Moved};
+use std::io::{self, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::thread;
+
+/// Moves the bytes of each pair that the opener passes, until the opener is
+/// gone. A record with no pair of sockets is a close with no byte moved.
+pub fn serve(opener: Chan) -> io::Result<()> {
+    let opener = Arc::new(opener);
+    while let Some((bytes, mut fds)) = opener.recv()? {
+        // A record that does not decode comes from an opener that is wrong.
+        // The descriptors that came with it close here.
+        let Ok(Move { id }) = Move::decode(&bytes) else {
+            continue;
+        };
+        let report = Arc::clone(&opener);
+        let nothing = Moved {
+            id,
+            up: 0,
+            down: 0,
+            reset: true,
+        };
+        let (Some(far), Some(task)) = (fds.pop(), fds.pop()) else {
+            opener.send_plain(&nothing.encode())?;
+            continue;
+        };
+        let (task, far) = (TcpStream::from(task), TcpStream::from(far));
+        let started = thread::Builder::new().stack_size(64 * 1024).spawn(move || {
+            let joined = join(task, far);
+            let _ = report.send_plain(
+                &Moved {
+                    id,
+                    up: joined.up,
+                    down: joined.down,
+                    reset: joined.reset,
+                }
+                .encode(),
+            );
+        });
+        // With no thread for it, the pair closed with the closure.
+        if started.is_err() {
+            opener.send_plain(&nothing.encode())?;
+        }
+    }
+    Ok(())
+}
+
+/// The process: `rasta mover OPENER READY`.
+pub fn main(args: &[String], confined: bool) -> Result<(), String> {
+    let fd = |at: usize| -> Result<_, String> {
+        let number = args
+            .get(at)
+            .and_then(|text| text.parse().ok())
+            .ok_or("the mover takes two descriptors")?;
+        sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
+    };
+    let opener = Chan::from_fd(fd(0)?);
+    let mut ready = std::fs::File::from(fd(1)?);
+    sys::die_with_parent().map_err(|e| e.to_string())?;
+    sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
+    confine::enter(Who::Mover, &[], confined)?;
+    ready.write_all(b"m").map_err(|e| e.to_string())?;
+    drop(ready);
+    serve(opener).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::join::tests::pair;
+    use crate::join::{prepare, reset};
+    use std::io::Read;
+    use std::os::fd::AsFd;
+
+    fn moved(chan: &Chan) -> Moved {
+        Moved::decode(&chan.recv().unwrap().unwrap().0).unwrap()
+    }
+
+    #[test]
+    fn a_pair_moves_and_its_close_is_reported() {
+        let (opener, mover) = Chan::pair().unwrap();
+        thread::spawn(move || serve(mover));
+        let (mut task, inner_task) = pair();
+        let (inner_far, mut far) = pair();
+        prepare(&inner_task);
+        prepare(&inner_far);
+        opener
+            .send_with(
+                &Move { id: 7 }.encode(),
+                &[inner_task.as_fd(), inner_far.as_fd()],
+            )
+            .unwrap();
+        // The opener keeps neither socket.
+        drop((inner_task, inner_far));
+        task.write_all(b"ping").unwrap();
+        let mut buf = [0u8; 4];
+        far.read_exact(&mut buf).unwrap();
+        far.write_all(b"pong!").unwrap();
+        drop(far);
+        let mut rest = Vec::new();
+        task.read_to_end(&mut rest).unwrap();
+        assert_eq!((&buf[..], &rest[..]), (&b"ping"[..], &b"pong!"[..]));
+        drop(task);
+        assert_eq!(
+            moved(&opener),
+            Moved {
+                id: 7,
+                up: 4,
+                down: 5,
+                reset: false
+            }
+        );
+        // A reset of one side is a reset in the report.
+        let (task, inner_task) = pair();
+        let (inner_far, mut far) = pair();
+        prepare(&inner_task);
+        prepare(&inner_far);
+        opener
+            .send_with(
+                &Move { id: 8 }.encode(),
+                &[inner_task.as_fd(), inner_far.as_fd()],
+            )
+            .unwrap();
+        drop((inner_task, inner_far));
+        reset(task);
+        assert_eq!(
+            far.read(&mut buf).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        let report = moved(&opener);
+        assert_eq!((report.id, report.reset), (8, true));
+    }
+
+    #[test]
+    fn a_record_with_no_pair_closes_at_once() {
+        let (opener, mover) = Chan::pair().unwrap();
+        let served = thread::spawn(move || serve(mover));
+        let (task, inner_task) = pair();
+        opener.send(b"\xff\xff").unwrap();
+        opener.send(&Move { id: 1 }.encode()).unwrap();
+        opener
+            .send_with(&Move { id: 2 }.encode(), &[inner_task.as_fd()])
+            .unwrap();
+        drop(inner_task);
+        for id in [1, 2] {
+            assert_eq!(
+                moved(&opener),
+                Moved {
+                    id,
+                    up: 0,
+                    down: 0,
+                    reset: true
+                }
+            );
+        }
+        // The one socket that came closed in the mover.
+        let mut task = task;
+        assert_eq!(task.read(&mut [0u8; 1]).unwrap(), 0);
+        // The mover ends when the opener is gone.
+        drop(opener);
+        assert!(served.join().unwrap().is_ok());
+    }
+}

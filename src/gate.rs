@@ -1,0 +1,1073 @@
+//! The gate: the process in the island. It takes what the kernel hands over,
+//! reads the first bytes of a connection and the task's DNS questions, and
+//! asks the opener. It holds no socket of the host and no allowance.
+
+#![forbid(unsafe_code)]
+
+use crate::allow::Set;
+use crate::confine::{self, Who};
+use crate::decide::Hello;
+use crate::dns::{self, NoQuestion, Question};
+use crate::hello::{self, Found};
+use crate::island::{self, Families, Listeners};
+use crate::join::reset;
+use crate::sys;
+use crate::wire::{Chan, Down, Up};
+use socket2::{Domain, Socket, Type};
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsFd;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long a task has to send its ClientHello, and how often the gate
+/// looks for it in that time. Each look reads all bytes that wait, so the
+/// count bounds the work that one connection costs the gate.
+const HELLO_WAIT: Duration = Duration::from_secs(10);
+const MAX_LOOKS: u32 = 40;
+/// The longest nap between two looks.
+const LONGEST_NAP: Duration = Duration::from_millis(250);
+
+/// The most connections, and the most questions, that wait for the opener.
+/// A task that opens more gets a reset, or no answer.
+const MAX_WAITING: usize = 4096;
+
+/// The most records that wait for the thread that sends to the opener. The
+/// reader of the opener's records never waits for a send: with a full queue,
+/// it drops the record and resets the connection.
+const MAX_QUEUED: usize = 4096;
+
+/// How long a connection, and a question, waits for the opener's word. The
+/// opener answers each within its own limits, which are shorter. An answer
+/// that a full queue dropped never comes, and the entry ends here.
+const CONNECTION_AGE: Duration = Duration::from_secs(60);
+const QUESTION_AGE: Duration = Duration::from_secs(30);
+const SWEEP_EACH: Duration = Duration::from_secs(5);
+
+/// The TLS alert `unrecognized_name`, fatal, in one record (RFC 6066, section 3).
+const ALERT: [u8; 7] = [21, 3, 3, 0, 2, 2, 112];
+
+/// A question of the task that waits for the opener's answer.
+struct Asked {
+    question: Question,
+    from: SocketAddr,
+    to: SocketAddr,
+    since: Instant,
+}
+
+/// A connection of the task that waits for the opener's word. Its place in
+/// the map stays taken while a thread looks at its first bytes, so a word of
+/// the opener that comes in that time finds it.
+enum Held {
+    Waiting(TcpStream, Instant),
+    /// A thread holds the socket and looks for the hello.
+    Looking(Instant),
+    /// The opener refused the connection while a thread looked. The thread
+    /// resets the socket when its look ends.
+    Refused {
+        alert: bool,
+    },
+}
+
+/// A record for the thread that sends to the opener.
+enum Queued {
+    Record(Up),
+    /// The accepted socket of this connection passes with its record.
+    Sock(u32, TcpStream),
+}
+
+pub struct Gate {
+    opener: Arc<Chan>,
+    /// The most connections, and the most questions, that wait at one time.
+    most: usize,
+    queue: SyncSender<Queued>,
+    /// The port whose datagrams are DNS questions.
+    dns_port: u16,
+    /// False only in a test, which has no capability for a transparent socket.
+    transparent: bool,
+    next: AtomicU32,
+    connections: Mutex<HashMap<u32, Held>>,
+    questions: Mutex<HashMap<u32, Asked>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Looks at the first bytes of a connection without consuming them.
+pub fn read_hello(stream: &TcpStream) -> Hello {
+    let (found, _) = look(stream);
+    // The limit of time belongs to the look, not to the socket: the opener
+    // gets the socket next, and a connection may rest as long as it likes.
+    let _ = stream.set_read_timeout(None);
+    found
+}
+
+/// Gives what the first bytes are, and the count of its looks.
+fn look(stream: &TcpStream) -> (Hello, u32) {
+    let deadline = Instant::now() + HELLO_WAIT;
+    let mut buf = vec![0u8; hello::MAX];
+    let mut seen = 0;
+    let mut nap = Duration::from_millis(1);
+    for looks in 1..=MAX_LOOKS {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return (Hello::Absent, looks);
+        }
+        let len = match stream.peek(&mut buf) {
+            Ok(len) if len > 0 => len,
+            _ => return (Hello::Absent, looks),
+        };
+        if len != seen {
+            match hello::find(&buf[..len]) {
+                Found::Name(name) => return (Hello::Name(name), looks),
+                Found::NoName => return (Hello::NoName, looks),
+                Found::NotHello => return (Hello::Absent, looks),
+                Found::More if len == buf.len() => return (Hello::Absent, looks),
+                Found::More => {}
+            }
+        }
+        seen = len;
+        // A peek returns at once while bytes wait, so the gate naps before
+        // the next look. The nap grows and never shrinks: a task that sends
+        // its hello byte by byte gets no look for each byte. A hello comes in
+        // one or two segments, and the first naps are short.
+        thread::sleep(nap.min(left));
+        nap = (nap * 2).min(LONGEST_NAP);
+    }
+    (Hello::Absent, MAX_LOOKS)
+}
+
+/// Sends each queued record to the opener. A socket that does not pass is
+/// reset, and the thread goes on: the fault is that connection's alone. The
+/// kernel refuses a pass when the user of this process has too many
+/// descriptors in flight, and a task can make that so.
+fn send_queued(opener: &Chan, queue: Receiver<Queued>) {
+    for queued in queue {
+        match queued {
+            Queued::Record(up) => {
+                let _ = opener.send(&up.encode());
+            }
+            Queued::Sock(id, stream) => {
+                let passed = opener.send_with(&Up::Sock { id }.encode(), &[stream.as_fd()]);
+                // The socket passed to the opener, and this copy closes.
+                if passed.is_err() {
+                    reset(stream);
+                }
+            }
+        }
+    }
+}
+
+impl Gate {
+    pub fn new(opener: Chan) -> Gate {
+        let opener = Arc::new(opener);
+        let (queue, queued) = mpsc::sync_channel(MAX_QUEUED);
+        let sender = Arc::clone(&opener);
+        // With no thread, the queue has no reader: each record is dropped,
+        // and each connection reset.
+        let _ = thread::Builder::new().spawn(move || send_queued(&sender, queued));
+        Gate {
+            opener,
+            most: MAX_WAITING,
+            queue,
+            dns_port: 53,
+            transparent: true,
+            next: AtomicU32::new(1),
+            connections: Mutex::default(),
+            questions: Mutex::default(),
+        }
+    }
+
+    /// Sends a record from a thread that may wait: one that accepts, reads
+    /// datagrams or looks at a hello. The opener reads on in each case.
+    fn send(&self, up: Up) -> io::Result<()> {
+        self.opener.send(&up.encode())
+    }
+
+    /// Accepts each connection that the kernel hands over. The accepted socket's
+    /// own address is the destination that the task wrote.
+    fn accept(&self, listener: &TcpListener) {
+        loop {
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(_) => {
+                    // No descriptor is free. One frees when a connection passes on.
+                    thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+            };
+            let Ok(dst) = stream.local_addr() else {
+                continue;
+            };
+            let id = self.next.fetch_add(1, Ordering::Relaxed);
+            {
+                let mut connections = lock(&self.connections);
+                if connections.len() >= self.most {
+                    drop(connections);
+                    reset(stream);
+                    continue;
+                }
+                connections.insert(id, Held::Waiting(stream, Instant::now()));
+            }
+            if self
+                .send(Up::Tcp {
+                    id,
+                    addr: dst.ip(),
+                    port: dst.port(),
+                })
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    /// Answers a question from a transparent socket bound to the address that
+    /// the task asked, so the task's connected socket takes the answer.
+    fn answer(&self, from: SocketAddr, to: SocketAddr, bytes: &[u8]) -> io::Result<()> {
+        let socket = Socket::new(Domain::for_address(from), Type::DGRAM, None)?;
+        socket.set_reuse_address(true)?;
+        if self.transparent {
+            let (level, option) = if from.is_ipv6() {
+                (sys::SOL_IPV6, sys::IPV6_TRANSPARENT)
+            } else {
+                (sys::SOL_IP, sys::IP_TRANSPARENT)
+            };
+            sys::set_int(socket.as_fd(), level, option, 1)?;
+        }
+        socket.bind(&from.into())?;
+        socket.send_to(bytes, &to.into())?;
+        Ok(())
+    }
+
+    /// Reads each datagram that the kernel hands over. One to the DNS port is a
+    /// question, whatever its address. This slice drops each other datagram.
+    fn datagrams(&self, socket: &Socket) {
+        let mut buf = [0u8; 2048];
+        loop {
+            let Ok((len, Some(from), Some(to))) = sys::recv_with_dst(socket.as_fd(), &mut buf)
+            else {
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            if to.port() != self.dns_port {
+                continue;
+            }
+            let question = match dns::parse_question(&buf[..len]) {
+                Ok(question) => question,
+                Err(NoQuestion::Drop) => continue,
+                Err(NoQuestion::Format(id)) => {
+                    let _ = self.answer(to, from, &dns::encode_format_error(id));
+                    continue;
+                }
+            };
+            // A name with no canonical form is a name that no allowance needs.
+            let Some(name) = question.name.clone() else {
+                let _ = self.answer(
+                    to,
+                    from,
+                    &dns::encode_reply(&question, dns::NXDOMAIN, 0, &[]),
+                );
+                continue;
+            };
+            let id = self.next.fetch_add(1, Ordering::Relaxed);
+            let qtype = question.qtype;
+            {
+                let mut questions = lock(&self.questions);
+                if questions.len() >= self.most {
+                    continue;
+                }
+                let since = Instant::now();
+                questions.insert(
+                    id,
+                    Asked {
+                        question,
+                        from,
+                        to,
+                        since,
+                    },
+                );
+            }
+            if self.send(Up::Ask { id, qtype, name }).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Ends a refused connection: the alert when the opener asks for it, and a reset.
+    fn refuse(mut stream: TcpStream, alert: bool) {
+        if alert {
+            let _ = stream.set_nodelay(true);
+            let _ = stream.write_all(&ALERT);
+        }
+        reset(stream);
+    }
+
+    /// Looks at the first bytes of connection `id`, and tells the opener.
+    fn look(&self, id: u32, stream: TcpStream) {
+        let found = read_hello(&stream);
+        let refused = {
+            let mut connections = lock(&self.connections);
+            match connections.remove(&id) {
+                Some(Held::Looking(_)) => {
+                    connections.insert(id, Held::Waiting(stream, Instant::now()));
+                    None
+                }
+                // The opener refused in the meantime, or the entry grew old.
+                Some(Held::Refused { alert }) => Some((stream, alert)),
+                Some(other @ Held::Waiting(..)) => {
+                    connections.insert(id, other);
+                    Some((stream, false))
+                }
+                None => Some((stream, false)),
+            }
+        };
+        match refused {
+            Some((stream, alert)) => Gate::refuse(stream, alert),
+            None => {
+                let _ = self.send(Up::Hello { id, hello: found });
+            }
+        }
+    }
+
+    /// Does what one record of the opener says. It waits for no send: the
+    /// opener may wait for this reader at the same moment.
+    fn obey(self: &Arc<Self>, record: Down) {
+        match record {
+            Down::NeedHello { id } => {
+                let stream = {
+                    let mut connections = lock(&self.connections);
+                    match connections.remove(&id) {
+                        Some(Held::Waiting(stream, _)) => {
+                            connections.insert(id, Held::Looking(Instant::now()));
+                            stream
+                        }
+                        Some(other) => {
+                            connections.insert(id, other);
+                            return;
+                        }
+                        None => return,
+                    }
+                };
+                let me = Arc::clone(self);
+                let looker = thread::Builder::new()
+                    .stack_size(128 * 1024)
+                    .spawn(move || me.look(id, stream));
+                if looker.is_err() {
+                    // The socket closed with the thread that never ran.
+                    lock(&self.connections).remove(&id);
+                    let absent = Up::Hello {
+                        id,
+                        hello: Hello::Absent,
+                    };
+                    let _ = self.queue.try_send(Queued::Record(absent));
+                }
+            }
+            Down::Go { id } => {
+                let stream = {
+                    let mut connections = lock(&self.connections);
+                    match connections.remove(&id) {
+                        Some(Held::Waiting(stream, _)) => stream,
+                        Some(other) => {
+                            connections.insert(id, other);
+                            return;
+                        }
+                        None => return,
+                    }
+                };
+                // With a full queue the socket comes back, and is reset.
+                if let Err(TrySendError::Full(Queued::Sock(_, stream)))
+                | Err(TrySendError::Disconnected(Queued::Sock(_, stream))) =
+                    self.queue.try_send(Queued::Sock(id, stream))
+                {
+                    reset(stream);
+                }
+            }
+            Down::Refuse { id, alert } => {
+                let stream = {
+                    let mut connections = lock(&self.connections);
+                    match connections.remove(&id) {
+                        Some(Held::Waiting(stream, _)) => stream,
+                        Some(Held::Looking(_)) => {
+                            connections.insert(id, Held::Refused { alert });
+                            return;
+                        }
+                        Some(other) => {
+                            connections.insert(id, other);
+                            return;
+                        }
+                        None => return,
+                    }
+                };
+                Gate::refuse(stream, alert);
+            }
+            Down::Answer {
+                id,
+                rcode,
+                ttl,
+                addrs,
+            } => {
+                if let Some(asked) = lock(&self.questions).remove(&id) {
+                    let reply = dns::encode_reply(&asked.question, rcode, ttl, &addrs);
+                    let _ = self.answer(asked.to, asked.from, &reply);
+                }
+            }
+        }
+    }
+
+    /// Ends each connection and each question that waited too long for the
+    /// opener's word.
+    fn sweep(&self, now: Instant) {
+        let mut old = Vec::new();
+        {
+            let mut connections = lock(&self.connections);
+            let aged = |since: &Instant| now.saturating_duration_since(*since) >= CONNECTION_AGE;
+            let ids: Vec<u32> = connections
+                .iter()
+                .filter(|(_, held)| match held {
+                    Held::Waiting(_, since) | Held::Looking(since) => aged(since),
+                    Held::Refused { .. } => false,
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ids {
+                match connections.remove(&id) {
+                    Some(Held::Waiting(stream, _)) => old.push(stream),
+                    // The thread that looks resets the socket at its end.
+                    Some(Held::Looking(_)) => {
+                        connections.insert(id, Held::Refused { alert: false });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        old.into_iter().for_each(reset);
+        lock(&self.questions)
+            .retain(|_, asked| now.saturating_duration_since(asked.since) < QUESTION_AGE);
+    }
+
+    /// Serves the island until the opener is gone.
+    pub fn serve(self: &Arc<Self>, listeners: Listeners) -> io::Result<()> {
+        for listener in listeners.tcp {
+            let me = Arc::clone(self);
+            thread::Builder::new().spawn(move || me.accept(&listener))?;
+        }
+        for socket in listeners.udp {
+            let me = Arc::clone(self);
+            thread::Builder::new().spawn(move || me.datagrams(&socket))?;
+        }
+        let me = Arc::clone(self);
+        thread::Builder::new().spawn(move || loop {
+            thread::sleep(SWEEP_EACH);
+            me.sweep(Instant::now());
+        })?;
+        while let Some((bytes, _)) = self.opener.recv()? {
+            if let Ok(record) = Down::decode(&bytes) {
+                self.obey(record);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The process: `rasta gate SET FAMILIES OPENER READY`.
+pub fn main(args: &[String], confined: bool) -> Result<(), String> {
+    let set = Set::parse(args.first().ok_or("the gate takes a set")?).map_err(|e| e.to_string())?;
+    let families = args
+        .get(1)
+        .and_then(|text| Families::parse(text))
+        .ok_or("the gate takes the families of the host")?;
+    let fd = |at: usize| -> Result<_, String> {
+        let number = args
+            .get(at)
+            .and_then(|text| text.parse().ok())
+            .ok_or("the gate takes two descriptors")?;
+        sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
+    };
+    let opener = Chan::from_fd(fd(2)?);
+    let mut ready = std::fs::File::from(fd(3)?);
+    sys::die_with_parent().map_err(|e| e.to_string())?;
+    // The island: a new network namespace in podman's user namespace. The
+    // gate makes no user namespace of its own.
+    sys::unshare_net().map_err(|e| format!("the island's namespace: {e}"))?;
+    island::make(&set, families).map_err(|e| format!("the island: {e}"))?;
+    let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
+    // A connection that waits costs one descriptor. The opener says what the
+    // bound is when the limit lowers it.
+    let limit = sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
+    confine::enter(Who::Gate, &[], confined)?;
+    ready.write_all(b"g").map_err(|e| e.to_string())?;
+    drop(ready);
+    let mut gate = Gate::new(opener);
+    gate.most = crate::opener::openings(limit);
+    Arc::new(gate).serve(listeners).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hello::tests::hello;
+    use crate::name::Name;
+    use crate::opener::tests::bench;
+    use std::io::Read;
+    use std::net::UdpSocket;
+
+    fn pair() -> (TcpStream, TcpStream) {
+        crate::join::tests::pair()
+    }
+
+    #[test]
+    fn the_hello_arrives_in_two_parts_and_stays_in_the_socket() {
+        let (mut task, accepted) = pair();
+        let bytes = hello("api.example.com");
+        let (first, second) = bytes.split_at(20);
+        let (first, second) = (first.to_vec(), second.to_vec());
+        let writer = thread::spawn(move || {
+            task.write_all(&first).unwrap();
+            thread::sleep(Duration::from_millis(60));
+            task.write_all(&second).unwrap();
+            task
+        });
+        assert_eq!(
+            read_hello(&accepted),
+            Hello::Name(Name::parse("api.example.com").unwrap())
+        );
+        let _task = writer.join().unwrap();
+        assert_eq!(accepted.read_timeout().unwrap(), None);
+        // The look consumed nothing: whoever holds the socket next reads every byte.
+        let mut again = vec![0u8; bytes.len()];
+        (&accepted).read_exact(&mut again).unwrap();
+        assert_eq!(again, bytes);
+    }
+
+    #[test]
+    fn bytes_that_are_no_hello() {
+        let (mut task, accepted) = pair();
+        task.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        assert_eq!(read_hello(&accepted), Hello::Absent);
+        // An end before any byte, and an end inside the hello.
+        let (task, accepted) = pair();
+        drop(task);
+        assert_eq!(read_hello(&accepted), Hello::Absent);
+        // More than the limit, with no end of a hello in it.
+        let (mut task, accepted) = pair();
+        let mut flood = vec![22u8, 3, 1, 0x40, 0, 1, 0, 0x3f, 0xfc];
+        flood.resize(hello::MAX + 100, 0);
+        let writer = thread::spawn(move || {
+            let _ = task.write_all(&flood);
+            task
+        });
+        assert_eq!(read_hello(&accepted), Hello::Absent);
+        drop(writer.join().unwrap());
+    }
+
+    /// A gate over plain sockets of loopback, with a true opener and resolver behind.
+    fn gate(set: &str, tag: &str) -> (crate::opener::tests::Bench, SocketAddr, SocketAddr) {
+        let mut bench = bench(set, tag);
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let udp = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+        udp.set_reuse_address(true).unwrap();
+        sys::set_int(udp.as_fd(), sys::SOL_IP, sys::IP_RECVORIGDSTADDR, 1).unwrap();
+        udp.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
+            .unwrap();
+        let (tcp_at, udp_at) = (
+            tcp.local_addr().unwrap(),
+            udp.local_addr().unwrap().as_socket().unwrap(),
+        );
+        let mut gate = Gate::new(bench.gate.take().unwrap());
+        gate.dns_port = udp_at.port();
+        gate.transparent = false;
+        let gate = Arc::new(gate);
+        thread::spawn(move || {
+            gate.serve(Listeners {
+                tcp: vec![tcp],
+                udp: vec![udp],
+            })
+        });
+        (bench, tcp_at, udp_at)
+    }
+
+    #[test]
+    fn a_connection_to_loopback_gets_a_reset() {
+        // The listener's own address is loopback here, as it is for a task that
+        // connects to the gate's port. The opener refuses it under any set.
+        let (bench, tcp, _) = gate(
+            "out tcp to 0.0.0.0/0:1-65535\nout tcp to host:1-65535",
+            "gate-reset",
+        );
+        let mut task = TcpStream::connect(tcp).unwrap();
+        task.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        assert_eq!(
+            task.read(&mut [0u8; 1]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        let refused = bench.facts("refuse").pop().unwrap();
+        assert_eq!(
+            (&refused["why"], &refused["port"]),
+            (&"never-address".into(), &tcp.port().into())
+        );
+    }
+
+    #[test]
+    fn questions_get_answers_from_the_address_that_the_task_asked() {
+        let (bench, _, udp) = gate("out tls to ok.test:443", "gate-dns");
+        let task = UdpSocket::bind("127.0.0.1:0").unwrap();
+        task.set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        // A connected socket takes an answer only from the address that it asked.
+        task.connect(udp).unwrap();
+        // Without a transparent socket, the answering socket shares the gate's
+        // port for a moment and can take the next question. In the island the
+        // kernel hands each question to the gate's socket, so only this test asks again.
+        let exchange = |query: &[u8]| {
+            for _ in 0..80 {
+                task.send(query).unwrap();
+                let mut buf = [0u8; 512];
+                if let Ok(len) = task.recv(&mut buf) {
+                    return buf[..len].to_vec();
+                }
+            }
+            panic!("no answer");
+        };
+        let ask = |id: u16, labels: &[&[u8]], qtype: u16| {
+            exchange(&dns::tests::question(id, labels, qtype))
+        };
+        let asked = dns::tests::question(0x1111, &[b"OK", b"test"], dns::A);
+        let reply = exchange(&asked);
+        assert_eq!(&reply[12..20], b"\x02OK\x04test");
+        let parsed = dns::parse_answer(&reply, &asked).unwrap();
+        assert_eq!(
+            parsed.addrs,
+            vec!["93.184.216.34".parse::<std::net::IpAddr>().unwrap()]
+        );
+        // Another name, a name with no canonical form, another type, and noise.
+        assert_eq!(
+            ask(0x2222, &[b"other", b"test"], dns::A)[3] & 15,
+            dns::NXDOMAIN
+        );
+        assert_eq!(
+            ask(0x3333, &[b"o k", b"test"], dns::A)[3] & 15,
+            dns::NXDOMAIN
+        );
+        let https = ask(0x4444, &[b"ok", b"test"], 65);
+        assert_eq!((https[3] & 15, &https[6..8]), (dns::NOERROR, &[0u8, 0][..]));
+        let noise = exchange(&[0x55, 0x55, 1, 0, 0, 9, 0, 0, 0, 0, 0, 0, 3]);
+        assert_eq!(noise, dns::encode_format_error(0x5555));
+        let facts = bench.facts("refuse-name");
+        assert!(facts
+            .iter()
+            .any(|fact| fact["ev"] == "resolve" && fact["name"] == "ok.test"));
+        assert!(facts
+            .iter()
+            .any(|fact| fact["ev"] == "refuse-name" && fact["name"] == "other.test"));
+    }
+
+    /// The variable that makes the test below serve as a gate: the numbers of
+    /// its three descriptors, and the port of DNS.
+    const AS_GATE: &str = "RASTA_TEST_GATE";
+
+    /// The gate's own code, in a process that a test starts for it.
+    fn serve_as_gate() -> ! {
+        let text = std::env::var(AS_GATE).unwrap();
+        let numbers: Vec<i32> = text.split(',').map(|n| n.parse().unwrap()).collect();
+        let opener = Chan::from_fd(sys::inherited(numbers[0]).unwrap());
+        let tcp = TcpListener::from(sys::inherited(numbers[1]).unwrap());
+        let udp = Socket::from(sys::inherited(numbers[2]).unwrap());
+        // A fifth number is a soft limit of descriptors, and no filter.
+        match numbers.get(4) {
+            Some(limit) => sys::set_nofile(*limit as u64).unwrap(),
+            None => {
+                let rules = confine::rules(Who::Gate, false);
+                let program = crate::seccomp::program(&rules).unwrap();
+                sys::one_arena().unwrap();
+                sys::no_new_privs().unwrap();
+                // The test harness has threads of its own. The filter holds each.
+                sys::seccomp(&program, true).unwrap();
+            }
+        }
+        let mut gate = Gate::new(opener);
+        gate.dns_port = numbers[3] as u16;
+        gate.transparent = false;
+        let served = Arc::new(gate).serve(Listeners {
+            tcp: vec![tcp],
+            udp: vec![udp],
+        });
+        std::process::exit(if served.is_ok() { 0 } else { 1 });
+    }
+
+    /// A gate in a process of its own, over plain sockets of loopback: under
+    /// the gate's seccomp filter, or with `limit` as its soft limit of
+    /// descriptors and no filter.
+    fn gate_child(
+        test: &str,
+        limit: Option<usize>,
+    ) -> (Chan, SocketAddr, SocketAddr, std::process::Child) {
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let udp = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+        udp.set_reuse_address(true).unwrap();
+        sys::set_int(udp.as_fd(), sys::SOL_IP, sys::IP_RECVORIGDSTADDR, 1).unwrap();
+        udp.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
+            .unwrap();
+        let (tcp_at, udp_at) = (
+            tcp.local_addr().unwrap(),
+            udp.local_addr().unwrap().as_socket().unwrap(),
+        );
+        let pass = sys::Pass::new(&[gate_end.as_fd(), tcp.as_fd(), udp.as_fd()]).unwrap();
+        let numbers = pass.numbers();
+        let child = pass
+            .spawn(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", test, "--nocapture", "--test-threads=1"])
+                    .stdout(std::process::Stdio::null())
+                    .env(
+                        AS_GATE,
+                        format!(
+                            "{},{},{},{}{}",
+                            numbers[0],
+                            numbers[1],
+                            numbers[2],
+                            udp_at.port(),
+                            limit.map(|limit| format!(",{limit}")).unwrap_or_default()
+                        ),
+                    ),
+            )
+            .unwrap();
+        drop((gate_end, tcp, udp));
+        (opener, tcp_at, udp_at, child)
+    }
+
+    /// A gate in a thread, over a plain listener of loopback, with the test in
+    /// the place of the opener.
+    fn gate_alone() -> (Chan, SocketAddr) {
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = tcp.local_addr().unwrap();
+        let mut gate = Gate::new(gate_end);
+        gate.transparent = false;
+        let gate = Arc::new(gate);
+        thread::spawn(move || {
+            gate.serve(Listeners {
+                tcp: vec![tcp],
+                udp: vec![],
+            })
+        });
+        (opener, at)
+    }
+
+    fn up(opener: &Chan) -> Up {
+        Up::decode(&opener.recv().unwrap().expect("the gate is gone").0).unwrap()
+    }
+
+    #[test]
+    fn a_hello_byte_by_byte_gets_a_bounded_count_of_looks() {
+        let (mut task, accepted) = pair();
+        let bytes = hello("api.example.com");
+        let writer = thread::spawn(move || {
+            // One byte each 3 ms, and never the last one.
+            for byte in &bytes[..bytes.len() - 1] {
+                if task.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(3));
+            }
+            task
+        });
+        let started = Instant::now();
+        let (found, looks) = look(&accepted);
+        assert_eq!(found, Hello::Absent);
+        assert!(looks <= MAX_LOOKS, "{looks}");
+        assert!(started.elapsed() <= HELLO_WAIT + Duration::from_secs(1));
+        drop(writer.join().unwrap());
+    }
+
+    #[test]
+    fn a_refusal_during_the_look_leaves_no_connection() {
+        let (opener, at) = gate_alone();
+        let mut task = TcpStream::connect(at).unwrap();
+        task.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let Up::Tcp { id, .. } = up(&opener) else {
+            panic!("no record of the connection");
+        };
+        // The opener asks for the hello, and refuses before the look ends.
+        opener.send(&Down::NeedHello { id }.encode()).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        opener
+            .send(&Down::Refuse { id, alert: false }.encode())
+            .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        // The look ends with these bytes. The connection is reset then, and
+        // holds no place and no descriptor of the gate.
+        task.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let end = task.read(&mut [0u8; 1]);
+        assert!(
+            matches!(&end, Err(error) if error.kind() == io::ErrorKind::ConnectionReset),
+            "{end:?}"
+        );
+    }
+
+    #[test]
+    fn a_connection_with_no_word_of_the_opener_ends() {
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let gate = Gate::new(gate_end);
+        let (mut task, accepted) = pair();
+        let (_other, looked_at) = pair();
+        let now = Instant::now();
+        lock(&gate.connections).insert(1, Held::Waiting(accepted, now));
+        lock(&gate.connections).insert(2, Held::Looking(now));
+        lock(&gate.connections).insert(3, Held::Waiting(looked_at, now + CONNECTION_AGE));
+        let question = dns::parse_question(&dns::tests::question(1, &[b"a", b"test"], dns::A));
+        let from: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        lock(&gate.questions).insert(
+            4,
+            Asked {
+                question: question.unwrap(),
+                from,
+                to: from,
+                since: now,
+            },
+        );
+        gate.sweep(now + QUESTION_AGE - Duration::from_secs(1));
+        assert_eq!(lock(&gate.connections).len(), 3);
+        assert_eq!(lock(&gate.questions).len(), 1);
+        gate.sweep(now + CONNECTION_AGE);
+        // The old connection is reset, the look ends in a reset, and the
+        // young connection stays.
+        assert!(lock(&gate.questions).is_empty());
+        let connections = lock(&gate.connections);
+        assert!(!connections.contains_key(&1));
+        assert!(matches!(
+            connections.get(&2),
+            Some(Held::Refused { alert: false })
+        ));
+        assert!(matches!(connections.get(&3), Some(Held::Waiting(..))));
+        assert_eq!(
+            task.read(&mut [0u8; 1]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        drop(opener);
+    }
+
+    #[test]
+    fn the_gate_reads_on_while_the_opener_reads_nothing() {
+        let (opener, at) = gate_alone();
+        // A small socket: a few records fill it.
+        let small = socket2::SockRef::from(&opener);
+        small.set_recv_buffer_size(4096).unwrap();
+        small.set_send_buffer_size(4096).unwrap();
+        small
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        small
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        const MANY: usize = 300;
+        let mut tasks = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..MANY {
+            tasks.push(TcpStream::connect(at).unwrap());
+            let Up::Tcp { id, .. } = up(&opener) else {
+                panic!("no record of the connection");
+            };
+            ids.push(id);
+        }
+        // The opener says "go" to each, and reads no socket. The gate's
+        // records fill the socket, and the gate must still read each "go".
+        for id in &ids {
+            let sent = opener.send(&Down::Go { id: *id }.encode());
+            assert!(sent.is_ok(), "the gate reads no more at connection {id}");
+        }
+        // Each socket then passes: the queue holds more than these.
+        for _ in 0..MANY {
+            let (bytes, fds) = opener.recv().unwrap().unwrap();
+            assert!(matches!(Up::decode(&bytes), Ok(Up::Sock { .. })));
+            assert_eq!(fds.len(), 1);
+        }
+        drop(tasks);
+    }
+
+    /// The kernel counts the descriptors in flight of one user, and refuses
+    /// a pass beyond the sender's limit of descriptors. A task that holds
+    /// many in flight makes the gate's pass fail. The gate then resets that
+    /// one connection and serves on.
+    #[test]
+    fn the_gate_lives_when_a_socket_does_not_pass() {
+        if std::env::var(AS_GATE).is_ok() {
+            serve_as_gate();
+        }
+        // A process with `CAP_SYS_RESOURCE` or `CAP_SYS_ADMIN` has no such limit.
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let caps = status
+            .lines()
+            .find_map(|line| line.strip_prefix("CapEff:"))
+            .and_then(|caps| u64::from_str_radix(caps.trim(), 16).ok())
+            .unwrap();
+        if caps & (1 << 24 | 1 << 21) != 0 {
+            eprintln!("skip: this process has a capability that lifts the limit");
+            return;
+        }
+        const LIMIT: usize = 64;
+        let (opener, tcp_at, _, mut child) = gate_child(
+            "gate::tests::the_gate_lives_when_a_socket_does_not_pass",
+            Some(LIMIT),
+        );
+        let connect = || {
+            let task = TcpStream::connect(tcp_at).unwrap();
+            task.set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            let Up::Tcp { id, .. } = up(&opener) else {
+                panic!("no record of the connection");
+            };
+            (task, id)
+        };
+        // As a task does: more descriptors in flight than the gate's limit,
+        // over a socket that nothing reads.
+        let (a, b) = Socket::pair(Domain::UNIX, Type::DGRAM, None).unwrap();
+        for _ in 0..LIMIT * 2 {
+            sys::send(a.as_fd(), b"x", &[a.as_fd()]).unwrap();
+        }
+        let (mut task, id) = connect();
+        opener.send(&Down::Go { id }.encode()).unwrap();
+        assert_eq!(
+            task.read(&mut [0u8; 1]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        // The descriptors land, and the gate passes a socket again.
+        drop((a, b));
+        socket2::SockRef::from(&opener)
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut passed = false;
+        // Another test may hold descriptors in flight at one moment.
+        for _ in 0..20 {
+            let (_task, id) = connect();
+            opener.send(&Down::Go { id }.encode()).unwrap();
+            if let Ok(Some((bytes, fds))) = opener.recv() {
+                assert_eq!(Up::decode(&bytes), Ok(Up::Sock { id }));
+                assert_eq!(fds.len(), 1);
+                passed = true;
+                break;
+            }
+        }
+        assert!(passed, "the gate passes no socket after the failure");
+        assert!(child.try_wait().unwrap().is_none(), "the gate ended");
+        drop(opener);
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+    }
+
+    /// The gate needs the island, so no test here starts `rasta gate`. This
+    /// test runs the gate's own code in a process of its own, over plain
+    /// sockets of loopback, under the gate's seccomp filter in the kernel. The
+    /// test itself stands in the place of the opener and of the task.
+    #[test]
+    fn the_gate_serves_under_its_filter() {
+        if std::env::var(AS_GATE).is_ok() {
+            serve_as_gate();
+        }
+        let (opener, tcp_at, udp_at, mut child) =
+            gate_child("gate::tests::the_gate_serves_under_its_filter", None);
+        let up = || Up::decode(&opener.recv().unwrap().expect("the gate is gone").0).unwrap();
+        let connect = || {
+            let task = TcpStream::connect(tcp_at).unwrap();
+            task.set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            let Up::Tcp { id, addr, port } = up() else {
+                panic!("no record of the connection");
+            };
+            assert_eq!((addr, port), (tcp_at.ip(), tcp_at.port()));
+            (task, id)
+        };
+        // A hello in two parts, a refusal with the alert, and a reset.
+        let (mut task, id) = connect();
+        opener.send(&Down::NeedHello { id }.encode()).unwrap();
+        let bytes = hello("api.example.com");
+        let (first, second) = bytes.split_at(20);
+        task.write_all(first).unwrap();
+        thread::sleep(Duration::from_millis(60));
+        task.write_all(second).unwrap();
+        assert_eq!(
+            up(),
+            Up::Hello {
+                id,
+                hello: Hello::Name(Name::parse("api.example.com").unwrap())
+            }
+        );
+        opener
+            .send(&Down::Refuse { id, alert: true }.encode())
+            .unwrap();
+        let mut alert = [0u8; 7];
+        task.read_exact(&mut alert).unwrap();
+        assert_eq!(alert, ALERT);
+        assert!(task.read(&mut alert).is_err());
+        // A go: the accepted socket passes to the opener, with each byte in it.
+        let (mut task, id) = connect();
+        task.write_all(b"first bytes").unwrap();
+        opener.send(&Down::Go { id }.encode()).unwrap();
+        let (bytes, mut fds) = opener.recv().unwrap().unwrap();
+        assert_eq!(Up::decode(&bytes), Ok(Up::Sock { id }));
+        let mut passed = TcpStream::from(fds.remove(0));
+        let mut buf = [0u8; 11];
+        passed.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"first bytes");
+        // A refusal with no alert.
+        let (mut task, id) = connect();
+        opener
+            .send(&Down::Refuse { id, alert: false }.encode())
+            .unwrap();
+        assert_eq!(
+            task.read(&mut alert).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        // A question, and its answer from a socket that the gate makes for it.
+        let task = UdpSocket::bind("127.0.0.1:0").unwrap();
+        task.set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        task.connect(udp_at).unwrap();
+        let query = dns::tests::question(0x1111, &[b"ok", b"test"], dns::A);
+        let mut answered = false;
+        // Without a transparent socket, the answering socket can take the next
+        // question, so this test asks again, as the test above does.
+        for _ in 0..80 {
+            task.send(&query).unwrap();
+            let Up::Ask { id, qtype, name } = up() else {
+                panic!("no record of the question");
+            };
+            assert_eq!((qtype, name.as_str()), (dns::A, "ok.test"));
+            opener
+                .send(
+                    &Down::Answer {
+                        id,
+                        rcode: 0,
+                        ttl: 60,
+                        addrs: vec!["93.184.216.34".parse().unwrap()],
+                    }
+                    .encode(),
+                )
+                .unwrap();
+            let mut buf = [0u8; 512];
+            if let Ok(len) = task.recv(&mut buf) {
+                let name = Name::parse("ok.test").unwrap();
+                let parsed =
+                    dns::parse_answer(&buf[..len], &dns::encode_query(0x1111, &name, dns::A, &[]))
+                        .unwrap();
+                assert_eq!(parsed.addrs.len(), 1);
+                answered = true;
+                break;
+            }
+        }
+        assert!(answered);
+        // The gate lives to this point, and ends in good order with its opener.
+        assert!(child.try_wait().unwrap().is_none());
+        drop(opener);
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(0), "{status}");
+    }
+}
