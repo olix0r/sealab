@@ -218,13 +218,14 @@ The framework keeps the rules of `docs/realm-contract.md`, "What a service does"
 A `3xx` or a `101` that the handler writes becomes `internal`, and the handler cannot take the connection.
 The handler must hold at most 1 MiB of a body or of an answer in memory.
 A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.
-`service.ServeUnix` closes that channel when the service begins to stop, and then waits at most 10 seconds for the calls in progress.
-A stream that waits on nothing else holds the stop for those 10 seconds, and a container's stop kills the program at the same time.
+`service.ServeUnix` closes that channel when the service begins to stop, and then waits at most 8 seconds for the calls in progress.
+A stream that waits on nothing else holds the stop for those 8 seconds, and a container's stop kills the program 2 seconds later.
 
 ## A stream
 
 A body or an answer may be a stream of any length, as `docs/realm-contract.md`, "A stream", defines it.
 `docs/realm-contract.md`, "What the Linker does", says what the Linker passes, and when it cuts a call.
 It cuts a call on which no byte moves for 15 minutes, and closes a connection that is still for as long.
-The line "call" of the Linker's log has `aborted` true when the call ended before the end of the answer.
+The line "call" of the Linker's log has `aborted` true when the call ended before the end of the answer, also when the Linker stopped.
+When a stop of the Linker cuts a relayed call before the service has answered, the line has the status 503 and no `aborted`, and the client gets no answer.
 A Codex agent closes each model call when it has the end of the response, so the line of such a call can have `aborted` true with the status 200.

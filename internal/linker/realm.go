@@ -683,7 +683,16 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 		case len(f.below) > 0 && !validPart(f.below[0]):
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 		default:
-			f.h.ServeHTTP(w, m.stated(r, f.target, f.below, trace))
+			out := m.stated(r, f.target, f.below, trace)
+			// The system's services are the Linker's own, and say for
+			// themselves which of their calls the stop cuts. Every other
+			// answer is relayed.
+			if !systemName(f.target) {
+				var done func()
+				out, done = cutAtStop(w, out, relayStopGrace)
+				defer done()
+			}
+			f.h.ServeHTTP(w, out)
 		}
 	}
 }

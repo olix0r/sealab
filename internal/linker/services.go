@@ -1660,8 +1660,8 @@ func (l *Linker) getRun(ctx context.Context, scope service.RealmPath, id string,
 // waitTask answers Wait of TaskService for caller. It reads the task, and
 // while it has not ended, it holds the Runner's Wait in a scope of caller's
 // that holds the task, for the time that is left, and reads the task again
-// after each answer.
-func (l *Linker) waitTask(ctx context.Context, caller *child, in waitInput) (taskOutput, error) {
+// after each answer. A stop of the Linker cuts a held call.
+func (l *Linker) waitTask(ctx context.Context, caller *child, in waitInput) (out taskOutput, err error) {
 	if in.TimeoutSeconds < 0 || in.TimeoutSeconds > runner.MaxWaitSeconds {
 		return taskOutput{}, service.Errorf(service.InvalidArgument, "timeout_seconds is %d, and it must be from 0 to %d", in.TimeoutSeconds, runner.MaxWaitSeconds)
 	}
@@ -1673,6 +1673,14 @@ func (l *Linker) waitTask(ctx context.Context, caller *child, in waitInput) (tas
 	scope := scopeOf(caller, c)
 	cursor := ""
 	if in.TimeoutSeconds > 0 {
+		var done func()
+		ctx, done = endAtStop(ctx, 0, nil)
+		defer done()
+		defer func() {
+			if err != nil && cutByStop(ctx) {
+				panic(http.ErrAbortHandler)
+			}
+		}()
 		// The cursor comes before the read, so that an end after the read
 		// is an event after the cursor.
 		first, err := l.runner.Wait(ctx, scope, "", 0)
@@ -1694,12 +1702,12 @@ func (l *Linker) waitTask(ctx context.Context, caller *child, in waitInput) (tas
 		}
 		hold := int((left + time.Second - 1) / time.Second)
 		waitCtx, cancel := context.WithTimeout(ctx, time.Duration(hold)*time.Second+l.callTimeout)
-		out, err := l.runner.Wait(waitCtx, scope, cursor, hold)
+		changes, err := l.runner.Wait(waitCtx, scope, cursor, hold)
 		cancel()
 		if err != nil {
 			return taskOutput{}, err
 		}
-		cursor = out.Cursor
+		cursor = changes.Cursor
 	}
 }
 
@@ -1779,6 +1787,12 @@ func (l *Linker) output(caller *child) http.Handler {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(service.ScopeHeader, scopeOf(caller, c).String())
+		if in.Follow {
+			// A follow has no end of its own: the stop cuts it at once.
+			var done func()
+			req, done = cutAtStop(w, req, 0)
+			defer done()
+		}
 		l.read.ServeHTTP(w, req)
 	})
 }
@@ -1862,13 +1876,27 @@ func (l *Linker) run(caller *child) http.Handler {
 		rc.Flush()
 		// ended is true when the task has ended: it exited, failed or was stopped, so that a Stop would add nothing.
 		ended := false
+		// left is true when the stop of the Linker cut the relay. The Runner
+		// then stops the task as the Linker's request ends, and a Stop from
+		// here would hold the stop for as long as the task takes to end.
+		left := false
+		// The answer is relayed from the Runner, and the stop of the Linker
+		// cuts it as any relayed answer: the request to the Runner ends.
+		relayed, done := cutAtStop(w, r, relayStopGrace)
+		defer done()
+		defer context.AfterFunc(relayed.Context(), func() {
+			if cutByStop(relayed.Context()) {
+				cancel()
+			}
+		})()
 		defer func() {
-			if !ended {
+			if !ended && !left {
 				// The call is over, so the stop has a context of its own.
 				l.stopChild(context.WithoutCancel(r.Context()), c, scope, "its caller went")
 			}
 		}()
 		if err := relay(w, out); err != nil {
+			left = cutByStop(relayed.Context())
 			panic(http.ErrAbortHandler)
 		}
 		// The Runner's answer ended in order: the task ended. Its state is

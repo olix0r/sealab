@@ -1383,6 +1383,13 @@ When it forwards:
 - It adds no other header. From the Linker, a service learns the caller's realm path, and in `traceparent` the trace of the call.
   The trace of a task is the same for every call of the task that brings no `traceparent`.
 
+When the Linker stops, it cuts each call of the host's socket that is still open and has no end of its own, so that the stop need not wait for it.
+It cuts a followed `Output` and a held `Wait` at once.
+It cannot tell whether an answer that it relays has an end, so such a call has 1 second to end, and the Linker then cuts it: a call of a service of the host or of a served name, and a `Run`.
+A cut answer never reads as whole.
+Every other call of the host's socket ends by itself, and has the grace of the stop.
+A call of a task's socket is cut when the Linker ends.
+
 It writes one log line for each request that reaches these rules: realm, service, endpoint and the final status.
 The service and the endpoint in that line are the path that reaches the server, with no `/` first, and the endpoint name that the client asked for. They do not say that such a service exists.
 For a path that leads to a service of the host, the line also has `host_service`: the service name of that service.

@@ -426,3 +426,13 @@ func TestServeNamedSendsNoReady(t *testing.T) {
 		t.Errorf("serveNamed with NOTIFY_SOCKET set: %v", err)
 	}
 }
+
+// Podman kills a container 10 seconds after its SIGTERM, unless the unit says
+// otherwise. A stop that waits out its grace must end before that, with time
+// for what a program does after the server has stopped.
+func TestTheGraceOfAStopEndsBeforeAContainersStopKills(t *testing.T) {
+	const kill = 10 * time.Second
+	if shutdownGrace > kill-time.Second {
+		t.Errorf("shutdownGrace is %v, which leaves no time before the kill at %v", shutdownGrace, kill)
+	}
+}

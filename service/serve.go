@@ -12,8 +12,10 @@ import (
 	"time"
 )
 
-// shutdownGrace bounds the wait for requests in progress at shutdown.
-const shutdownGrace = 10 * time.Second
+// shutdownGrace bounds the wait for requests in progress at shutdown. It is
+// shorter than the 10 seconds after which podman kills a container that has not
+// ended on SIGTERM, so that a program that waits it out still ends by itself.
+const shutdownGrace = 8 * time.Second
 
 // stoppingKey is the key of the channel of Stopping in a request's context.
 type stoppingKey struct{}

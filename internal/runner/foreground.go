@@ -34,9 +34,10 @@ var aliveEvery = time.Minute
 // ended and no pipe holds a byte. It does not wait for EOF alone: a failed unit
 // stays loaded until a Stop resets it, so systemd's copy of each pipe's end
 // stays open. The Runner stops the task when the answer ends before the task
-// does, unless the Runner is closing or the answer ends in order. The Linker stops it too, and the second
-// stop finds the task stopped. When the Runner closes, the Linker's stop after
-// the cut stops the task.
+// does, unless the Runner is closing or the answer ends in order. The Linker
+// stops it too, unless the Linker itself is stopping, and the second stop finds
+// the task stopped. When the Runner closes, the Linker's stop after the cut
+// stops the task.
 func (r *Runner) startForeground(w http.ResponseWriter, req *http.Request) {
 	scope, err := service.Scope(req.Context())
 	if err != nil {

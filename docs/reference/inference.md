@@ -673,8 +673,8 @@ With `--server PROGRAM`, an absolute path, the service runs the server:
 - It ends with the server.
   When the server ends before the service gets SIGTERM or SIGINT, the service exits with status 1, and systemd restarts the unit.
   At SIGTERM or SIGINT the service sends the server SIGTERM at once.
-  It waits at most 10 seconds for the calls in progress, then at most 5 seconds for the server, and then kills it.
-  It exits with status 0, or with status 1 when a call outlasts the 10 seconds.
+  It waits at most 8 seconds for the calls in progress, then at most 5 seconds for the server, and then kills it.
+  It exits with status 0, or with status 1 when a call outlasts the 8 seconds.
   After an error of the socket the service sends the server SIGTERM too.
 
 Without `--server`, an argument after `--` is refused.
