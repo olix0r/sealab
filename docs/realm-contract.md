@@ -563,6 +563,7 @@ A maker lends a realm's island in the member `island` of `/sys/realm/New` and of
 A change of an island takes the rule of a word of the root, so a realm below never holds what its maker does not hold.
 
 - An added allowance is taken at any time, and each realm below that takes a prefix above it gains it.
+  One case differs: while a task still runs in a realm whose removal has not landed, and the realm's island does not resolve, each change of the root's island is refused.
 - A changed text, and a path that goes, is refused with `invalid_argument` while a task runs or starts, or a daemon is not stopped, in a realm, at any depth, that holds the path.
   A `Bind` that names a realm follows "A change of a realm": it changes the island of that realm only while no task runs or starts in the realm or below it, and no daemon there is not stopped, unless it only adds.
 - A change after which a bind of a realm below gives no path, or a realm below holds more than 64 paths, is refused, and the message names that realm.

@@ -248,6 +248,7 @@ REALM is a name or an id, as `sealab realm show` takes it, and a realm that does
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `/sys/realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
 Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in eight sections: `services`, `volumes`, `images`, `networks`, `devices`, `attributes`, `variables` and `daemons`.
+It does not show the realm's island, which `sealab realm show` gives.
 Each section is one line when the view opens: its word, its count and the first names that fit, such as `services   16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
 Tab moves the selection between this part and the traces, and the line of status shows the keys of the part that has it: `←→ Fold` and `⏎ Open`.
 Up and Down select a line of the part.
