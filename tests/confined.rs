@@ -1,4 +1,4 @@
-//! The opener, the mover and the resolver as `rasta run` starts them: three
+//! The opener, the mover and the resolver as `rasta up` starts them: three
 //! processes, each confined, with this test in the place of the gate.
 //!
 //! The gate needs the island, which only the host test makes. Each test here
@@ -70,7 +70,7 @@ fn process(
         .arg(if confine { "confine" } else { "no-confine" })
         .args(args)
         .args(numbers.iter().map(|number| number.to_string()))
-        // As `rasta run` starts it: no variable of the caller, and a pipe
+        // As `rasta up` starts it: no variable of the caller, and a pipe
         // as standard error.
         .env_clear()
         .envs(env.iter().cloned())
@@ -146,7 +146,7 @@ impl Run {
     }
 
     /// As `start_with`. The opener inherits each socket of `claimed`, as it
-    /// inherits the claimed ports from `rasta run`.
+    /// inherits the claimed ports from `rasta up`.
     fn start_claimed(
         set: &str,
         confine: bool,
@@ -384,7 +384,7 @@ fn far_udp() -> (UdpSocket, u16) {
     (socket, port)
 }
 
-/// Claims one port for TCP and for UDP as `rasta run` does: bound on each
+/// Claims one port for TCP and for UDP as `rasta up` does: bound on each
 /// address of IPv4, with no option that shares the port, and the TCP
 /// socket listens.
 fn claim() -> (u16, Vec<Socket>) {
@@ -1022,7 +1022,7 @@ fn flows_and_peers_pass_through_the_confined_processes() {
     far.send_to(b"friend", source).unwrap();
     assert_eq!(inner.recv(&mut buf).unwrap(), 6);
     // A second claim of the port fails while the opener shares it with the
-    // socket of the flow: a plain bind, as `rasta run` makes it.
+    // socket of the flow: a plain bind, as `rasta up` makes it.
     let second = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
     let at = SocketAddr::from(([0, 0, 0, 0], claimed_port));
     assert_eq!(

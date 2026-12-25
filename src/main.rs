@@ -1,8 +1,8 @@
 //! rasta: a default-deny network for a rootless container.
 //!
-//! One binary. `check`, `within`, `ranges`, `up` and `run` are its commands.
-//! `gate`, `opener`, `mover` and `resolver` are the processes that `up` and
-//! `run` start, each as this binary again.
+//! One binary. `check`, `within`, `ranges` and `up` are its commands. `gate`,
+//! `opener`, `mover` and `resolver` are the processes that `up` starts, each
+//! as this binary again.
 //!
 //! `unsafe` stands in the module `sys` alone. Each other module forbids it. The
 //! build that misbehaves on purpose has one more module with `unsafe`,
@@ -29,10 +29,8 @@ mod netlink;
 mod opener;
 mod pool;
 mod processes;
-mod profile;
 mod refused;
 mod resolver;
-mod run;
 mod seccomp;
 mod sys;
 mod up;
@@ -47,8 +45,7 @@ const USAGE: &str = "\
 rasta check [--allow A]...
 rasta within [--set A]... [--of B]...
 rasta ranges
-rasta up [--allow A]... [--facts FILE] --at PATH
-rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] -- podman run ARG...";
+rasta up [--allow A]... [--facts FILE] --at PATH";
 
 fn fail(message: &str) -> ! {
     eprintln!("rasta: {message}");
@@ -128,7 +125,6 @@ fn main() {
             print(&lines.concat());
         }
         "up" => exit(up::main(rest)),
-        "run" => exit(run::main(rest)),
         "gate" | "opener" | "mover" | "resolver" => {
             let texts: Vec<String> = rest
                 .iter()

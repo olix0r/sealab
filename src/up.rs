@@ -151,7 +151,7 @@ fn ready() -> Result<(), String> {
 fn hold(running: &mut Running) -> i32 {
     loop {
         match running.inbox.recv() {
-            Ok(Event::Signal(_)) => return 0,
+            Ok(Event::Signal) => return 0,
             Ok(Event::Gone(who)) => {
                 let Some(status) = running.reap(who) else {
                     continue;
@@ -160,7 +160,7 @@ fn hold(running: &mut Running) -> i32 {
                 say!("rasta: {} ends; the island ends with it", WHO[who]);
                 return FAILED;
             }
-            Ok(Event::Ready(_) | Event::Orphan) => {}
+            Ok(Event::Ready(_)) => {}
             Err(_) => return FAILED,
         }
     }
@@ -196,7 +196,7 @@ fn supervise(up: &Up) -> Result<i32, String> {
     drop(claims);
     let code = match started {
         Ok(()) => Ok(hold(&mut running)),
-        Err(Stop::Signal(_)) => Ok(0),
+        Err(Stop::Signal) => Ok(0),
         Err(Stop::Fault(error)) => Err(error),
     };
     running.end_processes();
@@ -235,7 +235,7 @@ pub fn main(args: &[OsString]) -> i32 {
 mod tests {
     use super::*;
     use crate::processes::tests::sleepers;
-    use crate::processes::{MOVER, OURS};
+    use crate::processes::{ALL, MOVER};
     use std::os::unix::fs::symlink;
     use std::thread;
 
@@ -406,7 +406,7 @@ mod tests {
         let events = running.events.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(100));
-            let _ = events.send(Event::Signal(sys::SIGTERM));
+            let _ = events.send(Event::Signal);
         });
         assert_eq!(hold(&mut running), 0);
         running.end_processes();
@@ -423,7 +423,7 @@ mod tests {
         });
         assert_eq!(hold(&mut running), FAILED);
         assert!(running.children[MOVER].is_none());
-        for who in OURS {
+        for who in ALL {
             assert!(who == MOVER || running.children[who].is_some());
         }
         running.end_processes();

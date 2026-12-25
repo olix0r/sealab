@@ -706,31 +706,13 @@ fn signal_set(signals: &[c_int]) -> libc::sigset_t {
 
 /// Holds these signals back from this thread, and from each thread that it
 /// makes later. `wait_signal` then takes them one by one. A child process
-/// inherits what its parent holds back, unless `no_signal_held` starts it.
+/// inherits what its parent holds back.
 pub fn block_signals(signals: &[c_int]) -> io::Result<()> {
     let set = signal_set(signals);
     // SAFETY: the kernel reads one `sigset_t` at `set`.
     match unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &set, ptr::null_mut()) } {
         0 => Ok(()),
         error => Err(io::Error::from_raw_os_error(error)),
-    }
-}
-
-/// Makes `command` start with no signal held back, whatever the thread that
-/// starts it holds back.
-pub fn no_signal_held(command: &mut Command) {
-    // SAFETY: the closure runs in the child between fork and exec. It calls
-    // `sigemptyset` and `pthread_sigmask` alone, which are async-signal-safe,
-    // and allocates nothing.
-    unsafe {
-        command.pre_exec(|| {
-            let mut set: libc::sigset_t = mem::zeroed();
-            libc::sigemptyset(&mut set);
-            match libc::pthread_sigmask(libc::SIG_SETMASK, &set, ptr::null_mut()) {
-                0 => Ok(()),
-                error => Err(io::Error::from_raw_os_error(error)),
-            }
-        });
     }
 }
 
@@ -1117,17 +1099,6 @@ pub const SIGHUP: c_int = libc::SIGHUP;
 pub const SIGQUIT: c_int = libc::SIGQUIT;
 pub const SIGKILL: c_int = libc::SIGKILL;
 
-/// True when this process ignores `signal`. A program that `nohup` starts
-/// ignores `SIGHUP`, and so does each child of it.
-pub fn ignores(signal: c_int) -> bool {
-    // SAFETY: `sigaction` is plain data. With no new action, the kernel
-    // writes the present one at `now` and changes nothing.
-    unsafe {
-        let mut now: libc::sigaction = mem::zeroed();
-        libc::sigaction(signal, ptr::null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN
-    }
-}
-
 /// Sends a signal to a child. The caller holds the child's `Child` still, so
 /// it has not waited for it, and the number is the child's own.
 pub fn kill(pid: u32, signal: c_int) {
@@ -1430,32 +1401,6 @@ mod tests {
     }
 
     #[test]
-    fn a_child_starts_with_no_signal_held_back_when_asked() {
-        // This thread holds the two signals back, as `rasta run` does.
-        block_signals(&[SIGTERM, SIGINT]).unwrap();
-        let held = |text: &str| -> u64 {
-            let line = text.lines().find(|line| line.starts_with("SigBlk:"));
-            u64::from_str_radix(line.unwrap()[7..].trim(), 16).unwrap()
-        };
-        let both = 1 << (SIGTERM - 1) | 1 << (SIGINT - 1);
-        let own = std::fs::read_to_string("/proc/thread-self/status").unwrap();
-        assert_eq!(held(&own) & both, both);
-        let status = |command: &mut Command| {
-            let out = command.arg("/proc/self/status").output().unwrap();
-            held(&String::from_utf8_lossy(&out.stdout))
-        };
-        // A child inherits them, and `no_signal_held` gives them back to it.
-        assert_eq!(status(&mut Command::new("cat")) & both, both);
-        let mut command = Command::new("cat");
-        no_signal_held(&mut command);
-        assert_eq!(status(&mut command), 0);
-        // A signal that is held back waits for `wait_signal`.
-        // SAFETY: the call takes integers alone, and aims at this thread.
-        unsafe { libc::syscall(libc::SYS_tkill, libc::gettid(), SIGINT) };
-        assert_eq!(wait_signal(&[SIGTERM, SIGINT]).unwrap(), SIGINT);
-    }
-
-    #[test]
     fn a_process_of_rasta_holds_back_the_signals_that_rasta_holds_back() {
         // A signal to the whole process group ends `rasta`, which ends its
         // processes. None of them ends before it.
@@ -1471,6 +1416,10 @@ mod tests {
         let held = u64::from_str_radix(line.unwrap()[7..].trim(), 16).unwrap();
         let both = 1 << (SIGTERM - 1) | 1 << (SIGHUP - 1);
         assert_eq!(held & both, both, "{held:x}");
+        // A signal that is held back waits for `wait_signal`.
+        // SAFETY: the call takes integers alone, and aims at this thread.
+        unsafe { libc::syscall(libc::SYS_tkill, libc::gettid(), SIGHUP) };
+        assert_eq!(wait_signal(&[SIGTERM, SIGHUP]).unwrap(), SIGHUP);
     }
 
     #[test]

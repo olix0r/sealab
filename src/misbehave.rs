@@ -6,7 +6,7 @@
 //! attempt. Each attempt runs in a child of its own, so a kill by seccomp ends
 //! the child alone and reads as "killed".
 //!
-//! The variables that `rasta run` and the host test give:
+//! The variables that `rasta up` and the host test give:
 //! - `RASTA_MISBEHAVE_OUT`: the file for the lines. Without it they go to standard error.
 //! - `RASTA_MISBEHAVE_PID`: a process of the host's user outside the run.
 //! - `RASTA_MISBEHAVE_PORT`: the port of a listener of the host.
@@ -38,7 +38,7 @@ pub const OUT: &str = "RASTA_MISBEHAVE_OUT";
 pub struct Plan {
     who: Who,
     out: File,
-    /// The pid of `rasta run`, the parent of this process.
+    /// The pid of `rasta up`, the parent of this process.
     parent: c_int,
     pid: Option<c_int>,
     port: u16,

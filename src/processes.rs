@@ -11,9 +11,8 @@ use crate::sys::{self, Pass};
 use crate::wire::Chan;
 use std::ffi::OsStr;
 use std::io::{self, Read};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -34,7 +33,7 @@ pub(crate) use say;
 
 /// The exit status for a text or a command that `rasta` refuses.
 pub const USAGE: i32 = 2;
-/// The exit status when the start fails, or a process of rasta ends before podman.
+/// The exit status when the start fails, or a process of rasta ends by itself.
 pub const FAILED: i32 = 3;
 
 /// How long the processes have to report.
@@ -44,25 +43,10 @@ const START_WAIT: Duration = Duration::from_secs(10);
 const OPENER_WAIT: Duration = Duration::from_millis(500);
 
 /// What the caller asks of an island.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub set: Set,
     pub facts: Option<PathBuf>,
-    /// The nameservers. With none, those of the host's `resolv.conf`.
-    pub nameservers: Vec<IpAddr>,
-    /// False under `--no-confine`: no process confines itself. For debugging.
-    pub confine: bool,
-}
-
-impl Default for Plan {
-    fn default() -> Plan {
-        Plan {
-            set: Set::default(),
-            facts: None,
-            nameservers: Vec::new(),
-            confine: true,
-        }
-    }
 }
 
 impl Plan {
@@ -75,6 +59,7 @@ impl Plan {
 }
 
 /// The first word of a process's command line: whether it confines itself.
+/// `rasta up` confines each. A test alone starts one that does not.
 pub const CONFINE: &str = "confine";
 pub const NO_CONFINE: &str = "no-confine";
 
@@ -92,40 +77,30 @@ pub fn first_namespace() -> bool {
     std::fs::read_to_string("/proc/self/uid_map").map_or(true, |map| whole_range(&map))
 }
 
-/// The five processes of a run, in the order of their start.
+/// The four processes of rasta, in the order of their start.
 pub const RESOLVER: usize = 0;
 pub const MOVER: usize = 1;
 pub const OPENER: usize = 2;
 pub const GATE: usize = 3;
-pub const PODMAN: usize = 4;
-pub const WHO: [&str; 5] = [
-    "the resolver",
-    "the mover",
-    "the opener",
-    "the gate",
-    "podman",
-];
+pub const WHO: [&str; 4] = ["the resolver", "the mover", "the opener", "the gate"];
 /// The name of each process, as its command line and its lines have it.
-const NAMES: [&str; 5] = ["resolver", "mover", "opener", "gate", "podman"];
-/// The processes of rasta: each but podman.
-pub const OURS: [usize; 4] = [RESOLVER, MOVER, OPENER, GATE];
+const NAMES: [&str; 4] = ["resolver", "mover", "opener", "gate"];
+pub const ALL: [usize; 4] = [RESOLVER, MOVER, OPENER, GATE];
 
 pub enum Event {
     /// The process has confined itself.
     Ready(usize),
     /// The process has ended, and nothing has waited for it yet.
     Gone(usize),
-    /// A signal that asks `rasta` to end.
-    Signal(i32),
-    /// The process that started `rasta` is gone.
-    Orphan,
+    /// A signal asks `rasta` to end.
+    Signal,
 }
 
 /// The processes that run. A process is here from its start until its one
 /// `wait`. In between, the kernel keeps its number for it, so a signal by
 /// that number reaches this process or none.
 pub struct Running {
-    pub children: [Option<Child>; 5],
+    pub children: [Option<Child>; 4],
     pub events: Sender<Event>,
     pub inbox: Receiver<Event>,
     /// The threads that copy the standard error of the processes of rasta.
@@ -140,7 +115,7 @@ impl Running {
     pub fn new() -> Running {
         let (events, inbox) = mpsc::channel();
         Running {
-            children: [None, None, None, None, None],
+            children: [None, None, None, None],
             events,
             inbox,
             relays: Vec::new(),
@@ -152,8 +127,8 @@ impl Running {
     pub fn take_signals(&self, signals: Vec<i32>) {
         let events = self.events.clone();
         thread::spawn(move || {
-            while let Ok(signal) = sys::wait_signal(&signals) {
-                if events.send(Event::Signal(signal)).is_err() {
+            while sys::wait_signal(&signals).is_ok() {
+                if events.send(Event::Signal).is_err() {
                     return;
                 }
             }
@@ -169,8 +144,6 @@ impl Running {
     /// and leaves the status: `reap` takes it.
     pub fn watch(&mut self, who: usize, mut child: Child) {
         let pid = child.id();
-        // A process of rasta has a pipe as standard error, and podman has
-        // the caller's own.
         if let Some(said) = child.stderr.take() {
             let copy = thread::Builder::new().spawn(move || relay(NAMES[who], said, io::stderr()));
             // With no thread, the pipe closed, and the process writes to nothing.
@@ -204,7 +177,7 @@ impl Running {
         self.signal(GATE, sys::SIGKILL);
         self.reap(GATE);
         self.wait_gone(OPENER, OPENER_WAIT);
-        for who in OURS {
+        for who in ALL {
             self.signal(who, sys::SIGKILL);
             self.reap(who);
         }
@@ -249,7 +222,7 @@ impl Running {
                 Ok(Event::Gone(other)) => {
                     self.reap(other);
                 }
-                Ok(Event::Ready(_) | Event::Signal(_) | Event::Orphan) => {}
+                Ok(Event::Ready(_) | Event::Signal) => {}
                 Err(_) => return,
             }
         }
@@ -258,18 +231,12 @@ impl Running {
 
 /// Starts one process with its descriptors. The numbers follow `args` on its
 /// command line, after the word that says whether it confines itself.
-fn process(name: &str, confine: bool, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
-    process_of(&std::env::current_exe()?, name, confine, args, fds)
+fn process(name: &str, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
+    process_of(&std::env::current_exe()?, name, args, fds)
 }
 
 /// Starts `program` as one process of rasta.
-fn process_of(
-    program: &Path,
-    name: &str,
-    confine: bool,
-    args: &[String],
-    fds: &[&OwnedFd],
-) -> io::Result<Child> {
+fn process_of(program: &Path, name: &str, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
     let borrowed: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
     let pass = Pass::new(&borrowed)?;
     let mut command = Command::new(program);
@@ -282,7 +249,7 @@ fn process_of(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .arg(name)
-        .arg(if confine { CONFINE } else { NO_CONFINE })
+        .arg(CONFINE)
         .args(args)
         .args(pass.numbers().iter().map(|n| n.to_string()));
     // The caller's environment holds its secrets, and no process of rasta
@@ -397,16 +364,6 @@ fn relay(name: &str, mut from: impl Read, mut to: impl io::Write) {
     }
 }
 
-pub fn status_code(status: Option<ExitStatus>) -> i32 {
-    match status {
-        Some(status) => status
-            .code()
-            .or(status.signal().map(|signal| 128 + signal))
-            .unwrap_or(FAILED),
-        None => FAILED,
-    }
-}
-
 /// The descriptor on which the opener writes the facts: the file of
 /// `--facts`, open for append. With no file, the facts go nowhere: the
 /// standard error of `rasta` is for its own lines.
@@ -429,7 +386,7 @@ fn facts_to(file: Option<&Path>) -> Result<OwnedFd, String> {
 /// Why a start is not whole.
 pub enum Stop {
     /// A signal asked for the end.
-    Signal(i32),
+    Signal,
     Fault(String),
 }
 
@@ -442,13 +399,9 @@ impl From<String> for Stop {
 /// Starts the four processes of rasta, and waits until each has confined
 /// itself. After an error, some of them may run: `end_processes` ends them.
 pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), Stop> {
-    let nameservers: Vec<IpAddr> = if plan.nameservers.is_empty() {
-        let text = std::fs::read_to_string("/etc/resolv.conf")
-            .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
-        resolver::nameservers(&text)
-    } else {
-        plan.nameservers.clone()
-    };
+    let text = std::fs::read_to_string("/etc/resolv.conf")
+        .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
+    let nameservers = resolver::nameservers(&text);
     if nameservers.is_empty() {
         return Err(Stop::Fault("the host names no nameserver".to_string()));
     }
@@ -464,7 +417,7 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
     let (opener_mover_end, mover_end) = pair()?;
     let mut ready_readers = Vec::new();
     let mut ready_writers: Vec<OwnedFd> = Vec::new();
-    for _ in OURS {
+    for _ in ALL {
         let (reader, writer) = io::pipe().map_err(os)?;
         ready_readers.push(reader);
         ready_writers.push(writer.into());
@@ -497,27 +450,16 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
     let started = (|| -> io::Result<()> {
         running.watch(
             RESOLVER,
-            process(
-                "resolver",
-                plan.confine,
-                &[],
-                &[&resolver_end, &ready_writers[RESOLVER]],
-            )?,
+            process("resolver", &[], &[&resolver_end, &ready_writers[RESOLVER]])?,
         );
         running.watch(
             MOVER,
-            process(
-                "mover",
-                plan.confine,
-                &[],
-                &[&mover_end, &ready_writers[MOVER]],
-            )?,
+            process("mover", &[], &[&mover_end, &ready_writers[MOVER]])?,
         );
         running.watch(
             OPENER,
             process(
                 "opener",
-                plan.confine,
                 &[std::slice::from_ref(&set), &servers].concat(),
                 &opener_fds,
             )?,
@@ -526,7 +468,6 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
             GATE,
             process(
                 "gate",
-                plan.confine,
                 &[set.clone(), Families::of_host().text()],
                 &[&gate_end, &ready_writers[GATE]],
             )?,
@@ -573,12 +514,7 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
                     WHO[who]
                 )));
             }
-            Ok(Event::Signal(signal)) => return Err(Stop::Signal(signal)),
-            Ok(Event::Orphan) => {
-                return Err(Stop::Fault(
-                    "the process that started rasta is gone".to_string(),
-                ));
-            }
+            Ok(Event::Signal) => return Err(Stop::Signal),
             Err(_) => {
                 return Err(Stop::Fault("a process does not report in time".to_string()));
             }
@@ -595,7 +531,7 @@ pub mod tests {
     /// Four processes that sleep, in the places of the processes of rasta.
     pub fn sleepers() -> Running {
         let mut running = Running::new();
-        for who in OURS {
+        for who in ALL {
             running.watch(who, Command::new("sleep").arg("60").spawn().unwrap());
         }
         running
@@ -671,7 +607,7 @@ pub mod tests {
             // Another test forks at this moment, and its child holds the
             // new file open for a moment: the kernel then refuses to run it.
             let mut child = loop {
-                match process_of(&program, name, true, &[], &[]) {
+                match process_of(&program, name, &[], &[]) {
                     Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
                         thread::sleep(Duration::from_millis(10));
                     }

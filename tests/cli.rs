@@ -291,104 +291,29 @@ fn ranges_prints_the_list_of_ranges() {
 }
 
 #[test]
-fn run_refuses_before_it_starts_anything() {
-    for (args, why) in [
-        (
-            &["run", "--", "docker", "run", "image"][..],
-            "rasta: the command is not \"podman run\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--network=host", "image"],
-            "rasta: the command names a network: \"--network=host\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--net", "host", "image"],
-            "rasta: the command names a network: \"--net\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--privileged", "image"],
-            "rasta: the command gives the container each capability over the island: \"--privileged\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--cap-add", "net_admin", "image"],
-            "rasta: the command adds the capability NET_ADMIN, which reaches the island: \"--cap-add net_admin\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--cap-add=chown,CAP_NET_RAW", "image"],
-            "rasta: the command adds the capability NET_RAW, which reaches the island: \"--cap-add=chown,CAP_NET_RAW\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--restart=always", "image"],
-            "rasta: the container would outlive rasta: \"--restart=always\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "-d", "image"],
-            "rasta: the command detaches the container, which would outlive rasta: \"-d\". A word of the task's own command counts too: write it inside sh -c",
-        ),
-        (
-            &["run", "--", "podman", "run", "--pod", "p", "image"],
-            "rasta: the container would outlive rasta: \"--pod p\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--pid=host", "image"],
-            "rasta: the command gives the container a pid namespace that is not its own: \"--pid=host\"",
-        ),
-        (
-            &["run", "--", "podman", "run", "--userns=keep-id", "image"],
-            "rasta: the command changes the user namespace of the container: \"--userns=keep-id\"",
-        ),
-        (
-            &[
-                "run",
-                "--allow",
-                "out https to example.com",
-                "--",
-                "podman",
-                "run",
-                "image",
-            ],
-            "rasta: allowance 1: \"out https to example.com\": no protocol \"https\". Write: out tls to example.com:443",
-        ),
-        (
-            &[
-                "run",
-                "--allow",
-                "out tcp to host:3000",
-                "--allow",
-                "out tcp to localhost:5432",
-                "--",
-                "podman",
-                "run",
-                "image",
-            ],
-            "rasta: allowance 2: \"out tcp to localhost:5432\": \"localhost\" is the task itself. For the host, write: out tcp to host:5432",
-        ),
+fn run_is_no_command() {
+    for args in [
+        &["run"][..],
+        &["run", "--", "podman", "run", "image"],
+        &[
+            "run",
+            "--allow",
+            "out tls to public:443",
+            "--",
+            "podman",
+            "run",
+            "image",
+        ],
     ] {
         let out = rasta(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert_eq!(stderr(&out), format!("{why}\n"), "{args:?}");
-    }
-}
-
-#[test]
-fn run_refuses_a_task_with_no_seccomp_filter() {
-    for (words, line) in [
-        (
-            &["--security-opt", "seccomp=unconfined", "image"][..],
-            "rasta: the command takes the seccomp filter from the container, and a socket of another family than IP passes beside the island: \"seccomp=unconfined\"\n",
-        ),
-        (
-            &["--security-opt=seccomp:unconfined", "image"],
-            "rasta: the command takes the seccomp filter from the container, and a socket of another family than IP passes beside the island: \"seccomp=unconfined\"\n",
-        ),
-        (
-            &["--seccomp-policy=image", "image"],
-            "rasta: the command lets the image name the seccomp profile: \"--seccomp-policy image\"\n",
-        ),
-    ] {
-        let out = rasta(&[&["run", "--", "podman", "run"][..], words].concat());
-        assert_eq!(out.status.code(), Some(2), "{words:?}");
-        assert_eq!(stderr(&out), line);
+        let said = stderr(&out);
+        assert!(said.starts_with("rasta check "), "{said}");
+        assert!(
+            said.contains("rasta up ") && !said.contains("rasta run"),
+            "{said}"
+        );
+        assert!(out.stdout.is_empty());
     }
 }
 
@@ -493,9 +418,16 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
         return;
     }
     // Without a capability, the gate makes no island, after the claim and
-    // after the start of the four.
-    drop(held);
-    let (out, path) = up_in("gate", &["--allow", &claim], |_| {});
+    // after the start of the four. The port is not one that this test held:
+    // a child that another test forks holds a closed listener for a moment.
+    let first = 20_000 + std::process::id() as u16 % 10_000;
+    let (port, claim, out, path) = (first..first + 20)
+        .find_map(|port| {
+            let claim = format!("in tcp {port} from host");
+            let (out, path) = up_in("gate", &["--allow", &claim], |_| {});
+            (!stderr(&out).contains("is in use")).then_some((port, claim, out, path))
+        })
+        .expect("no port is free");
     let said = stderr(&out);
     assert_eq!(out.status.code(), Some(3), "{said}");
     assert!(

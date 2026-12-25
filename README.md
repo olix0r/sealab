@@ -1,6 +1,6 @@
 # rasta
 
-rasta runs a rootless podman container that reaches only what you name.
+rasta gives a rootless podman container a network that reaches only what you name.
 The container starts with no network at all: no route, no DNS, no way to the host.
 Each allowance that you give adds one thing, such as "TLS to `example.com` on port 443", and rasta records each connection that it opens or refuses.
 
@@ -13,12 +13,12 @@ rasta is a few days old.
 - Claude models wrote it and reviewed it. No person outside the project has reviewed its security.
 - Do not rely on it yet to hold code that you do not trust.
 - The language of allowances, the commands and the form of the facts may change.
-- It has run on one machine: x86_64, Linux 7.0, podman 5.7.0. It builds a profile for aarch64, and nobody has run it there.
+- It has run on one machine: x86_64, Linux 7.0, podman 5.7.0. Its seccomp profile also serves aarch64, and nobody has run it there.
 
 ## What the host needs
 
 - Linux 6.12 or later: rasta confines its own processes with Landlock, and needs its ABI 6.
-- Rootless podman. rasta runs as a plain user and refuses to run as root.
+- Rootless podman. `podman unshare` starts rasta for a plain user, and rasta refuses to run as root of the host.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
 - x86_64. For aarch64, see "Experimental".
 - Rust with cargo, or Nix, for the build. It has built with Rust 1.98 and 1.99.
@@ -42,31 +42,38 @@ nix build && export PATH=$PWD/result/bin:$PATH
 
 ## A first run
 
-Write the `podman run` command that you know after `--`, and give the allowances before it.
-rasta gives the container its network, so the command names none: no `--network` and no `-p`.
-
-One allowed request:
+`rasta up` makes the network and holds it, and `podman run` joins it.
+These are the options of podman for that, for bash and from the root of this repository.
+`examples/podman/README.md` gives the reason of each but `--add-host`, which names the host for the container.
 
 ```
-$ rasta run --allow "out tls to example.com:443" --facts facts.jsonl -- \
-    podman run --rm docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' https://example.com/
+ISLAND="--network=ns:$XDG_RUNTIME_DIR/island --dns=10.255.255.1 --add-host=host.rasta.internal:10.255.255.1
+  --userns=host --pid=private --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN
+  --security-opt=seccomp=examples/podman/seccomp.json --ulimit=nofile=$(($(ulimit -Hn) / 4))"
+```
+
+In one terminal, start rasta with one allowance.
+It runs until you end it with Ctrl-C:
+
+```
+$ podman unshare rasta up --allow "out tls to example.com:443" --facts facts.jsonl --at $XDG_RUNTIME_DIR/island
+ready
+```
+
+In another terminal, the allowed request, and two that the allowance does not cover: another name, and plain HTTP.
+
+```
+$ podman run --rm $ISLAND docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' https://example.com/
 200
-```
 
-The same allowance, and three requests that it does not cover: another name, plain HTTP, and no allowance at all.
-
-```
-$ rasta run --allow "out tls to example.com:443" --facts facts.jsonl -- \
-    podman run --rm docker.io/curlimages/curl -sS https://example.org/
+$ podman run --rm $ISLAND docker.io/curlimages/curl -sS https://example.org/
 curl: (6) Could not resolve host: example.org
 
-$ rasta run --allow "out tls to example.com:443" --facts facts.jsonl -- \
-    podman run --rm docker.io/curlimages/curl -sS http://example.com/
+$ podman run --rm $ISLAND docker.io/curlimages/curl -sS http://example.com/
 curl: (7) Failed to connect to example.com:80 after 0 ms: Could not connect to server
-
-$ rasta run -- podman run --rm docker.io/curlimages/curl -sS https://example.com/
-curl: (6) Could not resolve host: example.com
 ```
+
+With no `--allow`, `https://example.com/` fails too: `Could not resolve host: example.com`.
 
 The file of facts holds one line of JSON for each lookup, each opening and each refusal.
 Lookups, refusals and UDP flows have a rate: above it, a line holds the count of those that are left out.
@@ -81,24 +88,33 @@ These are five of its lines, each without its time:
 {"ev":"refuse","dir":"out","proto":"tcp","addr":"104.20.23.154","port":80,"why":"no-allowance","by":"table"}
 ```
 
-`rasta run` exits with the status of the container.
-It ends the container when you end `rasta`.
+End the container when `rasta up` ends: it has no network then.
 Messages and facts call the container "the task".
+
+End `rasta up` before you start it again with other allowances.
 
 A server on your machine, which the container reaches by the name `host.rasta.internal`:
 
 ```
+$ podman unshare rasta up --allow "out tcp to host:8000" --at $XDG_RUNTIME_DIR/island
+ready
+```
+
+```
 $ python3 -m http.server 8000 --bind 127.0.0.1 &
-$ rasta run --allow "out tcp to host:8000" -- \
-    podman run --rm docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' http://host.rasta.internal:8000/
+$ podman run --rm $ISLAND docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' http://host.rasta.internal:8000/
 200
 ```
 
 A server in the container, which your machine reaches. The command has no `-p`: the allowance is the port.
 
 ```
-$ rasta run --allow "in tcp 8080 from host" -- \
-    podman run --rm --entrypoint sh docker.io/curlimages/curl -c \
+$ podman unshare rasta up --allow "in tcp 8080 from host" --at $XDG_RUNTIME_DIR/island
+ready
+```
+
+```
+$ podman run --rm $ISLAND --entrypoint sh docker.io/curlimages/curl -c \
     "printf 'HTTP/1.0 200 OK\r\n\r\nhello from the container\n' | nc -l -p 8080" &
 $ curl -sS http://127.0.0.1:8080/
 hello from the container
@@ -127,7 +143,7 @@ Allowances add up. Put a comma between them in one `--allow`, or give `--allow` 
 - **Ports** are one port or a range, such as `8000-8999`. The port is always written.
 - An `in` allowance claims its port of your machine for one container. A second container that claims the same port does not start.
 - rasta binds a claimed port on every address of your machine, so another machine on your network sees that the port is open. Only a peer that the allowance names reaches the container; rasta resets each other peer before it reads a byte. A firewall of your machine applies as it does to any program.
-- A claimed port below 1024 needs a setting by root (`net.ipv4.ip_unprivileged_port_start`). `rasta check` does not test this; `rasta run` says so and stops.
+- A claimed port below 1024 needs a setting by root (`net.ipv4.ip_unprivileged_port_start`). `rasta check` does not test this; `rasta up` says so and stops.
 - DNS needs no allowance of its own. rasta answers the lookup of a name that an allowance covers, and of every name under `public`.
 
 `rasta check --allow "…"` reads a set and prints it, or says what is wrong and what to write.
@@ -144,7 +160,7 @@ rasta: allowance 1: "out https to example.com": no protocol "https". Write: out 
 
 ## What it does not do
 
-- It runs one `podman run` in the foreground. It refuses `-d`, `--restart`, `--pod` and `--privileged`.
+- It starts no container, and does not see yours. A container with other options than those of `examples/podman/README.md` can pass beside the island.
 - It carries TCP and UDP of IPv4 and IPv6. `ping` and every other protocol fail.
 - It has no DNS over TCP. A DNS answer that does not fit in one datagram is a failure.
 - It does not look into TLS. Under an allowance by name, what the provider serves behind that name is outside the wall.
@@ -154,7 +170,7 @@ rasta: allowance 1: "out https to example.com": no protocol "https". Write: out 
 
 ## Read more
 
-- `docs/reference.md`: what `rasta run` adds to the command and what it refuses, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
+- `docs/reference.md`: what `rasta up` does, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
 - `rfcs/0001-a-default-deny-network.md`: the problem, the prior art, and what an answer must hold.
 - `rfcs/0002-the-island.md`: the mechanism.
 - `rfcs/0003-allowances.md`: the language of allowances.

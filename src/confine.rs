@@ -421,8 +421,8 @@ pub fn confine(who: Who, connect: &[Ports], forks: bool) -> Result<(), String> {
 }
 
 /// What each process calls after its setup and before it reads its first
-/// input. Without `on`, which `rasta run --no-confine` gives, the process
-/// stays as it is.
+/// input. Without `on`, which a test alone leaves out, the process stays as
+/// it is.
 pub fn enter(who: Who, connect: &[Ports], on: bool) -> Result<(), String> {
     #[cfg(feature = "misbehave")]
     {
