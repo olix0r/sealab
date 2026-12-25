@@ -12,7 +12,7 @@
 set -u
 export RASTA="$1"; IMAGE=$2; shift 2
 STEPS=${*:-1 2 3 4 5 6 7 8}
-PORT=${WALK_PORT:-38447}
+PORT=${WALK_PORT:-28457}
 WORK=$(mktemp -d)
 trap 'rm -r "$WORK"' EXIT
 FAILED=0

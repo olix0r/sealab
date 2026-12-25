@@ -14,7 +14,7 @@
 # The host holds podman, ip, ss and pgrep, and reaches example.com and
 # time.cloudflare.com.
 #
-# The checks need three ports of the host, from 38445 or from the port that
+# The checks need three ports of the host, from 28445 or from the port that
 # RASTA_TEST_PORT45 names. An echo in a container on the host's network holds
 # the first two for UDP, on 127.0.0.1 and on the address of the host's route
 # to the outside. The tasks claim the third, for TCP and for UDP.
@@ -57,7 +57,7 @@ MISBEHAVE=${3:-}
 HERE=$(dirname "$0")
 export RASTA_RUN_TAG=slice45-$$
 WORK=$(mktemp -d)
-PORT=${RASTA_TEST_PORT45:-38445}
+PORT=${RASTA_TEST_PORT45:-28445}
 PORT2=$((PORT + 1))
 CLAIM=$((PORT + 2))
 # No run has the label "host-echo": a run NAME is the container

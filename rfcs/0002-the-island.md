@@ -141,11 +141,11 @@ podman run --network=ns:PATH --dns=10.255.255.1 … IMAGE
 
 1. **It runs in the user namespace that owns the container.** The supervisor puts it there, by `podman unshare` for rootless podman. As root of the host it refuses to start.
 2. **It takes** a set of allowances, a place for facts, and `PATH`, a file name that the supervisor chooses. It takes no option of a container.
-3. **It claims the ports, makes the island, starts its four processes, and binds the island to `PATH`.** A failure of any step is an exit with a status that is not 0 and its cause on standard error, and `PATH` does not exist.
+3. **It claims the ports, makes the island, starts its four processes, and binds the island to `PATH`.** A failure of any step is an exit with a status that is not 0 and its cause on standard error, and no island of this start stands at `PATH`.
 4. **It says that it is ready** when each process is confined: one line on standard output, and `READY=1` to `NOTIFY_SOCKET` when that is set. The supervisor starts no container before that.
 5. **It stays in the foreground** for the life of the island. It makes no process that outlives it.
 6. **It ends** by a signal to its own process, since `podman unshare` passes none on: at `SIGTERM`, `SIGINT`, `SIGQUIT` or `SIGHUP` with status 0, or when one of its processes ends. It then ends the others, frees the ports and removes `PATH`. A process that ends by itself gives a status that is not 0.
-7. **After a `SIGKILL`** the file `PATH` can stay. A later `rasta up` with the same `PATH` replaces it.
+7. **One `PATH` has one living `rasta up`.** It holds a lock on `PATH.lock`, and a second one with the same `PATH` is refused and changes nothing. After a `SIGKILL` both files can stay, and the lock is free: a later `rasta up` replaces them.
 
 ### What each failure does
 

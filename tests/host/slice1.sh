@@ -13,7 +13,7 @@
 #   them (the package ca-certificates), since the fetch verifies example.com.
 # An image such as docker.io/library/python:3-slim holds both.
 #
-# The check of `host` needs port 38417 of the host's loopback, or the port
+# The check of `host` needs port 28417 of the host's loopback, or the port
 # that RASTA_TEST_PORT names. The script run.sh beside this one starts each
 # container in an island, and needs XDG_RUNTIME_DIR. The checks over IPv6 run
 # where the host has a route to 2606:4700:4700::1111, and say so where it has
@@ -33,7 +33,7 @@ export RASTA="$1"
 IMAGE=$2
 HERE=$(dirname "$0")
 WORK=$(mktemp -d)
-HOST_PORT=${RASTA_TEST_PORT:-38417}
+HOST_PORT=${RASTA_TEST_PORT:-28417}
 LISTENER="rastatry-listener-$$"
 trap 'podman rm -f "$LISTENER" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
 N=0

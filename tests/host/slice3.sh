@@ -13,7 +13,7 @@
 # The host holds podman, ip, nft and pgrep, a kernel with Landlock ABI 6 or
 # later, and reaches example.com and 1.1.1.1.
 #
-# The checks need port 38418 of the host, or the port that RASTA_TEST_PORT3
+# The checks need port 28418 of the host, or the port that RASTA_TEST_PORT3
 # names. A listener in a container on the host's network holds it on
 # 127.0.0.1 and on the address of the host's route to the outside.
 #
@@ -49,7 +49,7 @@ IMAGE=$3
 HERE=$(dirname "$0")
 export RASTA_RUN_TAG=slice3-$$
 WORK=$(mktemp -d)
-PORT=${RASTA_TEST_PORT3:-38418}
+PORT=${RASTA_TEST_PORT3:-28418}
 PUBLIC=${RASTA_TEST_PUBLIC:-1.1.1.1}
 LISTENER="rastatry3-listener-$$"
 OUTSIDE=
