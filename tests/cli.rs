@@ -1,12 +1,28 @@
 //! The commands of the binary, as a caller sees them: output and exit status.
 
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 fn rasta(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rasta"))
         .args(args)
         .output()
         .unwrap()
+}
+
+/// Waits for the end of `up`, with a bound. One that lives longer is killed,
+/// and is a failure.
+fn ends_within(mut up: Child, seconds: u64) -> Output {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while up.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            up.kill().unwrap();
+            up.wait().unwrap();
+            panic!("rasta up lives after {seconds} seconds");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    up.wait_with_output().unwrap()
 }
 
 fn status(args: &[&str]) -> i32 {
@@ -445,6 +461,37 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
         );
     }
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn a_fifo_with_no_reader_ends_the_start_with_one_line() {
+    if !root_below() {
+        eprintln!("skip: this test needs root of a user namespace");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rasta-test-{}-cli-fifo", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (fifo, path) = (dir.join("fifo"), dir.join("island"));
+    assert!(Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    let up = Command::new(env!("CARGO_BIN_EXE_rasta"))
+        .args(["up", "--at", path.to_str().unwrap(), "--facts"])
+        .arg(&fifo)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = ends_within(up, 10);
+    assert_eq!(out.status.code(), Some(3));
+    let said = stderr(&out);
+    assert!(said.contains("no reader"), "{said}");
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(!path.exists() && out.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

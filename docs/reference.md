@@ -35,6 +35,7 @@ A supervisor starts it, gives `PATH` to a container as its network namespace, an
 - `--allow` gives a set of allowances, and several add up.
   With none, the island opens nothing.
   `--facts FILE` names the file of the facts: see "The facts".
+  A FIFO with no reader is a failed start, and `rasta up` waits for no reader.
 - `--at PATH` names the file of the island.
   The path is absolute, and its directory exists.
   The mount at `PATH` stands in the mount namespace of `rasta up`, which is podman's own under `podman unshare`.

@@ -692,6 +692,14 @@ pub fn is_net_namespace(file: BorrowedFd<'_>) -> io::Result<bool> {
     Ok(kind == libc::CLONE_NEWNET)
 }
 
+/// Makes each read and write of this open file wait.
+pub fn set_blocking(file: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: both calls take integers alone.
+    let flags = check(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) })?;
+    check(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) })?;
+    Ok(())
+}
+
 fn signal_set(signals: &[c_int]) -> libc::sigset_t {
     // SAFETY: `sigset_t` is plain data, and the two calls write it whole.
     unsafe {

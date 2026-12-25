@@ -13,6 +13,7 @@ use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::net::SocketAddr;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -367,14 +368,27 @@ fn relay(name: &str, mut from: impl Read, mut to: impl io::Write) {
 /// The descriptor on which the opener writes the facts: the file of
 /// `--facts`, open for append. With no file, the facts go nowhere: the
 /// standard error of `rasta` is for its own lines.
+///
+/// The open waits for nothing: it runs on the thread that acts on a signal.
+/// The descriptor then blocks, so the opener waits for a reader that is slow.
 fn facts_to(file: Option<&Path>) -> Result<OwnedFd, String> {
     match file {
         Some(path) => std::fs::OpenOptions::new()
             .create(true)
             .append(true)
+            .custom_flags(libc::O_NONBLOCK)
             .open(path)
             .map(OwnedFd::from)
-            .map_err(|e| format!("{}: {e}", path.display())),
+            .and_then(|file| sys::set_blocking(file.as_fd()).map(|()| file))
+            .map_err(|e| {
+                let fifo = std::fs::metadata(path).is_ok_and(|of| of.file_type().is_fifo());
+                match e.raw_os_error() {
+                    Some(libc::ENXIO) if fifo => {
+                        format!("{}: this FIFO has no reader", path.display())
+                    }
+                    _ => format!("{}: {e}", path.display()),
+                }
+            }),
         None => std::fs::OpenOptions::new()
             .write(true)
             .open("/dev/null")
@@ -526,7 +540,6 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use std::os::unix::fs::OpenOptionsExt;
 
     /// Four processes that sleep, in the places of the processes of rasta.
     pub fn sleepers() -> Running {
@@ -557,7 +570,7 @@ pub mod tests {
 
     #[test]
     fn without_a_file_the_facts_go_nowhere() {
-        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        use std::os::unix::fs::MetadataExt;
         // The opener writes each fact with success, and no reader gets one.
         let nowhere = std::fs::File::from(facts_to(None).unwrap());
         io::Write::write_all(&mut &nowhere, b"{\"ev\":\"open\"}\n").unwrap();
@@ -573,6 +586,52 @@ pub mod tests {
         let file = std::fs::File::from(facts_to(Some(&path)).unwrap());
         io::Write::write_all(&mut &file, b"fact\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\nfact\n");
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The flags of an open descriptor, as `open` takes them.
+    fn flags(fd: &OwnedFd) -> i32 {
+        use std::os::fd::AsRawFd;
+        let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()));
+        let info = info.unwrap();
+        let line = info.lines().find_map(|line| line.strip_prefix("flags:"));
+        i32::from_str_radix(line.unwrap().trim(), 8).unwrap()
+    }
+
+    #[test]
+    fn a_fifo_takes_the_facts_when_it_has_a_reader_and_blocks_no_start() {
+        let path = std::env::temp_dir().join(format!("rasta-test-{}-fifo", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert!(Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        let (done, opened) = mpsc::channel();
+        let of = path.clone();
+        thread::spawn(move || done.send(facts_to(Some(&of))));
+        let error = opened
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the open waits for a reader")
+            .expect_err("a FIFO with no reader opens");
+        assert!(error.contains("no reader"), "{error}");
+        assert!(error.contains(path.to_str().unwrap()) && !error.contains('\n'));
+        // With a reader, the open gives a descriptor whose writes wait.
+        let mut reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+            .unwrap();
+        let writer = facts_to(Some(&path)).unwrap();
+        assert_eq!(flags(&writer) & libc::O_NONBLOCK, 0);
+        io::Write::write_all(&mut std::fs::File::from(writer), b"fact\n").unwrap();
+        let mut got = [0u8; 16];
+        assert_eq!(reader.read(&mut got).unwrap(), 5);
+        let _ = std::fs::remove_file(&path);
+        // A file takes facts in the same mode, and keeps its append.
+        let file = facts_to(Some(&path)).unwrap();
+        assert_eq!(flags(&file) & libc::O_NONBLOCK, 0);
+        assert_eq!(flags(&file) & libc::O_APPEND, libc::O_APPEND);
         let _ = std::fs::remove_file(path);
     }
 
