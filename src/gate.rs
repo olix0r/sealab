@@ -290,18 +290,6 @@ impl Gate {
     }
 }
 
-/// Moves this process into the island: a new network namespace, in a user
-/// namespace of this task alone, where uid and gid 0 map to the caller's own.
-fn enter_island() -> io::Result<()> {
-    let (uid, gid) = (sys::euid(), sys::egid());
-    sys::unshare_user_net()?;
-    // A process with no capability over its parent namespace may map its own
-    // ids alone, and its gid only after it gives up `setgroups`.
-    std::fs::write("/proc/self/setgroups", "deny")?;
-    std::fs::write("/proc/self/uid_map", format!("0 {uid} 1"))?;
-    std::fs::write("/proc/self/gid_map", format!("0 {gid} 1"))
-}
-
 /// The process: `rasta gate SET FAMILIES OPENER READY`.
 pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let set = Set::parse(args.first().ok_or("the gate takes a set")?).map_err(|e| e.to_string())?;
@@ -319,7 +307,9 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let opener = Chan::from_fd(fd(2)?);
     let mut ready = std::fs::File::from(fd(3)?);
     sys::die_with_parent().map_err(|e| e.to_string())?;
-    enter_island().map_err(|e| format!("the island's namespaces: {e}"))?;
+    // The island: a new network namespace in podman's user namespace. The
+    // gate makes no user namespace of its own.
+    sys::unshare_net().map_err(|e| format!("the island's namespace: {e}"))?;
     island::make(&set, families).map_err(|e| format!("the island: {e}"))?;
     let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
     confine::enter(Who::Gate, &[], confined)?;

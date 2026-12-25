@@ -269,6 +269,38 @@ fn run_refuses_before_it_starts_anything() {
             "rasta: the command names a network: \"--net\"",
         ),
         (
+            &["run", "--", "podman", "run", "--privileged", "image"],
+            "rasta: the command gives the container each capability over the island: \"--privileged\"",
+        ),
+        (
+            &["run", "--", "podman", "run", "--cap-add", "net_admin", "image"],
+            "rasta: the command adds the capability NET_ADMIN, which reaches the island: \"--cap-add net_admin\"",
+        ),
+        (
+            &["run", "--", "podman", "run", "--cap-add=chown,CAP_NET_RAW", "image"],
+            "rasta: the command adds the capability NET_RAW, which reaches the island: \"--cap-add=chown,CAP_NET_RAW\"",
+        ),
+        (
+            &["run", "--", "podman", "run", "--restart=always", "image"],
+            "rasta: the container would outlive rasta: \"--restart=always\"",
+        ),
+        (
+            &["run", "--", "podman", "run", "-d", "image"],
+            "rasta: the command detaches the container, which would outlive rasta: \"-d\". A word of the task's own command counts too: write it inside sh -c",
+        ),
+        (
+            &["run", "--", "podman", "run", "--pod", "p", "image"],
+            "rasta: the container would outlive rasta: \"--pod p\"",
+        ),
+        (
+            &["run", "--", "podman", "run", "--pid=host", "image"],
+            "rasta: the command shows the container each process of the host: \"--pid=host\"",
+        ),
+        (
+            &["run", "--", "podman", "run", "--userns=keep-id", "image"],
+            "rasta: the command changes the user namespace of the container: \"--userns=keep-id\"",
+        ),
+        (
             &[
                 "run",
                 "--allow",

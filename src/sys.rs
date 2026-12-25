@@ -3,11 +3,14 @@
 
 #![allow(unsafe_code)]
 
+use std::ffi::CString;
 use std::io;
 use std::mem;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command};
 use std::ptr;
 
@@ -258,22 +261,125 @@ pub fn set_int(sock: BorrowedFd<'_>, level: c_int, name: c_int, value: c_int) ->
     Ok(())
 }
 
-/// Moves this process into a new user namespace and a new network namespace.
-/// The process has one thread when it calls this, as the kernel requires.
-pub fn unshare_user_net() -> io::Result<()> {
+/// Moves this process into a new network namespace. The namespace belongs
+/// to the user namespace of the process, which is podman's: a container's
+/// root holds no capability over it. A user namespace of the gate's own would
+/// be a child of podman's, and the container's root would own it.
+pub fn unshare_net() -> io::Result<()> {
     // SAFETY: the call takes flags alone and touches no memory of ours.
-    check(unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) })?;
+    check(unsafe { libc::unshare(libc::CLONE_NEWNET) })?;
     Ok(())
+}
+
+fn c_path(path: &Path) -> io::Result<CString> {
+    CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a path holds a zero byte"))
+}
+
+/// Binds the file `from` to the file `to`. A namespace that is bound to a
+/// file lives as long as the bind, whatever becomes of the process that made it.
+pub fn bind(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (c_path(from)?, c_path(to)?);
+    // SAFETY: both paths are strings with a final zero that live through the
+    // call, and the other pointers are null.
+    check(unsafe {
+        libc::mount(
+            from.as_ptr(),
+            to.as_ptr(),
+            ptr::null(),
+            libc::MS_BIND,
+            ptr::null(),
+        )
+    })?;
+    Ok(())
+}
+
+/// Takes away what is bound to `path`, also while a process still uses it.
+pub fn unbind(path: &Path) -> io::Result<()> {
+    let path = c_path(path)?;
+    // SAFETY: the path is a string with a final zero that lives through the call.
+    check(unsafe { libc::umount2(path.as_ptr(), libc::MNT_DETACH) })?;
+    Ok(())
+}
+
+fn signal_set(signals: &[c_int]) -> libc::sigset_t {
+    // SAFETY: `sigset_t` is plain data, and the two calls write it whole.
+    unsafe {
+        let mut set: libc::sigset_t = mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for signal in signals {
+            libc::sigaddset(&mut set, *signal);
+        }
+        set
+    }
+}
+
+/// Holds these signals back from this thread, and from each thread that it
+/// makes later. `wait_signal` then takes them one by one. A child process
+/// inherits what its parent holds back, unless `no_signal_held` starts it.
+pub fn block_signals(signals: &[c_int]) -> io::Result<()> {
+    let set = signal_set(signals);
+    // SAFETY: the kernel reads one `sigset_t` at `set`.
+    match unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &set, ptr::null_mut()) } {
+        0 => Ok(()),
+        error => Err(io::Error::from_raw_os_error(error)),
+    }
+}
+
+/// Makes `command` start with no signal held back, whatever the thread that
+/// starts it holds back.
+pub fn no_signal_held(command: &mut Command) {
+    // SAFETY: the closure runs in the child between fork and exec. It calls
+    // `sigemptyset` and `pthread_sigmask` alone, which are async-signal-safe,
+    // and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            let mut set: libc::sigset_t = mem::zeroed();
+            libc::sigemptyset(&mut set);
+            match libc::pthread_sigmask(libc::SIG_SETMASK, &set, ptr::null_mut()) {
+                0 => Ok(()),
+                error => Err(io::Error::from_raw_os_error(error)),
+            }
+        });
+    }
+}
+
+/// Waits for one of these signals, which the process holds back.
+pub fn wait_signal(signals: &[c_int]) -> io::Result<c_int> {
+    let set = signal_set(signals);
+    let mut signal: c_int = 0;
+    // SAFETY: the kernel reads one `sigset_t` and writes one `int`.
+    match unsafe { libc::sigwait(&set, &mut signal) } {
+        0 => Ok(signal),
+        error => Err(io::Error::from_raw_os_error(error)),
+    }
+}
+
+/// Waits until the child `pid` has ended, and leaves its status for the one
+/// `wait` of its owner. Until that `wait`, the kernel gives the number to no
+/// other process, so a signal to it reaches this child or nothing.
+pub fn wait_exit(pid: u32) {
+    loop {
+        // SAFETY: `siginfo_t` is plain data, and the kernel writes one at `info`.
+        let done = unsafe {
+            let mut info: libc::siginfo_t = mem::zeroed();
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        // An error other than an interruption says that no such child is left.
+        if done == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return;
+        }
+    }
 }
 
 pub fn euid() -> u32 {
     // SAFETY: the call has no argument and cannot fail.
     unsafe { libc::geteuid() }
-}
-
-pub fn egid() -> u32 {
-    // SAFETY: the call has no argument and cannot fail.
-    unsafe { libc::getegid() }
 }
 
 /// Sixteen bits from the kernel's generator.
@@ -506,16 +612,17 @@ pub fn seccomp(program: &[crate::seccomp::Insn], all_threads: bool) -> io::Resul
 }
 
 /// The pid of the parent of this process.
-#[cfg(feature = "misbehave")]
 pub fn parent() -> u32 {
     // SAFETY: the call has no argument and cannot fail.
     unsafe { libc::getppid() as u32 }
 }
 
 pub const SIGTERM: c_int = libc::SIGTERM;
+pub const SIGINT: c_int = libc::SIGINT;
 pub const SIGKILL: c_int = libc::SIGKILL;
 
-/// Sends a signal to a child that this process has not yet waited for.
+/// Sends a signal to a child. The caller holds the child's `Child` still, so
+/// it has not waited for it, and the number is the child's own.
 pub fn kill(pid: u32, signal: c_int) {
     // SAFETY: the call takes integers alone. A pid that is gone gives an error.
     unsafe { libc::kill(pid as libc::pid_t, signal) };
@@ -582,6 +689,7 @@ impl Pass {
                 Ok(())
             });
         }
+        no_signal_held(command);
         command.spawn()
     }
 }
@@ -665,6 +773,32 @@ mod tests {
             assert_eq!(from, Some(client.local_addr().unwrap()));
             assert_eq!(dst.map(|d| (d.ip(), d.port())), Some((at.ip(), at.port())));
         }
+    }
+
+    #[test]
+    fn a_child_starts_with_no_signal_held_back_when_asked() {
+        // This thread holds the two signals back, as `rasta run` does.
+        block_signals(&[SIGTERM, SIGINT]).unwrap();
+        let held = |text: &str| -> u64 {
+            let line = text.lines().find(|line| line.starts_with("SigBlk:"));
+            u64::from_str_radix(line.unwrap()[7..].trim(), 16).unwrap()
+        };
+        let both = 1 << (SIGTERM - 1) | 1 << (SIGINT - 1);
+        let own = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+        assert_eq!(held(&own) & both, both);
+        let status = |command: &mut Command| {
+            let out = command.arg("/proc/self/status").output().unwrap();
+            held(&String::from_utf8_lossy(&out.stdout))
+        };
+        // A child inherits them, and `no_signal_held` gives them back to it.
+        assert_eq!(status(&mut Command::new("cat")) & both, both);
+        let mut command = Command::new("cat");
+        no_signal_held(&mut command);
+        assert_eq!(status(&mut command), 0);
+        // A signal that is held back waits for `wait_signal`.
+        // SAFETY: the call takes integers alone, and aims at this thread.
+        unsafe { libc::syscall(libc::SYS_tkill, libc::gettid(), SIGINT) };
+        assert_eq!(wait_signal(&[SIGTERM, SIGINT]).unwrap(), SIGINT);
     }
 
     #[test]
