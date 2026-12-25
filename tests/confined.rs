@@ -1132,3 +1132,83 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
     assert_eq!(flows(opener, of_opener), flows_live);
     run.all_live();
 }
+
+/// The CPU time of a process so far, in seconds: the user and the system
+/// time of each of its threads, those that ended too, in ticks of 10 ms.
+fn cpu_of(pid: u32) -> f64 {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let fields: Vec<&str> = text.rsplit_once(')').unwrap().1.split_whitespace().collect();
+    let ticks: u64 = fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
+    ticks as f64 / 100.0
+}
+
+/// The load "packages" of R11 on loopback: 2,000 connections, one after
+/// another, each with a request of 16 bytes and an answer of 64 KiB. The test
+/// stands in the place of the gate and of the task. It prints the time and
+/// the CPU time of the opener and the mover, and beside them the time of the
+/// same load with no rasta between. Run it alone, with `--ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, and no check"]
+fn the_cost_of_a_short_connection() {
+    const COUNT: u32 = 2000;
+    const ANSWER: usize = 64 << 10;
+    let (far_side, port) = listener();
+    thread::spawn(move || {
+        let answer = vec![0x78u8; ANSWER];
+        for far in far_side.incoming() {
+            let mut far = far.unwrap();
+            let mut word = [0u8; 16];
+            if far.read_exact(&mut word).is_ok() {
+                let _ = far.write_all(&answer);
+            }
+        }
+    });
+    let fetch = |mut task: TcpStream| {
+        task.write_all(&[b'g'; 16]).unwrap();
+        let mut got = 0;
+        let mut chunk = vec![0u8; 1 << 20];
+        loop {
+            match task.read(&mut chunk).unwrap() {
+                0 => break,
+                len => got += len,
+            }
+        }
+        assert_eq!(got, ANSWER);
+    };
+    // The island's listener, as the gate holds one.
+    let (island, island_port) = listener();
+    for _ in 0..5 {
+        let started = Instant::now();
+        for _ in 0..COUNT {
+            fetch(TcpStream::connect(("127.0.0.1", port)).unwrap());
+        }
+        let alone = started.elapsed().as_secs_f64();
+        let run = Run::start(&format!("out tcp to host:{port}"), true);
+        let (opener, mover) = (run.opener.id(), run.mover.id());
+        let before = cpu_of(opener) + cpu_of(mover);
+        let started = Instant::now();
+        let mut slowest = Duration::ZERO;
+        for id in 0..COUNT {
+            let one = Instant::now();
+            let task = TcpStream::connect(("127.0.0.1", island_port)).unwrap();
+            let (accepted, _) = island.accept().unwrap();
+            run.tcp(id, HOST, port);
+            assert_eq!(run.recv(), [&[2u8][..], &id.to_be_bytes()].concat());
+            run.pass(id, &accepted);
+            drop(accepted);
+            fetch(task);
+            slowest = slowest.max(one.elapsed());
+        }
+        let took = started.elapsed().as_secs_f64();
+        run.facts("close", COUNT as usize);
+        let (of_opener, of_mover) = (cpu_of(opener), cpu_of(mover));
+        let cpu = of_opener + of_mover - before;
+        eprintln!(
+            "{COUNT} connections: {took:.3} s with rasta ({:.0} us each, the slowest {:.1} ms), {alone:.3} s alone ({:.0} us each); CPU {cpu:.2} s ({:.0} us each): the opener {of_opener:.2} s, the mover {of_mover:.2} s",
+            took * 1e6 / COUNT as f64,
+            slowest.as_secs_f64() * 1e3,
+            alone * 1e6 / COUNT as f64,
+            cpu * 1e6 / COUNT as f64,
+        );
+    }
+}
