@@ -130,7 +130,10 @@ bin/sealab service call example.Service/Raw - < request.json
 bin/sealab service call example.Service/Raw
 ```
 
-Neither the body nor the answer has a limit, and the command holds neither.
+It sends `Content-Type: application/json` with an argument or a file that is one JSON value, as with `@FILE` or `- < FILE`.
+It sends no `Content-Type` with any other body, or with a stream, such as a pipe.
+It does not look at a stream before it sends it.
+Neither the body nor the answer has a limit, and the command holds neither, except that its look at a file holds one string, one number or one run of white space of the file at a time.
 An answer other than 200 is copied too, and the command exits with status 1.
 An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Errors") is not copied: the command prints it on standard error, whether the Linker or the service wrote it.
 

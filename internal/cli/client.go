@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -233,9 +234,10 @@ const maxErrorPeek = 64 << 10
 
 // callStream calls an endpoint without schemas: it sends src as the body, or
 // no body when src is nil, and copies the answer to stdout as it arrives. It
-// holds neither, so neither has a limit. An answer other than 200 that is an
-// error in the shape of docs/realm-contract.md, "Errors", is an *apiError;
-// any other is copied too, and the call fails with its status.
+// holds neither, so neither has a limit. It says that the body is JSON when
+// holdsJSON finds it so. An answer other than 200 that is an error in the
+// shape of docs/realm-contract.md, "Errors", is an *apiError; any other is
+// copied too, and the call fails with its status.
 func callStream(ctx context.Context, socket, path string, src *bodySource, stdout io.Writer) error {
 	return callStreamHead(ctx, socket, path, src, stdout, nil)
 }
@@ -254,6 +256,13 @@ func callStreamHead(ctx context.Context, socket, path string, src *bodySource, s
 	// A known length goes out as Content-Length, and any other body in
 	// chunks.
 	req.ContentLength = length
+	isJSON, err := holdsJSON(src)
+	if err != nil {
+		return err
+	}
+	if isJSON {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	sendTraceParent(req)
 	resp, err := newClient(socket, 0).Do(req)
 	if err != nil {
@@ -291,6 +300,38 @@ func callStreamHead(ctx context.Context, socket, path string, src *bodySource, s
 		return failf("internal", "%s answered status %d, and its answer is above", strings.TrimPrefix(path, "/"), resp.StatusCode)
 	}
 	return nil
+}
+
+// holdsJSON reports whether src is one JSON value, and leaves src where it
+// was. It reads only a body with a known length: a look at a stream delays the
+// request until the stream gives its bytes, and keeps them in memory.
+// SkipValue and ReadToken hold one string, one number or one run of white
+// space at a time, and not the whole value.
+func holdsJSON(src *bodySource) (bool, error) {
+	if src == nil || src.length <= 0 {
+		return false, nil
+	}
+	r, ok := src.r.(io.ReadSeeker)
+	if !ok {
+		return false, nil
+	}
+	start, err := r.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return false, nil
+	}
+	// A name that an object holds twice is JSON too, and the decoder keeps no
+	// names when it allows one. The escape of a lone surrogate is JSON too,
+	// and the decoder takes it only when it allows invalid UTF-8.
+	d := jsontext.NewDecoder(r, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	one := d.SkipValue() == nil
+	if one {
+		_, err := d.ReadToken()
+		one = err == io.EOF
+	}
+	if _, err := r.Seek(start, io.SeekStart); err != nil {
+		return false, failf("invalid_argument", "cannot read the body %s: %v", src.what, err)
+	}
+	return one, nil
 }
 
 // unreachable is the error of a socket that does not answer. ctx's own end
