@@ -1,5 +1,6 @@
 # The base image of a task: the sealab binary and its names sealab-proxy and
-# git-remote-sealab, a shell, curl, jq, python3 with the module sealab, and sleep.
+# git-remote-sealab, a shell, curl, jq, python3 with the module sealab, sleep,
+# and the certificates of the public authorities.
 # Its entry point is the proxy, so a task of this image runs the arguments after -- as a command, always
 # (docs/reference/agents.md, "The proxy"). The image of the agents, images/agent,
 # holds the files of this one, with the harnesses, and has its entry point.
@@ -30,9 +31,11 @@
 # Debian 13, slim, by the digest of its index.
 FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS lower
 # curl, jq and python3 for a task's shell; bash, sh and sleep are in Debian.
+# Without ca-certificates, no program of a task that has a network can check
+# the certificate of a TLS server, so each such call fails.
 # The packages are those of Debian's release on the day of the build.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl jq python3 \
+ && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log
 # The module sealab for Python, in the directory that Debian's python3 holds in
 # sys.path for local addons.
