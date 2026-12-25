@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,6 +210,75 @@ func TestAServiceOfTheHostGetsTheBytesOfARest(t *testing.T) {
 	r.URL = &url.URL{Path: path, RawPath: path}
 	if got := do2(realm, r).Body.String(); got != path {
 		t.Errorf("the service got %q, want %q", got, path)
+	}
+}
+
+// A task that asks about its own realm gets no "above" for a part that is
+// directly after its maker's bind and is no name: the part stands as the
+// endpoint, and the call answers not_found. A later part can be a part of a
+// rest, so the answer is "above".
+func TestATaskExplainsARestOfItsOwnPath(t *testing.T) {
+	f, _ := restFixture(t)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"c","bind":{"/a/b":"./svc/git","/set":"./svc","test.A":"test.A","sealab.realm":"sealab.realm"}}`)
+	task := f.taskIn(t, "c")
+	for _, path := range []string{"/test.A/100", "/test.A/100/x", "/a/b/1Call", "/sealab.realm/100", "/set/100"} {
+		wantCodeOf(t, mustCall(t, task, "POST", path, `{}`), http.StatusNotFound, "not_found")
+		a := mustCall(t, task, "POST", realmSvc+"/Explain", `{"path":"`+path+`"}`)
+		if a.status != http.StatusBadRequest || !strings.Contains(string(a.body), `"invalid_argument"`) {
+			t.Errorf("Explain %s answers %d %s, want invalid_argument", path, a.status, a.body)
+		}
+	}
+	for path, from := range map[string]string{"/test.A/Call/100": "/test.A", "/set/git/100": "/set", "/a/b/Call/100": "/a/b"} {
+		got, _ := explain(t, task, `{"path":"`+path+`"}`)
+		if want := `{"end":"above","steps":[{"from":"` + from + `"}]}`; got != want {
+			t.Errorf("Explain %s answers %s, want %s", path, got, want)
+		}
+	}
+}
+
+// A right side that goes on below a server holds the endpoint itself, so a
+// part directly after the bind is a part of a rest. A call reaches the server,
+// and Explain answers "above". When the bind itself is below a server, the call
+// answers not_found, and Explain refuses the path.
+func TestATaskExplainsARestBelowARightSideThatPassesAServer(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	f.realms(t, "o", "o/r", "o/r/y", "o/r/z")
+	f.daemonIn(t, "o/r/y", "s", "s")
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{"/b":"./r","/set":"./r/z","sealab.realm":"sealab.realm"}}`)
+	newNamed(t, root, `{"name":"o/j","bind":{"/m":"/set","/m/u":"/b/y/s","sealab.realm":"sealab.realm"}}`)
+	newNamed(t, root, `{"name":"o/k","bind":{"/u":"/b/y/s","sealab.realm":"sealab.realm"}}`)
+	// The daemon that serves r starts after the binds.
+	f.daemonIn(t, "o", "r", "r")
+	task := f.taskIn(t, "o/k")
+	reaches(t, task, "/u/100", "o /r/y/s/100")
+	got, _ := explain(t, task, `{"path":"/u/100"}`)
+	if want := `{"end":"above","steps":[{"from":"/u"}]}`; got != want {
+		t.Errorf("Explain /u/100 answers %s, want %s", got, want)
+	}
+	// A daemon takes the place of the set, above the bind of /m/u.
+	f.daemonIn(t, "o/r", "z", "z")
+	hidden := f.taskIn(t, "o/j")
+	wantCodeOf(t, mustCall(t, hidden, "POST", "/m/u/100", `{}`), http.StatusNotFound, "not_found")
+	wantCodeOf(t, mustCall(t, hidden, "POST", realmSvc+"/Explain", `{"path":"/m/u/100"}`), http.StatusBadRequest, "invalid_argument")
+}
+
+// The path of each step holds the whole rest.
+func TestTheStepsOfAnExplainedPathHoldTheRest(t *testing.T) {
+	f, _ := restFixture(t)
+	for _, rest := range []string{"Call/100", "Call/x/100/y"} {
+		got, _ := explain(t, rootCaller(f.l), `{"realm":"d/e","path":"/a/b/`+rest+`"}`)
+		var out explainOutput
+		json.Unmarshal([]byte(got), &out)
+		var paths []string
+		for _, s := range out.Steps {
+			paths = append(paths, s.Path)
+		}
+		want := []string{"/a/b/" + rest, "./svc/git/" + rest}
+		if !slices.Equal(paths, want) {
+			t.Errorf("Explain /a/b/%s has the steps %q, want %q", rest, paths, want)
+		}
 	}
 }
 

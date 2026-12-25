@@ -67,12 +67,20 @@ func (l *Linker) explain(caller *child, in explainInput) (explainOutput, error) 
 	if err != nil {
 		return explainOutput{}, service.Errorf(service.InvalidArgument, "%v", err)
 	}
-	out, err := l.explainNames(caller, in, p)
+	out, passes, err := l.explainNames(caller, in, p)
 	if err != nil || len(rest) == 0 {
 		return out, err
 	}
 	_, noPath := paths.Parse(in.Path)
 	refused := service.Errorf(service.InvalidArgument, "%v", noPath)
+	for i := range out.Steps {
+		// A step that leads above the caller has no path.
+		if out.Steps[i].Path != "" {
+			out.Steps[i].Path += "/" + strings.Join(rest, "/")
+		}
+	}
+	// Whether the first cut part stands directly after the realm's bind.
+	afterBind := len(out.Steps) > 0 && len(p.Parts()) <= strings.Count(out.Steps[0].From, "/")
 	switch out.End {
 	case endServer:
 		if endpoint, _, _ := strings.Cut(out.Rest, "/"); !validPart(endpoint) {
@@ -82,8 +90,12 @@ func (l *Linker) explain(caller *child, in explainInput) (explainOutput, error) 
 	case endSet:
 		// A set has no path with a part that is no name.
 		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
+	case endAbove:
+		if afterBind && !passes {
+			return explainOutput{}, refused
+		}
 	case endUnavailable:
-		if len(out.Steps) > 0 && len(p.Parts()) <= strings.Count(out.Steps[0].From, "/") {
+		if afterBind {
 			return explainOutput{}, refused
 		}
 	}
@@ -91,17 +103,18 @@ func (l *Linker) explain(caller *child, in explainInput) (explainOutput, error) 
 }
 
 // explainNames answers Explain for the path p, which is in.Path up to its first
-// part that has no form of a name.
-func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (explainOutput, error) {
-	var err error
+// part that has no form of a name. With the end endAbove, passes reports
+// whether a right side goes on below a server, and so holds the endpoint of a
+// call of p. The answer does not say it, but a call of the path shows it.
+func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out explainOutput, passes bool, err error) {
 	b, _ := base(caller)
 	x := b
 	if in.Realm != "" {
 		if x, err = l.realmNamed(caller, in.Realm); err != nil {
-			return explainOutput{}, err
+			return explainOutput{}, false, err
 		}
 	}
-	out := explainOutput{Steps: []explainStep{}}
+	out = explainOutput{Steps: []explainStep{}}
 	parts := p.Parts()
 	var h *heldSet
 	var r route
@@ -118,7 +131,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (exp
 	if p.Local() {
 		l.explainLead(&out, b, l.leadLocked(x, parts, len(parts), len(parts), false), in.Path)
 		l.explainMet(&out, x, parts)
-		return out, nil
+		return out, false, nil
 	}
 	id, hid, above, hidden := l.hiddenLocked(r)
 	at := x
@@ -134,7 +147,11 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (exp
 		if b != nil && at == b && !s.Bind.Own {
 			out.Steps = append(out.Steps, step)
 			out.End = endAbove
-			return out, nil
+			if s, ok := r.local(); ok && !hidden {
+				at := l.leadStepLocked(r, s)
+				passes = at.kind == paths.Server && len(at.rest) > 0 && validPart(at.rest[0])
+			}
+			return out, passes, nil
 		}
 		step.To, step.Path = s.Bind.Right.String(), s.Path.String()
 		out.Steps = append(out.Steps, step)
@@ -142,7 +159,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (exp
 		// side: the realm tells the step.
 		if hidden && r.sets[len(s.Realm)].id == id {
 			out.End, out.Reason = endUnavailable, "the bind of /"+hid+" is below /"+above+", which leads to a server and is no set"
-			return out, nil
+			return out, false, nil
 		}
 	}
 	if s, ok := r.local(); ok {
@@ -152,7 +169,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (exp
 		if from := l.realms[id]; from != nil || id == RootRealm {
 			l.explainMet(&out, from, s.Path.Parts())
 		}
-		return out, nil
+		return out, false, nil
 	}
 	outside := r.answer.Kind == paths.Outside
 	switch {
@@ -165,7 +182,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (exp
 	default:
 		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
 	}
-	return out, nil
+	return out, false, nil
 }
 
 // explainLead sets the end of out from at, where the local path to leads. The

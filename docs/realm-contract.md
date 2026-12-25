@@ -347,7 +347,7 @@ The answer has `steps`, each bind that the path takes from the realm of the path
 A step has `from` and `to`, the two sides of the bind, `path`, the path after the step, and `realm`, the realm that holds the bind, when it is not the caller's own.
 A local path takes no step.
 A given path with a part below the endpoint that has not the form of a part of a path is explained as a call of it goes, and `rest` holds the part.
-When a call of such a path answers `not_found` for the place of that part, `Explain` answers `not_found` or `invalid_argument`.
+When a call of such a path answers `not_found` for the place of that part, `Explain` answers `not_found` or `invalid_argument`, or `above` when the next bind is one of the caller's own maker and the part is at least the second after those that the bind names.
 A local path takes no call, and has no such part.
 `end` is one of these:
 
