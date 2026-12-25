@@ -69,6 +69,7 @@ curl: (6) Could not resolve host: example.com
 ```
 
 The file of facts holds one line of JSON for each lookup, each opening and each refusal.
+Lookups, refusals and UDP flows have a rate: above it, a line holds the count of those that are left out.
 Each run adds to the file. A run with no `--facts` writes no fact.
 These are five of its lines, each without its time:
 
