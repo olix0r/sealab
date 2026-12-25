@@ -286,18 +286,17 @@ if grep -q '^{"ev":"open","forged":true}$' "$WORK/tls.err" && ! grep -q forged "
 else
     not_ok "facts: with --facts, a line of the container that looks like a fact is in no file of facts" "standard error: $(head -c 300 "$WORK/tls.err" | tr '\n' ' ')"
 fi
-# Without --facts, the facts go to the standard error of rasta, and a line
-# of the container that starts with "{" gets a space before it.
+# Without --facts, rasta writes no fact: the standard error is the
+# container's own, and its line passes as it is.
 "$RASTA" run --allow 'out tls to public:443' -- \
     podman run --rm --name "rastatry-forge-$$" "$IMAGE" \
     python3 -c "$PROBE" tls "${HOST_ADDR:-192.0.2.1}" "$HOST_PORT" \
     >"$WORK/forge.out" 2>"$WORK/forge.err"
-if grep -q '^{"ev":"open".*"proto":"tls"' "$WORK/forge.err" &&
-    grep -q '^ {"ev":"open","forged":true}$' "$WORK/forge.err" &&
-    ! grep -q '^{"ev":"open","forged"' "$WORK/forge.err"; then
-    ok "facts: without --facts, no line of the container starts as a fact starts"
+if grep -q '^{"ev":"open","forged":true}$' "$WORK/forge.err" &&
+    ! grep -q '"t":' "$WORK/forge.err"; then
+    ok "facts: without --facts, rasta writes no fact, and the container's line passes as it is"
 else
-    not_ok "facts: without --facts, no line of the container starts as a fact starts" "standard error: $(grep -E 'forged|"ev":"open"' "$WORK/forge.err" | head -c 500 | tr '\n' ' ')"
+    not_ok "facts: without --facts, rasta writes no fact, and the container's line passes as it is" "standard error: $(grep -E 'forged|"ev":' "$WORK/forge.err" | head -c 500 | tr '\n' ' ')"
 fi
 
 # IPv6, where the host routes it.

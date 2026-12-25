@@ -14,8 +14,8 @@ A default-deny network for a rootless container, with allowances that add up.
 
 ## What is built
 
-Slices 1 and 3 of RFC 0002, "The order of building": the island, and four processes that confine themselves.
-It enforces `out tcp` and `out tls`, to a name and to a place, and answers DNS.
+Slices 1, 3, 4 and 5 of RFC 0002, "The order of building": the island, four processes that confine themselves, UDP out, and the claim of a port.
+It enforces each form of the language: `out tcp`, `out tls` and `out udp`, to a name and to a place, and `in tcp` and `in udp`. It answers DNS.
 It reads and compares the whole language.
 
 ```
@@ -25,11 +25,11 @@ rasta ranges
 rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] -- podman run ARG...
 ```
 
-- One option holds one allowance. A text outside the two forms gives one line on standard error and exit 2. The line names the allowance, and the text that works when `rasta` knows it.
-- `check` prints the normal text of each allowance, one on each line.
+- One option holds a set: allowances with a comma or a newline between them. An empty text is the empty set. A text outside the two forms gives one line on standard error and exit 2. The line names the allowance, and the text that works when `rasta` knows it.
+- `check` prints the normal text of the set on one line, with `, ` between the allowances.
 - `within` exits 0 when set A is within set B. It exits 1 when not, and names the first allowance of A that is within none of B.
 - `ranges` prints the list of ranges that `public` leaves out.
-- `run` runs one container in an island, and exits with podman's status. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of rasta ends.
+- `run` runs one container in an island, and exits with podman's status. It exits 2 for a command or a set that it refuses, and 3 when the start fails, when a port of an `in` allowance is in use, or when a process of rasta ends.
 
 ## What `run` does with the command
 
@@ -39,12 +39,34 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 - It needs `XDG_RUNTIME_DIR`, as rootless podman does. It binds the island to a file below `$XDG_RUNTIME_DIR/rasta/`, passes that path to podman, and removes the file at the end.
 - The container ends with `rasta`. On `SIGTERM` or `SIGINT`, when podman ends, and when a process of rasta ends, it removes the container by its id with `podman rm --force`. It then exits with 128 plus the number of the signal, with podman's status, or with 3.
 - TCP and UDP to port 53 open under no allowance. The gate answers DNS over UDP. DNS over TCP is not built.
-- A task has at most 4,096 openings at one time. Each process raises its soft limit of open descriptors to the hard limit. A hard limit below 8,512 lowers the bound, and the opener says so at its start.
+- A task has at most 4,096 openings at one time: connections out, connections in, and UDP flows. Each process raises its soft limit of open descriptors to the hard limit. A hard limit below 8,512 lowers the bound, and the opener says so at its start.
+- At the bound, a connection is reset, and a new flow replaces the flow that rests longest. A connection also replaces a resting flow when one exists.
+- The mover has two threads for each connection and one for each flow, each with a stack of 64 KiB. 4,096 connections need 8,192 threads of the mover, and 4,096 flows need 4,096. The opener and the gate have one thread for an opening while it starts, and none after. The host's user needs room for these threads (`ulimit -u`, and `TasksMax` of its slice).
+
+## UDP
+
+- A flow is the datagrams between one port of the task and one address and port outside. The opener decides a flow at its first datagram, as it decides a connection: `out udp` to a name, to `public`, to `host` or to a prefix.
+- All flows of one port of the task leave from one port of the host. The port is free again when its last flow ends.
+- A flow ends 30 seconds after its last datagram, or 300 seconds when both sides have sent.
+- The island lets a UDP port pass when an `out udp` allowance names it, and rejects each other port at once. UDP to port 443 needs an `out udp` allowance of its own: `out tls` gives none.
+- A datagram has at most 65,535 bytes. The gate keeps no datagram of a refused flow, and asks the opener again after 5 seconds.
+- No wall behind holds UDP: Landlock says nothing of it. A captured opener sends a datagram anywhere.
+
+## Ingress
+
+- `rasta run` binds each port of an `in` allowance before it starts anything else: on `0.0.0.0` and on `[::]`, for TCP or for UDP. A port in use ends the run with exit 3 and a line that names the port. A second task that claims the port does not start.
+- The opener accepts each peer and checks its address against the set. It resets a stranger at once. For an admitted peer, the gate connects to the task at the same port, from the peer's own address and port: the task sees who calls.
+- A peer on the host shows as `10.255.255.1` or `fd00:7261::1`. Only `from host` admits it: a prefix that holds an address of the host admits no peer of the host.
+- The task listens on `0.0.0.0`, or on `[::]` for peers with an IPv6 address. A task that does not listen resets the peer.
+- For `in udp`, each peer is a flow, with the limits of a flow. Answers leave the host from the claimed port. A datagram of the task's own from the claimed port, to a peer that `out udp` permits, leaves from the claimed port too.
+- The claimed UDP socket and the sockets of its flows share the port by `SO_REUSEPORT`, which the opener sets after the bind. A program of the same user of the host that sets the option can bind the port too. A second `rasta run` does not set it, and fails.
 
 ## The facts
 
 - With `--facts FILE`, the facts go to the file, one line of JSON each, and the container's standard error passes as it is.
-- Without it, the facts go to the standard error of `rasta`, and the container's standard error passes through a pipe of `rasta`. A line of the container that starts with `{` gets one space before it, so no line of the container starts as a fact starts.
+- Without it, `rasta` writes no fact. The container's standard error is its own in each case.
+- A fact has `ev` (`open`, `close`, `refuse`), `dir` (`out`, `in`) and `proto` (`tcp`, `tls`, `udp`). An `open` names the allowance that permits it. A `close` counts the bytes each way.
+- A `refuse` has a `why`. Beside those of a decision: `full` (the bound), `peer-address` (a peer whose address the island cannot take), `no-socket` (no socket for the flow or for the peer), `no-flow` (a datagram at a port of the task's flows from a stranger).
 - Refusals have a rate: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. Openings and closes have no rate.
 
 ## The processes
@@ -54,8 +76,8 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 | Process | Does | Holds after its confinement |
 |---|---|---|
 | gate | takes what the island's kernel hands over; reads a ClientHello and DNS questions | `CAP_NET_ADMIN` in the island; sockets of the island alone |
-| opener | decides each opening and connects it; writes the facts | TCP to the ports of the set and to port 53; no socket of an opening |
-| mover | copies the bytes of each opening | the pairs of sockets that the opener passes; it makes no socket and names no address |
+| opener | decides each opening and connects it; accepts the peers of a claimed port; writes the facts | TCP to the ports of the set and to port 53, and no TCP bind; the claimed sockets; no socket of an opening that moves |
+| mover | copies the bytes of each connection and the datagrams of each flow | the pairs of sockets that the opener passes; it makes no socket and names no address |
 | resolver | asks the host's nameservers | for each question, one socket to a nameserver, which the opener made |
 
 Each process confines itself after its setup and before it reads its first input:
@@ -71,7 +93,7 @@ A kernel with no Landlock, or with an ABI below 6, runs no task.
 The feature `misbehave` builds a binary whose processes attempt, on purpose, what a captured process would: see `src/misbehave.rs`.
 No release build has the feature.
 
-A task reaches the host's loopback under `out tcp to host:PORT`. It dials `host.rasta.internal`, `10.255.255.1` or `[fd00:7261::1]`.
+A task reaches the host's loopback under `out tcp to host:PORT` or `out udp to host:PORT`. It dials `host.rasta.internal`, `10.255.255.1` or `[fd00:7261::1]`.
 
 The host must hold `podman`, `ip` and `nft`.
 
@@ -81,3 +103,4 @@ The host must hold `podman`, `ip` and `nft`.
 - `cargo test --features misbehave` adds the attempts of a captured opener, mover and resolver.
 - `tests/host/slice1.sh RASTA IMAGE` runs on a host with podman. It holds steps 1, 2 and 3 of "Done" in RFC 0001.
 - `tests/host/slice3.sh RASTA RASTA_MISBEHAVE IMAGE` runs `slice1.sh`, and holds step 8: the mover, the confinement of each process, and the build that misbehaves. `RASTA_MISBEHAVE` is a binary of `cargo build --release --features misbehave`, from a target directory of its own.
+- `tests/host/slice45.sh RASTA IMAGE [RASTA_MISBEHAVE]` runs `slice1.sh`, or `slice3.sh` with the third argument, and holds steps 4 and 5: UDP out, the claim of a port, peers from the host, and 500 flows beside 200 inbound connections.
