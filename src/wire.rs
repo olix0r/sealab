@@ -135,6 +135,8 @@ pub enum ToMover {
     /// (`inward`) or among those that the task opened. The mover answers
     /// each such record: with the close of that flow, or with `NoFlow`.
     Evict { inward: bool },
+    /// End flow `id`.
+    End { id: u64 },
 }
 
 impl ToMover {
@@ -147,6 +149,7 @@ impl ToMover {
                 out
             }
             ToMover::Evict { inward } => vec![4, *inward as u8],
+            ToMover::End { id } => [&[6][..], &id.to_be_bytes()].concat(),
         }
     }
 
@@ -159,6 +162,7 @@ impl ToMover {
                 by_task: kind == 3,
             },
             4 => ToMover::Evict { inward: r.bool()? },
+            6 => ToMover::End { id: r.u64()? },
             _ => return Err(BadRecord),
         };
         r.end(record)
@@ -947,6 +951,7 @@ mod tests {
             },
             ToMover::Evict { inward: false },
             ToMover::Evict { inward: true },
+            ToMover::End { id: 1 << 40 },
         ] {
             let bytes = record.encode();
             assert_eq!(ToMover::decode(&bytes), Ok(record));

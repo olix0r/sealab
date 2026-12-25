@@ -82,6 +82,13 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
                 }
                 continue;
             }
+            Ok(ToMover::End { id }) => {
+                // A flow that ended by itself has reported already.
+                if let Some(held) = lock(&flows).get(&id) {
+                    flow::end(&held.watch, &held.task);
+                }
+                continue;
+            }
             Err(_) => continue,
         };
         let report = Arc::clone(&opener);
@@ -317,6 +324,22 @@ mod tests {
             )
             .unwrap();
         assert_eq!((moved(&opener).id, true), (4, true));
+        // An order for one flow ends that flow, and none in its place.
+        let mut outer = Vec::new();
+        for id in [5u64, 6] {
+            let (task, inner_task) = udp_pair();
+            let (far, inner_far) = udp_pair();
+            let flow = ToMover::Flow { id, by_task: true }.encode();
+            opener
+                .send_with(&flow, &[inner_task.as_fd(), inner_far.as_fd()])
+                .unwrap();
+            outer.push((task, far));
+        }
+        for id in [99, 6] {
+            opener.send(&ToMover::End { id }.encode()).unwrap();
+        }
+        let ended = moved(&opener);
+        assert_eq!((ended.id, ended.replaced), (6, false));
     }
 
     #[test]

@@ -253,6 +253,10 @@ struct Flow {
     shown: SocketAddr,
     /// The far end, as the host names it.
     far: SocketAddr,
+    /// True when a `host` allowance gives the flow: its far end is on the host.
+    at_host: bool,
+    /// True when the mover has the order to end the flow.
+    ended: bool,
     /// The gate's number of the flow, when the task opened it.
     gate: Option<u32>,
     /// Set while a peer's flow waits for the island's socket.
@@ -716,12 +720,12 @@ impl Opener {
         // The gate closes its copy of the socket at this word. A gate that
         // could not pass the socket with its first record passes it now.
         let _ = self.gate.send(&Down::Go { id }.encode());
-        let fd = match task {
-            Some(fd) => fd,
-            None => match later.recv_timeout(SOCKET_WAIT) {
-                Ok(Later::Sock(fd)) => fd,
-                _ => return close(fields, "the gate passed no socket".to_string()),
-            },
+        let fd = task.or_else(|| match later.recv_timeout(SOCKET_WAIT) {
+            Ok(Later::Sock(fd)) => Some(fd),
+            _ => None,
+        });
+        let Some(fd) = fd.filter(|fd| is_ip(fd, Type::STREAM)) else {
+            return close(fields, "the gate passed no socket".to_string());
         };
         let task = TcpStream::from(fd);
         let far = match dial(SocketAddr::new(to, port)) {
@@ -890,13 +894,14 @@ impl Opener {
     }
 
     /// Admits a peer at a claimed port, or says why not. It gives the place
-    /// of the allowance, and the address under which the task sees the peer.
+    /// of the allowance, the address under which the task sees the peer, and
+    /// whether the peer is on the host.
     fn admits(
         &self,
         transport: Transport,
         port: u16,
         peer: IpAddr,
-    ) -> Result<(usize, IpAddr), &'static str> {
+    ) -> Result<(usize, IpAddr, bool), &'static str> {
         let world = Live(self);
         let allowance =
             admit(&self.set, transport, port, peer, &world).ok_or(Why::NoAllowance.text())?;
@@ -908,7 +913,7 @@ impl Opener {
             })
         );
         let shown = shown_peer(peer, on_host).ok_or("peer-address")?;
-        Ok((allowance, shown))
+        Ok((allowance, shown, on_host))
     }
 
     /// Accepts each connection of a claimed port, and checks its peer. A
@@ -921,7 +926,7 @@ impl Opener {
                 thread::sleep(Duration::from_millis(50));
                 continue;
             };
-            let (allowance, shown) = match self.admits(Transport::Tcp, port, peer.ip()) {
+            let (allowance, shown, _) = match self.admits(Transport::Tcp, port, peer.ip()) {
                 Ok(admitted) => admitted,
                 Err(why) => {
                     reset(far);
@@ -992,7 +997,11 @@ impl Opener {
             port,
         };
         let _ = self.gate.send(&request.encode());
-        let Ok(Later::Sock(fd)) = later.recv_timeout(IN_WAIT) else {
+        let fd = match later.recv_timeout(IN_WAIT) {
+            Ok(Later::Sock(fd)) if is_ip(&fd, Type::STREAM) => Some(fd),
+            _ => None,
+        };
+        let Some(fd) = fd else {
             // A task that does not listen looks to the peer as a port that
             // refuses after the connection: a reset.
             reset(far);
@@ -1231,6 +1240,8 @@ impl Opener {
                 task: from,
                 shown: to,
                 far,
+                at_host: far.ip().is_loopback(),
+                ended: false,
                 gate: Some(id),
                 waiting: None,
             },
@@ -1263,10 +1274,17 @@ impl Opener {
             return;
         }
         let refuse = |why: &str| self.refuse("in", "udp", peer.ip(), port, why);
-        let (allowance, shown) = match self.admits(Transport::Udp, port, peer.ip()) {
+        let (allowance, shown, on_host) = match self.admits(Transport::Udp, port, peer.ip()) {
             Ok(admitted) => admitted,
             Err(why) => return refuse(why),
         };
+        // Each peer of the host shows as one address, so two of them with
+        // one source port are one peer to the task: the answer to one would
+        // go to the other. The one whose flow lives stays.
+        let shown = SocketAddr::new(shown, peer.port());
+        if flows.by_shown.contains_key(&(port, shown)) {
+            return refuse("peer-taken");
+        }
         let Some(slot) = self.room(Side::In) else {
             return refuse("full");
         };
@@ -1282,7 +1300,6 @@ impl Opener {
             release(flows, key);
             return refuse("no-socket");
         };
-        let shown = SocketAddr::new(shown, peer.port());
         let task = SocketAddr::new(
             match v6 {
                 true => OWN_V6.into(),
@@ -1314,6 +1331,8 @@ impl Opener {
                 task,
                 shown,
                 far: peer,
+                at_host: on_host,
+                ended: false,
                 gate: None,
                 waiting: Some(Waiting {
                     host,
@@ -1360,7 +1379,7 @@ impl Opener {
                 to,
                 data,
                 island,
-            } => match island {
+            } => match island.filter(|fd| is_ip(fd, Type::DGRAM)) {
                 Some(island) => self.flow_out(flows, id, from, to, &data, island),
                 // A flow with no socket of the island moves nothing.
                 None => {
@@ -1406,7 +1425,7 @@ impl Opener {
                 let Some(waiting) = waiting else {
                     return;
                 };
-                let moved = match island {
+                let moved = match island.filter(|fd| is_ip(fd, Type::DGRAM)) {
                     Some(island) => self.move_flow(
                         opening,
                         false,
@@ -1436,7 +1455,8 @@ impl Opener {
     /// Drops the datagrams that wait on the unconnected socket of each port
     /// of a flow: a stranger sent them, and no flow takes them. The opener
     /// reads the source of each, and no byte of its payload. It also ends
-    /// each flow of a peer that waited too long for the gate.
+    /// each flow of a peer that waited too long for the gate, and each flow
+    /// whose far end the host holds now.
     fn sweep(&self, flows: &mut Flows) {
         for port in flows.ports.values().filter(|port| !port.claimed) {
             for _ in 0..MAX_DROPPED {
@@ -1460,6 +1480,36 @@ impl Opener {
         for opening in late {
             self.give_up(flows, opening, "the gate passed no socket");
         }
+        // A flow has no limit of age, and the host may have taken its far
+        // end since the decision: the flow would then end at the host.
+        let world = Live(self);
+        let taken: Vec<u64> = flows
+            .by_opening
+            .iter()
+            .filter(|(_, flow)| !flow.at_host && !flow.ended)
+            .filter(|(_, flow)| {
+                world.host_holds(flow.far.ip(), Some((Transport::Udp, flow.far.port())))
+            })
+            .map(|(opening, _)| *opening)
+            .collect();
+        for opening in taken {
+            self.end_at_the_host(flows, opening);
+        }
+    }
+
+    /// Ends a flow whose far end is an address of the host now.
+    fn end_at_the_host(&self, flows: &mut Flows, opening: u64) {
+        let Some(flow) = flows.by_opening.get_mut(&opening) else {
+            return;
+        };
+        if flow.waiting.is_some() {
+            return self.give_up(flows, opening, AT_THE_HOST);
+        }
+        flow.ended = true;
+        if let Some(moving) = lock(&self.moving).get_mut(&opening) {
+            moving.fields.push(("error", AT_THE_HOST.into()));
+        }
+        let _ = self.mover.send(&ToMover::End { id: opening }.encode());
     }
 
     /// The thread of the flows: it acts on each event in its order.
@@ -1686,6 +1736,17 @@ impl Opener {
         }
         Ok(())
     }
+}
+
+/// True when `fd` is an IP socket of this type. A wrong gate may pass any
+/// descriptor. The mover would read a closed stream, in the place of the
+/// socket of a flow, as empty datagrams without end.
+fn is_ip(fd: &OwnedFd, kind: Type) -> bool {
+    let socket = socket2::SockRef::from(fd);
+    socket.r#type().is_ok_and(|found| found == kind)
+        && socket
+            .local_addr()
+            .is_ok_and(|addr| addr.as_socket().is_some())
 }
 
 /// The address of no interface, at `port`: a socket bound to it takes the
@@ -3518,6 +3579,138 @@ pub mod tests {
         }
         // The opening holds one socket, and two records wait for it.
         assert!(closed >= 37, "{closed} of 40 sockets closed");
+    }
+
+    #[test]
+    fn a_passed_socket_of_another_type_moves_nothing() {
+        let (far, far_port) = far_side();
+        let (set, sockets, port, _) = claimed(|port, _| {
+            format!("in udp {port} from host, out udp to host:{far_port}, out tcp to host:{far_port}")
+        });
+        let bench = bench_flows(&set, "type", Limits::default(), sockets, None);
+        // A closed stream reads as empty datagrams without end.
+        let (gone, stream) = pair();
+        drop(gone);
+        let stream = Socket::from(stream);
+        let record = Up::Flow {
+            id: 1,
+            from: task_at(5000),
+            to: host_at(far_port),
+            data: b"x".to_vec(),
+        };
+        bench.send_with(record, &stream);
+        assert_eq!(
+            bench.recv_big(),
+            Down::FlowEnd {
+                id: 1,
+                refused: false
+            }
+        );
+        // The same for the flow of a peer.
+        let peer = far_side().0;
+        peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
+        let Down::InUdp { id, .. } = bench.recv_big() else {
+            panic!("no request for the peer");
+        };
+        bench.send_with(Up::InSock { id }, &stream);
+        let close = &bench.facts_of("close", 1)[0];
+        assert_eq!(close["error"], "the island gives no socket");
+        far.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        assert!(far.recv_from(&mut [0u8; 8]).is_err());
+        // A connection takes a stream alone.
+        let (_task, datagrams) = crate::flow::tests::pair();
+        let record = Up::Tcp {
+            id: 2,
+            addr: HOST_V4.into(),
+            port: far_port,
+        };
+        bench.send_with(record, &datagrams);
+        assert_eq!(bench.recv_big(), Down::Go { id: 2 });
+        let close = &bench.facts_of("close", 2)[1];
+        assert_eq!(close["error"], "the gate passed no socket");
+    }
+
+    #[test]
+    fn a_second_host_peer_with_the_port_of_a_living_one_is_refused() {
+        let (set, sockets, port, _) = claimed(|port, _| format!("in udp {port} from host"));
+        let bench = bench_flows(&set, "same-port", Limits::default(), sockets, None);
+        let (first, peer_port) = far_side();
+        let task = peer_flow(&bench, &first, port);
+        // The task sees both as 10.255.255.1 with one port.
+        let second = UdpSocket::bind(("127.0.0.2", peer_port)).unwrap();
+        second.send_to(b"mine", ("127.0.0.1", port)).unwrap();
+        let refusal = &bench.facts_of("refuse", 1)[0];
+        for (key, value) in [
+            ("dir", Value::from("in")),
+            ("proto", "udp".into()),
+            ("addr", "127.0.0.2".into()),
+            ("port", port.into()),
+            ("why", "peer-taken".into()),
+        ] {
+            assert_eq!(refusal[key], value, "{key}");
+        }
+        assert!(bench.silent());
+        // The task's answer still goes to the first.
+        task.send(b"yours").unwrap();
+        let mut buf = [0u8; 8];
+        assert_eq!(first.recv(&mut buf).unwrap(), 5);
+    }
+
+    #[test]
+    fn a_flow_ends_when_its_far_end_becomes_an_address_of_the_host() {
+        // The sweep asks for the route of each flow again. In this test the
+        // answer changes with the netlink socket: with none, each address
+        // counts as one that the host holds.
+        let (gate, opener_side) = Chan::pair().unwrap();
+        let (to_resolver, _resolver) = Chan::pair().unwrap();
+        let (to_mover, mover) = Chan::pair().unwrap();
+        let facts = std::env::temp_dir().join(format!("rasta-test-{}-route", std::process::id()));
+        let (_at_host, host_port) = far_side();
+        let mut opener = Opener::new(
+            Set::parse(&format!(
+                "out udp to 192.0.2.0/24:4433, out udp to host:{host_port}"
+            ))
+            .unwrap(),
+            opener_side,
+            to_resolver,
+            vec!["127.0.0.1:53".parse().unwrap()],
+            to_mover,
+            Facts::new(std::fs::File::create(&facts).unwrap()),
+        );
+        socket2::SockRef::from(&mover)
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut flows = Flows::default();
+        let far = "192.0.2.7:4433".parse().unwrap();
+        for (id, to) in [(1, far), (2, host_at(host_port))] {
+            let (_task, island) = crate::flow::tests::pair();
+            opener.flow_out(&mut flows, id, task_at(5000), to, b"x", island.into());
+        }
+        if flows.by_opening.len() < 2 {
+            let _ = std::fs::remove_file(facts);
+            eprintln!("skip: no route to 192.0.2.7 here");
+            return;
+        }
+        let order = |chan: &Chan| ToMover::decode(&chan.recv().unwrap().unwrap().0).unwrap();
+        assert!(matches!(order(&mover), ToMover::Flow { id: 1, .. }));
+        assert!(matches!(order(&mover), ToMover::Flow { id: 2, .. }));
+        // The far end is no address of the host, and each flow lives.
+        opener.sweep(&mut flows);
+        opener.routes = None;
+        // Now it is one. The flow ends by one order, and the flow that a
+        // `host` allowance gives lives on.
+        opener.sweep(&mut flows);
+        opener.sweep(&mut flows);
+        assert_eq!(order(&mover), ToMover::End { id: 1 });
+        mover.send(b"done").unwrap();
+        assert_eq!(opener.mover.recv().unwrap().unwrap().0, b"done");
+        socket2::SockRef::from(&mover).set_nonblocking(true).unwrap();
+        assert!(mover.recv().is_err(), "a second order");
+        let fields = &lock(&opener.moving)[&1].fields;
+        assert!(fields.contains(&("error", AT_THE_HOST.into())));
+        drop(gate);
+        let _ = std::fs::remove_file(facts);
     }
 
     #[test]
