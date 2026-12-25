@@ -262,7 +262,7 @@ impl Opener {
         };
         let reply = match lookup(&self.set, &name) {
             Lookup::Refuse => {
-                self.facts.write(
+                self.facts.refusal(
                     "refuse-name",
                     &[
                         ("name", name.as_str().into()),
@@ -357,7 +357,7 @@ impl Opener {
                     fields.push(("name", name.as_str().into()));
                 }
                 fields.push(("why", why.text().into()));
-                self.facts.write("refuse", &fields);
+                self.facts.refusal("refuse", &fields);
                 let _ = self.gate.send(
                     &Down::Refuse {
                         id,
@@ -586,10 +586,13 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
             // order, as a process does whose peer is gone: the run then
             // blames the mover, which failed first.
             let _ = me.closes();
+            me.facts.end();
             std::process::exit(0);
         })
         .map_err(|e| e.to_string())?;
-    opener.serve().map_err(|e| e.to_string())
+    let served = opener.serve();
+    opener.facts.end();
+    served.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

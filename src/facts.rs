@@ -6,9 +6,25 @@ use serde_json::Value;
 use std::fs::File;
 use std::io::Write;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-pub struct Facts(Mutex<File>);
+/// The rate of the facts of refusals: this many at once, and this many more
+/// in each second. A task makes a refusal with one packet, so without a rate
+/// it fills the disk of the host. An opening costs the task a connection, and
+/// its facts have no rate.
+const BURST: f64 = 50.0;
+const EACH_SECOND: f64 = 10.0;
+
+pub struct Facts(Mutex<State>);
+
+struct State {
+    to: File,
+    /// The refusals that the rate still permits, and the moment of that count.
+    permitted: f64,
+    counted: Instant,
+    /// The refusals that the rate left out since the last fact that counted them.
+    left_out: u64,
+}
 
 /// The date of a day, counted from 1970-01-01, in the Gregorian calendar.
 fn date(days: u64) -> (u64, u64, u64) {
@@ -53,23 +69,77 @@ pub fn line(time: &str, ev: &str, fields: &[(&str, Value)]) -> String {
     out
 }
 
+fn now() -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    stamp(millis)
+}
+
+impl State {
+    /// Writes one fact with one call, so two facts never mix. Before it, a
+    /// fact counts the refusals that the rate left out.
+    fn write(&mut self, ev: &str, fields: &[(&str, Value)]) {
+        let mut text = String::new();
+        if self.left_out > 0 {
+            let count = [("why", "left-out".into()), ("count", self.left_out.into())];
+            text = line(&now(), "refuse", &count);
+            self.left_out = 0;
+        }
+        text.push_str(&line(&now(), ev, fields));
+        // A reader of facts that is gone does not end the task's network.
+        let _ = self.to.write_all(text.as_bytes());
+    }
+}
+
 impl Facts {
     pub fn new(to: File) -> Facts {
-        Facts(Mutex::new(to))
+        Facts(Mutex::new(State {
+            to,
+            permitted: BURST,
+            counted: Instant::now(),
+            left_out: 0,
+        }))
     }
 
-    /// Writes one fact with one call, so two facts never mix.
-    pub fn write(&self, ev: &str, fields: &[(&str, Value)]) {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let line = line(&stamp(millis), ev, fields);
-        let mut file = self
-            .0
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // A reader of facts that is gone does not end the task's network.
-        let _ = file.write_all(line.as_bytes());
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Writes the fact of an opening, of a close or of an answer.
+    pub fn write(&self, ev: &str, fields: &[(&str, Value)]) {
+        self.state().write(ev, fields);
+    }
+
+    /// Writes the fact of a refusal, when the rate permits one. A refusal
+    /// that the rate leaves out is counted, and a later fact holds the count:
+    /// `"ev":"refuse","why":"left-out","count":N`.
+    pub fn refusal(&self, ev: &str, fields: &[(&str, Value)]) {
+        let mut state = self.state();
+        let now = Instant::now();
+        let gained = now.duration_since(state.counted).as_secs_f64() * EACH_SECOND;
+        state.permitted = (state.permitted + gained).min(BURST);
+        state.counted = now;
+        if state.permitted >= 1.0 {
+            state.permitted -= 1.0;
+            state.write(ev, fields);
+        } else {
+            state.left_out += 1;
+        }
+    }
+
+    /// Writes the count of the refusals that the rate left out, when there
+    /// are some. The opener calls this at its end.
+    pub fn end(&self) {
+        let mut state = self.state();
+        if state.left_out > 0 {
+            let count = [("why", "left-out".into()), ("count", state.left_out.into())];
+            let text = line(&now(), "refuse", &count);
+            state.left_out = 0;
+            let _ = state.to.write_all(text.as_bytes());
+        }
     }
 }
 
@@ -101,5 +171,73 @@ mod tests {
         assert_eq!(text, "{\"t\":\"2026-12-24T10:00:00.123Z\",\"ev\":\"open\",\"dir\":\"out\",\"port\":443,\"name\":\"a\\\"b\\n\",\"addrs\":[\"1.1.1.1\"]}\n");
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["name"], "a\"b\n");
+    }
+
+    fn facts_in_a_file(tag: &str) -> (Facts, std::path::PathBuf) {
+        let path =
+            std::env::temp_dir().join(format!("rasta-test-{}-facts-{tag}", std::process::id()));
+        (Facts::new(File::create(&path).unwrap()), path)
+    }
+
+    fn read(path: &std::path::Path) -> Vec<Value> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn refusals_have_a_rate_and_a_fact_counts_those_left_out() {
+        let (facts, path) = facts_in_a_file("rate");
+        let started = Instant::now();
+        const REFUSALS: u64 = 20_000;
+        for port in 0..REFUSALS {
+            facts.refusal(
+                "refuse",
+                &[("port", port.into()), ("why", "no-allowance".into())],
+            );
+        }
+        // An opening has no rate, and the count stands before it.
+        facts.write("open", &[("port", 443.into())]);
+        facts.refusal("refuse-name", &[("name", "x.test".into())]);
+        facts.end();
+        let most = BURST + EACH_SECOND * started.elapsed().as_secs_f64() + 1.0;
+        let lines = read(&path);
+        let _ = std::fs::remove_file(&path);
+        let written = lines
+            .iter()
+            .filter(|fact| fact["ev"] != "open" && fact["why"] != "left-out")
+            .count() as u64;
+        assert!(
+            written >= BURST as u64 && written as f64 <= most,
+            "{written}"
+        );
+        let left_out: u64 = lines
+            .iter()
+            .filter(|fact| fact["why"] == "left-out")
+            .map(|fact| {
+                assert_eq!(fact["ev"], "refuse");
+                fact["count"].as_u64().unwrap()
+            })
+            .sum();
+        assert_eq!(written + left_out, REFUSALS + 1);
+        let open = lines.iter().position(|fact| fact["ev"] == "open").unwrap();
+        assert_eq!(lines[open - 1]["why"], "left-out");
+        // The file stays small, whatever the task does.
+        assert!(lines.len() < 100, "{}", lines.len());
+    }
+
+    #[test]
+    fn a_few_refusals_are_each_a_fact() {
+        let (facts, path) = facts_in_a_file("few");
+        for port in 0..BURST as u64 {
+            facts.refusal("refuse", &[("port", port.into())]);
+        }
+        facts.end();
+        let lines = read(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(lines.len(), BURST as usize);
+        assert!(lines.iter().all(|fact| fact["why"] != "left-out"));
     }
 }

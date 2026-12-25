@@ -17,6 +17,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,10 @@ const START_WAIT: Duration = Duration::from_secs(10);
 /// How long the container has to end after `SIGTERM`. After it, `rasta`
 /// removes the container, whatever its first process does with signals.
 const END_WAIT: Duration = Duration::from_secs(10);
+/// How long the copies to standard error have to end after the run.
+const RELAY_WAIT: Duration = Duration::from_secs(1);
+/// How long the opener has to end by itself after the gate.
+const OPENER_WAIT: Duration = Duration::from_millis(500);
 /// How long `podman rm` has to remove the container.
 const REMOVE_WAIT: Duration = Duration::from_secs(30);
 
@@ -382,6 +387,129 @@ fn remove_container(podman: &OsStr, cidfile: &Path) {
     }
 }
 
+/// What `rasta` writes to its own standard error for the container and for
+/// the opener, when no file takes the facts.
+///
+/// The container never holds the descriptor of the facts: podman's standard
+/// error is a pipe of its own, and so is the opener's descriptor for facts.
+/// `rasta` copies both to its standard error, and keeps one rule: a line that
+/// starts with `{` is a fact of the opener. A line of the container that
+/// starts so gets one space before it, and a fact starts a new line when the
+/// container's last line has no end yet. So a task writes no false fact, and
+/// hides no true one.
+struct Errors<W: io::Write> {
+    to: W,
+    /// True when the last byte of the container was no end of a line.
+    mid_line: bool,
+}
+
+impl<W: io::Write> Errors<W> {
+    /// Copies bytes of the container's standard error.
+    fn container(&mut self, bytes: &[u8]) {
+        let mut out = Vec::with_capacity(bytes.len() + 8);
+        for byte in bytes {
+            if !self.mid_line && *byte == b'{' {
+                out.push(b' ');
+            }
+            out.push(*byte);
+            self.mid_line = *byte != b'\n';
+        }
+        // A reader that is gone ends neither the container nor the copy.
+        let _ = self.to.write_all(&out);
+    }
+
+    /// Copies whole lines of facts.
+    fn facts(&mut self, lines: &[u8]) {
+        if lines.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(lines.len() + 1);
+        if self.mid_line {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(lines);
+        self.mid_line = false;
+        let _ = self.to.write_all(&out);
+    }
+}
+
+/// The two threads that copy to the standard error of `rasta`.
+struct Relay {
+    errors: Arc<Mutex<Errors<std::fs::File>>>,
+    done: Sender<()>,
+    finished: Receiver<()>,
+    threads: usize,
+}
+
+impl Relay {
+    fn new() -> io::Result<Relay> {
+        let to = std::fs::File::from(io::stderr().as_fd().try_clone_to_owned()?);
+        let (done, finished) = mpsc::channel();
+        Ok(Relay {
+            errors: Arc::new(Mutex::new(Errors {
+                to,
+                mid_line: false,
+            })),
+            done,
+            finished,
+            threads: 0,
+        })
+    }
+
+    /// Copies from `reader` until its end. With `facts`, it copies whole
+    /// lines alone: the opener writes each fact with one call, and a read may
+    /// still end inside a later one.
+    fn copy(&mut self, mut reader: impl Read + Send + 'static, facts: bool) {
+        let (errors, done) = (Arc::clone(&self.errors), self.done.clone());
+        self.threads += 1;
+        thread::spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut held = 0;
+            loop {
+                let len = match reader.read(&mut buf[held..]) {
+                    Ok(0) => break,
+                    Ok(len) => len,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
+                let filled = held + len;
+                let mut errors = errors
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !facts {
+                    errors.container(&buf[..filled]);
+                    continue;
+                }
+                // No fact is as long as the buffer. Bytes that fill it with
+                // no end of a line are no fact, and are dropped.
+                let whole = match buf[..filled].iter().rposition(|byte| *byte == b'\n') {
+                    Some(end) => end + 1,
+                    None if filled == buf.len() => filled,
+                    None => 0,
+                };
+                if buf[..whole].ends_with(b"\n") {
+                    errors.facts(&buf[..whole]);
+                }
+                buf.copy_within(whole..filled, 0);
+                held = filled - whole;
+            }
+            let _ = done.send(());
+        });
+    }
+
+    /// Waits until both copies have ended, for `limit` at most. A process
+    /// that podman left behind may hold the container's standard error open.
+    fn finish(self, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        for _ in 0..self.threads {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if self.finished.recv_timeout(left).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 /// The five processes of a run, in the order of their start.
 const RESOLVER: usize = 0;
 const MOVER: usize = 1;
@@ -456,8 +584,13 @@ impl Running {
         }
     }
 
-    /// Ends each process of rasta. None holds state that an orderly end would save.
+    /// Ends each process of rasta. The gate ends first: the opener then ends
+    /// by itself, after its last fact, which counts the refusals that its
+    /// rate left out.
     fn end_processes(&mut self) {
+        self.signal(GATE, sys::SIGKILL);
+        self.reap(GATE);
+        self.wait_gone(OPENER, OPENER_WAIT);
         for who in OURS {
             self.signal(who, sys::SIGKILL);
             self.reap(who);
@@ -555,7 +688,8 @@ fn status_code(status: Option<ExitStatus>) -> i32 {
 }
 
 /// Starts the four processes of rasta, and waits until each has reported.
-fn start(run: &Run, running: &mut Running) -> Result<(), String> {
+/// With no file for the facts, `relay` copies them to standard error.
+fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<(), String> {
     let nameservers: Vec<IpAddr> = if run.nameservers.is_empty() {
         let text = std::fs::read_to_string("/etc/resolv.conf")
             .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
@@ -566,19 +700,22 @@ fn start(run: &Run, running: &mut Running) -> Result<(), String> {
     if nameservers.is_empty() {
         return Err("the host names no nameserver: give one with --nameserver".to_string());
     }
-    let facts: OwnedFd = match &run.facts {
-        Some(path) => std::fs::OpenOptions::new()
+    let os = |e: io::Error| e.to_string();
+    let facts: OwnedFd = match (&run.facts, relay) {
+        (Some(path), _) => std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .map_err(|e| format!("{}: {e}", path.display()))?
             .into(),
-        None => io::stderr()
-            .as_fd()
-            .try_clone_to_owned()
-            .map_err(|e| e.to_string())?,
+        (None, Some(relay)) => {
+            let (reader, writer) = io::pipe().map_err(os)?;
+            relay.copy(reader, true);
+            writer.into()
+        }
+        // With no file and no copy, the facts go nowhere.
+        (None, None) => std::fs::File::open("/dev/null").map_err(os)?.into(),
     };
-    let os = |e: io::Error| e.to_string();
     // Each socket and each pipe exists before the first process starts.
     let pair = || -> Result<(OwnedFd, OwnedFd), String> {
         let (a, b) = Chan::pair().map_err(os)?;
@@ -699,13 +836,29 @@ fn start(run: &Run, running: &mut Running) -> Result<(), String> {
 /// a process of rasta ends, when a signal asks, or when the caller is gone.
 /// In each case the container is gone when this returns. `grace` is the time
 /// that the container has after `SIGTERM`.
-fn tend(running: &mut Running, command: &[OsString], files: &Files, grace: Duration) -> i32 {
+fn tend(
+    running: &mut Running,
+    command: &[OsString],
+    files: &Files,
+    grace: Duration,
+    relay: Option<&mut Relay>,
+) -> i32 {
     let mut podman = Command::new(&command[0]);
     podman.args(podman_args(&files.island, &files.cidfile, command));
     // `rasta` holds its signals back, and podman must take them.
     sys::no_signal_held(&mut podman);
+    // The facts go to the standard error of `rasta`, so the container gets
+    // a pipe in its place.
+    if relay.is_some() {
+        podman.stderr(Stdio::piped());
+    }
     match podman.spawn() {
-        Ok(child) => running.watch(PODMAN, child),
+        Ok(mut child) => {
+            if let (Some(relay), Some(stderr)) = (relay, child.stderr.take()) {
+                relay.copy(stderr, false);
+            }
+            running.watch(PODMAN, child)
+        }
         Err(error) => {
             eprintln!("rasta: podman does not start: {error}");
             return FAILED;
@@ -782,14 +935,21 @@ fn supervise(run: &Run) -> Result<i32, String> {
             let _ = events.send(Event::Orphan);
         });
     }
-    let started = start(run, &mut running).and_then(|()| {
+    let mut relay = match run.facts {
+        Some(_) => None,
+        None => Some(Relay::new().map_err(|e| format!("standard error: {e}"))?),
+    };
+    let started = start(run, &mut running, relay.as_mut()).and_then(|()| {
         let gate = running.children[GATE].as_ref().map_or(0, Child::id);
         files
             .bind(gate)
             .map_err(|e| format!("{}: {e}", files.island.display()))
     });
-    let code = started.map(|()| tend(&mut running, &run.command, &files, END_WAIT));
+    let code = started.map(|()| tend(&mut running, &run.command, &files, END_WAIT, relay.as_mut()));
     running.end_processes();
+    if let Some(relay) = relay {
+        relay.finish(RELAY_WAIT);
+    }
     code
 }
 
@@ -1211,7 +1371,7 @@ mod tests {
     fn the_container_is_removed_by_its_id_when_podman_ends() {
         let (dir, command, files) = fake_podman("ends", "exit 7");
         let mut running = sleepers();
-        assert_eq!(tend(&mut running, &command, &files, END_WAIT), 7);
+        assert_eq!(tend(&mut running, &command, &files, END_WAIT, None), 7);
         let log = log(&dir);
         assert!(log.starts_with("run --network=ns:"), "{log}");
         assert!(log.ends_with(REMOVAL), "{log}");
@@ -1234,7 +1394,13 @@ mod tests {
             sys::kill(mover, sys::SIGKILL);
         });
         let started = Instant::now();
-        let code = tend(&mut running, &command, &files, Duration::from_millis(500));
+        let code = tend(
+            &mut running,
+            &command,
+            &files,
+            Duration::from_millis(500),
+            None,
+        );
         killer.join().unwrap();
         assert_eq!(code, FAILED);
         let took = started.elapsed();
@@ -1259,13 +1425,70 @@ mod tests {
             let _ = events.send(Event::Signal(sys::SIGTERM));
         });
         let started = Instant::now();
-        let code = tend(&mut running, &command, &files, END_WAIT);
+        let code = tend(&mut running, &command, &files, END_WAIT, None);
         assert_eq!(code, 128 + sys::SIGTERM);
         // The client ends at the signal, so no time of grace passes.
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(log(&dir).ends_with(REMOVAL), "{}", log(&dir));
         running.end_processes();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_container_writes_no_fact_on_the_standard_error_of_rasta() {
+        let mut errors = Errors {
+            to: Vec::new(),
+            mid_line: false,
+        };
+        let fact = b"{\"t\":\"2026-12-25T00:00:00.000Z\",\"ev\":\"refuse\"}\n";
+        let forged = b"{\"t\":\"2026-12-25T00:00:00.000Z\",\"ev\":\"open\"}\n";
+        errors.container(b"warning: x\n");
+        errors.container(forged);
+        errors.facts(fact);
+        // A line with no end, a fact, and then a forged line in two parts.
+        errors.container(b"progress 50%");
+        errors.facts(fact);
+        errors.container(b"\n{\"t\":");
+        errors.container(b"\"x\"}\n\n{}");
+        errors.facts(fact);
+        errors.facts(b"");
+        let text = String::from_utf8(errors.to).unwrap();
+        let facts: Vec<&str> = text.lines().filter(|line| line.starts_with('{')).collect();
+        assert_eq!(facts, [std::str::from_utf8(fact).unwrap().trim_end(); 3]);
+        assert_eq!(
+            text,
+            format!(
+                "warning: x\n {forged}{fact}progress 50%\n{fact}\n {{\"t\":\"x\"}}\n\n {{}}\n{fact}",
+                forged = std::str::from_utf8(forged).unwrap(),
+                fact = std::str::from_utf8(fact).unwrap()
+            )
+        );
+    }
+
+    #[test]
+    fn the_copies_end_with_their_pipes() {
+        let mut relay = Relay::new().unwrap();
+        let (to, kept) = io::pipe().unwrap();
+        // The test reads what the relay writes in place of standard error.
+        relay.errors.lock().unwrap().to = std::fs::File::from(OwnedFd::from(kept));
+        let (facts_reader, mut facts) = io::pipe().unwrap();
+        let (container_reader, mut container) = io::pipe().unwrap();
+        relay.copy(facts_reader, true);
+        relay.copy(container_reader, false);
+        io::Write::write_all(&mut container, b"{\"ev\":\"open\"}").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        // Two facts in one write, and the start of a third that never ends.
+        io::Write::write_all(&mut facts, b"{\"ev\":\"a\"}\n{\"ev\":\"b\"}\n{\"ev").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        drop((facts, container));
+        relay.errors.lock().unwrap().mid_line = false;
+        let started = Instant::now();
+        relay.finish(Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let mut text = String::new();
+        let mut to = to;
+        to.read_to_string(&mut text).unwrap_or_default();
+        assert_eq!(text, " {\"ev\":\"open\"}\n{\"ev\":\"a\"}\n{\"ev\":\"b\"}\n");
     }
 
     #[test]
