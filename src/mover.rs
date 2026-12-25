@@ -74,7 +74,11 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
             reset: true,
         };
         let (Some(far), Some(task)) = (fds.pop(), fds.pop()) else {
-            opener.send_plain(&nothing.encode())?;
+            // A report that does not leave says that the opener is gone:
+            // the end of a run, and no error.
+            if opener.send_plain(&nothing.encode()).is_err() {
+                return Ok(());
+            }
             continue;
         };
         let started = if let Some(by_task) = flow {
@@ -118,8 +122,8 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
             })
         };
         // With no thread for it, the two sockets closed with the closure.
-        if started.is_err() {
-            opener.send_plain(&nothing.encode())?;
+        if started.is_err() && opener.send_plain(&nothing.encode()).is_err() {
+            return Ok(());
         }
     }
     Ok(())

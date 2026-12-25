@@ -574,11 +574,24 @@ impl Chan {
         sys::send_plain(self.0.as_fd(), record)
     }
 
+    /// Reads one record into `buf`. A peer that closed while a record waited
+    /// for it is a peer that is gone: the kernel reports "connection reset"
+    /// once for it, before the records that the peer sent, and then the end.
+    /// So that report is no error, and the read goes on.
+    fn read(&self, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
+        match sys::recv(self.0.as_fd(), buf) {
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {
+                sys::recv(self.0.as_fd(), buf)
+            }
+            other => other,
+        }
+    }
+
     /// The next record, and each descriptor that came with it. `None` is the
     /// end: the peer is gone.
     pub fn recv(&self) -> io::Result<Option<(Vec<u8>, Vec<OwnedFd>)>> {
         let mut buf = [0u8; MAX];
-        let (len, fds) = sys::recv(self.0.as_fd(), &mut buf)?;
+        let (len, fds) = self.read(&mut buf)?;
         if len == 0 {
             return Ok(None);
         }
@@ -589,7 +602,7 @@ impl Chan {
     /// the reader's own, and `BIG` bytes hold each record.
     pub fn recv_big(&self, buf: &mut Vec<u8>) -> io::Result<Option<(usize, Vec<OwnedFd>)>> {
         buf.resize(BIG, 0);
-        let (len, fds) = sys::recv(self.0.as_fd(), buf)?;
+        let (len, fds) = self.read(buf)?;
         if len == 0 {
             return Ok(None);
         }
@@ -606,6 +619,27 @@ impl AsFd for Chan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_that_ends_with_a_record_unread_is_an_end() {
+        // The kernel reports "connection reset" to a reader whose peer
+        // closed while a record waited for that peer.
+        let (a, b) = Chan::pair().unwrap();
+        a.send(b"unread").unwrap();
+        b.send(b"last").unwrap();
+        drop(b);
+        // The record that the peer sent before its end still arrives.
+        assert_eq!(a.recv().unwrap().unwrap().0, b"last");
+        assert!(matches!(a.recv(), Ok(None)));
+        let (a, b) = Chan::pair().unwrap();
+        a.send(b"unread").unwrap();
+        drop(b);
+        assert!(matches!(a.recv_big(&mut Vec::new()), Ok(None)));
+        // A record that is too long stays an error.
+        let (a, b) = Chan::pair().unwrap();
+        b.send(&vec![0u8; MAX + 1]).unwrap();
+        assert!(a.recv().is_err());
+    }
 
     fn name(text: &str) -> Name {
         Name::parse(text).unwrap()
