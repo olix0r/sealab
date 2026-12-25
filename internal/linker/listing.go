@@ -4,18 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 
+	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
+	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
 // This file lists the paths of a realm that are sets: GET of one, and the
-// servers of GET /.
+// servers of GET /. A server can answer with a set too, which checkSet reads.
 
 // maxListed bounds the entries of GET /.
 const maxListed = 256
@@ -197,7 +201,9 @@ func (s lister) serverPaths(keys []string) ([]string, bool) {
 
 // setEntry is one entry of the answer of GET of a set.
 type setEntry struct {
-	Service  string         `json:"service"`
+	Service string `json:"service"`
+	// Server marks the entry of GET / of a server that answers with a set.
+	Server   bool           `json:"server,omitempty"`
 	Protocol string         `json:"protocol,omitempty"`
 	Set      bool           `json:"set,omitempty"`
 	Error    *service.Error `json:"error,omitempty"`
@@ -234,11 +240,17 @@ func (m *Realm) serveSet(w http.ResponseWriter, r *http.Request, s lister, key s
 	for i, d := range m.describeAll(ctx, r.Context(), &fetches, servers, m.targets(servers), nil) {
 		var e struct {
 			Protocol string         `json:"protocol"`
+			Set      bool           `json:"set"`
 			Error    *service.Error `json:"error"`
 		}
 		json.Unmarshal(d.entry, &e)
-		entries[at[i]].Protocol, entries[at[i]].Error = e.Protocol, e.Error
+		entries[at[i]].Protocol, entries[at[i]].Set, entries[at[i]].Error = e.Protocol, e.Set, e.Error
 	}
+	writeEntries(w, entries)
+}
+
+// writeEntries writes the answer of GET of a set.
+func writeEntries(w http.ResponseWriter, entries []setEntry) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -247,4 +259,74 @@ func (m *Realm) serveSet(w http.ResponseWriter, r *http.Request, s lister, key s
 	}{entries})
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(buf.Bytes())
+}
+
+// isSet reports whether the answer of a server is in the form of a set: it has
+// the member entries, and not the member endpoints of a description.
+func isSet(body []byte) bool {
+	var members map[string]json.RawMessage
+	return json.Unmarshal(body, &members) == nil && members["entries"] != nil && members["endpoints"] == nil
+}
+
+// checkSet checks that body is the set of a server and returns its entries for
+// the caller, whose path to the set is as. asked counts the parts of the path
+// that the server was asked.
+//
+// The server can be the socket of another realm, such as that of another host,
+// so an entry gives a path of that side, or a name alone. Only the last part,
+// the name, is read, and the entry states the path below as. A path must have
+// one part more than the path that was asked: a deeper one would give its
+// last part to another path. The member server of an entry is not read.
+//
+// Directly below the name of a server, an entry whose name is no endpoint name
+// is left out: serve refuses each path of it. Each string that is handed on has
+// no control character.
+func checkSet(as string, asked int, body []byte) ([]setEntry, error) {
+	var d struct {
+		Entries []struct {
+			Service  string          `json:"service"`
+			Server   json.RawMessage `json:"server"`
+			Protocol json.RawMessage `json:"protocol"`
+			Set      bool            `json:"set"`
+			Error    *service.Error  `json:"error"`
+		} `json:"entries"`
+	}
+	if err := service.Decode(body, &d); err != nil || d.Entries == nil {
+		return nil, errors.New("it is not a JSON object with exactly the members of a set")
+	}
+	if len(d.Entries) > maxListed {
+		return nil, fmt.Errorf("it has more than %d entries", maxListed)
+	}
+	out := []setEntry{}
+	seen := map[string]bool{}
+	for _, e := range d.Entries {
+		name := e.Service
+		if path, ok := strings.CutPrefix(name, "/"); ok {
+			parts := strings.Split(path, "/")
+			if len(parts) != asked+1 {
+				return nil, errors.New("an entry is not directly below the set")
+			}
+			name = parts[asked]
+		}
+		if strings.Contains(name, "/") || !validKey(name) {
+			return nil, errors.New("an entry has no name")
+		}
+		if seen[name] {
+			return nil, errors.New("two entries have one name")
+		}
+		seen[name] = true
+		entry := setEntry{Service: as + "/" + name, Set: e.Set}
+		if e.Protocol != nil {
+			if json.Unmarshal(e.Protocol, &entry.Protocol) != nil || !host.ValidProtocol(entry.Protocol) {
+				return nil, errors.New("the protocol of an entry is not a protocol")
+			}
+		}
+		if e.Error != nil {
+			entry.Error = &service.Error{Code: printable.Line(e.Error.Code), Message: printable.Line(e.Error.Message)}
+		}
+		if asked > 1 || validPart(name) {
+			out = append(out, entry)
+		}
+	}
+	return out, nil
 }

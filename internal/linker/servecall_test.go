@@ -478,8 +478,9 @@ func TestGETNameOfAServerGivesItsProtocolAndRefusesABadOne(t *testing.T) {
 	}
 }
 
-// A server that does not answer within describeTimeout, and one that names
-// another service in its description, each give an error entry.
+// A server that does not answer within describeTimeout gives an error entry.
+// One that names another service in its description gives the description,
+// under the name of the caller.
 func TestGETRootRefusesAServerThatDoesNotDescribeItsName(t *testing.T) {
 	f := newServeFixture(t)
 	_, inB, _ := f.wired(t)
@@ -505,9 +506,8 @@ func TestGETRootRefusesAServerThatDoesNotDescribeItsName(t *testing.T) {
 	leaks(t, "the answer", string(a.body))
 	wrong.Store(true)
 	a = mustCall(t, c, "GET", "/inbox", "")
-	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
-	if !strings.Contains(string(a.body), "names another service") {
-		t.Errorf("the answer is %s, want a description that names another service", a.body)
+	if a.status != http.StatusOK || !strings.Contains(string(a.body), `"service":"/inbox"`) || strings.Contains(string(a.body), "other") {
+		t.Errorf("the answer is %d %s, want the description under the caller's name", a.status, a.body)
 	}
 }
 

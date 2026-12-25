@@ -3,10 +3,11 @@ package top
 import (
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
+
+	control "tangled.org/olix0r.net/sealab/internal/printable"
 )
 
 // joiner is U+034F, COMBINING GRAPHEME JOINER: it has no width, and it
@@ -35,14 +36,7 @@ func bound(text string, max int) string { return cut(oneLine(text), max) }
 
 // oneLine returns text with "?" in the place of each character that cell
 // replaces.
-func oneLine(text string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.In(r, unicode.Zl, unicode.Zp) {
-			return '?'
-		}
-		return r
-	}, text)
-}
+func oneLine(text string) string { return control.Line(text) }
 
 // cut returns text cut to max cells of a terminal and 8 bytes a cell, with
 // "…" as its last cell when it is cut.

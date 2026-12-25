@@ -682,6 +682,9 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 			m.serveDescription(w, r, asked, asked)
 		case len(f.below) > 0 && !validPart(f.below[0]):
 			writeError(w, http.StatusNotFound, "not_found", "not found")
+		case r.Method == http.MethodGet && served:
+			// The answer of a server is checked at each path below it too.
+			m.serveDescription(w, r, strings.Join(parts, "/"), f.target, f.below...)
 		default:
 			out := m.stated(r, f.target, f.below, trace)
 			// The system's services are the Linker's own, and say for
@@ -711,22 +714,24 @@ func (m *Realm) notFound(path string) string {
 }
 
 // serveRead answers the host's GET of the path of parts of the realm: the
-// entries of a set, or the description of a server. A path that leads to a
-// service of the host, or below a server, has no answer: the host reads a
-// service of the host by its own name.
+// entries of a set, or what a server answers at the path. A path that leads to
+// a service of the host has no answer: the host reads a service of the host by
+// its own name. Below a server, the host reads only what a set of the server
+// holds: each other path there is an endpoint, which the host does not call.
 func (m *Realm) serveRead(w http.ResponseWriter, r *http.Request, parts []string) {
 	f := m.find(parts)
 	if f.kind != paths.Server && m.serveIfSet(w, r, parts) {
 		return
 	}
 	switch {
-	case f.kind == paths.NotFound || f.kind == paths.Server && (len(f.below) > 0 || !isToken(f.target)):
+	case f.kind == paths.NotFound || f.kind == paths.Server && (!isToken(f.target) || len(f.below) > 0 && !validPart(f.below[0])):
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	case f.kind != paths.Server || f.h == nil:
 		writeError(w, http.StatusServiceUnavailable, "unavailable", f.message)
+	case len(f.below) > 0 && !m.answersSet(r, strings.Join(parts, "/"), f.target):
+		writeError(w, http.StatusNotFound, "not_found", "not found")
 	default:
-		asked := strings.Join(parts[:f.used], "/")
-		m.serveDescription(w, r, asked, f.target)
+		m.serveDescription(w, r, strings.Join(parts, "/"), f.target, f.below...)
 	}
 }
 
