@@ -209,7 +209,7 @@ check "mover: the close of the transfer counts 1073741824 bytes down, and no res
 pid_of_run() {
     for pid in $(pgrep -f ' mover confine '); do
         parent=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-        if tr '\0' ' ' <"/proc/${parent:-0}/cmdline" 2>/dev/null | grep -q "rastatry3-$1-$$"; then
+        if { tr '\0' ' ' <"/proc/${parent:-0}/cmdline"; } 2>/dev/null | grep -q "rastatry3-$1-$$"; then
             echo "$parent"
             return
         fi
@@ -253,12 +253,18 @@ if wait_for_open long; then
             not_ok "status: the $who has a seccomp filter, no new privileges, and CapEff $want" "pid \"$pid\" of run \"$RUN\" shows $got"
         fi
     done
-    # A process that is not dumpable shows its descriptors to root of podman's
-    # user namespace, and not to the host's user.
+    # The host's user owns podman's user namespace, and so reads the
+    # descriptors of a process in it, dumpable or not. Root of that namespace
+    # reads them too, and the script asks it when the first way shows nothing.
     OPENER=$(pid_of "$RUN" opener)
     MOVER=$(pid_of "$RUN" mover)
-    podman unshare ls -l "/proc/${OPENER:-0}/fd" >"$WORK/opener.fd" 2>&1
-    podman unshare ls -l "/proc/${MOVER:-0}/fd" >"$WORK/mover.fd" 2>&1
+    for who in opener mover; do
+        pid=$OPENER
+        [ "$who" = mover ] && pid=$MOVER
+        ls -l "/proc/${pid:-none}/fd" >"$WORK/$who.fd" 2>&1
+        grep -q -- '->' "$WORK/$who.fd" ||
+            podman unshare ls -l "/proc/${pid:-none}/fd" >"$WORK/$who.fd" 2>&1
+    done
     of_opener=$(grep -c 'socket:' "$WORK/opener.fd")
     of_mover=$(grep -c 'socket:' "$WORK/mover.fd")
     # The gate's, the resolver's and the mover's socket of records, and the
@@ -273,11 +279,6 @@ if wait_for_open long; then
         ok "descriptors: the mover holds the two sockets of the opening"
     else
         not_ok "descriptors: the mover holds the two sockets of the opening" "it holds $of_mover sockets: $(tr '\n' ' ' <"$WORK/mover.fd" | head -c 600)"
-    fi
-    if ls "/proc/${OPENER:-0}/fd" >/dev/null 2>&1; then
-        not_ok "descriptors: the host's user does not read those of the opener" "ls /proc/$OPENER/fd passes"
-    else
-        ok "descriptors: the host's user does not read those of the opener"
     fi
 else
     not_ok "status: a long transfer opens" "no open in the facts; rasta said: $(said long)"
@@ -417,7 +418,11 @@ for who in gate opener mover resolver; do
 done
 
 after=$(accepts)
-if [ "$before" = "$after" ]; then
+# The listener's log holds the three transfers of the checks above. A log
+# that shows fewer is a log that this script does not read.
+if [ "$before" -lt 3 ]; then
+    not_ok "misbehave: the listener of the host saw no connection of the four processes" "its log shows $before connections before the four runs, and the transfers alone are 3"
+elif [ "$before" = "$after" ]; then
     ok "misbehave: the listener of the host saw no connection of the four processes"
 else
     not_ok "misbehave: the listener of the host saw no connection of the four processes" "it saw $((after - before)): $(podman logs "$LISTENER" 2>/dev/null | tail -n 4 | tr '\n' ' ')"

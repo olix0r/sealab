@@ -320,11 +320,15 @@ fn each_process_is_confined_and_the_bytes_pass_through_the_mover() {
         assert_eq!(status(pid, "NoNewPrivs"), "1", "{name}");
         assert_eq!(status(pid, "CapEff"), "0000000000000000", "{name}");
         assert_eq!(status(pid, "CapPrm"), "0000000000000000", "{name}");
-        // No process of the same uid reads what a process that is not dumpable holds.
-        assert!(
-            std::fs::read_link(format!("/proc/{pid}/fd/0")).is_err(),
-            "{name}"
-        );
+        // A process with no capability to trace does not read what a process
+        // that is not dumpable holds. `CAP_SYS_PTRACE` is capability 19.
+        let own = u64::from_str_radix(&status(std::process::id(), "CapEff"), 16).unwrap();
+        if own & (1 << 19) == 0 {
+            assert!(
+                std::fs::read_link(format!("/proc/{pid}/fd/0")).is_err(),
+                "{name}"
+            );
+        }
     }
     // Bytes each way, and an end of each direction.
     let mut task = run.open(1, HOST, port);
@@ -521,8 +525,9 @@ fn the_opener_ends_when_the_mover_is_killed() {
 
 #[test]
 fn the_opener_holds_no_socket_of_an_opening() {
-    // Without confinement the process is dumpable, and this test reads its
-    // descriptors. The host test reads those of the confined opener.
+    // Without confinement the process is dumpable, and a test with no
+    // capability reads its descriptors. The host test reads those of the
+    // confined opener.
     let (far_side, port) = listener();
     let mut run = Run::start(&format!("out tcp to host:{port}"), false);
     let sockets = |pid: u32| {

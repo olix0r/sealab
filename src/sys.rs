@@ -302,8 +302,10 @@ pub fn no_new_privs() -> io::Result<()> {
     Ok(())
 }
 
-/// Makes this process one that no process of the same uid traces, and whose
-/// files in `/proc` belong to root.
+/// Makes this process one that no process traces or reads without
+/// `CAP_SYS_PTRACE` over it. Another process of rasta, which holds no
+/// capability, is such a process. The host's user owns podman's user
+/// namespace, and still reads and traces each process in it.
 pub fn not_dumpable() -> io::Result<()> {
     // SAFETY: the call takes integers alone.
     check(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) })?;
