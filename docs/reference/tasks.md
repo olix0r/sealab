@@ -116,6 +116,7 @@ bin/sealab task remove "$id"
 `task wait` calls `/sys/task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
 `--json` prints the last answer of `Wait`, the task in the form of `/sys/task/Show` without `args`, `env`, `workdir`, `serve` and `local`.
 `task output` prints what the task printed, its standard output to standard output exactly as the task printed it, and the end of its standard error to standard error, as lines from the journal.
+`task output --island` prints the facts of the task's island alone, and prints nothing for a task with no island.
 For a text result, `x=$(sealab task output TASK 2>/dev/null)` captures the retained standard output with trailing newlines removed.
 The Runner keeps 1 MiB of standard output by default, the first bytes, and gives the last lines of standard error that fit in 1 MiB.
 A follow of standard error that is cut is asked again with no `from`, and the command prints the line `sealab: task REF: the follow of standard error was cut, and the end of the log comes again` before the new answer.

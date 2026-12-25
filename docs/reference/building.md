@@ -99,6 +99,7 @@ nix run . -- help
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package holds the binary and the link `git-remote-sealab`.
+The package `rasta` holds the program that makes a task's island, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Islands").
 
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
 The packages `svc-openai-image` and `svc-antigravity-image` are `localhost/sealab-svc-openai:dev` and `localhost/sealab-svc-antigravity:dev`.

@@ -228,14 +228,17 @@ let
     changed;
 
   # A host with its programs in `/usr/bin` has the Runner's own defaults.
-  runnerFlags = lib.optionalString (cfg.hostPrograms != "/usr/bin") (
-    lib.concatMapStrings (program: "--${program} ${hostProgram program} ") [
-      "podman"
-      "systemd-cat"
-      "cat"
-      "journalctl"
-    ]
-  );
+  runnerFlags =
+    lib.optionalString (cfg.hostPrograms != "/usr/bin") (
+      lib.concatMapStrings (program: "--${program} ${hostProgram program} ") [
+        "podman"
+        "systemd-cat"
+        "cat"
+        "journalctl"
+      ]
+    )
+    # rasta is no program of the host: its package is in the store.
+    + lib.optionalString (cfg.rasta != null) "--rasta ${cfg.rasta}/bin/rasta ";
 
   linkerText = unitText "sealab-linker.container" { };
   runnerText = unitText "sealab-runner.container" {

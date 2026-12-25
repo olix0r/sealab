@@ -146,6 +146,17 @@ in
       '';
     };
 
+    rasta = mkOption {
+      type = types.nullOr types.package;
+      default = null;
+      example = lib.literalExpression "sealab.packages.\${system}.rasta";
+      description = ''
+        The package of `rasta`, with `bin/rasta`, which makes a task's island.
+        The package holds the `nft` and the `ip` that `rasta` runs. With null,
+        the Runner starts no task in an island.
+      '';
+    };
+
     hostPrograms = mkOption {
       type = types.str;
       default = "/usr/bin";

@@ -9,11 +9,16 @@
   inputs.home-manager.url = "github:nix-community/home-manager";
   inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
 
+  # The program that makes a task's island (`services.sealab.rasta`).
+  inputs.rasta.url = "git+https://tangled.org/olix0r.net/rasta";
+  inputs.rasta.inputs.nixpkgs.follows = "nixpkgs";
+
   outputs =
     {
       self,
       nixpkgs,
       home-manager,
+      rasta,
     }:
     let
       lib = nixpkgs.lib;
@@ -50,6 +55,28 @@
           });
         in
         packages
+        // {
+          # rasta with the `nft` and the `ip` that it runs, so that the host
+          # needs neither.
+          rasta =
+            let
+              pkgs = nixpkgs.legacyPackages.${system};
+            in
+            pkgs.runCommand "sealab-rasta"
+              {
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                meta.mainProgram = "rasta";
+              }
+              ''
+                makeWrapper ${rasta.packages.${system}.default}/bin/rasta $out/bin/rasta \
+                  --prefix PATH : ${
+                    lib.makeBinPath [
+                      pkgs.nftables
+                      pkgs.iproute2
+                    ]
+                  }
+              '';
+        }
         // lib.optionalAttrs (system == "x86_64-linux") {
           sealab = named;
           default = named;

@@ -35,6 +35,14 @@ sealab keeps no order between the two streams.
 Nothing of a task's standard output reaches the journal.
 The file of a task whose user is not root belongs to a sub-uid of the host user.
 
+## The files and units of an island
+
+A task in an island has a second unit, `sealab-island-ID.service`, in its slice, which runs `rasta`.
+`rasta` makes the island's network namespace at `islands.d/ID`, in the directory of the kept output, with a second file `ID.lock` beside it.
+A second logger, `sealab-islandlog-ID.service`, copies the island's facts to the journal, with the identifier `island-ID`.
+`Output` of `island` reads them as it reads the log.
+A removal of the task removes the two files, and the Runner removes each file of an island whose task is gone, as it does for the kept output.
+
 ## The bounds of a result and of a log
 
 The size of `<id>` is the count of every byte that the task printed on standard output.

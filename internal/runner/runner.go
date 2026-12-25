@@ -11,6 +11,10 @@
 // Remove clears it. Every call acts on the scope of the call: the caller's
 // realm and every realm below it. The Runner alone turns a realm path into
 // names, and no answer shows one.
+//
+// A task that starts with an island has a second unit beside its own, in its
+// slice, which runs rasta and holds the task's network. The end of either
+// unit ends the other. No start of the Linker asks for an island yet.
 package runner
 
 import (

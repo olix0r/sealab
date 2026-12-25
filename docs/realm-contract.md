@@ -11,7 +11,7 @@ It combines eight things:
 | **Images** | the one that its start chooses | those that its maker lends |
 | **Networks** | none, or the one that its start names | those that its maker lends |
 | **Devices** | none, or those that its start names | those that its maker lends |
-| **Island** | nothing: no task runs in an island yet | the allowances that its maker lends |
+| **Island** | nothing: the Runner can start a task in an island, and no start asks for one yet | the allowances that its maker lends |
 | **Volumes** | each one, at `/vol/NAME` | those that its maker lends, whole or one directory, read-write or read-only |
 | **Attributes** | none: the Linker reads them | those that its maker lends |
 | **Limits** on memory, processes and CPU | a share, with everything else in the realm | a share, and a lower limit if its maker sets one |
@@ -540,7 +540,8 @@ The rules of a word, of a missing word, of a realm below and of the bound of 16 
 ## A realm's island
 
 A realm holds an *island*: a set of allowances for the network, each a text under a path.
-No task runs in an island yet: a start does not read it, and a task whose start names no network has none.
+The Runner can start a task in an island, with the allowances that the start gives it.
+No start asks for one yet: a start does not read a realm's island, and a task whose start names no network has none.
 
 A maker lends a realm's island in the member `island` of `/sys/realm/New` and of `/sys/realm/Bind`, an object from each path of the realm to a path of its source.
 
@@ -948,6 +949,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
   `List` of `/sys/realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.
   A realm's `cpu_usec` keeps the processor time of its tasks that ended, and its `memory_bytes` is that of the processes that run now, so it is near 0 for a realm with no running task.
+  The program that makes a task's island runs in a unit of its own, so the task's two members leave it out, and a realm's count it.
   `Show` of `/sys/realm` gives its tasks neither, and without `realm` it ignores `usage`.
   Each is absent for a task that does not run, and when the host does not give it, with no error: a host whose user manager has no memory controller gives no `memory_bytes`.
   A running task can lack either in any one answer, as when a read is late or the task's unit failed between the list and the read, so a reader that makes a rate expects a gap.
@@ -1293,7 +1295,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
 - `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none. On the host's socket, the networks of the root ("The words of the root").
 - `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none. On the host's socket, the devices of the root ("The words of the root").
-- `island`: the realm's island, sorted by `name`, each with `name`, the realm's path, and `allowance`, the text; absent when it has none. On the host's socket, the island of the root ("A realm's island"). No task runs in an island yet.
+- `island`: the realm's island, sorted by `name`, each with `name`, the realm's path, and `allowance`, the text; absent when it has none. On the host's socket, the island of the root ("A realm's island"). The Runner can start a task in an island, and no start asks for one yet.
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<path>` of a server gets the same entry that `GET /` gives that path, from the same check.

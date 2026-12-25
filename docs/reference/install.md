@@ -223,6 +223,33 @@ The examples of the other documents take these words, as in `sealab realm new de
 The words stay after a restart and a reboot, and a build of an image under the same name needs no new command.
 `docs/reference/realms.md`, "The words of the root", says how a word gets a new source and how it goes.
 
+## Islands
+
+The Runner can start a task in an *island*: a network that reaches only what its allowances give (`docs/reference/realms.md`, "A realm's island").
+The program `rasta` makes each island.
+No start of a task asks for an island yet.
+A host without `rasta` runs every task, and its Runner refuses an island and a check of an allowance.
+
+Without Nix, the host needs `nft` and `ip`, and a build of `rasta`, which is in Rust:
+
+```
+cargo install --locked --git https://tangled.org/olix0r.net/rasta
+```
+
+Then add `--rasta PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, where PATH is the absolute path of `rasta` on the host, such as `/home/me/.cargo/bin/rasta`.
+Start the Runner again:
+
+```
+systemctl --user daemon-reload
+systemctl --user restart sealab-runner
+```
+
+With Nix, give the option `services.sealab.rasta` the package of this flake, which holds `nft` and `ip`:
+
+```
+services.sealab.rasta = sealab.packages.${pkgs.stdenv.hostPlatform.system}.rasta;
+```
+
 ## Install with Nix
 
 On a host with Nix, the module `services.sealab` of this repository's flake installs sealab for one user, with no build by hand.
@@ -318,6 +345,7 @@ in
 ```
 
 `sealab.homeModules.default` is the module of home-manager, `sealab.packages` holds the packages, and `sealab.lib` holds `fragments` and `shellImage`.
+`sealab.packages` holds no `rasta`: give `services.sealab.rasta` a package of your own, with `bin/rasta`, which finds `nft` and `ip` ("Islands").
 `pkgs` is a nixpkgs with the Go that `go.mod` names: today the unstable channel alone holds it, and `flake.lock` names a revision that builds.
 
 ### A description of the root
