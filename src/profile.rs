@@ -1,5 +1,5 @@
-//! The task's seccomp profile: what `rasta run` gives podman when the
-//! command names no profile of its own.
+//! The task's seccomp profile: what `rasta run` gives podman in each run,
+//! before each word of the command.
 //!
 //! The island holds IP traffic alone. A socket of another family passes
 //! beside it: two containers with no network exchange bytes over `AF_VSOCK`
@@ -71,7 +71,8 @@ pub fn text(machine: &str) -> Result<String, String> {
 
 /// What the command says of the container's seccomp profile: the value of
 /// each `--security-opt seccomp=VALUE`, in both spellings of an option.
-/// Podman reads `:` for `=` in the value too.
+/// Podman reads `:` for `=` in the value too. A word with no value gives
+/// the empty text.
 fn named(words: &[String]) -> Vec<&str> {
     let mut values = Vec::new();
     for (at, word) in words.iter().enumerate() {
@@ -80,9 +81,9 @@ fn named(words: &[String]) -> Vec<&str> {
             Some(rest) => rest.strip_prefix('='),
             None => None,
         };
-        let pair = said.and_then(|said| said.split_once('=').or(said.split_once(':')));
-        if let Some(("seccomp", value)) = pair {
-            values.push(value);
+        match said.map(|said| said.split_once(['=', ':']).unwrap_or((said, ""))) {
+            Some(("seccomp", value)) => values.push(value),
+            _ => {}
         }
     }
     values
@@ -94,6 +95,12 @@ pub fn refusal(words: &[String]) -> Option<String> {
     if named(words).contains(&"unconfined") {
         return Some(
             "the command takes the seccomp filter from the container, and a socket of another family than IP passes beside the island: \"seccomp=unconfined\"".to_string(),
+        );
+    }
+    // What podman does with an empty name is not rasta's to guess.
+    if named(words).contains(&"") {
+        return Some(
+            "the command's seccomp profile names no file: \"--security-opt seccomp=\"".to_string(),
         );
     }
     for (at, word) in words.iter().enumerate() {
@@ -115,21 +122,11 @@ pub fn refusal(words: &[String]) -> Option<String> {
 }
 
 /// The file of the profile for one run. It is gone when the run ends.
-pub struct File(Option<PathBuf>);
+pub struct File(PathBuf);
 
 impl File {
     /// Writes the profile of this host to a file of this run in `dir`.
-    /// `command` is `podman run ARG...`. A command that names a profile
-    /// gets no file: its profile passes as it is.
-    pub fn write(dir: &Path, command: &[OsString]) -> Result<File, String> {
-        let words: Vec<String> = command
-            .iter()
-            .skip(2)
-            .map(|word| word.to_string_lossy().into_owned())
-            .collect();
-        if !named(&words).is_empty() {
-            return Ok(File(None));
-        }
+    pub fn write(dir: &Path) -> Result<File, String> {
         let text = text(std::env::consts::ARCH)?;
         let path = dir.join(format!("seccomp-{}.json", std::process::id()));
         // A run that the kernel killed left its file, and this run has its number.
@@ -141,27 +138,30 @@ impl File {
             .open(&path)
             .and_then(|mut file| file.write_all(text.as_bytes()))
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(File(Some(path)))
+        Ok(File(path))
     }
 
-    /// The command with the option that gives podman the file, before each
-    /// word of the caller. A command with a profile of its own stays as it is.
+    /// The command `podman run ARG...` with the option that gives podman
+    /// the file, before each word of the caller.
+    ///
+    /// The option stands there in each run. Podman takes the last profile
+    /// among its options, so a profile that the command names there
+    /// replaces this one. `rasta` cannot tell where podman's options end
+    /// and the task's own command begins. A word behind the image that
+    /// reads as a profile is the task's argument: podman takes no profile
+    /// from it, and this one stands.
     pub fn command(&self, command: &[OsString]) -> Vec<OsString> {
         let mut with = command.to_vec();
-        if let Some(path) = &self.0 {
-            let mut option = OsString::from("--security-opt=seccomp=");
-            option.push(path);
-            with.insert(2.min(with.len()), option);
-        }
+        let mut option = OsString::from("--security-opt=seccomp=");
+        option.push(&self.0);
+        with.insert(2.min(with.len()), option);
         with
     }
 }
 
 impl Drop for File {
     fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = std::fs::remove_file(path);
-        }
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_with_no_profile_gets_the_file_and_another_keeps_its_own() {
+    fn each_command_gets_the_file_before_its_own_words() {
         let dir = std::env::temp_dir().join(format!("rasta-test-{}-profile", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let command = |words: &[&str]| -> Vec<OsString> {
@@ -431,33 +431,51 @@ mod tests {
                 .collect()
         };
         let path = dir.join(format!("seccomp-{}.json", std::process::id()));
-        // A file that a killed run left is no obstacle.
-        std::fs::write(&path, "left").unwrap();
-        let plain = command(&["--security-opt", "label=disable", "image", "sh"]);
-        let file = File::write(&dir, &plain).unwrap();
-        let written = std::fs::read_to_string(&path).unwrap();
-        assert!(written == text(std::env::consts::ARCH).unwrap());
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        // The option stands before each word of the command.
         let mut option = OsString::from("--security-opt=seccomp=");
         option.push(&path);
-        let mut want = command(&["", "--security-opt", "label=disable", "image", "sh"]);
-        want[2] = option;
-        assert_eq!(file.command(&plain), want);
-        // The file ends with the run.
-        drop(file);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        // A file that a killed run left is no obstacle.
+        std::fs::write(&path, "left").unwrap();
         for words in [
-            &["--security-opt", "seccomp=/p.json", "image"][..],
+            &["--security-opt", "label=disable", "image", "sh"][..],
+            // A profile among podman's options follows rasta's, and podman
+            // takes the last.
+            &["--security-opt", "seccomp=/p.json", "image"],
             &["--security-opt=seccomp:/p.json", "image"],
+            // A word of the task's own command is no option of podman, and
+            // takes nothing away.
+            &["image", "tool", "--security-opt", "seccomp=x"],
+            &["image", "tool", "--security-opt=seccomp=x"],
         ] {
             let own = command(words);
-            let file = File::write(&dir, &own).unwrap();
+            let file = File::write(&dir).unwrap();
+            let written = std::fs::read_to_string(&path).unwrap();
+            assert!(written == text(std::env::consts::ARCH).unwrap());
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            let with = file.command(&own);
+            assert_eq!(with[..2], own[..2]);
+            assert_eq!(with[2], option, "{words:?}");
+            assert_eq!(with[3..], own[2..]);
+            // The file ends with the run.
+            drop(file);
             assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-            assert_eq!(file.command(&own), own);
         }
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_profile_with_no_name_is_refused() {
+        for command in [
+            &["--security-opt", "seccomp=", "image"][..],
+            &["--security-opt=seccomp=", "image"],
+            &["--security-opt", "seccomp:", "image"],
+            &["--security-opt=seccomp", "image"],
+            &["--security-opt", "seccomp", "image"],
+            &["image", "tool", "--security-opt", "seccomp="],
+        ] {
+            let refusal = refusal(&words(command)).expect("no refusal");
+            assert!(refusal.contains("names no file"), "{refusal}");
+        }
     }
 }

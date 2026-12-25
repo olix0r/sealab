@@ -1131,9 +1131,9 @@ const END_SIGNALS: [i32; 2] = [sys::SIGTERM, sys::SIGINT];
 /// Runs the processes of rasta and podman. It gives the exit status of the whole.
 fn supervise(run: &Run) -> Result<i32, String> {
     let dir = runtime_dir()?;
-    // The task's seccomp profile is a file of this run, unless the command
-    // names a profile. A machine with no profile ends the start here.
-    let profile = crate::profile::File::write(&dir, &run.command)?;
+    // The task's seccomp profile is a file of this run. A machine with no
+    // profile ends the start here.
+    let profile = crate::profile::File::write(&dir)?;
     let command = profile.command(&run.command);
     let mut files = Files::new(&dir);
     let mut running = Running::new();
@@ -2012,7 +2012,7 @@ mod tests {
             std::env::temp_dir().join(format!("rasta-test-{}-run-profile", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let command = args(&["podman", "run", "--rm", "image", "sh"]);
-        let profile = crate::profile::File::write(&dir, &command).unwrap();
+        let profile = crate::profile::File::write(&dir).unwrap();
         let got = podman_args(
             Path::new("/island"),
             Path::new("/container"),
