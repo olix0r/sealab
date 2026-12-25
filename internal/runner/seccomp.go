@@ -25,6 +25,17 @@ import (
 //     an argument in a rule, and the default takes no second errno. AF_VSOCK
 //     in particular is bound to no network namespace.
 //
+//   - socket and socketpair for AF_INET and AF_INET6 succeed for the protocols
+//     0, 1 (ICMP), 6 (TCP), 17 (UDP) and 58 (ICMPv6) alone. Each other protocol
+//     gets EPROTONOSUPPORT, at which Go's network library takes TCP in place of
+//     MPTCP. It takes one rule for each number below 58, as a family does. A
+//     rule that allows one of the two families alone must not stand beside
+//     these: it matches each protocol.
+//
+//   - keyctl, add_key and request_key get EPERM. The user keyring belongs to a
+//     uid and a user namespace, and no other namespace parts it. Tasks of any
+//     two realms can share both, and the name of a key carries bytes.
+//
 //   - socketcall is not there, and seccompProfile gives the profile the 64-bit
 //     architecture of the host alone: the filter ends a thread that makes a
 //     32-bit or an x32 call. socketcall hides a socket's family behind a

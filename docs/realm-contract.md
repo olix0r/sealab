@@ -71,7 +71,9 @@ The format of a body, the format of an answer and a service's errors are that se
 - A task's container holds no capability and gains none, also through a setuid file. A task whose user is root keeps only what the owner of a file may do.
 - A task's container opens a socket of the families `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and of no other, so that no task reaches past its network through a family that no network namespace binds, such as `AF_VSOCK`.
   A socket or a socket pair of another family gets `EAFNOSUPPORT`, and a `NETLINK_AUDIT` socket gets `EINVAL`.
-  A task has no `io_uring`, which makes a socket past this rule.
+  For `AF_INET` and `AF_INET6`, a socket has the protocol 0, 1 (ICMP), 6 (TCP), 17 (UDP) or 58 (ICMPv6), and each other protocol, such as MPTCP or SCTP, gets `EPROTONOSUPPORT`.
+  A task has no `io_uring`, which makes a socket past these rules.
+- A task has no keyring of the kernel: `keyctl`, `add_key` and `request_key` get `EPERM`, because tasks of one user share the user keyring, and the name of a key in it carries bytes from one realm to another.
 - A task makes no user namespace, in which a process would hold each capability: `unshare -U` gets `EPERM`.
   A sandbox that needs one does not start in a task.
 - A task runs 64-bit programs of the host's architecture alone: the kernel ends a 32-bit program at its first system call.

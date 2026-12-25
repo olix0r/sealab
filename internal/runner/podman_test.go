@@ -1450,6 +1450,49 @@ func TestATaskOpensASocketOfFourFamiliesAlone(t *testing.T) {
 	}
 }
 
+// protocolsScript prints, for AF_INET (2) and AF_INET6 (10), a line with each
+// protocol from 0 to 299 whose raw socket gives another error than 93,
+// EPROTONOSUPPORT. The kernel itself gives a task EPERM for a raw socket of each
+// protocol but 0, also of one that it has no code for. The script then opens a
+// socket of TCP and of UDP, with SOCK_CLOEXEC and SOCK_NONBLOCK, and of protocol 0.
+const protocolsScript = `
+for my $f (2, 10) {
+	print "$f raw", (map { socket(my $s, $f, 3, $_); 0 + $! == 93 ? () : " $_" } 0 .. 299), "\n";
+	for ([1, 6], [2, 17], [1, 0], [2, 0]) {
+		my ($type, $protocol) = @$_;
+		socket(my $s, $f, $type | 02004000, $protocol) or print "$f $type $protocol: $!\n";
+	}
+}`
+
+func TestATaskOpensFiveProtocolsOfTheInternetAlone(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	want := "2 raw 1 6 17 58\n10 raw 1 6 17 58\n"
+	if got := e.perlOutput(t, protocolsScript); got != want {
+		t.Errorf("the task printed %q, want %q", got, want)
+	}
+}
+
+// The user keyring is one for all tasks of the host's user. The first call asks
+// for the id (0) of the user keyring (-4), which the kernel gives to each
+// process. 1 is EPERM.
+func TestATaskHasNoKeyring(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	calls, ok := map[string][]string{"amd64": {"250", "248", "249"}, "arm64": {"219", "217", "218"}}[runtime.GOARCH]
+	if !ok {
+		t.Skip("no numbers of the keyring calls for", runtime.GOARCH)
+	}
+	script := `my ($keyctl, $add, $request) = map { 0 + $_ } @ARGV;
+my ($type, $name, $data) = ("user", "sealab-test", "x");
+print((syscall($keyctl, 0, -4, 0) < 0 ? 0 + $! : "done"), "\n");
+print((syscall($add, $type, $name, $data, 1, -2) < 0 ? 0 + $! : "done"), "\n");
+print((syscall($request, $type, $name, 0, 0) < 0 ? 0 + $! : "done"), "\n");`
+	if got := e.perlOutput(t, script, calls...); got != "1\n1\n1\n" {
+		t.Errorf("keyctl, add_key and request_key gave %q, want EPERM for each", got)
+	}
+}
+
 // vsockScript serves (serve) or dials the vsock port $ARGV[1]. 40 is AF_VSOCK,
 // 0xffffffff any CID and 1 the CID of the host's loopback.
 const vsockScript = `$| = 1;

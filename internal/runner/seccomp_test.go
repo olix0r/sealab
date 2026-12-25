@@ -157,6 +157,7 @@ func TestTheProfileAnswersEachCall(t *testing.T) {
 		einval       = uint(syscall.EINVAL)
 		enosys       = uint(syscall.ENOSYS)
 		eafnosupport = uint(syscall.EAFNOSUPPORT)
+		noprotocol   = uint(syscall.EPROTONOSUPPORT)
 
 		newUser = uint64(syscall.CLONE_NEWUSER)
 		sigchld = uint64(syscall.SIGCHLD)
@@ -176,8 +177,11 @@ func TestTheProfileAnswersEachCall(t *testing.T) {
 			}
 			for _, args := range [][]uint64{{family, 1, 0}, {family, 2, 17}, {family, 3, 9}} {
 				w := want
-				if name == "socket" && family == syscall.AF_NETLINK && args[2] == 9 {
+				switch {
+				case name == "socket" && family == syscall.AF_NETLINK && args[2] == 9:
 					w = einval // NETLINK_AUDIT
+				case (family == syscall.AF_INET || family == syscall.AF_INET6) && args[2] == 9:
+					w = noprotocol
 				}
 				if got := p.errno(t, name, args...); got != w {
 					t.Errorf("%s%v: errno %d, want %d", name, args, got, w)
@@ -211,6 +215,11 @@ func TestTheProfileAnswersEachCall(t *testing.T) {
 		{"chroot", nil, eperm},
 		{"setns", nil, ok},
 		{"open_by_handle_at", nil, eperm},
+		// 1 is KEYCTL_JOIN_SESSION_KEYRING, and 11 is KEYCTL_READ.
+		{"keyctl", []uint64{1}, eperm},
+		{"keyctl", []uint64{11}, eperm},
+		{"add_key", nil, eperm},
+		{"request_key", nil, eperm},
 		{"userfaultfd", nil, eperm},
 		// No user namespace. The flags of clone are argument 0 on x86_64
 		// and on aarch64. A C library takes clone when clone3 is ENOSYS.
@@ -229,6 +238,36 @@ func TestTheProfileAnswersEachCall(t *testing.T) {
 	} {
 		if got := p.errno(t, c.name, c.args...); got != c.want {
 			t.Errorf("%s%v: errno %d, want %d", c.name, c.args, got, c.want)
+		}
+	}
+}
+
+// The type of a socket and its bits decide nothing, and a number above 32 bits
+// is no protocol. A rule for the family alone gives two answers here.
+func TestTheProfilePassesFiveProtocolsOfTheInternet(t *testing.T) {
+	data, err := seccompProfile("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := parseProfile(t, data)
+	open := []uint64{0, syscall.IPPROTO_ICMP, syscall.IPPROTO_TCP, syscall.IPPROTO_UDP, syscall.IPPROTO_ICMPV6}
+	protocols := []uint64{1<<32 | syscall.IPPROTO_TCP, ^uint64(0)}
+	for n := range uint64(300) {
+		protocols = append(protocols, n)
+	}
+	for _, name := range []string{"socket", "socketpair"} {
+		for _, family := range []uint64{syscall.AF_INET, syscall.AF_INET6} {
+			for _, protocol := range protocols {
+				want := uint(syscall.EPROTONOSUPPORT)
+				if slices.Contains(open, protocol) {
+					want = 0
+				}
+				for _, kind := range []uint64{syscall.SOCK_STREAM, syscall.SOCK_DGRAM, syscall.SOCK_RAW, syscall.SOCK_STREAM | syscall.SOCK_CLOEXEC | syscall.SOCK_NONBLOCK} {
+					if got := p.errno(t, name, family, kind, protocol); got != want {
+						t.Errorf("%s(%d, %#x, %d): errno %d, want %d", name, family, kind, protocol, got, want)
+					}
+				}
+			}
 		}
 	}
 }
