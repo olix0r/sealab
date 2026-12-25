@@ -1,38 +1,51 @@
-//! The list of the host's addresses, over one netlink socket.
+//! The question "does the host's kernel hold this address", over one netlink
+//! socket.
 //!
 //! The opener makes the socket before it confines itself, and makes no other
-//! after. Each question is one dump of the kernel's route netlink. The kernel
-//! alone writes the bytes that this module reads.
+//! after. Each question asks the kernel for its route to one address
+//! (`RTM_GETROUTE`). The kernel holds an address by an interface, or by a
+//! route of the type `local` with no interface address behind it: a list of
+//! interface addresses misses the second kind. The kernel alone writes the
+//! bytes that this module reads.
 
 #![forbid(unsafe_code)]
 
 use crate::sys;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Mutex;
 
-/// `RTM_NEWADDR`, `RTM_GETADDR`, `NLMSG_ERROR` and `NLMSG_DONE` of
-/// `linux/rtnetlink.h` and `linux/netlink.h`.
-const RTM_NEWADDR: u16 = 20;
-const RTM_GETADDR: u16 = 22;
+/// `RTM_NEWROUTE`, `RTM_GETROUTE` and `NLMSG_ERROR` of `linux/rtnetlink.h`
+/// and `linux/netlink.h`.
+const RTM_NEWROUTE: u16 = 24;
+const RTM_GETROUTE: u16 = 26;
 const NLMSG_ERROR: u16 = 2;
-const NLMSG_DONE: u16 = 3;
-/// `NLM_F_REQUEST | NLM_F_ROOT | NLM_F_MATCH`: a dump of each address.
-const DUMP: u16 = 0x301;
-/// `IFA_ADDRESS` and `IFA_LOCAL` of `linux/if_addr.h`.
-const IFA_ADDRESS: u16 = 1;
-const IFA_LOCAL: u16 = 2;
-/// The length of `struct nlmsghdr`, of `struct ifaddrmsg` and of `struct rtattr`.
+/// `NLM_F_REQUEST`.
+const REQUEST: u16 = 1;
+/// `RTA_DST` of `linux/rtnetlink.h`.
+const RTA_DST: u16 = 1;
+/// The types of a route with which the kernel takes a packet for itself, or
+/// for more than one host: `RTN_LOCAL`, `RTN_BROADCAST`, `RTN_ANYCAST` and
+/// `RTN_MULTICAST`.
+const HELD: [u8; 4] = [2, 3, 4, 5];
+/// The length of `struct nlmsghdr`, of `struct rtmsg` and of `struct rtattr`,
+/// and the place of `rtm_type` in `struct rtmsg`.
 const HEADER: usize = 16;
-const IFADDRMSG: usize = 8;
+const RTMSG: usize = 12;
 const ATTR: usize = 4;
-/// The kernel writes no longer part of a dump at one time.
-const BUF: usize = 32 * 1024;
+const RTM_TYPE: usize = 7;
+/// The errors with which the kernel says that it has no route: `ENETUNREACH`
+/// and `EHOSTUNREACH`.
+const NO_ROUTE: [i32; 2] = [101, 113];
+/// More than the kernel writes for one route.
+const BUF: usize = 4096;
+/// The most answers to earlier questions that one question skips.
+const MAX_SKIPPED: usize = 16;
 
 /// The netlink socket, and the number of the last question.
-pub struct Addresses(Mutex<(OwnedFd, u32)>);
+pub struct Routes(Mutex<(OwnedFd, u32)>);
 
 fn bad(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what.to_string())
@@ -51,48 +64,31 @@ fn aligned(len: usize) -> usize {
     (len + 3) & !3
 }
 
-/// The request for a dump of each address of each family.
-fn request(seq: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER + IFADDRMSG);
-    out.extend_from_slice(&((HEADER + IFADDRMSG) as u32).to_ne_bytes());
-    out.extend_from_slice(&RTM_GETADDR.to_ne_bytes());
-    out.extend_from_slice(&DUMP.to_ne_bytes());
+/// The request for the route to one address.
+fn request(seq: u32, addr: IpAddr) -> Vec<u8> {
+    let (family, octets): (u8, Vec<u8>) = match addr {
+        IpAddr::V4(a) => (libc::AF_INET as u8, a.octets().to_vec()),
+        IpAddr::V6(a) => (libc::AF_INET6 as u8, a.octets().to_vec()),
+    };
+    let len = HEADER + RTMSG + ATTR + octets.len();
+    let mut out = Vec::with_capacity(len);
+    out.extend_from_slice(&(len as u32).to_ne_bytes());
+    out.extend_from_slice(&RTM_GETROUTE.to_ne_bytes());
+    out.extend_from_slice(&REQUEST.to_ne_bytes());
     out.extend_from_slice(&seq.to_ne_bytes());
     out.extend_from_slice(&0u32.to_ne_bytes());
-    // `struct ifaddrmsg` with the family `AF_UNSPEC`: all zero.
-    out.extend_from_slice(&[0u8; IFADDRMSG]);
+    // `struct rtmsg`: the family, the length of the destination in bits, and zeros.
+    out.extend_from_slice(&[family, (octets.len() * 8) as u8]);
+    out.extend_from_slice(&[0u8; RTMSG - 2]);
+    out.extend_from_slice(&((ATTR + octets.len()) as u16).to_ne_bytes());
+    out.extend_from_slice(&RTA_DST.to_ne_bytes());
+    out.extend_from_slice(&octets);
     out
 }
 
-/// The address that one `RTM_NEWADDR` holds: the local address when the
-/// message has one, as for a link between two points, and else the address.
-fn address(body: &[u8]) -> Option<IpAddr> {
-    let mut attrs = body.get(IFADDRMSG..)?;
-    let (mut local, mut addr) = (None, None);
-    while attrs.len() >= ATTR {
-        let len = u16_at(attrs, 0)? as usize;
-        let kind = u16_at(attrs, 2)?;
-        let value = attrs.get(ATTR..len)?;
-        let found = match value.len() {
-            4 => Some(IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(value).ok()?))),
-            16 => Some(IpAddr::V6(Ipv6Addr::from(
-                <[u8; 16]>::try_from(value).ok()?,
-            ))),
-            _ => None,
-        };
-        match kind {
-            IFA_LOCAL => local = found,
-            IFA_ADDRESS => addr = found,
-            _ => {}
-        }
-        attrs = attrs.get(aligned(len)..).unwrap_or_default();
-    }
-    local.or(addr)
-}
-
-/// Reads the messages of one packet of a dump into `out`. It gives true when
-/// the dump is whole. A message of another question is skipped.
-fn read(packet: &[u8], seq: u32, out: &mut Vec<IpAddr>) -> io::Result<bool> {
+/// Reads the answer to question `seq` in one packet. `None` says that the
+/// packet holds no message of this question.
+fn read(packet: &[u8], seq: u32) -> io::Result<Option<bool>> {
     let mut rest = packet;
     while !rest.is_empty() {
         let len = u32_at(rest, 0).ok_or_else(|| bad("a netlink message is cut"))? as usize;
@@ -100,52 +96,66 @@ fn read(packet: &[u8], seq: u32, out: &mut Vec<IpAddr>) -> io::Result<bool> {
             Some(message) if len >= HEADER => message,
             _ => return Err(bad("a netlink message has a false length")),
         };
-        let kind = u16_at(message, 4).unwrap_or(0);
         if u32_at(message, 8) == Some(seq) {
-            match kind {
-                NLMSG_DONE => return Ok(true),
-                NLMSG_ERROR => return Err(bad("the kernel refuses the list of addresses")),
-                RTM_NEWADDR => out.extend(address(&message[HEADER..])),
-                _ => {}
-            }
+            return match u16_at(message, 4) {
+                Some(RTM_NEWROUTE) => {
+                    let kind = message
+                        .get(HEADER + RTM_TYPE)
+                        .ok_or_else(|| bad("a route is cut"))?;
+                    Ok(Some(HELD.contains(kind)))
+                }
+                Some(NLMSG_ERROR) => {
+                    let error = u32_at(message, HEADER).ok_or_else(|| bad("an error is cut"))?;
+                    // The kernel writes the error as a negative number.
+                    match (error as i32).checked_neg() {
+                        Some(error) if NO_ROUTE.contains(&error) => Ok(Some(false)),
+                        Some(error) => Err(io::Error::from_raw_os_error(error)),
+                        None => Err(bad("an error has no number")),
+                    }
+                }
+                _ => Err(bad("the kernel answers with no route")),
+            };
         }
         rest = rest.get(aligned(len)..).unwrap_or_default();
     }
-    Ok(false)
+    Ok(None)
 }
 
-impl Addresses {
+impl Routes {
     /// Makes the socket. The kernel gives it an address at the first question.
-    pub fn open() -> io::Result<Addresses> {
+    pub fn open() -> io::Result<Routes> {
         let socket = Socket::new(
             Domain::from(libc::AF_NETLINK),
             Type::RAW,
             Some(Protocol::from(libc::NETLINK_ROUTE)),
         )?;
-        Ok(Addresses(Mutex::new((socket.into(), 0))))
+        Ok(Routes(Mutex::new((socket.into(), 0))))
     }
 
-    /// Each address that an interface of this network namespace holds at this moment.
-    pub fn held(&self) -> io::Result<Vec<IpAddr>> {
-        // One question at a time: the answer is the next packets of the socket.
+    /// True when the kernel of this network namespace takes a packet for
+    /// `addr` itself at this moment: its route has the type local, anycast,
+    /// broadcast or multicast. An address with no route is not the host's.
+    pub fn host_holds(&self, addr: IpAddr) -> io::Result<bool> {
+        // One question at a time: the answer is the next packet of the socket.
         let mut guard = self
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.1 = guard.1.wrapping_add(1);
         let (socket, seq) = (guard.0.as_fd(), guard.1);
-        sys::send(socket, &request(seq), &[])?;
-        let mut out = Vec::new();
+        sys::send(socket, &request(seq, addr.to_canonical()), &[])?;
         let mut buf = vec![0u8; BUF];
-        loop {
+        // An answer to a question that an error cut short may still wait.
+        for _ in 0..MAX_SKIPPED {
             let (len, _) = sys::recv(socket, &mut buf)?;
             if len == 0 {
                 return Err(bad("the netlink socket ends"));
             }
-            if read(&buf[..len], seq, &mut out)? {
-                return Ok(out);
+            if let Some(held) = read(&buf[..len], seq)? {
+                return Ok(held);
             }
         }
+        Err(bad("the kernel gives no answer to this question"))
     }
 }
 
@@ -153,19 +163,43 @@ impl Addresses {
 mod tests {
     use super::*;
 
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
     #[test]
-    fn the_host_holds_its_loopback() {
-        let addresses = Addresses::open().unwrap();
-        for _ in 0..3 {
-            let held = addresses.held().unwrap();
-            assert!(held.contains(&"127.0.0.1".parse().unwrap()), "{held:?}");
+    fn the_kernel_holds_an_address_by_a_route_alone() {
+        let routes = Routes::open().unwrap();
+        // No interface holds 127.0.0.2: the route `local 127.0.0.0/8` does.
+        // A list of interface addresses names 127.0.0.1 alone.
+        for held in ["127.0.0.1", "127.0.0.2", "127.200.1.1", "::ffff:127.0.0.2"] {
+            for _ in 0..3 {
+                assert!(routes.host_holds(ip(held)).unwrap(), "{held}");
+            }
+        }
+        // Broadcast and multicast are no address of one far host.
+        for held in ["255.255.255.255", "127.255.255.255", "224.0.0.1"] {
+            assert!(routes.host_holds(ip(held)).unwrap(), "{held}");
+        }
+        // An address of the outside: a route that leaves, or no route at all.
+        for far in ["192.0.2.1", "1.1.1.1", "2001:db8::7"] {
+            assert!(!routes.host_holds(ip(far)).unwrap(), "{far}");
+        }
+        // An address of an interface, when the host routes IPv4.
+        let own = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| socket.connect("192.0.2.1:9").and(socket.local_addr()));
+        if let Ok(own) = own {
+            assert!(routes.host_holds(own.ip()).unwrap(), "{own}");
+        }
+        if std::net::UdpSocket::bind("[::1]:0").is_ok() {
+            assert!(routes.host_holds(ip("::1")).unwrap());
         }
     }
 
     fn message(kind: u16, seq: u32, body: &[u8]) -> Vec<u8> {
         let mut out = ((HEADER + body.len()) as u32).to_ne_bytes().to_vec();
         out.extend_from_slice(&kind.to_ne_bytes());
-        out.extend_from_slice(&2u16.to_ne_bytes());
+        out.extend_from_slice(&0u16.to_ne_bytes());
         out.extend_from_slice(&seq.to_ne_bytes());
         out.extend_from_slice(&0u32.to_ne_bytes());
         out.extend_from_slice(body);
@@ -173,60 +207,67 @@ mod tests {
         out
     }
 
-    fn attr(kind: u16, value: &[u8]) -> Vec<u8> {
-        let mut out = ((ATTR + value.len()) as u16).to_ne_bytes().to_vec();
-        out.extend_from_slice(&kind.to_ne_bytes());
-        out.extend_from_slice(value);
-        out.resize(aligned(out.len()), 0);
-        out
+    fn route(kind: u8) -> Vec<u8> {
+        let mut body = vec![0u8; RTMSG];
+        body[RTM_TYPE] = kind;
+        body
     }
 
     #[test]
-    fn a_dump_gives_the_local_address_of_each_message() {
-        let mut v4 = vec![0u8; IFADDRMSG];
-        // A link between two points: the address is the peer's, the local one is the host's.
-        v4.extend(attr(IFA_ADDRESS, &[10, 0, 0, 2]));
-        v4.extend(attr(IFA_LOCAL, &[10, 0, 0, 1]));
-        v4.extend(attr(3, b"tun0\0"));
-        let mut v6 = vec![0u8; IFADDRMSG];
-        v6.extend(attr(6, &[0u8; 16]));
-        v6.extend(attr(IFA_ADDRESS, &Ipv6Addr::LOCALHOST.octets()));
-        let mut packet = message(RTM_NEWADDR, 7, &v4);
-        packet.extend(message(RTM_NEWADDR, 6, &v4));
-        packet.extend(message(RTM_NEWADDR, 7, &v6));
-        let mut out = Vec::new();
-        assert!(!read(&packet, 7, &mut out).unwrap());
-        assert_eq!(
-            out,
-            [
-                "10.0.0.1".parse::<IpAddr>().unwrap(),
-                "::1".parse().unwrap()
-            ]
-        );
-        assert!(read(&message(NLMSG_DONE, 7, &[0; 4]), 7, &mut out).unwrap());
-        // The end of another question is no end of this one.
-        assert!(!read(&message(NLMSG_DONE, 6, &[0; 4]), 7, &mut out).unwrap());
-        assert!(read(&message(NLMSG_ERROR, 7, &[0; 20]), 7, &mut out).is_err());
+    fn the_type_of_the_route_decides() {
+        // `RTN_UNICAST`, and the types that say "no way": none is the host's.
+        for kind in [1u8, 6, 7, 8, 9] {
+            let packet = message(RTM_NEWROUTE, 7, &route(kind));
+            assert_eq!(read(&packet, 7).unwrap(), Some(false), "{kind}");
+        }
+        for kind in HELD {
+            let packet = message(RTM_NEWROUTE, 7, &route(kind));
+            assert_eq!(read(&packet, 7).unwrap(), Some(true), "{kind}");
+        }
+        // The answer to another question is skipped, and the next one read.
+        let mut packet = message(RTM_NEWROUTE, 6, &route(1));
+        assert_eq!(read(&packet, 7).unwrap(), None);
+        packet.extend(message(RTM_NEWROUTE, 7, &route(2)));
+        assert_eq!(read(&packet, 7).unwrap(), Some(true));
+        // No route is no address of the host. Each other error is an error.
+        let error = |number: i32| {
+            let mut body = (-number).to_ne_bytes().to_vec();
+            body.extend_from_slice(&[0u8; HEADER]);
+            message(NLMSG_ERROR, 7, &body)
+        };
+        assert_eq!(read(&error(101), 7).unwrap(), Some(false));
+        assert_eq!(read(&error(113), 7).unwrap(), Some(false));
+        assert_eq!(read(&error(1), 7).unwrap_err().raw_os_error(), Some(1));
+        assert!(read(&error(0), 7).is_err());
+        assert!(read(&message(3, 7, &[0; 4]), 7).is_err());
+    }
+
+    #[test]
+    fn the_request_has_the_form_of_the_kernel() {
+        let v4 = request(9, ip("203.0.113.9"));
+        assert_eq!(v4.len(), 36);
+        assert_eq!(u32_at(&v4, 0), Some(36));
+        assert_eq!((u16_at(&v4, 4), u16_at(&v4, 6)), (Some(26), Some(1)));
+        assert_eq!(u32_at(&v4, 8), Some(9));
+        assert_eq!(&v4[16..18], &[2, 32]);
+        assert_eq!((u16_at(&v4, 28), u16_at(&v4, 30)), (Some(8), Some(1)));
+        assert_eq!(&v4[32..], &[203, 0, 113, 9]);
+        let v6 = request(9, ip("2001:db8::7"));
+        assert_eq!((v6.len(), &v6[16..18]), (48, &[10u8, 128][..]));
     }
 
     #[test]
     fn false_lengths_are_errors_and_no_panic() {
-        let mut out = Vec::new();
-        let whole = message(RTM_NEWADDR, 1, &[0u8; IFADDRMSG]);
+        let whole = message(RTM_NEWROUTE, 1, &route(2));
         for cut in 1..whole.len() {
-            assert!(read(&whole[..cut], 1, &mut out).is_err(), "{cut}");
+            assert!(read(&whole[..cut], 1).is_err(), "{cut}");
         }
         let mut short = whole.clone();
         short[..4].copy_from_slice(&3u32.to_ne_bytes());
-        assert!(read(&short, 1, &mut out).is_err());
-        // An attribute that claims more than the message holds, or less than its header.
-        for len in [0u16, 3, 400] {
-            let mut body = vec![0u8; IFADDRMSG];
-            body.extend_from_slice(&len.to_ne_bytes());
-            body.extend_from_slice(&IFA_LOCAL.to_ne_bytes());
-            body.extend_from_slice(&[1, 2, 3, 4]);
-            assert_eq!(address(&body), None, "{len}");
-        }
-        assert!(out.is_empty());
+        assert!(read(&short, 1).is_err());
+        // A route that ends before its type, and an error with no number.
+        assert!(read(&message(RTM_NEWROUTE, 1, &[0u8; 4]), 1).is_err());
+        assert!(read(&message(NLMSG_ERROR, 1, &[0u8; 2]), 1).is_err());
+        assert_eq!(read(&[], 1).unwrap(), None);
     }
 }

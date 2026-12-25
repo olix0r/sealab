@@ -15,7 +15,7 @@ use crate::dns;
 use crate::facts::Facts;
 use crate::join::{prepare, reset};
 use crate::name::Name;
-use crate::netlink::Addresses;
+use crate::netlink::Routes;
 use crate::sys;
 use crate::wire::{Chan, Down, Move, Moved, Up};
 use serde_json::Value;
@@ -97,7 +97,7 @@ pub struct Opener {
     facts: Facts,
     /// `None` when the kernel gave no netlink socket: each address then
     /// counts as one that the host holds.
-    addresses: Option<Addresses>,
+    routes: Option<Routes>,
     names: Mutex<Names>,
     /// The openings that wait for the gate, by the gate's number.
     connections: Mutex<HashMap<u32, Sender<Later>>>,
@@ -119,13 +119,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Live<'a>(&'a Opener);
 
 impl World for Live<'_> {
-    /// An error of the kernel's list counts as "the host holds it".
+    /// The kernel's route to the address, at this moment. An error of the
+    /// question counts as "the host holds it".
     fn host_holds(&self, addr: IpAddr) -> bool {
-        let held = self.0.addresses.as_ref().map(Addresses::held);
-        match held {
-            Some(Ok(held)) => held.iter().any(|a| plain(*a) == addr),
-            _ => true,
-        }
+        let held = self.0.routes.as_ref().map(|routes| routes.host_holds(addr));
+        !matches!(held, Some(Ok(false)))
     }
 
     fn names_of(&self, addr: IpAddr) -> Vec<Name> {
@@ -165,7 +163,7 @@ impl Opener {
             resolver: Mutex::new(resolver),
             mover,
             facts,
-            addresses: Addresses::open().ok(),
+            routes: Routes::open().ok(),
             names: Mutex::default(),
             connections: Mutex::default(),
             moving: Mutex::default(),
@@ -393,9 +391,21 @@ impl Opener {
             Err(error) => {
                 // A far host that is down looks like one that refuses: a reset.
                 reset(task);
-                return close(fields, error.kind().to_string());
+                let text = match error.get_ref() {
+                    Some(inner) if inner.to_string() == AT_THE_HOST => AT_THE_HOST.to_string(),
+                    _ => error.kind().to_string(),
+                };
+                return close(fields, text);
             }
         };
+        // The decision asked the kernel before the connect, and the connect
+        // took time. An address that became the host's since then is refused
+        // now: the kernel holds it by an interface or by a local route.
+        if !to.is_loopback() && world.host_holds(to) {
+            reset(far);
+            reset(task);
+            return close(fields, AT_THE_HOST.to_string());
+        }
         prepare(&task);
         prepare(&far);
         let opening = self.next_opening.fetch_add(1, Ordering::Relaxed);
@@ -511,14 +521,29 @@ impl Opener {
     }
 }
 
+/// The error of a connection that ended at the host itself.
+const AT_THE_HOST: &str = "the connection ends at the host";
+
 /// Connects a TCP socket of the host. The connect blocks, and ends with an
 /// error after `CONNECT_WAIT`: the kernel bounds a blocking connect by the
 /// socket's limit of time for a send.
+///
+/// A connection whose two ends have one address ended at the host: the kernel
+/// chose the destination as its own source. That is an error for each
+/// destination but the host's loopback, which a `host` allowance alone gives.
 fn dial(to: SocketAddr) -> io::Result<TcpStream> {
     let socket = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))?;
     socket.set_write_timeout(Some(CONNECT_WAIT))?;
     match socket.connect(&to.into()) {
-        Ok(()) => Ok(socket.into()),
+        Ok(()) => {
+            let stream: TcpStream = socket.into();
+            let (local, peer) = (stream.local_addr()?.ip(), stream.peer_addr()?.ip());
+            if !plain(to.ip()).is_loopback() && plain(local) == plain(peer) {
+                reset(stream);
+                return Err(io::Error::other(AT_THE_HOST));
+            }
+            Ok(stream)
+        }
         // The kernel's word for a blocking connect that ran out of time.
         Err(error) if error.raw_os_error() == Some(libc::EINPROGRESS) => {
             Err(io::ErrorKind::TimedOut.into())
@@ -548,7 +573,7 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     sys::die_with_parent().map_err(|e| e.to_string())?;
     let ports = confine::opener_ports(&set);
     let opener = Arc::new(Opener::new(set, gate, resolver, mover, facts));
-    if opener.addresses.is_none() {
+    if opener.routes.is_none() {
         return Err("the kernel gives no netlink socket for the host's addresses".to_string());
     }
     confine::enter(Who::Opener, &ports, confined)?;
@@ -759,6 +784,25 @@ pub mod tests {
             .facts("refuse")
             .iter()
             .all(|fact| fact["why"] == "never-address"));
+    }
+
+    #[test]
+    fn a_connection_that_ends_at_the_host_is_no_opening() {
+        // An address of an interface of this host: the kernel connects it
+        // from the same address.
+        let own = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| socket.connect("192.0.2.1:9").and(socket.local_addr()));
+        match own {
+            Ok(own) => {
+                let listener = TcpListener::bind((own.ip(), 0)).unwrap();
+                let error = dial(listener.local_addr().unwrap()).unwrap_err();
+                assert_eq!(error.to_string(), AT_THE_HOST);
+            }
+            Err(_) => eprintln!("skip: this host routes no IPv4"),
+        }
+        // The host's loopback is the one address where both ends are the host's.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(dial(listener.local_addr().unwrap()).is_ok());
     }
 
     #[test]
