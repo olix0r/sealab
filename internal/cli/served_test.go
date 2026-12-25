@@ -20,14 +20,16 @@ func servedHost(t *testing.T) (h *testHost, kid string) {
 	t.Helper()
 	h = newTestHost(t)
 	h.must(t, "realm", "new", "team", "--image", "runs")
-	h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "runs", "--", "python3", "-m", "app.inbox")
-	h.eventually(t, `state   running`, "daemon", "show", "inbox", "--realm", "team")
-	show := h.must(t, "daemon", "show", "inbox", "--realm", "team", "--json")
-	task := regexp.MustCompile(`"task":"([a-z0-9]{8})"`).FindStringSubmatch(show)
-	if task == nil {
-		t.Fatalf("daemon show gives no task:\n%s", show)
+	out := h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "runs", "--", "python3", "-m", "app.inbox")
+	daemon := regexp.MustCompile(`id      ([a-z0-9]{8})`).FindStringSubmatch(out)
+	if daemon == nil {
+		t.Fatalf("daemon new gives no id:\n%s", out)
 	}
-	path := filepath.Join(h.realms, task[1], "serve", "inbox.sock")
+	// daemon show gives the task while it is only starting, before the Linker
+	// makes its directory serve. The Runner's Start comes after that.
+	task := h.runner.started(t, daemon[1])
+	h.eventually(t, `state   running`, "daemon", "show", "inbox", "--realm", "team")
+	path := filepath.Join(h.realms, task, "serve", "inbox.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)

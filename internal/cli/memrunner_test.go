@@ -811,6 +811,31 @@ func (h *testHost) image(t *testing.T, realm, word string) {
 	h.must(t, "realm", "bind", realm, "--image", word)
 }
 
+// started waits for the Start of a task directly below parent, and returns the
+// task's id.
+func (s *memRunner) started(t *testing.T, parent string) string {
+	t.Helper()
+	over := time.After(10 * time.Second)
+	for {
+		s.mu.Lock()
+		i := slices.IndexFunc(s.events, func(e memEvent) bool { return e.ev.Parent == parent && e.ev.State == runner.StateRunning })
+		var id string
+		if i >= 0 {
+			id = s.events[i].ev.ID
+		}
+		wake := s.changed
+		s.mu.Unlock()
+		if i >= 0 {
+			return id
+		}
+		select {
+		case <-wake:
+		case <-over:
+			t.Fatalf("no task below %s started", parent)
+		}
+	}
+}
+
 // followCount is the number of followed calls of Output so far.
 func (s *memRunner) followCount() int {
 	s.mu.Lock()
