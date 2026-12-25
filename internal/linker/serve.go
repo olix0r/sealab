@@ -229,7 +229,7 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	from, _ := sealabservice.ParseRealmPath(r.Header.Get(sealabservice.ScopeHeader))
 	r = r.Clone(r.Context())
 	r.URL.Path = "/" + s.key.name + strings.TrimPrefix(r.URL.Path, "/"+s.token)
-	r.URL.RawPath = ""
+	r.URL.RawPath = r.URL.Path
 	r.Header.Set(sealabservice.ScopeHeader, from.From(s.realm).String())
 	UpstreamDial(func(ctx context.Context) (net.Conn, error) {
 		return host.DialBelow(ctx, s.l.dir, s.task, serveName, s.key.name+".sock")

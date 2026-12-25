@@ -97,6 +97,13 @@ The format of a body, the format of an answer and a service's errors are that se
   A part of a path is an ASCII letter, then ASCII letters, digits, `.`, `_` or `-`.
   A dot in a part has no meaning.
   A path has at most 32 parts, and `/` alone is no path.
+- The path of a request can go on below the endpoint of a server.
+  A part there is any part that is not empty, is not `.` or `..`, and has no `/`, no space and no control character.
+  So it may start with a digit, such as a number or the id of a commit.
+  The Linker compares its bytes and changes none.
+  A space cannot stand in a request line.
+- A request whose path has a `%` gets `not_found`.
+  An id with other characters, such as a `/` or a space, goes in the query or in the body.
 - A local path starts with `./`, such as `./svc/bsky`: it leads down from a realm by the names of realms directly below, to a name that a daemon or a task serves, or to a realm, which is a set.
   It reads no bind of a realm ("A realm's services").
 - A realm holds each service at a path.
@@ -339,6 +346,9 @@ Without `realm`, the path is one of the caller's own realm, or on the host of th
 The answer has `steps`, each bind that the path takes from the realm of the path up, and `end`, what the path leads to.
 A step has `from` and `to`, the two sides of the bind, `path`, the path after the step, and `realm`, the realm that holds the bind, when it is not the caller's own.
 A local path takes no step.
+A given path with a part below the endpoint that has not the form of a part of a path is explained as a call of it goes, and `rest` holds the part.
+When a call of such a path answers `not_found` for the place of that part, `Explain` answers `not_found` or `invalid_argument`.
+A local path takes no call, and has no such part.
 `end` is one of these:
 
 - `server`: a daemon, a task or a service of the host. The answer gives the `name` that it serves, the `rest` of the path, and the `realm`, `daemon` or `task` of a server in a realm.
@@ -1246,14 +1256,15 @@ The Linker decides in this order, and the first rule that applies gives the answ
 2. A method other than `GET` and `POST` gets `invalid_argument`. This refuses `CONNECT`, which is also a tunnel.
 3. `GET /` gets the answer that "Requests" defines. To build it, the Linker reads the description of each service that the realm's binds reach, and of no other service.
 4. A path that does not have the form `/PART`, with more parts after a `/`, gets `not_found`.
-   The first part is a part of a path as "Names" defines it.
-   A later part holds ASCII letters, digits, `.`, `_`, `-` and `~`.
-   A path with a percent escape, an empty part or a dot segment is such a path.
+   The first part is a part of a path, and a later part has the form of a part below the endpoint, both as "Names" defines them.
 5. The Linker takes the longest bind of the caller's realm that matches the path, and puts its right side in place of its left side, until the path reaches a server, a set or nothing.
    A path that no bind matches, and a path below a set that the set does not hold, get `not_found`.
    A bind that leads to nothing gets `unavailable`: the realm keeps the bind, and what it named may come back.
 6. The parts of the path that follow the server are the rest.
    The first of them is the endpoint, and it is an endpoint name as "Names" defines it, or the request gets `not_found`.
+   Rule 5 reads the parts up to the first that has not the form of a part of a path.
+   That part must be below the endpoint, or the request gets `not_found`.
+   When the path reaches no server now, the Linker cannot know the endpoint, and the part must be at least the second after those that the bind of the caller's realm names.
    `GET` of a path with no rest gets the entry that `GET /` gives the server.
    `GET` of a set gets its entries ("Requests").
 7. Otherwise the Linker forwards the request, with the rest, to the server that the path reaches.

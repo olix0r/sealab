@@ -231,6 +231,9 @@ The same 15 minutes close a kept connection that sends no request.
 `service.Handler` gives a `GET` of `/<service>` the description.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
 A path below any other endpoint gets `not_found`, as does one with an empty part, `.` or `..` after the endpoint.
+A part below the endpoint of a call through the Linker is any part that is not empty, is not `.` or `..`, and has no `/`, no space and no control character, so it may start with a digit.
+`service.Rest` gives its bytes as the caller sent them.
+The Linker answers `not_found` for a path with a `%`, so an id with other characters goes in the query or in the body.
 
 A service in Go offers an endpoint in another format with `service.Stream`.
 The endpoint has a name and a description and no schema.

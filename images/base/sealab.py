@@ -666,8 +666,9 @@ def rest():
     """Give what follows the endpoint in the path, in a function that serve calls.
 
     It is "a/b" for a POST of /NAME/ENDPOINT/a/b, and "" for a POST of
-    /NAME/ENDPOINT. It is None outside a call, and in a thread that the
-    function starts.
+    /NAME/ENDPOINT. Its bytes are read as UTF-8, and a byte that is none is a
+    lone surrogate, as "surrogateescape" gives it. It is None outside a call,
+    and in a thread that the function starts.
     """
     return _rest.get()
 
@@ -715,6 +716,19 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
 
         def log_message(self, *args):
             pass
+
+        def parse_request(self):
+            """Read the path as UTF-8, with each of its bytes."""
+            words = self.raw_requestline.split(b" ")
+            if len(words) != 3 or words[1].isascii():
+                return super().parse_request()
+            # http.server reads the line as Latin-1 and splits it at each
+            # space of that text, such as the byte 0x85, so it gets no path.
+            self.raw_requestline = b" ".join((words[0], b"/", words[2]))
+            if not super().parse_request():
+                return False
+            self.path = words[1].decode("utf-8", "surrogateescape")
+            return True
 
         def _realm_ok(self):
             """Answer invalid_argument and give False unless the request has one realm path."""

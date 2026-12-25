@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/paths"
@@ -289,6 +290,9 @@ type found struct {
 	// the rest of the path, which goes to the server.
 	used  int
 	below []string
+	// bound counts the parts of the path that the realm's own bind names, and
+	// is 0 when no bind takes the path.
+	bound int
 	// h is the handler of the server, and nil when nothing serves it now.
 	// target is what h gets in place of the used parts, and host the name of
 	// the host that the path reaches, for the log.
@@ -301,10 +305,32 @@ type found struct {
 
 // find resolves the path of parts, as the realm's binds give it now.
 //
+// The resolution reads the parts that have the form of a name, up to the first
+// that has not. That part and what follows it are only ever a part of the rest
+// below the endpoint. They enter no path of internal/paths and no token, whose
+// marks a rest can hold.
+func (m *Realm) find(parts []string) found {
+	n := nameParts(parts)
+	f := m.findNames(parts[:n])
+	if n == len(parts) {
+		return f
+	}
+	// A server gets the parts, and serve refuses one that stands as the
+	// endpoint, which it never is. With no server the endpoint is not known,
+	// and is at least the part that follows the bind.
+	if (f.kind != paths.Server || f.h == nil) && n <= f.bound {
+		return found{kind: paths.NotFound, used: 1}
+	}
+	f.below = slices.Concat(f.below, parts[n:])
+	return f
+}
+
+// findNames is find for a path whose parts each have the form of a name.
+//
 // Every call resolves its path anew. Do not keep the answer in a held set: a
 // service of the host moves into a realm and back while the realms that hold
 // its name, and their tasks, stay as they are.
-func (m *Realm) find(parts []string) found {
+func (m *Realm) findNames(parts []string) (f found) {
 	miss := found{kind: paths.NotFound, used: min(1, len(parts))}
 	if len(parts) == 0 {
 		return miss
@@ -314,6 +340,10 @@ func (m *Realm) find(parts []string) found {
 	r := m.held.tree().route(strings.Join(parts, "/"))
 	if len(r.steps) == 0 && !m.all {
 		return miss
+	}
+	if len(r.steps) > 0 {
+		bound := len(r.steps[0].Bind.Left.Parts())
+		defer func() { f.bound = bound }()
 	}
 	if linked && t.l.hiddenBelow(r) {
 		return found{kind: paths.Unavailable, used: miss.used, below: miss.below, message: goneServer}
@@ -377,6 +407,12 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// percent escape, and a service that decodes it could then see a
 	// different path than the one checked here.
 	path := r.URL.EscapedPath()
+	// EscapedPath writes a "%" of its own for some bytes, such as "|", that a
+	// client sent as they are. A raw path that is the decoded path holds no
+	// escape, and is what the client sent.
+	if r.URL.RawPath != "" && r.URL.RawPath == r.URL.Path {
+		path = r.URL.RawPath
+	}
 	// splitPath reads no list of services, so the log line can carry what the
 	// client asked for, whichever rule answers. serve sets them to the path of
 	// the server and the endpoint when a bind leads to one. Both are empty for
@@ -696,7 +732,7 @@ func (m *Realm) serveIfSet(w http.ResponseWriter, r *http.Request, parts []strin
 // The path becomes target and then below, the parts of the path below the
 // server, so that a service sees its own name and matches its paths as it
 // always does. The path has passed splitPath, so it holds no escape, and the
-// raw path is the path.
+// raw path is the path: the service gets the bytes that the caller sent.
 func (m *Realm) stated(r *http.Request, target string, below []string, trace callTrace) *http.Request {
 	r = r.Clone(r.Context())
 	hop.Remove(r.Header)
@@ -711,7 +747,7 @@ func (m *Realm) stated(r *http.Request, target string, below []string, trace cal
 	r.Header.Set(sealabservice.ScopeHeader, m.path.String())
 	r.Header.Set(sealabservice.TraceHeader, trace.next.String())
 	r.URL.Path = "/" + strings.Join(append([]string{target}, below...), "/")
-	r.URL.RawPath = ""
+	r.URL.RawPath = r.URL.Path
 	return r
 }
 
@@ -734,9 +770,7 @@ func asksUpgrade(h http.Header) bool {
 }
 
 // splitPath returns the parts of the path of a request: /PART, with more parts
-// after a "/". The first part names a path, and no part is empty, "." or "..",
-// or holds a character that a service might read as another, such as a percent
-// escape.
+// after a "/". The first part names a path, and each later part is a restPart.
 //
 // A realm's binds bound what it reaches only through this rule. Several
 // services can share one upstream socket, so a path that a service might
@@ -749,17 +783,29 @@ func splitPath(path string) (parts []string, ok bool) {
 		return nil, false
 	}
 	parts = strings.Split(rest, "/")
-	if !validKey(parts[0]) {
+	if !validKey(parts[0]) || slices.ContainsFunc(parts[1:], func(p string) bool { return !restPart(p) }) {
 		return nil, false
 	}
-	for _, p := range parts[1:] {
-		if p == "" || p == "." || p == ".." || strings.IndexFunc(p, func(c rune) bool {
-			return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' || c == '~')
-		}) >= 0 {
-			return nil, false
-		}
-	}
 	return parts, true
+}
+
+// restPart reports whether p, which holds no "/", can be a part of a path below
+// its first: it is not empty, "." or "..", and holds no "%", space or control
+// character. A service could decode a "%" to a "/" or a ".", and a space would
+// end the path in the request line that the Linker writes.
+func restPart(p string) bool {
+	return p != "" && p != "." && p != ".." && !strings.ContainsFunc(p, func(c rune) bool {
+		return c == '%' || c == ' ' || unicode.IsControl(c)
+	})
+}
+
+// nameParts counts the parts at the start of parts that each have the form of
+// a part of a name.
+func nameParts(parts []string) int {
+	if i := slices.IndexFunc(parts, func(p string) bool { return !validKey(p) }); i >= 0 {
+		return i
+	}
+	return len(parts)
 }
 
 // validService reports whether s is a service name.

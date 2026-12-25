@@ -298,6 +298,11 @@ func (u *upstream) outbound(r *http.Request) (*http.Request, *requestBody) {
 		Close: true,
 		// No Trailer: the Linker drops trailers in both directions.
 	}).WithContext(r.Context())
+	// A raw path that is the decoded path holds no escape. It goes out byte for
+	// byte: URL would write "%" for some bytes, such as "|".
+	if in.RawPath != "" && in.RawPath == in.Path {
+		out.URL.Opaque = in.RawPath
+	}
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		out.ContentLength = 0
 		return out, nil

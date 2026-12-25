@@ -196,6 +196,9 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - A path below an endpoint of `takes_rest=True` goes to that endpoint, and `sealab.rest()` gives the function what follows its part: `a/b` for `/NAME/ENDPOINT/a/b`, `""` for `/NAME/ENDPOINT`, and `None` outside a call and in a thread that the function starts.
   A path below any other endpoint answers `not_found`.
   A query is no part of it.
+  A part below the endpoint is any part that is not empty, is not `.` or `..`, and has no `/`, no space and no control character, so it may start with a digit.
+  The Linker changes no byte of it, and `sealab.rest()` reads the bytes as UTF-8.
+  The Linker answers `not_found` for a path with a `%`, so an id with other characters goes in the query or in the body.
 - An endpoint that the service lacks, a path with an empty part, `.` or `..` after the endpoint, and any other path get `not_found`.
   A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.
   This holds for any method, but only on the name and on an endpoint that the service has.

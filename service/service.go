@@ -564,6 +564,12 @@ func Handler(services ...Service) http.Handler {
 			return
 		}
 		path := r.URL.EscapedPath()
+		// EscapedPath writes a "%" of its own for some bytes, such as "|", that
+		// the request has as they are. A raw path that is the decoded path holds
+		// no escape, and is what the request has.
+		if r.URL.RawPath != "" && r.URL.RawPath == r.URL.Path {
+			path = r.URL.RawPath
+		}
 		if body, ok := descriptions[path]; ok {
 			if r.Method != http.MethodGet {
 				WriteError(w, Errorf(InvalidArgument, "a description is read with GET"))

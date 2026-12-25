@@ -2,6 +2,7 @@ package linker
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/paths"
@@ -43,13 +44,56 @@ type explainOutput struct {
 	Reason string        `json:"reason,omitempty" jsonschema:"Why the path reaches no server, or why a call of it answers unavailable now."`
 }
 
+// cutRest cuts the given path path before its first part that has no form of a
+// name, when that part and each after it can be a part of a rest. It gives path
+// whole, and no rest, for any other path. A local path takes no call, so it has
+// no rest.
+func cutRest(path string) (names string, rest []string) {
+	below, ok := strings.CutPrefix(path, "/")
+	parts := strings.Split(below, "/")
+	n := nameParts(parts)
+	if !ok || n == 0 || n == len(parts) || slices.ContainsFunc(parts[n:], func(p string) bool { return !restPart(p) }) {
+		return path, nil
+	}
+	return "/" + strings.Join(parts[:n], "/"), parts[n:]
+}
+
 // explain answers Explain for caller. It names no realm above the base of the
-// caller.
+// caller. As find does for a call, it follows the parts that have the form of a
+// name, and takes what follows them as a part of the rest, below the endpoint.
 func (l *Linker) explain(caller *child, in explainInput) (explainOutput, error) {
-	p, err := paths.Parse(in.Path)
+	names, rest := cutRest(in.Path)
+	p, err := paths.Parse(names)
 	if err != nil {
 		return explainOutput{}, service.Errorf(service.InvalidArgument, "%v", err)
 	}
+	out, err := l.explainNames(caller, in, p)
+	if err != nil || len(rest) == 0 {
+		return out, err
+	}
+	_, noPath := paths.Parse(in.Path)
+	refused := service.Errorf(service.InvalidArgument, "%v", noPath)
+	switch out.End {
+	case endServer:
+		if endpoint, _, _ := strings.Cut(out.Rest, "/"); !validPart(endpoint) {
+			return explainOutput{}, refused
+		}
+		out.Rest += "/" + strings.Join(rest, "/")
+	case endSet:
+		// A set has no path with a part that is no name.
+		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
+	case endUnavailable:
+		if len(out.Steps) > 0 && len(p.Parts()) <= strings.Count(out.Steps[0].From, "/") {
+			return explainOutput{}, refused
+		}
+	}
+	return out, nil
+}
+
+// explainNames answers Explain for the path p, which is in.Path up to its first
+// part that has no form of a name.
+func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (explainOutput, error) {
+	var err error
 	b, _ := base(caller)
 	x := b
 	if in.Realm != "" {
