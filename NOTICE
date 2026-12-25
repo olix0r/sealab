@@ -15,5 +15,6 @@ src/task-seccomp.json
     AF_NETLINK alone, and each other family gets EAFNOSUPPORT;
   - socketcall is out, and the profile names one 64-bit architecture;
   - unshare and clone with CLONE_NEWUSER get EPERM, and clone3 is out;
-  - setns stands in one rule, which allows it.
+  - setns stands in one rule, which allows it;
+  - keyctl gets EPERM.
   The head of src/profile.rs gives the reason of each change.

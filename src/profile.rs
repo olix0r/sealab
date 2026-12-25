@@ -34,6 +34,11 @@
 //!   allows and in a rule that gives `EPERM`.
 //! - `io_uring_setup`, `io_uring_enter` and `io_uring_register` stay out, as
 //!   in the origin.
+//! - `keyctl` gets `EPERM`. The user keyring belongs to a uid and a user
+//!   namespace, and the containers of one user of the host share both: a
+//!   task links a keyring with a name of its choice into it, and another
+//!   task reads the name. `add_key` and `request_key` stay out, as in the
+//!   origin.
 //!
 //! The file has no member `architectures`: `text` adds it for the host.
 
@@ -257,6 +262,18 @@ mod tests {
         assert!(is(does("socket", &[16, 3, 0]), ALLOW));
         // No call names a family behind a pointer.
         assert!(is(does("socketcall", &[1, 0]), ENOSYS));
+    }
+
+    #[test]
+    fn no_call_reaches_a_keyring() {
+        // The user keyring belongs to a uid and a user namespace, and the
+        // containers of one user of the host share both.
+        for args in [&[0u64, 0, 0][..], &[1, 0], &[8, 0xffff_fffc], &[u64::MAX]] {
+            assert!(is(does("keyctl", args), EPERM), "{args:?}");
+        }
+        for call in ["add_key", "request_key"] {
+            assert!(is(does(call, &[0, 0, 0]), ENOSYS), "{call}");
+        }
     }
 
     #[test]
