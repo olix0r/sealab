@@ -5,7 +5,10 @@
 A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
 A realm holds services, images, networks, devices, volumes, attributes, an island, an environment, a working directory and limits, and has no process of its own.
-A task is a program that runs in a realm, in a container with a read-only root, the network that its start names of the realm's, or else the realm's island, or else no network (see `docs/reference/realms.md`, "A realm's networks" and "A realm's island"), no device unless its start names it, and `/tmp` and the realm's volumes to write in, and it holds the realm's services under the same paths.
+A task is a program that runs in a realm, in a container with a read-only root.
+It writes in `/tmp` and in the realm's volumes, holds the realm's services under the same paths, and has no device unless its start names it.
+Its network is the one of the realm's that its start names (see `docs/reference/realms.md`, "A realm's networks").
+A task whose start names none runs in the realm's island, and has no network when the realm has no island (`docs/reference/realms.md`, "A realm's island").
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```

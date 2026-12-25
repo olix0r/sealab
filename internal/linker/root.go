@@ -40,7 +40,7 @@ const about = `This socket serves one realm: a list of services, which its maker
 	`An entry of "services" that has an "error" in place of a description is a service that the realm holds whose description could not be read. Ask GET / again later. ` +
 	`"volumes", apart from the services, holds the realm's volumes: each a directory on the host's disk that the realm has under "name", and that each task of the realm has at "path", which is /vol/NAME, read-write, or read-only when "mode" is ro. On the host's socket, it holds each source of a volume that the host offers. ` +
 	`"images", apart from the services, holds the realm's images, sorted by "image": each a word that a task of the realm gives to Run or Spawn, with the "source" that it leads to. ` +
-	`"networks" holds the realm's networks in the same form, sorted by "network": a task of the realm has a network only when its start gives such a word. ` +
+	`"networks" holds the realm's networks in the same form, sorted by "network": a task of the realm has one of them only when its start gives such a word. ` +
 	`"devices" holds the realm's devices in the same form, sorted by "device". On the host's socket, the three hold the words of the root. ` +
 	`"island" holds the allowances of the realm for the network, sorted by "name": each a path of the realm, with the text of the allowance as "allowance". On the host's socket, it holds the island of the root. A task of the realm whose start gives no network runs in the island: it reaches what these allowances give, and nothing else. A task whose start gives a network has that network, and not the island.`
 

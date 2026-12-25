@@ -213,9 +213,8 @@ A program of the image that starts a vendor's program with arguments of its own 
 The sha256 of the Codex package is a build argument with no default.
 The release of `agy` is 1.6.1, by the sha512 of each archive in the Containerfile.
 The same image serves the renewal of the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service").
-The image holds no certificate authority, because a task has no network by default and the base installs no bundle.
-A container that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only.
-A task with a network gets no such mount, so a program of it that checks a certificate needs a bundle in a volume, or an image that holds one.
+The image holds the certificates of the public authorities, of the day that the base was built, so a program of a task with a network or an island can check a TLS server.
+A container of the host that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only, which follows the host's updates.
 
 ## The fronts
 

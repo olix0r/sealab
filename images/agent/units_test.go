@@ -61,9 +61,8 @@ func TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer(t *testing.T) {
 	}
 }
 
-// The image holds no certificate authority, so the unit mounts the host's
-// bundle, read-only, at the same path. Without it no certificate of Google
-// verifies.
+// The unit mounts the host's bundle of certificate authorities, read-only,
+// over the image's own, so that it follows the host's updates.
 func TestTheLoginUnitMountsTheHostsBundleOfCertificateAuthorities(t *testing.T) {
 	want := "Volume=" + host.CAFile + ":" + host.CAFile + ":ro"
 	if lines := unitLines(t, "sealab-agy-login.container"); !slices.Contains(lines, want) {

@@ -328,9 +328,9 @@ Options:
                                     such as 'out tls to HOST:443'. An added
                                     allowance is taken at any time. A changed
                                     text, or a path that goes, waits as a change
-                                    of a word does. A task of the
-                                    realm whose start gives no network runs in
-                                    the island. rasta checks each new or changed
+                                    of a word does. A task of the realm
+                                    whose start gives no network runs in the
+                                    island. rasta checks each new or changed
                                     text, so a host with no rasta refuses it. A
                                     text that starts with "in " ends in
                                     " from host" for now.

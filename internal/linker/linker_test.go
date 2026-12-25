@@ -242,8 +242,6 @@ func (f *fakeRunner) pipe(t *testing.T, id string) *io.PipeWriter {
 	return w
 }
 
-// Make makes a realm with no run, which List gives as open, as the Runner
-// does.
 // CheckAllowances records the texts, and checkFault, when set, gives its
 // answer for each, with no lock held.
 func (f *fakeRunner) CheckAllowances(_ context.Context, texts []string) error {
@@ -261,6 +259,8 @@ func (f *fakeRunner) CheckAllowances(_ context.Context, texts []string) error {
 	return nil
 }
 
+// Make makes a realm with no run, which List gives as open, as the Runner
+// does.
 func (f *fakeRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {
 	f.mu.Lock()
 	onMake := f.onMake

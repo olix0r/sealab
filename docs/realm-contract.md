@@ -867,7 +867,9 @@ A service of the host is trusted not to name itself where that matters, as "What
 
 ## A task
 
-A task is a program in a container with a read-only root and `/tmp` to write in, with no device but those that its start names, and with the network that its start names, or else the realm's island, and with no island no network ("A realm's networks", "A realm's devices", "A realm's island").
+A task is a program in a container with a read-only root and `/tmp` to write in, and with no device but those that its start names ("A realm's devices").
+It has the network that its start names ("A realm's networks").
+A task whose start names none runs in the realm's island, and has no network when the realm has no island ("A realm's island").
 The root of a task with a device is not read-only.
 It runs in a realm and holds the realm's services, under the same paths. A task cannot narrow or rename them: a task that must hold less runs in a realm that holds less.
 Each task has a scope of its own on the Runner's tree, directly below the realm or the task that it runs under. The task's socket is the socket of that scope.

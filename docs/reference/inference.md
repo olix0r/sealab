@@ -437,7 +437,7 @@ The directory holds the login and nothing else.
      -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro localhost/sealab-agent:dev
    ```
    The second mount is the host's bundle of certificate authorities.
-   The image holds none, so without the mount no certificate of Google verifies, and the login fails with "x509: certificate signed by unknown authority".
+   It follows the host's updates, and the image's own bundle does not.
    The program runs `agy login --no-browser` on your terminal, and then puts the login at `DIR/antigravity-oauth-token`.
    It takes the file `antigravity-oauth-token-unified` when `agy` wrote it, and otherwise `antigravity-oauth-token`.
 4. Print the unit with the directory mounted read-only:
