@@ -312,15 +312,16 @@ if wait_for_open long; then
         grep -q -- '->' "$WORK/$who.fd" ||
             podman unshare ls -l "/proc/${pid:-none}/fd" >"$WORK/$who.fd" 2>&1
     done
-    # Each descriptor of each process, by its kind. The README's table of
-    # descriptors names the kinds that a process holds: one more is a fault.
+    # Each descriptor of each process, by its kind. The table of descriptors
+    # in `docs/reference.md` names the kinds that a process holds: one more
+    # is a fault.
     GATE=$(pid_of "$RUN" gate)
     for who in gate opener mover resolver; do
         pid=$(pid_of "$RUN" "$who")
         other=$GATE
         [ "$who" = gate ] && other=$OPENER
         kinds "${pid:-none}" "${other:-none}" >"$WORK/$who.kinds"
-        allowed=$(sed -n "s/^| $who | \(\`[a-z\`, ]*\) |.*/\1/p" "$HERE/../../README.md" | tr -d '`,')
+        allowed=$(sed -n "s/^| $who | \(\`[a-z\`, ]*\) |.*/\1/p" "$HERE/../../docs/reference.md" | tr -d '`,')
         strange=
         while read -r fd kind target; do
             case " $allowed " in
@@ -330,9 +331,9 @@ if wait_for_open long; then
         done <"$WORK/$who.kinds"
         echo "#   the $who holds: $(cut -d' ' -f1,2 "$WORK/$who.kinds" | tr ' \n' ': ')"
         if [ -n "$allowed" ] && [ -s "$WORK/$who.kinds" ] && [ -z "$strange" ]; then
-            ok "descriptors: each descriptor of the $who is of a kind that the README names ($allowed)"
+            ok "descriptors: each descriptor of the $who is of a kind that the reference names ($allowed)"
         else
-            not_ok "descriptors: each descriptor of the $who is of a kind that the README names ($allowed)" "outside the table:${strange:- none}; $(wc -l <"$WORK/$who.kinds") descriptors read"
+            not_ok "descriptors: each descriptor of the $who is of a kind that the reference names ($allowed)" "outside the table:${strange:- none}; $(wc -l <"$WORK/$who.kinds") descriptors read"
         fi
         # Descriptors 0 and 1 are /dev/null, and 2 is the one pipe, to rasta.
         std=$(sed -n 's/^\([012]\) \([a-z]*\) .*/\1:\2/p' "$WORK/$who.kinds" | tr '\n' ' ')
