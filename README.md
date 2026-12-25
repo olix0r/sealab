@@ -7,22 +7,22 @@
 
 # sealab
 
-**S**ystemd **E**nvironments for **A**gents: a lab for running agents on one Linux host, each with the services, images, networks, devices, volumes and limits that you choose, and no others.
+**S**ystemd **E**nvironments for **A**gents: a lab for running agents on Linux, each with the services, images, networks, devices, volumes and limits that you choose, and no others.
 
 An environment is called a *realm*.
 A program that runs in one is a *task*, in a container with no network, or with one that you gave the realm.
 A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
-$ sealab realm new reef --bind anthropic --image agent --memory 2G --cpus 2
+$ sealab realm new reef --bind /model/anthropic=/anthropic --image agent --memory 2G --cpus 2
 realm   reef
 id      rn2ceetx
 limits  memory 2G, processes 512, cpus 2
 
-SERVICE     PROTOCOL                   SOURCE
-/anthropic  anthropic.com/messages/v1  /anthropic
+SERVICE           PROTOCOL                   SOURCE
+/model/anthropic  anthropic.com/messages/v1  /anthropic
 
-IMAGE   SOURCE
+IMAGE  SOURCE
 agent  localhost/sealab-agent:dev
 
 $ sealab task run --realm reef agent -- claude 'What can you reach from here? Try https://example.com. Answer in two short lines.' 2>/dev/null
@@ -35,15 +35,17 @@ realm reef removed
 
 The agent talks to its model, and to nothing else.
 Without `2>/dev/null`, a terminal also shows each step of the agent.
-`--bind anthropic` lends the realm the service `anthropic`, which runs on the host and holds the API key, so the agent never sees it.
+`--bind /model/anthropic=/anthropic` lends the realm the service `/anthropic`, which runs on the host and holds the API key, so the agent never sees it.
+By convention, a realm holds a model at `/model/KIND`, where KIND is `anthropic` for Claude Code, `openai` for Codex and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
 The *root* is the realm of the host itself, and the *operator* is the person who runs sealab there.
 The operator gave the root a short name for the image of the agents, the *word* `agent`, and `reef` takes the image by that word.
-The program after `--`, here `claude`, chooses the harness.
+[An agent with a model](docs/reference/install.md#an-agent-with-a-model) makes the service and the word that this example uses.
+The program after `--`, here `claude`, is the *harness*: the program that runs a model as an agent.
 
 ## Realms inside realms
 
 An agent whose realm holds the services `/sys/realm` and `/sys/task` can make realms of its own, and run tasks in them.
-It can lend only what it has: a realm below holds the same services, images, networks, devices, volumes and attributes, or fewer.
+It can lend only what it has: a realm below holds the same services, images, networks, devices and volumes, or fewer.
 Limits are shared: the limit of a realm binds everything in it and below it together.
 
 So an agent can give a helper a read-only view of its files, half of its memory and no model, and needs nobody's permission to do it.
@@ -67,22 +69,24 @@ The *Runner* starts and stops the tasks, and no task can reach it.
 - **It does not limit what a service does.** An agent with a service that can post to the internet can post to the internet.
 - **It does not divide a task.** Every process in a task can use the task's socket. To give a tool less, run it in a realm that holds less.
 - **It does not keep tasks over a reboot.** Realms and volumes come back, and tasks do not. A *daemon*, a standing order to run a task, starts a new task after a reboot.
-- **It does not run on more than one host.**
+- **It does not choose a host for you.** Each host runs a sealab of its own. Over a [bridge](docs/reference/bridge.md), a task of one host can call the services that another host lends it, and that can include the right to run tasks there.
+- **It does not stop two tasks that work together from signalling.** They share one kernel, and [ways to pass a few bytes](docs/realm-contract.md#the-socket) remain, also between two realms with nothing in common.
 
 sealab is young, and its interfaces change without notice.
 
 ## What is included
 
 - **Models:** services for Anthropic, OpenAI, Antigravity, TypeSafe's Jev, Thinking Machines' Tinker and a local llama.cpp. A provider's credential stays on the host.
-- **Agents:** one image for Claude Code, Codex and the Antigravity CLI, where the task names one of these *harnesses*, the programs that run a model as an agent, and an image with Go, git and jj for work on code.
+- **Agents:** one image with the harnesses Claude Code, Codex and the Antigravity CLI, and an image with Go, git and jj for work on code.
 - **git:** a service through which a realm fetches, and pushes only the refs that you allow.
 - **Telemetry:** a service that takes OpenTelemetry from tasks, and `sealab top`, which shows what each realm and task uses.
+- **A bridge:** a program in Rust that joins a realm of one host to a realm of another, by one key for each side. It uses no relay unless you name one.
 
 You run only the ones that you want, and the core needs none of them.
 
 ## Try it
 
-You need Linux with systemd, rootless podman with Quadlet, and the version of Go that `go.mod` names, or a later one.
+You need Linux with systemd, git, rootless podman with Quadlet (the part of podman that makes units of systemd from files) and a range of sub-ids for your user, and the version of Go that `go.mod` names, or a later one.
 The builds need the network.
 
 ```sh
@@ -104,7 +108,7 @@ systemctl --user start sealab-runner sealab-linker
 
 bin/sealab realm bind --image base=localhost/sealab-base:dev
 bin/sealab realm new first --image base
-bin/sealab task run --realm first base -- echo hello
+bin/sealab task run --realm first base -- echo hello      # prints hello
 bin/sealab realm remove first
 ```
 

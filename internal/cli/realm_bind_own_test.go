@@ -187,7 +187,7 @@ func TestNoExampleGivesARealmASourceOfTheHost(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no reference: %v", err)
 	}
-	files = append(files, "../../docs/realm-contract.md", "../../docs/team/README.md", "../../demo/demo.sh", "../../demo/ectoslavia.sh")
+	files = append(files, "../../README.md", "../../docs/realm-contract.md", "../../docs/team/README.md", "../../demo/demo.sh", "../../demo/ectoslavia.sh")
 	given := 0
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -224,7 +224,7 @@ func TestEachExampleBindsAModelAtThePathOfItsKind(t *testing.T) {
 		t.Fatalf("no reference: %v", err)
 	}
 	texts := map[string]string{}
-	for _, f := range append(files, "../../docs/realm-contract.md", "../../docs/team/README.md") {
+	for _, f := range append(files, "../../README.md", "../../docs/realm-contract.md", "../../docs/team/README.md") {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
