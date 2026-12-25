@@ -20,14 +20,21 @@ rasta is a few days old.
 - Linux 6.12 or later: rasta confines its own processes with Landlock, and needs its ABI 6.
 - Rootless podman. rasta runs as a plain user and refuses to run as root.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
-- x86_64, or aarch64 (not tried).
+- x86_64. For aarch64, see "Experimental".
+- Rust with cargo, or Nix, for the build. It has built with Rust 1.98 and 1.99.
 - `XDG_RUNTIME_DIR`, as rootless podman needs it.
 
-Build with cargo or with Nix:
+Get the source, and build with cargo:
 
 ```
+git clone https://tangled.org/olix0r.net/rasta && cd rasta
 cargo build --release && export PATH=$PWD/target/release:$PATH
-nix build && export PATH=$PWD/result/bin:$PATH      # brings its own ip and nft
+```
+
+Or build with Nix, which brings its own `ip` and `nft`:
+
+```
+nix build && export PATH=$PWD/result/bin:$PATH
 ```
 
 `cargo test --release` runs the tests that need no container.
@@ -95,6 +102,8 @@ $ rasta run --allow "in tcp 8080 from host" -- \
 $ curl -sS http://127.0.0.1:8080/
 hello from the container
 ```
+
+`nc` also prints the request of `curl` on the terminal of the container.
 
 ## Allowances
 
