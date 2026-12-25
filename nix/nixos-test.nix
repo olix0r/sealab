@@ -474,6 +474,11 @@ pkgs.testers.runNixOSTest {
 
     with subtest("an administrator reaches the account"):
         system.succeed("sudo -iu sealab sh -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); sealab realm show first'")
+        # The module of NixOS places no skill. The account places the one
+        # of the package itself, which holds no paragraph on Nix.
+        system.succeed("sudo -iu sealab sealab skill setup")
+        system.succeed("grep -q 'sealab skill' /var/lib/sealab/.claude/skills/sealab/SKILL.md")
+        system.fail("grep -q 'stated in Nix' /var/lib/sealab/.claude/skills/sealab/SKILL.md")
 
     with subtest("another user who lingers has no Linker and no Runner"):
         bob = "su - bob -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "

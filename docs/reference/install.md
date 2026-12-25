@@ -526,6 +526,30 @@ services.sealab.skill = {
 - With neither `CLAUDE_CONFIG_DIR` nor `CODEX_HOME` set, `sealab skill setup` and `sealab skill remove` refuse the file of the module, because its content is not theirs. Their message says to move the file away: do not, because the two options place it and remove it.
 - The module of NixOS has no such option and places no skill.
 
+On NixOS, with the account `sealab` of the module, an agent that works with that sealab runs as that account ("For an account of NixOS").
+The account places the skill of the package itself, which has no paragraph on Nix:
+
+```
+sudo -iu sealab
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+sealab skill setup
+```
+
+The module installs no agent: the program of the agent and its login are the account's own.
+That agent cannot change the configuration of the system, and it cannot run the switch of the system.
+So give it these lines, in its prompt or in the instructions file of the directory where it starts:
+
+```
+Nix states this sealab in the configuration of the system, which you cannot change.
+Make by a `sealab` command what need not stay.
+Do not make a realm that must stay: name it to me with its options, and I state it and switch.
+A stated realm that a command made ends the unit `sealab-apply` with an error.
+A tool is a package in an image. Do not give a realm a network to fetch one: name the package to me.
+```
+
+With your own account in `services.sealab.user`, the agent runs as you, and the same lines hold but for what your account may do as root.
+A user of NixOS who has home-manager can take the module of home-manager in place of the module of NixOS, and state the two options.
+
 `docs/reference/nix-first-hour.md` walks from no sealab to the first prompt.
 
 ### What a switch does, and what it leaves
@@ -565,7 +589,50 @@ An update is `nix flake update sealab` and a switch.
 - An old image that has a name when the unit looks is yours from then: the unit forgets it, also when the name goes later. A stated image whose name changes with each build is such an image.
 - An image that a load replaced before the module removed any has no name and stays: `podman image prune` removes each image with no name that no container uses.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
-- The module removes no image that has a name. Nobody has tried a removal of the module: stop `sealab-apply`, the telemetry service, the Linker and the Runner first, as in "Stop and uninstall", and then remove the module and switch, because the unit files are the module's. On NixOS the links in `~/.config/containers/systemd` of the account stay, also after another name in `services.sealab.user`: remove them by hand.
+- The module removes no image that has a name.
+
+### Remove the module
+
+Below, "the switch" is that of home-manager or of NixOS to a description without the module, or with `services.sealab.enable` false, and not a run of `sealab-apply`.
+What follows is from the machines of `nix/nixos-test.nix`, for the module of NixOS and for home-manager as a module of NixOS: a switch with sealab running, and a switch after a stop of its units.
+
+What the switch does:
+
+- The binary `sealab` goes from the profile, so no command of sealab runs after the switch.
+- What runs keeps running: the Linker, the Runner, the telemetry service and each task.
+  With home-manager the unit files and the skill go, so nothing of the module starts with the next user manager.
+- The realms, their records in the state directory, the images, the volumes and the secrets stay.
+  A later switch with the module gives the same realms and daemons back, with their ids, and each daemon starts a new task.
+- On NixOS, the switch removes the account `sealab` and its group, also while its user manager runs, and no command runs as the account from then.
+  The home `/var/lib/sealab` stays, with the images and the volumes of podman in it, and with the links to the unit files of Quadlet, also when `services.sealab.user` gets another name.
+  A later switch with the module gives the account its old user id and group id back.
+- The module of NixOS turns podman on. When nothing else of the configuration does, the command `podman` goes with the switch.
+
+Before the switch, while sealab runs:
+
+- Remove each realm that you do not want, with `sealab realm remove`.
+- Run `sealab skill remove` if `sealab skill setup` placed a skill: no module removes that file.
+
+With the module of NixOS and the account `sealab`, stop sealab as the account, and then switch:
+
+```
+systemctl --user stop sealab-apply sealab-svc-sealab.telemetry.write sealab-linker sealab-runner
+systemctl --user stop sealab.slice
+```
+
+After the two commands no unit of sealab is active and podman lists no container, and the switch does not start `sealab-apply` again.
+Remove the images and the volumes with podman before the switch, or the home of the account as root after it.
+If you switched first, `systemctl stop user@UID.service` as root, with the user id that the account had, stops its user manager.
+
+With home-manager, switch first, and then end what runs: boot again, or restart the user manager of the account as root with `systemctl restart user@UID.service`, which ends every other unit of that account too.
+Do not stop the units before the switch.
+As a module of NixOS, the switch then starts `sealab-apply` once more before it removes the unit, so the Linker, the Runner, the telemetry service and each daemon run again.
+After the switch, the first of the two commands above fails as a whole and stops nothing, because it names a unit that is gone.
+
+What is left is yours to remove by hand, as in "Stop and uninstall": the images and the volumes in podman, the secrets, and the directories `sealab` and `sealab-nix` of the state directory.
+Remove those two together: a realm without the mark of the module in `sealab-nix` ends a later `sealab-apply` with an error.
+
+Not tried: home-manager on a system that is not NixOS; a stop of the units by their names after the switch; another name in `services.sealab.user`; a boot in place of a restart of the user manager; an install that also runs a service from `sealab host unit`, whose unit file is yours and stays.
 
 ## Update an install
 
