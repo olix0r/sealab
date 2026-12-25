@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::allow::{is_public, Allowance, End, Place, Proto, Set};
+use crate::allow::{holds_v4, is_public, Allowance, End, Place, Proto, Set};
 use crate::name::Name;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -164,7 +164,11 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
                 why = why.max(Why::NotPublic);
                 continue;
             }
-            (Class::Other, End::Place(Place::Prefix(prefix))) if prefix.contains(addr) => {
+            // A prefix that is wider than a range that holds an IPv4 address
+            // still leaves that range out: the IPv4 prefix states it.
+            (Class::Other, End::Place(Place::Prefix(prefix)))
+                if prefix.contains(addr) && !holds_v4(addr) =>
+            {
                 Some(addr)
             }
             (Class::Other, End::Name(_) | End::Below(_)) => None,
@@ -295,7 +299,7 @@ pub fn keeps(set: &Set, addr: IpAddr) -> bool {
     is_public(addr)
         || set
             .outs()
-            .any(|(_, out)| matches!(&out.to, End::Place(Place::Prefix(p)) if p.contains(addr)))
+            .any(|(_, out)| matches!(&out.to, End::Place(Place::Prefix(p)) if p.contains(addr) && !holds_v4(addr)))
 }
 
 /// True when an allowance states an end by name, so the name map has a reader.
@@ -331,7 +335,10 @@ pub fn admit(
                     Place::Host => on_host(),
                     Place::Public => is_public(peer) && !on_host(),
                     Place::Prefix(prefix) => {
-                        prefix.contains(peer) && !peer.is_unspecified() && !on_host()
+                        prefix.contains(peer)
+                            && !holds_v4(peer)
+                            && !peer.is_unspecified()
+                            && !on_host()
                     }
                 }
         }
@@ -552,6 +559,55 @@ pub mod tests {
             run(set, tcp("10.0.0.5", 80), Hello::Absent),
             Ok((ip("10.0.0.5"), None))
         );
+    }
+
+    #[test]
+    fn no_prefix_matches_an_ipv6_address_that_holds_an_ipv4_address() {
+        // Behind NAT64, `64:ff9b::a00:5` is 10.0.0.5. `::ffff:0:a00:5` is the
+        // same address in the form of SIIT.
+        for wide in [
+            "out tcp to [64:ff9b::]/95:22",
+            "out tcp to [64:ff9b::]/64:22",
+            "out tcp to [::]/0:22",
+            "out tcp to [::ffff:0:0:0]/95:22",
+            "out tcp to public:22",
+            "out tls to [::]/0:22",
+        ] {
+            for addr in [
+                "64:ff9b::a00:5",
+                "64:ff9b:1::a00:5",
+                "::ffff:0:10.0.0.5",
+                "2002:a00:5::1",
+                "2001::a00:5",
+            ] {
+                let got = run(wide, tcp(addr, 22), Hello::NoName);
+                assert!(
+                    matches!(got, Err(Why::NoAllowance | Why::NotPublic)),
+                    "{wide} {addr}: {got:?}"
+                );
+                assert!(!keeps(&set(wide), ip(addr)), "{wide} keeps {addr}");
+            }
+        }
+        // The address beside the range still passes its prefix.
+        assert_eq!(
+            run(
+                "out tcp to [64:ff9b::]/95:22",
+                tcp("64:ff9b::1:a00:5", 22),
+                Hello::Absent
+            ),
+            Ok((ip("64:ff9b::1:a00:5"), None))
+        );
+        // The old site-local range and the range of documentation are not public.
+        for addr in ["fec0::2", "2001:db8::7", "203.0.113.9"] {
+            assert_eq!(
+                run("out tcp to public:22", tcp(addr, 22), Hello::Absent),
+                Err(Why::NotPublic),
+                "{addr}"
+            );
+        }
+        let peers = set("in tcp 25 from [::]/0");
+        assert_eq!(admit(&peers, Transport::Tcp, 25, ip("2606:4700::1"), &Model), Some(0));
+        assert_eq!(admit(&peers, Transport::Tcp, 25, ip("64:ff9b::a00:5"), &Model), None);
     }
 
     #[test]
@@ -866,6 +922,7 @@ pub mod tests {
             "out tcp to 0.0.0.0/0:443",
             "out tcp to [2606:4700::]/32:443",
             "out tcp to [::]/0:22",
+            "out tcp to [64:ff9b::]/95:22",
             "out tcp to host:22",
             "out tcp to host:1-65535",
             "out udp to public:443",
@@ -895,6 +952,9 @@ pub mod tests {
             "2606:4700::1111",
             "2606:4700::99",
             "2001:db8::7",
+            "64:ff9b::a00:5",
+            "::ffff:0:10.0.0.5",
+            "fec0::2",
             "::1",
         ];
         const PORTS: &[u16] = &[22, 23, 443, 444];

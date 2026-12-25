@@ -116,7 +116,7 @@ impl Prefix {
             return Err(format!("\"{text}\" has bits below its length"));
         }
         if prefix.holds_v4() {
-            return Err("an IPv6 form that holds an IPv4 address is refused".to_string());
+            return Err("an IPv6 range that holds an IPv4 address is refused".to_string());
         }
         Ok(prefix)
     }
@@ -139,9 +139,8 @@ impl Prefix {
     }
 
     /// True when the prefix lies in an IPv6 range that holds an IPv4 address.
-    /// `[::]/127` holds the unspecified address and loopback, and no IPv4 address.
     fn holds_v4(&self) -> bool {
-        V4_IN_V6.iter().any(|range| self.within(range)) && !self.within(&UNSPECIFIED_V6)
+        V4_IN_V6.iter().any(|range| self.within(range))
     }
 
     /// True when each address of the prefix is the task's own loopback.
@@ -153,7 +152,13 @@ impl Prefix {
 impl fmt::Display for Prefix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.v6 {
-            write!(f, "[{}]", Ipv6Addr::from(self.bits))?;
+            let addr = Ipv6Addr::from(self.bits);
+            match addr.segments() {
+                // The standard library writes this form with dots. The
+                // language writes each IPv6 address in groups of 16 bits.
+                [0, 0, 0, 0, 0, 0xffff, high, low] => write!(f, "[::ffff:{high:x}:{low:x}]")?,
+                _ => write!(f, "[{addr}]")?,
+            }
         } else {
             write!(f, "{}", Ipv4Addr::from(self.bits as u32))?;
         }
@@ -170,7 +175,6 @@ const LOOPBACK_V6: Prefix = Prefix {
     len: 128,
     v6: true,
 };
-const UNSPECIFIED_V6: Prefix = Prefix::v6(0, 0, 0, 127);
 
 /// The list of ranges of RFC 0003: an address in none of them is `public`.
 pub const RANGES: &[Prefix] = &[
@@ -181,12 +185,20 @@ pub const RANGES: &[Prefix] = &[
     Prefix::v4(169, 254, 0, 0, 16),
     Prefix::v4(172, 16, 0, 0, 12),
     Prefix::v4(192, 0, 0, 0, 24),
+    Prefix::v4(192, 0, 2, 0, 24),
     Prefix::v4(192, 168, 0, 0, 16),
     Prefix::v4(198, 18, 0, 0, 15),
+    Prefix::v4(198, 51, 100, 0, 24),
+    Prefix::v4(203, 0, 113, 0, 24),
     Prefix::v4(224, 0, 0, 0, 3),
-    UNSPECIFIED_V6,
+    // The unspecified address, loopback, and the old form `::a.b.c.d`.
+    Prefix::v6(0, 0, 0, 96),
+    Prefix::v6(0x0100, 0, 0, 64),
+    Prefix::v6(0x2001, 0x0db8, 0, 32),
     Prefix::v6(0xfc00, 0, 0, 7),
     Prefix::v6(0xfe80, 0, 0, 10),
+    // The old site-local range. A user network of QEMU gives it to its host.
+    Prefix::v6(0xfec0, 0, 0, 10),
     Prefix::v6(0xff00, 0, 0, 8),
     V4_IN_V6[0],
     V4_IN_V6[1],
@@ -196,13 +208,18 @@ pub const RANGES: &[Prefix] = &[
     V4_IN_V6[5],
 ];
 
-/// Each IPv6 range that holds an IPv4 address.
+/// Each IPv6 range that holds an IPv4 address. A translator, or the kernel
+/// itself, sends a packet for such an address to the IPv4 address in it.
 const V4_IN_V6: [Prefix; 6] = [
-    // RFC 4291, section 2.5.5.1: the form `::a.b.c.d`.
-    Prefix::v6(0, 0, 0, 96),
     // RFC 4291, section 2.5.5.2: the form `::ffff:a.b.c.d`.
     Prefix {
         bits: 0xffff << 32,
+        len: 96,
+        v6: true,
+    },
+    // RFC 7915: the form `::ffff:0:a.b.c.d` of SIIT.
+    Prefix {
+        bits: 0xffff << 48,
         len: 96,
         v6: true,
     },
@@ -215,6 +232,12 @@ const V4_IN_V6: [Prefix; 6] = [
     // RFC 3056: 6to4.
     Prefix::v6(0x2002, 0, 0, 16),
 ];
+
+/// True when `addr` lies in an IPv6 range that holds an IPv4 address. No
+/// prefix matches such an address: the IPv4 prefix states it.
+pub fn holds_v4(addr: IpAddr) -> bool {
+    V4_IN_V6.iter().any(|range| range.contains(addr))
+}
 
 /// True when `addr` is in no range of the list.
 pub fn is_public(addr: IpAddr) -> bool {
@@ -686,13 +709,13 @@ fn end_step(end: &str, peer: bool) -> Option<(String, Option<&'static str>, Opti
         if prefix.holds_v4() {
             // Of these forms, the kernel routes `::ffff:a.b.c.d` alone as IPv4.
             let plain = match stated.addr.to_canonical() {
-                IpAddr::V4(v4) if stated.len >= 96 && prefix.within(&V4_IN_V6[1]) => {
+                IpAddr::V4(v4) if stated.len >= 96 && prefix.within(&V4_IN_V6[0]) => {
                     Some(Prefix::around(IpAddr::V4(v4), stated.len - 96).to_string())
                 }
                 _ => None,
             };
             return Some((
-                "an IPv6 form that holds an IPv4 address is refused".to_string(),
+                "an IPv6 range that holds an IPv4 address is refused".to_string(),
                 None,
                 plain,
             ));
@@ -1181,35 +1204,39 @@ mod tests {
             ),
             (
                 "out tcp to [::ffff:192.168.1.5]:22",
-                "an IPv6 form that holds an IPv4 address is refused. Write: out tcp to 192.168.1.5:22",
+                "an IPv6 range that holds an IPv4 address is refused. Write: out tcp to 192.168.1.5:22",
             ),
             (
                 "out tcp to [::ffff:192.168.1.0]/120:22",
-                "an IPv6 form that holds an IPv4 address is refused. Write: out tcp to 192.168.1.0/24:22",
+                "an IPv6 range that holds an IPv4 address is refused. Write: out tcp to 192.168.1.0/24:22",
             ),
             (
-                "out tcp to [::ffff:0.0.0.0]/96:22",
-                "an IPv6 form that holds an IPv4 address is refused. Write: out tcp to 0.0.0.0/0:22",
+                "out tcp to [::ffff:0:0]/96:22",
+                "an IPv6 range that holds an IPv4 address is refused. Write: out tcp to 0.0.0.0/0:22",
             ),
             (
                 "out tcp to [64:ff9b::101:101]:22",
-                "an IPv6 form that holds an IPv4 address is refused",
+                "an IPv6 range that holds an IPv4 address is refused",
             ),
             (
                 "out tcp to [64:ff9b:1::]/48:22",
-                "an IPv6 form that holds an IPv4 address is refused",
+                "an IPv6 range that holds an IPv4 address is refused",
             ),
             (
                 "out tcp to [2002:c000:204::]/48:22",
-                "an IPv6 form that holds an IPv4 address is refused",
+                "an IPv6 range that holds an IPv4 address is refused",
             ),
             (
                 "out tcp to [2001::1]:22",
-                "an IPv6 form that holds an IPv4 address is refused",
+                "an IPv6 range that holds an IPv4 address is refused",
             ),
             (
-                "out tcp to [::1.2.3.4]:22",
-                "an IPv6 form that holds an IPv4 address is refused",
+                "out tcp to [::ffff:0:10.0.0.5]:22",
+                "an IPv6 range that holds an IPv4 address is refused",
+            ),
+            (
+                "out tcp to [::ffff:0:0:0]/96:22",
+                "an IPv6 range that holds an IPv4 address is refused",
             ),
             (
                 "out tcp to db:5432",
@@ -1587,12 +1614,23 @@ mod tests {
         assert!(!p("8.0.0.0/8").meets(&p("9.0.0.0/8")));
         assert_eq!(p("[2001:db8::]/32").to_string(), "[2001:db8::]/32");
         assert_eq!(p("[::]/127").to_string(), "[::]/127");
+        // A prefix that is wider than a range that holds an IPv4 address reads.
+        // The decision keeps the addresses of that range out of it.
+        for wide in ["[64:ff9b::]/95", "[64:ff9b::]/64", "[::]/0", "[::ffff:0:0:0]/95"] {
+            assert_eq!(p(wide).to_string(), wide);
+        }
+        assert!(holds_v4("64:ff9b::a00:5".parse().unwrap()));
+        assert!(holds_v4("::ffff:0:10.0.0.5".parse().unwrap()));
+        assert!(holds_v4("2002:a00:5::1".parse().unwrap()));
+        assert!(!holds_v4("::1.2.3.4".parse().unwrap()));
+        assert!(!holds_v4("2001:db8::1".parse().unwrap()));
+        assert!(!holds_v4("10.0.0.5".parse().unwrap()));
     }
 
     #[test]
     fn the_list_of_ranges() {
-        // RFC 0003 writes the first fourteen. The six that follow are each IPv6
-        // range that holds an IPv4 address.
+        // The three lines of RFC 0003: IPv4, IPv6, and each IPv6 range that
+        // holds an IPv4 address.
         let printed: Vec<String> = RANGES.iter().map(Prefix::to_string).collect();
         assert_eq!(
             printed,
@@ -1604,34 +1642,42 @@ mod tests {
                 "169.254.0.0/16",
                 "172.16.0.0/12",
                 "192.0.0.0/24",
+                "192.0.2.0/24",
                 "192.168.0.0/16",
                 "198.18.0.0/15",
+                "198.51.100.0/24",
+                "203.0.113.0/24",
                 "224.0.0.0/3",
-                "[::]/127",
+                "[::]/96",
+                "[100::]/64",
+                "[2001:db8::]/32",
                 "[fc00::]/7",
                 "[fe80::]/10",
+                "[fec0::]/10",
                 "[ff00::]/8",
-                "[::]/96",
-                "[::ffff:0.0.0.0]/96",
+                "[::ffff:0:0]/96",
+                "[::ffff:0:0:0]/96",
                 "[64:ff9b::]/96",
                 "[64:ff9b:1::]/48",
                 "[2001::]/32",
                 "[2002::]/16",
             ]
         );
+        assert_eq!(printed[20..], V4_IN_V6.map(|range| range.to_string()));
         let a = |t: &str| t.parse::<IpAddr>().unwrap();
         for public in [
             "1.1.1.1",
             "8.8.8.8",
             "93.184.216.34",
             "100.63.255.255",
-            "192.0.2.7",
-            "198.51.100.1",
-            "203.0.113.9",
+            "192.0.1.7",
+            "198.51.101.1",
+            "203.0.114.9",
             "223.255.255.255",
             "2606:4700::1111",
             "2a00:1450::5",
-            "2001:db8::7",
+            "64:ff9a::1",
+            "2001:db9::7",
         ] {
             assert!(is_public(a(public)), "{public}");
         }
@@ -1643,15 +1689,22 @@ mod tests {
             "169.254.169.254",
             "172.31.0.1",
             "192.0.0.8",
+            "192.0.2.7",
             "192.168.1.1",
             "198.19.0.1",
+            "198.51.100.1",
+            "203.0.113.9",
             "224.0.0.251",
             "240.0.0.1",
             "255.255.255.255",
             "::",
             "::1",
             "::ffff:1.1.1.1",
+            "::ffff:0:10.0.0.5",
             "::1.1.1.1",
+            "100::1",
+            "2001:db8::7",
+            "fec0::2",
             "64:ff9b::101:101",
             "64:ff9b:1::1",
             "2001::1",
@@ -1964,9 +2017,14 @@ mod tests {
                 &["in tcp 80 from any"],
                 Unread,
             ),
-            // The list of ranges of RFC 0003 holds no range of documentation.
+            // The list of ranges of RFC 0003 holds each range of documentation.
             (
                 &["in tcp 80 from 192.0.2.0/24"],
+                &["in tcp 80 from public"],
+                No,
+            ),
+            (
+                &["in tcp 80 from 192.0.1.0/24"],
                 &["in tcp 80 from public"],
                 Yes,
             ),

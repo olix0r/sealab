@@ -217,9 +217,10 @@ fn ranges_prints_the_list_of_ranges() {
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
     let lines: Vec<&str> = text.lines().collect();
-    // The fourteen ranges that RFC 0003 writes, in its order.
+    // The list of RFC 0003, in its order: IPv4, IPv6, and each IPv6 range
+    // that holds an IPv4 address.
     assert_eq!(
-        lines[..14],
+        lines,
         [
             "0.0.0.0/8",
             "10.0.0.0/8",
@@ -228,21 +229,21 @@ fn ranges_prints_the_list_of_ranges() {
             "169.254.0.0/16",
             "172.16.0.0/12",
             "192.0.0.0/24",
+            "192.0.2.0/24",
             "192.168.0.0/16",
             "198.18.0.0/15",
+            "198.51.100.0/24",
+            "203.0.113.0/24",
             "224.0.0.0/3",
-            "[::]/127",
+            "[::]/96",
+            "[100::]/64",
+            "[2001:db8::]/32",
             "[fc00::]/7",
             "[fe80::]/10",
+            "[fec0::]/10",
             "[ff00::]/8",
-        ]
-    );
-    // Each IPv6 range that holds an IPv4 address.
-    assert_eq!(
-        lines[14..],
-        [
-            "[::]/96",
-            "[::ffff:0.0.0.0]/96",
+            "[::ffff:0:0]/96",
+            "[::ffff:0:0:0]/96",
             "[64:ff9b::]/96",
             "[64:ff9b:1::]/48",
             "[2001::]/32",
