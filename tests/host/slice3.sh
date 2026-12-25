@@ -29,6 +29,8 @@
 # The check of load makes 2,000 openings at one time. The mover has two
 # threads for each, so the host's user needs room for about 5,000 threads
 # (`ulimit -u`, and `TasksMax` of its slice), and the listener for 2,000.
+# The task holds 2,000 sockets under the limit of open descriptors that rasta
+# gives it: the run names no `--ulimit nofile`, which `rasta run` refuses.
 #
 # No run here uses --no-confine. The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
@@ -609,7 +611,7 @@ PY
 )
 "$RASTA" run --allow "out tcp to host:$PORT" --allow 'out tls to example.com:443' \
     --facts "$WORK/load.facts" -- \
-    podman run --rm --ulimit nofile=16384:16384 --name "rastatry3-load-$$" "$IMAGE" \
+    podman run --rm --name "rastatry3-load-$$" "$IMAGE" \
     python3 -c "$LOAD" "$PORT" >"$WORK/load.out" 2>"$WORK/load.err" </dev/null
 status=$?
 touch "$WORK/load.facts"
