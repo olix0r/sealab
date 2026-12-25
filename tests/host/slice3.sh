@@ -47,6 +47,7 @@ export RASTA="$1"
 MISBEHAVE=$2
 IMAGE=$3
 HERE=$(dirname "$0")
+export RASTA_RUN_TAG=slice3-$$
 WORK=$(mktemp -d)
 PORT=${RASTA_TEST_PORT3:-38418}
 PUBLIC=${RASTA_TEST_PUBLIC:-1.1.1.1}
@@ -429,7 +430,7 @@ else
 fi
 
 # A run leaves no file of its island. A run of another script counts too.
-left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/rasta-run.* 2>/dev/null | tr '\n' ' ')
+left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/rasta-run."$RASTA_RUN_TAG".* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
     ok "end: no run leaves a file of its island"
 else

@@ -32,6 +32,7 @@ fi
 export RASTA="$1"
 IMAGE=$2
 HERE=$(dirname "$0")
+export RASTA_RUN_TAG=slice26-$$
 WORK=$(mktemp -d)
 cleanup() {
     podman ps -a --format '{{.Names}}' 2>/dev/null | grep "^rastatry26-.*-$$\$" |
@@ -312,7 +313,7 @@ check "profile: the task fetches a page under the profile" \
     grep -q '^fetch gives 200 ' "$WORK/walls.out"
 
 # A run leaves no file of its island. A run of another script counts too.
-left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/rasta-run.* 2>/dev/null | tr '\n' ' ')
+left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/rasta-run."$RASTA_RUN_TAG".* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
     ok "end: no run leaves a file of its island"
 else

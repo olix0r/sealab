@@ -85,6 +85,39 @@ The island is a wall only for a container that cannot change it, so the supervis
 - The name `host.rasta.internal` for the stand-in address of the host is the supervisor's to give, in the container's hosts file.
 - It ends when `rasta up` ends: without `rasta up` it has no way out.
 
+## Examples
+
+`$ISLAND` holds the options of podman, as `README.md`, "A first run", sets it.
+
+A server on your machine, which the container reaches by the name `host.rasta.internal`:
+
+```
+$ podman unshare rasta up --allow "out tcp to host:8000" --at $XDG_RUNTIME_DIR/island
+ready
+```
+
+```
+$ python3 -m http.server 8000 --bind 127.0.0.1 &
+$ podman run --rm $ISLAND docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' http://host.rasta.internal:8000/
+200
+```
+
+A server in the container, which your machine reaches. The command has no `-p`: the allowance is the port.
+
+```
+$ podman unshare rasta up --allow "in tcp 8080 from host" --at $XDG_RUNTIME_DIR/island
+ready
+```
+
+```
+$ podman run --rm $ISLAND --entrypoint sh docker.io/curlimages/curl -c \
+    "printf 'HTTP/1.0 200 OK\r\n\r\nhello from the container\n' | nc -l -p 8080" &
+$ curl -sS http://127.0.0.1:8080/
+hello from the container
+```
+
+`nc` also prints the request of `curl` on the terminal of the container.
+
 ## The bounds of an island
 
 - TCP and UDP to port 53 open under no allowance. The gate answers DNS over UDP. DNS over TCP is not built.

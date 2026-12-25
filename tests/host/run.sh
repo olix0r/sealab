@@ -14,7 +14,9 @@
 # does not start, it is that of `rasta up`. When a process of rasta ends by
 # itself, it is 3. At a signal it is 128 and the number of the signal.
 #
-# The files of a run stand in a directory rasta-run.* below XDG_RUNTIME_DIR.
+# The files of a run stand in a directory rasta-run.TAG.* below XDG_RUNTIME_DIR.
+# TAG is RASTA_RUN_TAG, or "x". A test names its own, and so finds what its runs
+# left beside the runs of another test.
 # The script removes the files that it makes, and then the directory. A file
 # that `rasta up` leaves there stays, and a line names it.
 
@@ -36,7 +38,7 @@ done
 [ -n "${RASTA:-}" ] || fail "RASTA names no program" 2
 [ -n "${XDG_RUNTIME_DIR:-}" ] || fail "XDG_RUNTIME_DIR names no directory" 2
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-DIR=$(mktemp -d "$XDG_RUNTIME_DIR/rasta-run.XXXXXX") || exit 3
+DIR=$(mktemp -d "$XDG_RUNTIME_DIR/rasta-run.${RASTA_RUN_TAG:-x}.XXXXXX") || exit 3
 UP=
 UP_STATUS=0
 CLIENT=

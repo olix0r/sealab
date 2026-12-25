@@ -54,11 +54,10 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 4. The table hands over what the task sends outward. It leaves traffic to the island's own addresses alone. Its last chain drops and counts each packet that would leave by another interface than `lo`.
 5. It makes the gate's sockets in the island: a transparent TCP listener for each family, a transparent UDP socket for each family, and a socket of the log group.
 6. It starts the resolver, the mover, the opener and the gate. Each confines itself and then reports.
-7. It starts podman with `--network=ns:PATH`, with the gate's address as the nameserver, and with a hosts file that names no address of the host. The path is a file that `rasta` binds the island to, and no path below `/proc`: a process number can pass to another process.
-8. `rasta run` refuses a container that outlives it: `-d`, `--restart` and `--pod`. At its end it removes the container itself, and a first process that ignores the signal to end has two seconds.
-9. `rasta run` is two processes: one that the caller starts, and one inside podman's user namespace that does the steps above. The first passes a signal to end to the second and waits for it, so at the exit of `rasta` the container, the claim and the island's file are gone. The second ends the run when the first is gone, or the process that started the first: a supervisor that dies leaves no container. When the second does not end within 3 seconds, the first removes the container and the files itself, and the claimed ports go a moment later.
+7. It binds the island to the file that the supervisor named, and says that it is ready. The file is no path below `/proc`: a process number can pass to another process.
+8. The supervisor starts the container in that network, with the gate's address as the nameserver: see "A supervisor".
 
-When a process of rasta ends, `rasta` ends the others and the task, and the task counts as failed.
+When a process of rasta ends, `rasta up` ends the others and itself. The supervisor ends the task, and the task counts as failed.
 No failure opens a path, because the island has no way out.
 
 ## TCP
@@ -131,8 +130,7 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 rasta makes an island and holds its walls.
 It starts no container and knows no container runtime: that is the work of the supervisor, such as sealab.
 `rasta up` is the whole of the interface.
-It is not built.
-`rasta run`, which starts podman itself, stands until the host tests pass through `rasta up`. Then it leaves the program, and the tests keep a script of their own that starts podman.
+The host tests have a script of their own, `tests/host/run.sh`, that starts podman.
 
 ```
 podman unshare rasta up --allow 'out tls to api.example.com:443' --facts FILE --at PATH
@@ -143,10 +141,10 @@ podman run --network=ns:PATH --dns=10.255.255.1 … IMAGE
 
 1. **It runs in the user namespace that owns the container.** The supervisor puts it there, by `podman unshare` for rootless podman. As root of the host it refuses to start.
 2. **It takes** a set of allowances, a place for facts, and `PATH`, a file name that the supervisor chooses. It takes no option of a container.
-3. **It claims the ports, makes the island, starts its four processes, and binds the island to `PATH`.** A failure of any step is an exit with a status that is not 0 and one line on standard error, and `PATH` does not exist.
+3. **It claims the ports, makes the island, starts its four processes, and binds the island to `PATH`.** A failure of any step is an exit with a status that is not 0 and its cause on standard error, and `PATH` does not exist.
 4. **It says that it is ready** when each process is confined: one line on standard output, and `READY=1` to `NOTIFY_SOCKET` when that is set. The supervisor starts no container before that.
 5. **It stays in the foreground** for the life of the island. It makes no process that outlives it.
-6. **It ends** at `SIGTERM`, or when one of its processes ends. It then ends the others, frees the ports and removes `PATH`. A process that ends by itself gives a status that is not 0.
+6. **It ends** at `SIGTERM`, `SIGINT`, `SIGQUIT` or `SIGHUP` with status 0, or when one of its processes ends. It then ends the others, frees the ports and removes `PATH`. A process that ends by itself gives a status that is not 0.
 7. **After a `SIGKILL`** the file `PATH` can stay. A later `rasta up` with the same `PATH` replaces it.
 
 ### What each failure does
@@ -191,6 +189,8 @@ The name `host.rasta.internal` for the stand-in address of the host is the super
 
 A network namespace that a process under `podman unshare` binds to a file below `$XDG_RUNTIME_DIR` serves a container that a plain `podman run` starts later, also when no process holds the namespace. The mount lives in podman's own mount namespace, and the host's does not show it.
 
+Two units of systemd hold an island and its container: `Type=notify` with `NotifyAccess=all` for `podman unshare rasta up`, and `BindsTo=` and `After=` of that unit for `podman run`. The container finds its network at its first request. A stop of the island's unit first stops the container, and then the island. `podman unshare` ends with status 1 at a stop, so the unit counts as failed unless it says that 1 is a success.
+
 ## What the island does not hold
 
 The island holds IP traffic alone.
@@ -201,7 +201,7 @@ A socket of another family passes beside it: two containers with no network exch
 - For the two IP families it should permit the protocols of TCP, UDP and ICMP alone, and so keep SMC, MPTCP and SCTP out.
 - It should refuse a new user namespace. A task that makes one holds every capability over a network namespace of its own; that opens no path, and it opens much kernel code.
 - Some ways between two containers of one kernel stay open, and no profile closes them at no cost to plain programs. One is tried: rootless podman binds the host's device nodes, such as `/dev/null`, into each container, and a record lock on such a node is seen in each. A filter cannot tell which file a descriptor names, and a ban on locks breaks programs. So the island and the profile hold one container; they do not hold two containers that work together.
-- sealab's profile for a task does these. `rasta run` gives podman such a profile in each run. A profile that the command names among podman's options replaces it, since podman takes the last one. It refuses a command that takes the profile away.
+- sealab's profile for a task does these, and so does `examples/podman/seccomp.json`. rasta gives no container a profile and sees none: the supervisor holds this.
 
 ## Facts
 
@@ -256,8 +256,8 @@ The host must hold `ip` and `nft`.
 | 3 | the mover as its own process; confinement of each process; a build that misbehaves on purpose | 8 |
 | 4 | UDP | 4 |
 | 5 | ingress and the claim of a port | 5 |
-| 6 | the task's seccomp profile under `rasta run`; the loads of R11 | 8, 9 |
-| 7 | `rasta up`; the host tests and the walk through it; `rasta run` leaves the program | each |
+| 6 | the task's seccomp profile; the loads of R11 | 8, 9 |
+| 7 | `rasta up`; the host tests and the walk through it | each |
 | 8 | an island in sealab | |
 
 No task runs code that is not ours behind rasta before slice 3.

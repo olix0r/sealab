@@ -140,7 +140,7 @@ One allowance is within another when each of these holds:
 
 ## Where the texts stand
 
-- **A command:** `rasta run --allow 'out tls to relay.example.net:443, in udp 4433 from public' -- …`. One option holds a set, and several options add up.
+- **A command:** `rasta up --allow 'out tls to relay.example.net:443, in udp 4433 from public' --at PATH`. One option holds a set, and several options add up.
 - **JSON:** a set is one string, or an array of strings; each string is a set.
 - **A fact:** the member `allowance` holds the text of the allowance that permitted the opening.
 - **An error** names the place of the fault, and the text that works when `rasta` knows it:

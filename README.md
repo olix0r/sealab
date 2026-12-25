@@ -1,10 +1,13 @@
 # rasta
 
-rasta gives a rootless podman container a network that reaches only what you name.
-The container starts with no network at all: no route, no DNS, no way to the host.
-Each allowance that you give adds one thing, such as "TLS to `example.com` on port 443", and rasta records each connection that it opens or refuses.
+rasta gives a container a network that reaches only what you name.
 
-It is written in Rust, and it takes the place that `pasta` or `slirp4netns` has for a rootless container.
+The network starts empty: no route, no DNS, no way to your machine.
+Each allowance adds one thing, such as "TLS to `example.com` on port 443", and rasta records each connection that it opens or refuses.
+A program in the container needs no change and no proxy setting.
+
+rasta does this one thing.
+It starts no container: you, or a supervisor, make the network with `rasta up` and give it to a rootless container.
 
 ## Experimental
 
@@ -93,34 +96,7 @@ Messages and facts call the container "the task".
 
 End `rasta up` before you start it again with other allowances.
 
-A server on your machine, which the container reaches by the name `host.rasta.internal`:
-
-```
-$ podman unshare rasta up --allow "out tcp to host:8000" --at $XDG_RUNTIME_DIR/island
-ready
-```
-
-```
-$ python3 -m http.server 8000 --bind 127.0.0.1 &
-$ podman run --rm $ISLAND docker.io/curlimages/curl -sS -o /dev/null -w '%{http_code}\n' http://host.rasta.internal:8000/
-200
-```
-
-A server in the container, which your machine reaches. The command has no `-p`: the allowance is the port.
-
-```
-$ podman unshare rasta up --allow "in tcp 8080 from host" --at $XDG_RUNTIME_DIR/island
-ready
-```
-
-```
-$ podman run --rm $ISLAND --entrypoint sh docker.io/curlimages/curl -c \
-    "printf 'HTTP/1.0 200 OK\r\n\r\nhello from the container\n' | nc -l -p 8080" &
-$ curl -sS http://127.0.0.1:8080/
-hello from the container
-```
-
-`nc` also prints the request of `curl` on the terminal of the container.
+Two more examples stand in `docs/reference.md`, "Examples": a server on your machine that the container reaches, and a server in the container that your machine reaches.
 
 ## Allowances
 
@@ -158,9 +134,15 @@ rasta: allowance 1: "out https to example.com": no protocol "https". Write: out 
 
 `rasta within --set A --of B` exits 0 when each allowance of A is within B, and 1 when not.
 
+## What you must hold
+
+rasta does not see your container, so it cannot refuse one that has a way around it.
+The wall holds only when the container has the options that `examples/podman/README.md` lists, with the reason of each.
+In short: no second network, no capability over the network, namespaces of its own but podman's user namespace, the seccomp profile, and a limit on open files.
+`rfcs/0002-the-island.md`, "What the container must be", states this for any runtime.
+
 ## What it does not do
 
-- It starts no container, and does not see yours. A container with other options than those of `examples/podman/README.md` can pass beside the island.
 - It carries TCP and UDP of IPv4 and IPv6. `ping` and every other protocol fail.
 - It has no DNS over TCP. A DNS answer that does not fit in one datagram is a failure.
 - It does not look into TLS. Under an allowance by name, what the provider serves behind that name is outside the wall.
