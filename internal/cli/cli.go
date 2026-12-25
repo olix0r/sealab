@@ -100,6 +100,35 @@ func signalContext() (context.Context, context.CancelFunc) {
 }
 
 func runRunner(args []string, stdout, stderr io.Writer) error {
+	r, socket, cgroup, err := parseRunner(args, stdout, stderr)
+	if err != nil {
+		return err
+	}
+	m, err := runner.NewSystemd()
+	if err != nil {
+		return fmt.Errorf("cannot connect to the user manager: %w", err)
+	}
+	defer m.Close()
+	m.Cgroup = cgroup
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	r.Manager, r.Watcher, r.Log = m, m, log
+	ctx, stop := signalContext()
+	defer stop()
+	// Watch sweeps the output directory once it has a listing that no
+	// reload of systemd overlapped.
+	go r.Watch(ctx)
+	go r.FreeOutput(ctx)
+	srv := &http.Server{Handler: service.Handler(r.Services()...)}
+	// A held Wait answers at once at shutdown, so that it does not hold
+	// the shutdown for its whole time.
+	srv.RegisterOnShutdown(r.Close)
+	return service.ServeUnix(ctx, socket, srv)
+}
+
+// parseRunner reads the arguments of the command runner, and returns the Runner
+// that they make, which has no manager yet, its socket and its cgroup tree.
+func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, socketPath, cgroupDir string, err error) {
+	fail := func(err error) (*runner.Runner, string, string, error) { return nil, "", "", err }
 	fs := newFlags("runner", stdout, stderr)
 	socket := fs.String("socket", "", "the unix socket to serve")
 	podman := fs.String("podman", "/usr/bin/podman", "the path of podman on the host")
@@ -112,77 +141,56 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	journalctl := fs.String("journalctl", "/usr/bin/journalctl", "the path of journalctl on the host, with which the Runner reads a task's log from the journal")
 	cgroup := fs.String("cgroup", runner.DefaultCgroup, "the directory of the host's cgroup tree, where the Runner reads the memory of a task and of a realm; without the tree, it gives no memory")
 	if err := parse(fs, args, stdout); err != nil {
-		return err
+		return fail(err)
 	}
 	if *socket == "" || *realms == "" || *output == "" || fs.NArg() != 0 {
-		return errors.New("runner needs --socket, --realms and --output, and no argument")
+		return fail(errors.New("runner needs --socket, --realms and --output, and no argument"))
 	}
 	if *limit < 1 {
-		return errors.New("runner needs an --output-limit of 1 or more")
+		return fail(errors.New("runner needs an --output-limit of 1 or more"))
 	}
 	if !filepath.IsAbs(*output) || filepath.Clean(*output) != *output {
-		return fmt.Errorf("the output directory %q is not a clean absolute path", *output)
+		return fail(fmt.Errorf("the output directory %q is not a clean absolute path", *output))
 	}
 	if err := runner.CheckOutput(*output); err != nil {
-		return fmt.Errorf("the Runner does not start: %w", err)
+		return fail(fmt.Errorf("the Runner does not start: %w", err))
 	}
 	if !filepath.IsAbs(*cgroup) {
-		return fmt.Errorf("--cgroup %q is not an absolute path", *cgroup)
+		return fail(fmt.Errorf("--cgroup %q is not an absolute path", *cgroup))
 	}
 	if !filepath.IsAbs(*podman) {
-		return fmt.Errorf("--podman %q is not an absolute path", *podman)
+		return fail(fmt.Errorf("--podman %q is not an absolute path", *podman))
 	}
 	if *rasta != "" && !filepath.IsAbs(*rasta) {
-		return fmt.Errorf("--rasta %q is not an absolute path", *rasta)
+		return fail(fmt.Errorf("--rasta %q is not an absolute path", *rasta))
 	}
 	if !filepath.IsAbs(*systemdCat) {
-		return fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat)
+		return fail(fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat))
 	}
 	if !filepath.IsAbs(*cat) {
-		return fmt.Errorf("--cat %q is not an absolute path", *cat)
+		return fail(fmt.Errorf("--cat %q is not an absolute path", *cat))
 	}
 	if !filepath.IsAbs(*journalctl) {
-		return fmt.Errorf("--journalctl %q is not an absolute path", *journalctl)
+		return fail(fmt.Errorf("--journalctl %q is not an absolute path", *journalctl))
 	}
 	if !runner.ValidRealms(*realms) {
-		return fmt.Errorf("the realms directory %q is not a clean absolute path without a colon and a comma", *realms)
+		return fail(fmt.Errorf("the realms directory %q is not a clean absolute path without a colon and a comma", *realms))
 	}
 	if info, err := os.Stat(*realms); err != nil {
-		return fmt.Errorf("the realms directory: %w", err)
+		return fail(fmt.Errorf("the realms directory: %w", err))
 	} else if !info.IsDir() {
-		return fmt.Errorf("the realms directory %s is not a directory", *realms)
+		return fail(fmt.Errorf("the realms directory %s is not a directory", *realms))
 	}
-	m, err := runner.NewSystemd()
-	if err != nil {
-		return fmt.Errorf("cannot connect to the user manager: %w", err)
-	}
-	defer m.Close()
-	m.Cgroup = *cgroup
-	log := slog.New(slog.NewTextHandler(stderr, nil))
-	r := &runner.Runner{
-		Manager:     m,
+	return &runner.Runner{
 		Podman:      *podman,
 		Rasta:       *rasta,
 		Realms:      *realms,
-		Watcher:     m,
-		Log:         log,
 		Output:      *output,
 		OutputLimit: *limit,
 		SystemdCat:  *systemdCat,
 		Cat:         *cat,
 		Journalctl:  *journalctl,
-	}
-	ctx, stop := signalContext()
-	defer stop()
-	// Watch sweeps the output directory once it has a listing that no
-	// reload of systemd overlapped.
-	go r.Watch(ctx)
-	go r.FreeOutput(ctx)
-	srv := &http.Server{Handler: service.Handler(r.Services()...)}
-	// A held Wait answers at once at shutdown, so that it does not hold
-	// the shutdown for its whole time.
-	srv.RegisterOnShutdown(r.Close)
-	return service.ServeUnix(ctx, *socket, srv)
+	}, *socket, *cgroup, nil
 }
 
 // linkerFlags are the settings of the command linker.

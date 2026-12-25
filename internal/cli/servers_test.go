@@ -66,6 +66,22 @@ func TestTheRunnerHasTheFlagOfRastaWithNoDefault(t *testing.T) {
 	}
 }
 
+// The Runner refuses every island when it does not have the path of --rasta.
+func TestTheRunnerGetsThePathOfRasta(t *testing.T) {
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), "--rasta", "/opt/rasta"}
+	r, _, _, err := parseRunner(args, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Rasta != "/opt/rasta" {
+		t.Errorf("the Runner has the rasta %q, want /opt/rasta", r.Rasta)
+	}
+}
+
 // The paths of the Runner's programs are flags, each with its default.
 func TestTheRunnerHasTheFlagsOfCatAndJournalctl(t *testing.T) {
 	code, out, _ := run("runner", "--help")

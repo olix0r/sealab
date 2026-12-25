@@ -772,15 +772,16 @@ func TestOutputOfStderrRefusesAFrom(t *testing.T) {
 	}
 }
 
-// A lines counts the lines of stderr alone: a call for stdout with a lines
-// above 0 is refused, and so is a lines below 0 for either stream.
-func TestOutputRefusesALinesThatStderrAloneCanTake(t *testing.T) {
+// A lines counts the lines of stderr and of island alone: a call for stdout
+// with a lines above 0 is refused, and so is a lines below 0 for stdout and for
+// stderr.
+func TestOutputRefusesALinesThatStdoutCannotTake(t *testing.T) {
 	_, h, f, out := outputRunner(t, 64<<10)
 	f.add("/a", "sealab task", "active")
 	printed(t, out, "a", []byte("x"))
 	for _, c := range []struct{ body, say string }{
-		{`{"id":"a","lines":1}`, "stderr alone"},
-		{`{"id":"a","stream":"stdout","lines":1}`, "stderr alone"},
+		{`{"id":"a","lines":1}`, "stderr and of island alone"},
+		{`{"id":"a","stream":"stdout","lines":1}`, "stderr and of island alone"},
 		{`{"id":"a","stream":"stderr","lines":-1}`, "lines"},
 		{`{"id":"a","lines":-1}`, "lines"},
 	} {

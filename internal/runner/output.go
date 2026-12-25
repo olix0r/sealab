@@ -809,7 +809,7 @@ func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if stream == StreamStdout && in.Lines > 0 {
-		service.WriteError(w, service.Errorf(service.InvalidArgument, "lines is %d, and it counts the lines of stderr alone: a call for stdout takes no lines", in.Lines))
+		service.WriteError(w, service.Errorf(service.InvalidArgument, "lines is %d, and it counts the lines of stderr and of island alone: a call for stdout takes no lines", in.Lines))
 		return
 	}
 	if stream != StreamStdout && in.From > 0 {

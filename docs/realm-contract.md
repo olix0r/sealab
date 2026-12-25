@@ -929,8 +929,11 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Show` gives in `serve` the names that the task's `Run` or `Spawn` gave, and `local` when they are local, also for a task that ended ("A task that serves").
 - After removal, `Show`, `Wait` and `Output` answer `not_found` for the task, and `List` omits it.
 - A task has two streams, and the Runner keeps each apart: no order between them is kept.
-  `Output` takes the member `stream`, `stdout` or `stderr`, and `stdout` when it is absent.
+  `Output` takes the member `stream`, `stdout`, `stderr` or `island`, and `stdout` when it is absent.
   Any other value is `invalid_argument`, an empty string and `null` too.
+  The stream `island` is not one that the task writes: it holds the facts of the task's island, one line for each opening and each refusal.
+  `Output` of `island` takes `lines` and `follow` as `stderr` does, takes no `from`, has no header `Output-Dropped`, and has the same readers.
+  It is empty for a task that ran in no island.
 - The Runner keeps at most 1 MiB of `stdout` by default, and an answer of `stderr` without `follow` holds at most as much; the host can set another limit with `sealab runner --output-limit BYTES`.
   `stdout` is the task's result: the Runner keeps its first bytes, and drops and counts the bytes after them, so that a result is whole or known to be cut.
   `stderr` is the task's log: it goes to the host's journal, and `Output` of `stderr` gives its end, the last lines that fit in the limit.
@@ -973,7 +976,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   A client that resumes a cut follow of `stderr` asks again with no `from`, and the answer holds the end of the log again.
 - `Output` of `stderr` takes `lines`, a count of lines, 0 when absent: a `lines` above 0 bounds the answer to the last `lines` lines of the log that fit in the limit, and a `lines` of 0 sets no bound on lines.
   A long line comes whole, unless the limit cuts it.
-  A `lines` below 0 is an error `invalid_argument`, and so is a `lines` above 0 for `stdout`, whose message says that `lines` counts the lines of `stderr` alone.
+  A `lines` below 0 is an error `invalid_argument`, and so is a `lines` above 0 for `stdout`, whose message says that `lines` counts the lines of `stderr` and of `island` alone.
 - An exact output is promised for a task that only appends to its output: a follow that sees the file shrink is cut, and a task that truncates and writes again between two looks of the follow is not seen.
 - `Output` with `follow` true of a task that the host lost gives the empty answer of `Output`, with a length of 0, and ends at once.
 

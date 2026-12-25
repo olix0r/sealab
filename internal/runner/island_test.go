@@ -123,6 +123,25 @@ func TestCheckAllowancesOfAHostWithNoRasta(t *testing.T) {
 	}
 }
 
+// An empty list asks only whether the host can check an allowance.
+func TestCheckAllowancesOfAnEmptyList(t *testing.T) {
+	h, f := rastaRunner(t, stubRasta(t))
+	w := call(t, h, "/"+WriteService+"/CheckAllowances", `{"allowances":[]}`, nil)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
+		t.Errorf("with rasta: answer %d %s", w.Code, w.Body)
+	}
+	if len(f.asks) != 1 {
+		t.Errorf("with rasta: %d units, want one: %q", len(f.asks), f.asks)
+	}
+	for name, rasta := range map[string]string{"no option": "", "no program": filepath.Join(t.TempDir(), "rasta")} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := rastaRunner(t, rasta)
+			w := call(t, h, "/"+WriteService+"/CheckAllowances", `{"allowances":[]}`, nil)
+			wantError(t, w, service.Unavailable, noRastaMessage)
+		})
+	}
+}
+
 // A status that is neither of rasta check's two says nothing of the text.
 func TestCheckAllowancesThatRastaDoesNotAnswer(t *testing.T) {
 	h, f := rastaRunner(t, stubRasta(t))
