@@ -125,7 +125,9 @@ cp -- "$login" "$home/$rel" && cp -- "$login" "$home/before" || finish 1
 if [ "$rel" = "$dir/$unified" ]; then
 	: >"$home/$rel-session" || finish 1
 fi
-start timeout 60 "$agy" models
+# timeout waits without end after the TERM of the bound, so a KILL follows for an
+# agy that ignores TERM.
+start timeout -k 5 60 "$agy" models
 if [ "$(epoch "$home/$rel")" -gt "$old" ]; then
 	# A login of a person, or none, stays as it is.
 	if cmp -s "$login" "$home/before"; then

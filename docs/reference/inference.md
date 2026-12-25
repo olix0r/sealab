@@ -492,13 +492,14 @@ The directory holds the login and nothing else.
 
 `agy models` renews a login whose token ends within 4 minutes, and makes no model call.
 `sealab-agy-login --renew` does nothing for a login that ends in more than 230 seconds, and otherwise runs `agy models` with a copy of the login in a private home.
+The program ends `agy` after 60 seconds, and kills it 5 seconds later if it still runs.
 The copy of a login whose member `unified` is true goes to `antigravity-oauth-token-unified` in the private home, with an empty `antigravity-oauth-token-unified-session` of mode 0600 beside it.
 Any other login goes to `antigravity-oauth-token`.
 After `agy models` the program reads the renewed login from the same name.
 When the copy has a later expiry, the program puts it in place of the login.
 Under `--renew` nothing of `agy` reaches the output, because it holds a token or the address of a person.
 A login that a person made while the renewal ran stays.
-A login that does not renew gets one line, which says that the next run tries again, and that a login that keeps failing needs a new one, by step 3 above.
+A login that does not renew ends with one line, which says that the next run tries again, and that a login that keeps failing needs a new one, by step 3 above.
 
 The unit `units/sealab-agy-login.container` runs `sealab-agy-login --renew` once and exits, in the image `localhost/sealab-agent:dev`, with the secret's directory writable at `/run/sealab/secret`, and the host's bundle of certificate authorities mounted read-only at `/etc/ssl/certs/ca-certificates.crt`.
 Its root is read-only, it has a tmpfs at `/tmp` and `/var/tmp`, no capability and no new privilege, it pulls no image, and its network is podman's default, because the program speaks to Google itself.

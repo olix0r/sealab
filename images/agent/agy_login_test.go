@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -145,9 +146,11 @@ models)
 esac
 `
 
-// timeoutShim is a timeout that records its bound, and runs the command.
-const timeoutShim = `echo "$1" > "$REC/bound"
-shift
+// timeoutShim is a timeout that records its arguments before the command, which
+// is the first absolute path, and runs the command.
+const timeoutShim = `bound=
+while [ "${1#/}" = "$1" ]; do bound="$bound $1"; shift; done
+echo "$bound" > "$REC/bound"
 exec "$@"
 `
 
@@ -320,8 +323,8 @@ func TestARenewalRenewsALoginThatEndsWithinTheMargin(t *testing.T) {
 		if got := readFile(t, e.rec, "seen"); got != old {
 			t.Errorf("%v: agy saw the login %q, want a copy of %q", left, got, old)
 		}
-		if got := strings.TrimSpace(readFile(t, e.rec, "bound")); got != "60" {
-			t.Errorf("%v: bound %q, want 60", left, got)
+		if got := strings.TrimSpace(readFile(t, e.rec, "bound")); got != "-k 5 60" {
+			t.Errorf("%v: bound %q, want -k 5 60", left, got)
 		}
 		e.homesGone()
 	}
@@ -392,6 +395,61 @@ func TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin(t *testing.T) {
 			e.homesGone()
 		})
 	}
+}
+
+// An agy that ignores TERM ends by the KILL that follows the bound. The real
+// timeout runs it, with the options of the program and shorter times: without
+// -k it waits for agy without end.
+func TestARenewalKillsAnAgyThatIgnoresTheEndOfItsBound(t *testing.T) {
+	real, err := exec.LookPath("timeout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// exec keeps the pid and the ignored TERM: the sleep is the process that
+	// timeout signals, and no other process stays.
+	e := newLoginEnv(t, `printf '%s\n' "$HOME" >> "$REC/homes"
+stat -c %a "$HOME" > "$REC/homemode"
+echo $$ > "$REC/pid"
+trap '' TERM
+exec sleep 30
+`)
+	e.write(filepath.Join(e.bin, "timeout"), "#!/bin/sh\n"+`if [ "$1" = -k ]; then
+	shift 3
+	exec `+real+` -k 1 1 "$@"
+fi
+shift
+exec `+real+` 1 "$@"
+`)
+	if err := os.Chmod(filepath.Join(e.bin, "timeout"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := login("access-old", now.Add(time.Minute))
+	e.write(filepath.Join(e.secret, loginName), old)
+	cmd := exec.Command("/bin/sh", loginScript(t, e.bin), "--renew")
+	cmd.Env = append([]string{"PATH=" + e.bin + ":/usr/bin:/bin", "REC=" + e.rec}, e.env...)
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		var xe *exec.ExitError
+		if !errors.As(err, &xe) || xe.ExitCode() != 1 || !strings.Contains(errb.String(), "the login did not renew") {
+			t.Errorf("end %v, stderr %q; want status 1 and the line of a login that did not renew", err, errb.String())
+		}
+	case <-time.After(10 * time.Second):
+		cmd.Process.Kill()
+		// timeout is in a process group of its own: end agy by its pid.
+		if pid, err := strconv.Atoi(strings.TrimSpace(readFile(t, e.rec, "pid"))); err == nil {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+		t.Fatal("the renewal does not end")
+	}
+	e.held(old)
+	e.homesGone()
 }
 
 func TestARenewalWithNoLoginSaysWhatToDo(t *testing.T) {
