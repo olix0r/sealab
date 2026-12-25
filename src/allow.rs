@@ -1616,7 +1616,12 @@ mod tests {
         assert_eq!(p("[::]/127").to_string(), "[::]/127");
         // A prefix that is wider than a range that holds an IPv4 address reads.
         // The decision keeps the addresses of that range out of it.
-        for wide in ["[64:ff9b::]/95", "[64:ff9b::]/64", "[::]/0", "[::ffff:0:0:0]/95"] {
+        for wide in [
+            "[64:ff9b::]/95",
+            "[64:ff9b::]/64",
+            "[::]/0",
+            "[::ffff:0:0:0]/95",
+        ] {
             assert_eq!(p(wide).to_string(), wide);
         }
         assert!(holds_v4("64:ff9b::a00:5".parse().unwrap()));

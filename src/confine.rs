@@ -66,8 +66,10 @@ const NET_BIND_TCP: u64 = 1;
 const NET_CONNECT_TCP: u64 = 2;
 const SCOPES: u64 = 3;
 
-/// The port of DNS. The opener dials a nameserver over TCP for a truncated answer.
-const DNS_PORT: u16 = 53;
+/// The opener dials a nameserver over TCP for a truncated answer, so
+/// Landlock permits the port of DNS on each address. The decision refuses it
+/// for a task.
+use crate::decide::DNS_PORT;
 
 /// The flags of `clone` with which glibc makes a thread, and no process:
 /// `CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD |

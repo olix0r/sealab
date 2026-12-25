@@ -762,6 +762,20 @@ pub mod tests {
     }
 
     #[test]
+    fn tcp_to_port_53_is_refused_under_each_port() {
+        let bench = bench(
+            "out tcp to 8.8.8.8:1-65535\nout tcp to host:1-65535",
+            "port-53",
+        );
+        for (id, addr) in [(1, "8.8.8.8".parse().unwrap()), (2, HOST_V4.into())] {
+            bench.send(Up::Tcp { id, addr, port: 53 });
+            assert_eq!(bench.recv(), Down::Refuse { id, alert: false });
+        }
+        let refused = bench.facts("refuse");
+        assert!(refused.iter().all(|fact| fact["why"] == "dns-port"));
+    }
+
+    #[test]
     fn tls_needs_the_hello() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();

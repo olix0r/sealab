@@ -54,6 +54,7 @@ pub enum Why {
     NoName,
     NoAddress,
     NameMismatch,
+    DnsPort,
 }
 
 impl Why {
@@ -67,6 +68,7 @@ impl Why {
             Why::NoName => "no-name",
             Why::NoAddress => "no-address",
             Why::NameMismatch => "name-mismatch",
+            Why::DnsPort => "dns-port",
         }
     }
 }
@@ -102,6 +104,10 @@ pub fn plain(addr: IpAddr) -> IpAddr {
     addr.to_canonical()
 }
 
+/// The port of DNS. A packet to it is a lookup, whatever its address and
+/// whatever an allowance says (RFC 0003, "Lookups").
+pub const DNS_PORT: u16 = 53;
+
 /// Loopback, unspecified, multicast and broadcast: no allowance reaches these.
 fn never(addr: IpAddr) -> bool {
     match addr {
@@ -125,6 +131,11 @@ enum Class {
 /// An allowance that permits the task's own address comes first. Only when none
 /// does, a `tls` allowance to a name sends the connection to an address of that name.
 pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn World) -> Verdict {
+    // Port 53 is the gate's. An opening to it would be a lookup that no rule
+    // of lookups has seen, so no allowance opens it, over TCP or over UDP.
+    if opening.port == DNS_PORT {
+        return Verdict::Refuse(Why::DnsPort);
+    }
     let addr = plain(opening.addr);
     let good = |a: &IpAddr| is_public(*a) && !never(*a) && !world.host_holds(*a);
     let (class, mut why) = if addr == IpAddr::V4(HOST_V4) {
@@ -562,6 +573,48 @@ pub mod tests {
     }
 
     #[test]
+    fn port_53_opens_under_no_allowance() {
+        for text in [
+            "out tcp to 8.8.8.8:1-65535",
+            "out tcp to 8.8.8.8:53",
+            "out tcp to public:53",
+            "out tls to public:1-65535",
+            "out tcp to host:1-65535",
+            "out tcp to a.ex.test:53",
+            "out udp to public:1-65535",
+            "out udp to 8.8.8.8:53",
+        ] {
+            for addr in ["8.8.8.8", "1.1.1.1", "10.255.255.1", "fd00:7261::1"] {
+                for transport in [Transport::Tcp, Transport::Udp] {
+                    let opening = Opening {
+                        transport,
+                        addr: ip(addr),
+                        port: 53,
+                    };
+                    assert_eq!(
+                        run(text, opening, sni("a.ex.test")),
+                        Err(Why::DnsPort),
+                        "{text} {addr}"
+                    );
+                }
+            }
+        }
+        // The port beside it opens, and the set still decides each lookup.
+        assert_eq!(
+            run(
+                "out tcp to 8.8.8.8:1-65535",
+                tcp("8.8.8.8", 54),
+                Hello::Absent
+            ),
+            Ok((ip("8.8.8.8"), None))
+        );
+        assert_eq!(
+            lookup(&set("out tcp to 8.8.8.8:1-65535"), &name("a.ex.test")),
+            Lookup::Refuse
+        );
+    }
+
+    #[test]
     fn no_prefix_matches_an_ipv6_address_that_holds_an_ipv4_address() {
         // Behind NAT64, `64:ff9b::a00:5` is 10.0.0.5. `::ffff:0:a00:5` is the
         // same address in the form of SIIT.
@@ -606,8 +659,14 @@ pub mod tests {
             );
         }
         let peers = set("in tcp 25 from [::]/0");
-        assert_eq!(admit(&peers, Transport::Tcp, 25, ip("2606:4700::1"), &Model), Some(0));
-        assert_eq!(admit(&peers, Transport::Tcp, 25, ip("64:ff9b::a00:5"), &Model), None);
+        assert_eq!(
+            admit(&peers, Transport::Tcp, 25, ip("2606:4700::1"), &Model),
+            Some(0)
+        );
+        assert_eq!(
+            admit(&peers, Transport::Tcp, 25, ip("64:ff9b::a00:5"), &Model),
+            None
+        );
     }
 
     #[test]
@@ -926,6 +985,7 @@ pub mod tests {
             "out tcp to host:22",
             "out tcp to host:1-65535",
             "out udp to public:443",
+            "out tcp to 8.8.8.8:53",
             "out udp to 1.1.1.1:1-65535",
             "out udp to a.ex.test:443",
             "out udp to host:22",
@@ -957,7 +1017,7 @@ pub mod tests {
             "fec0::2",
             "::1",
         ];
-        const PORTS: &[u16] = &[22, 23, 443, 444];
+        const PORTS: &[u16] = &[22, 23, 53, 443, 444];
         const LOOKED_UP: &[&str] = &[
             "a.ex.test",
             "b.a.ex.test",
