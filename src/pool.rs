@@ -51,13 +51,14 @@ impl Pool {
     /// Runs `job` on a thread that waits, or on a new one. The error says
     /// that the kernel gave no thread, and the job is dropped.
     pub fn run(self: &Arc<Self>, mut job: Job) -> io::Result<()> {
-        loop {
-            let Some((_, worker)) = self.idle().1.pop() else {
-                break;
-            };
+        // A thread that is no longer in the list waits for the job of the
+        // caller that took it out, however late the job comes.
+        let worker = self.idle().1.pop();
+        if let Some((_, worker)) = worker {
             match worker.send(job) {
                 Ok(()) => return Ok(()),
-                // The thread ended in this moment.
+                // No thread of the list is gone, so this is no way to lose
+                // a job: a new thread gets it.
                 Err(mpsc::SendError(back)) => job = back,
             }
         }
@@ -82,10 +83,17 @@ impl Pool {
             match jobs.recv_timeout(self.idle_for) {
                 Ok(job) => job(),
                 Err(_) => {
-                    self.idle().1.retain(|(other, _)| *other != number);
-                    // No thread finds this one now. A job that came before
-                    // that moment still runs here.
-                    match jobs.try_recv() {
+                    // The list says whether a job is on its way: a caller of
+                    // `run` takes this thread out of the list, and then sends.
+                    let mut idle = self.idle();
+                    let before = idle.1.len();
+                    idle.1.retain(|(other, _)| *other != number);
+                    let ends = idle.1.len() < before;
+                    drop(idle);
+                    if ends {
+                        return;
+                    }
+                    match jobs.recv() {
                         Ok(job) => job(),
                         Err(_) => return,
                     }
@@ -138,5 +146,37 @@ mod tests {
         assert!(pool.idle().1.is_empty());
         pool.run(job(&sender)).unwrap();
         assert!(!at_once.contains(&ids.recv().unwrap()));
+    }
+
+    #[test]
+    fn a_job_that_comes_after_the_wait_of_its_thread_runs() {
+        // `run` takes a thread out of the list, and then sends the job. This
+        // test stands between the two for longer than the thread waits.
+        let pool = Pool::with(64 * 1024, Duration::from_millis(20));
+        let (sender, ran) = mpsc::channel();
+        for round in 0..5 {
+            let first = sender.clone();
+            pool.run(Box::new(move || first.send(round).unwrap()))
+                .unwrap();
+            assert_eq!(ran.recv().unwrap(), round);
+            let worker = loop {
+                let taken = pool.idle().1.pop();
+                if let Some((_, worker)) = taken {
+                    break worker;
+                }
+                // The thread is not in the list yet, or it ended by itself.
+                pool.run(Box::new(|| {})).unwrap();
+                thread::sleep(Duration::from_millis(1));
+            };
+            thread::sleep(Duration::from_millis(60));
+            let late = sender.clone();
+            let sent = worker.send(Box::new(move || late.send(100 + round).unwrap()));
+            assert!(sent.is_ok(), "the thread ended with a job on its way");
+            let got = ran.recv_timeout(Duration::from_secs(10));
+            assert_eq!(got, Ok(100 + round));
+        }
+        // With no job on its way, each thread still ends.
+        thread::sleep(Duration::from_millis(300));
+        assert!(pool.idle().1.is_empty());
     }
 }
