@@ -370,6 +370,29 @@ func TestExplainOfAPathBelowAServer(t *testing.T) {
 	}
 }
 
+// wantCallLines waits for a line "call" of each service that want names, and
+// fails unless each such line names the endpoint that want gives for it.
+func wantCallLines(t *testing.T, log *lockedBuffer, want map[string]string) {
+	t.Helper()
+	// The line of a call can come after its answer.
+	of := func() map[string]any {
+		endpoints := map[string]any{}
+		for _, l := range logLines(t, log, "call") {
+			name, _ := l["service"].(string)
+			if _, ok := want[name]; ok {
+				endpoints[name] = l["endpoint"]
+			}
+		}
+		return endpoints
+	}
+	waitFor(t, func() bool { return len(of()) == len(want) })
+	for name, endpoint := range of() {
+		if endpoint != want[name] {
+			t.Errorf("the line of %s names the endpoint %v, want %q", name, endpoint, want[name])
+		}
+	}
+}
+
 // Point 11: the line and the span of a call name the path that the caller
 // called, and no part of the right side.
 func TestTheLineAndTheSpanNameTheCalledPath(t *testing.T) {
@@ -379,16 +402,7 @@ func TestTheLineAndTheSpanNameTheCalledPath(t *testing.T) {
 	reaches(t, task, "/cider/v1/press", "/apple/cider/v1/press")
 	reaches(t, task, "/fetch", "/apple/cider/Fetch")
 	want := map[string]string{"cider": "v1", "fetch": ""}
-	for _, line := range strings.Split(f.log.String(), "\n") {
-		var l map[string]any
-		if json.Unmarshal([]byte(line), &l) != nil || l["msg"] != "call" {
-			continue
-		}
-		name, _ := l["service"].(string)
-		if endpoint, ok := want[name]; ok && l["endpoint"] != endpoint {
-			t.Errorf("the line of %s names the endpoint %v, want %q", name, l["endpoint"], endpoint)
-		}
-	}
+	wantCallLines(t, f.log, want)
 	seen := map[string]bool{}
 	deadline := time.After(3 * time.Second)
 	for len(seen) < 2 {

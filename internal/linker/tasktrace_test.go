@@ -104,20 +104,24 @@ func (g *traceRig) spanOf(t *testing.T, id string) readSpan {
 func (g *traceRig) lineWhere(t *testing.T, what string, want func(map[string]any) bool) map[string]any {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		var found map[string]any
-		for raw := range strings.SplitSeq(strings.TrimSpace(g.log.String()), "\n") {
-			var line map[string]any
-			if json.Unmarshal([]byte(raw), &line) == nil && line["msg"] == "call" && want(line) {
-				found = line
-			}
-		}
-		if found != nil {
-			return found
+		if found := g.linesWhere(want); len(found) > 0 {
+			return found[len(found)-1]
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("the log has no line of %s: %s", what, g.log.String())
 		}
 	}
+}
+
+// linesWhere returns each line of a call that is as want says.
+func (g *traceRig) linesWhere(want func(map[string]any) bool) (found []map[string]any) {
+	for raw := range strings.SplitSeq(strings.TrimSpace(g.log.String()), "\n") {
+		var line map[string]any
+		if json.Unmarshal([]byte(raw), &line) == nil && line["msg"] == "call" && want(line) {
+			found = append(found, line)
+		}
+	}
+	return found
 }
 
 // wantBy checks that the line of a call and the Linker's span of it say
@@ -279,13 +283,7 @@ func TestATaskThatATaskStartsIsInItsTrace(t *testing.T) {
 	if !ok || below.TraceID != start.TraceID {
 		t.Fatalf("the task below has %+v, want the trace %s of the task that started it", below, start.TraceID)
 	}
-	var spawn map[string]any
-	for raw := range strings.SplitSeq(strings.TrimSpace(g.log.String()), "\n") {
-		var line map[string]any
-		if json.Unmarshal([]byte(raw), &line) == nil && line["endpoint"] == "Spawn" && line["realm"] == parent {
-			spawn = line
-		}
-	}
+	spawn := g.lineWhere(t, "the Spawn of "+child, func(l map[string]any) bool { return l["endpoint"] == "Spawn" && l["realm"] == parent })
 	if _, belowParent, belowSpan := g.lifeOf(t, child); spawn["span_id"] != belowParent || below.SpanID != belowSpan || spawn["parent_span_id"] != start.SpanID {
 		t.Fatalf("the line of the Spawn is %v, want the span %s that the life of the task below is below, below the span %s; and the task below has %+v, want the span %s of its life", spawn, belowParent, start.SpanID, below, belowSpan)
 	}
@@ -498,6 +496,8 @@ func (g *traceRig) spawnFrom(t *testing.T, id, extra string) (string, map[string
 	t.Helper()
 	const body = `{"image":"img"}`
 	raw := "POST " + taskSvc + "/Spawn HTTP/1.1\r\nHost: sealab\r\n" + extra + "Content-Length: " + fmt.Sprint(len(body)) + "\r\n\r\n" + body
+	spawns := func(l map[string]any) bool { return l["endpoint"] == "Spawn" && l["realm"] == id }
+	before := len(g.linesWhere(spawns))
 	got := exchange(t, socketOf(g.dir, id), raw, 1, "POST")
 	if len(got) != 1 || got[0].status != http.StatusOK {
 		t.Fatalf("the Spawn answers %v, want 200", statuses(got))
@@ -506,7 +506,10 @@ func (g *traceRig) spawnFrom(t *testing.T, id, extra string) (string, map[string
 	if err := json.Unmarshal([]byte(got[0].body), &out); err != nil || out.ID == "" {
 		t.Fatalf("the Spawn answers %q: %v", got[0].body, err)
 	}
-	return out.ID, g.lineWhere(t, "the Spawn of "+out.ID, func(l map[string]any) bool { return l["endpoint"] == "Spawn" && l["realm"] == id })
+	// The line of a call can come after its answer, and an earlier Spawn of
+	// id has a line too: wait for one line more than the log held.
+	waitFor(t, func() bool { return len(g.linesWhere(spawns)) > before })
+	return out.ID, g.linesWhere(spawns)[before]
 }
 
 // rewriteRecord stops the Linker, changes the record of the task id, and

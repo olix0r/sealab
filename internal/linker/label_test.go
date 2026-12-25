@@ -135,9 +135,8 @@ func TestADaemonThatServesALabelAnswersEachWayToIt(t *testing.T) {
 	if !strings.Contains(jsonOf(list), `"serve":["apple-press"]`) {
 		t.Errorf("ListDaemons gives %v", list)
 	}
-	if !strings.Contains(f.log.String(), `"service":"apple-press"`) {
-		t.Error("no line of the log names apple-press")
-	}
+	// The line of a call, which names apple-press, can come after its answer.
+	waitFor(t, func() bool { return strings.Contains(f.log.String(), `"service":"apple-press"`) })
 
 	f.restart(t, nil)
 	reaches(t, f.taskOf(t, "a/b"), "/apple-press/Go", "pressed /apple-press/Go")

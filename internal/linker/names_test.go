@@ -83,15 +83,26 @@ func TestTheRenameHopsUpToAServiceOfTheHost(t *testing.T) {
 	for _, name := range []string{"anthropic.cheap", serviceA} {
 		wantCodeOf(t, mustCall(t, c, "POST", "/"+name+"/Call", `{}`), http.StatusNotFound, service.NotFound)
 	}
+	// The line of a call can come after its answer. Wait for the lines of
+	// all three calls of b: the loop also checks what a line does not have.
+	ofB := func() (out []map[string]any) {
+		for _, line := range logLines(t, &log, "call") {
+			if line["realm"] == b {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	waitFor(t, func() bool { return len(ofB()) >= 3 })
 	var found bool
-	for _, line := range logLines(t, &log, "call") {
-		if line["realm"] == b && line["service"] == "anthropic" && line["endpoint"] == "Call" {
+	for _, line := range ofB() {
+		if line["service"] == "anthropic" && line["endpoint"] == "Call" {
 			found = true
 			if line["host_service"] != serviceA {
 				t.Fatalf("the line of the call is %v, want host_service %s", line, serviceA)
 			}
 		}
-		if line["realm"] == b && line["service"] != "anthropic" {
+		if line["service"] != "anthropic" {
 			if _, ok := line["host_service"]; ok {
 				t.Fatalf("the line of a call of a name that the task does not hold names a service of the host: %v", line)
 			}

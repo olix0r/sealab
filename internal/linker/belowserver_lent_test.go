@@ -187,24 +187,8 @@ func TestTheLineAndTheSpanOfACallThroughALentSet(t *testing.T) {
 	reaches(t, d.task, "/t/z/foo", "/apple/described/foo")
 	reaches(t, e.task, "/u/h", "/"+serviceA+"/v1")
 	want := map[string]string{"t/z": "foo", "u/h": ""}
+	wantCallLines(t, f.log, want)
 	seen := map[string]bool{}
-	for _, line := range strings.Split(f.log.String(), "\n") {
-		var l map[string]any
-		if json.Unmarshal([]byte(line), &l) != nil || l["msg"] != "call" {
-			continue
-		}
-		name, _ := l["service"].(string)
-		if endpoint, ok := want[name]; ok {
-			seen[name] = true
-			if l["endpoint"] != endpoint {
-				t.Errorf("the line of %s names the endpoint %v, want %q", name, l["endpoint"], endpoint)
-			}
-		}
-	}
-	if len(seen) != len(want) {
-		t.Errorf("lines of %v, want of %v", seen, want)
-	}
-	clear(seen)
 	deadline := time.After(3 * time.Second)
 	for len(seen) < len(want) {
 		select {

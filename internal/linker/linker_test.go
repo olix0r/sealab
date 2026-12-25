@@ -1729,14 +1729,8 @@ func TestATaskLogsItsCallsUnderItsID(t *testing.T) {
 	mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+serviceA+"/Call", `{}`)
 
 	var calls []string
-	for raw := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
-		var line struct{ Msg, Realm, Service, Endpoint string }
-		if err := json.Unmarshal([]byte(raw), &line); err != nil {
-			t.Fatal(err)
-		}
-		if line.Msg == "call" {
-			calls = append(calls, line.Realm+" "+line.Service+"/"+line.Endpoint)
-		}
+	for _, line := range waitForLines(t, &buf, 3) {
+		calls = append(calls, line.Realm+" "+line.Service+"/"+line.Endpoint)
 	}
 	want := []string{RootRealm + " " + keyShown(RealmService) + "/New", RootRealm + " " + keyShown(TaskService) + "/Spawn", id + " " + serviceA + "/Call"}
 	if !slices.Equal(calls, want) {

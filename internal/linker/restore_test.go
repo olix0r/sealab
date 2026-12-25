@@ -181,6 +181,8 @@ func TestARestartAfterACrashRestoresEveryTask(t *testing.T) {
 	child := socketCaller(socketOf(dir, childID))
 	mustCall(t, child, "GET", "/", "")
 	mustCall(t, socketCaller(socketOf(dir, grandID)), "POST", "/"+serviceA+"/Call", `{}`)
+	// The line of a call can come after its answer.
+	waitFor(t, func() bool { return len(logLines(t, &log, "call")) >= 2 })
 	var answered []string
 	for _, line := range logLines(t, &log, "call") {
 		answered = append(answered, line["realm"].(string))
