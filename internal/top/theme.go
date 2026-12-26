@@ -115,6 +115,9 @@ func modelStyle(rank int) tcell.Style {
 // read as a tag.
 func strongTitle(title string) string { return "[::b]" + title }
 
+// paint returns text, which has passed cell, in the color of the role failed.
+func paint(text string) string { return "[maroon]" + text + "[-]" }
+
 // stateRole returns the role of the state of a task, or false for a state
 // that has none.
 func stateRole(state string) (role, bool) {

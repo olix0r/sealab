@@ -26,6 +26,8 @@ const smallRows = 24
 type headText struct {
 	rows  [][2]string
 	short []string
+	// state is the count of the parts of short up to the state of a task.
+	state int
 }
 
 // row adds a line to the upper part.
@@ -54,8 +56,13 @@ type reading struct {
 	snap *snapshot
 	// err is why a read failed, and listErr why the lists failed.
 	err, listErr error
-	// holds is what the realm holds, when the read of Show gave it.
+	// holds is what the realm holds, or the detail of the task, when the read of
+	// Show gave it.
 	holds []holdSection
+	// tethers are the tethers that the task started with, and lost says that
+	// the host lost the task.
+	tethers []holdTether
+	lost    bool
 	// gone says that the subject is removed, and done that the view reads
 	// it no more.
 	gone, done bool
@@ -101,14 +108,16 @@ type taskShow struct {
 	Devices []string `json:"devices"`
 	// Args are the arguments of the start. The view reads no variable of it:
 	// a value can be a token.
-	Args        []string  `json:"args"`
-	State       string    `json:"state"`
-	ExitCode    *int      `json:"exit_code"`
-	Reason      string    `json:"reason"`
-	StartedAt   time.Time `json:"started_at"`
-	EndedAt     time.Time `json:"ended_at"`
-	MemoryBytes *uint64   `json:"memory_bytes"`
-	CPUUsec     *uint64   `json:"cpu_usec"`
+	Args []string `json:"args"`
+	// Tethers are the tethers that the task started with.
+	Tethers     []holdTether `json:"tethers"`
+	State       string       `json:"state"`
+	ExitCode    *int         `json:"exit_code"`
+	Reason      string       `json:"reason"`
+	StartedAt   time.Time    `json:"started_at"`
+	EndedAt     time.Time    `json:"ended_at"`
+	MemoryBytes *uint64      `json:"memory_bytes"`
+	CPUUsec     *uint64      `json:"cpu_usec"`
 	// OutputDropped counts the bytes of the output that the Runner dropped
 	// past its limit.
 	OutputDropped int64 `json:"output_dropped"`
@@ -142,14 +151,20 @@ func (s *taskSubject) read(ctx context.Context, c *client) reading {
 		r.err = err
 	default:
 		r.head, r.holds = t.head(s.id), t.holds()
+		r.tethers, r.lost = t.Tethers, t.Reason == "lost"
 		r.done = t.ended()
 	}
 	return r
 }
 
-// holds returns the sections of the part detail of a task.
+// holds returns the sections of the part detail of a task, but those of the
+// facts, which objView puts before its tethers.
 func (t *taskShow) holds() []holdSection {
-	return []holdSection{commandSection(t.Args)}
+	sections := []holdSection{commandSection(t.Args)}
+	if len(t.Tethers) > 0 {
+		sections = append(sections, newHoldSection(holdTethers, tetherRows(t.Tethers)))
+	}
+	return sections
 }
 
 func (t *taskShow) head(id string) *headText {
@@ -188,6 +203,7 @@ func (t *taskShow) head(id string) *headText {
 	}
 	h.row("state", state)
 	h.short = append(h.short, short)
+	h.state = len(h.short)
 	when := "started " + t.StartedAt.Local().Format("2006-01-02 15:04:05")
 	if t.StartedAt.IsZero() {
 		when = "-"
@@ -386,10 +402,19 @@ type objView struct {
 
 	// The fields below are read and written on the application's goroutine
 	// alone.
-	text    headText
-	holds   []holdSection
-	err     string
-	removed bool
+	// facts reads the facts of a task with tethers, and is nil for another
+	// subject. tethers, lost and order are what its sections are written from,
+	// and refused and refusedBad what a small pane says of them.
+	facts      *facts
+	tethers    []holdTether
+	lost       bool
+	order      map[string][]placeKey
+	refused    string
+	refusedBad bool
+	text       headText
+	holds      []holdSection
+	err        string
+	removed    bool
 	// small says that the upper part is its one line, and sized that layout
 	// has set it.
 	small, sized bool
@@ -412,6 +437,9 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 	case rex.Task:
 		o.hold = newHoldView(nil)
 		o.hold.table.SetTitle(strongTitle(" detail "))
+		o.head.SetDynamicColors(true)
+		o.order = map[string][]placeKey{}
+		o.hold.moved = o.fillHold
 	case rex.Realm:
 		// The view of a service of the root has no realm.
 		var id string
@@ -500,7 +528,10 @@ func (o *objView) update(r reading) {
 		o.text = *r.head
 	}
 	if r.holds != nil && o.hold != nil {
-		o.holds = r.holds
+		o.holds, o.tethers, o.lost = r.holds, r.tethers, r.lost
+		if len(r.tethers) > 0 && o.facts == nil {
+			o.startFacts()
+		}
 		o.fillHold()
 	}
 	switch {
@@ -523,7 +554,54 @@ func (o *objView) fillHold() {
 	if o.sides != nil {
 		sections = slices.Insert(slices.Clone(sections), 1, o.sides.serves())
 	}
+	if o.facts != nil {
+		f := o.facts.sections(o.tethers, o.order, o.hold.in, o.lost)
+		sections = slices.Insert(slices.Clone(sections), 1, f.refused, f.opened)
+		o.refused, o.refusedBad = f.note, f.bad
+		o.tv.factsErr = ""
+		if f.err != "" {
+			o.tv.factsErr = "the facts of the tethers: " + f.err
+		}
+	}
+	// Until a person moves in the detail of a task, the refusals show, or else
+	// the tethers.
+	if o.sub.word() == rex.Task && !o.hold.touched {
+		o.hold.open = -1
+		for _, word := range []string{holdTethers, holdRefused} {
+			i := slices.IndexFunc(sections, func(s holdSection) bool { return s.word == word })
+			if i >= 0 && (word == holdTethers || sections[i].bad) {
+				o.hold.open = i
+			}
+		}
+	}
 	o.hold.set(sections)
+}
+
+// startFacts starts the reads of the facts of the task.
+func (o *objView) startFacts() {
+	o.facts = newFacts()
+	id := o.sub.(*taskSubject).id
+	go o.facts.read(o.ctx, o.c, id)
+	go func() {
+		for {
+			select {
+			case <-o.ctx.Done():
+				return
+			case <-o.facts.changed:
+			}
+			// What arrives within drawEvery is one change of the screen.
+			select {
+			case <-o.ctx.Done():
+				return
+			case <-time.After(drawEvery):
+			}
+			queueOf(o.ctx, o.app.QueueUpdateDraw, func() {
+				o.fillHold()
+				o.fillHead()
+				o.tv.fillStatus()
+			})
+		}
+	}()
 }
 
 // fillHead writes the upper part: the lines of the subject, and then what
@@ -551,8 +629,22 @@ func (o *objView) fillHead() {
 		if held != "" {
 			parts = append(parts, "held by: "+held)
 		}
-		parts = append(parts, o.text.short[1:]...)
-		o.head.SetText(cell(strings.Join(parts, "  "), 1024))
+		rest := o.text.short[1:]
+		if o.refused == "" {
+			o.head.SetText(cell(strings.Join(append(parts, rest...), "  "), 1024))
+			return
+		}
+		// The refusals follow the state.
+		at := max(o.text.state-1, 0)
+		note := cell(o.refused, maxWhere)
+		if o.refusedBad {
+			note = paint(note)
+		}
+		text := cell(strings.Join(append(parts, rest[:at]...), "  "), 1024) + "  " + note
+		if after := rest[at:]; len(after) > 0 {
+			text += "  " + cell(strings.Join(after, "  "), 1024)
+		}
+		o.head.SetText(text)
 		return
 	}
 	var b strings.Builder

@@ -61,6 +61,7 @@ Each key is reversed, and its word after it has the terminal's own colors.
 A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `nN Sibling`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `d Daemon`, `u Usage`, `i Info`, `/ Filter`, `e Ended`.
 `l` changes: `l Log` in the view of an output and `l Output` in the log.
 `t` changes too: in a small pane of a view of a realm, `t Traces` shows the traces in the place of the part `holds`.
+Tab changes too: in the view of a task, `Tab Detail` stands in the bar of the spans and `Tab Spans` in that of the part `detail`.
 `Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened and in the traces of a small pane of a realm, and `Esc Clear` in the tree while a filter holds.
 Two keys have a space of two cells between them.
 The fact stands at the right.
@@ -181,7 +182,10 @@ TASK is an id or a label, with `--realm` as the verbs of `task` take it, and a t
 The upper part is the task's id, label, realm, image, network and devices when it has them, state with its exit status or reason, time, memory and processor time, as `Show` of `/sys/task` gives them.
 Below it, the part `detail` shows what the task started with, and below that the tree of the task's spans.
 The part `detail` is the part `holds` of the view of a realm, with the same keys, folds and bounds ("The view of a realm and of the root").
-It opens with each section folded, and takes at most the rows that leave the spans their border and three lines.
+It takes at most the rows that leave the spans their border and three lines.
+It has the section `command` for each task, and for a task with tethers the sections `refused`, `opened` and `tethers` after it.
+When the view opens, `refused` is open if there is a refusal, else `tethers` if the task has tethers; with neither, each section is folded.
+This holds until a person moves in the part; after that a new line folds and opens nothing.
 
 **The section `command`** shows the member `args` of `Show`.
 Its count is the number of arguments.
@@ -195,6 +199,38 @@ A task with no `args` shows `command 0  the image's own`.
 A task that an earlier version of the system recorded has no `args` in its record, and shows so too.
 The view shows no variable of the start and names none: a value can be a token.
 A daemon has no view of its own: Enter on its line opens its task, whose command is that of the daemon.
+
+**The section `tethers`** has the path and the text of each tether that the task started with, as `tethers` of `Show` of the task gives them, and never those that the realm holds now.
+
+**The sections `refused` and `opened`** show what the task opened and what was refused.
+For a task that `Show` gives tethers for, and for no other, the view reads `Output` of `/sys/task` with the stream `tether`, `lines` 1000 and `follow`.
+Each line is one JSON object of `rasta` ("The facts" in its `docs/reference.md`).
+One line of a section is one place: the name or the address, the port, the `proto` and the direction.
+It has the time of the last fact, the count of facts as `12×`, and the place; the newest is the first.
+The count of a line of `opened` is that of its `open` facts, or of its `close` facts when they are more.
+The lines do not move while the person has the selection in the section: a new place then comes after the others.
+A place is `NAME:PORT` when the fact has a name, and `NAME` for a refused lookup.
+Otherwise it is `ADDR:PORT`, with an address of IPv6 in brackets, and the last column has the name when an earlier `resolve` of the task gave that address for one name alone.
+A fact with no port has the place `ADDR`, and a fact that came in has `in` before its place.
+A line of `refused` gives the `why`: `no-allowance` shows as `no tether`, and any other as `rasta` wrote it, with a space for each `-`.
+A line of `opened` gives the path of the tether whose text is the `allowance` of the fact, the first by name when two paths have one text, and the sums of `up` and `down` of its `close` facts.
+A `resolve` alone opens nothing and makes no line.
+The folded line of each section has the count of places and the first of them that fit.
+The count, the places and the lines of `refused` are red when there is a refusal, and the word `refused` has no color.
+A task that runs with tethers and has no fact yet shows `refused 0` and `opened 0`; before the first answer each shows `…`.
+A name and an address in a fact are text that the task chose: they have the bounds of a sender's text ("The view of a host"), and choose no color.
+
+The count of a section ends with `+` when the view knows that the section can lack a place, and its last lines say why.
+On a host whose Runner has an `--output-limit` below its default of 1 MiB, an answer can lack older facts, and the view does not say so.
+The facts that `rasta` left out show as `7 refusals left out` or `3 openings left out`.
+A section holds at most 256 places; past that the oldest go, and the last line says `N places left out`.
+A read that begins with 1,000 lines, or with nearly 1 MiB of them, can lack older ones, and each section says `older facts not read`.
+A line that is no JSON, has more than 64 KiB or has an `ev` that the view does not know counts in `N lines not read`, and stops nothing.
+A read that fails says so in the line of status, keeps the sections, and their counts end with `+`.
+A follow that is cut starts again as the log of the view of an output does.
+The end of the facts comes again then, so the view makes its sections new from that read and counts no fact twice.
+When the task has ended, one more read gives the last facts, and the sections stay.
+A task that the host lost has no facts, and the counts end with `+`.
 
 The lower part is the tree of the task's spans, drawn as "The view of a trace" draws a trace, from the path of the task's line in `sealab top`.
 The span of the task's own life shows on no line, because the upper part says what it says: its children stand at the left edge.
@@ -211,6 +247,7 @@ The line of status of the spans has `Tab Detail`, and names no `n` and `N`.
 The line of status of the part has `←→ Fold`, `Tab Spans`, `t Trace` and `p Output`, and `t` and `p` act on the selected span.
 When the screen has fewer than 24 rows, the upper part is one line with no border: the id, the label, the state with its exit status, the time, the memory and the processor time, in this order, so that a narrow pane cuts the last ones.
 Such a pane shows the spans, and Tab shows the part `detail` in their place, and Tab again the spans.
+The one line has `3 refused` after the state, red, and nothing when there is no refusal; a `+` after the number says that the view can lack one.
 A removal and a read that failed show on that line first after the id, and the line of status says them too.
 The upper part changes with the size of the pane while the view runs.
 While the task runs, the view reads `Show` of the task and `Trace` each 2 seconds, and the lists with `Trace`.
@@ -691,7 +728,7 @@ Each color says one thing, and a thing that color shows has its word or its sign
 | Style | It shows |
 | --- | --- |
 | green | what runs now |
-| red | a task, a span or a call that failed, and an error in the line of status |
+| red | a task, a span or a call that failed, a refusal by a tether, and an error in the line of status |
 | yellow | what a person should know and what is no failure: output that was cut, a store that dropped rows, a read that starts again |
 | magenta | a call of a model and the name of a model |
 | cyan | a call of a tool or of a service |
@@ -741,6 +778,7 @@ The rows come folded and bounded, because an agent pays for each byte that it re
 The object has `"cut":true` when the view holds a part alone: the newest 200 traces of a realm, or the first 10,000 spans of a trace.
 A realm with no trace has `{"spans":[]}`.
 A trace folds as on the screen, so the first picture of a team is its tasks.
+The rows of `view task` have no facts of the tethers, which `sealab task output --tether TASK` gives.
 `view task` opens a picture of one line as the screen does: it unfolds that line, and then the only line below it, and so on, until a line has more than one line below it or nothing.
 `view realm` with one trace has the tasks of that trace, and `view trace` unfolds none.
 

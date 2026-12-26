@@ -82,11 +82,13 @@ type traceView struct {
 	listErr string
 	// showErr is why the last read of the subject failed.
 	showErr string
-	unfold  map[spanKey]bool
-	lines   []tline
-	picked  spanKey
-	hasPick bool
-	filling bool
+	// factsErr is why a read of the facts of a task's tethers failed.
+	factsErr string
+	unfold   map[spanKey]bool
+	lines    []tline
+	picked   spanKey
+	hasPick  bool
+	filling  bool
 	// fills counts the whole writes of the table.
 	fills int
 	// realms holds the realm that each line shows.
@@ -703,7 +705,7 @@ func (tv *traceView) fillStatus() {
 	if keys == nil {
 		keys = spansKeys(tv.kind, tv.leave != nil || tv.inner)
 	}
-	tv.status.set(keys, fact, takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr)))
+	tv.status.set(keys, fact, takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr, tv.factsErr)))
 	tv.status.warn = warn
 	tv.status.failed = tv.noteFailed && tv.note != ""
 }

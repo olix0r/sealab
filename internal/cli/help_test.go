@@ -726,6 +726,7 @@ func TestTheHelpOfTheViewsSaysTheTwoSidesAndWhoHolds(t *testing.T) {
 		{viewRealmHelp, "Enter on a set opens it"},
 		{viewTaskHelp, "The part detail has the command that the task started with"},
 		{viewTaskHelp, "It shows no variable of the start"},
+		{viewTaskHelp, "what was refused and what was opened"},
 		{viewTaskHelp, "Tab moves between the part and the spans"},
 		{viewServiceHelp, "the endpoints of its description, or the members of a set"},
 		{viewServiceHelp, "each realm that has a path to its server"},

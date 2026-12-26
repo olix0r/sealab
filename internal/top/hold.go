@@ -110,6 +110,9 @@ type holdSection struct {
 	folded func(head string, width int) string
 	// wrap, when it is not nil, gives the rows for a part of width cells.
 	wrap func(width int) []holdRow
+	// bad says that the section holds a refusal: all of it but its word is in
+	// the color of a failure.
+	bad bool
 }
 
 // names are the names of the members, each once, for the folded line. The
@@ -318,6 +321,10 @@ type holdView struct {
 	// width is the cells of a line, which the sections that wrap take.
 	width int
 	sel   holdAt
+	// focused says that the part has the focus, and touched that a person
+	// moved in it. moved, when it is not nil, runs after each move.
+	focused, touched bool
+	moved            func()
 	// service opens the view of a service of the realm, and toggle opens or
 	// closes the set of a line.
 	service func(name string)
@@ -426,7 +433,15 @@ func (h *holdView) fill() {
 		default:
 			text = foldedLine(heads[p.section], s.names(), w)
 		}
-		h.table.SetCell(row, 0, tview.NewTableCell(cell(text, max(w, 1))))
+		text = cell(text, max(w, 1))
+		switch {
+		case !s.bad:
+		case p.member >= 0:
+			text = paint(text)
+		case len(text) > len(s.word):
+			text = s.word + paint(text[len(s.word):])
+		}
+		h.table.SetCell(row, 0, tview.NewTableCell(text))
 		if p == h.sel {
 			h.table.Select(row, 0)
 		}
@@ -441,8 +456,9 @@ func (h *holdView) pick(row int) (again bool) {
 		return false
 	}
 	again = places[row] == h.sel
-	h.sel = places[row]
+	h.sel, h.touched = places[row], true
 	h.fill()
+	h.move()
 	return again
 }
 
@@ -474,8 +490,22 @@ func (h *holdView) setAt() (holdRow, bool) {
 
 // focus says that the selection shows while the part has the focus.
 func (h *holdView) focus(has bool) {
+	h.focused = has
 	h.table.SetSelectable(has, false)
 	h.fill()
+	h.move()
+}
+
+// move runs moved.
+func (h *holdView) move() {
+	if h.moved != nil {
+		h.moved()
+	}
+}
+
+// in says that the person has the selection in the section of the word.
+func (h *holdView) in(word string) bool {
+	return h.focused && h.sel.section < len(h.sections) && h.sections[h.sel.section].word == word
 }
 
 // order returns each place that the selection can take, the members of the
@@ -517,7 +547,9 @@ func (h *holdView) selectAt(i int) {
 // step moves the selection by places of order: down when by is positive, and
 // up when it is negative.
 func (h *holdView) step(by int) {
+	h.touched = true
 	h.selectAt(slices.Index(h.order(), h.sel) + by)
+	h.move()
 }
 
 // unfold opens the section of the selection, and folds the one that was
@@ -571,5 +603,7 @@ func (h *holdView) key(ev *tcell.EventKey) bool {
 	default:
 		return false
 	}
+	h.touched = true
+	h.move()
 	return true
 }
