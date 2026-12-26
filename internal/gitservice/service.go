@@ -38,6 +38,11 @@ type Config struct {
 	// Key is the file of the private key of SSH, or empty. The file
 	// known_hosts in its directory holds the remote's host key.
 	Key string
+	// Address is the name or the IP address that SSH dials in the place of
+	// the host of Remote, or empty. It needs Key, and a Remote over SSH. The
+	// port stays that of Remote, and known_hosts holds the host key under the
+	// host of Remote.
+	Address string
 	// Log takes the record: one line for each call.
 	Log *slog.Logger
 	// Env is the environment of git, which New completes. Tests set PATH.
@@ -102,6 +107,10 @@ func New(c Config) (*Service, error) {
 			return nil, fmt.Errorf("the pattern %q is not the name of a ref that starts with refs/ and has at most one *", p)
 		}
 	}
+	dial, err := dialOptions(c)
+	if err != nil {
+		return nil, err
+	}
 	env := append(slices.Clone(c.Env),
 		"HOME="+os.TempDir(),
 		"GIT_CONFIG_NOSYSTEM=1",
@@ -125,7 +134,7 @@ func New(c Config) (*Service, error) {
 		}
 		// The host key comes from known_hosts alone, and a host that is
 		// not in it is refused; SSH asks nothing and reads no config.
-		env = append(env, fmt.Sprintf("GIT_SSH_COMMAND=ssh -F /dev/null -i '%s' -o IdentitiesOnly=yes -o UserKnownHostsFile='%s' -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30", c.Key, known))
+		env = append(env, fmt.Sprintf("GIT_SSH_COMMAND=ssh -F /dev/null -i '%s' -o IdentitiesOnly=yes -o UserKnownHostsFile='%s' -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30%s", c.Key, known, dial))
 	}
 	s := &Service{c: c, env: env, calls: make(chan struct{}, c.MaxCalls)}
 	if err := s.makeCopy(); err != nil {

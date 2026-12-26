@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -135,5 +137,70 @@ func TestACallWhoseBodyStopsEndsAfterTheTimeout(t *testing.T) {
 	json.NewDecoder(resp.Body).Decode(&e)
 	if d := time.Since(began); d > 5*time.Second || e.Code != service.Unavailable || !strings.Contains(e.Message, "--timeout") {
 		t.Errorf("after %v: %d %+v", d, resp.StatusCode, e)
+	}
+}
+
+// TestTheStartLineNamesTheAddress serves as a service of the host, reads the
+// line of the start, and stops the service.
+func TestTheStartLineNamesTheAddress(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is missing")
+	}
+	for address, want := range map[string]bool{"host.rasta.internal": true, "": false} {
+		dir := t.TempDir()
+		key := filepath.Join(dir, "key")
+		for _, f := range []string{key, filepath.Join(dir, "known_hosts")} {
+			if err := os.WriteFile(f, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sock, err := os.MkdirTemp("", "gs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(sock)
+		pr, pw := io.Pipe()
+		done := make(chan int, 1)
+		args := []string{"--name", "git.sealab", "--socket", filepath.Join(sock, "s.sock"), "--state", filepath.Join(dir, "state"), "--remote", "src@box:sealab.git", "--key", key}
+		if address != "" {
+			args = append(args, "--address", address)
+		}
+		go func() {
+			done <- run(args, io.Discard, pw)
+			pw.Close()
+		}()
+		line, err := bufio.NewReader(pr).ReadString('\n')
+		if err != nil || !strings.Contains(line, "the git service serves") {
+			t.Fatalf("the first line: %q, %v", line, err)
+		}
+		if got := strings.Contains(line, " address="+address+" "); want && !got || !want && strings.Contains(line, "address=") {
+			t.Errorf("address %q: %s", address, line)
+		}
+		go io.Copy(io.Discard, pr)
+		// The service takes the signal from before its first line.
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if code := <-done; code != 0 {
+			t.Errorf("exit %d", code)
+		}
+	}
+}
+
+func TestTheServiceTakesItsAddress(t *testing.T) {
+	var stdout, stderr strings.Builder
+	if code := run([]string{"--help"}, &stdout, io.Discard); code != 0 || !strings.Contains(stdout.String(), "[--address ADDRESS]") {
+		t.Errorf("help: exit %d, %q", code, stdout.String())
+	}
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	for _, f := range []string{key, filepath.Join(dir, "known_hosts")} {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := run([]string{"--name", "git.sealab", "--socket", filepath.Join(dir, "s.sock"), "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key, "--address", "box"}, io.Discard, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "--address") || !strings.Contains(stderr.String(), "not over SSH") {
+		t.Errorf("a remote at a path: exit %d, stderr %q", code, stderr.String())
 	}
 }

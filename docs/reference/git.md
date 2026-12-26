@@ -91,6 +91,9 @@ bin/sealab realm new top --bind git=git.sealab --volume main.src:src --workdir /
   The message names the directory; the operator moves it away or removes it, and the service makes a new copy at its next start.
 - `--secret DIR` gives the service the key of SSH and the remote's host key (see "The key of SSH").
   A remote that needs no key needs no `--secret`, such as a bare repository at a path; the operator adds a line `Volume=PATH:PATH` to the unit, so that the service sees the path.
+- `--address ADDRESS` is the DNS name or the IP address that SSH dials in the place of the host of `--remote`, for a task that reaches that host under another name.
+  The port is that of the remote, and `known_hosts` holds the host key under the host of the remote.
+  The service refuses it at its start without `--key`, with a remote that is not over SSH, and when the address or the remote's host is no DNS name and no IP address.
 - `--allow PATTERN` may repeat.
   A pattern is a ref's full name, such as `refs/heads/main`, or a name with one `*`, which matches any run of characters, `/` among them, as in the pattern of a refspec of git.
   Without a pattern, the service pushes no ref.
@@ -109,7 +112,7 @@ bin/sealab realm new top --bind git=git.sealab --volume main.src:src --workdir /
 
 An install with Nix states the service in this form with the fragment `git` (`docs/reference/install.md`, "A fragment").
 
-Without `--socket`, the service serves as a task that serves the name, in a realm that holds the key, the state and a network that reaches the remote; here a daemon runs that task:
+Without `--socket`, the service serves as a task that serves the name, in a realm that holds the key, the state and a network or a tether that reaches the remote; here a daemon runs that task:
 
 ```
 mkdir -p -m 0700 ~/.local/state/sealab/services/git.sealab
@@ -130,6 +133,22 @@ bin/sealab realm bind --bind git.sealab=git-sealab/git.sealab
 - Two services do not share a state: stop the unit before the daemon starts.
 - The realm holds the key, so give it no other name and no other task.
 
+For a remote on the host itself, a tether takes the place of the network (see `docs/reference/realms.md`, "A realm's tethers").
+The task then finds the host under `host.rasta.internal`, so `--address` gives SSH that name, and the remote stays as it is written.
+These commands take the place of `realm bind --network`, `realm new` and `daemon new` above:
+
+```
+bin/sealab realm bind --image git=localhost/sealab-svc-git:dev \
+  --tether /git/ssh='out tcp to host:22'
+bin/sealab realm new git-sealab --image svc=git --tether /git \
+  --volume git.sealab.key:key:ro --volume git.sealab.state:state
+bin/sealab daemon new sealab --realm git-sealab --serve git.sealab svc -- \
+  --name git.sealab --key /vol/key/key --state /vol/state \
+  --remote src@localhost:sealab.git --address host.rasta.internal --allow 'refs/heads/dev/*'
+```
+
+With the tether, the service reaches port 22 of the host and nothing else.
+
 ## The key of SSH
 
 The key is a private key of SSH that the remote accepts, in the file `key` of the secret's directory, of mode 0600 or 0400.
@@ -145,6 +164,7 @@ ssh-keygen -F localhost > ~/.config/sealab/secrets/git.sealab/known_hosts
 
 `ssh-keygen -F localhost` copies the lines of `localhost` (for a remote with a port, `ssh-keygen -F '[localhost]:PORT'`) from the operator's own `~/.ssh/known_hosts`, so the host key is one that the operator has already checked.
 git runs SSH with that key and that file alone: `ssh -F /dev/null -i KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=FILE -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30`.
+With `--address`, the command also has `-o HostName=ADDRESS -o HostKeyAlias=NAME`, where `NAME` is the host of the remote, or `[HOST]:PORT` for a port other than 22 (see `ssh_config(5)`).
 SSH reads no config, asks nothing, gives up a connection after 30 seconds, and refuses a host whose key is not in the file.
 The key is never in the environment, the argument list or a unit file, and the service never reads it: SSH does.
 
@@ -156,7 +176,7 @@ The line of `Refs` holds the count of the remote's refs; the line of `Fetch` the
 A call that `--max-calls` refuses holds `result=refused`, and a push that passes `--max-push` or `--timeout` holds the bound in `error`.
 A call that failed holds `error`, the end of what git wrote.
 When git refuses the pack of a push, the caller sees git's text too, and the reason of a ref that did not land is git's own summary.
-The service's line at its start, `the git service serves`, names the remote, the patterns and the three bounds.
+The service's line at its start, `the git service serves`, names the remote, the address when there is one, the patterns and the three bounds.
 The service uses the caller's scope for the record, and for nothing else.
 
 ## When the remote is down
