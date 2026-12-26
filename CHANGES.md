@@ -1,0 +1,260 @@
+# Changes
+
+What an operator of sealab, or an agent in a realm, must know or can use.
+The newest entry is first.
+An entry has at most four parts: New, Do, Stop using and Going back.
+An entry that is on `main` does not change: a later change has an entry of its own.
+
+The binary carries this file, so ask the new binary what it needs before you install it.
+Ask the installed binary before the build: the build replaces a `bin/sealab` that your `PATH` links to.
+
+```
+sealab skill changes | grep -m1 '^## '    # the installed binary: where your reading ends
+bin/sealab skill changes                  # the new binary, after the build
+```
+
+With Nix, ask both before the switch, from the directory of your flake:
+
+```
+sealab skill changes | grep -m1 '^## '
+nix flake update sealab
+nix run --inputs-from . sealab -- skill changes
+```
+
+Read down to the heading that the first command printed, and do each Do part from the oldest to the newest.
+If the installed binary has no `sealab skill changes`, the first command prints no heading: read every entry, and do them from the oldest.
+
+An update without Nix has these steps, in the directory of the checkout.
+`docs/reference/install.md` there has the commands of each build, "Install" and "The images", and says more in "Update an install".
+
+1. Run the first command above, and write down the commit of the checkout and what `sealab realm show` prints: they are the way back.
+2. Get the new code with `git pull`, and build the binary: `CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`.
+3. Run `bin/sealab skill changes`, and do what a Do part asks for before the restart.
+4. Build the images again: `localhost/sealab:dev`, which the two units run, `localhost/sealab-base:dev`, and each other that `podman images` lists and you built.
+5. Copy `units/sealab-runner.container` and `units/sealab-linker.container` to `~/.config/containers/systemd/`, and put back what you had added to them, such as `--rasta PATH`.
+6. Print the unit of each service of the host again with `bin/sealab host unit` and the options of its install, and keep the old unit until the new one runs: it shows the image, the secret and the network.
+7. Run `systemctl --user daemon-reload`, then `systemctl --user restart sealab-runner sealab-linker`, and restart each service of the host.
+8. Do what is left of the Do parts, and see that `sealab realm list` and `sealab daemon list` show what they showed before, but for what a Do part changes.
+
+A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
+
+## 2026-12-26: The changes that an update asks for
+
+### New
+
+`sealab skill changes` prints this file from the binary that runs.
+
+### Do
+
+`sealab skill setup` writes a skill with one more line, and refuses to replace a skill with other text.
+If you ran it before, run `sealab skill remove` with the installed binary before the build, and `sealab skill setup` with the new one after it.
+If you built first, `sealab skill setup` refuses and names the file: remove that file, and run it again.
+The module of home-manager places the skill at a switch, and needs neither.
+
+## 2026-12-26: A list of open items
+
+### New
+
+`sealab-svc-items` serves one list of what sessions and agents leave open, with the calls `File`, `List` and `Close`.
+It is a service of its own: build its image and start its daemon only if you want the list (`docs/reference/services.md`, "A list of open items").
+
+## 2026-12-26: One thing taken away from a realm
+
+### New
+
+`sealab realm unbind REALM --image WORD` takes one thing away, and the rest stays.
+It also takes `--bind`, `--network`, `--device` and `--tether`.
+Take from the deepest realm first: `sealab realm unbind --image WORD`, with no REALM, takes it from the root.
+
+### Stop using
+
+`sealab realm bind --exact` to take one thing away: a slip there takes a service from a realm that runs.
+
+## 2026-12-26: The Nix module states tethers
+
+### New
+
+The options `services.sealab.tethers."/PATH"` and `realms.NAME.tethers` state tethers.
+With `services.sealab.rasta`, each fragment of an inference service gives its service a tether to its provider alone.
+The fragment `git` takes its rules as `tether`.
+
+### Do
+
+A daemon that is there keeps the network `inet`: `journalctl --user -u sealab-apply` names each one, with the command that replaces it.
+A realm of your own that takes `inet` needs `services.sealab.networks.inet = "pasta:--map-guest-addr,none";` once `rasta` is set.
+
+### Going back
+
+Before you take `rasta` away, replace each daemon that was made with a tether: it starts no task without `rasta`.
+
+## 2026-12-26: A task can have /dev/kvm
+
+### New
+
+`sealab realm bind --device kvm=/dev/kvm` gives the root the word, and `sealab task run --realm REALM --device kvm ...` gives a task the device.
+
+### Do
+
+The account of sealab must be in the group of `/dev/kvm`, which `ls -l /dev/kvm` shows.
+After you add it to the group, boot again: a user manager that is older than the group fails the task with status 4.
+
+### Going back
+
+Before a step back to a Linker that takes no path as the source of a device, take the word of `/dev/kvm` out.
+End the tasks and remove the daemons that name it.
+Run `sealab realm unbind REALM --device WORD` for each realm that holds it, then `sealab realm unbind --device WORD` for the root.
+With Nix, take it out of the description too.
+A Linker that finds the path in the record of the root holds that record: the root binds no name and holds no word and no tether, and no realm that takes a word or a tether of it is served.
+
+## 2026-12-26: Several rules in one tether
+
+### New
+
+One tether can hold several rules, with `;` between two: `sealab realm bind --tether /net/x='out tls to a.example:443; out tls to b.example:443'`.
+
+### Stop using
+
+Several tethers for one need: bind one tether with the rules, and unbind the others.
+
+### Going back
+
+Before a step back to a version of sealab in which a tether is one rule, give each tether of the root one rule.
+Such a version does not split a text at `;`: it gives the whole text to `rasta` as one rule, at each start of a task.
+It holds the whole root when such a text has more than 1024 bytes.
+
+## 2026-12-26: Tethers, a network that reaches what you name
+
+### New
+
+`sealab realm bind --tether /llm='out tls to api.anthropic.com:443'`, then `sealab realm new REALM --tether /llm`: a task of REALM reaches that host and nothing else.
+`in tcp 8080 from 192.168.1.0/24` serves a port to a prefix, and `from public` to each public address.
+`sealab task output --tether TASK` lists what a task opened and what was refused.
+
+### Do
+
+Only a host that wants tethers does this: they need `rasta`, and Linux 6.12 or later; `uname -r` shows the version.
+Without Nix, the host also needs `nft` and `ip`.
+Without Nix, run `cargo install --locked --git https://tangled.org/olix0r.net/rasta`, add `--rasta PATH` to the line `Exec=` of `sealab-runner.container`, then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-runner`.
+A copy of the units at a later update drops `--rasta`: add it again.
+With Nix, set `services.sealab.rasta`.
+If a `realm bind` of the root refuses a rule that this page shows, update `rasta`: run `cargo install` again and restart the Runner, or run `nix flake update sealab`.
+
+### Going back
+
+A version with no tethers gives a task none, so first make again with `--network` each daemon that needs a network.
+It drops the tethers from each record that it writes: bind them again after you return.
+
+## 2026-12-25: A bridge joins two hosts
+
+### New
+
+A task of one host calls a service of another by a path, such as `/peers/NAME/SERVICE` (`docs/reference/bridge.md`).
+The tokens of a borrowed model count on the borrowing host: `sealab realm bind peers --attr sealab.telemetry/facts=enabled`.
+
+### Do
+
+For the tokens, update both hosts, and give the realm of the bridge the attribute through each realm above it.
+You need this when `sealab top` shows calls over the bridge and no tokens.
+Do not give it when both ends are on one host.
+
+## 2026-12-25: Names are paths
+
+### New
+
+`sealab realm new REALM --bind /model/anthropic=/anthropic` binds a path to a path, and lends all below it.
+The services of the system are at `/sys/task`, `/sys/realm`, `/sys/volume`, `/telemetry/write` and `/telemetry/read`.
+
+### Do
+
+The Linker does not start when the host has a service named `sys` or `telemetry`.
+Look for `sealab-svc-sys.container` and `sealab-svc-telemetry.container` in `~/.config/containers/systemd`, and give such a service another name.
+If the installed Linker is of 2026-12-24 or earlier and you may want to go back to it, stop it before the update with `systemctl --user stop sealab-linker`, and copy `~/.local/state/sealab/state`.
+
+### Stop using
+
+The names `sealab.task`, `sealab.realm`, `sealab.volume` and `sealab.telemetry.write` in a bind: write the path.
+A realm that holds one of these names goes on as it is, and needs no change.
+
+### Going back
+
+Before a step back to a Linker that takes no path below a server, take out each bind of a realm's own that goes below a served name, with `sealab realm unbind REALM --bind PATH`.
+A Linker of 2026-12-25, from before `/sys`, reads `/sys/task` as a service that the host lacks: after a step back to it, run `sealab realm bind REALM --exact --bind sealab.task`, with all else that the realm keeps.
+A Linker of 2026-12-24 or earlier can hold each realm whose record has a path, and then no command reaches the realm: put the copy back, with the Linker stopped, before you start the older one.
+The older Linker then removes each realm that you made after the copy, with the volumes that the realm owns: save what you need from them first.
+
+## 2026-12-25: A task is closed further
+
+### Do
+
+A program in a task that makes a user namespace, such as bubblewrap, no longer starts: turn its sandbox off.
+A task opens sockets of the unix, IPv4, IPv6 and netlink families alone, and runs no 32-bit program.
+A task has no keyring of the kernel.
+
+## 2026-12-24: The harness is the program of the task
+
+### New
+
+One image, `agent`, holds Claude Code, Codex and agy: `sealab task run --realm REALM agent -- claude 'the task'`.
+
+### Do
+
+The images `sealab-claude` and `sealab-codex` have no build any more, and `agent` takes their place.
+Build it, and give the root the word `agent` (`docs/reference/install.md`, "An agent with a model").
+Name `claude`, `codex` or `agy` after `--` in each script and daemon that runs `agent` or ran one of the two; `sealab daemon show` gives the arguments.
+A task without the name of a program fails, and its output says so.
+
+## 2026-12-24: An install with Nix
+
+### New
+
+The module `services.sealab` installs sealab for one user, from the flake of this repository.
+A fragment states one service: `sealab.lib.fragments.anthropic`, `openai`, `antigravity` or `git`.
+The modules are `homeModules.default` and `nixosModules.default` (`docs/reference/install.md`, "Install with Nix").
+
+### Do
+
+On a host where you installed the telemetry service by hand, set `services.sealab.telemetry.enable = false`: the unit of the module has the same name.
+
+## 2026-12-23: The Bluesky and label services left this repository
+
+### Do
+
+A host that runs `sealab-svc-bsky` or `sealab-svc-label` gets no new image from this repository: keep the image that you have, or build it from the repository that holds it now.
+A Go program that imports `service` takes the module `tangled.org/olix0r.net/sealab`.
+
+## 2026-12-23: Daemons serve names
+
+### New
+
+`sealab daemon new DAEMON --realm REALM IMAGE --serve NAME -- ARG...` runs a server, which starts again when it ends and after a boot.
+The realm holds NAME, such as `apple-press`, and can lend it.
+`sealab daemon new DAEMON --realm REALM --cron '0 3 * * *' IMAGE -- ARG...` runs a task at each matching minute.
+`sealab realm apply FILE` brings the realms, daemons and volumes below a realm to a text.
+
+## 2026-12-22: The telemetry names
+
+### Do
+
+The telemetry service is `sealab.telemetry.write`.
+Before the restart of the Linker:
+If `~/.config/containers/systemd` holds `sealab-svc-sealab.telemetry.container`, stop it and remove that file.
+Then move `~/.local/state/sealab/services/sealab.telemetry` to `sealab.telemetry.write`, and install the new unit (`docs/reference/telemetry.md`, "The image and the unit").
+After the restart, a realm that binds `sealab.telemetry` sends nothing: for each one, from the top realm down, run `sealab realm bind REALM --bind /telemetry/write`.
+`sealab realm show REALM` lists the old name, which leads to nothing; `sealab realm unbind REALM --bind /sealab.telemetry` takes it away when nothing runs in the realm.
+A server that a daemon or a task serves states the tokens of its calls only when its realm holds the attribute `sealab.telemetry/facts`: `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`, from the top realm down.
+You need this when `sealab top` shows calls and no tokens.
+
+## 2026-12-21: The root holds the words of images, networks and devices
+
+### New
+
+A realm takes an image, a network or a device by a word of the realm above it, as `--image base`.
+
+### Do
+
+Give the root a word for each image, network and device, as `sealab realm bind --image base=localhost/sealab-base:dev`.
+You need this when `sealab realm show` on the host lists no word, or when `sealab realm new` refuses a full name of an image.
+
+### Going back
+
+A Linker from before the words holds each realm that takes a word of the root, and runs no task of it.

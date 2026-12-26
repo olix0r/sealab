@@ -16,13 +16,16 @@ let
         pname = name;
         inherit version;
 
-        # The source is the Go tree alone, so that a change of a document
-        # or of an image builds nothing again.
+        # The source is the Go tree and CHANGES.md, which the binary carries,
+        # so that a change of another document or of an image builds nothing
+        # again.
         src = lib.fileset.toSource {
           root = ../.;
           fileset = lib.fileset.unions [
             ../go.mod
             ../go.sum
+            ../changes.go
+            ../CHANGES.md
             ../cmd
             ../internal
             ../service

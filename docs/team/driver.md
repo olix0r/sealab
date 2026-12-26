@@ -39,6 +39,7 @@ Where this file gives a name, a path or a number, this file holds.
 2. **A worker makes the change.**
    The worker is a task of the image `agent`, a word of your realm's images, and it runs `claude`.
    The one argument of `claude` is the worker's brief: the file `docs/team/worker.md`, whole, and then the change's text, whole.
+   When an operator must know the change, or can use it, write its entry for `CHANGES.md` yourself, and end the change's text with it.
    Its label is `worker`.
    The worker runs in a realm of its own below yours, named `work`.
    That realm:

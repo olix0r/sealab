@@ -7,6 +7,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 
 - `cmd/sealab`: the binary `sealab`: the Runner, the Linker and the command line. Under other names it is git's helper (`docs/reference/git.md`, "The git service"), the proxy and the fronts of the harnesses (`docs/reference/agents.md`, "The proxy" and "The fronts").
 - `cmd/sealab-svc-NAME`: the binary of one service: `git`, `items` and `telemetry`, and an inference service for each other NAME (`docs/reference/inference.md`).
+- `changes.go` and `CHANGES.md`, at the top: what an operator must know at an update, which "sealab skill changes" prints.
 - `internal/cli`: the command line, its help and the guide of an agent.
 - `internal/linker`: the Linker, with the daemons.
 - `internal/runner`: the Runner, which starts tasks as units of systemd.

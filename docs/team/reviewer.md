@@ -34,6 +34,7 @@ With the two ids in place of the two words:
 4. Run `gofmt -l .`, `go vet ./...` and `go test ./...`.
 5. Do the documents say what is so after the change?
    Read each changed entry whole, and not its changed lines alone: `README.md`, the files of `docs/reference`, `docs/realm-contract.md`, and the help texts.
+   A change that an operator must know, or can use, has its entry in `CHANGES.md` in the same commit: a missing or a false entry makes a REPAIR.
 6. Does it follow `AGENTS.md`: the style, one sentence to a line in Markdown, a citation by name, and comments that say what is true and not what changed?
    Read each commit message whole, against the form of `jj log -n 15`.
 

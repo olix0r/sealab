@@ -61,4 +61,5 @@ This repo is Jujutsu (`jj`), colocated with git. Work with `jj`, not `git`.
   A realm with the volume `gomod` holds the modules that the operator filled, and `go get MODULE@VERSION` adds one of them (`docs/reference/agents.md`, "Go modules for a realm").
   For a module or a version that the volume lacks, say which one you need, and stop.
 - Write a test that fails before you change behavior, and say in your final message what you could not verify.
+- A change that an operator must know, or can use, adds its entry to `CHANGES.md` in the same commit.
 

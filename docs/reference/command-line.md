@@ -64,7 +64,7 @@ There, `sealab realm show` gives the realm's name, the task's own id, the limits
 On the host, `sealab realm show` with no NAME prints the root: its words of images, networks and devices with their sources, its tethers, its names, its attributes, and the volumes that the host offers.
 A task starts in its own `--workdir`, when it has one.
 Without one, a task starts in its realm's working directory, when the realm's maker gave it one with `sealab realm new NAME --workdir PATH` (see `docs/reference/realms.md`, "A realm's working directory"), and otherwise in the image's own.
-`sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print its topics, and `sealab skill setup` writes the skill that points to it (see `docs/reference/agents.md`, "The guide and the skill").
+`sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print its topics, `sealab skill changes` prints `CHANGES.md`, which says what an update asks of the operator, and `sealab skill setup` writes the skill that points to the guide (see `docs/reference/agents.md`, "The guide and the skill").
 `skill` is no noun, and takes no `--json` and no `--realm`.
 
 ## A call of an endpoint

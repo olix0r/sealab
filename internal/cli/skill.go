@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"tangled.org/olix0r.net/sealab"
 	"tangled.org/olix0r.net/sealab/internal/gitservice"
 	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
@@ -25,6 +26,8 @@ import (
 // The help of a command says what that command does and describes its output,
 // and no sentence of the guide repeats ten words of a help
 // (TestNoGuideTextRepeatsTenWordsOfAHelp).
+// "sealab skill changes" is no part of the guide: it prints CHANGES.md, and
+// changes_test.go at the top of the repository bounds its entries.
 // The guide reads the default output limit and the maximum depth from the
 // Runner's constants. The task topic states the bounds on ended tasks. The guide reads no realm: it tells the agent to run "sealab realm
 // show", which does.
@@ -103,13 +106,15 @@ Read more: %[5]s
 		claude.DefaultService, codex.DefaultService, more, agy.DefaultService)
 }
 
-// guideTopic returns the topic of the guide that name names, and false for a
-// name that is no topic.
+// guideTopic returns the topic of the guide that name names, or CHANGES.md for
+// changes, and false for any other name.
 func guideTopic(name string) (string, bool) {
 	claude, _ := proxy.Lookup("anthropic")
 	codex, _ := proxy.Lookup("openai")
 	agy, _ := proxy.Lookup("antigravity")
 	switch name {
+	case "changes":
+		return sealab.Changes, true
 	case "task":
 		return fmt.Sprintf(`# Tasks
 
@@ -311,6 +316,7 @@ description: How to work in a sealab realm, a container with no network by defau
 Run ` + "`sealab skill`" + ` and follow the guide that it prints.
 The guide comes from the installed sealab binary.
 If the command fails, run ` + "`sealab --help`" + `.
+Before an update of sealab, read what the new binary prints for ` + "`sealab skill changes`" + `.
 `
 
 const skillHelp = `usage: sealab skill [TOPIC]
@@ -320,6 +326,7 @@ const skillHelp = `usage: sealab skill [TOPIC]
 Prints the guide to work in a realm, for an agent, from this binary. With no
 TOPIC, it prints the core. The topics are task, realm, agent, team and view:
 each prints one part of the guide in full.
+The topic changes prints what an update asks of the operator, from CHANGES.md.
 
 setup    writes the harness's skill. Setup writes skills/sealab/SKILL.md below
          each nonempty harness home, $CLAUDE_CONFIG_DIR first and $CODEX_HOME
@@ -384,7 +391,7 @@ func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 	topic, isTopic := guideTopic(args[0])
 	do, isVerb := skillVerbs[args[0]]
 	if !isTopic && !isVerb {
-		return report(usagef("skill has no topic or verb %q; its topics are task, realm, agent, team, view, and its verbs setup, remove", args[0]), false, "", stdout, stderr)
+		return report(usagef("skill has no topic or verb %q; its topics are task, realm, agent, team, view, changes, and its verbs setup, remove", args[0]), false, "", stdout, stderr)
 	}
 	if isVerb && len(args) > 1 && isHelp(args[1]) {
 		fmt.Fprint(stdout, skillHelp)

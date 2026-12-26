@@ -234,10 +234,6 @@ A task has tethers when its start names no network and its realm holds them.
 A host without `rasta` runs each task of a realm with no tether, and each task that names a network.
 There, a task that needs a tether does not start, and a `realm bind` of the root that adds or changes a tether is refused.
 
-Before a step back to a version of sealab in which a tether is one rule, give each tether of the root one rule.
-Such a version does not split a text at `;`: it gives the whole text to `rasta` as one rule, at each start of a task.
-It holds the whole root when such a text has more than 1024 bytes (`docs/reference/tasks.md`, "The record of the root").
-
 Without Nix, the host needs `nft` and `ip`, and a build of `rasta`, which is in Rust:
 
 ```
@@ -591,17 +587,13 @@ On a machine with no network, each start of the Linker and the Runner waits abou
 The module cannot use it, because the host has no text for its root.
 
 An update is `nix flake update sealab` and a switch.
+Ask the new binary what the update asks of you before the switch, as the head of `CHANGES.md` says.
+A step back has its own steps: `sealab skill changes` of the version that you leave gives them.
 
 - A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
 - The telemetry service starts again when its image or its unit file changed. Its store is on the disk, in the state directory, and stays.
 - A switch that turns `telemetry.enable` off stops the service that the module started, and its unit file goes. The store stays. This is the one thing that a switch stops. The root lists the two names of the service, which do not answer, until the next boot or until you remove their two directories (`docs/reference/telemetry.md`, "The image and the unit").
 - A step back to an older generation is such a switch: it gives the two units the image of that generation, which the store loads again when it was removed. It removes no realm that a newer description made.
-- Before a step back to a Linker that takes no path as the source of a device, take the word of `/dev/kvm` out of the root, and out of the description.
-  End the tasks and remove the daemons that name it, take the word out of each realm that holds it, and then out of the root, with `sealab realm unbind --device WORD`.
-  `sealab realm unbind NAME --device WORD` takes it out of the realm NAME.
-  A Linker that finds the path in the record of the root holds that record: the root binds no name and holds no word and no tether.
-  Each realm that takes a word or a tether of the root is then held too, with everything below it, so none of them is served (`docs/realm-contract.md`, "A realm's services").
-  Each record stays, so the newer Linker restores them.
 - The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with, unless the Linker replaces the task at its restart ("Update an install").
 - A new image takes the name of the old one, and the unit then removes the old one: after the Linker and the Runner started again, and once more after the description. It removes an image that a load of its own replaced and that has no name, and no other image.
 - podman refuses an image that a container uses, such as the task of a daemon that started before the load. Then the image stays, the journal of the unit says so, and each later run of the unit tries again.
@@ -654,6 +646,11 @@ Not tried: home-manager on a system that is not NixOS; a stop of the units by th
 
 ## Update an install
 
+`sealab skill changes` prints what an update asks of you, and what to undo before a step back.
+Before the build, run `sealab skill changes | grep -m1 '^## '`, which prints where your reading ends.
+After the build, run `bin/sealab skill changes`, and read down to that heading.
+Do each Do part at the step that it names, from the oldest to the newest.
+
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
 Then copy the units again and restart them:
 
@@ -662,6 +659,8 @@ cp units/sealab-runner.container units/sealab-linker.container ~/.config/contain
 systemctl --user daemon-reload
 systemctl --user restart sealab-runner sealab-linker
 ```
+
+The copy drops a `--rasta PATH` that you added to `sealab-runner.container` ("Tethers"): add it again before the reload.
 
 For each service of the host, print its unit again with `sealab host unit` into its file, as at its install, run `systemctl --user daemon-reload` again, and restart the service.
 

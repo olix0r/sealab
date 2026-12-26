@@ -18,6 +18,7 @@ The change is the text after this file.
   The place that sets a value is one of many.
   Search the whole repository, with grep, for each place that states, shows, describes or tests the old behavior: the comments, the descriptions of fields, the help texts, the examples, the stand-ins that tests build, and the documents.
   A sentence that the change makes false is part of the change.
+  When an operator must know the change, or can use it, its commit adds the entry to `CHANGES.md`: take the driver's entry where the change's text holds one.
 - Then write the tests, run them, and see them fail, before you write the change.
   Keep the name of each test and the line of its failure for your last message.
 - Write the least code that does it, in the words and the shape of the code around it.

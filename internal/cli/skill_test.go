@@ -331,7 +331,7 @@ func TestSkillRefusesWhatItCannotDo(t *testing.T) {
 		}
 	}
 	code, out, errb := run("skill", "show")
-	wantRefusal(t, "skill show", code, out, errb, 2, `invalid_argument: skill has no topic or verb "show"; its topics are task, realm, agent, team, view, and its verbs setup, remove`, "")
+	wantRefusal(t, "skill show", code, out, errb, 2, `invalid_argument: skill has no topic or verb "show"; its topics are task, realm, agent, team, view, changes, and its verbs setup, remove`, "")
 	if code, _, errb := run("skill", "task", "extra"); code != 2 || !strings.Contains(errb, "skill task takes no argument") {
 		t.Errorf("skill task extra: exit %d, %q", code, errb)
 	}
@@ -438,6 +438,42 @@ func TestSkillPrintsEachTopic(t *testing.T) {
 		if code != 0 || errb != "" || !strings.HasPrefix(out, "# ") || out == core {
 			t.Errorf("skill %s: exit %d, stderr %q, stdout %q", topic, code, errb, out)
 		}
+	}
+}
+
+// The topic changes is CHANGES.md as the binary carries it, whole.
+func TestSkillPrintsChanges(t *testing.T) {
+	want, err := os.ReadFile("../../CHANGES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errb := run("skill", "changes"); code != 0 || errb != "" || out != string(want) {
+		t.Errorf("skill changes: exit %d, stderr %q, stdout %q", code, errb, out)
+	}
+}
+
+// Each command that CHANGES.md gives between backticks is a command of the
+// command line.
+func TestEachCommandOfChangesIsACommand(t *testing.T) {
+	_, text, _ := run("skill", "changes")
+	found := 0
+	for _, m := range regexp.MustCompile("`(sealab [^`]*)`").FindAllStringSubmatch(text, -1) {
+		found++
+		wantACommand(t, m[1])
+	}
+	if found == 0 {
+		t.Fatal("CHANGES.md gives no command between backticks")
+	}
+}
+
+// An agent of the host learns of the topic from the help of skill and from the
+// skill that setup writes.
+func TestTheHelpOfSkillAndTheSkillNameChanges(t *testing.T) {
+	if _, help, _ := run("skill", "--help"); !strings.Contains(help, "The topic changes prints what an update asks of the operator, from CHANGES.md.") {
+		t.Errorf("the help of skill:\n%s", help)
+	}
+	if !strings.Contains(skillText, "Before an update of sealab, read what the new binary prints for `sealab skill changes`.") {
+		t.Errorf("the skill:\n%s", skillText)
 	}
 }
 
@@ -1217,7 +1253,7 @@ func TestTheHelpOfSkillNamesTheViewTopic(t *testing.T) {
 			t.Errorf("the help of skill:\n%s", help)
 		}
 	}
-	if code, _, errb := run("skill", "nothing"); code != 2 || !strings.Contains(errb, "task, realm, agent, team, view,") {
+	if code, _, errb := run("skill", "nothing"); code != 2 || !strings.Contains(errb, "task, realm, agent, team, view, changes,") {
 		t.Errorf("skill nothing: exit %d, stderr %q", code, errb)
 	}
 }

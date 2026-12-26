@@ -477,6 +477,7 @@ func TestTheTopHelpGivesItsUsageItsSkillLinesAndItsOptions(t *testing.T) {
 	for _, want := range []string{
 		"\nUsage:\n  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n\nCommands:\n",
 		"\n  skill             ",
+		"\n  skill changes     ",
 		"\n  skill setup       ",
 		"\n  skill remove      ",
 		"\n  --json            ",
