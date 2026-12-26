@@ -107,7 +107,7 @@ fn check_prints_the_normal_text() {
 
 #[test]
 fn check_warns_of_an_allowance_to_port_53_alone() {
-    let set = "out udp to 1.1.1.1:53; out tls to dns.example.com:53; out tcp to public:443";
+    let set = "out udp to public:53; out tls to dns.example.com:53; out tcp to public:443";
     let out = rasta(&["check", "--allow", set]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(stdout(&out), format!("{set}\n"));
@@ -116,10 +116,21 @@ fn check_warns_of_an_allowance_to_port_53_alone() {
     assert_eq!(lines.len(), 2, "{said}");
     for (line, allowance) in lines.iter().zip(set.split("; ")) {
         assert!(
-            line.starts_with(&format!("rasta: warning: \"{allowance}\" opens nothing: ")),
+            line.starts_with(&format!(
+                "rasta: warning: \"{allowance}\" opens no connection: "
+            )),
             "{line}"
         );
     }
+    // A standard error that takes no line changes neither.
+    let full = std::fs::File::create("/dev/full").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rasta"))
+        .args(["check", "--allow", set])
+        .stderr(full)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdout(&out), format!("{set}\n"));
     // A range opens its other ports, and a claim of port 53 is another thing.
     for silent in [
         "out udp to public:1-65535",

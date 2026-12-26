@@ -108,7 +108,8 @@ pub fn plain(addr: IpAddr) -> IpAddr {
 pub const DNS_PORT: u16 = 53;
 
 /// True for an allowance out to port 53 and to no other port. `decide` refuses
-/// that port under each allowance, so such an allowance opens nothing.
+/// that port under each allowance, so such an allowance opens no connection.
+/// It still counts in `lookup` and in `keeps`, which read no port.
 pub fn is_dns_alone(allowance: &Allowance) -> bool {
     matches!(allowance, Allowance::Out(out) if (out.ports.lo, out.ports.hi) == (DNS_PORT, DNS_PORT))
 }

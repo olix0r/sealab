@@ -91,14 +91,16 @@ fn main() {
     match command {
         "check" => {
             let [set] = sets("check", ["--allow"], rest);
-            for dead in set
+            for closed in set
                 .0
                 .iter()
                 .filter(|allowance| decide::is_dns_alone(allowance))
             {
-                eprintln!(
-                    "rasta: warning: \"{dead}\" opens nothing: no allowance opens port 53, \
-                     where rasta itself answers lookups"
+                // `eprintln` panics when standard error takes no line.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "rasta: warning: \"{closed}\" opens no connection: no allowance opens port 53, \
+                     where rasta itself answers lookups; it still counts for the lookups that pass"
                 );
             }
             if !set.0.is_empty() {
