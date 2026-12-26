@@ -14,8 +14,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// with one datagram, so without a rate they fill the disk of the host. The
 /// rates are apart: a program makes lookups by the hundred in its ordinary
 /// work, and they take no name of a refusal from the facts, and the refusals
-/// of peers take none of the task's. An opening of TCP costs the task or a peer a
-/// connection, and the facts of that opening and of its close have no rate.
+/// of peers take none of the task's. An opening of TCP costs the task or a
+/// peer a connection, and the facts of that opening and of its close have no
+/// rate.
 const BURST: f64 = 50.0;
 const EACH_SECOND: f64 = 10.0;
 /// The rate of the facts of UDP flows, their opens and closes together: one
@@ -212,9 +213,9 @@ impl Facts {
     /// Writes the fact of a refusal or of a lookup, when its rate permits
     /// one: `ev` and `dir` name the rate, so no caller chooses it. A later
     /// fact counts those that a rate leaves out:
-    /// `"ev":"refuse","dir":"in","why":"left-out","count":N` for `refuse` and
-    /// `refuse-name`, and `"ev":"left-out","of":"resolve","count":N` for
-    /// `resolve`.
+    /// `"ev":"refuse","dir":"in","why":"left-out","count":N` for refusals,
+    /// where a `refuse-name` counts under `out`, and
+    /// `"ev":"left-out","of":"resolve","count":N` for `resolve`.
     pub fn limited(&self, ev: &str, fields: &[(&str, Value)]) {
         let mut state = self.state();
         let rate = if ev == "resolve" {
