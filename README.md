@@ -109,7 +109,7 @@ systemctl --user start sealab-runner sealab-linker
 
 bin/sealab realm bind --image base=localhost/sealab-base:dev
 bin/sealab realm new first --image base
-bin/sealab task run --realm first base -- echo hello      # prints hello
+bin/sealab task run --realm first base -- echo hello < /dev/null   # prints hello
 bin/sealab realm remove first
 ```
 

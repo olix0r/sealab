@@ -14,7 +14,7 @@ The root of a task with a device other than `/dev/kvm` is not read-only (see `do
 ```
 bin/sealab realm new team-work --bind /model/anthropic=/main.anthropic --bind /sys/task --memory 4G \
     --image agent --image base
-bin/sealab task run --realm team-work agent -- claude 'the task'
+bin/sealab task run --realm team-work agent -- claude 'the task' < /dev/null
 bin/sealab task run --detach --realm team-work --label probe base -- \
   sh -c 'curl -s --unix-socket /run/sealab/sealab.sock http://sealab/'
 bin/sealab task wait --realm team-work probe

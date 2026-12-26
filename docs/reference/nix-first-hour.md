@@ -61,7 +61,7 @@ sealab.homeModules.default
 ```
 home-manager switch --flake ~/home#me
 sealab realm show work
-sealab task run --realm work base -- echo hello
+sealab task run --realm work base -- echo hello < /dev/null
 sealab task run --realm work agent -- claude 'What can you reach from here?'
 ```
 
