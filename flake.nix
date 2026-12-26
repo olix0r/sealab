@@ -9,16 +9,11 @@
   inputs.home-manager.url = "github:nix-community/home-manager";
   inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
 
-  # The program that makes the network of a task with tethers (`services.sealab.rasta`).
-  inputs.rasta.url = "git+https://tangled.org/olix0r.net/rasta";
-  inputs.rasta.inputs.nixpkgs.follows = "nixpkgs";
-
   outputs =
     {
       self,
       nixpkgs,
       home-manager,
-      rasta,
     }:
     let
       lib = nixpkgs.lib;
@@ -62,11 +57,6 @@
           });
         in
         packages
-        // {
-          # rasta wrapped with the `nft` and the `ip` that it runs, so that the
-          # host needs neither.
-          rasta = rasta.packages.${system}.default;
-        }
         // lib.optionalAttrs (system == "x86_64-linux") {
           sealab = named;
           default = named;
@@ -85,6 +75,13 @@
       checks.x86_64-linux.tethers = import ./nix/tether-test.nix {
         inherit self;
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
+
+      # What `from` admits to a port of an `in` allowance of rasta, from a
+      # second machine (`rasta/tests/vm/two-machines.nix`).
+      checks.x86_64-linux.rasta-two-machines = import ./rasta/tests/vm/two-machines.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        inherit (self.packages.x86_64-linux) rasta;
       };
 
       # The queue of the unit of a switch, with a program in place of

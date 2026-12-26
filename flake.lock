@@ -36,31 +36,10 @@
         "type": "github"
       }
     },
-    "rasta": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798308531,
-        "narHash": "sha256-beFKhygxzjBhB8UewLfdgEPsKr9FhaqCYDHgP0fhs6s=",
-        "ref": "refs/heads/main",
-        "rev": "bc90facf4dcc42836e5419171ff94ee4544ce8a0",
-        "revCount": 120,
-        "type": "git",
-        "url": "https://tangled.org/olix0r.net/rasta"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://tangled.org/olix0r.net/rasta"
-      }
-    },
     "root": {
       "inputs": {
         "home-manager": "home-manager",
-        "nixpkgs": "nixpkgs",
-        "rasta": "rasta"
+        "nixpkgs": "nixpkgs"
       }
     }
   },
