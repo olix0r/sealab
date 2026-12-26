@@ -215,6 +215,7 @@ type realmEntry struct {
 	Services     []nameEntry    `json:"services" jsonschema:"Each service that the realm holds, with the caller's name that it leads to when it leads to a service of the host, sorted by name. No protocol: Show gives it."`
 	Networks     []networkEntry `json:"networks,omitempty" jsonschema:"The realm's networks, sorted by word. Absent when it has none."`
 	Devices      []deviceEntry  `json:"devices,omitempty" jsonschema:"The realm's devices, sorted by word. Absent when it has none."`
+	Tethered     bool           `json:"tethered,omitempty" jsonschema:"true when the realm holds a tether now. Only List gives it. Absent otherwise."`
 	TasksRunning int            `json:"tasks_running" jsonschema:"The number of its tasks that are starting or running, with the tasks that they ran."`
 	TasksEnded   int            `json:"tasks_ended" jsonschema:"The number of its tasks that ended and that it still holds, with the tasks that they ran."`
 	MemoryBytes  *uint64        `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the realm now, in bytes: their own pages and the pages of files that they map, without the cache of files. A memory limit counts more: that cache, the files in /tmp and the kernel's own memory. The kernel counts it for the realm with every task and realm below it, together. A call gets it only with usage. Absent when the host gives none, with no error."`
@@ -289,6 +290,7 @@ type taskOutput struct {
 	Word          string            `json:"word,omitempty" jsonschema:"The word of the realm's images that the caller gave. Absent when the task's record holds none."`
 	Network       string            `json:"network,omitempty" jsonschema:"The word of the realm's networks that the caller gave. Absent when the start gave none: the task then has the tethers that its realm held at its start, or no network when the realm held none."`
 	Devices       []string          `json:"devices,omitempty" jsonschema:"The words of the realm's devices that the caller gave. Absent for a task with no device."`
+	Tethered      bool              `json:"tethered,omitempty" jsonschema:"true when the task started with a tether, by its record. Only List gives it. Absent otherwise, also for a task that an earlier version of the system recorded."`
 	State         string            `json:"state" jsonschema:"The task's state: starting, running, exited, failed or stopped. starting: from the moment that Run or Spawn accepts it, while its container is being made. running: the container exists. exited: it ended with status 0. failed: it ended with another status, or could not start. stopped: a stop or the removal of its realm ended it, or the host lost it."`
 	ExitCode      *int              `json:"exit_code,omitempty" jsonschema:"The exit status of a task that ended: 0 for exited, and for failed and stopped the status with which it ended, such as 137 when the kernel killed it at the memory limit. Absent while the task is starting or running, and when it ended with no status."`
 	Reason        string            `json:"reason,omitempty" jsonschema:"Why the task ended: self, stopped or lost. self: it ended by itself, also when the kernel killed it. stopped: a stop ended it. lost: the host no longer holds it, as after a reboot, and its exit status and what it printed are gone. Absent while the task is starting or running."`
@@ -340,7 +342,7 @@ func (l *Linker) realmService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "List",
-				Description: "Lists the realms that the caller made, at any depth, each with the services, the networks and the devices that it holds and the number of its tasks that run and that ended. The input is empty, or has usage.",
+				Description: "Lists the realms that the caller made, at any depth, each with the services, the networks and the devices that it holds and the number of its tasks that run and that ended, and with tethered when it holds a tether now. The input is empty, or has usage.",
 				Examples: []service.Example{{
 					Input:  `{}`,
 					Output: `{"realms":[{"id":"h2n6c4vr","name":"daftpunk","services":[{"name":"/anthropic","to":"/team.anthropic"}],"tasks_running":1,"tasks_ended":2},{"id":"k3v9x2ma","name":"daftpunk/helper","services":[{"name":"/anthropic","to":"/team.anthropic"}],"tasks_running":0,"tasks_ended":0}]}`,
@@ -437,7 +439,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "List",
-				Description: "Lists tasks as a tree: each task, then the tasks below it, which name it in below. With realm, List returns the readable tasks in that realm and below it. Without realm, List returns every readable task except the caller itself. A task that holds /sys/task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller made no realm of that name or id; unavailable when the tasks cannot be read now.",
+				Description: "Lists tasks as a tree: each task, then the tasks below it, which name it in below. With realm, List returns the readable tasks in that realm and below it. Without realm, List returns every readable task except the caller itself. A task that started with a tether has tethered, and so does a daemon whose start names no network while its realm holds one. A task that holds /sys/task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller made no realm of that name or id; unavailable when the tasks cannot be read now.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk"}`,
 					Output: `{"tasks":[{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"running","started_at":"2026-12-12T09:14:05Z","output_kept":2048,"output_dropped":0},{"id":"t5n1b8wq","below":"p07dq4ze","realm":"daftpunk","image":"localhost/client:dev","word":"client","state":"exited","exit_code":0,"reason":"self","started_at":"2026-12-12T09:14:09Z","ended_at":"2026-12-12T09:14:11Z","output_kept":13,"output_dropped":0}]}`,
@@ -509,7 +511,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "ListDaemons",
-				Description: "Lists the daemons that the caller reads, each with its state, the number of its starts and the end of its last run. With realm, it lists the daemons in that realm and below it. Errors: not_found when the caller made no realm of that name or id; unavailable when the tasks cannot be read now.",
+				Description: "Lists the daemons that the caller reads, each with its state, the number of its starts and the end of its last run, and with tethered when its start names no network and its realm holds a tether: its next task gets the tethers. With realm, it lists the daemons in that realm and below it. Errors: not_found when the caller made no realm of that name or id; unavailable when the tasks cannot be read now.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk"}`,
 					Output: `{"daemons":[{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"running","task":"w2c9s7ne","starts":3,"last_state":"failed","last_exit_code":1,"last_ended_at":"2026-12-12T09:12:40Z"}]}`,
@@ -1144,6 +1146,9 @@ func (l *Linker) listRealms(ctx context.Context, caller *child, usage bool) (rea
 	}
 	l.mu.Lock()
 	entries, setTos := l.realmEntriesLocked(caller, nil)
+	for i, e := range entries {
+		entries[i].Tethered = len(l.realms[e.ID].held.load().tethers) > 0
+	}
 	l.mu.Unlock()
 	setTos()
 	out := realmListOutput{Realms: entries}
@@ -1631,6 +1636,7 @@ func (l *Linker) listTasks(ctx context.Context, caller *child, ref string, usage
 			continue
 		}
 		e := l.taskOut(caller, d, run)
+		e.Tethered = len(d.rec.Tethers) > 0
 		for p := d.parent; p != nil && p != top; p = p.parent {
 			if !p.isRealm() {
 				e.Below = p.id

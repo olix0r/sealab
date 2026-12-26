@@ -465,6 +465,7 @@ type daemonOutput struct {
 	Args         []string          `json:"args,omitempty" jsonschema:"What each task runs. Absent when the daemon gave none."`
 	Env          map[string]string `json:"env,omitempty" jsonschema:"The env that the daemon gave, without the realm's. Absent when it gave none."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The workdir that the daemon gave, and not the realm's. Absent when it gave none."`
+	Tethered     bool              `json:"tethered,omitempty" jsonschema:"true when the daemon's start names no network and its realm holds a tether now: its next task gets the tethers. Only List of /sys/task and ListDaemons give it. Absent otherwise."`
 	State        string            `json:"state" jsonschema:"starting: the task of the daemon starts, as the task's own state says, so the names that it serves may not answer yet. running: a task of the daemon runs, or its stop has not landed. waiting: the next task starts at next_at. stopped: daemon stop is in force, and no task starts until daemon start. A task may still run until its stop lands: see task."`
 	Serve        []string          `json:"serve,omitempty" jsonschema:"The names that the daemon serves, as NewDaemon took them. Absent for a daemon that serves none."`
 	Local        bool              `json:"local,omitempty" jsonschema:"true when the names of serve are local: the system made no bind of them. Absent otherwise."`
@@ -720,6 +721,7 @@ func (l *Linker) daemonsLocked(caller, top *child, runs map[string]runner.Task) 
 	out := make([]daemonOutput, len(ds))
 	for i, d := range ds {
 		out[i] = l.daemonAnswer(caller, d, runs)
+		out[i].Tethered = d.rec.Network == "" && len(d.held.load().tethers) > 0
 	}
 	return out
 }

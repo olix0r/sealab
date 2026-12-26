@@ -614,9 +614,13 @@ A change of a realm's tethers takes the rule of a word of the root, so a realm b
 Each entry has `name`, the path in the realm, and `text`, the text.
 `Show` of a realm directly below the caller's realm gives in `given` the bind that gives the path, whole, as `/llm=/providers` ("What the maker gave").
 `List` does not give the tethers.
+It gives the member `tethered`, which is `true` for a realm that holds a tether now, and absent for each other.
 
 `Show` of `/sys/task` gives in `tethers` each tether that the task started with, sorted by `name`, each with `name` and `text`, and absent for a task with no tether.
 `List` and `Wait` do not give it.
+`List` of `/sys/task` gives the member `tethered`, which is `true` or absent: for a task that started with a tether, by its record, and for a daemon whose start names no network while its realm holds a tether.
+`ListDaemons` gives it for a daemon in the same way.
+`Show` and `Wait` do not give `tethered`.
 The record of the task holds it, as each path with its text, before the Runner gets the start, and a restore reads it from the record alone.
 
 ## A realm's volumes
