@@ -511,7 +511,7 @@ func (o *outputs) freeOne(name string) error {
 	start, end := o.limit, size
 	// A punch of a part of a block writes zeros into it. Whole blocks are
 	// only freed.
-	if bs := st.Blksize; bs > 0 {
+	if bs := int64(st.Blksize); bs > 0 {
 		start += (bs - start%bs) % bs
 		end -= end % bs
 	}
