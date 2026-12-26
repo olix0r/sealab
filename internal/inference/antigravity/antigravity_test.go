@@ -807,6 +807,12 @@ func TestTheDescriptionStatesTheProtocolAndTheFiveEndpoints(t *testing.T) {
 			}
 		}
 	}
+	// Who calls by hand reads why the provider refuses.
+	for _, want := range []string{"403", "agy did not make", "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT"} {
+		if !strings.Contains(d.Description, want) {
+			t.Errorf("the description of the service lacks %q", want)
+		}
+	}
 	for _, want := range []string{"alt=sse", "takes no query", "401", "stale", "sealab's own error form"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the description lacks %q", want)

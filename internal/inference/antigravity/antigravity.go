@@ -59,6 +59,7 @@ const (
 const serviceProse = "The inference service passes each call of the Antigravity CLI, agy, to the Cloud Code endpoint of Google, a model provider, " +
 	"with the access token of the login that this service holds. A call carries no credential: the service removes every credential that a call carries, and sets its own. " +
 	"Each service has a login of its own, so that a realm draws on the account of the service that it holds. " +
+	"Google was seen to answer 403 to a call that agy did not make, such as a call by hand of FetchAvailableModels, and an answer of LoadCodeAssist named the reason GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT. " +
 	"The service writes one line for each call, with the caller's realm path, to a log that only the operator reads. " +
 	"It reads the count of tokens from the answer of the call of the model and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
 

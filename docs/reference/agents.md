@@ -732,6 +732,8 @@ The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (se
 The entry of the kind `openai` holds its strings, and `internal/proxy` imports no package of that service.
 The service of the protocol `google.com/antigravity/v1` is `sealab-svc-antigravity` (see `docs/reference/inference.md`, "The Antigravity service").
 The entry of the kind `antigravity` takes its paths and its endpoints from the provider of that service, which states them once.
+Google was seen to answer 403 to a call that `agy` did not make, such as `sealab service call /antigravity/FetchAvailableModels`.
+An answer of `LoadCodeAssist` named the reason `GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT`.
 The Codex CLI speaks to no unix socket, so the address of `openai` is a fixed port of the loopback, which an image must know.
 The address of `antigravity` is a fixed port of the loopback for the same reason as that of `openai`: `agy` dials an origin.
 The service of the protocol `thinkingmachines.dev/tinker/v1` is `sealab-svc-tinker` (see `docs/reference/inference.md`, "The Tinker service").
