@@ -20,15 +20,19 @@ A pane too narrow for every column drops DEV first, then NET, IMAGE, ID, MODEL, 
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task starts or runs is found also by the id of that task.
 A text with a mark finds a name as the tree writes it, as `svc/`, `&bot` or `jev&`.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`, and one whose task starts shows `star`.
-NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that its start named none, also for a task that has tethers.
+NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells.
+A task or a daemon with tethers and no network has the word `tether` there, and `-` says that it has neither a network nor a tether.
+A task has tethers when its start named no network and its realm held one then, and a daemon that waits has them when its next task gets them (see `docs/reference/realms.md`, "A realm's tethers").
 DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
 IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `agent`, in at most 16 cells.
-On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a network, and DEV is `▣` when it holds a device; the key `i` names them.
+On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a network, `⇢` when it holds a tether and `⇄⇢` when it holds both, and DEV is `▣` when it holds a device; the key `i` names them.
 The three are blank for `/`, which is the root and sums the tree, and on the line of the task that the view runs in, whose network, devices and image the view does not know.
 A daemon whose task starts or runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
+Its NET says what that task has, and that of a daemon that waits says what the daemon has.
 The task of that line has no line of its own, and a fold of the line counts the calls of the task and of the tasks below it.
 `i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the names that it serves, the last state and exit status, and the id of its task that starts or runs.
-It also names the network and the devices of a task or a daemon, and the networks and the devices of a realm.
+It also names the network and the devices of a task or a daemon, and the networks and the devices of a realm, and says `tethers` for each that has them.
+A network can have the word `tether` too: `i` then says `network tether`.
 MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
 A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
 A line of a task sums the memory, the processor and the time of the task with those of the tasks below it, and shows the task's own calls, tokens and models.
@@ -80,7 +84,7 @@ The calls of a realm and of `/` still hold the calls of the tasks that it leaves
 Left folds the line of a realm, and the line of a task that has lines below it, and Right unfolds it.
 On a folded line, and on one with nothing to fold, Left selects the line above it in the tree; Right on an unfolded line does nothing.
 `/`, `removed` and the task's own line at a task's socket do not fold.
-A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the network and the devices of the daemon or task.
+A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the network or the tethers, and the devices of the daemon or task.
 Its id, its numbers and its color are those of the realm.
 Its name is `REALM#LABEL` with a task, as `lab#lead`, and `REALM&NAME` with a daemon, as `bot&simhorse`.
 It is `REALM#` or `REALM&` alone when the label or the name is empty or repeats that of the realm.
@@ -247,8 +251,7 @@ A view that opens another view, as a view of a task opens a trace, does the same
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `/sys/realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
-Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in nine sections: `reaches`, `serves`, `volumes`, `images`, `networks`, `devices`, `attributes`, `variables` and `daemons`.
-It does not show the realm's tethers, which `sealab realm show` gives.
+Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in ten sections: `reaches`, `serves`, `volumes`, `images`, `networks`, `tethers`, `devices`, `attributes`, `variables` and `daemons`.
 `reaches` holds what the realm reaches: the member `services` of `Show`.
 `serves` holds one line for each name that a daemon or a task of the realm serves, a local name too.
 A stopped daemon serves none.
@@ -260,7 +263,8 @@ A click on a line of the part selects it and moves the selection to the part, an
 A double click on a line does what Enter does there.
 Right and Enter on the line of a section show one line for each member and fold the section that was open, so one section is open at a time; Left folds the open section.
 An open section takes at most half of the pane's rows with its own line, and scrolls within them.
-A line of `reaches` has the name, the protocol and the source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; an attribute's its key and value; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
+A line of `reaches` has the name, the protocol and the source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a tether's its path and text; an attribute's its key and value; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
+Enter on a line of `tethers` opens nothing.
 Enter on a line of `reaches` opens the view of that service ("The view of a service"), and a modifier chooses the place of its pane, as in the tree of `sealab top`.
 
 A line of `serves` has the name as `./NAME`, the daemon or the task, the protocol or `a set`, and `held by` with each realm that has a path to the server, `/` for the root.
@@ -305,7 +309,7 @@ The view reads `Show` of the realm and the lists each 2 seconds, so a task that 
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more.
 With no REALM, on the host's socket, the view is the view of the root: its name is `/`, `below` names the realms directly below it, and the traces are those of the path `/`.
 The root has no id and no limits, and its memory and processor time are those of `/` in the lists.
-Its part `holds` has the sections `reaches`, `volumes`, `images`, `networks`, `devices` and `attributes`, as `Show` with no realm gives them: the root can hold no variable and no daemon, and it serves nothing.
+Its part `holds` has the sections `reaches`, `volumes`, `images`, `networks`, `tethers`, `devices` and `attributes`, as `Show` with no realm gives them: the root can hold no variable and no daemon, and it serves nothing.
 A volume there has its source alone.
 At a task's socket it needs REALM, and without it is a misuse.
 

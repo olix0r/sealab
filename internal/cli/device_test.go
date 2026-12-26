@@ -59,7 +59,7 @@ func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
 		{"task show", taskShowHelp, "realm, image, network, devices, state"},
 		{"daemon new", daemonNewHelp, "  --device WORD "},
 		{"daemon list", daemonListHelp, "DEVICES"},
-		{"top", topViewHelp, "the networks and the devices of a line"},
+		{"top", topViewHelp, "the networks, the tethers and\nthe devices of a line"},
 		{"the guide", core, "Its root is read-only unless it names a device"},
 		{"the guide", core, "volumes, images, networks, devices, and each service"},
 		{"the task topic", task, "`--network WORD` gives a task one network of its realm, in place of its tethers, and each `--device WORD` a device."},

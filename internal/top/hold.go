@@ -20,14 +20,15 @@ const (
 	holdVolumes    = "volumes"
 	holdImages     = "images"
 	holdNetworks   = "networks"
+	holdTethers    = "tethers"
 	holdDevices    = "devices"
 	holdAttributes = "attributes"
 	holdVariables  = "variables"
 	holdDaemons    = "daemons"
 )
 
-// holdService, holdVolume, holdImage, holdNetwork, holdDevice and holdDaemon are the members of a
-// realm that Show of /sys/realm gives, as the view reads them.
+// holdService, holdVolume, holdImage, holdNetwork, holdTether, holdDevice and
+// holdDaemon are the members of a realm that Show of /sys/realm gives, as the view reads them.
 type holdService struct {
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
@@ -50,6 +51,12 @@ type holdImage struct {
 type holdNetwork struct {
 	Network string `json:"network"`
 	Source  string `json:"source"`
+}
+
+// holdTether is a tether of a realm, and of a task's Show.
+type holdTether struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
 }
 
 type holdDevice struct {
@@ -173,7 +180,7 @@ func (s holdSection) line(i int) string {
 // holds returns the sections of what Show gave. A variable has its name and
 // no value: a value can be a token, and the view never keeps it.
 func (r *realmShow) holds() []holdSection {
-	var services, volumes, images, networks, devices, attributes, variables, daemons []holdRow
+	var services, volumes, images, networks, tethers, devices, attributes, variables, daemons []holdRow
 	for _, s := range r.Services {
 		services = append(services, holdRow{name: s.Name, cells: dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), service: s.Name})
 	}
@@ -191,6 +198,7 @@ func (r *realmShow) holds() []holdSection {
 	for _, n := range r.Networks {
 		networks = append(networks, holdRow{name: n.Network, cells: dashes(n.Network, n.Source)})
 	}
+	tethers = tetherRows(r.Tethers)
 	for _, d := range r.Devices {
 		devices = append(devices, holdRow{name: d.Device, cells: dashes(d.Device, d.Source)})
 	}
@@ -208,11 +216,21 @@ func (r *realmShow) holds() []holdSection {
 		newHoldSection(holdVolumes, volumes),
 		newHoldSection(holdImages, images),
 		newHoldSection(holdNetworks, networks),
+		newHoldSection(holdTethers, tethers),
 		newHoldSection(holdDevices, devices),
 		newHoldSection(holdAttributes, attributes),
 		newHoldSection(holdVariables, variables),
 		newHoldSection(holdDaemons, daemons),
 	}
+}
+
+// tetherRows are the lines of tethers: the path and the text of each.
+func tetherRows(tethers []holdTether) []holdRow {
+	var rows []holdRow
+	for _, t := range tethers {
+		rows = append(rows, holdRow{name: t.Name, cells: dashes(t.Name, t.Text)})
+	}
+	return rows
 }
 
 // dashes returns the cells of a line, each as dash writes it.

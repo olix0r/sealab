@@ -144,6 +144,8 @@ type realm struct {
 	Networks []holdNetwork `json:"networks"`
 	// Devices are the devices that the realm holds.
 	Devices []holdDevice `json:"devices"`
+	// Tethered says that the realm holds a tether.
+	Tethered bool `json:"tethered"`
 	// MemoryBytes and CPUUsec are the realm's own figures, counted for it
 	// with every task and realm below it; they are nil when the list gives
 	// none.
@@ -162,11 +164,13 @@ type task struct {
 	Label   string `json:"label"`
 	State   string `json:"state"`
 	// Word is the word of the image in its realm.
-	Word        string   `json:"word"`
-	Network     string   `json:"network"`
-	Devices     []string `json:"devices"`
-	MemoryBytes *uint64  `json:"memory_bytes"`
-	CPUUsec     *uint64  `json:"cpu_usec"`
+	Word    string   `json:"word"`
+	Network string   `json:"network"`
+	Devices []string `json:"devices"`
+	// Tethered says that the task started with a tether.
+	Tethered    bool    `json:"tethered"`
+	MemoryBytes *uint64 `json:"memory_bytes"`
+	CPUUsec     *uint64 `json:"cpu_usec"`
 	// StartedAt is when the system accepted the task. A daemon's task that
 	// started last is the one that its line opens when no task is live.
 	StartedAt time.Time `json:"started_at"`
@@ -184,11 +188,13 @@ type daemon struct {
 	Name  string `json:"name"`
 	Realm string `json:"realm"`
 	// Word is the word of the image in its realm.
-	Word      string   `json:"word"`
-	Network   string   `json:"network"`
-	Devices   []string `json:"devices"`
-	State     string   `json:"state"`
-	LastState string   `json:"last_state"`
+	Word    string   `json:"word"`
+	Network string   `json:"network"`
+	Devices []string `json:"devices"`
+	// Tethered says that the next task of the daemon gets tethers.
+	Tethered  bool   `json:"tethered"`
+	State     string `json:"state"`
+	LastState string `json:"last_state"`
 	// NextAt is when the next task starts, and zero unless the daemon waits.
 	NextAt time.Time `json:"next_at"`
 	// Cron is the daemon's schedule in UTC, or empty.
@@ -251,7 +257,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	}
 	s.realms, s.tasks = realms.Realms, tasks.Tasks
 	for _, d := range tasks.Daemons {
-		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, Word: d.Word, Network: d.Network, Devices: d.Devices, daemon: true, of: d,
+		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, Word: d.Word, Network: d.Network, Devices: d.Devices, Tethered: d.Tethered, daemon: true, of: d,
 			failed: d.State == "waiting" && d.LastState == "failed"})
 	}
 	var listing struct {

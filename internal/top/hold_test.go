@@ -17,8 +17,8 @@ import (
 )
 
 // holdRealm is the answer of Show for a realm that holds six services, a
-// volume, two images, a network, a device, an attribute, two variables and a
-// daemon.
+// volume, two images, a network, a tether, a device, an attribute, two variables
+// and a daemon.
 func holdRealm(id string) (int, string) {
 	return 200, `{"id":"` + id + `","name":"team",
 	"services":[
@@ -31,6 +31,7 @@ func holdRealm(id string) (int, string) {
 	"volumes":[{"name":"data","path":"/vol/data","mode":"rw","source":"data0"}],
 	"images":[{"image":"base","source":"docker.io/library/ubuntu:24.04"},{"image":"claude","source":"ghcr.io/x/claude"}],
 	"networks":[{"network":"inet","source":"pasta"}],
+	"tethers":[{"name":"/llm","text":"out tls to api.example.com:443"}],
 	"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}],
 	"attrs":{"sealab.telemetry/facts":"enabled"},
 	"env":{"TOKEN":"s3cret-value","HOME_DIR":"/home/x"},
@@ -122,6 +123,7 @@ func TestTheUpperPartOfARealmFoldsEachSectionToOneLine(t *testing.T) {
 	wait(t, sim, "volumes    1  data")
 	wait(t, sim, "images     2  base, claude")
 	wait(t, sim, "networks   1  inet")
+	wait(t, sim, "tethers    1  /llm")
 	wait(t, sim, "devices    1  gpu")
 	wait(t, sim, "attributes 1  sealab.telemetry/facts")
 	wait(t, sim, "variables  2  HOME_DIR, TOKEN")
@@ -305,7 +307,7 @@ func TestCtrlCEndsTheViewFromWhatTheRealmHolds(t *testing.T) {
 // selects nothing.
 func TestAClickSelectsALineOfWhatTheRealmHolds(t *testing.T) {
 	readOnce(t)
-	for _, height := range []int{15, 30} {
+	for _, height := range []int{16, 30} {
 		t.Run(fmt.Sprintf("%d rows", height), func(t *testing.T) {
 			t.Parallel()
 			sim := holdScreen(t, holdRealm, 100, height)
@@ -412,10 +414,10 @@ func TestAPaneOfFewRowsScrollsTheSections(t *testing.T) {
 	sim := holdScreen(t, holdRealm, 100, 9)
 	wait(t, sim, "reaches    6")
 	screenLacks(t, sim, "daemons    1")
-	presses(sim, tcell.KeyDown, 8)
+	presses(sim, tcell.KeyDown, 9)
 	wait(t, sim, "daemons    1  web")
 	selected(t, sim, "daemons    1")
-	presses(sim, tcell.KeyUp, 8)
+	presses(sim, tcell.KeyUp, 9)
 	selected(t, sim, "reaches    6")
 	key(sim, tcell.KeyRight, 0)
 	presses(sim, tcell.KeyDown, 6)
@@ -444,7 +446,7 @@ func TestAClickAfterTheWheelActsOnTheLineUnderThePointer(t *testing.T) {
 			t.Parallel()
 			sim := holdScreen(t, holdRealm, 100, 9)
 			y := rowOf(t, sim, "networks   1")
-			wheel(sim, tcell.WheelDown, y, 8)
+			wheel(sim, tcell.WheelDown, y, 9)
 			selected(t, sim, "daemons    1")
 			wheel(sim, tcell.WheelUp, y, 1)
 			selected(t, sim, "variables  2")
@@ -506,7 +508,7 @@ func TestTheLinesStayWhereTheyWereBehindTheTraces(t *testing.T) {
 	if !isSelected(sim, "reaches    6") {
 		t.Fatalf("the selection is out of sight:\n%s", strings.Join(text(sim), "\n"))
 	}
-	presses(sim, tcell.KeyDown, 5)
+	presses(sim, tcell.KeyDown, 6)
 	selected(t, sim, "devices    1")
 	before := text(sim)
 	rune_(sim, 't')
@@ -547,10 +549,11 @@ func TestAnOpenSectionHasALineForEachMember(t *testing.T) {
 		{"volumes", 2, []string{"data  /vol/data  rw  data0"}},
 		{"images", 3, []string{"base    docker.io/library/ubuntu:24.04", "claude  ghcr.io/x/claude"}},
 		{"networks", 4, []string{"inet  pasta"}},
-		{"devices", 5, []string{"gpu  nvidia.com/gpu=0"}},
-		{"attributes", 6, []string{"sealab.telemetry/facts  enabled"}},
-		{"variables", 7, []string{"HOME_DIR", "TOKEN"}},
-		{"daemons", 8, []string{"web  running  */5 * * * *  web.api, web.ui"}},
+		{"tethers", 5, []string{"/llm  out tls to api.example.com:443"}},
+		{"devices", 6, []string{"gpu  nvidia.com/gpu=0"}},
+		{"attributes", 7, []string{"sealab.telemetry/facts  enabled"}},
+		{"variables", 8, []string{"HOME_DIR", "TOKEN"}},
+		{"daemons", 9, []string{"web  running  */5 * * * *  web.api, web.ui"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sim := holdScreen(t, holdRealm, 100, 30)

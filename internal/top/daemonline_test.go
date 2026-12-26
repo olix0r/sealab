@@ -114,7 +114,7 @@ func TestAWaitingDaemonKeepsItsLine(t *testing.T) {
 func TestTheKeysOfARunningDaemonOpenItsTask(t *testing.T) {
 	h := teamHost()
 	h.tasks = `{"tasks":[
-	 {"id":"tttt0001","realm":"team","below":"dddd0001","state":"running","started_at":"2026-12-14T10:00:00Z","trace_id":"` + strings.Repeat("a", 32) + `"}],
+	 {"id":"tttt0001","realm":"team","below":"dddd0001","state":"running","network":"inet","started_at":"2026-12-14T10:00:00Z","trace_id":"` + strings.Repeat("a", 32) + `"}],
 	 "daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"running","task":"tttt0001","network":"inet"}]}`
 	s := rextest.New(t, "")
 	socket := serveHost(t, h)

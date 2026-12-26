@@ -1091,8 +1091,8 @@ func dash(s string) string {
 }
 
 // networkOf is the text of the column NET: "-" for a task or a daemon with no
-// network. For a realm it is heldNetwork, or empty when the realm holds none:
-// the key i names them. It is empty for the line of the task that the view runs
+// network and no tether. For a realm it is heldNetwork, heldTether or both, or
+// empty when the realm holds none: the key i names them. It is empty for the line of the task that the view runs
 // in, which the lists lack.
 func (l line) networkOf() string {
 	switch {
