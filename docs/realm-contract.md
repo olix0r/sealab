@@ -506,7 +506,7 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 - No network is a wall against the host.
   With `pasta`, a task reaches the internet, and addresses of the host such as that of a VPN interface or of a podman bridge; no option closes them.
   It does not reach the host's main address or the host's loopback, except for the ports that `-T,PORT` and `-U,PORT` give it.
-  `docs/reference/realms.md`, "A realm's networks", says what each option opens.
+  `docs/reference/realms.md`, "Networks of the host", says what each option opens.
   `--map-guest-addr,none` closes 169.254.1.2, an address of the host, and no other. podman still writes the name `host.containers.internal` for one of the host's addresses in the task's `/etc/hosts`.
   With a podman bridge, a task reaches the internet, 169.254.1.2 and `host.containers.internal`. With a bridge that podman made with `--internal`, it reaches nothing outside the bridge.
   Whether a task reaches the other machines of the host's local network is not known.

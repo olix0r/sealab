@@ -38,6 +38,31 @@ An update without Nix has these steps, in the directory of the checkout.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
 
+## 2026-12-26: A tether is the one documented way to a network
+
+### New
+
+`docs/reference/install.md`, "Tethers", walks the first tether; `--network` still works.
+
+### Do
+
+On a host with `rasta`, move each daemon that `sealab daemon list` shows with a network in NETWORK to a tether.
+A daemon whose tasks reach other tasks on a podman network keeps it: no tether does that.
+1. For each host that a daemon calls, give the root a tether (`docs/reference/inference.md`, "The network", has the hosts of the inference services): `sealab realm bind --tether /net/NAME='out tls to HOST:443'`.
+2. Lend it down with `sealab realm bind REALM --tether /net/NAME`, from the top realm to the realm of the daemon.
+3. For each daemon: keep `sealab daemon show DAEMON --realm REALM --json` in a file, and see that a call answers.
+4. Run `sealab daemon remove DAEMON --realm REALM`, then `sealab daemon new` with no `--network`, and with the image, arguments, variables, names and other options of the file.
+   The removal also removes the ended tasks of the daemon and what they printed.
+5. Call again. If it fails, make the daemon again with `--network`, which is the way back.
+6. `sealab task output --tether TASK` names each refusal: it shows the hosts that a tether lacks.
+   For `pasta:-T,PORT`, use `out tcp to host:PORT` and dial `host.rasta.internal`; for `-u,PORT`, use `in udp PORT from SOURCE`.
+7. Then `sealab realm unbind REALM --network WORD` from the deepest realm up, and `sealab realm unbind --network WORD` for the root last.
+A tether that a running daemon has goes only after `sealab daemon stop`; `sealab daemon start` follows.
+
+### Stop using
+
+`--network` where a tether serves: a realm that holds both is not closed by default.
+
 ## 2026-12-26: The changes that an update asks for
 
 ### New

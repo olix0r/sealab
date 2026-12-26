@@ -524,14 +524,15 @@ systemctl --user start sealab-svc-jev.service
 Or run it as a daemon in a realm of its own, where the operator offers the key's directory as a volume:
 
 ```
-bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --network inet=pasta:--map-guest-addr,none
+bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev='out tls to api.typesafe.ai:443'
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
-bin/sealab realm new jev --image svc=jev --attr sealab.telemetry/facts=enabled --network inet --volume jev.key:key:ro
-bin/sealab daemon new jev --realm jev --serve jev --network inet svc -- --name jev --key /vol/key/key
+bin/sealab realm new jev --image svc=jev --attr sealab.telemetry/facts=enabled --tether /net/jev --volume jev.key:key:ro
+bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
 bin/sealab realm bind --bind jev=jev/jev
 ```
 
 Every task of that realm reads the key, so the realm holds this daemon alone.
+A host without `rasta` gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
 Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
 The program uses the certificate authorities of its image, which are those of the host that built it.
 
@@ -799,7 +800,8 @@ The Linker and the Runner have no network, and the inference service needs one.
 The llama service has none.
 The service's unit uses podman's default network, and that network lets the container connect to any host.
 Rootless podman offers no simple limit to one host: pasta has no list of allowed destinations, and a podman network is either open or internal, with no way out at all.
-The limit to the provider's host (`api.anthropic.com`, `api.openai.com`, `chatgpt.com` for an account login of the OpenAI service, `daily-cloudcode-pa.googleapis.com` for the Antigravity service, `api.typesafe.ai` for the Jev service, or `tinker.thinkingmachines.dev` for the Tinker service) on port 443 is therefore a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
+A service that runs as a daemon can have a tether to its provider alone, and a unit of the host cannot (`docs/reference/realms.md`, "A realm's tethers").
+For a unit, the limit to the provider's host (`api.anthropic.com`, `api.openai.com`, `chatgpt.com` for an account login of the OpenAI service, `daily-cloudcode-pa.googleapis.com` for the Antigravity service, `api.typesafe.ai` for the Jev service, or `tinker.thinkingmachines.dev` for the Tinker service) on port 443 is therefore a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
 A process that took over the service could connect anywhere.
 
 ## Install a service

@@ -244,11 +244,17 @@ func TestCheckTellsATextOfATetherAsADifference(t *testing.T) {
 }
 
 // runExample runs each command of the first block below heading in the
-// reference on a new host. It returns the host and the output of each command,
-// by its noun and verb.
+// reference of realms on a new host. It returns the host and the output of each
+// command, by its noun and verb.
 func runExample(t *testing.T, heading string) (*testHost, map[string]string) {
 	t.Helper()
-	doc, err := os.ReadFile("../../docs/reference/realms.md")
+	return runExampleOf(t, "realms.md", heading)
+}
+
+// runExampleOf is runExample for a file of the reference.
+func runExampleOf(t *testing.T, file, heading string) (*testHost, map[string]string) {
+	t.Helper()
+	doc, err := os.ReadFile("../../docs/reference/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,6 +320,16 @@ func TestTheExampleOfATetherOfThreeRulesRuns(t *testing.T) {
 		` +out udp to region2.v2.argotunnel.com:7844`, ` +out tls to 1.1.1.1:853`)
 	want := []string{"out tls to 1.1.1.1:853", "out udp to region1.v2.argotunnel.com:7844", "out udp to region2.v2.argotunnel.com:7844"}
 	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Tethers, want) {
+		t.Errorf("the starts are %+v", got)
+	}
+}
+
+// Each command of the first tether of the install runs, and its task has the
+// tether and no network.
+func TestTheFirstTetherOfTheInstallRuns(t *testing.T) {
+	h, _ := runExampleOf(t, "install.md", "#### The first tether")
+	want := []string{"out tcp to example.com:80"}
+	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Tethers, want) || got[0].Network != "" {
 		t.Errorf("the starts are %+v", got)
 	}
 }

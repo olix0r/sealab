@@ -80,7 +80,7 @@ RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked \
 The first build fetches the crates that `bridge/Cargo.lock` names, and a build with those crates in `CARGO_HOME` runs with no network.
 The tests run two ends in one process over the loopback, with unix sockets in the directory of temporary files, and use no other network.
 The second command links the C library statically, so the binary runs in an image with no library, such as `images/bridge/Containerfile` builds.
-`bridge/try.sh` is the end-to-end run, in a realm with two network words (see its head).
+`bridge/try.sh` is the end-to-end run, in a realm with two tethers (see its head).
 When `SEALAB_TEST_BRIDGE` names the built binary, the tests of `internal/linker` that join two Linkers with a bridge run two of it over the loopback, in the place of a copy of bytes:
 
 ```

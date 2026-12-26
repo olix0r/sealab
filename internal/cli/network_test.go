@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -91,13 +94,13 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 		{"realm bind", realmBindHelp, "A tether is a path with a text of one or more rules"},
 		{"realm new", realmNewHelp, "--network WORD[=SOURCE]"},
 		{"realm new", realmNewHelp, "Two realms on one podman network reach each other"},
-		{"realm new", realmNewHelp, "sealab realm new team --network inet --device gpu"},
+		{"realm new", realmNewHelp, "sealab realm new team --tether /llm --device gpu"},
 		{"realm new", realmNewHelp, "pasta:-u,PORT opens UDP port PORT of the host"},
 		{"realm new", realmNewHelp, "pasta:-U,PORT gives the task UDP port PORT of the host's loopback"},
 		{"realm show", realmShowHelp, "images, networks, "},
 		{"realm show", realmShowHelp, "images, its networks, "},
 		{"realm bind", realmBindHelp, "--network WORD[=SOURCE]"},
-		{"realm bind", realmBindHelp, "sealab realm bind --network inet=pasta:--map-guest-addr,none"},
+		{"realm bind", realmBindHelp, "sealab realm bind --tether /llm='out tls to api.anthropic.com:443'"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is pasta, or pasta:OPTION,OPTION"},
 		{"realm bind", realmBindHelp, "-u,PORT, which opens UDP port PORT of the host to the task"},
 		{"realm bind", realmBindHelp, "-U,PORT, which gives the task UDP port PORT of the host's loopback"},
@@ -113,8 +116,8 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 		{"view realm", viewRealmHelp, "images, networks, tethers, devices"},
 		{"the guide", core, "A task has the network that it names"},
 		{"the guide", core, "volumes, images, networks, "},
-		{"the task topic", task, "`--network WORD` gives a task one network of its realm"},
-		{"the realm topic", realm, "`--network WORD=SOURCE`"},
+		{"the task topic", task, "Each `--device WORD` gives a task one device of its realm."},
+		{"the realm topic", realm, "`--tether PATH` lends a tether"},
 		{"the skill", skillText, "a container with no network by default"},
 	} {
 		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
@@ -130,6 +133,78 @@ func TestTheHelpOfRealmBindNamesEachUDPOptionOnce(t *testing.T) {
 	for _, option := range []string{"-u,PORT", "-U,PORT"} {
 		if n := strings.Count(unbroken(realmBindHelp), option); n != 1 {
 			t.Errorf("the help of realm bind names %s %d times, want once", option, n)
+		}
+	}
+}
+
+// networkWord is a way to a network that is no tether.
+var networkWord = regexp.MustCompile(`--network\b|\bpasta:|\binet\b|\blan=`)
+
+// Tethers are the one way to a network that the examples show. A task of a
+// realm is given a network by a word in one place, "Networks of the host", for
+// a host without rasta. A unit of the host is no task, so it takes --network.
+func TestNoExampleGivesATaskANetworkByAWord(t *testing.T) {
+	check := func(name, text string) {
+		text = regexp.MustCompile(`\\\n\s*`).ReplaceAllString(text, " ")
+		for line := range strings.Lines(text) {
+			if networkWord.MatchString(line) && !strings.Contains(line, "host unit") {
+				t.Errorf("%s: %s", name, strings.TrimSpace(line))
+			}
+		}
+	}
+	files, err := filepath.Glob("../../docs/reference/*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no reference: %v", err)
+	}
+	for _, f := range append(files, "../../README.md", "../../bridge/try.sh") {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		if strings.HasSuffix(f, ".sh") {
+			check(f, text)
+			continue
+		}
+		var blocks strings.Builder
+		var heading string
+		fenced := false
+		for line := range strings.Lines(text) {
+			switch {
+			case strings.HasPrefix(strings.TrimSpace(line), "```"):
+				fenced = !fenced
+			case !fenced && strings.HasPrefix(line, "## "):
+				heading = strings.TrimSpace(line)
+			case fenced && heading != "## Networks of the host":
+				blocks.WriteString(line)
+			}
+		}
+		check(f, blocks.String())
+	}
+	for _, noun := range nounOrder {
+		for _, v := range nouns[noun] {
+			_, examples, _ := strings.Cut(v.help, "\nExamples:\n")
+			examples, _, _ = strings.Cut(examples, "\nUsage:")
+			check("the help of "+v.name(), examples)
+		}
+	}
+	check("the guide", wholeGuide())
+}
+
+// "Networks of the host" says that a network is beside the tethers.
+func TestTheSectionOnNetworksSaysThatANetworkLeavesTheTethersAside(t *testing.T) {
+	b, err := os.ReadFile("../../docs/reference/realms.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(b), "\n## Networks of the host\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, s := range []string{
+		"A start that names a network has that network, and leaves the realm's tethers aside.",
+		"So a realm that holds a network and a tether is not closed by default",
+	} {
+		if !ok || !strings.Contains(section, s) {
+			t.Errorf("the section does not say %q", s)
 		}
 	}
 }

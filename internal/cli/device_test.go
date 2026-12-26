@@ -46,7 +46,7 @@ func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
 	_, realm, _ := run("skill", "realm")
 	for _, c := range []struct{ name, text, want string }{
 		{"realm new", realmNewHelp, "--device WORD[=SOURCE]"},
-		{"realm new", realmNewHelp, "sealab realm new team --network inet --device gpu"},
+		{"realm new", realmNewHelp, "sealab realm new team --tether /llm --device gpu"},
 		{"realm new", realmNewHelp, "No limit bounds the memory of a device."},
 		{"realm show", realmShowHelp, "images, networks, devices, volumes and environment"},
 		{"realm show", realmShowHelp, "images, its networks, its devices, its volumes"},
@@ -62,8 +62,8 @@ func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
 		{"top", topViewHelp, "the networks, the tethers and\nthe devices of a line"},
 		{"the guide", core, "Only a device other than /dev/kvm makes its root writable"},
 		{"the guide", core, "volumes, images, networks, devices, and each service"},
-		{"the task topic", task, "`--network WORD` gives a task one network of its realm, in place of its tethers, and each `--device WORD` a device."},
-		{"the realm topic", realm, "`--image WORD=SOURCE`, `--network WORD=SOURCE` and `--device WORD=SOURCE` give a realm below a word of its parent's."},
+		{"the task topic", task, "Each `--device WORD` gives a task one device of its realm."},
+		{"the realm topic", realm, "`--tether PATH` lends a tether, and `--image WORD=SOURCE` and `--device WORD=SOURCE` a word, of its parent's."},
 	} {
 		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
 			t.Errorf("%s does not say %q", c.name, c.want)

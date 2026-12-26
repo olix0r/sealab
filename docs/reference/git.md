@@ -112,42 +112,28 @@ bin/sealab realm new top --bind git=git.sealab --volume main.src:src --workdir /
 
 An install with Nix states the service in this form with the fragment `git` (`docs/reference/install.md`, "A fragment").
 
-Without `--socket`, the service serves as a task that serves the name, in a realm that holds the key, the state and a network or a tether that reaches the remote; here a daemon runs that task:
+Without `--socket`, the service serves as a task that serves the name, in a realm that holds the key, the state and a tether that reaches the remote; here a daemon runs that task, for a remote on the host itself:
 
 ```
 mkdir -p -m 0700 ~/.local/state/sealab/services/git.sealab
 bin/sealab realm bind --image git=localhost/sealab-svc-git:dev \
-  --network lan=pasta:-T,22
+  --tether /git/ssh='out tcp to host:22'
 bin/sealab volume new git.sealab.key --dir ~/.config/sealab/secrets/git.sealab
 bin/sealab volume new git.sealab.state --dir ~/.local/state/sealab/services/git.sealab
-bin/sealab realm new git-sealab --image svc=git --network lan \
-  --volume git.sealab.key:key:ro --volume git.sealab.state:state
-bin/sealab daemon new sealab --realm git-sealab --serve git.sealab --network lan svc -- \
-  --name git.sealab --key /vol/key/key --state /vol/state \
-  --remote src@localhost:sealab.git --allow 'refs/heads/dev/*'
-bin/sealab realm bind --bind git.sealab=git-sealab/git.sealab
-```
-
-- `pasta:-T,22` leads port 22 of the task's own `localhost` to the host's, for a remote on the host itself.
-  A remote on another host needs only a network such as `pasta:--map-guest-addr,none`.
-- Two services do not share a state: stop the unit before the daemon starts.
-- The realm holds the key, so give it no other name and no other task.
-
-For a remote on the host itself, a tether takes the place of the network (see `docs/reference/realms.md`, "A realm's tethers").
-The task then finds the host under `host.rasta.internal`, so `--address` gives SSH that name, and the remote stays as it is written.
-These commands take the place of `realm bind --network`, `realm new` and `daemon new` above:
-
-```
-bin/sealab realm bind --image git=localhost/sealab-svc-git:dev \
-  --tether /git/ssh='out tcp to host:22'
 bin/sealab realm new git-sealab --image svc=git --tether /git \
   --volume git.sealab.key:key:ro --volume git.sealab.state:state
 bin/sealab daemon new sealab --realm git-sealab --serve git.sealab svc -- \
   --name git.sealab --key /vol/key/key --state /vol/state \
   --remote src@localhost:sealab.git --address host.rasta.internal --allow 'refs/heads/dev/*'
+bin/sealab realm bind --bind git.sealab=git-sealab/git.sealab
 ```
 
-With the tether, the service reaches port 22 of the host and nothing else.
+- The tether reaches port 22 of the host and nothing else.
+  The task finds the host under `host.rasta.internal`, so `--address` gives SSH that name, and the remote stays as it is written.
+- For a remote on another host, give the tether that host, as `out tcp to example.org:22`, and give no `--address`.
+- Two services do not share a state: stop the unit before the daemon starts.
+- The realm holds the key, so give it no other name and no other task.
+- A host without `rasta` gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
 
 ## The key of SSH
 

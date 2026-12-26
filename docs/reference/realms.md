@@ -116,7 +116,7 @@ The root holds words that lead to images, networks and devices of the host, and 
 The operator gives them on the host, with `realm bind` and no realm named:
 
 ```
-bin/sealab realm bind --image base=localhost/sealab-base:dev --network inet=pasta:--map-guest-addr,none \
+bin/sealab realm bind --image base=localhost/sealab-base:dev \
     --device gpu=nvidia.com/gpu=0
 bin/sealab realm show
 ```
@@ -125,7 +125,7 @@ bin/sealab realm show
 `realm show` with no realm named prints the root on the host: each word with its source, each path, its tethers, its attributes, and the volumes that the host offers.
 A name that the root binds has the source `./REALM/.../NAME`, and a name of the host itself has `-`.
 
-- The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
+- The sources are those of "A realm's images", "Networks of the host" and "A realm's devices".
 - The root holds at most 64 words of images, and at most 16 of networks and 16 of devices.
 - A realm directly below the root takes no source of the host: `realm new team --image work=localhost/sealab-work:dev` is refused, and the message gives the command that the operator runs first, or the word of the root that leads to the source already.
 - A word is added at any time.
@@ -179,46 +179,6 @@ A source of the wrong form returns `invalid_argument`, and a word missing from t
 Both commands print the full name alone when the task's record has no `word`.
 The JSON of each command gives the full name in `image` and includes `word` when the task's record holds one.
 The realm's record holds each image as its maker gave it, and a restart and a reboot resolve the sources again (see `docs/reference/tasks.md`, "A reboot").
-
-## A realm's networks
-
-A realm has networks by words, as it has images, and a task of it has one of them when its start gives the word.
-A task whose start gives none has the realm's tethers, and has no network when the realm holds none (see "A realm's tethers").
-A maker gives them with `--network WORD[=SOURCE]`, at `realm new` and at `realm bind`, in the member `networks`:
-
-```
-bin/sealab realm bind --network inet=pasta:--map-guest-addr,none
-bin/sealab realm new dev --image base --network inet
-bin/sealab task run --realm dev --network inet base -- python3 -c 'import socket; print(socket.gethostbyname("example.com"))'
-```
-
-`--network WORD` is short for `--network WORD=WORD`: the source is a word of the realm above, or of the root.
-For the root, the source is one of these:
-
-- `pasta` gives each task a network of its own.
-  It takes options after a colon, joined by commas: `--map-guest-addr,none`, `--no-map-gw`, `-4`, `-T,PORT`, `-u,PORT` and `-U,PORT`.
-  `--map-guest-addr,none` closes the address 169.254.1.2 of the host.
-  `-T,PORT` lets the task reach that one TCP port of the host's loopback, as `pasta:-T,22` does for port 22: the task's own loopback, at PORT, leads to it.
-  Give `-T,PORT` no port at which the proxy of a task listens (`docs/reference/agents.md`, "The proxy"): `pasta` and the proxy would both take that TCP port in the task's container.
-  `-U,PORT` lets the task reach one UDP port of the host's loopback in the same way.
-  `-u,PORT` opens UDP port PORT of the host, on each of its addresses, to the task: every machine that reaches the host on that port reaches the task.
-  Two tasks that start with one source that has `-u,PORT` both run, and which of them gets a datagram is not defined.
-  A task that holds the word can so take the traffic of another task that has it: lend such a word to a realm that runs one task with it.
-- The name of a podman network of the host, which the operator makes with `podman network create`.
-  Every task on it reaches every other, whichever realms they are in.
-  A task reaches nothing outside a network that podman made with `--internal`.
-
-Any other source gets `invalid_argument`, such as `host`, `none` or `container:NAME`.
-
-No source is a wall against the host, and none gives the internet alone: a task on `pasta` reaches such addresses of the host as that of a VPN interface.
-The traffic does not pass through the Linker, which keeps no log of it.
-A realm that holds a network and `/sys/task` can run any image that it holds on that network: the word says what a task is for, and stops no task of the realm.
-`docs/realm-contract.md`, "A realm's networks", gives the rules and what a task reaches.
-
-The start of a task with a network waits until the host has a default route, and the task is `starting` until then.
-
-`sealab realm show` prints the realm's networks in a table with the columns `NETWORK` and `SOURCE`, and its table of tasks then has the column `NETWORK`.
-`task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` has them in the column `NET`.
 
 ## A realm's devices
 
@@ -299,7 +259,7 @@ Three things follow from the table:
 
 - A realm that holds a prefix only to lend it on gives each tether below it to its own tasks too.
   Above, a task of `models` reaches both providers.
-- A realm that holds a network word too has a way beside its tethers: each start in it can name the word.
+- A realm that holds a network word too has a way beside its tethers: each start in it can name the word ("Networks of the host").
   To make the tethers the only way out, lend the realm no network word.
 - An `in` rule claims a port of the host for one task.
   A second task of the realm that starts while the first runs fails, and its log names the port.
@@ -373,6 +333,51 @@ bin/sealab daemon show web --realm served
 
 `sealab realm remove served` stops the daemon and removes the realm.
 The tether `/serve/web` stays in the root, as in the example above.
+
+## Networks of the host
+
+Tethers are the way to give a task a network ("A realm's tethers").
+`--network` is for a host without `rasta`, and for tasks that reach each other on a podman network, which no rule of a tether does.
+A start that names a network has that network, and leaves the realm's tethers aside.
+So a realm that holds a network and a tether is not closed by default: each start in it can name the word.
+
+A realm has networks by words, as it has images, and a task of it has one of them when its start gives the word.
+A task whose start gives none has the realm's tethers, and has no network when the realm holds none.
+A maker gives them with `--network WORD[=SOURCE]`, at `realm new` and at `realm bind`, in the member `networks`:
+
+```
+bin/sealab realm bind --network inet=pasta:--map-guest-addr,none
+bin/sealab realm new dev --image base --network inet
+bin/sealab task run --realm dev --network inet base -- python3 -c 'import socket; print(socket.gethostbyname("example.com"))'
+```
+
+`--network WORD` is short for `--network WORD=WORD`: the source is a word of the realm above, or of the root.
+For the root, the source is one of these:
+
+- `pasta` gives each task a network of its own.
+  It takes options after a colon, joined by commas: `--map-guest-addr,none`, `--no-map-gw`, `-4`, `-T,PORT`, `-u,PORT` and `-U,PORT`.
+  `--map-guest-addr,none` closes the address 169.254.1.2 of the host.
+  `-T,PORT` lets the task reach that one TCP port of the host's loopback, as `pasta:-T,22` does for port 22: the task's own loopback, at PORT, leads to it.
+  Give `-T,PORT` no port at which the proxy of a task listens (`docs/reference/agents.md`, "The proxy"): `pasta` and the proxy would both take that TCP port in the task's container.
+  `-U,PORT` lets the task reach one UDP port of the host's loopback in the same way.
+  `-u,PORT` opens UDP port PORT of the host, on each of its addresses, to the task: every machine that reaches the host on that port reaches the task.
+  Two tasks that start with one source that has `-u,PORT` both run, and which of them gets a datagram is not defined.
+  A task that holds the word can so take the traffic of another task that has it: lend such a word to a realm that runs one task with it.
+- The name of a podman network of the host, which the operator makes with `podman network create`.
+  Every task on it reaches every other, whichever realms they are in.
+  A task reaches nothing outside a network that podman made with `--internal`.
+
+Any other source gets `invalid_argument`, such as `host`, `none` or `container:NAME`.
+
+No source is a wall against the host, and none gives the internet alone: a task on `pasta` reaches such addresses of the host as that of a VPN interface.
+The traffic does not pass through the Linker, which keeps no log of it.
+A realm that holds a network and `/sys/task` can run any image that it holds on that network: the word says what a task is for, and stops no task of the realm.
+`docs/realm-contract.md`, "A realm's networks", gives the rules and what a task reaches.
+
+The start of a task with a network waits until the host has a default route, and the task is `starting` until then.
+
+`sealab realm show` prints the realm's networks in a table with the columns `NETWORK` and `SOURCE`, and its table of tasks then has the column `NETWORK`.
+`task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` has them in the column `NET`.
 
 ## A realm's environment
 
@@ -461,7 +466,7 @@ The message names that realm.
 `realm unbind` takes away what its options name, and nothing else:
 
 ```
-bin/sealab realm unbind svc --network inet
+bin/sealab realm unbind svc --tether /llm
 bin/sealab realm unbind svc --image old --image older
 bin/sealab realm unbind --tether /net/example/udp1
 ```

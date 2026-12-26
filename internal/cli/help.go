@@ -93,7 +93,7 @@ device.
 Examples:
   sealab realm new team --bind /model/anthropic=/team.anthropic
   sealab realm new team --image agent --image tools=base
-  sealab realm new team --network inet --device gpu
+  sealab realm new team --tether /llm --device gpu
   sealab realm new team --tether /llm=/providers/anthropic
   sealab realm new team/helper --bind /model/anthropic --memory 512M
 
@@ -286,7 +286,6 @@ Examples:
   sealab realm bind --bind bot=bot/inbox
   sealab realm bind --bind bot=svc/bot/inbox
   sealab realm bind --image base=localhost/sealab-base:dev
-  sealab realm bind --network inet=pasta:--map-guest-addr,none
   sealab realm bind --device gpu=nvidia.com/gpu=0
   sealab realm bind --tether /llm='out tls to api.anthropic.com:443'
 
@@ -375,7 +374,7 @@ host a name, a word or a tether of the root. A call asks the Runner nothing.
 
 Examples:
   sealab realm unbind team --image base
-  sealab realm unbind team --network inet
+  sealab realm unbind team --tether /llm
   sealab realm unbind --tether /llm
   sealab realm unbind --bind bot
 

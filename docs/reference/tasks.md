@@ -7,8 +7,8 @@ A name is unique among the realms directly below one realm, or directly below th
 A realm holds services, images, networks, devices, volumes, attributes, tethers, an environment, a working directory and limits, and has no process of its own.
 A task is a program that runs in a realm, in a container with a read-only root.
 It writes in `/tmp` and in the realm's volumes, holds the realm's services under the same paths, and has no device unless its start names it.
-Its network is the one of the realm's that its start names (see `docs/reference/realms.md`, "A realm's networks").
-A task whose start names none has the realm's tethers, and has no network when the realm holds none (`docs/reference/realms.md`, "A realm's tethers").
+Its network is that of the realm's tethers, and it has none when the realm holds none (`docs/reference/realms.md`, "A realm's tethers").
+A start that names a network of the realm has that network instead (`docs/reference/realms.md`, "Networks of the host").
 The root of a task with a device other than `/dev/kvm` is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```

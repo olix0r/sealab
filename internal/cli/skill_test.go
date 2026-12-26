@@ -407,7 +407,7 @@ func TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories(t *testin
 	for _, s := range []string{
 		"Read what it printed, each stream to its own: `sealab task output helper`",
 		"Read until the task ends: `sealab task output --follow helper` asks again by itself.",
-		"`--network WORD` gives a task one network of its realm, in place of its tethers,",
+		"Each `--device WORD` gives a task one device of its realm.",
 		"The host holds 512 in all, and the one that ended first goes when one more ends.",
 	} {
 		if !strings.Contains(task, s) {

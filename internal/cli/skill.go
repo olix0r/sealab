@@ -122,7 +122,7 @@ func guideTopic(name string) (string, bool) {
 An error with the code unavailable can pass: call again.
 Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, give the program and its arguments.
 With no arguments, IMAGE uses its default command, if any.
-`+"`--network WORD`"+` gives a task one network of its realm, in place of its tethers, and each `+"`--device WORD`"+` a device.
+Each `+"`--device WORD`"+` gives a task one device of its realm.
 A task's --workdir wins; else it starts in its realm's working directory, else the image's.
 A task you run without --realm holds your names and ends with you.
 A task you run with --realm belongs to that realm, and with --detach it can continue after you end.
@@ -167,7 +167,7 @@ A server's facts need `+"`--attr sealab.telemetry/facts=enabled`"+` on its realm
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. A task has at most %[2]d such volumes.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your realm.
-`+"`--image WORD=SOURCE`"+`, `+"`--network WORD=SOURCE`"+` and `+"`--device WORD=SOURCE`"+` give a realm below a word of its parent's.
+`+"`--tether PATH`"+` lends a tether, and `+"`--image WORD=SOURCE`"+` and `+"`--device WORD=SOURCE`"+` a word, of its parent's.
 A top-level realm takes the root's: on the host, `+"`sealab realm bind --image WORD=FULL_NAME`"+` gives one.
 
 - Run in it: `+"`sealab task run --realm helper base -- sh -c 'pwd'`"+`

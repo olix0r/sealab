@@ -32,21 +32,24 @@ That task is the one that copies the static binary into it ("The peer realms and
 A directory of the host, with `--dir`, does not serve here as `mkdir` makes it: the image `base` runs as a user that is not the host's, and that user cannot write there.
 The volume holds the secret key, so lend it to the realm of the bridge alone.
 
-### The network words
+### The tethers
 
-On `apple`, the root gets a word for a network that forwards the UDP port of the host to the task:
-
-```
-sealab realm bind --network bridge=pasta:--map-guest-addr,none,-u,47842
-```
-
-On `us`, the root gets a word for a network that reaches the address of `apple`:
+On `apple`, the root gets a tether that admits datagrams from `us` on the UDP port:
 
 ```
-sealab realm bind --network bridge=pasta:--map-guest-addr,none
+sealab realm bind --tether /net/bridge='in udp 47842 from ADDRESS-OF-US'
 ```
 
-Each word gives its task the internet too (`docs/reference/realms.md`, "A realm's networks").
+On `us`, the root gets a tether that sends to the port of `apple`:
+
+```
+sealab realm bind --tether /net/bridge='out udp to ADDRESS-OF-APPLE:47842'
+```
+
+Each address is an IP address, and `ADDRESS-OF-US` is the one that `apple` sees.
+A `from` with one address refuses a peer whose address changes: give a prefix then, or `from public`.
+Each tether lets its task reach or hear that one place, and no other (`docs/reference/realms.md`, "A realm's tethers").
+Each host needs `rasta`, or else gives its bridge a network (`docs/reference/realms.md`, "Networks of the host").
 A firewall of `apple` must admit the UDP port 47842 from `us`.
 NixOS has a firewall by default, and this option opens the port:
 
@@ -54,7 +57,8 @@ NixOS has a firewall by default, and this option opens the port:
 networking.firewall.allowedUDPPorts = [ 47842 ];
 ```
 
-Give a word with a port to one realm, which runs one task with it: two tasks with one port both start, and one of them gets the packets.
+An `in` rule claims its port for one task: a second task that has the tether fails to start while the bridge runs.
+So give the tether to one realm, which runs the daemon of the bridge alone.
 
 ### The peer realms and the keys
 
@@ -62,7 +66,7 @@ Each host makes one realm for the other host.
 On `apple`, the realm `us` holds what `apple` lends, and nothing else:
 
 ```
-sealab realm new us --bind /apple/cider=/cider --image base --network bridge --volume bridge:bridge
+sealab realm new us --bind /apple/cider=/cider --image base --tether /net/bridge --volume bridge:bridge
 sealab task run --realm us base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
 sealab task run --realm us base -- /vol/bridge/sealab-bridge key --key /vol/bridge/apple.key
 ```
@@ -73,7 +77,7 @@ So the realm binds each service that it lends under that prefix: `/apple/cider`.
 On `us`, the realm `peers` holds the bridge:
 
 ```
-sealab realm new peers --image base --network bridge --volume bridge:bridge
+sealab realm new peers --image base --tether /net/bridge --volume bridge:bridge
 sealab task run --realm peers base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
 sealab task run --realm peers base -- /vol/bridge/sealab-bridge key --key /vol/bridge/us.key
 ```
@@ -87,7 +91,7 @@ The public key is no secret.
 On `apple`, the bridge connects each stream of the peer to the socket of its own task:
 
 ```
-sealab daemon new bridge --realm us --network bridge base -- \
+sealab daemon new bridge --realm us base -- \
   /vol/bridge/sealab-bridge --key /vol/bridge/apple.key --peer KEY-OF-US \
   --connect /run/sealab/sealab.sock --port 47842
 ```
@@ -95,7 +99,7 @@ sealab daemon new bridge --realm us --network bridge base -- \
 On `us`, the bridge serves the name `apple` and dials, and the root binds the realm of the bridge:
 
 ```
-sealab daemon new apple --realm peers --serve apple --local --network bridge base -- \
+sealab daemon new apple --realm peers --serve apple --local base -- \
   /vol/bridge/sealab-bridge --key /vol/bridge/us.key --peer KEY-OF-APPLE \
   --listen /run/sealab/serve/apple.sock --peer-addr ADDRESS-OF-APPLE:47842
 sealab realm bind --bind /peers=./peers
@@ -174,7 +178,10 @@ sealab realm new work --bind /sys/realm=/peers/far/sys/realm --bind /sys/task=/p
 The command line then works there: a task of `work` runs `sealab realm new` and `sealab task run`, and they act on the lending host.
 
 Whoever holds the key of the peer then runs programs on this host, within that realm.
-Give that realm the images, networks, volumes and limits that the other host may use, and no more.
+Give that realm the images, volumes and limits that the other host may use, and no more.
+
+A task that starts in `us` itself gets the tether of the bridge, and fails while the bridge holds the port.
+So the other host runs each task with `--realm`, in a realm that it makes below `us`.
 
 When the link drops, an attached `sealab task run` ends with `unavailable`, and the lending Linker stops its task.
 A detached task runs on.
@@ -222,7 +229,7 @@ Each command of a task or of a daemon has `bridge-image --` in the place of `bas
 
 The program runs as the user 1000 of its container, as a task of `base` does, and not as the root: it takes datagrams from any sender.
 
-`nix/nixos-test.nix` joins its two machines by commands of this form: a task of one machine calls a service of the other.
+`nix/nixos-test.nix` joins its two machines with this image, over networks of the hosts (`docs/reference/realms.md`, "Networks of the host"): a task of one machine calls a service of the other.
 
 ## What the far side sees
 
@@ -324,6 +331,7 @@ When that address is the one that the peer already sends to, the peer learns not
 - `--lookup` publishes the public key with the URL of the relay of `--relay` and the addresses of the UDP socket to the lookup service of n0, the makers of iroh, and asks it for the addresses of the peer.
 
 With either option, the program resolves names with the DNS of its task and with no other resolver.
+The tether of the bridge then needs a rule for each place that the option uses, and `sealab task output --tether TASK` names each refusal.
 
 ### What a sender with no key can do
 

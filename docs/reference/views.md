@@ -20,7 +20,7 @@ A pane too narrow for every column drops DEV first, then NET, IMAGE, ID, MODEL, 
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task starts or runs is found also by the id of that task.
 A text with a mark finds a name as the tree writes it, as `svc/`, `&bot` or `jev&`.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`, and one whose task starts shows `star`.
-NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells.
+NET is the word of the network of a task or a daemon, in at most 12 cells.
 A task or a daemon with tethers and no network has the word `tether` there, and `-` says that it has neither a network nor a tether.
 A task has tethers when its start named no network and its realm held one then, and a daemon that waits has them when its next task gets them (see `docs/reference/realms.md`, "A realm's tethers").
 DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
