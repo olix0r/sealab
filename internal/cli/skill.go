@@ -147,7 +147,7 @@ The host holds 512 in all, and the one that ended first goes when one more ends.
 A task's standard error is its log, and its standard output is its result, and the final message of a harness is on its standard output.
 A task that was asked for a result prints it on its standard output.
 
-`+"`sealab task run`"+` sends your standard input to the task, gives its output and log as the command's own, and keeps its output.
+`+"`sealab task run`"+` sends your standard input to the task with `+"`-i`"+` alone, gives its output and log as the command's own, and keeps its output.
 `+"`sealab task run --detach`"+` gives the task no input, prints its id, and returns.
 
 The Runner keeps the first %[1]d bytes of a task's standard output unless its unit sets another limit, and `+"`sealab task output`"+` exits 1 if the result was cut.

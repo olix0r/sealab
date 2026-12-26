@@ -131,7 +131,7 @@ func TestTheCommandLineWorksThroughAServer(t *testing.T) {
 	// is not marked as one that does not answer.
 	wantAbsent(t, "realm show sub", must("realm", "show", "sub"), "does not answer")
 	wantContains("realm show sub --json", must("realm", "show", "sub", "--json"), `"name":"sub"`, `"name":"/sys/task"`, `"to":"/far/sys/task"`)
-	code, out, errb := runInAt(filepath.Join(near.realms, me, "sealab.sock"), "ping\n", "task", "run", "--realm", "sub", "echo")
+	code, out, errb := runInAt(filepath.Join(near.realms, me, "sealab.sock"), "ping\n", "task", "run", "-i", "--realm", "sub", "echo")
 	if code != 7 || out != "from far\nping\n" || !strings.Contains(errb, "to the log\n") || !strings.Contains(errb, "exit 7") {
 		t.Fatalf("task run: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
@@ -170,7 +170,7 @@ func TestAnAttachedTaskEndsWhenTheServerInTheMiddleGoes(t *testing.T) {
 	defer stdin.Close()
 	f := &followRun{done: make(chan int, 1)}
 	go func() {
-		f.done <- Run([]string{"task", "run", "--realm", "sub", "stays"}, in, &f.out, &f.errb, at(filepath.Join(near.realms, me, "sealab.sock")))
+		f.done <- Run([]string{"task", "run", "-i", "--realm", "sub", "stays"}, in, &f.out, &f.errb, at(filepath.Join(near.realms, me, "sealab.sock")))
 	}()
 	waitUntilCLI(t, func() bool { return f.out.String() == "here\n" })
 	io.WriteString(stdin, "ping\n")
@@ -202,7 +202,7 @@ func TestAnAttachedTaskThroughAServerEndsWithItsTask(t *testing.T) {
 	defer stdin.Close()
 	f := &followRun{done: make(chan int, 1)}
 	go func() {
-		f.done <- Run([]string{"task", "run", "--realm", "sub", "--label", "ends", "stays"}, in, &f.out, &f.errb, at(filepath.Join(near.realms, me, "sealab.sock")))
+		f.done <- Run([]string{"task", "run", "-i", "--realm", "sub", "--label", "ends", "stays"}, in, &f.out, &f.errb, at(filepath.Join(near.realms, me, "sealab.sock")))
 	}()
 	waitUntilCLI(t, func() bool { return f.out.String() == "here\n" })
 	io.WriteString(stdin, "ping\n")

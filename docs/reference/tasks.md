@@ -14,7 +14,7 @@ The root of a task with a device other than `/dev/kvm` is not read-only (see `do
 ```
 bin/sealab realm new team-work --bind /model/anthropic=/main.anthropic --bind /sys/task --memory 4G \
     --image agent --image base
-bin/sealab task run --realm team-work agent -- claude 'the task' < /dev/null
+bin/sealab task run --realm team-work agent -- claude 'the task'
 bin/sealab task run --detach --realm team-work --label probe base -- \
   sh -c 'curl -s --unix-socket /run/sealab/sealab.sock http://sealab/'
 bin/sealab task wait --realm team-work probe
@@ -149,7 +149,13 @@ When the ends do not land in time, it prints `task REF stopping`: the stop goes 
 `task remove` clears a task that has ended, with what it printed, each task that it ran without `--realm`, and what is below those, and refuses one that runs, also one whose own stop has not landed: stop it first, and wait.
 When the task has ended and a task below it still runs, `task remove` records the removal and can fail with `unavailable`, and the removal goes on.
 
-`task run` runs a tool: it starts a task in one HTTP/2 call, sends its standard input to the task, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
+`task run` runs a tool: it starts a task in one HTTP/2 call, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
+With `-i`, or `--stdin`, it sends its standard input to the task, and gives no terminal.
+Without `-i`, it reads nothing from its standard input, and the task finds its input at its end at once.
+So a pasted block, a script in a pipe and a `while read` loop keep their next lines.
+When the standard input is then a file with bytes that nothing has read, `task run` says on standard error that it did not send them, and goes on.
+For a pipe it says nothing, because an intended pipe looks the same as the script that a shell reads.
+`-i` with `--detach` is a usage error: a detached task gets no input.
 The Runner keeps the output as for any task, within its limit, 1 MiB by default, and the command gives every byte, so a cut of the kept result changes no status.
 In text mode, standard error holds what the task wrote on its standard error, and, for a task that did not end as `exited`, the line of the end, as `task wait` prints it, which names the task's id.
 For a text result, `x=$(sealab task run ...)` captures that text with trailing newlines removed.

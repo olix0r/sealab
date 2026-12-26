@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,16 +32,20 @@ func taskVerbs() []*verb {
 	bindHint := "a task holds the names of its realm, which \"sealab realm bind\" adds"
 	limitHint := "the realm of a task sets its limits, at \"sealab realm new\""
 	waitHint := "\"sealab task run\" waits for its task, and --detach starts the task and returns"
+	lettersHint := "letters do not combine, and a task gets no terminal: -i, --stdin sends standard input"
 	return []*verb{
 		{command{noun: "task", verb: "run",
-			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "serve": multiFlag, "local": boolFlag},
+			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "serve": multiFlag, "local": boolFlag, "stdin": boolFlag},
 			hints: map[string]string{
 				"image": "IMAGE is an argument", "args": argsHint, "arg": argsHint,
 				"services": bindHint, "service": bindHint, "bind": bindHint,
 				"memory": limitHint, "processes": limitHint, "memory-max": limitHint,
-				"for":        "--for is a flag of \"sealab task wait\"",
-				"wait":       waitHint,
-				"foreground": waitHint,
+				"for":         "--for is a flag of \"sealab task wait\"",
+				"wait":        waitHint,
+				"foreground":  waitHint,
+				"interactive": "-i, --stdin sends standard input to the task, which gets no terminal",
+				"it":          lettersHint,
+				"ti":          lettersHint,
 			}}, taskRunHelp, taskRun},
 		{command{noun: "task", verb: "list", flags: map[string]kind{"follow": boolFlag}}, taskListHelp, taskList},
 		{command{noun: "task", verb: "show"}, taskShowHelp, taskShow},
@@ -294,6 +299,10 @@ func taskRun(c *client, a *args) error {
 		return err
 	}
 	detach := a.bools["detach"]
+	stdin := a.bools["stdin"]
+	if stdin && detach {
+		return usagef("--stdin goes without --detach: a detached task gets no input")
+	}
 	if !detach && c.json {
 		return usagef("--json goes with --detach: without it the task's standard output is the answer")
 	}
@@ -324,8 +333,15 @@ func taskRun(c *client, a *args) error {
 		Serve   []string          `json:"serve,omitempty"`
 		Local   bool              `json:"local,omitempty"`
 	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"]}
+	if !stdin && unsent(c.stdin) {
+		fmt.Fprintln(c.stderr, "sealab: standard input not sent to the task; -i sends it, without --detach")
+	}
 	if !detach {
-		return c.run(in)
+		var input io.Reader
+		if stdin {
+			input = c.stdin
+		}
+		return c.run(in, input)
 	}
 	// The start goes on for startGrace after an interrupt, so that the
 	// command can say which task started.
@@ -351,13 +367,33 @@ func taskRun(c *client, a *args) error {
 	return c.write(printRaw(c.stdout, []byte(out.ID)))
 }
 
+// unsent reports whether stdin is a file with bytes that nothing has read, as
+// "< FILE" gives it. It reads no byte: it asks for the size and the offset.
+//
+// A pipe is no such file, with or without bytes in it: the pipe that a caller
+// means for the task looks the same as the one that a shell reads its script
+// from, so a line for a pipe is often wrong. Do not add it.
+func unsent(stdin io.Reader) bool {
+	f, ok := stdin.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	at, err := f.Seek(0, io.SeekCurrent)
+	return err == nil && at == 0
+}
+
 // run calls Run with in, on HTTP/2 by prior knowledge. The
-// body is the object and then the command's standard input. The answer is
+// body is the object and then input, which is nil for a task with no input.
+// The answer is
 // frames: the command copies output to standard output and log to standard
 // error as they arrive, and ends with the task's status. An error before the
 // head means that no task ran. An answer that ends before a status or an error
 // frame is unavailable: the call broke, and the task's id says which task.
-func (c *client) run(in any) error {
+func (c *client) run(in any, input io.Reader) error {
 	sock, err := c.socket()
 	if err != nil {
 		return err
@@ -367,8 +403,8 @@ func (c *client) run(in any) error {
 		return err
 	}
 	body := io.Reader(bytes.NewReader(append(line, '\n')))
-	if c.stdin != nil {
-		body = io.MultiReader(body, c.stdin)
+	if input != nil {
+		body = io.MultiReader(body, input)
 	}
 	// The request has its own context. Closing the answer waits for the
 	// writer of the request body, which can wait on standard input: only the

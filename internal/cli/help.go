@@ -464,17 +464,19 @@ a task of a realm with tethers reaches what the tethers lead to, and nothing
 else.
 "sealab realm show NAME" lists the words for --realm NAME, and
 "sealab realm show" lists those of the caller's realm. Without --detach, the
-task ends with the command: standard input goes to the task, its output and log
-come to standard output and standard error as the task writes them, and the
-command exits with the task's status. When the task did not exit 0, its end
-line comes last on standard error. An interrupt of the command ends the task.
-With --detach, the task outlives the command and has no input, and the command
-prints its id; --json goes with --detach alone. ARG... is what the image runs:
-in sealab's images, a program and its arguments, such as a harness and its task.
+task ends with the command: its output and log come to standard output and
+standard error as the task writes them, and the command exits with the task's
+status. When the task did not exit 0, its end line comes last on standard error.
+An interrupt of the command ends the task. The command reads its standard input,
+and sends it to the task, with -i alone; -i gives no terminal. With --detach,
+the task outlives the command and has no input, and the command prints its id;
+--json goes with --detach alone. ARG... is what the image runs: in sealab's
+images, a program and its arguments, such as a harness and its task.
 
 Examples:
   sealab task run base -- sh -c 'echo hello'
   sealab task run --realm dev base -- tar c -C /vol/src . > src.tar
+  sealab task run -i --realm dev base -- tar x -C /vol/src < src.tar
   sealab task run --detach --label helper agent -- claude 'Fix the test'
   sealab task run agent -- agy 'Fix the test'
 
@@ -483,6 +485,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm to run in; required on the host
+  -i, --stdin       send standard input to the task; not with --detach
   -d, --detach      start the task and print its id; the task outlives the
                     command and has no input
   -l, --label NAME  a handle for the task; it stays taken until the task is

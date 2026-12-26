@@ -55,7 +55,7 @@ type args struct {
 var common = map[string]kind{"json": boolFlag, "realm": valueFlag, "help": boolFlag, "h": boolFlag}
 
 // short maps the letter of a short option to its long name.
-var short = map[string]string{"r": "realm", "f": "follow", "d": "detach", "l": "label"}
+var short = map[string]string{"r": "realm", "f": "follow", "d": "detach", "l": "label", "i": "stdin"}
 
 // parse reads the arguments of a command. A flag may come before or after
 // the arguments. "-NAME" is read as "--NAME", and a lone "-" is an argument.

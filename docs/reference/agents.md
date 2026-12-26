@@ -648,7 +648,7 @@ The operator makes the volume once, and copies the proxy into it after each fill
 bin/sealab volume new main.gomod
 bin/sealab realm new gomod-fill --image base --volume main.gomod:gomod
 tar -C DIR/proxy -c . | \
-    bin/sealab task run --realm gomod-fill base -- tar -x -C /vol/gomod
+    bin/sealab task run -i --realm gomod-fill base -- tar -x -C /vol/gomod
 ```
 
 A realm that builds holds the volume read-only, and four variables of its environment lead `go` to it:

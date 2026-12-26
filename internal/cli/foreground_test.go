@@ -85,15 +85,15 @@ func TestTaskRunGivesTheLogOfATaskThatExitedOnStandardError(t *testing.T) {
 	}
 }
 
-// The command's standard input is the task's, and its end is the task's end of
-// input.
+// With -i, the command's standard input is the task's, and its end is the
+// task's end of input.
 func TestTaskRunSendsStandardInputToTheTask(t *testing.T) {
 	h := runHost(t)
 	h.runner.plan["localhost/echo:dev"] = memPlan{echo: true, exit: exitCode(0)}
 	h.must(t, "realm", "bind", "--image", "echo=localhost/echo:dev")
 	h.must(t, "realm", "new", "echoes", "--bind", "sealab.task", "--image", "echo")
 	var out, errb syncBuffer
-	code := Run([]string{"task", "run", "--realm", "echoes", "echo"}, strings.NewReader("from stdin\n"), &out, &errb, at(h.root))
+	code := Run([]string{"task", "run", "-i", "--realm", "echoes", "echo"}, strings.NewReader("from stdin\n"), &out, &errb, at(h.root))
 	if code != 0 || out.String() != "from stdin\n" || errb.String() != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
@@ -280,7 +280,7 @@ func runWithOpenInput(t *testing.T, h *testHost, image string) (int, string, str
 	var out, errb syncBuffer
 	done := make(chan int, 1)
 	go func() {
-		done <- Run([]string{"task", "run", "--realm", "daftpunk", image}, openInput(t), &out, &errb, at(h.root))
+		done <- Run([]string{"task", "run", "-i", "--realm", "daftpunk", image}, openInput(t), &out, &errb, at(h.root))
 	}()
 	select {
 	case code := <-done:

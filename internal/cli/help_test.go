@@ -684,7 +684,7 @@ func TestTheHelpSaysThatTaskRunTakesAWordAndWhatListAndShowPrint(t *testing.T) {
 	if !strings.Contains(run, `IMAGE, a word of the target realm's images, in a container`) || strings.Contains(run, "full name") {
 		t.Errorf("task run --help does not take a word alone:\n%s", taskRunHelp)
 	}
-	for _, example := range []string{"sealab task run --detach --label helper agent -- claude 'Fix the test'", "sealab task run base -- sh -c 'echo hello'", "sealab task run --realm dev base -- tar c -C /vol/src . > src.tar"} {
+	for _, example := range []string{"sealab task run --detach --label helper agent -- claude 'Fix the test'", "sealab task run base -- sh -c 'echo hello'", "sealab task run --realm dev base -- tar c -C /vol/src . > src.tar", "sealab task run -i --realm dev base -- tar x -C /vol/src < src.tar"} {
 		if !strings.Contains(taskRunHelp, example) {
 			t.Errorf("task run --help lacks the example %q:\n%s", example, taskRunHelp)
 		}
@@ -706,12 +706,13 @@ func TestTheHelpSaysThatTaskRunTakesAWordAndWhatListAndShowPrint(t *testing.T) {
 }
 
 // The description of task run says what goes where without --detach: the input
-// to the task, and the task's output and log to the command's standard output
-// and standard error.
+// to the task with -i alone, and the task's output and log to the command's
+// standard output and standard error.
 func TestTheHelpOfTaskRunNamesTheInputTheOutputTheLogAndTheStatusWithoutDetach(t *testing.T) {
 	help := strings.Join(strings.Fields(taskRunHelp), " ")
 	for _, want := range []string{
-		"Without --detach, the task ends with the command: standard input goes to the task,",
+		"Without --detach, the task ends with the command:",
+		"The command reads its standard input, and sends it to the task, with -i alone; -i gives no terminal.",
 		"output and log come to standard output and standard error",
 		"the command exits with the task's status",
 		"An interrupt of the command ends the task.",

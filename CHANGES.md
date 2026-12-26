@@ -41,6 +41,31 @@ An update without Nix has these steps, in the directory of the checkout.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
 
+## 2026-12-26: `sealab task run` sends its input only with `-i`
+
+### New
+
+`sealab task run -i`, or `--stdin`, sends the standard input of the command to the task.
+Without it the command reads nothing from its standard input, and the task finds its input at its end at once.
+So a pasted block, a script in a pipe and a `while read` loop keep their next lines, and no call needs `< /dev/null`.
+When the standard input is a file with bytes that nothing has read yet, the command says on standard error that it did not send them, and goes on.
+For a pipe it says nothing.
+
+### Do
+
+A `task run` that gets a file or a pipe needs `-i` now: without it, `cat > FILE` in a task writes an empty file, and `python3 -` and `sh -s` run nothing, each with status 0.
+1. Find the calls in your scripts: `grep -rnE -B1 -A3 'sealab[^|]* task run' DIR`.
+   Look for a `|` before the call, also at the end of the line above it, and for a `<` after it, also on a line that `\` continues.
+   The command does not find a call through a variable, such as `$S task run`, or one that a program makes from a list of words.
+   Neither a `|` nor a `<` marks a call that reads the input of its script or function, as in `backup | ./restore.sh`: read what each script gives to its tasks.
+2. Give each of them `-i` when you install the new `sealab`: an older one refuses it.
+3. Build each image that holds `sealab` again: an older one refuses `-i`, and a task that calls `sealab task run -i` in it fails.
+   Until then, a `sealab task run` in a task of the old image sends its input as before.
+
+### Going back
+
+An older `sealab` refuses `-i`: take it out of your scripts again.
+
 ## 2026-12-26: `rasta` is `sealab-tether`, and comes with sealab
 
 ### New

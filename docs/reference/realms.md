@@ -500,10 +500,10 @@ The host has no text for its root, so the command there is a misuse.
 From above, run it in a task of the realm:
 
 ```
-bin/sealab task run --realm blog base -- sealab realm apply --print < /dev/null > blog.json
-bin/sealab task run --realm blog base -- sealab realm apply --check - < blog.json
-bin/sealab task run --realm blog base -- sealab realm apply - < blog.json
-bin/sealab task run --realm blog base -- sealab realm apply --replace - < blog.json
+bin/sealab task run --realm blog base -- sealab realm apply --print > blog.json
+bin/sealab task run -i --realm blog base -- sealab realm apply --check - < blog.json
+bin/sealab task run -i --realm blog base -- sealab realm apply - < blog.json
+bin/sealab task run -i --realm blog base -- sealab realm apply --replace - < blog.json
 ```
 
 A text is one JSON object:

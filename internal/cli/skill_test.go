@@ -1043,7 +1043,7 @@ func TestRemoveStopsAtAFileThatSetupDidNotWriteInTheCodexHome(t *testing.T) {
 func TestTheTaskTopicSaysWhatTaskRunDoesWithInputOutputAndLogAndWhatDetachChanges(t *testing.T) {
 	_, text, _ := run("skill", "task")
 	for _, want := range []string{
-		"`sealab task run` sends your standard input to the task, gives its output and log as the command's own, and keeps its output.",
+		"`sealab task run` sends your standard input to the task with `-i` alone, gives its output and log as the command's own, and keeps its output.",
 		"`sealab task run --detach` gives the task no input, prints its id, and returns.",
 		"`sealab task run` and `sealab task wait` exit with the task's status",
 		"A task you run with --realm belongs to that realm, and with --detach it can continue after you end.",

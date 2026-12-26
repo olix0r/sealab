@@ -44,11 +44,10 @@ These commands run a first task on it, which prints `hello`:
 ```
 bin/sealab realm bind --image base=localhost/sealab-base:dev
 bin/sealab realm new first --image base
-bin/sealab task run --realm first base -- echo hello < /dev/null
+bin/sealab task run --realm first base -- echo hello
 bin/sealab realm remove first
 ```
 
-`task run` sends its standard input to its task, so `< /dev/null` keeps the task from taking the lines that follow in a pasted block.
 The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 `realm new` with no `--memory` and no `--processes` gives a realm directly below the root 2 GiB and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
 No service of the host is installed yet, so the root holds the services `/sys/realm`, `/sys/task` and `/sys/volume` alone.
@@ -110,7 +109,7 @@ These commands give a task a network that reaches `example.com` on port 80 and n
 ```
 bin/sealab realm bind --image base=localhost/sealab-base:dev --tether /web='out tcp to example.com:80'
 bin/sealab realm new web --image base --tether /web
-bin/sealab task run --realm web base -- curl -sSI http://example.com/ < /dev/null
+bin/sealab task run --realm web base -- curl -sSI http://example.com/
 bin/sealab realm remove web
 bin/sealab realm unbind --tether /web
 ```
@@ -170,9 +169,9 @@ It stands on "An agent with a model".
 bin/sealab volume new notes
 bin/sealab realm new desk --bind /model/anthropic=/anthropic --image base --image agent \
   --volume notes:work --workdir /vol/work
-tar -C ~/notes -c . | bin/sealab task run --realm desk base -- tar -C /vol/work -x
-bin/sealab task run --realm desk agent -- claude 'Read the files here. Write what is still to do in todo.md.' < /dev/null
-bin/sealab task run --realm desk base -- cat /vol/work/todo.md < /dev/null > ~/notes/agent-todo.md
+tar -C ~/notes -c . | bin/sealab task run -i --realm desk base -- tar -C /vol/work -x
+bin/sealab task run --realm desk agent -- claude 'Read the files here. Write what is still to do in todo.md.'
+bin/sealab task run --realm desk base -- cat /vol/work/todo.md > ~/notes/agent-todo.md
 bin/sealab realm remove desk
 bin/sealab volume remove notes
 ```

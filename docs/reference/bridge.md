@@ -67,7 +67,7 @@ On `apple`, the realm `us` holds what `apple` lends, and nothing else:
 
 ```
 sealab realm new us --bind /apple/cider=/cider --image base --tether /net/bridge --volume bridge:bridge
-sealab task run --realm us base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
+sealab task run -i --realm us base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
 sealab task run --realm us base -- /vol/bridge/sealab-bridge key --key /vol/bridge/apple.key
 ```
 
@@ -78,7 +78,7 @@ On `us`, the realm `peers` holds the bridge:
 
 ```
 sealab realm new peers --image base --tether /net/bridge --volume bridge:bridge
-sealab task run --realm peers base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
+sealab task run -i --realm peers base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
 sealab task run --realm peers base -- /vol/bridge/sealab-bridge key --key /vol/bridge/us.key
 ```
 

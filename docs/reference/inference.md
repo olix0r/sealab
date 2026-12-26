@@ -626,7 +626,7 @@ A realm that holds the service `tinker` and the image runs a Python program in a
 ```
 sealab realm bind --image tinker=localhost/sealab-tinker:dev
 sealab realm new R --bind /model/tinker=/tinker --image tinker
-sealab task run --realm R tinker -- python3 - < program.py
+sealab task run -i --realm R tinker -- python3 - < program.py
 ```
 
 The entry point is `sealab-proxy --` with no `--require tinker`.

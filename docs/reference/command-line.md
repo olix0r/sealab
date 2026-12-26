@@ -3,7 +3,7 @@
 `sealab --help` lists the verbs by noun, `sealab NOUN --help` lists the verbs of one noun, and `sealab NOUN VERB --help` describes one command, with examples and each option.
 `sealab help NOUN [VERB]` prints the same, `sealab help version` prints the help of `sealab version`, and `sealab skill --help` prints the help of the guide.
 A flag stands after the noun and the verb, before or after the arguments of the verb, and `-NAME` is `--NAME`.
-`-r`, `-f`, `-d` and `-l` are short for `--realm`, `--follow`, `--detach` and `--label`, and letters do not combine.
+`-r`, `-f`, `-d`, `-l` and `-i` are short for `--realm`, `--follow`, `--detach`, `--label` and `--stdin`, and letters do not combine.
 `sealab skill` gives agents the rules for working in a realm.
 `sealab top` and the verbs of `sealab view` fill a terminal with a view, and `docs/reference/views.md` describes each.
 

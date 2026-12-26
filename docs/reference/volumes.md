@@ -6,7 +6,7 @@ An act makes a volume, an act lends it, and an act ends it:
 
 - `sealab volume new NAME` makes it. With `--realm REALM`, the realm `REALM`, which the caller made, owns it (see "A volume that a realm owns"). Without `--realm`, on the host the host offers the volume, and in a realm the realm owns it. On the host, `--dir DIR` makes it of the directory `DIR` of the host (see "A volume of a directory of the host").
 - `sealab realm new --volume SOURCE:NAME[:ro]` lends it to a realm.
-- A task of the realm reaches it at `/vol/NAME`. Data goes into a volume and out of it by a task whose input or output is the caller's stream: `sealab task run --realm dev base -- sh -c 'cat > /vol/src/data' < data` writes the caller's standard input in the volume, and `sealab task run --realm dev base -- cat /vol/src/data > data` writes the volume's file to the caller's standard output.
+- A task of the realm reaches it at `/vol/NAME`. Data goes into a volume and out of it by a task whose input or output is the caller's stream: `sealab task run -i --realm dev base -- sh -c 'cat > /vol/src/data' < data` writes the caller's standard input in the volume, and `sealab task run --realm dev base -- cat /vol/src/data > data` writes the volume's file to the caller's standard output.
 - `sealab volume remove NAME` ends it, and so does the removal of its owner.
 
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
