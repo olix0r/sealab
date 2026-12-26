@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 const anthropicOut = "out tls to api.anthropic.com:443"
@@ -159,7 +162,6 @@ func TestTheHelpsSayWhatATetherIs(t *testing.T) {
 		{"realm bind", realmBindHelp, "--tether NAME[=SOURCE]"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is the text of one tether"},
 		{"realm bind", realmBindHelp, "rasta checks each new or changed text, so a host with no rasta refuses it."},
-		{"realm bind", realmBindHelp, `A text that starts with "in " ends in " from host" for now.`},
 		{"realm bind", realmBindHelp, "sealab realm bind --tether /llm='out tls to api.anthropic.com:443'"},
 		{"realm bind", realmBindHelp, "A task of the realm whose start gives no network has the realm's tethers."},
 		{"realm bind", realmBindHelp, "devices, attributes and tethers is taken at any time"},
@@ -212,37 +214,65 @@ func TestCheckTellsATextOfATetherAsADifference(t *testing.T) {
 	}
 }
 
-// Each command of the example of tethers in the reference runs, and its task
-// has the tethers that the example says. The stand-in for the Runner runs no
-// program of a task, so what the task reaches is not checked here.
-func TestTheExampleOfTethersRuns(t *testing.T) {
+// runExample runs each command of the first block below heading in the
+// reference on a new host. It returns the host and the output of each command,
+// by its noun and verb.
+func runExample(t *testing.T, heading string) (*testHost, map[string]string) {
+	t.Helper()
 	doc, err := os.ReadFile("../../docs/reference/realms.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, rest, ok := strings.Cut(string(doc), "### Tethers from the root to a task")
+	_, rest, ok := strings.Cut(string(doc), heading)
 	_, rest, fenced := strings.Cut(rest, "```\n")
 	block, _, closed := strings.Cut(rest, "```")
 	if !ok || !fenced || !closed {
-		t.Fatal("the reference has no example of tethers")
+		t.Fatalf("the reference has no example below %q", heading)
 	}
 	h := newTestHost(t)
 	exit := 0
 	h.runner.plan["localhost/sealab-base:dev"] = memPlan{exit: &exit}
-	shown := ""
+	shown := map[string]string{}
 	for line := range strings.Lines(block) {
 		args := shellWords(t, strings.TrimSpace(line))
 		if len(args) == 0 || args[0] != "bin/sealab" {
 			t.Fatalf("the line %q is no command of sealab", line)
 		}
-		out := h.must(t, args[1:]...)
-		if args[1] == "task" && args[2] == "show" {
-			shown = out
-		}
+		shown[args[1]+" "+args[2]] = h.must(t, args[1:]...)
 	}
-	wantLines(t, "task show", shown, `TETHER +TEXT`, `/web +out tcp to example.com:80`)
+	return h, shown
+}
+
+// Each command of the example of tethers in the reference runs, and its task
+// has the tethers that the example says. The stand-in for the Runner runs no
+// program of a task, so what the task reaches is not checked here.
+func TestTheExampleOfTethersRuns(t *testing.T) {
+	h, shown := runExample(t, "### Tethers from the root to a task")
+	wantLines(t, "task show", shown["task show"], `TETHER +TEXT`, `/web +out tcp to example.com:80`)
 	want := []string{"out tcp to example.com:80"}
 	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Tethers, want) || got[0].Network != "" {
 		t.Errorf("the starts are %+v", got)
 	}
+}
+
+// Each command of the example of an "in" tether runs, and the task of its
+// daemon starts with the tether. The stand-in for the Runner runs no program,
+// so no connection is made here.
+func TestTheExampleOfAnInboundTetherRuns(t *testing.T) {
+	h, _ := runExample(t, "### A daemon that serves a port to a prefix")
+	want := []string{"in tcp 8080 from 192.168.1.0/24"}
+	starts := func() []runner.StartInput {
+		h.runner.mu.Lock()
+		defer h.runner.mu.Unlock()
+		return slices.Clone(h.runner.starts)
+	}
+	// The daemon's task starts after daemon new answers.
+	for deadline := time.Now().Add(10 * time.Second); len(starts()) == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := starts(); len(got) != 1 || !slices.Equal(got[0].Tethers, want) || got[0].Network != "" {
+		t.Errorf("the starts are %+v", got)
+	}
+	// The command that the reference gives after the block.
+	h.must(t, "realm", "remove", "served")
 }

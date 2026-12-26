@@ -288,7 +288,18 @@ Three things follow from the table:
 A host needs the program `rasta` for tethers (see `docs/reference/install.md`, "Tethers").
 The root has `rasta` check each text that a `Bind` adds or changes, so a `Bind` that does either is refused on a host without it.
 A `Bind` that only removes tethers is taken there.
-An `in` tether takes `from host` alone for now.
+
+The text of an `in` tether ends in its source, after `from`:
+
+- `from host` is a peer that runs on the host itself.
+- `from PREFIX` is each address in the prefix but the host's own.
+  A private address is admitted by its prefix and by nothing else.
+- `from public` is each globally reachable address.
+  It holds no address of a private network.
+
+An `in` tether claims its port on each address of the host.
+The host's firewall still decides which packets arrive.
+The source of a UDP datagram can be forged, so the program in the task must authenticate its peer.
 
 ### Tethers from the root to a task
 
@@ -309,6 +320,21 @@ bin/sealab realm remove models
 The task says `example.com reached` and `example.org not reached`.
 The output with `--tether` lists both names, and `task show` prints `/web` under `TETHER`.
 The tether stays in the root: only `realm bind --exact` takes it away (see "The words of the root").
+
+### A daemon that serves a port to a prefix
+
+This example runs on the same host.
+The daemon serves TCP port 8080 to the addresses of `192.168.1.0/24`:
+
+```
+bin/sealab realm bind --image base=localhost/sealab-base:dev
+bin/sealab realm bind --tether /serve/web='in tcp 8080 from 192.168.1.0/24'
+bin/sealab realm new served --image base --tether /web=/serve/web
+bin/sealab daemon new web --realm served base -- python3 -m http.server 8080
+bin/sealab daemon show web --realm served
+```
+
+`sealab realm remove served` stops the daemon and removes the realm.
 
 ## A realm's environment
 

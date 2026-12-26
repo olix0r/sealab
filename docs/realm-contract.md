@@ -566,6 +566,15 @@ A task of the realm whose start names no network has the realm's tethers, and re
 - An `in` tether claims a port of the host for one task.
   A second task of the realm that starts while the first runs fails, and its log names the port.
   Such a tether belongs in a realm of one daemon.
+- The text of an `in` tether ends in its source, after `from`:
+  - `from host` is a peer that runs on the host itself.
+  - `from PREFIX` is each address in the prefix but the host's own.
+    A private address is admitted by its prefix and by nothing else.
+  - `from public` is each globally reachable address.
+    It holds no address of a private network.
+- An `in` tether claims its port on each address of the host.
+  The host's firewall still decides which packets arrive.
+- The source of a UDP datagram can be forged, so the program in the task must authenticate its peer.
 
 A maker lends a realm's tethers in the member `tethers` of `/sys/realm/New` and of `/sys/realm/Bind`, an object from each path of the realm to a path of its source.
 
@@ -573,7 +582,6 @@ A maker lends a realm's tethers in the member `tethers` of `/sys/realm/New` and 
 - The root takes the text of one tether as the source of a path, such as `out tls to api.example.com:443`, in a `Bind` with no `realm`.
   Each of these gets `invalid_argument`: a name that is no path, a source that starts with `/`, a text that does not start with `in ` or `out `, a text with a byte outside printable ASCII or with a comma, a text of more than 1024 bytes, a path with another path of the root below it, and more than 64 tethers.
   One path holds one tether.
-  A text that starts with `in ` ends in ` from host`, and any other gets `invalid_argument`: `an "in" tether takes "from host" alone for now`.
 - The Linker does not judge the language of a text.
   A `Bind` of the root that adds a tether, or changes a text, has the Runner check each new text before it writes a record.
   A text that `rasta` refuses gets `invalid_argument`, with the path of the tether and the reason of `rasta`.
@@ -600,7 +608,7 @@ A change of a realm's tethers takes the rule of a word of the root, so a realm b
 - A change after which a bind of a realm below gives no path, or a realm below holds more than 64 tethers, is refused, and the message names that realm.
   A removal below a prefix that keeps another tether is taken, and each realm below then holds less.
 - A restore resolves the tethers of each realm again, and holds a realm with a bind that gives no path.
-  A record of the root with a text that fails a check of its form, an `in` tether not `from host` among them, is held, and so is each realm that takes a word or a tether of the root.
+  A record of the root with a text that fails a check of its form is held, and so is each realm that takes a word or a tether of the root.
 
 `Show` of `/sys/realm` and `GET /` give a realm's tethers in the member `tethers`, a list sorted by `name` and absent when it is empty.
 Each entry has `name`, the path in the realm, and `text`, the text.

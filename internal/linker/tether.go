@@ -72,11 +72,6 @@ func checkTethers(in map[string]string) error {
 		if why != "" {
 			return service.Errorf(service.InvalidArgument, "the source of %s, %.256q, %s", path, text, why)
 		}
-		// Traffic from another machine to a task has no test. Drop this rule
-		// once rasta's tests from a second machine have run.
-		if strings.HasPrefix(text, "in ") && !strings.HasSuffix(text, " from host") {
-			return service.Errorf(service.InvalidArgument, `the source of %s, %.256q: an "in" tether takes "from host" alone for now`, path, text)
-		}
 	}
 	for _, path := range paths {
 		for _, other := range paths {

@@ -333,10 +333,8 @@ Options:
                                     whose start gives no network has the realm's
                                     tethers. rasta checks each new or changed
                                     text, so a host with no rasta refuses it. A
-                                    text that starts with "in " ends in
-                                    " from host" for now. A tether is one line
-                                    to one place, and not the whole connection
-                                    of the host.
+                                    tether is one line to one place, and not the
+                                    whole connection of the host.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the

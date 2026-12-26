@@ -120,19 +120,37 @@ func TestTheRunnerIsAskedWithNoLockHeld(t *testing.T) {
 	wantTethers(t, root, "")
 }
 
-// An "in" tether takes "from host" alone, and the Runner is not asked about
-// another.
-func TestAnInboundTetherTakesFromHostAlone(t *testing.T) {
+// An "in" tether takes a source other than the host: a Bind of the root has
+// the Runner check its text, and a restart keeps it.
+func TestAnInboundTetherTakesAPrefixAndPublic(t *testing.T) {
+	const prefix, public = "in tcp 8080 from 192.168.1.0/24", "in udp 4433 from public"
+	fr := newFakeRunner()
+	l, root := newTetherLinker(t, fr, nil, map[string]string{"/prefix": prefix, "/public": public})
+	wantAsked(t, fr, "the Bind", prefix, public)
+	wantTethers(t, root, "", "/prefix="+prefix, "/public="+public)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = relink(t, fr, l, nil)
+	wantTethers(t, rootCaller(l), "", "/prefix="+prefix, "/public="+public)
+}
+
+// The Linker judges no language of an "in" tether: the Runner is asked about
+// each text, and its refusal reaches the caller with the path.
+func TestTheRunnerJudgesAnInboundTether(t *testing.T) {
 	fr := newFakeRunner()
 	_, root := newTetherLinker(t, fr, nil, map[string]string{"/ok": "in tcp 8080 from host"})
 	fr.asked()
-	for _, text := range []string{"in tcp 8080 from any", "in tcp 8080", "in from host.example", "in tcp 8080 from host "} {
-		m := refused(t, root, `{"tethers":{"/in":"`+text+`"}}`)
-		if !strings.Contains(m, `an "in" tether takes "from host" alone for now`) || !strings.Contains(m, "/in") {
-			t.Errorf("%q: the message is %q", text, m)
-		}
+	fr.checkFault = func(text string) error {
+		return service.Errorf(service.InvalidArgument, "%q is no tether", text)
 	}
-	wantAsked(t, fr, "a refused text")
+	for _, text := range []string{"in tcp 8080 from any", "in from host.example", "in tcp 8080"} {
+		m := refused(t, root, `{"tethers":{"/in":"`+text+`"}}`)
+		if want := `the source of /in: "` + text + `" is no tether`; m != want {
+			t.Errorf("%q: the message is %q, want %q", text, m, want)
+		}
+		wantAsked(t, fr, text, text)
+	}
 	wantTethers(t, root, "", "/ok=in tcp 8080 from host")
 }
 
@@ -151,21 +169,4 @@ func TestARestoreAsksNothingOfTheRunner(t *testing.T) {
 	wantAsked(t, fr, "a restore")
 	wantTethers(t, rootCaller(l), "", "/a=out a")
 	wantTethers(t, rootCaller(l), "top", "/a=out a|/a=/a")
-}
-
-// A record of the root with an inbound text that is not from the host is held,
-// as for any text that fails its check: the root then holds no word and no
-// tether, so a realm that takes one from it is held too.
-func TestARecordOfTheRootWithAnInboundTextIsHeld(t *testing.T) {
-	fr := newFakeRunner()
-	l, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
-	newTetherRealm(t, root, "top", `{"/a":"/a"}`)
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	putRecord(t, l, rootRecordID, map[string]any{"tethers": map[string]string{"/a": "in tcp 1 from any"}})
-	l = relink(t, fr, l, nil)
-	root = rootCaller(l)
-	wantTethers(t, root, "")
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"top"}`), http.StatusNotFound, service.NotFound)
 }
