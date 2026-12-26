@@ -2,6 +2,7 @@
 
 What an operator of sealab, or an agent in a realm, must know or can use.
 The newest entry is first.
+A heading `## vMAJOR.MINOR.PATCH, DATE` names a version: the entries below it, down to the next such heading, came with that version.
 An entry has at most four parts: New, Do, Stop using and Going back.
 An entry that is on `main` does not change: a later change has an entry of its own.
 

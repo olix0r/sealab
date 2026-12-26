@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,17 +13,24 @@ import (
 // The most lines of an entry below its heading, blank lines apart.
 const entryLines = 25
 
-var heading = regexp.MustCompile(`^## (\d{4}-\d{2}-\d{2}): (\S.*)$`)
+var (
+	heading        = regexp.MustCompile(`^## (\d{4}-\d{2}-\d{2}): (\S.*)$`)
+	versionHeading = regexp.MustCompile(`^## v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*), (\d{4}-\d{2}-\d{2})$`)
+)
 
 // faults gives each way in which text lacks the form of CHANGES.md. An entry
 // is a line "## DATE: NAME" and its parts, in the order of partNames. The
 // newest entry is first, two entries may have one date, and no two have one
-// heading, because a reader stops at a heading that they know.
+// heading, because a reader stops at a heading that they know. A line
+// "## vMAJOR.MINOR.PATCH, DATE" among the entries has no text of its own. Its
+// version is lower than each one above it, and no heading of either kind has a
+// later date than one above it.
 func faults(text string) []string {
 	partNames := []string{"New", "Do", "Stop using", "Going back"}
 	var found []string
 	bad := func(format string, args ...any) { found = append(found, fmt.Sprintf(format, args...)) }
-	var entry, date string
+	var entry, date, under string // under is a version heading, up to the next heading
+	var version []int
 	var lines, last, body int
 	seen, fenced := map[string]bool{}, false
 	closePart := func() {
@@ -42,29 +50,49 @@ func faults(text string) []string {
 			bad("%q: %d lines, and %d is the most", entry, lines, entryLines)
 		}
 	}
+	dated := func(line, day string) {
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			bad("%q: no date", line)
+			return
+		}
+		if date != "" && day > date {
+			bad("%q: newer than the heading above it", line)
+		}
+		date = day
+	}
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, "```") {
 			fenced = !fenced
 		}
 		if !fenced && strings.HasPrefix(line, "## ") {
 			closeEntry()
-			m := heading.FindStringSubmatch(line)
-			if m == nil {
-				bad("%q: not \"## DATE: NAME\"", line)
-			} else if _, err := time.Parse(time.DateOnly, m[1]); err != nil {
-				bad("%q: no date", line)
-			} else {
-				if date != "" && m[1] > date {
-					bad("%q: newer than the entry above it", line)
+			entry, under, lines, last, body = "", "", 0, 0, 0
+			if m := versionHeading.FindStringSubmatch(line); m != nil {
+				dated(line, m[4])
+				v := make([]int, 3)
+				for i := range v {
+					v[i], _ = strconv.Atoi(m[i+1])
 				}
-				date = m[1]
+				if version != nil && slices.Compare(v, version) >= 0 {
+					bad("%q: not below the version above it", line)
+				}
+				under, version = line, v
+				continue
+			}
+			if m := heading.FindStringSubmatch(line); m == nil {
+				bad("%q: not \"## DATE: NAME\" or \"## vMAJOR.MINOR.PATCH, DATE\"", line)
+			} else {
+				dated(line, m[1])
 			}
 			if seen[line] {
 				bad("%q: twice", line)
 			}
 			seen[line] = true
-			entry, lines, last, body = line, 0, 0, 0
+			entry = line
 			continue
+		}
+		if under != "" && strings.TrimSpace(line) != "" {
+			bad("%q: a line below a version: %q", under, line)
 		}
 		if entry == "" || strings.TrimSpace(line) == "" {
 			continue
@@ -109,7 +137,9 @@ func TestChangesHasItsForm(t *testing.T) {
 // something.
 func TestTheFormOfChangesRefusesEachFault(t *testing.T) {
 	entry := func(date, name string) string { return "## " + date + ": " + name + "\n\n### New\n\nText.\n\n" }
-	good := "# Changes\n\n" + entry("2026-12-02", "b") + entry("2026-12-02", "c") + entry("2026-12-01", "a") +
+	version := func(v, date string) string { return "## " + v + ", " + date + "\n\n" }
+	good := "# Changes\n\n" + version("v0.10.0", "2026-12-02") + entry("2026-12-02", "b") + entry("2026-12-02", "c") +
+		version("v0.9.1", "2026-12-01") + entry("2026-12-01", "a") +
 		"## 2026-11-30: d\n\n### Do\n\n```\n## not a heading\n```\n\n### Going back\n\nText.\n"
 	if f := faults(good); f != nil {
 		t.Errorf("a good text has faults: %q", f)
@@ -129,6 +159,20 @@ func TestTheFormOfChangesRefusesEachFault(t *testing.T) {
 		"a long entry":        "## 2026-12-01: a\n\n### New\n\n" + strings.Repeat("Text.\n", entryLines),
 		"an open fence":       "## 2026-12-01: a\n\n### New\n\n```\n",
 		"no entry":            "# Changes\n",
+
+		"a version and no entry":   version("v0.1.0", "2026-12-01"),
+		"a version with a part":    version("v0.1.0", "2026-12-01") + "### New\n\nText.\n\n" + entry("2026-12-01", "a"),
+		"text below a version":     version("v0.1.0", "2026-12-01") + "Text.\n\n" + entry("2026-12-01", "a"),
+		"a version with no date":   "## v0.1.0\n\n" + entry("2026-12-01", "a"),
+		"a version date not real":  version("v0.1.0", "2026-13-01") + entry("2026-12-01", "a"),
+		"a version of two numbers": version("v0.1", "2026-12-01") + entry("2026-12-01", "a"),
+		"a leading zero":           version("v0.01.0", "2026-12-01") + entry("2026-12-01", "a"),
+		"a version too old":        version("v0.1.0", "2026-12-01") + entry("2026-12-02", "a"),
+		"a version too new":        entry("2026-12-01", "a") + version("v0.1.0", "2026-12-02") + entry("2026-12-01", "b"),
+		"a version that rises": version("v0.9.0", "2026-12-02") + entry("2026-12-02", "a") +
+			version("v0.10.0", "2026-12-01") + entry("2026-12-01", "b"),
+		"one version twice": version("v0.1.0", "2026-12-02") + entry("2026-12-02", "a") +
+			version("v0.1.0", "2026-12-01") + entry("2026-12-01", "b"),
 	} {
 		if faults(bad) == nil {
 			t.Errorf("%s: no fault", name)
@@ -146,6 +190,7 @@ func TestTheHeadOfChangesSaysWhereToBegin(t *testing.T) {
 		"nix run --inputs-from . sealab -- skill changes",
 		"Ask the installed binary before the build",
 		"read every entry",
+		"## vMAJOR.MINOR.PATCH, DATE",
 		"An update without Nix has these steps",
 	} {
 		if !strings.Contains(head, s) {
