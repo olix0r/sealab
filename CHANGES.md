@@ -37,9 +37,35 @@ An update without Nix has these steps, in the directory of the checkout.
 7. Run `systemctl --user daemon-reload`, then `systemctl --user restart sealab-runner sealab-linker`, and restart each service of the host.
    The restart ends each `sealab task run` without `--detach`: wait for those first, or tell who runs them.
    A daemon's task runs on with the old image: `sealab daemon stop NAME --realm REALM`, then `sealab daemon start NAME --realm REALM`, start it on the new one.
+   Then compare `bin/sealab version` with `bin/sealab service call /sys/version/Get`: the two give the same build.
 8. Do what is left of the Do parts, and see that `sealab realm list` and `sealab daemon list` show what they showed before, but for what a Do part changes.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
+
+## 2026-12-26: `/sys/version` says which build the Linker is
+
+### New
+
+The Linker serves `/sys/version`, with the one call `Get`: `sealab service call /sys/version/Get` prints the version, the commit and the date of the Linker that runs, as `sealab version --json` prints those of the command.
+The member `runner` says the same of the Runner, and `tethers` says whether the Runner has a path for `sealab-tether`.
+Both are absent when the Runner is older, is away or does not answer in 2 seconds.
+After an update, compare it with `sealab version`: at the host, an answer `not_found` means a Linker from before this change.
+A realm has the path when its maker binds it, with `--bind /sys/version`, and a host can lend it over a bridge (`docs/reference/bridge.md`).
+A realm that holds the set `/sys` gets `/sys/version` with it, also a realm from before the update; a realm that holds single paths gets nothing.
+
+### Do
+
+Before the restart, look at what `sealab realm show` prints for the root.
+If it lists a bind at `/sys/version` or below it, run `sealab realm unbind --bind /sys/version` with the path that it lists: the new Linker does not start while the record of the root holds it.
+With Nix, take such a bind out of the description too.
+A realm below the root that binds something of its own there keeps it.
+If a realm that holds `/sys` must not learn the build, bind the single paths in its place.
+
+### Going back
+
+An older Linker has no `/sys/version`.
+It restores a realm that binds it, and a call of the path then answers `unavailable`.
+Before you go back, take the bind from each such realm with `sealab realm unbind REALM --bind PATH`, while no task runs in the realm.
 
 ## 2026-12-26: `sealab top` marks the network of a task
 

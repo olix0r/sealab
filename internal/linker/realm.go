@@ -8,7 +8,8 @@
 // text of each tether, that a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services, which the root holds at
-// /sys/realm, /sys/task and /sys/volume, each to the realm that reaches it.
+// /sys/realm, /sys/task, /sys/version and /sys/volume, each to the realm that
+// reaches it.
 // docs/realm-contract.md, "What the Linker does", fixes the behavior.
 package linker
 
@@ -393,7 +394,7 @@ func (m *Realm) findNames(parts []string) (f found) {
 	// A right side can go on below a service of the host, and not below a
 	// service of the system: a bind names a whole one. A path below a set of
 	// the root is no path below a service, though binds name all of it.
-	case n == 0 || n < r.named && (todayKey(name) != name || r.answer.InSet()):
+	case n == 0 || n < r.named && (ofSystem(name) || r.answer.InSet()):
 		miss.kind, miss.message = paths.Unavailable, goneServer
 		return miss
 	}

@@ -23,6 +23,9 @@ const (
 	RealmPath  = "sys/realm"
 	TaskPath   = "sys/task"
 	VolumePath = "sys/volume"
+	// VersionPath is the key of the path at which the root holds the version
+	// service of the Linker.
+	VersionPath = "sys/version"
 	// TelemetryWritePath and TelemetryReadPath are the keys of the paths at
 	// which the root holds the services of the host
 	// host.TelemetryWriteName and host.TelemetryReadName, when the host has
@@ -33,13 +36,23 @@ const (
 
 // systemPaths holds each key with the name of the table that serves it, and
 // is the one list of them. The name is the name of today too: a bind, a
-// record and the path of a request that hold it are read as the path.
+// record and the path of a request that hold it are read as the path. The
+// version service has no name of today: the table knows it by its key, which
+// holds a "/" and so is no service name.
 var systemPaths = []struct{ key, name string }{
 	{RealmPath, RealmService},
 	{TaskPath, TaskService},
 	{VolumePath, VolumeService},
+	{VersionPath, VersionPath},
 	{TelemetryReadPath, host.TelemetryReadName},
 	{TelemetryWritePath, host.TelemetryWriteName},
+}
+
+// ofSystem reports whether name is the table's name of a service of
+// systemPaths, as outside gives it. A test of name against todayKey misses the
+// version service, whose table name is its key.
+func ofSystem(name string) bool {
+	return slices.ContainsFunc(systemPaths, func(s struct{ key, name string }) bool { return s.name == name })
 }
 
 // todayKey returns the key of the path that key is read as when it is a name

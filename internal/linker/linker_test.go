@@ -109,6 +109,8 @@ type fakeRunner struct {
 	// volumesErr, when set, is the answer of Volumes.
 	volumesErr   error
 	volumesAsked int
+	// version is what Version answers: see fakeRunner.Version.
+	version func(ctx context.Context) (runner.VersionOutput, error)
 	// directories is the directory of the host of each volume of volumes
 	// that is made of one, by its name.
 	directories map[string]string
@@ -240,6 +242,18 @@ func (f *fakeRunner) pipe(t *testing.T, id string) *io.PipeWriter {
 		return w != nil
 	})
 	return w
+}
+
+// Version answers as version says, and with no version it answers as a Runner
+// from before Version does.
+func (f *fakeRunner) Version(ctx context.Context) (runner.VersionOutput, error) {
+	f.mu.Lock()
+	answer := f.version
+	f.mu.Unlock()
+	if answer == nil {
+		return runner.VersionOutput{}, service.Errorf(service.NotFound, "not found")
+	}
+	return answer(ctx)
 }
 
 // CheckTethers records the texts, and checkFault, when set, gives its
@@ -699,10 +713,10 @@ const (
 
 // rootHolds is what the root realm holds in these tests, as a bind names it:
 // the system's three services and the one service of the host's table.
-var rootHolds = []string{RealmService, TaskService, VolumeService, serviceA}
+var rootHolds = []string{RealmService, TaskService, VersionPath, VolumeService, serviceA}
 
 // rootShows is rootHolds as GET / of the root lists it, in order.
-var rootShows = []string{sysRealm, sysTask, sysVolume, serviceA}
+var rootShows = []string{sysRealm, sysTask, sysVersion, sysVolume, serviceA}
 
 // answering is a stand-in upstream service that names itself in its answer.
 // It answers GET /<name> with a description.

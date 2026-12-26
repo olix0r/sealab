@@ -1290,7 +1290,7 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 	for _, s := range []string{
 		"A realm holds names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.",
 		"With `/sys/realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/.../SERVED`, each REALM directly below the one before.",
-		"`/sys/task`, `/sys/realm`, `/sys/volume`, `/telemetry/write` and `/telemetry/read` bind under any path, `/sys/volume` only in a realm that holds the realm service too.",
+		"`/sys/task`, `/sys/realm`, `/sys/volume`, `/sys/version`, `/telemetry/write` and `/telemetry/read` bind under any path, `/sys/volume` only in a realm that holds the realm service too.",
 		"A server's facts need `--attr sealab.telemetry/facts=enabled` on its realm.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
 		"`sealab realm bind REALM` adds service names, attributes and words, or keeps a word's source, at any time.\n" +

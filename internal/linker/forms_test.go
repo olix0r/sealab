@@ -33,11 +33,12 @@ func bare(t *testing.T, s, prefix string) string {
 // The paths at which the root holds the system's services, as bare gives
 // them. The tests state them here, and take none from the code that they test.
 const (
-	sysRealm  = "/sys/realm"
-	sysTask   = "/sys/task"
-	sysVolume = "/sys/volume"
-	telWrite  = "/telemetry/write"
-	telRead   = "/telemetry/read"
+	sysRealm   = "/sys/realm"
+	sysTask    = "/sys/task"
+	sysVolume  = "/sys/volume"
+	sysVersion = "/sys/version"
+	telWrite   = "/telemetry/write"
+	telRead    = "/telemetry/read"
 )
 
 // shownAs maps each name of today to the path that it is read as.

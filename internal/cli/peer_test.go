@@ -222,3 +222,16 @@ func TestAnAttachedTaskThroughAServerEndsWithItsTask(t *testing.T) {
 		t.Fatal("task run did not end")
 	}
 }
+
+// Two hosts with a server in between see each other's version: the far host
+// lends /sys/version, and a task of the near host reads it under another path.
+func TestAHostReadsTheVersionOfAnotherThroughAServer(t *testing.T) {
+	near, far, _, _ := peered(t)
+	near.runner.commit, far.runner.commit = "nearc", "farc"
+	far.must(t, "realm", "bind", "us", "--bind", "/far/sys/version=/sys/version")
+	near.must(t, "realm", "new", "v", "--bind", "/nix=/peers/far/sys/version", "--image", "runs")
+	code, out, errb := near.in(near.task(t, "v"), "service", "call", "/nix/Get")
+	if code != 0 || !strings.Contains(out, `"farc"`) || strings.Contains(out, "nearc") {
+		t.Errorf("Get of the far host: exit %d\nstdout: %s\nstderr: %s", code, out, errb)
+	}
+}

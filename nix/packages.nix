@@ -11,7 +11,8 @@
   clean ? false,
   # The commit of the tree, which ends with -dirty when the tree had changes,
   # and its date, as 2026-12-26T19:17:46Z. `sealab version` prints them, and
-  # "unknown" for null.
+  # "unknown" for null. `/sys/version/Get` gives them too, and leaves a null
+  # one out.
   revision ? null,
   date ? null,
 }:
@@ -56,16 +57,16 @@ let
         subPackages = [ "cmd/${name}" ];
 
         env.CGO_ENABLED = 0;
-        # The values of `sealab version` (`internal/cli/version.go`) go to
-        # `sealab` alone, so that the commit in them builds no service again.
+        # The values of the build (`internal/version`) go to `sealab` alone,
+        # so that the commit in them builds no service again.
         ldflags = [
           "-s"
           "-w"
         ]
         ++ lib.optionals (name == "sealab") (
-          [ "-X tangled.org/olix0r.net/sealab/internal/cli.buildVersion=${stamp}" ]
-          ++ lib.optional (revision != null) "-X tangled.org/olix0r.net/sealab/internal/cli.buildCommit=${revision}"
-          ++ lib.optional (date != null) "-X tangled.org/olix0r.net/sealab/internal/cli.buildDate=${date}"
+          [ "-X tangled.org/olix0r.net/sealab/internal/version.BuildVersion=${stamp}" ]
+          ++ lib.optional (revision != null) "-X tangled.org/olix0r.net/sealab/internal/version.BuildCommit=${revision}"
+          ++ lib.optional (date != null) "-X tangled.org/olix0r.net/sealab/internal/version.BuildDate=${date}"
         );
 
         meta = {

@@ -111,7 +111,7 @@ func TestAServiceAddedChangedAndRemovedWhileARealmLives(t *testing.T) {
 	// Added: the host's socket holds it at once, and the realm does not.
 	const serviceB = "test.B"
 	h.put(serviceB, answering(serviceB))
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, []string{sysRealm, sysTask, sysVolume, serviceA, serviceB}) {
+	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, []string{sysRealm, sysTask, sysVersion, sysVolume, serviceA, serviceB}) {
 		t.Fatalf("after an add the root lists %v", got)
 	}
 	wantCodeOf(t, mustCall(t, child, "POST", "/"+serviceB+"/Call", `{}`), http.StatusNotFound, service.NotFound)

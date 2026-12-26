@@ -44,6 +44,8 @@ const (
 	RealmProtocol  = "sealab.olix0r.net/realm/v1"
 	TaskProtocol   = "sealab.olix0r.net/task/v1"
 	VolumeProtocol = "sealab.olix0r.net/volume/v1"
+	// VersionProtocol is what the version service states.
+	VersionProtocol = "sealab.olix0r.net/version/v1"
 	// RootRealm names the root realm, the one that the operator's CLI calls.
 	// It is not of the form of an id, so no realm that New or Run makes can
 	// take its name.
@@ -862,13 +864,13 @@ func (l *Linker) hostKeys() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the host's services cannot be listed: %w", err)
 	}
-	keys := make([]string, 0, len(listed)+3)
+	keys := make([]string, 0, len(listed)+4)
 	for _, name := range listed {
 		if host.ValidName(name) && !systemSet(name) {
 			keys = append(keys, todayKey(name))
 		}
 	}
-	return append(keys, RealmPath, TaskPath, VolumePath), nil
+	return append(keys, RealmPath, TaskPath, VersionPath, VolumePath), nil
 }
 
 // hostHas reports whether the host has a service of the name now. A set of
@@ -1259,7 +1261,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	realm.volumes = func(ctx context.Context) ([]volumeEntry, error) { return l.volumesOf(ctx, self) }
 	realm.spans = l.spans
 	realm.closing = l.cascadeCtx.Done()
-	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self))
+	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self), l.versionService())
 	t.own = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A description is whole during the restore, and GET / reads it.
 		if r.Method != http.MethodGet && l.isRestoring() {

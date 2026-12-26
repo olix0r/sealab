@@ -86,7 +86,7 @@ It has no watch, no timer and no record of the directory, so what it finds is th
   A call by name, `GET /<service>` and a `New` or a `Bind` that binds a name into a realm read no listing, and still reach their service.
   A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
-The host's own socket holds every service of the directory, the system's services at `/sys/realm`, `/sys/task` and `/sys/volume`, and each name that the root binds (see "A name that the root binds").
+The host's own socket holds every service of the directory, the system's services at `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume`, and each name that the root binds (see "A name that the root binds").
 A realm below it holds the paths that it reaches a service by: those that its maker bound into it, the binds of the names that a daemon or a task of the realm serves, and its inward binds (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
 A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
@@ -162,7 +162,7 @@ The proxy checks the protocol of a model's service (see `docs/reference/agents.m
 | `sealab-svc-items` | `sealab.olix0r.net/items/v1` |
 | `/telemetry/write` | `opentelemetry.io/otlp/v1` |
 | `/telemetry/read` | `sealab.olix0r.net/telemetry/v1` |
-| `/sys/realm`, `/sys/task`, `/sys/volume` | `sealab.olix0r.net/realm/v1`, `…/task/v1`, `…/volume/v1` |
+| `/sys/realm`, `/sys/task`, `/sys/version`, `/sys/volume` | `sealab.olix0r.net/realm/v1`, `…/task/v1`, `…/version/v1`, `…/volume/v1` |
 
 `sealab-svc-llama` has a second endpoint, `Decide`, which the protocol does not cover (see `docs/reference/inference.md`, "The llama service").
 The operator runs the program, so its word is the operator's.

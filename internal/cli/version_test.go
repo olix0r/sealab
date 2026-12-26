@@ -1,14 +1,14 @@
 package cli
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
 	"strings"
 	"testing"
+
+	"tangled.org/olix0r.net/sealab/internal/version"
 )
 
 const (
@@ -16,80 +16,10 @@ const (
 	testDate     = "2026-12-26T19:17:46Z"
 )
 
-// Each kind of build gives the three values and modified, and a value of the
-// linker wins over that of Go.
-func TestBuildOfTakesEachValueFromTheLinkerOrFromGo(t *testing.T) {
-	info := func(version string, settings ...string) *debug.BuildInfo {
-		b := &debug.BuildInfo{Main: debug.Module{Version: version}}
-		for i := 0; i < len(settings); i += 2 {
-			b.Settings = append(b.Settings, debug.BuildSetting{Key: settings[i], Value: settings[i+1]})
-		}
-		return b
-	}
-	git := func(version, modified string) *debug.BuildInfo {
-		return info(version, "vcs", "git", "vcs.revision", testRevision, "vcs.time", testDate, "vcs.modified", modified)
-	}
-	for _, c := range []struct {
-		name                  string
-		info                  *debug.BuildInfo
-		version, commit, date string
-		want                  build
-	}{
-		{name: "a commit with a tag", info: git("v0.1.0", "false"),
-			want: build{Version: "v0.1.0", Commit: testRevision, Date: testDate}},
-		{name: "a commit after a tag", info: git("v0.1.1-0.20261226200923-9b7feb3904da", "false"),
-			want: build{Version: "v0.1.1-0.20261226200923-9b7feb3904da", Commit: testRevision, Date: testDate}},
-		{name: "no tag", info: git("v0.0.0-20261226191746-8989caff1564", "false"),
-			want: build{Version: "v0.0.0-20261226191746-8989caff1564", Commit: testRevision, Date: testDate}},
-		{name: "changes in the tree", info: git("v0.1.0+dirty", "true"),
-			want: build{Version: "v0.1.0+dirty", Commit: testRevision, Date: testDate, Modified: true}},
-		{name: "jj or an archive", info: info("(devel)")},
-		{name: "go install", info: info("v0.1.0"), want: build{Version: "v0.1.0"}},
-		{name: "no build information"},
-		{name: "Nix", info: info("(devel)"), version: "0-unstable-2026-12-26", commit: testRevision, date: testDate,
-			want: build{Version: "0-unstable-2026-12-26", Commit: testRevision, Date: testDate}},
-		{name: "Nix with changes", info: info("(devel)"), version: "0-unstable-2026-12-26", commit: testRevision + "-dirty", date: testDate,
-			want: build{Version: "0-unstable-2026-12-26", Commit: testRevision, Date: testDate, Modified: true}},
-		{name: "default.nix", info: info("(devel)"), version: "0-unstable", want: build{Version: "0-unstable"}},
-		{name: "the linker over Go", info: git("v0.1.0", "true"), version: "one", commit: "two", date: "three",
-			want: build{Version: "one", Commit: "two", Date: "three"}},
-	} {
-		if got := buildOf(c.info, c.version, c.commit, c.date); got != c.want {
-			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
-		}
-	}
-}
-
-// The text has three lines, and a value that the build lacks is "unknown".
-func TestTheTextOfABuildHasThreeLines(t *testing.T) {
-	for _, c := range []struct {
-		b    build
-		want string
-	}{
-		{build{Version: "v0.1.0", Commit: testRevision, Date: testDate},
-			"version  v0.1.0\ncommit   " + testRevision + "\ndate     " + testDate + "\n"},
-		{build{}, "version  unknown\ncommit   unknown\ndate     unknown\n"},
-		{build{Commit: testRevision, Modified: true},
-			"version  unknown\ncommit   " + testRevision + " with changes\ndate     unknown\n"},
-	} {
-		if got := c.b.text(); got != c.want {
-			t.Errorf("%+v: got %q, want %q", c.b, got, c.want)
-		}
-	}
-}
-
-// --json leaves out a string that the build lacks, and always has modified.
-func TestTheJSONOfABuildLeavesOutWhatItLacks(t *testing.T) {
-	got, err := json.Marshal(build{})
-	if err != nil || string(got) != `{"modified":false}` {
-		t.Errorf("got %s, %v", got, err)
-	}
-}
-
 // "sealab version" prints the values of the linker, with no socket to call.
 func TestVersionPrintsTheBuildWithNoService(t *testing.T) {
-	defer func(v, c, d string) { buildVersion, buildCommit, buildDate = v, c, d }(buildVersion, buildCommit, buildDate)
-	buildVersion, buildCommit, buildDate = "0-unstable", testRevision+"-dirty", testDate
+	defer func(v, c, d string) { version.BuildVersion, version.BuildCommit, version.BuildDate = v, c, d }(version.BuildVersion, version.BuildCommit, version.BuildDate)
+	version.BuildVersion, version.BuildCommit, version.BuildDate = "0-unstable", testRevision+"-dirty", testDate
 	none := filepath.Join(t.TempDir(), "none.sock")
 	for _, c := range []struct {
 		args []string

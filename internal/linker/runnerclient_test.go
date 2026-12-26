@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/version"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -141,6 +142,16 @@ func newRunnerStandIn(t *testing.T) *runnerStandIn {
 			{Name: "Volumes", Call: service.Typed(func(context.Context, struct{}) (volumesOut, error) {
 				return volumesOut{[]string{"a", "b"}, map[string]string{"b": "/srv/b"}}, nil
 			})},
+			{Name: "Version", Call: service.Typed(func(context.Context, struct{}) (runner.VersionOutput, error) {
+				if a := answer("/" + runner.ReadService + "/Version"); a != nil {
+					v, err := a()
+					if err != nil {
+						return runner.VersionOutput{}, err
+					}
+					return v.(runner.VersionOutput), nil
+				}
+				return runner.VersionOutput{}, nil
+			})},
 		}},
 		service.Service{Name: runner.WriteService, Endpoints: []service.Endpoint{
 			{Name: "Start", Call: service.Typed(func(context.Context, runner.StartInput) (struct{}, error) { return start() })},
@@ -249,6 +260,31 @@ func TestRunnerClientChecksTethersInTheRootsScope(t *testing.T) {
 	}
 	s.answer(path, func() (any, error) { return nil, service.Errorf(service.InvalidArgument, "no rule") })
 	wantServiceError(t, c.CheckTethers(context.Background(), []string{"out a"}), service.InvalidArgument, "no rule")
+}
+
+// Version is the Runner's Read/Version, in the root's scope, and its answer
+// has the build and tethers. An older Runner answers not_found.
+func TestRunnerClientAsksTheVersionInTheRootsScope(t *testing.T) {
+	s := newRunnerStandIn(t)
+	c := NewRunnerClient(s.socket, nil)
+	path := "/" + runner.ReadService + "/Version"
+	s.answer(path, func() (any, error) {
+		return runner.VersionOutput{Build: version.Build{Commit: "abc", Modified: true}, Tethers: true}, nil
+	})
+	got, err := c.Version(context.Background())
+	want := runner.VersionOutput{Build: version.Build{Commit: "abc", Modified: true}, Tethers: true}
+	if err != nil || got != want {
+		t.Errorf("Version gives %+v, %v, want %+v", got, err, want)
+	}
+	s.mu.Lock()
+	scopes := s.scopes[path]
+	s.mu.Unlock()
+	if len(scopes) != 1 || !slices.Equal(scopes[0], []string{service.RootPath().String()}) {
+		t.Errorf("Version came in the scope %q", scopes)
+	}
+	s.answer(path, func() (any, error) { return nil, service.Errorf(service.NotFound, "not found") })
+	_, err = c.Version(context.Background())
+	wantServiceError(t, err, service.NotFound, "not found")
 }
 
 // The client's Stop is the Runner's Stop of the id, and its Remove the

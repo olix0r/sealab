@@ -172,7 +172,7 @@ func belowSystem(h *heldSet, to string) bool {
 		return false
 	}
 	name, n := outside(r.answer.Rest)
-	return n > 0 && len(r.answer.Rest) > n && todayKey(name) != name
+	return n > 0 && len(r.answer.Rest) > n && ofSystem(name)
 }
 
 // errBelowSystem refuses the bind of name to the right side to.

@@ -40,6 +40,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"tangled.org/olix0r.net/sealab/internal/version"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -437,9 +438,21 @@ type startOutput struct {
 	ID string `json:"id" jsonschema:"The id of the task or of the realm, which every later call names it by."`
 }
 
+// VersionOutput is the answer of Version.
+type VersionOutput struct {
+	version.Build
+	Tethers bool `json:"tethers" jsonschema:"true when the Runner has a path for sealab-tether. It is the Runner's setting, and no test that a tether works."`
+}
+
 // stopOutput is the answer of Stop.
 type stopOutput struct {
 	Done bool `json:"done" jsonschema:"true when every task that the stop ends has ended. false when the stop is accepted and has not yet landed: it goes on, and the end of each task comes as an event of Wait, with the state stopped."`
+}
+
+// version answers Version: the build of the Runner, and whether it has a path
+// for sealab-tether.
+func (r *Runner) version(context.Context, struct{}) (VersionOutput, error) {
+	return VersionOutput{Build: version.Current(), Tethers: r.SealabTether != ""}, nil
 }
 
 // Services returns the read service and the write service. They are two
@@ -453,7 +466,7 @@ func (r *Runner) Services() []service.Service {
 	return []service.Service{
 		{
 			Name:        ReadService,
-			Description: "Reads tasks, waits for them to change, and returns what they printed. A task is one container, in a realm of its own, with no network and no device unless its start gives them. Tasks form a tree: a task that starts another is its parent. A call sees the tasks in its scope: the caller's own task and every task below it, at any depth. A task outside the scope is not found, exactly as a task that does not exist. A task stays after it ends, with its state and what it printed, until someone removes it.",
+			Description: "Reads tasks, waits for them to change, and returns what they printed. It also says which build runs here. A task is one container, in a realm of its own, with no network and no device unless its start gives them. Tasks form a tree: a task that starts another is its parent. A call sees the tasks in its scope: the caller's own task and every task below it, at any depth. A task outside the scope is not found, exactly as a task that does not exist. A task stays after it ends, with its state and what it printed, until someone removes it.",
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "List",
@@ -506,6 +519,15 @@ func (r *Runner) Services() []service.Service {
 						"Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is above 0 for stderr or tether, lines is below 0 or above 0 for stdout, or the id is not 1 to 32 lower-case letters and digits; not_found when no task in the scope has the id, which is the same answer for a task outside the scope as for an id that no task has; internal when the output cannot be read.",
 						r.outputs().limit, OutputDroppedHeader),
 					Call: service.Stream(http.HandlerFunc(r.output)),
+				},
+				{
+					Name:        "Version",
+					Description: "Says which build of the program runs here, and whether it has a path for sealab-tether. The input is empty.",
+					Examples: []service.Example{{
+						Input:  `{}`,
+						Output: `{"version":"v0.1.0","commit":"8989caff1564c6b4666563ea44671b4d95adaafe","date":"2026-12-26T19:17:46Z","modified":false,"tethers":true}`,
+					}},
+					Call: service.Typed(r.version),
 				},
 				{
 					Name:        "Volumes",

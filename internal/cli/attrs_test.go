@@ -40,7 +40,7 @@ func TestTheAttrFlag(t *testing.T) {
 		"not_found: the caller holds no name nosuch to bind; the caller holds /sys/realm, /sys/task", "")
 	code, out, errb = h.sealab("realm", "new", "d", "--bind", "sealab.telemetry.facts", "--bind", "nosuch")
 	wantRefusal(t, "the same on the host", code, out, errb, 1,
-		"not_found: the host holds no name nosuch to bind; the host holds /sys/realm, /sys/task, /sys/volume", "")
+		"not_found: the host holds no name nosuch to bind; the host holds /sys/realm, /sys/task, /sys/version, /sys/volume", "")
 
 	for _, c := range []struct{ value, message string }{
 		{"sealab.telemetry/facts", `--attr "sealab.telemetry/facts" is not KEY=VALUE`},

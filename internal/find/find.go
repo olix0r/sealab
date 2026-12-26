@@ -20,7 +20,7 @@ import (
 // protocol that a client of it speaks.
 type Service struct{ Path, Name, Protocol string }
 
-// The services of the system.
+// The services of the system that a client looks up. Each has a name of today.
 var (
 	Realm          = Service{"/sys/realm", "sealab.realm", linker.RealmProtocol}
 	Task           = Service{"/sys/task", "sealab.task", linker.TaskProtocol}
@@ -29,7 +29,7 @@ var (
 	TelemetryRead  = Service{"/telemetry/read", host.TelemetryReadName, readapi.Protocol}
 )
 
-// System lists the services of the system.
+// System lists them.
 var System = []Service{Realm, Task, Volume, TelemetryWrite, TelemetryRead}
 
 // Path returns the path that name is read as: the path of a service of the

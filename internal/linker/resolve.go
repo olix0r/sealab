@@ -304,7 +304,7 @@ func (r route) target() string {
 	// The binds name no more parts than a service of the system has: see
 	// findNames.
 	if r.answer.Kind == paths.Outside {
-		if name, n := outside(r.answer.Rest); n > 0 && (r.named <= n || todayKey(name) == name) {
+		if name, n := outside(r.answer.Rest); n > 0 && (r.named <= n || !ofSystem(name)) {
 			return strings.Join(append([]string{name}, r.answer.Rest[n:]...), "/")
 		}
 	}

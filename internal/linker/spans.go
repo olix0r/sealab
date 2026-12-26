@@ -225,7 +225,7 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 // service.
 func NoSpan(target string) bool {
 	switch target {
-	case TelemetryWritePath, RealmPath, VolumePath:
+	case TelemetryWritePath, RealmPath, VersionPath, VolumePath:
 		return true
 	}
 	return false

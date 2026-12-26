@@ -38,7 +38,7 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
 - A realm has no process of its own.
   A task is a program that runs in a realm, in a container.
   It holds the realm's services under the same paths, and has the network that its start names, or else the realm's tethers ("A task").
-- The root realm, the host's own socket, is the one exception: it holds every service of the host, each under its own service name, and the system's three services at `/sys/realm`, `/sys/task` and `/sys/volume` ("The system's paths"), and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
+- The root realm, the host's own socket, is the one exception: it holds every service of the host, each under its own service name, and the system's four services at `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume` ("The system's paths"), and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
   It also holds each attribute that the Linker knows ("A realm's attributes").
 - The Linker serves each task that runs on a socket of its own.
 
@@ -263,7 +263,7 @@ Such a part has the form of a part of a path, and no other rule holds for it.
 The check of the form of an endpoint is for a part that the caller writes directly below the name of a service of the host or of the system.
 A part that the caller writes directly below the name of a server has the form of a part of a path.
 The Linker asks no server when a bind is made, so a bind of a server that is away is made, and a call of it answers `unavailable`.
-A right side below `/sys/realm`, `/sys/task`, `/sys/volume`, `/telemetry/write` or `/telemetry/read` gets `invalid_argument`, under whatever path leads there, because a bind names a whole service of the system.
+A right side below `/sys/realm`, `/sys/task`, `/sys/version`, `/sys/volume`, `/telemetry/write` or `/telemetry/read` gets `invalid_argument`, under whatever path leads there, because a bind names a whole service of the system.
 The same spelling below a server, such as `/peers/apple/sys/task`, is a bind below that server.
 
 A source lends a path that it holds by a bind of the path, by a bind of a path above it, whether that leads to a set or to a server, or by one bind or more below it.
@@ -828,7 +828,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   So does a path that is above or below the left side of any bind of the realm, or of another path of the same call.
   For the root, a `NAME` that a service of the host's directory has, up or down, answers `already_exists` too.
   The binds count toward the 128 of the realm, and a call that passes them answers `invalid_argument`.
-  The root counts the services of the host's directory and the system's three with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
+  The root counts the services of the host's directory and the system's four with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
   On the host it gives the root the words and the tethers of the call alone too, so a call that gives only `bind` and `exact` takes each word and each tether away, and is refused while a realm holds a word or a bind of tethers would give nothing.
   A name that the call gives as the realm holds it stays, whether or not a daemon or a task serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
@@ -1264,25 +1264,28 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
 
 ## The system's paths
 
-The root holds five services at paths of its own:
+The root holds six services at paths of its own:
 
 | The path | The service |
 | --- | --- |
 | `/sys/realm` | The realm service of the Linker. |
 | `/sys/task` | The task service of the Linker. |
+| `/sys/version` | The version service of the Linker. |
 | `/sys/volume` | The volume service of the Linker. |
 | `/telemetry/write` | The intake of the telemetry service, when the host has the service `sealab.telemetry.write`. |
 | `/telemetry/read` | The read half of the telemetry service, when the host has the service `sealab.telemetry.read`. |
 
 - `/sys` and `/telemetry` are sets of the root.
-  `GET /sys` at the host's socket lists `realm`, `task` and `volume`.
-- The root holds the five paths with no bind and no record.
-  A `Bind` of the root that is one of the five paths, is above one or is below one is refused with `already_exists`.
+  `GET /sys` at the host's socket lists `realm`, `task`, `version` and `volume`.
+- The root holds the six paths with no bind and no record.
+  A `Bind` of the root that is one of the six paths, is above one or is below one is refused with `already_exists`.
   The Linker does not start with a record of the root that holds such a bind.
 - A service of the host with the name `sys` or `telemetry` is no service of the root.
   The Linker does not start while the host's directory of services holds one.
 - A realm lends the paths as it lends any path.
   `--bind /sys` lends the set, `--bind /sys/task` lends one service, `--bind /t=/sys/task` lends it under another path, and a bind of a set that holds one of them lends it below that set.
+  A realm that holds the set `/sys` holds `/sys/version` with it, also a realm that was made before the root held that path.
+  A realm that holds single paths holds what it binds.
 - No right comes from the spelling of a path.
   A check for a service of the system's asks whether a path of the caller leads to that service of the root, through the binds of each realm above.
   A realm that holds `/t=/sys/realm` makes realms, and a realm whose `/sys/realm` leads to another server does not.
@@ -1297,7 +1300,7 @@ The root holds five services at paths of its own:
   A daemon or a task does not serve one of the five names below: `serve` refuses it with `invalid_argument`, because the name is read as a path of two parts.
   The name of a volume does not start with `sealab` ("The system's services").
 
-Five service names are read as the five paths:
+Five service names are read as five of the paths:
 
 | The name | The path |
 | --- | --- |
@@ -1306,6 +1309,8 @@ Five service names are read as the five paths:
 | `sealab.volume` | `/sys/volume` |
 | `sealab.telemetry.write` | `/telemetry/write` |
 | `sealab.telemetry.read` | `/telemetry/read` |
+
+`/sys/version` has no such name: `sealab.version` is a name like any other.
 
 - The Linker reads such a name as its path on each side of a bind, in a record, in the first part of the path of a request and in the path of `Explain`.
   The command line reads it so in a flag and in a text of `sealab realm apply`.
@@ -1365,11 +1370,17 @@ Five service names are read as the five paths:
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `/sys/volume` names no service other than `/sys/realm`, which a realm holds with it, and gives no size and no content of a volume.
+- `/sys/version/Get` takes no input, and says which build runs. It changes nothing.
+  It gives `version`, `commit`, `date` and `modified` of the Linker, as `sealab version --json` gives those of a command: a string that the build does not hold is absent.
+  `runner` gives the same four members of the Runner.
+  `tethers` is `true` when the Runner has a path for `sealab-tether`, and `false` when it has none. It is the Runner's setting, and no test that a tether works.
+  The Linker asks the Runner at each call, and waits at most 2 seconds. The two members `runner` and `tethers` are absent when the Runner is older, is away or does not answer in that time. No error of the Runner goes into the answer. The request to the Runner ends with the caller.
+  The answer has no other member: no name of the host or of a user, no path, no address, nothing of the kernel, and no list of realms or images.
 - A task is at most 16 levels below the root, and no realm is deeper than 15 levels.
   A task at depth 16 can run no task with no realm named, and a task in a realm at depth 15 can make no realm.
   A realm at any depth may hold any service name.
   `New`, `NewDaemon`, `Spawn` and `Run` refuse with `invalid_argument` a call that would put a realm or a task deeper.
-- The Linker answers the three services, and reads and stops tasks through the Runner in the caller's scope. The Runner's own services are the Linker's alone, and no realm holds one.
+- The Linker answers the four services, and reads and stops tasks through the Runner in the caller's scope. The Runner's own services are the Linker's alone, and no realm holds one.
 - After a restart, the Linker serves each task as soon as it restores it, before the realms and the tasks that it restores later. Until the restore is whole, every call of a service of the system answers `unavailable`, so that no call reads a part of the realms or acts on one that is not restored yet. `GET /`, `GET /<service>` and a call of a service of the host are answered.
 - The description of each endpoint other than `Run` and `Output` gives its input schema with prose on every member, its output schema, and an example.
   `Run` and `Output` are streams: the prose of each gives its input.
@@ -1415,7 +1426,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The protocol of a service of the host is the operator's word or the system's, and the protocol of a server is the word of its task.
   The right to call a path comes from a bind that the realm holds (a maker's binding, a name that a daemon or a task of the realm serves, or an inward bind), and no protocol grants it.
   The entry of a path that leads to a server has the member `server`, `true`: a task serves it ("A realm's services").
-  The system's services state `sealab.olix0r.net/realm/v1` (`/sys/realm`), `sealab.olix0r.net/task/v1` (`/sys/task`) and `sealab.olix0r.net/volume/v1` (`/sys/volume`), and the root holds them at those paths always ("The system's paths").
+  The system's services state `sealab.olix0r.net/realm/v1` (`/sys/realm`), `sealab.olix0r.net/task/v1` (`/sys/task`), `sealab.olix0r.net/version/v1` (`/sys/version`) and `sealab.olix0r.net/volume/v1` (`/sys/volume`), and the root holds them at those paths always ("The system's paths").
   `docs/reference/agents.md`, "The proxy", says how `sealab-proxy` finds a model's service.
   The commands of `sealab` call a service of the system at its path when `GET` of the path gives the service's protocol, and by its earlier name, such as `sealab.task`, when it gives another protocol or `not_found`.
   Any other error of the `GET` is the error of the call.

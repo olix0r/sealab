@@ -348,7 +348,7 @@ func TestRealmRefusals(t *testing.T) {
 		"already_exists: realm daftpunk already exists", "")
 	code, out, errb = h.sealab("realm", "new", "other", "--bind", "anthropic=team.nosuch")
 	wantRefusal(t, "a source that the host does not hold", code, out, errb, 1,
-		"not_found: the host holds no name team.nosuch to bind; the host holds /sys/realm, /sys/task, /sys/volume, /team.anthropic", "")
+		"not_found: the host holds no name team.nosuch to bind; the host holds /sys/realm, /sys/task, /sys/version, /sys/volume, /team.anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "daftpunk/helper", "--bind", "search=team.anthropic")
 	wantRefusal(t, "a source that the realm above does not hold", code, out, errb, 1,
 		"not_found: daftpunk holds no name team.anthropic; it holds /anthropic", "")
@@ -357,7 +357,7 @@ func TestRealmRefusals(t *testing.T) {
 		"not_found: daftpunk holds no name team.one; it holds /anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "other", "--bind", "a=svc/api")
 	wantRefusal(t, "a path, which New takes for a name of the host", code, out, errb, 1,
-		"not_found: the host holds no name svc/api to bind; the host holds /sys/realm, /sys/task, /sys/volume, /team.anthropic", "")
+		"not_found: the host holds no name svc/api to bind; the host holds /sys/realm, /sys/task, /sys/version, /sys/volume, /team.anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "daftpunk/helper", "--bind", "a=svc/api")
 	wantRefusal(t, "a path, which New takes for a name of the realm above", code, out, errb, 1,
 		"not_found: daftpunk holds no name svc/api; it holds /anthropic", "")
@@ -366,7 +366,7 @@ func TestRealmRefusals(t *testing.T) {
 		"not_found: realm nope not found", "")
 	code, out, errb = h.sealab("realm", "bind", "daftpunk", "--bind", "x=team.nosuch")
 	wantRefusal(t, "a bind of a source that the host does not hold", code, out, errb, 1,
-		"not_found: the host holds no name team.nosuch to bind; the host holds /sys/realm, /sys/task, /sys/volume, /team.anthropic", "")
+		"not_found: the host holds no name team.nosuch to bind; the host holds /sys/realm, /sys/task, /sys/version, /sys/volume, /team.anthropic", "")
 	code, out, errb = h.sealab("realm", "list", "--realm", "nosuch")
 	wantRefusal(t, "list of a realm that does not exist", code, out, errb, 1, "not_found: realm nosuch not found", "")
 	code, out, errb = h.sealab("realm", "show", "nosuch")

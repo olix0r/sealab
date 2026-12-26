@@ -75,6 +75,10 @@ type RunnerClient interface {
 	// CheckTethers answers nil when each text is one rule of a tether. The Runner takes it
 	// in the root's scope.
 	CheckTethers(ctx context.Context, texts []string) error
+	// Version returns the build of the Runner, and whether it has a path for
+	// sealab-tether. The Runner takes it in the root's scope. An older Runner
+	// reports "not_found".
+	Version(ctx context.Context) (runner.VersionOutput, error)
 }
 
 // maxAnswer bounds the body of an answer from the Runner.
@@ -324,4 +328,10 @@ func (c *runnerClient) do(ctx context.Context, scope service.RealmPath, path str
 		return resp.StatusCode, fmt.Errorf("%s: the Runner's answer does not decode: %w", path, err)
 	}
 	return resp.StatusCode, nil
+}
+
+func (c *runnerClient) Version(ctx context.Context) (runner.VersionOutput, error) {
+	var out runner.VersionOutput
+	err := c.call(ctx, service.RootPath(), "/"+runner.ReadService+"/Version", struct{}{}, &out)
+	return out, err
 }

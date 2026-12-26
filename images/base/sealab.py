@@ -72,7 +72,8 @@ _caller = contextvars.ContextVar("sealab_caller", default=None)
 # What follows the endpoint in the path of the call that serve answers, or None.
 _rest = contextvars.ContextVar("sealab_rest", default=None)
 
-# The services of the system: the path, today's name and the protocol of each.
+# The services of the system that the module looks up: the path, today's name
+# and the protocol of each.
 _SYSTEM = (
     ("/sys/realm", "sealab.realm", "sealab.olix0r.net/realm/v1"),
     ("/sys/task", "sealab.task", "sealab.olix0r.net/task/v1"),

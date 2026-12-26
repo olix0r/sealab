@@ -162,7 +162,8 @@ func (r record) readServices(served []string, lends func(name string) bool) (bou
 	b, apart := maps.Clone(r.Services), []string{}
 	for _, s := range systemPaths {
 		to, ok := b[s.name]
-		if !ok {
+		// A name that is its own key is no name of today: there is one bind.
+		if !ok || s.name == s.key {
 			continue
 		}
 		if same, both := b[s.key]; both && side(same) == side(to) {
@@ -402,10 +403,10 @@ func (b boundNames) targets() boundNames {
 	return out
 }
 
-// systemName reports whether name is one of the three services that the
+// systemName reports whether name is one of the four services that the
 // Linker serves itself.
 func systemName(name string) bool {
-	return name == RealmService || name == TaskService || name == VolumeService
+	return name == RealmService || name == TaskService || name == VolumeService || name == VersionPath
 }
 
 // checkVolumeService refuses the binds bound of the realm id below up when

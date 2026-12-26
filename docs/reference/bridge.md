@@ -141,6 +141,50 @@ sealab task run --realm borrow agent -- claude -p 'TASK'
 
 Here `apple` lends a service of the protocol `anthropic.com/messages/v1` as `/apple/model`.
 
+### Read each other's version
+
+This walk needs no login and no model.
+Each side lends `/sys/version` to the realm of its peer, and reads the version of the other host.
+"Join two hosts" serves one direction, so make the two daemons again, each with both `--listen` and `--connect`.
+
+On `apple`, the bridge also serves the name `us`, which the root binds below `/peers`:
+
+```
+sealab daemon remove bridge --realm us
+sealab daemon new bridge --realm us --serve us --local base -- \
+  /vol/bridge/sealab-bridge --key /vol/bridge/apple.key --peer KEY-OF-US \
+  --connect /run/sealab/sealab.sock --listen /run/sealab/serve/us.sock --port 47842
+sealab realm bind --bind /peers/us=./us/us
+sealab realm bind us --bind /apple/version=/sys/version
+```
+
+On `us`, the bridge also connects to the socket of its own task, so `apple` can call what the realm `peers` holds:
+
+```
+sealab daemon remove apple --realm peers
+sealab daemon new apple --realm peers --serve apple --local base -- \
+  /vol/bridge/sealab-bridge --key /vol/bridge/us.key --peer KEY-OF-APPLE \
+  --listen /run/sealab/serve/apple.sock --connect /run/sealab/sealab.sock \
+  --peer-addr ADDRESS-OF-APPLE:47842
+sealab realm bind peers --bind /us/version=/sys/version
+```
+
+Then `us` reads the version of `apple`:
+
+```
+sealab service call /peers/apple/version/Get
+```
+
+And `apple` reads the version of `us`:
+
+```
+sealab service call /peers/us/version/Get
+```
+
+Each prints one object with the build of the Linker of the other host: `version`, `commit`, `date` and `modified`, then `runner` with the same of its Runner, and `tethers`.
+The answer tells the other host which build runs here, and so which faults of older builds it may have.
+A maker who does not want that lends nothing.
+
 ### The tokens of a borrowed model
 
 The Linker of `apple` puts the tokens of a call on its own span, and gives the same facts to its caller, the bridge (`docs/realm-contract.md`, "What the Linker does").

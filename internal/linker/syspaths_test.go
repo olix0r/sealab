@@ -51,11 +51,11 @@ func servicesOf(t *testing.T, l *Linker, id string) map[string]any {
 	return m
 }
 
-var sysPaths = []string{"/sys/realm", "/sys/task", "/sys/volume"}
+var sysPaths = []string{"/sys/realm", "/sys/task", "/sys/version", "/sys/volume"}
 
-// Point 1: the Linker serves its own services at /sys/realm, /sys/task and
-// /sys/volume, /sys is a set that lists the three, and the root holds them
-// with no bind and no record.
+// Point 1: the Linker serves its own services at /sys/realm, /sys/task,
+// /sys/version and /sys/volume, /sys is a set that lists the four, and the root
+// holds them with no bind and no record.
 func TestTheRootServesItsOwnServicesBelowSys(t *testing.T) {
 	f := newServeFixture(t)
 	check := func() {
@@ -70,7 +70,11 @@ func TestTheRootServesItsOwnServicesBelowSys(t *testing.T) {
 			if json.Unmarshal(a.body, &d); a.status != http.StatusOK || d.Service != p {
 				t.Errorf("GET %s answers %d %s, want the description of %s", p, a.status, a.body, p)
 			}
-			callOK(t, root, p+"/List", `{}`)
+			if p == "/sys/version" {
+				callOK(t, root, p+"/Get", `{}`)
+			} else {
+				callOK(t, root, p+"/List", `{}`)
+			}
 		}
 		names := heldNames(t, root)
 		for _, p := range sysPaths {
@@ -168,7 +172,7 @@ func TestARealmLendsTheSystemsPathsAsAnyPath(t *testing.T) {
 		callOK(t, in, "/t/List", `{}`)
 		reaches(t, in, "/sys/task/List", "not_found")
 		in = f.taskIn(t, "set")
-		if got, want := setEntriesOf(t, in, "/s"), []string{"/s/realm", "/s/task", "/s/volume"}; !slices.Equal(got, want) {
+		if got, want := setEntriesOf(t, in, "/s"), []string{"/s/realm", "/s/task", "/s/version", "/s/volume"}; !slices.Equal(got, want) {
 			t.Errorf("GET /s in set lists %v, want %v", got, want)
 		}
 		// The realm reaches the realm service by /s/realm alone, and acts on
@@ -313,7 +317,7 @@ func TestTheRootBindsNoPathOfTheSystems(t *testing.T) {
 	root = rootCaller(f.l)
 	reaches(t, root, "/sys/other/Call", "svc /x/Call")
 	callOK(t, root, "/sys/task/List", `{}`)
-	if got := setEntriesOf(t, root, "/sys"); !slices.Equal(got, []string{"/sys/other", "/sys/realm", "/sys/task", "/sys/volume"}) {
+	if got := setEntriesOf(t, root, "/sys"); !slices.Equal(got, []string{"/sys/other", "/sys/realm", "/sys/task", "/sys/version", "/sys/volume"}) {
 		t.Errorf("GET /sys lists %v", got)
 	}
 }
@@ -450,6 +454,7 @@ func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 		{"a service sys of the host", "sys", "", "the host has a service sys"},
 		{"a service telemetry of the host", "telemetry", "", "the host has a service telemetry"},
 		{"a bind of a path of the five", "", "/sys/task", "the record of the root binds /sys/task, which meets /sys/task"},
+		{"a bind of the version path", "", "/sys/version", "the record of the root binds /sys/version, which meets /sys/version"},
 		{"a bind above the five", "", "/telemetry", "the record of the root binds /telemetry, which meets /telemetry/"},
 		{"a bind below one of the five", "", "/sys/realm/deep", "the record of the root binds /sys/realm/deep, which meets /sys/realm"},
 	} {

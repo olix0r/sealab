@@ -20,6 +20,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/version"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -39,6 +40,8 @@ type memRunner struct {
 	// plan says what a task of an image does at its start: it prints out,
 	// and ends with exit when exit is not nil. Without a plan, a task runs.
 	plan map[string]memPlan
+	// commit is the commit of the build that Version answers.
+	commit string
 	// hold, when set, keeps each Start waiting until it is closed.
 	hold chan struct{}
 	// starts holds each start, in order.
@@ -367,6 +370,11 @@ func (s *memRunner) end(id string, code int, out string) {
 }
 
 func (s *memRunner) CheckTethers(context.Context, []string) error { return nil }
+
+// Version answers the build of a Runner that is not this process.
+func (s *memRunner) Version(context.Context) (runner.VersionOutput, error) {
+	return runner.VersionOutput{Build: version.Build{Commit: s.commit}, Tethers: true}, nil
+}
 
 func (s *memRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {
 	s.mu.Lock()

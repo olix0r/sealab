@@ -564,8 +564,9 @@ func (m *Realm) fetchDescription(ctx context.Context, target string, below ...st
 		}
 	} else {
 		// The target of a service of the host that a right side goes on below
-		// holds the path below it.
-		if name, rest, ok := strings.Cut(target, "/"); ok && len(below) == 0 {
+		// holds the path below it. The version service's table name has a
+		// "/" of its own.
+		if name, rest, ok := strings.Cut(target, "/"); ok && len(below) == 0 && !ofSystem(target) {
 			target, below = name, strings.Split(rest, "/")
 		}
 		h = m.t.lookup(target)
