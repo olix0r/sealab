@@ -2939,7 +2939,7 @@ pub mod tests {
     }
 
     #[test]
-    fn the_facts_of_lookups_have_the_rate_of_refusals() {
+    fn the_facts_of_lookups_have_a_rate_of_their_own() {
         // The opener answers the name of the host itself: a task gets such
         // an answer with one datagram, as it gets a refusal.
         let bench = bench("out tcp to host:1", "resolve-rate");
@@ -2948,7 +2948,19 @@ pub mod tests {
             ask(&bench, id, HOST_NAME);
             assert!(matches!(bench.recv(), Down::Answer { rcode: 0, .. }));
         }
-        // The next fact with no rate counts those that the rate left out.
+        // The lookups take nothing from the rate of refusals: the next one
+        // is a fact, and the count stands before it.
+        ask(&bench, QUESTIONS, "example.com");
+        assert_eq!(
+            bench.recv(),
+            Down::Answer {
+                id: QUESTIONS,
+                rcode: dns::NXDOMAIN,
+                ttl: 0,
+                addrs: vec![]
+            }
+        );
+        // An opening has no rate.
         bench.send(Up::Tcp {
             id: 1,
             addr: HOST_V4.into(),
@@ -2957,9 +2969,16 @@ pub mod tests {
         let facts = bench.facts("open");
         let resolved = facts.iter().filter(|fact| fact["ev"] == "resolve").count();
         assert!((50..100).contains(&resolved), "{resolved} facts of lookups");
+        let refused = facts.iter().position(|fact| fact["ev"] == "refuse-name");
+        let count = &facts[refused.expect("the refused name") - 1];
+        assert_eq!(
+            (&count["ev"], &count["of"]),
+            (&"left-out".into(), &"resolve".into())
+        );
+        assert!(facts.iter().all(|fact| fact["why"] != "left-out"));
         let left_out: u64 = facts
             .iter()
-            .filter(|fact| fact["why"] == "left-out")
+            .filter(|fact| fact["of"] == "resolve")
             .map(|fact| fact["count"].as_u64().unwrap())
             .sum();
         assert_eq!(resolved as u64 + left_out, QUESTIONS as u64);

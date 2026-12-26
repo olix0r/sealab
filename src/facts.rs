@@ -8,10 +8,12 @@ use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// The rate of the facts of refusals and of lookups: this many at once, and
-/// this many more in each second. A task makes a refusal with one packet and
-/// a lookup with one datagram, so without a rate it fills the disk of the
-/// host. An opening of TCP costs the task or a peer a connection, and the
+/// The rate of the facts of refusals, and the rate of the facts of lookups:
+/// this many at once, and this many more in each second. A task makes a
+/// refusal with one packet and a lookup with one datagram, so without a rate
+/// it fills the disk of the host. The two rates are apart: a program makes
+/// lookups by the hundred in its ordinary work, and they take no name of a
+/// refusal from the facts. An opening of TCP costs the task or a peer a connection, and the
 /// facts of that opening and of its close have no rate.
 const BURST: f64 = 50.0;
 const EACH_SECOND: f64 = 10.0;
@@ -64,6 +66,7 @@ impl Rate {
 struct State {
     to: File,
     refusals: Rate,
+    lookups: Rate,
     /// The rates of the flows, in the order of `DIRS`.
     flows: [Rate; 2],
 }
@@ -131,6 +134,11 @@ impl State {
             let count = [("why", "left-out".into()), ("count", refusals.into())];
             text.push_str(&line(&now(), "refuse", &count));
         }
+        let lookups = std::mem::take(&mut self.lookups.left_out);
+        if lookups > 0 {
+            let count = [("of", "resolve".into()), ("count", lookups.into())];
+            text.push_str(&line(&now(), "left-out", &count));
+        }
         for (dir, rate) in DIRS.iter().zip(&mut self.flows) {
             let flows = std::mem::take(&mut rate.left_out);
             if flows > 0 {
@@ -160,6 +168,7 @@ impl Facts {
         Facts(Mutex::new(State {
             to,
             refusals: Rate::new(BURST, EACH_SECOND),
+            lookups: Rate::new(BURST, EACH_SECOND),
             flows: DIRS.map(|_| Rate::new(FLOW_BURST, FLOW_EACH_SECOND)),
         }))
     }
@@ -187,12 +196,20 @@ impl Facts {
         }
     }
 
-    /// Writes the fact of a refusal or of a lookup, when the rate permits
-    /// one. A later fact counts those that it leaves out:
-    /// `"ev":"refuse","why":"left-out","count":N`.
+    /// Writes the fact of a refusal or of a lookup, when its rate permits
+    /// one: `ev` names the rate, so no caller chooses it. A later fact counts
+    /// those that a rate leaves out:
+    /// `"ev":"refuse","why":"left-out","count":N` for `refuse` and
+    /// `refuse-name`, and `"ev":"left-out","of":"resolve","count":N` for
+    /// `resolve`.
     pub fn limited(&self, ev: &str, fields: &[(&str, Value)]) {
         let mut state = self.state();
-        if state.refusals.permits() {
+        let rate = if ev == "resolve" {
+            &mut state.lookups
+        } else {
+            &mut state.refusals
+        };
+        if rate.permits() {
             state.write(ev, fields);
         }
     }
@@ -375,6 +392,109 @@ mod tests {
                 .sum();
             assert_eq!(opens(many) + left_out, 5_000);
         }
+    }
+
+    /// The lines of a file of facts, each without its time.
+    fn untimed(path: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (start, rest) = line.split_at("{\"t\":\"".len());
+                assert_eq!(start, "{\"t\":\"");
+                rest.split_once("\",").unwrap().1.to_string()
+            })
+            .collect()
+    }
+
+    /// The sum of the counts of one kind of fact that the file holds.
+    fn counted(lines: &[Value], is: impl Fn(&Value) -> bool) -> u64 {
+        lines
+            .iter()
+            .filter(|fact| is(fact))
+            .map(|fact| fact["count"].as_u64().unwrap())
+            .sum()
+    }
+
+    fn refusals_counted(lines: &[Value]) -> u64 {
+        counted(lines, |fact| fact["why"] == "left-out")
+    }
+
+    fn lookups_counted(lines: &[Value]) -> u64 {
+        counted(lines, |fact| fact["of"] == "resolve")
+    }
+
+    #[test]
+    fn a_flood_of_lookups_takes_no_fact_from_the_refusals() {
+        let (facts, path) = facts_in_a_file("lookups-first");
+        const LOOKUPS: u64 = 20_000;
+        for id in 0..LOOKUPS {
+            facts.limited("resolve", &[("id", id.into())]);
+        }
+        for port in 0..BURST as u64 {
+            let ev = if port % 2 == 0 {
+                "refuse"
+            } else {
+                "refuse-name"
+            };
+            facts.limited(ev, &[("port", port.into())]);
+        }
+        facts.end();
+        let lines = read(&path);
+        let _ = std::fs::remove_file(&path);
+        let refused = lines.iter().filter(|fact| fact.get("port").is_some());
+        assert_eq!(refused.count(), BURST as usize);
+        assert_eq!(refusals_counted(&lines), 0);
+        let resolved = lines.iter().filter(|fact| fact.get("id").is_some());
+        assert_eq!(resolved.count() as u64 + lookups_counted(&lines), LOOKUPS);
+    }
+
+    #[test]
+    fn a_flood_of_refusals_takes_no_fact_from_the_lookups() {
+        let (facts, path) = facts_in_a_file("refusals-first");
+        const REFUSALS: u64 = 20_000;
+        for port in 0..REFUSALS {
+            let ev = if port % 2 == 0 {
+                "refuse"
+            } else {
+                "refuse-name"
+            };
+            facts.limited(ev, &[("port", port.into())]);
+        }
+        for id in 0..BURST as u64 {
+            facts.limited("resolve", &[("id", id.into())]);
+        }
+        facts.end();
+        let lines = read(&path);
+        let _ = std::fs::remove_file(&path);
+        let resolved = lines.iter().filter(|fact| fact.get("id").is_some());
+        assert_eq!(resolved.count(), BURST as usize);
+        assert_eq!(lookups_counted(&lines), 0);
+        let refused = lines.iter().filter(|fact| fact.get("port").is_some());
+        assert_eq!(refused.count() as u64 + refusals_counted(&lines), REFUSALS);
+    }
+
+    #[test]
+    fn each_count_has_its_own_line() {
+        let (facts, path) = facts_in_a_file("count-lines");
+        for _ in 0..1000 {
+            facts.limited("refuse", &[]);
+            facts.limited("resolve", &[]);
+        }
+        facts.end();
+        let lines = read(&path);
+        let text = untimed(&path);
+        let _ = std::fs::remove_file(&path);
+        let refusals = format!(
+            "\"ev\":\"refuse\",\"why\":\"left-out\",\"count\":{}}}",
+            refusals_counted(&lines)
+        );
+        let lookups = format!(
+            "\"ev\":\"left-out\",\"of\":\"resolve\",\"count\":{}}}",
+            lookups_counted(&lines)
+        );
+        assert!(text.contains(&refusals), "{text:?}");
+        assert!(text.contains(&lookups), "{text:?}");
     }
 
     #[test]
