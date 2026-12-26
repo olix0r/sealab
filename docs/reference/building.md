@@ -105,7 +105,7 @@ The first build fetches the crates that `tether/Cargo.lock` names.
 Two sets of tests need the host:
 
 - The scripts of `tether/tests/host` need rootless podman, and no realm can run them.
-- The test of two machines needs KVM: `nix build .#checks.x86_64-linux.sealab-tether-two-machines`.
+- The test of two machines needs KVM. It is the check `sealab-tether-two-machines` of the flake, whose driver "A build with Nix" says how to run.
 
 `tether/docs/reference.md`, "Tests", says how to run them.
 
@@ -185,8 +185,11 @@ It is the check `nixos` of the flake, for `x86_64-linux` alone.
 
 ```
 nix build .#checks.x86_64-linux.nixos.driver
-result/bin/nixos-test-driver
+mkdir -p DIR && XDG_RUNTIME_DIR=DIR result/bin/nixos-test-driver
 ```
+
+The driver keeps the disks of its machines in `$XDG_RUNTIME_DIR`, and they grow to more than 4 GiB.
+So `DIR` is an absolute path on a disk with that room: the directory of a login, `/run/user/UID`, is a small tmpfs that podman and sealab need, and no container starts while it is full.
 
 The second command runs the machines with KVM, for a user that may open `/dev/kvm`, in about two minutes.
 `nix flake check` runs the same test in a build of the Nix daemon.
