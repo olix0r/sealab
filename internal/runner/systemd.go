@@ -319,7 +319,7 @@ type exitStatuses struct {
 
 // tetherProperties are the properties of the unit of the network i in slice.
 func tetherProperties(slice string, i *TetherUnit) []property {
-	return []property{
+	props := []property{
 		{"Description", dbus.MakeVariant("sealab holds the network of a task")},
 		{"Slice", dbus.MakeVariant(slice)},
 		{"ExecStartEx", dbus.MakeVariant(newExecCommand(i.Argv, false))},
@@ -341,6 +341,12 @@ func tetherProperties(slice string, i *TetherUnit) []property {
 		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stdout.Fd()))},
 		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stderr.Fd()))},
 	}
+	// systemd takes each value as it is: it reads no specifier and no
+	// variable in one.
+	if len(i.Env) > 0 {
+		props = append(props, property{"Environment", dbus.MakeVariant(i.Env)})
+	}
+	return props
 }
 
 // StartLogger starts a transient service in slice that copies its input to the

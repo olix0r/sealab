@@ -1036,3 +1036,47 @@ func TestSystemdReadOfACommandThatDoesNotEndGivesEOFAfterTheStop(t *testing.T) {
 		}
 	}
 }
+
+// The environment of the network's unit reaches its process byte for byte:
+// systemd reads no specifier, variable, quote or escape in it.
+func TestSystemdGivesTheNetworkUnitItsEnvironmentAsItIs(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("/bin/sh is missing")
+	}
+	m, ctx := testManager(t), testContext(t)
+	name := newTestUnit(t, m)
+	file := filepath.Join(t.TempDir(), "environ")
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	want := `SEALAB_TETHER_FOR=a "b" 'c' \d \n 100% %% %h $e ${f} ;`
+	cmd := notifying("/usr/bin/sleep", "30")
+	cmd.Tethers = &TetherUnit{
+		Name:     stemOf(name) + "-network" + serviceSuffix,
+		Argv:     notifying("/bin/sh", "-c", `cat /proc/$$/environ >"$0.new" && mv "$0.new" "$0" && exec sleep 30`, file).Argv,
+		StopPost: []string{"/bin/sh", "-c", "true"},
+		Env:      []string{want},
+		Stdout:   null,
+		Stderr:   null,
+	}
+	if err := start(ctx, m, name, cmd); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		b, err := os.ReadFile(file)
+		if err == nil {
+			if !slices.Contains(strings.Split(string(b), "\x00"), want) {
+				t.Errorf("the environment %q lacks %q", b, want)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the network unit wrote nothing: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}

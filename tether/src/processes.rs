@@ -14,6 +14,7 @@ use std::io::{self, Read};
 use std::net::SocketAddr;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -272,14 +273,44 @@ impl Running {
     }
 }
 
+/// The variable that says what the island serves, such as the realm and the
+/// name of its task, for a reader of a process list.
+const TETHER_FOR: &str = "SEALAB_TETHER_FOR";
+
+/// The most bytes of the text of `TETHER_FOR`.
+const TEXT_MOST: usize = 128;
+
+/// The `argv[0]` of each of the four processes, with the text of `TETHER_FOR`.
+/// Anybody can set that variable, so a text that is not printable ASCII of
+/// `TEXT_MOST` bytes at most is left out. No code reads `argv[0]`.
+fn title(text: Option<&OsStr>) -> String {
+    let shown = text.and_then(OsStr::to_str).filter(|text| {
+        !text.is_empty()
+            && text.len() <= TEXT_MOST
+            && text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+    });
+    match shown {
+        Some(text) => format!("sealab-tether {text}:"),
+        None => "sealab-tether".to_string(),
+    }
+}
+
 /// Starts one process with its descriptors. The numbers follow `args` on its
 /// command line, after the word that says whether it confines itself.
 fn process(name: &str, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
-    process_of(&std::env::current_exe()?, name, args, fds)
+    let title = title(std::env::var_os(TETHER_FOR).as_deref());
+    process_of(&std::env::current_exe()?, &title, name, args, fds)
 }
 
-/// Starts `program` as one process of sealab-tether.
-fn process_of(program: &Path, name: &str, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
+/// Starts `program` as one process of sealab-tether, with `title` as its
+/// `argv[0]`.
+fn process_of(
+    program: &Path,
+    title: &str,
+    name: &str,
+    args: &[String],
+    fds: &[&OwnedFd],
+) -> io::Result<Child> {
     let borrowed: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
     let pass = Pass::new(&borrowed)?;
     let mut command = Command::new(program);
@@ -291,6 +322,7 @@ fn process_of(program: &Path, name: &str, args: &[String], fds: &[&OwnedFd]) -> 
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        .arg0(title)
         .arg(name)
         .arg(CONFINE)
         .args(args)
@@ -729,7 +761,7 @@ pub mod tests {
             // Another test forks at this moment, and its child holds the
             // new file open for a moment: the kernel then refuses to run it.
             let mut child = loop {
-                match process_of(&program, name, &[], &[]) {
+                match process_of(&program, "sealab-tether", name, &[], &[]) {
                     Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
                         thread::sleep(Duration::from_millis(10));
                     }
@@ -759,6 +791,48 @@ pub mod tests {
             assert_eq!(exported.contains(" PATH="), name == "gate", "{exported}");
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The `argv[0]` of a process that `process_of` starts with the text of
+    /// `TETHER_FOR`. The program is the shell, which writes lines until its
+    /// pipe is full or closed. A first byte says that it runs, so its command
+    /// line is there to read.
+    fn argv0(text: Option<&str>) -> String {
+        let script = format!("sealab-tether-test-{}-argv0", std::process::id());
+        let script = std::env::temp_dir().join(script);
+        std::fs::write(&script, "while echo >&2; do :; done\n").unwrap();
+        let title = title(text.map(OsStr::new));
+        let name = script.to_str().unwrap();
+        let mut child = process_of(Path::new("/bin/sh"), &title, name, &[], &[]).unwrap();
+        let mut said = child.stderr.take().unwrap();
+        said.read_exact(&mut [0]).unwrap();
+        let line = std::fs::read(format!("/proc/{}/cmdline", child.id())).unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(script);
+        let first = line.split(|byte| *byte == 0).next().unwrap();
+        String::from_utf8(first.to_vec()).unwrap()
+    }
+
+    #[test]
+    fn the_command_line_of_a_process_says_what_it_serves() {
+        let long = "x".repeat(TEXT_MOST);
+        for text in ["svc/git git", "a \"b\" 'c' \\d 100% %h $e", long.as_str()] {
+            assert_eq!(argv0(Some(text)), format!("sealab-tether {text}:"));
+        }
+        // With no text, or one that is not printable and short, the name alone.
+        let longer = "x".repeat(TEXT_MOST + 1);
+        for text in [
+            None,
+            Some(""),
+            Some("a\nb"),
+            Some("a\x1b[2J"),
+            Some("a\x7f"),
+            Some("é"),
+            Some(longer.as_str()),
+        ] {
+            assert_eq!(argv0(text), "sealab-tether", "{text:?}");
+        }
     }
 
     #[test]

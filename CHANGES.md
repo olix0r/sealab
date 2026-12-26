@@ -47,6 +47,7 @@ A step back is the same steps with the older commit, after the Going back parts 
 
 The program that makes the network of a task with tethers has the name `sealab-tether`, and its source is in this repository, in `tether/`.
 A task finds its host as `host.sealab.internal`.
+A line of a process list says which realm and which task a process of `sealab-tether` serves.
 
 ### Do
 

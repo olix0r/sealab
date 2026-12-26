@@ -244,6 +244,23 @@ WHY="it exits $STATUS and says: $(said link); there is: $(there link | tr '\n' '
 check "path: a symbolic link to an empty file is refused with exit 3, and is unchanged" \
     sh -c "[ $STATUS -eq 3 ] && [ \"\$(readlink '$DIR/link')\" = '$WORK/target' ] && [ -f '$WORK/target' ]"
 
+# --- The command line of each of the four processes says what the island
+# serves, for a reader of a process list.
+export SEALAB_TETHER_FOR='svc/git git'
+if starts named; then
+    first=$(for pid in $FOUR; do tr '\0' '\n' <"/proc/$pid/cmdline" | head -n 1; done)
+    WHY="they are: $(echo "$first" | tr '\n' ' ')"
+    check "named: each of the four processes says what it serves" \
+        [ "$(echo "$first" | grep -cx 'sealab-tether svc/git git:')" -eq 4 ]
+    kill -TERM "$PID"
+    waits
+    nothing "named" named
+else
+    waits
+    not_ok "named: sealab-tether up is ready" "it exits $STATUS and says: $(said named)"
+fi
+unset SEALAB_TETHER_FOR
+
 # --- 2. The end at each signal. A shell without job control gives a program
 # in the background SIGINT and SIGQUIT as ignored, and `sealab-tether up` takes them.
 for signal in TERM INT QUIT HUP; do

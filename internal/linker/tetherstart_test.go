@@ -83,10 +83,36 @@ func TestTheTaskOfADaemonHasTheTethers(t *testing.T) {
 	d.make("live", "")
 	d.starts(1)
 	wantStart(t, d.fr, "a daemon", "", []string{anthropicOut})
+	if got := d.fr.started()[0].TetherFor; got != "a live" {
+		t.Errorf("a daemon: the Runner got %q, want %q", got, "a live")
+	}
+}
+
+// A start with tethers says what its network serves: the path of the realm,
+// then the task's label, or its id when it has none.
+func TestAStartWithTethersSaysWhatItServes(t *testing.T) {
+	fr, l, root := tetherStartTest(t)
+	says := func(what, want string) {
+		t.Helper()
+		starts := fr.started()
+		if got := starts[len(starts)-1].TetherFor; got != want {
+			t.Errorf("%s: the Runner got %q, want %q", what, got, want)
+		}
+	}
+	task := spawnIn(t, root, `{"realm":"isle","image":"img","label":"build"}`)
+	says("a label", "isle build")
+	id := spawnIn(t, root, `{"realm":"isle","image":"img"}`)
+	says("no label", "isle "+id)
+	own := socketCaller(socketOf(l.dir, task))
+	id = spawnIn(t, own, `{"image":"img"}`)
+	says("a task that a task runs", "isle "+id)
+	newWordsBelow(t, own, `{"name":"sub","tethers":{"/x":"/b"}}`, "img")
+	id = spawnIn(t, own, `{"realm":"sub","image":"img"}`)
+	says("a realm below", "isle/sub "+id)
 }
 
 // A realm with no tether starts its tasks with a body that has no member
-// tethers.
+// tethers, and no member tether_for, which an older Runner refuses.
 func TestAStartOfARealmWithNoTetherHasNoMemberTethers(t *testing.T) {
 	fr, _, root := tetherStartTest(t)
 	newWords(t, root, `{"name":"plain","networks":{"inet":"inet"}}`, "img")
@@ -97,7 +123,7 @@ func TestAStartOfARealmWithNoTetherHasNoMemberTethers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(got), `"tethers"`) {
+		if strings.Contains(string(got), `"tethers"`) || strings.Contains(string(got), `"tether_for"`) {
 			t.Errorf("%s: the Runner got %s", body, got)
 		}
 	}

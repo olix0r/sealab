@@ -192,6 +192,8 @@ type TetherUnit struct {
 	// sd_notify that it is ready. StopPost runs after every end of the unit,
 	// and its failure counts for nothing.
 	Argv, StopPost []string
+	// Env holds the variables of the unit, each as NAME=VALUE.
+	Env []string
 	// Stdout and Stderr are the unit's ends of pipes, as of Command.
 	Stdout, Stderr *os.File
 }
@@ -391,6 +393,7 @@ type StartInput struct {
 	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4, -T,PORT, -u,PORT and -U,PORT, joined by commas, and no other. -u,PORT opens UDP port PORT of the host, on each of its addresses, to the task. -U,PORT gives the task UDP port PORT of the host's loopback. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
 	Devices      []string          `json:"devices,omitempty" jsonschema:"The devices of the task, each the CDI name of a device of the host, VENDOR/CLASS=NAME, such as nvidia.com/gpu=0, or the path /dev/kvm. Any other path is refused. A task with /dev/kvm has each further group of the account. The root file system of a task with a device other than /dev/kvm is not read-only. When absent, the task has no device."`
 	Tethers      []string          `json:"tethers,omitempty" jsonschema:"The rules of the task's tethers, one in each text: at most 64, each as CheckTethers takes it. The task then has a network that is closed by default and reaches what the tethers lead to, and nothing else. With tethers, network must be absent. When the host has no sealab-tether, a start with tethers is refused and starts nothing. An absent or empty list is no rule."`
+	TetherFor    string            `json:"tether_for,omitempty" jsonschema:"What the network of the task's tethers serves, for a reader of a process list on the host: such as the task's realm and its label. The Runner gives sealab-tether at most 128 bytes of it, each that is no printable ASCII as \"?\", and decides nothing by it. A start with no tethers does not use it."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
 }
 

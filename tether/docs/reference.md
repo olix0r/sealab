@@ -242,6 +242,9 @@ Each process confines itself after its setup and before it reads its first input
 - a seccomp allow list. Each other call kills the process, and the kernel logs the kill: look for `type=SECCOMP` in the audit log, or for `audit:` in `dmesg`, with the number of the call.
 
 Each process starts with an empty environment. The gate alone gets `PATH`, for `ip` and `nft`.
+The `argv[0]` of each process is `sealab-tether`, which a process list shows.
+A supervisor says in the variable `SEALAB_TETHER_FOR` of `up` what the island serves, and `argv[0]` is then `sealab-tether TEXT:`.
+`up` takes a text of printable ASCII of at most 128 bytes, and no other.
 Standard input and standard output of each process are `/dev/null`, and standard error is a pipe to `sealab-tether`.
 `sealab-tether` copies each line of that pipe to its own standard error, with `sealab-tether NAME: ` before it and each byte outside printable ASCII as `\xNN`. It copies at most 512 bytes of a line and 100 lines of a process, and writes how many it left out.
 No process holds a descriptor of the caller but the file of `--facts` and the claimed sockets, which the opener holds.

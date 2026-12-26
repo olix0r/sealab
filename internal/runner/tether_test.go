@@ -378,6 +378,39 @@ func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 	}
 }
 
+// The text of what a network serves is for a reader of a process list, and it
+// comes from a user. The network's unit has it printable and short, in its
+// environment alone, and no start stops for it.
+func TestTheNetworkUnitHasTheTextOfWhatItServes(t *testing.T) {
+	for name, c := range map[string]struct{ given, want string }{
+		"good":    {"svc/git git", "svc/git git"},
+		"odd":     {`a "b" 'c' \d 100% %h $e`, `a "b" 'c' \d 100% %h $e`},
+		"control": {"a\nb\x01c\x7f\u00e9\x00", "a?b?c????"},
+		"long":    {strings.Repeat("x", 200), strings.Repeat("x", 128)},
+		"empty":   {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bus, r := tetherStart(t)
+			in := tetherInput
+			in.TetherFor = c.given
+			if w := startWithTethers(t, r, in); w.Code != http.StatusOK {
+				t.Fatalf("Start answered %d %s", w.Code, w.Body)
+			}
+			task := bus.callOf(t, "sealab-realm-ab12.service")
+			var want any
+			if c.want != "" {
+				want = []string{"SEALAB_TETHER_FOR=" + c.want}
+			}
+			if got := prop(task.aux[0][1].([][]any), "Environment"); !reflect.DeepEqual(got, want) {
+				t.Errorf("the network unit's Environment is %q, want %q", got, want)
+			}
+			if got := prop(task.props, "Environment"); got != nil {
+				t.Errorf("the task's unit has the Environment %q", got)
+			}
+		})
+	}
+}
+
 // An empty list is no rule, also on a host with no sealab-tether.
 func TestAStartWithNoTetherInTheListHasNone(t *testing.T) {
 	h, f, _ := newRunner(t, "ab12")
