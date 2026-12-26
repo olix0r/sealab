@@ -29,7 +29,7 @@
               ./docs/reference.md
               ./examples/podman/seccomp.json
               ./src
-              ./tests
+              (lib.fileset.difference ./tests ./tests/vm)
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
@@ -68,6 +68,11 @@
 
       checks = each (pkgs: {
         rasta = self.packages.${pkgs.stdenv.hostPlatform.system}.rasta;
+        # The two machines of the test need KVM.
+        two-machines = import ./tests/vm/two-machines.nix {
+          inherit pkgs;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) rasta;
+        };
       });
     };
 }
