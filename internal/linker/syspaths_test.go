@@ -478,6 +478,15 @@ func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 		if !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "every record stays") {
 			t.Errorf("%s: the start fails with %q, want %q", c.name, err, c.want)
 		}
+		// A bind of the root has a way out: the line says what to type, with
+		// the path that the record holds.
+		if c.bind != "" {
+			for _, want := range []string{"install the sealab from before the update again", `"sealab realm unbind --bind ` + c.bind + `"`, "and update again"} {
+				if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
+					t.Errorf("%s: the start fails with %q, want one line with %q", c.name, err, want)
+				}
+			}
+		}
 		if after, _ := os.ReadFile(recordFile(f.l, rootRecordID)); string(after) != string(written) {
 			t.Errorf("%s: the record of the root changed to %s", c.name, after)
 		}

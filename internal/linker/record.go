@@ -816,7 +816,7 @@ func (l *Linker) restoreRoot() error {
 		// services the path then led to, that realm would reach the wrong
 		// one, so the start fails and no record changes.
 		if key, meets := meetsSystem(name); err == nil && meets {
-			return fmt.Errorf("the record of the root binds /%s, which meets /%s: this Linker holds that path for the system; remove the bind with the Linker that wrote it, and every record stays", name, key)
+			return fmt.Errorf("the record of the root binds /%s, which meets /%s: this Linker holds that path for the system, and every record stays; install the sealab from before the update again, run \"sealab realm unbind --bind /%s\", and update again", name, key, name)
 		}
 	}
 	for name, to := range r.Own {
