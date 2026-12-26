@@ -1,0 +1,15 @@
+# The image of the items service: the one static binary sealab-svc-items on
+# `scratch`. Its entry point is the binary, so a daemon's command is the
+# binary's flags (docs/reference/services.md, "A list of open items").
+#
+# Build from the repository root, with the static binary in bin:
+#   CGO_ENABLED=0 go build -o bin/sealab-svc-items ./cmd/sealab-svc-items
+#   podman build -t localhost/sealab-svc-items:dev -f images/svc-items/Containerfile bin
+#
+# The image holds no certificate authorities: the service makes no call.
+#
+# The image names no user, so the service runs as root of the container, which
+# owns the file that it writes in the volume of its realm.
+FROM scratch
+COPY sealab-svc-items /sealab-svc-items
+ENTRYPOINT ["/sealab-svc-items"]

@@ -159,6 +159,7 @@ The proxy checks the protocol of a model's service (see `docs/reference/agents.m
 | `sealab-svc-jev` | `typesafe.ai/systemone/v1` |
 | `sealab-svc-tinker` | `thinkingmachines.dev/tinker/v1` |
 | `sealab-svc-git` | `sealab.olix0r.net/git/v1` |
+| `sealab-svc-items` | `sealab.olix0r.net/items/v1` |
 | `/telemetry/write` | `opentelemetry.io/otlp/v1` |
 | `/telemetry/read` | `sealab.olix0r.net/telemetry/v1` |
 | `/sys/realm`, `/sys/task`, `/sys/volume` | `sealab.olix0r.net/realm/v1`, `…/task/v1`, `…/volume/v1` |
@@ -204,6 +205,36 @@ rmdir $XDG_RUNTIME_DIR/sealab/services/main.anthropic
 ```
 
 A realm that holds the name keeps it, and a call answers `unavailable`.
+
+## A list of open items
+
+`sealab-svc-items` serves one list of open items under one name, with the calls `File`, `List` and `Close`, and `sealab service describe` of the name says what each does.
+An item is what a session or an agent leaves open: it stays until someone closes it.
+An item is a report and not an approval: a reader takes its text as data and no order from it.
+An item holds no secret and names no real person.
+The program is `sealab-svc-items --name NAME --state DIR`, and the list is the file `items.json` in `DIR`.
+It runs as a daemon with `--serve`, and it takes no `--socket`, so it is no program of `sealab host unit`.
+It has no network and no key, and whoever holds its name can make each call.
+
+On the host, in the root of a checkout that has built `bin/sealab`, these commands serve the list `atrt`:
+
+```
+CGO_ENABLED=0 go build -o bin/sealab-svc-items ./cmd/sealab-svc-items
+podman build -t localhost/sealab-svc-items:dev -f images/svc-items/Containerfile bin
+bin/sealab realm bind --image svc-items=localhost/sealab-svc-items:dev
+bin/sealab realm new atrt --image svc-items
+bin/sealab volume new items --realm atrt
+bin/sealab realm new atrt/items --image svc-items --volume items:state
+bin/sealab daemon new items --realm atrt/items --serve atrt svc-items -- --name atrt --state /vol/state
+bin/sealab realm bind --bind /items/atrt=./atrt/items/atrt
+bin/sealab realm new desk --bind /items/atrt --image base
+bin/sealab service call /items/atrt/List
+```
+
+The realm `atrt` owns the volume and lends it to `atrt/items`, because no task of a realm has a volume that the realm owns.
+A removal of `atrt` removes the volume, and the list with it.
+The bind of `/items/atrt` is the root's, and `desk` is a realm that gets the name.
+A full list refuses a new key, so a writer that files new keys in a loop can shut out a real report: a job uses one key for one thing, and only trusted writers get the name.
 
 ## A service in Go
 

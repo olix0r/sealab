@@ -15,6 +15,7 @@
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |
 | The inference services: Anthropic, OpenAI, Antigravity, Jev, Tinker and llama.cpp | [reference/inference.md](reference/inference.md) |
 | The git service | [reference/git.md](reference/git.md) |
+| The service of a list of open items | [reference/services.md](reference/services.md#a-list-of-open-items) |
 | A bridge: how to join a realm of one host to a realm of another | [reference/bridge.md](reference/bridge.md) |
 | The telemetry service | [reference/telemetry.md](reference/telemetry.md) |
 | The views at a terminal: `sealab top` and `sealab view` | [reference/views.md](reference/views.md) |
@@ -34,6 +35,7 @@ These words have a meaning of their own in the documents.
 | task | A program that runs in a realm, in a container. | [tasks.md](reference/tasks.md) |
 | daemon | A standing order to run a task, which the Linker starts again. | [tasks.md](reference/tasks.md) |
 | service | An API that a realm calls by a name that it holds. | [services.md](reference/services.md) |
+| item | What a session or an agent leaves open, in a list of the items service, until someone closes it. It is a report and not an approval. | [services.md](reference/services.md#a-list-of-open-items) |
 | server | A daemon or a task that serves names. | [realm-contract.md](realm-contract.md) |
 | name | What a realm calls a service that it holds: a path, such as `/sys/task`. `anthropic` is read as `/anthropic`. | [realms.md](reference/realms.md) |
 | bind | To give a realm a name, or a word, for a source. | [realms.md](reference/realms.md) |

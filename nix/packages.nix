@@ -576,6 +576,24 @@ in
         };
       };
 
+    # The image of the items service, as `images/svc-items/Containerfile`
+    # builds it: the binary and no other file. The build runs the tests of the
+    # service.
+    svc-items-image =
+      let
+        program = binary "sealab-svc-items" {
+          subPackages = [
+            "cmd/sealab-svc-items"
+            "internal/itemservice"
+          ];
+        };
+      in
+      pkgs.dockerTools.streamLayeredImage {
+        name = "localhost/sealab-svc-items";
+        tag = "dev";
+        config.Entrypoint = [ "${program}/bin/sealab-svc-items" ];
+      };
+
     # The image for work on a repository: the image of the agents with git,
     # jj and patch. git finds the helper `git-remote-sealab` in `/bin`, and
     # so reaches the git service of its realm. Its name is not that of the

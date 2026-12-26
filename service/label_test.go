@@ -19,3 +19,17 @@ func TestValidServedName(t *testing.T) {
 		}
 	}
 }
+
+// A label is a served name of no dot and no underscore.
+func TestValidLabel(t *testing.T) {
+	for _, s := range []string{"a", "a-b-1", "a" + strings.Repeat("b", 62)} {
+		if !ValidLabel(s) {
+			t.Errorf("%q is refused", s)
+		}
+	}
+	for _, s := range []string{"", "a" + strings.Repeat("b", 63), "a-", "1a", "A", "a.b", "a_b", "Echo"} {
+		if ValidLabel(s) {
+			t.Errorf("%q is taken", s)
+		}
+	}
+}

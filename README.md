@@ -79,6 +79,7 @@ sealab is young, and its interfaces change without notice.
 - **Models:** services for Anthropic, OpenAI, Antigravity, TypeSafe's Jev, Thinking Machines' Tinker and a local llama.cpp. A provider's credential stays on the host.
 - **Agents:** one image with the harnesses Claude Code, Codex and the Antigravity CLI, and an image with Go, git and jj for work on code.
 - **git:** a service through which a realm fetches, and pushes only the refs that you allow.
+- **Open items:** a service that holds what a session or an agent leaves open, until someone closes it.
 - **Telemetry:** a service that takes OpenTelemetry from tasks, and `sealab top`, which shows what each realm and task uses.
 - **A bridge:** a program in Rust that joins a realm of one host to a realm of another, by one key for each side. It uses no relay unless you name one.
 

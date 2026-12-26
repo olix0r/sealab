@@ -139,10 +139,11 @@ A copy is safer than the one original that you have.
 ### The other services
 
 Each one is a binary and an image, and its own document says how to start it; the steps that start `sealab-svc-antigravity` and renew its login are in `docs/reference/inference.md`, "The Antigravity service", those that start `sealab-svc-jev` are in "The Jev service", and those that start `sealab-svc-tinker` are in "The Tinker service".
+Those that start `sealab-svc-items` are in `docs/reference/services.md`, "A list of open items".
 
 ```
 cp /etc/ssl/certs/ca-certificates.crt bin/
-s=openai    # or antigravity, jev, tinker, llama, git
+s=openai    # or antigravity, jev, tinker, llama, git, items
 CGO_ENABLED=0 go build -o bin/sealab-svc-$s ./cmd/sealab-svc-$s
 podman build -t localhost/sealab-svc-$s:dev -f images/svc-$s/Containerfile bin
 ```
@@ -206,6 +207,7 @@ The first stage is about 7 GB, and the image is about 1 GB.
 The build compiles CUDA for one GPU architecture, `CUDA_ARCH`, which is 86 by default: for another GPU, give `--build-arg CUDA_ARCH=NUMBER`.
 A later build that changes only the binary takes seconds.
 `localhost/sealab-svc-git:dev` holds the static binary `sealab-svc-git` on Debian 13 slim, with git and the client of SSH, which the build fetches from Debian.
+`localhost/sealab-svc-items:dev` holds the static binary `sealab-svc-items` and no other file.
 
 ### The words of the images
 

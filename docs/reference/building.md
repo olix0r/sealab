@@ -6,7 +6,7 @@ The module is `tangled.org/olix0r.net/sealab`.
 Another module can import `service` and `service/servicetest` alone (see `docs/reference/services.md`, "A service in Go").
 
 - `cmd/sealab`: the binary `sealab`: the Runner, the Linker and the command line. Under other names it is git's helper (`docs/reference/git.md`, "The git service"), the proxy and the fronts of the harnesses (`docs/reference/agents.md`, "The proxy" and "The fronts").
-- `cmd/sealab-svc-NAME`: the binary of one service of the host: `git` and `telemetry`, and an inference service for each other NAME (`docs/reference/inference.md`).
+- `cmd/sealab-svc-NAME`: the binary of one service: `git`, `items` and `telemetry`, and an inference service for each other NAME (`docs/reference/inference.md`).
 - `internal/cli`: the command line, its help and the guide of an agent.
 - `internal/linker`: the Linker, with the daemons.
 - `internal/runner`: the Runner, which starts tasks as units of systemd.
@@ -16,6 +16,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/find`: finds a service of the system for a client. `findtest` below it is a stand-in for the Linker.
 - `internal/inference`: what the inference services share. A package below it holds what is of one provider.
 - `internal/gitservice`: the git service and git's helper.
+- `internal/itemservice`: the service of a list of open items (`docs/reference/services.md`, "A list of open items").
 - `internal/hop`: the headers of one hop of HTTP/1.1, and the headers of sealab's own, which start with `Sealab-`.
 - `internal/printable`: takes from a text what would command a terminal.
 - `internal/proxy`, `internal/inbox` and `internal/front`: the proxy of a task, its inbox and the fronts (`docs/reference/agents.md`).
@@ -107,6 +108,7 @@ The package `rasta` holds the program that makes the network of a task with teth
 
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
 The packages `svc-openai-image` and `svc-antigravity-image` are `localhost/sealab-svc-openai:dev` and `localhost/sealab-svc-antigravity:dev`.
+The package `svc-items-image` is `localhost/sealab-svc-items:dev`, as `images/svc-items/Containerfile` builds it.
 The package `agy-login-image` is `localhost/sealab-agy-login:dev`, with `agy`, the program `sealab-agy-login` of `images/agent`, and what that program runs; it has no user and no entry point.
 The package `sealab-bridge` is the program of a bridge from `bridge/Cargo.lock`, and its build runs the tests of `bridge/`.
 It is a static binary that links musl, where the build of "The bridge" links the GNU C library.
@@ -156,6 +158,6 @@ It needs KVM and runs in about a minute, as the check `tethers` of the flake: bu
   After a change of `go.mod` or `go.sum`, `nix build` fails and names the new hash, and that hash goes in `nix/packages.nix`.
   Only a host with Nix and the network finds it: a task has neither.
 - The build of a Go binary runs the tests of its own command.
-  That of `sealab-svc-git` runs those of `internal/gitservice` too, and that of `sealab-svc-telemetry` those of `internal/telemetry`.
+  That of `sealab-svc-git` runs those of `internal/gitservice` too, that of `sealab-svc-items` those of `internal/itemservice`, and that of `sealab-svc-telemetry` those of `internal/telemetry`.
   That of `sealab` skips two tests, which run `sleep` and `cat` from `/usr/bin` or `/bin`, where a build of Nix has only `sh`.
 - `flake.lock` pins nixpkgs. `nix flake update` moves it, on a host with the network.
