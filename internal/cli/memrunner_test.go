@@ -373,7 +373,7 @@ func (s *memRunner) CheckTethers(context.Context, []string) error { return nil }
 
 // Version answers the build of a Runner that is not this process.
 func (s *memRunner) Version(context.Context) (runner.VersionOutput, error) {
-	return runner.VersionOutput{Build: version.Build{Commit: s.commit}, Tethers: true}, nil
+	return runner.VersionOutput{Build: version.Build{Commit: s.commit, Platform: "linux/amd64", BuiltBy: "go"}, Tethers: true}, nil
 }
 
 func (s *memRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {

@@ -223,6 +223,7 @@ It needs KVM and runs in about a minute, as the check `tethers` of the flake: bu
   That version changes with the day, but the version of a release alone, such as `0.1.0`, holds no day.
   When no entry stands above the newest heading of a version, a tree with changes and its commit have two versions, so the commit builds each service again.
 - The binary `sealab` also holds the commit and its date, which `flake.nix` gives to the linker for `sealab version`.
+  `nix/packages.nix` gives it the word `nix` for the line `built by` too.
   So each new commit builds `sealab` again, with the images that hold it: `sealab-image` and each image of a task.
 - `vendorHash` is the hash of the modules that `go.mod` names.
   After a change of `go.mod` or `go.sum`, `nix build` fails and names the new hash, and that hash goes in `nix/packages.nix`.

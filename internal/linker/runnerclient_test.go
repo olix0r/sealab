@@ -269,10 +269,10 @@ func TestRunnerClientAsksTheVersionInTheRootsScope(t *testing.T) {
 	c := NewRunnerClient(s.socket, nil)
 	path := "/" + runner.ReadService + "/Version"
 	s.answer(path, func() (any, error) {
-		return runner.VersionOutput{Build: version.Build{Commit: "abc", Modified: true}, Tethers: true}, nil
+		return runner.VersionOutput{Build: version.Build{Commit: "abc", Modified: true, Platform: "linux/arm64", BuiltBy: "nix"}, Tethers: true}, nil
 	})
 	got, err := c.Version(context.Background())
-	want := runner.VersionOutput{Build: version.Build{Commit: "abc", Modified: true}, Tethers: true}
+	want := runner.VersionOutput{Build: version.Build{Commit: "abc", Modified: true, Platform: "linux/arm64", BuiltBy: "nix"}, Tethers: true}
 	if err != nil || got != want {
 		t.Errorf("Version gives %+v, %v, want %+v", got, err, want)
 	}

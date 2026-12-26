@@ -67,6 +67,7 @@ let
           [ "-X tangled.org/olix0r.net/sealab/internal/version.BuildVersion=${stamp}" ]
           ++ lib.optional (revision != null) "-X tangled.org/olix0r.net/sealab/internal/version.BuildCommit=${revision}"
           ++ lib.optional (date != null) "-X tangled.org/olix0r.net/sealab/internal/version.BuildDate=${date}"
+          ++ [ "-X tangled.org/olix0r.net/sealab/internal/version.BuildBy=nix" ]
         );
 
         meta = {

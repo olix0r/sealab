@@ -1371,11 +1371,16 @@ Five service names are read as five of the paths:
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `/sys/volume` names no service other than `/sys/realm`, which a realm holds with it, and gives no size and no content of a volume.
 - `/sys/version/Get` takes no input, and says which build runs. It changes nothing.
-  It gives `version`, `commit`, `date` and `modified` of the Linker, as `sealab version --json` gives those of a command: a string that the build does not hold is absent.
-  `runner` gives the same four members of the Runner.
+  It gives `version`, `commit`, `date`, `modified`, `platform` and `built_by` of the Linker, as `sealab version --json` gives those of a command: a version, commit or date that the build does not hold is absent.
+  `platform` is the operating system and the architecture of the binary that the member speaks of, such as `linux/amd64`.
+  `built_by` says what made that binary: `nix` for a build of Nix, and `go` for each other build.
+  A later sealab can have more words, so a reader treats a word that it does not know as unknown.
+  `runner` gives the same six members of the Runner.
   `tethers` is `true` when the Runner has a path for `sealab-tether`, and `false` when it has none. It is the Runner's setting, and no test that a tether works.
   The Linker asks the Runner at each call, and waits at most 2 seconds. The two members `runner` and `tethers` are absent when the Runner is older, is away or does not answer in that time. No error of the Runner goes into the answer. The request to the Runner ends with the caller.
-  The answer has no other member: no name of the host or of a user, no path, no address, nothing of the kernel, and no list of realms or images.
+  The answer has no other member: no id of a host or of an installation, no name of the host or of a user, no path, no address, no version of the kernel, and no list of realms or images.
+  It gives no id of a host because the path of a call says which host answered, and the bridge checks the key of its peer.
+  An id that a host gives of itself proves nothing, and each realm that reads the version could tell the machine by it.
 - A task is at most 16 levels below the root, and no realm is deeper than 15 levels.
   A task at depth 16 can run no task with no realm named, and a task in a realm at depth 15 can make no realm.
   A realm at any depth may hold any service name.

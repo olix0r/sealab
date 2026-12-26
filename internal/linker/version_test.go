@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func linkerBuild(t *testing.T) {
 	version.BuildVersion, version.BuildCommit, version.BuildDate = "v1", "linkerc", "2026-12-26T00:00:00Z"
 }
 
-const linkerAnswer = `{"version":"v1","commit":"linkerc","date":"2026-12-26T00:00:00Z","modified":false}`
+const linkerAnswer = `{"version":"v1","commit":"linkerc","date":"2026-12-26T00:00:00Z","modified":false,"platform":"` + runtime.GOOS + "/" + runtime.GOARCH + `","built_by":"go"}`
 
 func runnerSays(f *serveFixture, answer func(context.Context) (runner.VersionOutput, error)) {
 	f.fr.mu.Lock()
@@ -67,8 +68,8 @@ func TestVersionGivesTheBuildOfTheLinkerAndOfTheRunner(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	for _, tethers := range []bool{true, false} {
-		runnerSays(f, runnerAnswers(runner.VersionOutput{Build: version.Build{Commit: "runnerc", Modified: true}, Tethers: tethers}, nil))
-		want := linkerAnswer[:len(linkerAnswer)-1] + `,"runner":{"commit":"runnerc","modified":true},"tethers":` + map[bool]string{true: "true", false: "false"}[tethers] + `}`
+		runnerSays(f, runnerAnswers(runner.VersionOutput{Build: version.Build{Commit: "runnerc", Modified: true, Platform: "linux/riscv64", BuiltBy: "nix"}, Tethers: tethers}, nil))
+		want := linkerAnswer[:len(linkerAnswer)-1] + `,"runner":{"commit":"runnerc","modified":true,"platform":"linux/riscv64","built_by":"nix"},"tethers":` + map[bool]string{true: "true", false: "false"}[tethers] + `}`
 		sameJSON(t, "Get", mustCall(t, root, "POST", versionGet, `{}`), want)
 	}
 }

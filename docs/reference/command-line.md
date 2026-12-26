@@ -123,16 +123,21 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
 `sealab version` prints which build the binary is:
 
 ```
-version  v0.1.0
-commit   8989caff1564c6b4666563ea44671b4d95adaafe
-date     2026-12-26T19:17:46Z
+version   v0.1.0
+commit    8989caff1564c6b4666563ea44671b4d95adaafe
+date      2026-12-26T19:17:46Z
+platform  linux/amd64
+built by  go
 ```
 
 The date is that of the commit, in UTC.
-A value that the build does not hold is `unknown`.
+A version, commit or date that the build does not hold is `unknown`.
+`platform` is the operating system and the architecture of the binary.
+`built by` says what made the binary, and not how it reached the host: `nix` for a build of Nix, and `go` for each other build, such as that of an image that you build from a checkout.
+A later sealab can have more words: treat a word that you do not know as unknown.
 When the tree of the build had changes that no commit holds, the line of the commit ends with ` with changes`.
-`sealab version --json` prints one object with the members `version`, `commit`, `date` and `modified`.
-A string that the build does not hold is absent, and `modified` is `false` when the build does not know.
+`sealab version --json` prints one object with the members `version`, `commit`, `date`, `modified`, `platform` and `built_by`.
+A version, commit or date that the build does not hold is absent, and `modified` is `false` when the build does not know.
 The command calls no service, so it works on a host where nothing of sealab runs, and in a task with no service.
 It takes no other flag and no argument.
 
@@ -143,9 +148,10 @@ What each value is depends on the build:
   After that commit, or with no tag, it is a pseudo-version of Go, such as `v0.1.1-0.20261226200923-9b7feb3904da` or `v0.0.0-20261226191746-8989caff1564`.
   With changes in the tree, the version ends with `+dirty`.
   The commit and the date are those of the checked-out commit.
-- `go build` in a jj workspace that is not colocated, or in an unpacked archive: Go finds no VCS, and all three values are `unknown`.
+- `go build` in a jj workspace that is not colocated, or in an unpacked archive: Go finds no VCS, and the version, the commit and the date are `unknown`.
 - `go install MODULE@VERSION`: the version is the one that Go resolves `VERSION` to, and the commit and the date are `unknown`.
 - A build of Nix has no `.git`, so the linker sets the values (`nix/packages.nix`).
+  It also sets `built by` to `nix`, with the flake and with `default.nix`.
   The version comes from `CHANGES.md` (`nix/version.nix`), because a flake knows no tag.
   With no heading of a version there, it is `0-unstable-2026-12-26`, with the day of the flake's tree.
   When the newest heading is `## v0.1.0, DATE` and no entry stands above it, a commit has the version `v0.1.0`.

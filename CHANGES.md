@@ -14,6 +14,8 @@ sealab skill changes | grep -m1 '^## '    # the installed binary: where your rea
 bin/sealab skill changes                  # the new binary, after the build
 ```
 
+The word `nix` in the line `built by` of `sealab version`, or in the member `built_by` of the answer of `/sys/version/Get`, means the steps with Nix, and `go` means the steps without.
+
 With Nix, ask both before the switch, from the directory of your flake:
 
 ```
@@ -46,7 +48,9 @@ A step back is the same steps with the older commit, after the Going back parts 
 
 ### New
 
-The Linker serves `/sys/version`, with the one call `Get`: `sealab service call /sys/version/Get` prints the version, the commit and the date of the Linker that runs, as `sealab version --json` prints those of the command.
+The Linker serves `/sys/version`, with the one call `Get`: `sealab service call /sys/version/Get` prints the build of the Linker that runs, as `sealab version --json` prints that of the command.
+Both have two new members: `platform`, such as `linux/amd64`, and `built_by`, which is `nix` for a build of Nix and `go` for each other build.
+`sealab version` prints five lines now, with `platform` and `built by`, and its values start in a later column: a program reads `sealab version --json`.
 The member `runner` says the same of the Runner, and `tethers` says whether the Runner has a path for `sealab-tether`.
 Both are absent when the Runner is older, is away or does not answer in 2 seconds.
 After an update, compare it with `sealab version`: at the host, an answer `not_found` means a Linker from before this change.

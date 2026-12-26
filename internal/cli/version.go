@@ -15,9 +15,11 @@ var versionCommand = command{noun: "version", hints: map[string]string{"realm": 
 
 const versionHelp = `Print which build the binary is.
 
-It prints the version, the commit and the date of the commit, one on each line.
-A value that the build does not hold is "unknown". The line of the commit ends
-with "with changes" when the tree of the build had changes that no commit holds.
+It prints the version, the commit, the date of the commit, the platform and
+what built the binary, one on each line. A version, commit or date that the
+build does not hold is "unknown". The line of the commit ends with "with
+changes" when the tree of the build had changes that no commit holds. The line
+"built by" says "nix" for a build of Nix and "go" for each other build.
 It calls no service, so it works on a host where nothing of sealab runs, and in
 a task with no service.
 
@@ -29,8 +31,9 @@ Usage:
   sealab version [options]
 
 Options:
-  --json      print one object with the members version, commit, date and
-              modified; a string that the build does not hold is absent
+  --json      print one object with the members version, commit, date,
+              modified, platform and built_by; a version, commit or date that
+              the build does not hold is absent
   -h, --help  print this help
 
 The guide to work in a realm: sealab skill

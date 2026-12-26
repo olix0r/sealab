@@ -181,7 +181,7 @@ And `apple` reads the version of `us`:
 sealab service call /peers/us/version/Get
 ```
 
-Each prints one object with the build of the Linker of the other host: `version`, `commit`, `date` and `modified`, then `runner` with the same of its Runner, and `tethers`.
+Each prints one object with the build of the Linker of the other host: `version`, `commit`, `date`, `modified`, `platform` and `built_by`, then `runner` with the same of its Runner, and `tethers`.
 The answer tells the other host which build runs here, and so which faults of older builds it may have.
 A maker who does not want that lends nothing.
 

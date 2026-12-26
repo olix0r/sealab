@@ -525,7 +525,7 @@ func (r *Runner) Services() []service.Service {
 					Description: "Says which build of the program runs here, and whether it has a path for sealab-tether. The input is empty.",
 					Examples: []service.Example{{
 						Input:  `{}`,
-						Output: `{"version":"v0.1.0","commit":"8989caff1564c6b4666563ea44671b4d95adaafe","date":"2026-12-26T19:17:46Z","modified":false,"tethers":true}`,
+						Output: `{"version":"v0.1.0","commit":"8989caff1564c6b4666563ea44671b4d95adaafe","date":"2026-12-26T19:17:46Z","modified":false,"platform":"linux/amd64","built_by":"nix","tethers":true}`,
 					}},
 					Call: service.Typed(r.version),
 				},

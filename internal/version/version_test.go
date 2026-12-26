@@ -2,6 +2,7 @@ package version
 
 import (
 	"encoding/json"
+	"runtime"
 	"runtime/debug"
 	"testing"
 )
@@ -49,23 +50,35 @@ func TestOfTakesEachValueFromTheLinkerOrFromGo(t *testing.T) {
 		{name: "the linker over Go", info: git("v0.1.0", "true"), version: "one", commit: "two", date: "three",
 			want: Build{Version: "one", Commit: "two", Date: "three"}},
 	} {
-		if got := Of(c.info, c.version, c.commit, c.date); got != c.want {
+		c.want.Platform, c.want.BuiltBy = runtime.GOOS+"/"+runtime.GOARCH, "go"
+		if got := Of(c.info, c.version, c.commit, c.date, ""); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
 	}
 }
 
-// The text has three lines, and a value that the build lacks is "unknown".
-func TestTheTextOfABuildHasThreeLines(t *testing.T) {
+// The platform is that of the binary. A build that the linker tells nothing
+// of its maker is one of "go".
+func TestOfGivesThePlatformAndWhatBuiltTheBinary(t *testing.T) {
+	for builtBy, want := range map[string]string{"": "go", "nix": "nix"} {
+		b := Of(nil, "", "", "", builtBy)
+		if b.Platform != runtime.GOOS+"/"+runtime.GOARCH || b.BuiltBy != want {
+			t.Errorf("built by %q: got platform %q and built by %q, want %q", builtBy, b.Platform, b.BuiltBy, want)
+		}
+	}
+}
+
+// The text has five lines, and a value that the build lacks is "unknown".
+func TestTheTextOfABuildHasFiveLines(t *testing.T) {
 	for _, c := range []struct {
 		b    Build
 		want string
 	}{
-		{Build{Version: "v0.1.0", Commit: testRevision, Date: testDate},
-			"version  v0.1.0\ncommit   " + testRevision + "\ndate     " + testDate + "\n"},
-		{Build{}, "version  unknown\ncommit   unknown\ndate     unknown\n"},
-		{Build{Commit: testRevision, Modified: true},
-			"version  unknown\ncommit   " + testRevision + " with changes\ndate     unknown\n"},
+		{Build{Version: "v0.1.0", Commit: testRevision, Date: testDate, Platform: "linux/amd64", BuiltBy: "nix"},
+			"version   v0.1.0\ncommit    " + testRevision + "\ndate      " + testDate + "\nplatform  linux/amd64\nbuilt by  nix\n"},
+		{Build{Platform: "linux/arm64", BuiltBy: "go"}, "version   unknown\ncommit    unknown\ndate      unknown\nplatform  linux/arm64\nbuilt by  go\n"},
+		{Build{Commit: testRevision, Modified: true, Platform: "linux/amd64", BuiltBy: "go"},
+			"version   unknown\ncommit    " + testRevision + " with changes\ndate      unknown\nplatform  linux/amd64\nbuilt by  go\n"},
 	} {
 		if got := c.b.Text(); got != c.want {
 			t.Errorf("%+v: got %q, want %q", c.b, got, c.want)
@@ -73,10 +86,11 @@ func TestTheTextOfABuildHasThreeLines(t *testing.T) {
 	}
 }
 
-// --json leaves out a string that the build lacks, and always has modified.
+// --json leaves out a string that the build lacks, and always has modified,
+// platform and built_by.
 func TestTheJSONOfABuildLeavesOutWhatItLacks(t *testing.T) {
-	got, err := json.Marshal(Build{})
-	if err != nil || string(got) != `{"modified":false}` {
+	got, err := json.Marshal(Build{Platform: "linux/amd64", BuiltBy: "go"})
+	if err != nil || string(got) != `{"modified":false,"platform":"linux/amd64","built_by":"go"}` {
 		t.Errorf("got %s, %v", got, err)
 	}
 }
