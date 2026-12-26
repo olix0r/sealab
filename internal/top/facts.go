@@ -41,8 +41,8 @@ const (
 	maxResolved = 4096
 )
 
-// tetherFact is a line of the stream tether of Output, as rasta writes it (rasta's
-// docs/reference.md, "The facts").
+// tetherFact is a line of the stream tether of Output, as rasta writes it
+// (rasta/docs/reference.md, "The facts").
 type tetherFact struct {
 	T         time.Time `json:"t"`
 	Ev        string    `json:"ev"`

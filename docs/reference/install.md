@@ -11,7 +11,7 @@
 - A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`), as ext4, XFS, Btrfs and tmpfs can.
 - For the service of a model: its key, and the host's certificate authorities, by default `/etc/ssl/certs/ca-certificates.crt`.
 - For the image for the work alone: a static `jj` ("The images").
-- For tethers alone, which give a task its network: Linux 6.12 or later, `nft` and `rasta` ("Tethers").
+- For tethers alone, which give a task its network: Linux 6.12 or later and, without Nix, `nft`, `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `rasta` ("Tethers").
 
 sealab runs on a host with systemd 259 and podman 5.7, and older versions are not tested.
 
@@ -79,11 +79,15 @@ A task has tethers when its start names no network and its realm holds them.
 A host without `rasta` runs each task of a realm with no tether, and each task that names a network.
 There, a task that needs a tether does not start, and a `realm bind` of the root that adds or changes a tether is refused.
 
-Without Nix, the host needs `nft` and `ip`, and a build of `rasta`, which is in Rust:
+Without Nix, the host needs `nft` and `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) to build `rasta` from `rasta/`.
+Run this command in the directory of the checkout:
 
 ```
-cargo install --locked --git https://tangled.org/olix0r.net/rasta
+cargo install --locked --path rasta
 ```
+
+It puts the binary at `~/.cargo/bin/rasta`, unless your Cargo says another place.
+The first build fetches the crates that `rasta/Cargo.lock` names.
 
 Then add `--rasta PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, where PATH is the absolute path of `rasta` on the host, such as `/home/me/.cargo/bin/rasta`.
 Start the Runner again:
@@ -365,7 +369,7 @@ in
 ```
 
 `sealab.homeModules.default` is the module of home-manager, `sealab.packages` holds the packages, and `sealab.lib` holds `fragments` and `shellImage`.
-`sealab.packages` holds no `rasta`: give `services.sealab.rasta` a package of your own, with `bin/rasta`, which finds `nft` and `ip` ("Tethers").
+`sealab.packages.rasta` holds `rasta`, with the `nft` and the `ip` that it runs: give it to `services.sealab.rasta` ("Tethers").
 `pkgs` is a nixpkgs with the Go that `go.mod` names: today the unstable channel alone holds it, and `flake.lock` names a revision that builds.
 
 ### A description of the root
@@ -668,6 +672,7 @@ After the build, run `bin/sealab skill changes`, and read down to that heading.
 Do each Do part at the step that it names, from the oldest to the newest.
 
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
+When `CHANGES.md` says so, build `rasta` again with the command of "Tethers".
 Then copy the units again and restart them:
 
 ```

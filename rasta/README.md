@@ -9,6 +9,7 @@ A program in the container needs no change and no proxy setting.
 
 rasta does this one thing.
 It starts no container: you, or a supervisor, make the network with `rasta up` and give it to a rootless container.
+rasta lives in the repository of [sealab](https://tangled.org/olix0r.net/sealab), as `rasta/`.
 
 ## Experimental
 
@@ -25,21 +26,23 @@ rasta is a few days old.
 - Rootless podman. `podman unshare` starts rasta for a plain user, and rasta refuses to run as root of the host.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
 - x86_64. For aarch64, see "Experimental".
-- Rust with cargo, or Nix, for the build. It has built with Rust 1.98 and 1.99.
+- Rust 1.87 or later with Cargo, or Nix, for the build. It has built with Rust 1.98 and 1.99 too.
 - `XDG_RUNTIME_DIR`, as rootless podman needs it.
 
 Get the source, and build with cargo:
 
 ```
-git clone https://tangled.org/olix0r.net/rasta && cd rasta
+git clone https://tangled.org/olix0r.net/sealab && cd sealab/rasta
 cargo build --release && export PATH=$PWD/target/release:$PATH
 ```
 
 Or build with Nix, which brings its own `ip` and `nft`:
 
 ```
-nix build && export PATH=$PWD/result/bin:$PATH
+nix build ..#rasta && export PATH=$PWD/result/bin:$PATH
 ```
+
+The binary is then in `result/bin` of the directory where the command ran.
 
 `cargo test --release` runs the tests that need no container.
 `tests/host/` holds the tests that need podman, and `demo/walk.sh` shows eight claims of the design one by one on your machine: see `docs/reference.md`, "Tests" and "The walk".
@@ -47,7 +50,7 @@ nix build && export PATH=$PWD/result/bin:$PATH
 ## A first run
 
 `rasta up` makes the network and holds it, and `podman run` joins it.
-These are the options of podman for that, for bash and from the root of this repository.
+These are the options of podman for that, for bash and from `rasta/`.
 `examples/podman/README.md` gives the reason of each but `--add-host`, which names the host for the container.
 
 ```
@@ -161,7 +164,7 @@ In short: no second network, no capability over the network, namespaces of its o
 
 ## Authorship and license
 
-Claude models wrote the code and the texts of this repository.
+Claude models wrote the code and the texts of rasta.
 Ver directed the work and made its decisions.
 The software is in the public domain, by the [Unlicense](UNLICENSE).
 `examples/podman/seccomp.json` keeps the Apache License 2.0 of its origin: see `NOTICE`.
