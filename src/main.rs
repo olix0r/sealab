@@ -91,6 +91,16 @@ fn main() {
     match command {
         "check" => {
             let [set] = sets("check", ["--allow"], rest);
+            for dead in set
+                .0
+                .iter()
+                .filter(|allowance| decide::is_dns_alone(allowance))
+            {
+                eprintln!(
+                    "rasta: warning: \"{dead}\" opens nothing: no allowance opens port 53, \
+                     where rasta itself answers lookups"
+                );
+            }
             if !set.0.is_empty() {
                 print(&format!("{set}\n"));
             }

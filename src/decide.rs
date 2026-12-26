@@ -107,6 +107,12 @@ pub fn plain(addr: IpAddr) -> IpAddr {
 /// whatever an allowance says (RFC 0003, "Lookups").
 pub const DNS_PORT: u16 = 53;
 
+/// True for an allowance out to port 53 and to no other port. `decide` refuses
+/// that port under each allowance, so such an allowance opens nothing.
+pub fn is_dns_alone(allowance: &Allowance) -> bool {
+    matches!(allowance, Allowance::Out(out) if (out.ports.lo, out.ports.hi) == (DNS_PORT, DNS_PORT))
+}
+
 /// Loopback, unspecified, multicast and broadcast: no allowance reaches these.
 fn never(addr: IpAddr) -> bool {
     match addr {

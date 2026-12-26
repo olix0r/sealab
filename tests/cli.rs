@@ -106,6 +106,36 @@ fn check_prints_the_normal_text() {
 }
 
 #[test]
+fn check_warns_of_an_allowance_to_port_53_alone() {
+    let set = "out udp to 1.1.1.1:53; out tls to dns.example.com:53; out tcp to public:443";
+    let out = rasta(&["check", "--allow", set]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdout(&out), format!("{set}\n"));
+    let said = stderr(&out);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    for (line, allowance) in lines.iter().zip(set.split("; ")) {
+        assert!(
+            line.starts_with(&format!("rasta: warning: \"{allowance}\" opens nothing: ")),
+            "{line}"
+        );
+    }
+    // A range opens its other ports, and a claim of port 53 is another thing.
+    for silent in [
+        "out udp to public:1-65535",
+        "out udp to 1.1.1.1:5353",
+        "in udp 53 from host",
+    ] {
+        let out = rasta(&["check", "--allow", silent]);
+        assert_eq!(
+            (out.status.code(), stderr(&out).as_str()),
+            (Some(0), ""),
+            "{silent}"
+        );
+    }
+}
+
+#[test]
 fn check_refuses_a_second_text_for_one_meaning() {
     for text in [
         "out tls to Example.com:443",
