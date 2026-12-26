@@ -79,7 +79,7 @@ curl: (7) Failed to connect to example.com:80 after 0 ms: Could not connect to s
 
 With no `--allow`, `https://example.com/` fails too: `Could not resolve host: example.com`.
 
-The file of facts holds one line of JSON for each lookup, each opening and each refusal.
+The file of facts holds the lookups, the openings and the refusals, one line of JSON each.
 Lookups, refusals and UDP flows each have a rate: above it, a line holds the count of those that are left out.
 Each run adds to the file. A run with no `--facts` writes no fact.
 These are five of its lines, each without its time:

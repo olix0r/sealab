@@ -13,8 +13,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// refusal with one packet and a lookup with one datagram, so without a rate
 /// it fills the disk of the host. The two rates are apart: a program makes
 /// lookups by the hundred in its ordinary work, and they take no name of a
-/// refusal from the facts. An opening of TCP costs the task or a peer a connection, and the
-/// facts of that opening and of its close have no rate.
+/// refusal from the facts. An opening of TCP costs the task or a peer a
+/// connection, and the facts of that opening and of its close have no rate.
 const BURST: f64 = 50.0;
 const EACH_SECOND: f64 = 10.0;
 /// The rate of the facts of UDP flows, their opens and closes together: one
@@ -477,24 +477,23 @@ mod tests {
     #[test]
     fn each_count_has_its_own_line() {
         let (facts, path) = facts_in_a_file("count-lines");
-        for _ in 0..1000 {
-            facts.limited("refuse", &[]);
-            facts.limited("resolve", &[]);
+        // The counts go up by hand: a rate can refill between two facts, and
+        // then its count stands in two lines.
+        {
+            let mut state = facts.state();
+            state.refusals.left_out = 7;
+            state.lookups.left_out = 365;
         }
         facts.end();
-        let lines = read(&path);
         let text = untimed(&path);
         let _ = std::fs::remove_file(&path);
-        let refusals = format!(
-            "\"ev\":\"refuse\",\"why\":\"left-out\",\"count\":{}}}",
-            refusals_counted(&lines)
+        assert_eq!(
+            text,
+            [
+                "\"ev\":\"refuse\",\"why\":\"left-out\",\"count\":7}",
+                "\"ev\":\"left-out\",\"of\":\"resolve\",\"count\":365}",
+            ]
         );
-        let lookups = format!(
-            "\"ev\":\"left-out\",\"of\":\"resolve\",\"count\":{}}}",
-            lookups_counted(&lines)
-        );
-        assert!(text.contains(&refusals), "{text:?}");
-        assert!(text.contains(&lookups), "{text:?}");
     }
 
     #[test]

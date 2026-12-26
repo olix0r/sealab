@@ -213,8 +213,8 @@ impl Running {
     }
 
     /// Ends each process of rasta. The gate ends first: the opener then ends
-    /// by itself, after its last fact, which counts what its rates left
-    /// out.
+    /// by itself, after its last fact, which counts what its rates left out
+    /// until then.
     pub fn end_processes(&mut self) {
         self.signal(GATE, sys::SIGKILL);
         self.reap(GATE);

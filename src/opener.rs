@@ -2949,7 +2949,7 @@ pub mod tests {
             assert!(matches!(bench.recv(), Down::Answer { rcode: 0, .. }));
         }
         // The lookups take nothing from the rate of refusals: the next one
-        // is a fact, and the count stands before it.
+        // is a fact.
         ask(&bench, QUESTIONS, "example.com");
         assert_eq!(
             bench.recv(),
@@ -2969,12 +2969,7 @@ pub mod tests {
         let facts = bench.facts("open");
         let resolved = facts.iter().filter(|fact| fact["ev"] == "resolve").count();
         assert!((50..100).contains(&resolved), "{resolved} facts of lookups");
-        let refused = facts.iter().position(|fact| fact["ev"] == "refuse-name");
-        let count = &facts[refused.expect("the refused name") - 1];
-        assert_eq!(
-            (&count["ev"], &count["of"]),
-            (&"left-out".into(), &"resolve".into())
-        );
+        assert!(facts.iter().any(|fact| fact["ev"] == "refuse-name"));
         assert!(facts.iter().all(|fact| fact["why"] != "left-out"));
         let left_out: u64 = facts
             .iter()

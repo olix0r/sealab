@@ -568,9 +568,13 @@ check "load: after the load, a new connection to the host passes" \
     grep -q '^load after pong$' "$WORK/load.out"
 WHY="rasta exits $status and said: $(said load)"
 check "load: no process of rasta ends under the load" test "$status" -eq 0
-WHY="the refusals in the facts: $(grep -c '"ev":"refuse' "$WORK/load.facts")"
-check "load: the facts of the names outside the set have the rate of refusals, and a fact counts those left out" \
-    sh -c "grep '\"ev\":\"refuse\",\"why\":\"left-out\"' '$WORK/load.facts' | grep -q '\"count\":[1-9]'"
+NAMED=$(grep -c '"ev":"refuse-name"' "$WORK/load.facts")
+LEFT=$(sed -n 's/.*"ev":"refuse","why":"left-out","count":\([0-9]*\).*/\1/p' "$WORK/load.facts" | awk '{ sum += $1 } END { print sum + 0 }')
+# The probe asks for 1,000 names outside the set. A count that also held the
+# lookups of example.com would pass that number.
+WHY="the facts name $NAMED refused lookups and count $LEFT more"
+check "load: the facts of the names outside the set have the rate of refusals, and a fact counts those left out alone" \
+    sh -c "[ '$NAMED' -ge 1 ] && [ '$LEFT' -ge 1 ] && [ $((NAMED + LEFT)) -le 1000 ]"
 WHY="the lookups in the facts: $(grep -c '"ev":"resolve"' "$WORK/load.facts")"
 check "load: the facts of the lookups of example.com have a rate of their own, and a fact counts those left out" \
     sh -c "grep '\"ev\":\"left-out\",\"of\":\"resolve\"' '$WORK/load.facts' | grep -q '\"count\":[1-9]'"
