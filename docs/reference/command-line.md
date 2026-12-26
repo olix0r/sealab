@@ -1,7 +1,7 @@
 # The command line
 
 `sealab --help` lists the verbs by noun, `sealab NOUN --help` lists the verbs of one noun, and `sealab NOUN VERB --help` describes one command, with examples and each option.
-`sealab help NOUN [VERB]` prints the same, and `sealab skill --help` prints the help of the guide.
+`sealab help NOUN [VERB]` prints the same, `sealab help version` prints the help of `sealab version`, and `sealab skill --help` prints the help of the guide.
 A flag stands after the noun and the verb, before or after the arguments of the verb, and `-NAME` is `--NAME`.
 `-r`, `-f`, `-d` and `-l` are short for `--realm`, `--follow`, `--detach` and `--label`, and letters do not combine.
 `sealab skill` gives agents the rules for working in a realm.
@@ -116,6 +116,38 @@ It does not look at a stream before it sends it.
 Neither the body nor the answer has a limit, and the command holds neither, except that its look at a file holds one string, one number or one run of white space of the file at a time.
 An answer other than 200 is copied too, and the command exits with status 1.
 An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Errors") is not copied: the command prints it on standard error, whether the Linker or the service wrote it.
+
+## Which build a binary is
+
+`sealab version` prints which build the binary is:
+
+```
+version  v0.1.0
+commit   8989caff1564c6b4666563ea44671b4d95adaafe
+date     2026-12-26T19:17:46Z
+```
+
+The date is that of the commit, in UTC.
+A value that the build does not hold is `unknown`.
+When the tree of the build had changes that no commit holds, the line of the commit ends with ` with changes`.
+`sealab version --json` prints one object with the members `version`, `commit`, `date` and `modified`.
+A string that the build does not hold is absent, and `modified` is `false` when the build does not know.
+The command calls no service, so it works on a host where nothing of sealab runs, and in a task with no service.
+It takes no other flag and no argument.
+
+What each value is depends on the build:
+
+- `go build` in a checkout of git: Go stamps the binary.
+  On a commit with the tag `v0.1.0`, the version is `v0.1.0`.
+  After that commit, or with no tag, it is a pseudo-version of Go, such as `v0.1.1-0.20261226200923-9b7feb3904da` or `v0.0.0-20261226191746-8989caff1564`.
+  With changes in the tree, the version ends with `+dirty`.
+  The commit and the date are those of the checked-out commit.
+- `go build` in a jj workspace that is not colocated, or in an unpacked archive: Go finds no VCS, and all three values are `unknown`.
+- `go install MODULE@VERSION`: the version is the one that Go resolves `VERSION` to, and the commit and the date are `unknown`.
+- A build of Nix has no `.git`, so the linker sets the values (`nix/packages.nix`).
+  The version is that of the package, such as `0-unstable-2026-12-26`.
+  With the flake, the commit and the date are those of the flake's tree.
+  With `default.nix`, the version is `0-unstable`, and the commit and the date are `unknown`.
 
 ## What a command prints
 

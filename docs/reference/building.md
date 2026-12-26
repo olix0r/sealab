@@ -154,7 +154,10 @@ It is the check `switch` of the flake, and a build of the Nix daemon runs it in 
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.
 
-- The source of a Go binary is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds no Go binary again.
+- The source of a Go binary is `go.mod`, `go.sum`, `changes.go`, `CHANGES.md`, `cmd`, `internal` and `service`, and the version of its package holds the day of the flake's tree.
+  So a new commit builds the binary of a service again when it changes one of these files, `flake.lock` or the build in `nix/packages.nix`, or has a new day.
+- The binary `sealab` also holds the commit and its date, which `flake.nix` gives to the linker for `sealab version`.
+  So each new commit builds `sealab` again, with the images that hold it: `sealab-image` and each image of a task.
 - `vendorHash` is the hash of the modules that `go.mod` names.
   After a change of `go.mod` or `go.sum`, `nix build` fails and names the new hash, and that hash goes in `nix/packages.nix`.
   Only a host with Nix and the network finds it: a task has neither.

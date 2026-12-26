@@ -126,6 +126,9 @@ func help(rest []string, stdout, stderr io.Writer) int {
 	case len(rest) == 1 && rest[0] == "top":
 		fmt.Fprint(stdout, topViewHelp)
 		return 0
+	case len(rest) == 1 && rest[0] == "version":
+		fmt.Fprint(stdout, versionHelp)
+		return 0
 	case len(rest) == 1 && nouns[rest[0]] != nil:
 		fmt.Fprint(stdout, nounHelp(rest[0]))
 		return 0

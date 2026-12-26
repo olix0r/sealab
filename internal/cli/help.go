@@ -36,7 +36,7 @@ func firstLine(help string) string {
 // commonOptions are the options that the top help and the help of a noun give,
 // each with its text. A line break in a text starts a line under its first.
 var commonOptions = []struct{ option, text string }{
-	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, service and host takes it, each verb\nof view takes it with --open or alone, but view\noutput and top with --open only; task output and\ncalls to endpoints without schemas copy their\nstreams unchanged"},
+	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, service and host takes it, as does\nversion, each verb of view takes it with --open or\nalone, but view output and top with --open only;\ntask output and calls to endpoints without schemas\ncopy their streams unchanged"},
 	{"-r, --realm NAME", "the verbs of realm but apply, of task, daemon,\nvolume and service, and view task, view realm,\nview output, view service, view usage and top\naccept it"},
 	{"-h, --help", "print this help"},
 }
@@ -58,6 +58,7 @@ func topHelp() string {
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "  %-18s%s\n", "top", firstLine(topViewHelp))
+	fmt.Fprintf(&b, "  %-18s%s\n", "version", firstLine(versionHelp))
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "  %-18s%s\n", "skill", "Print the guide to work in a realm, for an agent.")
 	fmt.Fprintf(&b, "  %-18s%s\n", "skill changes", "Print what an update of sealab asks of the operator.")

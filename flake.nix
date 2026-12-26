@@ -28,7 +28,10 @@
         "aarch64-linux"
       ];
       date = self.lastModifiedDate or "19700101";
-      version = "0-unstable-${lib.substring 0 4 date}-${lib.substring 4 2 date}-${lib.substring 6 2 date}";
+      # A part of the date, which has the form YYYYMMDDhhmmss, in UTC.
+      part = start: length: lib.substring start length date;
+      day = "${part 0 4}-${part 4 2}-${part 6 2}";
+      version = "0-unstable-${day}";
       build =
         pkgs:
         import ./nix/packages.nix {
@@ -38,6 +41,10 @@
             version
             systems
             ;
+          # A tree with changes has no `rev`, and its `dirtyRev` ends with
+          # -dirty.
+          revision = self.rev or self.dirtyRev or null;
+          date = if self ? lastModifiedDate then "${day}T${part 8 2}:${part 10 2}:${part 12 2}Z" else null;
         };
     in
     {

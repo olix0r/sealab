@@ -245,6 +245,12 @@ func commandFault(t *testing.T, line string) string {
 		}
 		return ""
 	}
+	if words[1] == "version" {
+		if a, err := versionCommand.parse(words[2:]); err != nil || a.help {
+			return fmt.Sprintf("it does not parse: %v", err)
+		}
+		return ""
+	}
 	if words[1] == "top" {
 		if a, err := topCommand.parse(words[2:]); err != nil || a.help {
 			return fmt.Sprintf("it does not parse: %v", err)
@@ -326,7 +332,7 @@ func withoutNounPointer(help string) string {
 
 // Each command that a help text shows parses as the command line reads it.
 func TestEachCommandThatTheHelpShowsParses(t *testing.T) {
-	helps := []string{topHelp()}
+	helps := []string{topHelp(), versionHelp}
 	for _, noun := range nounOrder {
 		helps = append(helps, nounHelp(noun))
 		for _, v := range nouns[noun] {
@@ -495,7 +501,7 @@ func TestTheTopHelpGivesItsUsageItsSkillLinesAndItsOptions(t *testing.T) {
 
 // No line of any help is longer than 80 columns.
 func TestNoLineOfAnyHelpIsLongerThan80Columns(t *testing.T) {
-	helps := map[string]string{"top": topHelp(), "skill": skillHelp}
+	helps := map[string]string{"top": topHelp(), "skill": skillHelp, "version": versionHelp}
 	for _, noun := range nounOrder {
 		helps[noun] = nounHelp(noun)
 		for _, v := range nouns[noun] {
@@ -533,7 +539,7 @@ func TestColumnsCountsATabToTheNextStop(t *testing.T) {
 
 // helpsOf is each help that the tests hold to the rules of a help.
 func helpsOf() map[string]string {
-	helps := map[string]string{"top": topHelp()}
+	helps := map[string]string{"top": topHelp(), "version": versionHelp}
 	for _, noun := range nounOrder {
 		helps[noun] = nounHelp(noun)
 		for _, v := range nouns[noun] {

@@ -37,7 +37,8 @@ func Main(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 // run the system's own parts in their units, and no help that a user reads
 // names them. The command skill prints the guide of an agent, and is no noun:
 // alone, it prints the core of the guide, with a topic it prints that topic,
-// where a noun alone prints its help. The core has at most 400 words, 40 lines
+// where a noun alone prints its help. The command version says which build the
+// binary is, and is no noun either. The core has at most 400 words, 40 lines
 // and 2,400 bytes, and each topic a bound of words (TestTheGuideKeepsItsSizes).
 // No guide text repeats ten words of a help
 // (TestNoGuideTextRepeatsTenWordsOfAHelp). The TestTheGuide content tests
@@ -65,6 +66,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv
 		err = runRunner(rest, stdout, stderr)
 	case "linker":
 		err = runLinker(rest, stdout, stderr)
+	case "version":
+		return runVersion(rest, stdout, stderr)
 	case "skill":
 		return runSkill(rest, stdout, stderr, getenv)
 	case "top":

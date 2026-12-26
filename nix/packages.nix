@@ -6,6 +6,11 @@
   lib,
   version,
   systems,
+  # The commit of the tree, which ends with -dirty when the tree had changes,
+  # and its date, as 2026-12-26T19:17:46Z. `sealab version` prints them, and
+  # "unknown" for null.
+  revision ? null,
+  date ? null,
 }:
 let
   # One binary of `cmd/`. The images copy it to a root with no C library.
@@ -17,8 +22,9 @@ let
         inherit version;
 
         # The source is the Go tree and CHANGES.md, which the binary carries,
-        # so that a change of another document or of an image builds nothing
-        # again.
+        # so that a change of another document or of an image builds no binary
+        # of a service again on the same day: `version` holds the day. `sealab`
+        # also holds the commit, so each new commit builds it again.
         src = lib.fileset.toSource {
           root = ../.;
           fileset = lib.fileset.unions [
@@ -37,10 +43,17 @@ let
         subPackages = [ "cmd/${name}" ];
 
         env.CGO_ENABLED = 0;
+        # The values of `sealab version` (`internal/cli/version.go`) go to
+        # `sealab` alone, so that the commit in them builds no service again.
         ldflags = [
           "-s"
           "-w"
-        ];
+        ]
+        ++ lib.optionals (name == "sealab") (
+          [ "-X tangled.org/olix0r.net/sealab/internal/cli.buildVersion=${version}" ]
+          ++ lib.optional (revision != null) "-X tangled.org/olix0r.net/sealab/internal/cli.buildCommit=${revision}"
+          ++ lib.optional (date != null) "-X tangled.org/olix0r.net/sealab/internal/cli.buildDate=${date}"
+        );
 
         meta = {
           description = "Systemd environments for agents";

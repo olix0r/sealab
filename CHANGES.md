@@ -40,6 +40,15 @@ An update without Nix has these steps, in the directory of the checkout.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
 
+## 2026-12-26: `sealab version` says which build a binary is
+
+### New
+
+`sealab version` prints the version, the commit and the date of the commit that the binary was built from, and `sealab version --json` prints them as one object.
+The command calls no service.
+A value that is `unknown` is one that the build does not hold, such as each of the three for a `go build` in an unpacked archive (`docs/reference/command-line.md`, "Which build a binary is").
+With Nix, an update to any new commit now restarts the Linker and the Runner, because the binary holds the commit: that ends each `sealab task run` without `--detach`, and no other task.
+
 ## 2026-12-26: A tether is the one documented way to a network
 
 ### New
