@@ -1,0 +1,26 @@
+rasta
+A default-deny network for a rootless container.
+
+This repository holds one file that is derived from another work.
+
+examples/podman/seccomp.json
+  It is derived from the file pkg/seccomp/seccomp.json of containers/common
+  (https://github.com/containers/common), by the authors of containers/common.
+  That file has the Apache License, Version 2.0. LICENSE-APACHE holds the
+  text of the license.
+
+  The file is changed. It is the origin as podman resolves it for a
+  container with no capability, for x86_64 and aarch64, and then:
+  - socket and socketpair succeed for AF_UNIX, AF_INET, AF_INET6 and
+    AF_NETLINK alone, and each other family gets EAFNOSUPPORT;
+  - an AF_INET or AF_INET6 socket has protocol 0, 1, 6, 17 or 58, and each
+    other protocol gets EPROTONOSUPPORT;
+  - with protocol 0, such a socket has the type SOCK_STREAM or SOCK_DGRAM,
+    and each other type gets EPROTONOSUPPORT;
+  - socketcall is out, and archMap has x86_64 and aarch64 with no 32-bit
+    architecture below them;
+  - unshare and clone with CLONE_NEWUSER get EPERM, and clone3 is out;
+  - the rule that permits unshare and clone holds on amd64 and arm64 alone;
+  - setns stands in one rule, which allows it;
+  - keyctl gets EPERM.
+  The head of tests/profile.rs gives the reason of each change.
