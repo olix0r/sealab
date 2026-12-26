@@ -15,11 +15,9 @@ let
     "x86_64-linux"
     "aarch64-linux"
   ];
-  build = import ./nix/packages.nix {
-    inherit pkgs lib systems;
-    # A flake knows the date of its tree, and a plain path does not.
-    version = "0-unstable";
-  };
+  # A flake knows the date of its tree and whether it has changes, and a plain
+  # path knows neither.
+  build = import ./nix/packages.nix { inherit pkgs lib systems; };
   # What the modules read of a flake: its packages for the system.
   self.packages.${pkgs.stdenv.hostPlatform.system} = build.packages;
 in

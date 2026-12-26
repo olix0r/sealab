@@ -203,8 +203,15 @@ It needs KVM and runs in about a minute, as the check `tethers` of the flake: bu
 
 `tether/tests/vm/two-machines.nix` is the check `sealab-tether-two-machines` of the flake (see "sealab-tether").
 
-- The source of a Go binary is `go.mod`, `go.sum`, `changes.go`, `CHANGES.md`, `cmd`, `internal` and `service`, and the version of its package holds the day of the flake's tree.
-  So a new commit builds the binary of a service again when it changes one of these files, `flake.lock` or the build in `nix/packages.nix`, or has a new day.
+- The version of the package of a Go binary comes from `CHANGES.md` (`nix/version.nix`).
+  It is the version that `docs/reference/command-line.md`, "Which build a binary is", gives for a build of Nix, without the `v`: `0.1.0` where `sealab version` prints `v0.1.0`.
+  A commit after the tag of a release that adds no entry has the version of the release, and the commit that `sealab version` prints tells the two apart.
+  `sealab-bridge` and `sealab-tether` take the versions of their `Cargo.toml`.
+  `nix-instantiate --eval --strict nix/version-test.nix`, on a host with Nix, gives `true` when the rule holds its cases.
+- The source of a Go binary is `go.mod`, `go.sum`, `changes.go`, `CHANGES.md`, `cmd`, `internal` and `service`, and the version of its package holds no more of the flake's tree than its day and whether it has changes.
+  So a new commit builds the binary of a service again when it changes one of these files, `flake.lock` or the build in `nix/packages.nix`, or when the version of the package changes.
+  That version changes with the day, but the version of a release alone, such as `0.1.0`, holds no day.
+  When no entry stands above the newest heading of a version, a tree with changes and its commit have two versions, so the commit builds each service again.
 - The binary `sealab` also holds the commit and its date, which `flake.nix` gives to the linker for `sealab version`.
   So each new commit builds `sealab` again, with the images that hold it: `sealab-image` and each image of a task.
 - `vendorHash` is the hash of the modules that `go.mod` names.

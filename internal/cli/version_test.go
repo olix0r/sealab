@@ -149,11 +149,11 @@ func TestTheLinkerFlagsOfNixNameTheVariables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flags := regexp.MustCompile(`"-X ([^="]+)=\$\{(version|revision|date)\}"`).FindAllStringSubmatch(string(nix), -1)
+	flags := regexp.MustCompile(`"-X ([^="]+)=\$\{(stamp|revision|date)\}"`).FindAllStringSubmatch(string(nix), -1)
 	if len(flags) != 3 {
 		t.Fatalf("nix/packages.nix has %d flags -X, want 3", len(flags))
 	}
-	values := map[string]string{"version": "0-unstable-2026-12-26", "revision": testRevision, "date": testDate}
+	values := map[string]string{"stamp": "v0.1.0", "revision": testRevision, "date": testDate}
 	ldflags := ""
 	for _, f := range flags {
 		ldflags += " -X " + f[1] + "=" + values[f[2]]
@@ -163,7 +163,7 @@ func TestTheLinkerFlagsOfNixNameTheVariables(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	out, err := exec.Command(bin, "version").Output()
-	want := "version  0-unstable-2026-12-26\ncommit   " + testRevision + "\ndate     " + testDate + "\n"
+	want := "version  v0.1.0\ncommit   " + testRevision + "\ndate     " + testDate + "\n"
 	if err != nil || string(out) != want {
 		t.Errorf("sealab version: %q, %v, want %q", out, err, want)
 	}

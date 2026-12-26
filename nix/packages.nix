@@ -4,8 +4,11 @@
 {
   pkgs,
   lib,
-  version,
   systems,
+  # The day of the tree, as 2026-12-26, or null, and whether the tree is known
+  # to have no changes: `version.nix` makes the version of them.
+  day ? null,
+  clean ? false,
   # The commit of the tree, which ends with -dirty when the tree had changes,
   # and its date, as 2026-12-26T19:17:46Z. `sealab version` prints them, and
   # "unknown" for null.
@@ -13,6 +16,15 @@
   date ? null,
 }:
 let
+  inherit
+    (import ./version.nix {
+      text = builtins.readFile ../CHANGES.md;
+      inherit day clean;
+    })
+    version
+    stamp
+    ;
+
   # One binary of `cmd/`. The images copy it to a root with no C library.
   binary =
     name: extra:
@@ -23,8 +35,9 @@ let
 
         # The source is the Go tree and CHANGES.md, which the binary carries,
         # so that a change of another document or of an image builds no binary
-        # of a service again on the same day: `version` holds the day. `sealab`
-        # also holds the commit, so each new commit builds it again.
+        # of a service again while `version` stays the same: `version` holds no
+        # more of the tree than the day and whether the tree has changes.
+        # `sealab` also holds the commit, so each new commit builds it again.
         src = lib.fileset.toSource {
           root = ../.;
           fileset = lib.fileset.unions [
@@ -50,7 +63,7 @@ let
           "-w"
         ]
         ++ lib.optionals (name == "sealab") (
-          [ "-X tangled.org/olix0r.net/sealab/internal/cli.buildVersion=${version}" ]
+          [ "-X tangled.org/olix0r.net/sealab/internal/cli.buildVersion=${stamp}" ]
           ++ lib.optional (revision != null) "-X tangled.org/olix0r.net/sealab/internal/cli.buildCommit=${revision}"
           ++ lib.optional (date != null) "-X tangled.org/olix0r.net/sealab/internal/cli.buildDate=${date}"
         );
@@ -429,7 +442,7 @@ let
   # The build runs the tests of the package: two ends over the loopback.
   bridge = pkgs.pkgsStatic.rustPlatform.buildRustPackage {
     pname = "sealab-bridge";
-    inherit version;
+    version = (lib.importTOML ../bridge/Cargo.toml).package.version;
     src = lib.fileset.toSource {
       root = ../bridge;
       fileset = lib.fileset.unions [

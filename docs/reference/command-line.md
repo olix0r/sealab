@@ -145,9 +145,12 @@ What each value is depends on the build:
 - `go build` in a jj workspace that is not colocated, or in an unpacked archive: Go finds no VCS, and all three values are `unknown`.
 - `go install MODULE@VERSION`: the version is the one that Go resolves `VERSION` to, and the commit and the date are `unknown`.
 - A build of Nix has no `.git`, so the linker sets the values (`nix/packages.nix`).
-  The version is that of the package, such as `0-unstable-2026-12-26`.
+  The version comes from `CHANGES.md` (`nix/version.nix`), because a flake knows no tag.
+  With no heading of a version there, it is `0-unstable-2026-12-26`, with the day of the flake's tree.
+  When the newest heading is `## v0.1.0, DATE` and no entry stands above it, a commit has the version `v0.1.0`.
+  With changes in the tree, or with an entry above that heading, it is `v0.1.0-unstable-2026-12-26`.
   With the flake, the commit and the date are those of the flake's tree.
-  With `default.nix`, the version is `0-unstable`, and the commit and the date are `unknown`.
+  With `default.nix`, the version has no day: `0-unstable`, or `v0.1.0-unstable` with such a heading, which never names the release alone, and the commit and the date are `unknown`.
 
 ## What a command prints
 
