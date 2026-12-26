@@ -1,0 +1,278 @@
+# RFC 0002: the island
+
+The program that this RFC names `rasta` has the name `sealab-tether` now.
+
+This RFC gives the mechanism for RFC 0001.
+RFC 0003 gives the language of allowances.
+"Tried" marks what a trial on one host showed: Linux 7.0, rootless podman 5.7, crun 1.21, nftables.
+"Not tried" marks a step that the design needs and no trial has shown.
+
+## Summary
+
+- The task's network namespace has no interface to the outside. Nothing leaves it but through a process that holds a socket on each side.
+- The kernel of that namespace ends each TCP connection and each UDP datagram that the task sends outward, and hands it, with its destination, to a process of ours (tried, both families).
+- A process on the host's network decides each opening by the allowances and opens it. It reads no stream, and it looks at no payload.
+- A third process moves the bytes over sockets that it was given. It can open nothing.
+- rasta has no user-mode network stack, no tun device and no `pasta`.
+
+## Terms
+
+- **island**: the task's network namespace. It holds `lo` and a dummy interface, and no interface to the outside.
+- **gate**: the process in the island. It takes what the kernel hands over, and reads the first bytes of a connection and the task's DNS questions.
+- **opener**: the process on the host's network that holds the allowances, decides, and opens each socket of the host.
+- **mover**: the process that copies bytes between a socket of the island and a socket of the host.
+- **resolver**: the process that asks the host's nameserver and reads its answers.
+- **request**: a message of fixed form from the gate to the opener.
+- **name map**: the opener's memory of which addresses it resolved for which name, for the life of the task.
+
+RFC 0001 says "the piece" for the whole of this; here it is four processes and their parent.
+
+## The processes
+
+| Process | Where | Holds | Reads | Its capture gives |
+|---|---|---|---|---|
+| gate | the island; `CAP_NET_ADMIN` and no other capability; no file; seccomp | the island's sockets; one socket to the opener | a ClientHello; DNS questions; the headers of a packet that the island's table refused | requests to the opener, which the allowances bound; the island's own table |
+| opener | the host's network; no capability; no file; seccomp; Landlock | the allowances; the name map; one netlink socket for the host's routes | requests; the resolver's lists of addresses | every opening that its confinement leaves: see "The wall behind" |
+| mover | as the opener; seccomp refuses every call that makes a socket or takes an address | connected sockets, in pairs | nothing: it copies payload and inspects none | the bytes of this task's own openings |
+| resolver | as the mover | for each question, one socket to the nameserver, which the opener made | DNS answers | a false address for a name; any question to the host's nameserver |
+| `rasta` | the parent of the four | the claimed ports until the opener has them | the allowances; its arguments; the last words of its four processes, with a bound | it reads no traffic of a task |
+
+- A socket passes from the gate to the opener, and from the opener to the mover, and never back. No socket of the host enters the island's side: a task that holds a socket of the host reconnects it anywhere (RFC 0001, "Prior art").
+- The island belongs to podman's user namespace, as a container's own network namespace does. A container's root then holds no capability over it (tried).
+- An island in a user namespace of its own, below podman's, is a hole: the container's root owns that namespace, and holds every capability over the island, whatever capabilities the container has (tried).
+- The gate's `CAP_NET_ADMIN` is in podman's user namespace. The gate holds no descriptor of another namespace and its seccomp filter refuses `setns`, so it acts on its own island alone.
+- rasta does not see the container. What the container must be for these walls to hold stands in "What the container must be".
+- Each task has its own island and its own processes (R10). They run as one uid today, so each one's seccomp filter refuses the calls that signal or trace another process.
+- Each process starts with an empty environment and with no descriptor of the caller: its standard error is a pipe that `rasta` copies, line by line and with a bound.
+- `rasta` runs as a plain user of the host, never as the host's root: the walls above rest on podman's user namespace.
+- A task's limit of open descriptors is set below rasta's own. The kernel counts descriptors in flight for each uid, so a task that holds many in flight could otherwise stop the passing of sockets between the processes. Tasks of one user add up. A task that fills its limit also stops the start of a new container of that user, because the runtime passes a descriptor under the new container's limit; rootless podman has this with any network. Only a uid for each task closes both.
+- Every process is Rust. The parsers of a ClientHello, of a DNS question, of a DNS answer and of a packet header hold no `unsafe` (R8).
+
+## The start
+
+1. `rasta` parses the allowances. A text that fails, or a set that is not within the set that a supervisor names, ends the start.
+2. It binds each port of the host that an `in` allowance claims, for both families, with no `SO_REUSEPORT`. A port in use ends the start, so two tasks never share a claim. The opener sets the option on a claimed UDP socket after the bind, so that the flows of the port share it. A port below the host's `ip_unprivileged_port_start` needs a step by root, and `rasta` gives none.
+3. It makes the island, a new network namespace in podman's user namespace: `lo`, a dummy interface, a default route for each family that the host routes, and one table of nftables.
+4. The table hands over what the task sends outward. It leaves traffic to the island's own addresses alone. Its last chain drops and counts each packet that would leave by another interface than `lo`.
+5. It makes the gate's sockets in the island: a transparent TCP listener for each family, a transparent UDP socket for each family, and a socket of the log group.
+6. It starts the resolver, the mover, the opener and the gate. Each confines itself and then reports.
+7. It binds the island to the file that the supervisor named, and says that it is ready. The file is no path below `/proc`: a process number can pass to another process.
+8. The supervisor starts the container in that network, with the gate's address as the nameserver: see "A supervisor".
+
+When a process of rasta ends, `rasta up` ends the others and itself. The supervisor ends the task, and the task counts as failed.
+No failure opens a path, because the island has no way out.
+
+## TCP
+
+1. A program calls `connect`.
+2. The island's table resets at once a connection to a port that no allowance names (tried). It logs the headers of a process's packet to the gate, under a rate, and the gate sends the destination to the opener for a fact (tried).
+3. The kernel hands every other outward connection to the gate's listener by `tproxy`, with no address translation. The accepted socket's own address is the destination (tried).
+4. The gate sends the opener the request `tcp ADDRESS PORT`. The gate holds no allowance. When the opener answers that only a `tls` allowance can permit the opening, the gate looks at the first bytes without consuming them, and sends whether they are a ClientHello, and its server name. It reads at most 16 KiB in 10 seconds. It refuses a hello with two server names.
+5. The opener decides. It refuses loopback and each address of the host, whatever the request says, unless an allowance says `host`. It asks the kernel for the route to the address at that moment, and refuses an address that the host's kernel holds, by an interface or by a local route.
+6. The accepted socket passes to the opener with the request (tried: to look, and then to pass). The gate keeps a copy for the look at the hello and for a refusal, and closes it at the opener's word. On a yes, the opener connects a socket of the host, and passes both to the mover.
+7. The mover copies bytes each way with plain reads and writes, with two threads for each opening, from a pool. An end or a reset of one side becomes the same on the other. It stops reading one side while the other is full.
+
+A program reads the address that it dialled as its peer's (tried).
+Under an allowance by name, the true peer may be another address of that name.
+
+| Refusal | What the program sees |
+|---|---|
+| a port outside every allowance | `connect` fails at once with "connection refused" |
+| a name outside every allowance | the lookup fails at once |
+| a ClientHello with a server name that no allowance names | a TLS alert, then a reset |
+| any other refusal, and a far host that is down | `connect` succeeds, then a reset |
+
+A task has at most 4,096 openings at one time, and fewer where the host's limit of descriptors is lower.
+Half of them are for the peers of `in` allowances, so that peers cannot take the places of the task's own connections.
+A further connection is reset.
+No process of rasta waits on another without a bound: a full queue drops a refusal or an answer, and never stops a reader.
+
+## Names
+
+- The gate is the island's nameserver. The table sends a datagram for port 53 of any address to it. TCP to port 53 is refused, whatever the allowances say.
+- The resolver asks the host's nameserver. For each question the opener makes a new socket to the nameserver and passes it to the resolver, so each question leaves from a new port. The question allows an answer of 1,232 bytes, and an answer that does not fit is a failure: rasta has no DNS over TCP.
+- The opener permits a lookup by the rule of RFC 0003, "Lookups". It keeps an address that is public, and an address that a prefix of the set holds, and drops every other address.
+- The task gets the true addresses. The opener adds them to the name map.
+- Types A and AAAA pass. Every other type gets an empty answer. That takes from an honest client the configuration of Encrypted Client Hello and the hint of HTTP/3 that DNS gives.
+- `tls` to a name: the server name of the ClientHello must match the allowance. The opener connects to an address that it resolved itself for that name, never to an address that only the task chose.
+- `tcp` or `udp` to a name: the task's address must be in the name map for a matching name.
+- A hello that has an allowed server name and an extension of Encrypted Client Hello passes. The gate does not look at a second hello after a HelloRetryRequest. Both still end at an address of the allowed name.
+- **What an allowance by name holds:** the connection ends at a public address that the host's nameserver gave for that name, on that port, and for `tls` its ClientHello names it.
+- **What it does not hold:** which site behind a shared address answers. A request inside TLS can name another site of the same provider. Only opened TLS closes that, and RFC 0001 excludes it.
+
+## UDP
+
+1. The table marks each outward datagram of the task, and the kernel hands it to the gate's transparent socket with its destination (tried).
+2. For the first datagram of a flow, the gate makes a transparent socket of the island, bound to the destination and connected to the task's source (tried). A packet's lookup can race with that `connect`, and the new socket then holds a datagram of another source. So the gate gives the socket a filter that passes its peer alone, and reads what the socket holds: a datagram of another source goes the way of a first datagram. It passes that socket, the request `udp SOURCE DESTINATION`, and the datagram to the opener.
+3. The opener decides. On a yes it makes a socket of the host for the flow, connected to the destination, and passes both to the mover. All flows of one local port of the task leave from one port of the host, which hole punching needs: connected sockets share the port, and the kernel gives each peer's datagrams to that peer's socket (tried). Between its bind and its connect, such a socket shares the port as an unconnected one, and the kernel may give it a datagram of any source. So the opener gives it a filter for its far end before the bind; a datagram of another source that lands there is lost, and never reaches the task.
+4. A datagram from a peer that the task did not send to is dropped, unless an `in` allowance admits it.
+
+- The task sees each peer's true address and port.
+- A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow or a new connection of the task replaces the task's flow that rests longest. At the bound of the peers, a peer's new flow replaces the peer's flow that rests longest, and a peer's connection replaces nothing.
+- A datagram that the table refuses fails at once in the task, with "operation not permitted".
+- `tls` is TCP. UDP to port 443 is refused at once unless a `udp` allowance gives it, and a client of HTTP/3 falls back.
+- No allowance reads a packet to find a protocol. An iroh endpoint gets `tls` to port 443 of its relay's name; a direct path needs `udp` to a stated peer; a path to peers that are not known before needs `udp` to every public address.
+
+## Ingress
+
+- An `in` allowance claims a port of the host for this task alone, on each address of the host, and names the peers that may reach it.
+- TCP: the opener accepts and checks the peer's address. It closes a stranger before it reads a byte. The host's kernel has then completed the stranger's handshake, so a stranger learns that the port is open.
+- For an admitted peer, the gate connects to the task from a transparent socket that is bound to the peer's true address, so the task's `accept` shows the true peer (tried, both families).
+- UDP: the opener checks the source of each datagram, and the task's answer leaves from the claimed port. A source of UDP can be forged, so the check is no authentication; the task's protocol does that.
+- The claim of a UDP port keeps out a second run of rasta, and each program that does not set `SO_REUSEPORT`. A program of the same user of the host that sets the option can bind the port too. TCP has no such gap.
+- A peer on the host itself shows as the stand-in address of the host, with its own port. `from host` admits it; a prefix admits no address that the host holds. For UDP, `from host` holds for a datagram that arrived by the loopback interface alone: a machine on the link can forge an address of the host as its source.
+- Two peers on the host with one source port would show as one peer. The second is refused while the first lives.
+- For UDP, the check of the interface holds the host's addresses from the start of the run. A peer at an address that the host got later is refused, and reaches the task by the loopback address.
+- Inbound openings have half of the task's bound, and take no place of an outward one. Without that, peers could fill the bound and stop the task's own connections.
+- The task listens on the address of each family that it serves. A family with no route of the host does not answer a peer of that family.
+- `in` and `out` are separate. A peer that an `in` allowance admits gets answers; the task opens nothing to it without an `out` allowance.
+
+## A supervisor
+
+rasta makes an island and holds its walls.
+It starts no container and knows no container runtime: that is the work of the supervisor, such as sealab.
+`rasta up` is the whole of the interface.
+The host tests have a script of their own, `tests/host/run.sh`, that starts podman.
+
+```
+podman unshare rasta up --allow 'out tls to api.example.com:443' --facts FILE --at PATH
+podman run --network=ns:PATH --dns=10.255.255.1 … IMAGE
+```
+
+### What `rasta up` does
+
+1. **It runs in the user namespace that owns the container.** The supervisor puts it there, by `podman unshare` for rootless podman. As root of the host it refuses to start.
+2. **It takes** a set of allowances, a place for facts, and `PATH`, a file name that the supervisor chooses. It takes no option of a container.
+3. **It claims the ports, makes the island, starts its four processes, and binds the island to `PATH`.** A failure of any step is an exit with a status that is not 0 and its cause on standard error, and no island of this start stands at `PATH`.
+4. **It says that it is ready** when each process is confined: one line on standard output, and `READY=1` to `NOTIFY_SOCKET` when that is set. The supervisor starts no container before that.
+5. **It stays in the foreground** for the life of the island. It makes no process that outlives it.
+6. **It ends** by a signal to its own process, since `podman unshare` passes none on: at `SIGTERM`, `SIGINT`, `SIGQUIT` or `SIGHUP` with status 0, or when one of its processes ends. It then ends the others, frees the ports and removes `PATH`. A process that ends by itself gives a status that is not 0.
+7. **One `PATH` has one living `rasta up`.** It holds a lock on `PATH.lock`, and a second one with the same `PATH` is refused and changes nothing. After a `SIGKILL` both files can stay, and the lock is free: a later `rasta up` replaces them.
+
+### What each failure does
+
+| What ends | What follows |
+|---|---|
+| `rasta up` | the container has no way out: nothing leaves the island but through a process of rasta. The supervisor ends the task, and it counts as failed |
+| the container | the supervisor ends `rasta up` |
+| the supervisor | its own service manager ends both. rasta watches no parent |
+
+### What the container must be
+
+The island is a wall only for a container that cannot change it.
+rasta cannot see the container, so the supervisor holds these, and a test of the supervisor holds each.
+
+| The container | Why |
+|---|---|
+| joins `PATH`, and has no other network | another interface is a way past the gate |
+| is in the user namespace of `rasta up` | podman starts no container on `PATH` in another one (tried with `--userns=keep-id` and `nomap`). Here a capability counts against the island, so the next row holds the wall |
+| lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, holds no capability outside the runtime's default set, and gains none: `no-new-privileges` | the three change the table, forge a source, or enter a namespace; no other has a known use here, and none is needed |
+| is not privileged | `podman run --privileged` takes the seccomp profile away and gives the devices of the host, also when each capability is dropped (tried) |
+| ends when its `rasta up` ends, is removed, and never starts again | a container that starts again joins the island that then stands at `PATH`, which can have other allowances |
+| gets no socket, device or directory of the host but those that the supervisor means to give | each passes beside the island, and rasta sees nothing of it |
+| has an IPC namespace of its own, stated and not left to a default | shared memory and message queues reach the others in the namespace |
+| has a process namespace of its own, stated and not left to a default | its root has the uid of rasta's processes, and could signal them |
+| has a seccomp profile that does what "What the island does not hold" says | other socket families and the keyring pass beside the island |
+| has at most a quarter of rasta's hard limit of open descriptors | descriptors in flight count for each user, and a task could stop rasta's passing of sockets |
+| has `10.255.255.1` as its nameserver, and no search domain of the host | the gate answers there, and the domains name the host's network |
+| has a hosts file that is not a copy of the host's | the copy tells the names and addresses of the host's network. The opener refuses those addresses, whatever the file says |
+
+The name `host.rasta.internal` for the stand-in address of the host is the supervisor's to give, in the container's hosts file.
+
+### For sealab
+
+- **One unit for the island, beside the task's unit.** It has `Type=notify` and `NotifyAccess=all`, since `rasta up` is a child of `podman unshare`, and stands in the realm's slice, so its CPU and memory count against the realm. The task's unit starts after it and is bound to it: systemd ends each one with the other, and sealab watches nothing.
+- **sealab holds most of the table today.** It drops each capability, permits no gain of one, gives a seccomp profile that refuses `keyctl`, and joins podman's user namespace. It must add the nameserver, the search domain, the hosts file, the limit of open descriptors, and the namespaces of processes and IPC in words. What it mounts, such as the socket of a realm, is its own way out of a task, and stands under its own rules.
+- **The root states the allowances.** A realm passes them on by name, and a task runs in the sum of its realm's allowances. No caller gives a path.
+- **No opening is a call of sealab.** A restart of its services ends no connection.
+
+### The other commands
+
+- `rasta check` reads an allowance and prints it in its one form, or says what is wrong.
+- `rasta within` compares two sets and exits 0 or 1, for a supervisor that lets one party narrow the set of another.
+- `rasta ranges` prints what `public` leaves out.
+
+### What is tried
+
+A network namespace that a process under `podman unshare` binds to a file below `$XDG_RUNTIME_DIR` serves a container that a plain `podman run` starts later, also when no process holds the namespace. The mount lives in podman's own mount namespace, and the host's does not show it.
+
+Two units of systemd hold an island and its container: `Type=notify` with `NotifyAccess=all` for `podman unshare rasta up`, and `BindsTo=` and `After=` of that unit for `podman run`. The container finds its network at its first request. A stop of the island's unit first stops the container, and then the island. `podman unshare` ends with status 1 at a stop, so the unit counts as failed unless it says that 1 is a success.
+
+## What the island does not hold
+
+The island holds IP traffic alone.
+A socket of another family passes beside it: two containers with no network exchange bytes over `AF_VSOCK` under podman 5.7's default profile (tried).
+
+- The task's seccomp profile must refuse each socket family but `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and must refuse `io_uring`, which makes sockets beside the filter.
+- It must refuse `keyctl`: the user keyring belongs to a uid and a user namespace, which the containers of one user share, and a name in it carries bytes from one container to another (tried).
+- For the two IP families it should permit the protocols of TCP, UDP and ICMP alone, and so keep SMC, MPTCP and SCTP out.
+- It should refuse a new user namespace. A task that makes one holds every capability over a network namespace of its own; that opens no path, and it opens much kernel code.
+- Some ways between two containers of one kernel stay open, and no profile closes them at no cost to plain programs. One is tried: rootless podman binds the host's device nodes, such as `/dev/null`, into each container, and a record lock on such a node is seen in each. A filter cannot tell which file a descriptor names, and a ban on locks breaks programs. So the island and the profile hold one container; they do not hold two containers that work together.
+- sealab's profile for a task does these, and so does `examples/podman/seccomp.json`. rasta gives no container a profile and sees none: the supervisor holds this.
+
+## Facts
+
+The opener writes one line of JSON for each decision and for each refusal that the island's table reports, on a descriptor that it got at its start (R13).
+The descriptor is never the container's own output, where a task could write a false fact.
+Refusals have a rate, one for the refusals of peers and one for those of the task, and lookups have a rate of their own; a fact counts those that each leaves out. So have the open and the close of a UDP flow, which cost one datagram: one rate for the flows of peers and one for the flows of the task, so that peers take no fact of the task. Above its rate, the facts count the flows of a task and do not name them; an allowance that names its destinations keeps the record whole. A TCP opening has none: each costs a true connection.
+The table has a rate of its own for what it reports, and counts nothing above it: of a burst of refusals, the facts show the first ones.
+A refusal by the table carries `"by":"table"`. Its `proto` is `tcp`, `udp` or `other`, and `other` has no port.
+Without a descriptor for facts, rasta writes none.
+
+```
+{"t":"…","ev":"open","dir":"out","proto":"tls","addr":"203.0.113.9","port":443,"name":"api.example.com","allowance":"out tls to api.example.com:443"}
+```
+
+`ev` is `open`, `refuse`, `close`, `resolve`, `refuse-name`, or `left-out` with a count of the facts that a rate left out.
+A `close` adds the bytes each way and the time.
+A `refuse` adds why, and a refusal that the island's table made says so.
+
+## The wall behind
+
+- **The island** is the wall around one task, and the kernel holds it. In the trial, no packet came to leave by another interface than `lo`. One that did would meet the drop of the last chain, and then the dummy interface, which discards it.
+- **A captured gate** asks the opener for openings, and gets what the allowances give. One thing is the gate's word alone: the server name of a ClientHello. A captured gate turns an allowance by name for `tls` into an allowance for every name at that name's addresses.
+- **A captured resolver** turns an allowance by name into an allowance for any public address on that port. The opener still refuses the host and every address that is not public. It can also carry data out in questions to the host's nameserver.
+- **A captured mover** holds connected sockets of this task's own openings, and can make or redirect none.
+- **The opener is the wall** that R9 asks for. It reads no stream. It carries the first datagram of a UDP flow, and each datagram at a claimed port before its flow has sockets, without a look at a byte. Its inputs are a request of at most 64 bytes with a name of at most 253 more or with one datagram, and a list of addresses from the resolver.
+- **A captured opener** is bounded by its own confinement alone: seccomp limits it to TCP and UDP sockets of IPv4 and IPv6, Landlock limits its TCP connections to the ports of the allowances, and no file opens. It holds the descriptor for facts, and a netlink socket that lists the host's routes, links and neighbours. It still reaches any address on those ports, and any UDP address. It binds any UDP port of the host and no TCP port, and it accepts on the claimed listeners. A set with every port takes the bound of Landlock away.
+- One step by root narrows that: a table of the host that matches the opener's own uid and rejects every address of the host, but the nameserver and what `host` allowances name. It needs a uid for the opener that no other process has. This RFC does not require it.
+
+## What programs lose
+
+- `ping`, `traceroute`, and every protocol but TCP and UDP. Each fails at the send, with a fact.
+- The difference between a host that refuses and a host that is down: both give a reset after the connection. So a client that tries the next address when `connect` fails does not, and a probe of a port such as `nc -z` reports it open.
+- HTTP/3 under `tls`; Encrypted Client Hello by DNS; a resolver that recurses from the root; `dig @SERVER`, which gets the host's nameserver's answer; DNS record types other than A and AAAA.
+- A name whose addresses are private, without an allowance for their prefix.
+- Multicast and broadcast.
+- A program's own TCP options, keep-alive, `TCP_INFO` and ECN end at the island's kernel. ICMP errors for UDP do not come back.
+
+Kept, against a proxy: git over SSH, a program that ignores proxy variables, and UDP.
+
+## Size
+
+About 5,000 lines of Rust, and as many of tests: an estimate.
+The host must hold `ip` and `nft`.
+`unsafe` stands in one module of system calls, and in no parser.
+
+## The order of building
+
+| Slice | Holds | Step of "Done" in RFC 0001 |
+|---|---|---|
+| 1 | the island, the gate, the opener and the resolver, unconfined; the language and `within`; `tcp` and `tls`, by address and by name; DNS; facts of the opener | 1, 2, 3, 6 |
+| 2 | facts of the table's refusals | 7 |
+| 3 | the mover as its own process; confinement of each process; a build that misbehaves on purpose | 8 |
+| 4 | UDP | 4 |
+| 5 | ingress and the claim of a port | 5 |
+| 6 | the task's seccomp profile; the loads of R11 | 8, 9 |
+| 7 | `rasta up`; the host tests and the walk through it | each |
+| 8 | an island in sealab | |
+
+No task runs code that is not ours behind rasta before slice 3.
+
+## Open questions
+
+- **The step by root.** Is the opener, as the process that reads no traffic, wall enough for R9? Or do we want the table of the host by root as well?
+- **The factor of R11.** A proposal: 1.25 in time and 2 in CPU against `pasta`, on each load.
+- **A refusal that only the opener can decide** shows as a reset after the connection. The kernel can hold the first packet until the opener answers, at the price of more packet reading in the gate. That repairs a refusal by address, and not a refusal by server name. Is the reset good enough?
+- **A uid for each process.** It keeps a captured process from the files and the processes of the host's user. Whether the gate keeps its capability under a sub-uid is not tried.
+- **Encrypted Client Hello.** A hello with an allowed outer name passes. Should an allowance by name refuse it?

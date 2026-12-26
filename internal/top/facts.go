@@ -42,7 +42,7 @@ const (
 )
 
 // tetherFact is a line of the stream tether of Output, as rasta writes it
-// (rasta/docs/reference.md, "The facts").
+// (tether/docs/reference.md, "The facts").
 type tetherFact struct {
 	T         time.Time `json:"t"`
 	Ev        string    `json:"ev"`

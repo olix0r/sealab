@@ -443,31 +443,31 @@ let
   };
 
   # The program that makes the network of a task with tethers, from the
-  # lock file of `rasta/`. It is a dynamic binary of `pkgs`. The build runs
-  # the tests of the package. The source is `rasta/` alone: this build and
-  # its tests hold that nothing in `rasta/` reads a file outside it.
-  rastaManifest = (lib.importTOML ../rasta/Cargo.toml).package;
+  # lock file of `tether/`. It is a dynamic binary of `pkgs`. The build runs
+  # the tests of the package. The source is `tether/` alone: this build and
+  # its tests hold that nothing in `tether/` reads a file outside it.
+  rastaManifest = (lib.importTOML ../tether/Cargo.toml).package;
   rasta = pkgs.rustPlatform.buildRustPackage {
     pname = rastaManifest.name;
     version = rastaManifest.version;
     src = lib.fileset.toSource {
-      root = ../rasta;
+      root = ../tether;
       fileset = lib.fileset.unions [
-        ../rasta/Cargo.toml
-        ../rasta/Cargo.lock
-        ../rasta/docs/reference.md
-        ../rasta/examples/podman/seccomp.json
-        ../rasta/src
-        (lib.fileset.difference ../rasta/tests ../rasta/tests/vm)
+        ../tether/Cargo.toml
+        ../tether/Cargo.lock
+        ../tether/docs/reference.md
+        ../tether/examples/podman/seccomp.json
+        ../tether/src
+        (lib.fileset.difference ../tether/tests ../tether/tests/vm)
       ];
     };
-    cargoLock.lockFile = ../rasta/Cargo.lock;
+    cargoLock.lockFile = ../tether/Cargo.lock;
     nativeBuildInputs = [ pkgs.makeWrapper ];
-    # rasta makes the island with `ip` and `nft`. The wrapper puts these
-    # two first on PATH, so a host needs neither. podman stays the
-    # host's: rasta joins the host's containers, and builds none.
+    # sealab-tether makes the island with `ip` and `nft`. The wrapper puts
+    # these two first on PATH, so a host needs neither. podman stays the
+    # host's: sealab-tether joins the host's containers, and builds none.
     postInstall = ''
-      wrapProgram $out/bin/rasta --prefix PATH : ${
+      wrapProgram $out/bin/sealab-tether --prefix PATH : ${
         lib.makeBinPath [
           pkgs.iproute2
           pkgs.nftables
@@ -478,7 +478,7 @@ let
       description = "A default-deny network for a rootless container, with allowances that add up";
       homepage = "https://tangled.org/olix0r.net/sealab";
       platforms = systems;
-      mainProgram = "rasta";
+      mainProgram = "sealab-tether";
     };
   };
 

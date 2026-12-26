@@ -45,14 +45,14 @@ A step back is the same steps with the older commit, after the Going back parts 
 
 ### New
 
-The source of `rasta`, the program that makes the network of a task with tethers, is in this repository, in `rasta/`.
+The source of `rasta`, the program that makes the network of a task with tethers, is in this repository, in `tether/`, and it has the name `sealab-tether`.
 One checkout, or one input of a flake, gives both programs.
 
 ### Do
 
 Only a host that has `--rasta` in its Runner's unit does this.
-Without Nix, run `cargo install --locked --path rasta` in the checkout, with Rust 1.87 or later: it replaces the binary that an earlier `cargo install` made, at the same path.
-The unit stays as it is, and the next task that starts has the new binary.
+Without Nix, run `cargo install --locked --path tether` in the checkout, with Rust 1.87 or later.
+In the line `Exec=` of `sealab-runner.container`, give `--rasta` the path of the new binary, then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-runner`.
 This command takes the place of each `cargo install --git` of `rasta` in an older entry: the repository that they name gets no more changes.
 With a flake, `nix flake update sealab` brings it, and `services.sealab.rasta` stays as it is.
 With Nix and no flake, set `services.sealab.rasta` to `sealab.packages.rasta`, which `default.nix` now gives, in place of a package of your own.

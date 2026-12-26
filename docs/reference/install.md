@@ -79,17 +79,17 @@ A task has tethers when its start names no network and its realm holds them.
 A host without `rasta` runs each task of a realm with no tether, and each task that names a network.
 There, a task that needs a tether does not start, and a `realm bind` of the root that adds or changes a tether is refused.
 
-Without Nix, the host needs `nft` and `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) to build `rasta` from `rasta/`.
+Without Nix, the host needs `nft` and `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) to build `sealab-tether` from `tether/`.
 Run this command in the directory of the checkout:
 
 ```
-cargo install --locked --path rasta
+cargo install --locked --path tether
 ```
 
-It puts the binary at `~/.cargo/bin/rasta`, unless your Cargo says another place.
-The first build fetches the crates that `rasta/Cargo.lock` names.
+It puts the binary at `~/.cargo/bin/sealab-tether`, unless your Cargo says another place.
+The first build fetches the crates that `tether/Cargo.lock` names.
 
-Then add `--rasta PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, where PATH is the absolute path of `rasta` on the host, such as `/home/me/.cargo/bin/rasta`.
+Then add `--rasta PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, where PATH is the absolute path of `sealab-tether` on the host, such as `/home/me/.cargo/bin/sealab-tether`.
 Start the Runner again:
 
 ```

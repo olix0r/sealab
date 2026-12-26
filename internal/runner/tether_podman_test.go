@@ -318,7 +318,7 @@ func TestAKilledTethersUnitEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 		comm, _ := os.ReadFile(p + "/comm")
 		cgroup, _ := os.ReadFile(p + "/cgroup")
 		// A wrapper of a package may give the program a longer name.
-		if !strings.Contains(string(comm), "rasta") || !strings.Contains(string(cgroup), "/"+e.names.tether(id)) {
+		if !strings.Contains(string(comm), "sealab-tether") || !strings.Contains(string(cgroup), "/"+e.names.tether(id)) {
 			continue
 		}
 		pid, err := strconv.Atoi(filepath.Base(p))
@@ -349,7 +349,7 @@ func portInUse(t *testing.T) (tether, says string) {
 	}
 	t.Cleanup(func() { l.Close() })
 	port := l.Addr().(*net.TCPAddr).Port
-	return fmt.Sprintf("in tcp %d from host", port), fmt.Sprintf("rasta: port %d of the host (tcp) is in use", port)
+	return fmt.Sprintf("in tcp %d from host", port), fmt.Sprintf("sealab-tether: port %d of the host (tcp) is in use", port)
 }
 
 // A network that does not start gives a task that runs and fails, with the
@@ -366,8 +366,8 @@ func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 		breaks bool
 	}{
 		"a port in use":         {text: port, says: inUse},
-		"a text of no tether":   {text: "out nonsense", says: "rasta"},
-		"a path that cannot be": {text: quietTether, says: "rasta", breaks: true},
+		"a text of no tether":   {text: "out nonsense", says: "sealab-tether"},
+		"a path that cannot be": {text: quietTether, says: "sealab-tether", breaks: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := testTether(t)

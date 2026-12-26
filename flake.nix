@@ -77,11 +77,11 @@
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
 
-      # What `from` admits to a port of an `in` allowance of rasta, from a
-      # second machine (`rasta/tests/vm/two-machines.nix`).
-      checks.x86_64-linux.rasta-two-machines = import ./rasta/tests/vm/two-machines.nix {
+      # What `from` admits to a port of an `in` allowance of sealab-tether, from
+      # a second machine (`tether/tests/vm/two-machines.nix`).
+      checks.x86_64-linux.rasta-two-machines = import ./tether/tests/vm/two-machines.nix {
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
-        inherit (self.packages.x86_64-linux) rasta;
+        tether = self.packages.x86_64-linux.rasta;
       };
 
       # The queue of the unit of a switch, with a program in place of

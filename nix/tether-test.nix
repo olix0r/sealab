@@ -128,7 +128,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("a text that rasta refuses is refused, with its path"):
         refused = sealab("realm bind --tether /bad='in tcp 8081 from any'", check=False)
-        assert "/bad" in refused and "rasta" in refused, refused
+        assert "/bad" in refused and "sealab-tether" in refused, refused
 
     with subtest("after a boot, the daemon answers the same peer"):
         daemon("in tcp 8080 from 192.168.1.0/24")

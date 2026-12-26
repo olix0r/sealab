@@ -121,7 +121,7 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 - [The changes](CHANGES.md): what an update asks of the operator, and what is new. `sealab skill changes` prints it.
 - [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.
 - [A bridge](docs/reference/bridge.md): how to join a realm of one host to a realm of another. Its program is in `bridge/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#the-bridge).
-- [rasta](rasta/README.md): the program that makes the network of a task with tethers. It is in `rasta/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#rasta).
+- [sealab-tether](tether/README.md): the program that makes the network of a task with tethers. It is in `tether/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#sealab-tether).
 - [The demo](docs/reference/demo.md): a tour of services, realms, tasks and limits, with no key. It needs the images of [An agent with a model](docs/reference/install.md#an-agent-with-a-model).
 
 ## Authorship and license
@@ -129,5 +129,5 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 Claude models wrote the code and the texts of this repository, and Codex models reviewed a part of it.
 Ver directed the work and made its decisions.
 The software is in the public domain, by the [Unlicense](UNLICENSE).
-`rasta/examples/podman/seccomp.json` is derived from a file under the Apache License 2.0, as `rasta/NOTICE` says.
+`tether/examples/podman/seccomp.json` is derived from a file under the Apache License 2.0, as `tether/NOTICE` says.
 The modules that `go.mod` names, and what the images install, keep their own licenses.

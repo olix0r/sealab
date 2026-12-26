@@ -206,7 +206,7 @@ The count of the section and its folded line are of the tethers, and not of the 
 
 **The sections `refused` and `opened`** show what the task opened and what was refused.
 For a task that `Show` gives tethers for, and for no other, the view reads `Output` of `/sys/task` with the stream `tether`, `lines` 1000 and `follow`.
-Each line is one JSON object of `rasta` ("The facts" in `rasta/docs/reference.md`).
+Each line is one JSON object of `rasta` ("The facts" in `tether/docs/reference.md`).
 One line of a section is one place: the name or the address, the port, the `proto` and the direction.
 It has the time of the last fact, the count of facts as `12×`, and the place; the newest is the first.
 The count of a line of `opened` is that of its `open` facts, or of its `close` facts when they are more.

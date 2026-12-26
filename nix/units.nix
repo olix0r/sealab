@@ -247,8 +247,8 @@ let
         "journalctl"
       ]
     )
-    # rasta is no program of the host: its package is in the store.
-    + lib.optionalString (cfg.rasta != null) "--rasta ${cfg.rasta}/bin/rasta ";
+    # sealab-tether is no program of the host: its package is in the store.
+    + lib.optionalString (cfg.rasta != null) "--rasta ${cfg.rasta}/bin/sealab-tether ";
 
   linkerText = unitText "sealab-linker.container" { };
   runnerText = unitText "sealab-runner.container" {
