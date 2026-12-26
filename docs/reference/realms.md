@@ -377,7 +377,7 @@ A realm that holds a network and `/sys/task` can run any image that it holds on 
 The start of a task with a network waits until the host has a default route, and the task is `starting` until then.
 
 `sealab realm show` prints the realm's networks in a table with the columns `NETWORK` and `SOURCE`, and its table of tasks then has the column `NETWORK`.
-`task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` has them in the column `NET`.
+`task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` marks a task with a network in the column `NET` and gives the word at the key `i`.
 
 ## A realm's environment
 

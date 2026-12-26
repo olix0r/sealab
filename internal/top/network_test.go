@@ -2,6 +2,7 @@ package top
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,16 +19,70 @@ func netHost() *host {
 	return h
 }
 
-// The column NET holds the word of the network of a task and of a daemon, and
-// "-" for one with none.
+// The column NET holds the mark of a network for a task and a daemon with one,
+// and is blank for one with none.
 func TestTheTreeNamesTheNetworkOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
-	for name, want := range map[string][]string{
-		"tttt0001   on":   {"run", "-", "inet"},
-		"tttt0002   off":  {"run", "-", "-"},
-		"dddd0001   &bot": {"stop", "-", "inet"},
+	for name, want := range map[string]string{
+		"tttt0001   on":   "⇄",
+		"tttt0002   off":  "",
+		"dddd0001   &bot": "⇄",
 	} {
-		wantCells(t, sim, name, want...)
+		wantNet(t, sim, name, want)
+	}
+}
+
+// At each width of a terminal, each kind of line has its marks under the head
+// NET, in the 3 cells of that head, with the column IMAGE and without it. A long
+// word of a network takes no more.
+func TestTheMarksStandUnderTheHeadNET(t *testing.T) {
+	h := tetherHost()
+	for _, add := range []struct {
+		list *string
+		at   string
+		new  string
+	}{
+		{&h.realms, `{"realms":[`, `{"id":"rrrr0006","name":"solo"},{"id":"rrrr0007","name":"gear","devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}]},`},
+		{&h.tasks, `{"tasks":[`, `{"id":"tttt0010","realm":"gear","label":"long","state":"running","network":"abcdefghijklmnop","devices":["gpu"]},{"id":"tttt0011","realm":"gear","label":"none","state":"running"},`},
+		{&h.tasks, `"daemons":[`, `{"id":"dddd0004","name":"only","realm":"solo","state":"waiting","tethered":true},{"id":"dddd0005","name":"idle","realm":"calm","state":"waiting"},`},
+	} {
+		*add.list = strings.Replace(*add.list, add.at, add.at+add.new, 1)
+	}
+	h.usage.Rows = append(h.usage.Rows, row("/rrrr9999/tttt9999", "big", 1, 1, 1, 1, 1, "2026-12-14T12:00:00Z"))
+	// A pane of 66 cells has NET and no IMAGE.
+	for _, width := range []int{66, 80, 120, 160} {
+		sim := sized(t, serveHost(t, h), width, 40)
+		// The columns are narrow, and all fit, until the screen holds what
+		// widens them: a task, a daemon and the line removed of the usage.
+		wait(t, sim, "tttt0010   long")
+		wait(t, sim, "dddd0005   &idle")
+		wait(t, sim, "removed")
+		if head := wait(t, sim, "STATE", "NET"); strings.Contains(head, "IMAGE") != (width > 66) {
+			t.Errorf("at %d cells the head is %q", width, head)
+		}
+		for name, want := range map[string]string{
+			rootRow:              "",
+			"removed":            "",
+			"rrrr0001 models/":   "⇢",
+			"rrrr0002 wired/":    "⇄",
+			"rrrr0003 both/":     "⇄⇢",
+			"rrrr0004 calm/":     "",
+			"rrrr0007 gear/":     "",
+			"rrrr0005 lab#lead":  "⇢",
+			"rrrr0006 solo&only": "⇢",
+			"tttt0001   tied":    "⇢",
+			"tttt0002   named":   "⇄",
+			"tttt0003   bare":    "",
+			"tttt0004   netted":  "⇄",
+			"tttt0010   long":    "⇄",
+			"tttt0011   none":    "",
+			"dddd0001   &waits":  "⇢",
+			"dddd0002   &nets":   "⇄",
+			"dddd0003   &runs":   "⇢",
+			"dddd0005   &idle":   "",
+		} {
+			wantNet(t, sim, name, want)
+		}
 	}
 }
 
@@ -80,12 +135,21 @@ func wantCells(t *testing.T, sim tcell.SimulationScreen, name string, want ...st
 	})
 }
 
-// A long word of a network does not push the other columns away.
-func TestTheColumnOfTheNetworkIsBounded(t *testing.T) {
-	h := netHost()
-	h.tasks = `{"tasks":[{"id":"tttt0001","realm":"team","label":"on","state":"running","network":"abcdefghijklmnop"},{"id":"tttt0002","realm":"team","label":"off","state":"running"}]}`
-	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "tttt0001   on", "run", "-", "abcdefghijk…")
+// wantNet waits until the 3 cells under the head NET on the line of name hold
+// want and no other thing.
+func wantNet(t *testing.T, sim tcell.SimulationScreen, name, want string) {
+	t.Helper()
+	waitFor(t, name+" with "+strconv.Quote(want)+" under NET", func() bool {
+		at := -1
+		for _, l := range text(sim) {
+			if i := strings.Index(l, " NET "); at < 0 && i >= 0 && strings.Contains(l, "STATE") {
+				at = len([]rune(l[:i])) + 1
+			} else if at >= 0 && strings.Contains(l, name) {
+				return strings.TrimSpace(string([]rune(l)[at:at+3])) == want
+			}
+		}
+		return false
+	})
 }
 
 // The key i names the networks of a realm, and the network of a task and of a

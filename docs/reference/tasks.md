@@ -310,7 +310,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 - `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it; in `top` a daemon whose task starts or runs has one row, with the use of that task, and the tasks that the task ran under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
   In `top`, a daemon that waits after a run that failed has the color of a failure.
-  In `top`, a name that starts with `&` is of a daemon, the key `i` gives its schedule, and the columns `NET`, `DEV` and `IMAGE` hold the words of its network, its devices and its image.
+  In `top`, a name that starts with `&` is of a daemon, the key `i` gives its schedule, the column `NET` marks its network or its tethers, and the columns `DEV` and `IMAGE` hold the words of its devices and its image.
   In `top`, the cell of the state of a daemon is `star` while its task starts and `run` while its task runs, and the line holds the use of that task; it is `stop` while it is stopped, the time to its next start while it waits (`45s`, `12m`, `3h`, `13d`), and `never` when it has no next time.
   The time is red after a run that failed.
   The key `i` says in the line of status the state in full, the time of the next start, the schedule, the last state and exit status, and the id of the task that starts or runs.

@@ -16,16 +16,16 @@ ID is the first column, of 8 cells for the id that the Linker makes: the id of a
 The column widens for a longer id, and shows it whole.
 NAME holds the indentation of the tree and the name alone: the name of a realm and `/`, the label of a task, or `&` and the name of a daemon.
 A task with no label has an empty NAME.
-A pane too narrow for every column drops DEV first, then NET, IMAGE, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM and STATE, and NAME stays.
+A pane too narrow for every column drops DEV first, then IMAGE, NET, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM and STATE, and NAME stays.
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task starts or runs is found also by the id of that task.
 A text with a mark finds a name as the tree writes it, as `svc/`, `&bot` or `jev&`.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`, and one whose task starts shows `star`.
-NET is the word of the network of a task or a daemon, in at most 12 cells.
-A task or a daemon with tethers and no network has the word `tether` there, and `-` says that it has neither a network nor a tether.
+NET marks the network of a line: `⇄` for a network and `⇢` for tethers, and `⇄⇢` on the line of a realm that holds both.
+A blank NET of a task or a daemon means that it has neither.
 A task has tethers when its start named no network and its realm held one then, and a daemon that waits has them when its next task gets them (see `docs/reference/realms.md`, "A realm's tethers").
-DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
+DEV has the words of the devices of a task or a daemon, as `gpu`, in at most 12 cells, and `-` says that it has none.
 IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `agent`, in at most 16 cells.
-On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a network, `⇢` when it holds a tether and `⇄⇢` when it holds both, and DEV is `▣` when it holds a device; the key `i` names them.
+On the line of a realm IMAGE is blank and DEV is `▣` when the realm holds a device; the key `i` names what NET and DEV mark.
 The three are blank for `/`, which is the root and sums the tree, and on the line of the task that the view runs in, whose network, devices and image the view does not know.
 A daemon whose task starts or runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
 Its NET says what that task has, and that of a daemon that waits says what the daemon has.

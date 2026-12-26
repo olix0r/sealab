@@ -129,10 +129,11 @@ type line struct {
 	task string
 	// cron says that a daemon's line is of a daemon with a schedule.
 	cron bool
-	// network is the word of a task's or a daemon's network, tetherWord for one
-	// with tethers, or for a realm heldNetwork, heldTether or both. devices has the words of the devices in the same way,
-	// or heldDevice, and image the word of the image of a task or a daemon. Each is
-	// empty when the lists say none.
+	// network is the mark of the column NET: heldNetwork or heldTether for a
+	// task or a daemon, and for a realm one of them or both. devices is the
+	// words of the devices of a task or a daemon, or heldDevice, and image the
+	// word of the image of a task or a daemon. Each is empty when the lists say
+	// none.
 	network, devices, image string
 	// detail is the line that the key i shows for the line, in words.
 	detail string
@@ -149,15 +150,12 @@ type line struct {
 	use  use
 }
 
-// heldNetwork stands in the column NET for the networks that a realm holds,
-// heldTether for its tethers and heldDevice in the column DEV for its devices.
-// tetherWord stands in NET for the tethers of a task or a daemon, which has no
-// network then.
+// heldNetwork stands in the column NET for the network of a line, heldTether for
+// its tethers and heldDevice in the column DEV for the devices of a realm.
 const (
 	heldNetwork = "⇄"
 	heldTether  = "⇢"
 	heldDevice  = "▣"
-	tetherWord  = "tether"
 )
 
 // node is a realm of the tree. Its sums count the calls below it, and its
@@ -377,7 +375,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l, l), cron: l.of.Cron != "", network: l.netWord(), devices: strings.Join(l.devices, ","), image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
+				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l, l), cron: l.of.Cron != "", network: l.netMark(), devices: strings.Join(l.devices, ","), image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
 				below := l.below
 				if run := liveTask(l); merge && run != nil {
 					// The live task shares the daemon's line: its use
@@ -386,7 +384,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 					d.task, d.sums, d.use = run.id, run.sums, useLeaf(run)
 					d.sums.add(l.sums)
 					// The line says what the task of it has.
-					d.network, d.detail = run.netWord(), l.of.detail(s.at)+usesText(l, run)+", task "+run.id
+					d.network, d.detail = run.netMark(), l.of.detail(s.at)+usesText(l, run)+", task "+run.id
 					below = nil
 					for _, b := range l.below {
 						if b != run {
@@ -402,7 +400,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 				walkTasks(below, depth+1)
 				continue
 			}
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l, l), network: l.netWord(), devices: strings.Join(l.devices, ","), image: l.image, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l, l), network: l.netMark(), devices: strings.Join(l.devices, ","), image: l.image, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}
@@ -472,13 +470,17 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 	return append(out, totalLine)
 }
 
-// netWord is the word of the column NET for a task or a daemon: its network,
-// or else tetherWord when it has tethers, or empty.
-func (l *leaf) netWord() string {
-	if l.network == "" && l.tethered {
-		return tetherWord
+// netMark is the mark of the column NET for a task or a daemon: heldNetwork
+// when it has the word of a network, or else heldTether when it has tethers, or
+// empty.
+func (l *leaf) netMark() string {
+	switch {
+	case l.network != "":
+		return heldNetwork
+	case l.tethered:
+		return heldTether
 	}
-	return l.network
+	return ""
 }
 
 // usesText is the part of the detail of a task or a daemon that names its

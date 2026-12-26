@@ -10,9 +10,9 @@ func TestTheTreeNamesTheImageOfALine(t *testing.T) {
 	 "daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"stopped","image":"localhost/sealab-svc-bsky:dev","word":"svc"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 160)
 	for name, want := range map[string][]string{
-		"tttt0001   on":   {"run", "agent", "inet"},
-		"tttt0002   off":  {"run", "-", "-"},
-		"dddd0001   &bot": {"stop", "svc", "-"},
+		"tttt0001   on":   {"run", "agent", "⇄"},
+		"tttt0002   off":  {"run", "-"},
+		"dddd0001   &bot": {"stop", "svc"},
 	} {
 		wantCells(t, sim, name, want...)
 	}

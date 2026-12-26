@@ -51,9 +51,9 @@ func TestTheViewOfATaskNamesItsDevices(t *testing.T) {
 func TestTheTreeNamesTheDevicesOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, deviceHost()), 160)
 	for name, want := range map[string][]string{
-		"tttt0001   on":   {"run", "-", "inet", "-"},
-		"tttt0002   off":  {"run", "-", "-", "gpu,npu"},
-		"dddd0001   &bot": {"stop", "-", "inet", "gpu"},
+		"tttt0001   on":   {"run", "-", "⇄", "-"},
+		"tttt0002   off":  {"run", "-", "gpu,npu"},
+		"dddd0001   &bot": {"stop", "-", "⇄", "gpu"},
 		"rrrr0001 team/":  {"-", "⇄", "▣"},
 	} {
 		wantCells(t, sim, name, want...)

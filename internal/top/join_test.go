@@ -18,7 +18,7 @@ const rootRow = "  /  "
 func joinLines() []line {
 	return []line{
 		{kind: realmLine, name: "jev", id: "rrrr0001", key: "realm jev", path: "/rrrr0001", sums: sums{calls: 9}},
-		{kind: daemonLine, depth: 1, name: "dddd0001", label: "jev", state: "running", stateText: "run", image: "jev", network: "open", devices: "gpu", detail: "running, task tttt0001", key: "daemon dddd0001", opens: &line{kind: taskLine, name: "tttt0001", path: "/rrrr0001/tttt0001"}, sums: sums{calls: 4}},
+		{kind: daemonLine, depth: 1, name: "dddd0001", label: "jev", state: "running", stateText: "run", image: "jev", network: heldNetwork, devices: "gpu", detail: "running, task tttt0001", key: "daemon dddd0001", opens: &line{kind: taskLine, name: "tttt0001", path: "/rrrr0001/tttt0001"}, sums: sums{calls: 4}},
 		{kind: realmLine, name: "lab", id: "rrrr0002", key: "realm lab", path: "/rrrr0002"},
 		{kind: taskLine, depth: 1, name: "tttt0002", label: "lead", state: "running", stateText: "run", image: "claude", key: "task tttt0002"},
 		{kind: realmLine, name: "team", id: "rrrr0003", key: "realm team", path: "/rrrr0003"},
@@ -45,7 +45,7 @@ func TestARealmWithOneTaskIsOneLine(t *testing.T) {
 		t.Fatalf("the lines are %s, want %s", got, want)
 	}
 	jev, lab := out[0], out[1]
-	if jev.stateText != "run" || jev.imageOf() != "jev" || jev.networkOf() != "open" || jev.devicesOf() != "gpu" || jev.sums.calls != 9 {
+	if jev.stateText != "run" || jev.imageOf() != "jev" || jev.networkOf() != heldNetwork || jev.devicesOf() != "gpu" || jev.sums.calls != 9 {
 		t.Errorf("the line of jev has state %q, image %q, network %q and %d calls", jev.stateText, jev.imageOf(), jev.networkOf(), jev.sums.calls)
 	}
 	// The daemon has the name of its realm, which stands once.

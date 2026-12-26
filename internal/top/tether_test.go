@@ -37,25 +37,25 @@ func tetherHost() *host {
 	return h
 }
 
-// The column NET holds "tether" for a task and a daemon with tethers, "-" for
-// one with neither a network nor a tether, and on the line of a realm a glyph
-// for what it holds. A daemon whose task runs has the word of that task.
+// The column NET holds the mark of tethers for a task and a daemon with them,
+// is blank for one with neither a network nor a tether, and on the line of a
+// realm marks what it holds. A daemon whose task runs has the mark of that task.
 func TestTheTreeNamesTheTethersOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, tetherHost()), 140)
-	for name, want := range map[string][]string{
-		"rrrr0001 models/":  {"-", "⇢"},
-		"rrrr0002 wired/":   {"-", "⇄"},
-		"rrrr0003 both/":    {"-", "⇄⇢"},
-		"tttt0001   tied":   {"run", "-", "tether"},
-		"tttt0002   named":  {"run", "-", "tether"},
-		"tttt0003   bare":   {"run", "-", "-"},
-		"tttt0004   netted": {"run", "-", "inet"},
-		"rrrr0005 lab#lead": {"run", "-", "tether"},
-		"dddd0001   &waits": {"never", "-", "tether"},
-		"dddd0002   &nets":  {"never", "-", "inet"},
-		"dddd0003   &runs":  {"run", "-", "tether"},
+	for name, want := range map[string]string{
+		"rrrr0001 models/":  "⇢",
+		"rrrr0002 wired/":   "⇄",
+		"rrrr0003 both/":    "⇄⇢",
+		"tttt0001   tied":   "⇢",
+		"tttt0002   named":  "⇄",
+		"tttt0003   bare":   "",
+		"tttt0004   netted": "⇄",
+		"rrrr0005 lab#lead": "⇢",
+		"dddd0001   &waits": "⇢",
+		"dddd0002   &nets":  "⇄",
+		"dddd0003   &runs":  "⇢",
 	} {
-		wantCells(t, sim, name, want...)
+		wantNet(t, sim, name, want)
 	}
 }
 
@@ -68,6 +68,7 @@ func TestTheDetailNamesTheTethers(t *testing.T) {
 		"tttt0001   tied":   "running, tethers",
 		"tttt0002   named":  "running, network tether",
 		"dddd0001   &waits": "waiting, no next start, tethers",
+		"dddd0002   &nets":  "waiting, no next start, network inet",
 		"dddd0003   &runs":  "running, tethers, task tttt0006",
 		"rrrr0005 lab#lead": "running, tethers",
 	} {

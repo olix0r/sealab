@@ -426,7 +426,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), cell(l.networkOf(), maxNetwork), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.networkOf(), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -847,10 +847,8 @@ const (
 	// maxTreeState holds the first letters of a state and the time to a
 	// daemon's next start, as "never" and "100d".
 	maxTreeState = 6
-	// maxNetwork is the most cells of the word of a line's network, maxDevices
-	// of the words of its devices, and
+	// maxDevices is the most cells of the words of a line's devices, and
 	// maxImage of the word of its image.
-	maxNetwork = 12
 	maxDevices = 12
 	maxImage   = 16
 	maxTitle   = 32
@@ -859,10 +857,10 @@ const (
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
 // and the time, then the calls, the tokens out and in, the model, the id, the
-// image, the network and the devices.
+// network, the image and the devices.
 var (
 	treeHead  = [13]string{"ID", "NAME", "STATE", "IMAGE", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colImage, colNet, colDev}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colNet, colImage, colDev}
 )
 
 // The columns of the tree, in the order that they show.
@@ -1100,22 +1098,18 @@ func dash(s string) string {
 	return s
 }
 
-// networkOf is the text of the column NET: "-" for a task or a daemon with no
-// network and no tether. For a realm it is heldNetwork, heldTether or both, or
-// empty when the realm holds none: the key i names them. It is empty for the line of the task that the view runs
-// in, which the lists lack.
+// networkOf is the text of the column NET: the marks of the line, or empty for
+// a line with no network and no tether. The key i names them. It is empty for
+// the line of the task that the view runs in, which the lists lack.
 func (l line) networkOf() string {
-	switch {
-	case l.one != nil:
+	if l.one != nil {
 		return l.one.networkOf()
-	case !l.runs():
-		return l.network
 	}
-	return dash(l.network)
+	return l.network
 }
 
-// devicesOf is the text of the column DEV, as networkOf is that of NET: the words
-// of the devices of a task or a daemon, and heldDevice for a realm that holds one.
+// devicesOf is the text of the column DEV: the words of the devices of a task or
+// a daemon, or "-" for one with none, and heldDevice for a realm that holds one.
 func (l line) devicesOf() string {
 	switch {
 	case l.one != nil:

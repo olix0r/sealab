@@ -41,6 +41,13 @@ An update without Nix has these steps, in the directory of the checkout.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
 
+## 2026-12-26: `sealab top` marks the network of a task
+
+### New
+
+The column NET of `sealab top` holds a mark in place of a word: `⇢` for a task or a daemon with tethers, `⇄` for one with a network, and nothing for one with neither.
+The key `i` gives the word of the network.
+
 ## 2026-12-26: `sealab task run` sends its input only with `-i`
 
 ### New
