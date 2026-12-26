@@ -979,6 +979,10 @@ type fitTable struct {
 	width int
 	// double acts on a double click on row.
 	double func(row int)
+	// clicked, when it is not nil, runs after the table took a click on row.
+	clicked func(row int)
+	// y is the row of the screen of the click that clicked or double acts on.
+	y int
 	// click, when it is not nil, acts on a click on row in the place of the
 	// table, whose selection a click below the last line moves. With it, a
 	// click and a double click outside the inner rectangle have the row -1.
@@ -1006,6 +1010,7 @@ func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, fun
 			}
 			return true, nil
 		} else if action == tview.MouseLeftDoubleClick && t.double != nil && t.InRect(x, y) {
+			t.y = y
 			t.double(t.rowAt(x, y))
 			return true, nil
 		} else if action == tview.MouseLeftClick && t.click != nil && t.InRect(x, y) {
@@ -1018,12 +1023,17 @@ func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, fun
 			t.wheel(1)
 			return true, nil
 		}
-		return h(action, event, func(p tview.Primitive) {
+		consumed, capture := h(action, event, func(p tview.Primitive) {
 			if p == t.Table {
 				p = t
 			}
 			setFocus(p)
 		})
+		if x, y := event.Position(); action == tview.MouseLeftClick && t.clicked != nil && t.InRect(x, y) {
+			t.y = y
+			t.clicked(t.rowAt(x, y))
+		}
+		return consumed, capture
 	}
 }
 

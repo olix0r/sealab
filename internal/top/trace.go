@@ -89,6 +89,13 @@ type traceView struct {
 	picked   spanKey
 	hasPick  bool
 	filling  bool
+	// clicked is the span of the line of the last click, with the row of the
+	// screen and the time of that click.
+	clicked struct {
+		key spanKey
+		y   int
+		at  time.Time
+	}
 	// fills counts the whole writes of the table.
 	fills int
 	// realms holds the realm that each line shows.
@@ -130,9 +137,24 @@ func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav
 		}
 	})
 	tv.tree.SetSelectedFunc(func(row, _ int) { tv.openLine(row) })
-	// The second of two quick clicks on two lines selects
-	// its line and opens nothing.
+	tv.tree.clicked = func(row int) {
+		if row >= 0 && row < len(tv.lines) {
+			tv.clicked.key, tv.clicked.y, tv.clicked.at = tv.lines[row].s.key, tv.tree.y, time.Now()
+		}
+	}
+	// A double click at one row of the screen opens the line of its first
+	// click: the lines can move between the two. The second of two quick
+	// clicks at two rows selects its line and opens nothing.
 	tv.tree.double = func(row int) {
+		// tview gives a double click only this soon after a click. An older
+		// click of this table is not the first one: a click in another part is.
+		if first := tv.clicked; first.y == tv.tree.y && time.Since(first.at) <= tview.DoubleClickInterval {
+			if i := tv.indexOfKey(first.key); i >= 0 {
+				tv.tree.Select(i, 0)
+				tv.openLine(i)
+			}
+			return
+		}
 		if selected, _ := tv.tree.GetSelection(); row != selected {
 			if row >= 0 && row < len(tv.lines) {
 				tv.tree.Select(row, 0)

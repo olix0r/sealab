@@ -543,6 +543,7 @@ It reads each part of the answer of `Trace` by its `cursor`.
 
 **The span.**
 Enter and a double click on a line open the view of its span (see "The view of a span").
+A double click whose two clicks are at one row of the screen opens the line that the first click selected, also when the lines move between the two.
 The tree stays as it is: its selection, its folds, its scroll and its focus.
 In Rex, one view keeps one pane for a span: Enter on a span opens the new pane below the old one and then closes the old one, so the new pane has its place.
 When the old pane is gone, the new pane opens where a new view opens.
