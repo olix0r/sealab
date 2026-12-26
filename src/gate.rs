@@ -962,7 +962,7 @@ mod tests {
         // The listener's own address is loopback here, as it is for a task that
         // connects to the gate's port. The opener refuses it under any set.
         let (bench, tcp, _) = gate(
-            "out tcp to 0.0.0.0/0:1-65535\nout tcp to host:1-65535",
+            "out tcp to 0.0.0.0/0:1-65535; out tcp to host:1-65535",
             "gate-reset",
         );
         let mut task = TcpStream::connect(tcp).unwrap();

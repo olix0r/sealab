@@ -17,8 +17,8 @@ rasta ranges
 rasta up [--allow A]... [--facts FILE] --at PATH
 ```
 
-- One option holds a set: allowances with a comma or a newline between them. An empty text is the empty set. A text outside the two forms gives one line on standard error and exit 2. The line names the allowance, and the text that works when `rasta` knows it.
-- `check` prints the normal text of the set on one line, with `, ` between the allowances.
+- One option holds a set: allowances with a semicolon between them. One semicolon may end the last. White space, a line end among it, is free before and after each allowance. An empty text is the empty set. A text outside the two forms gives one line on standard error and exit 2. The line names the allowance, and the text that works when `rasta` knows it.
+- `check` prints the normal text of the set on one line, with `; ` between the allowances.
 - `within` exits 0 when set A is within set B. It exits 1 when not, and names the first allowance of A that is within none of B.
 - `ranges` prints the list of ranges that `public` leaves out.
 - `up` makes an island and holds it. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of rasta ends: see "What `up` does".

@@ -782,9 +782,9 @@ pub mod tests {
         // No port under the empty set, and no port of DNS: the opener
         // asks no nameserver over TCP.
         assert_eq!(ports(""), []);
-        assert_eq!(ports("out udp to public:53, in tcp 53 from host"), []);
+        assert_eq!(ports("out udp to public:53; in tcp 53 from host"), []);
         assert_eq!(
-            ports("out tls to public:443\nout tcp to host:8000-8002"),
+            ports("out tls to public:443; out tcp to host:8000-8002"),
             [(443, 443), (8000, 8002)]
         );
         assert_eq!(ports("out tcp to public:1-65535"), [(1, 65535)]);

@@ -2434,7 +2434,7 @@ pub mod tests {
     #[test]
     fn loopback_is_refused_whatever_the_record_says() {
         let bench = bench(
-            "out tcp to 0.0.0.0/0:1-65535\nout tls to public:443\nout tcp to host:1-65535",
+            "out tcp to 0.0.0.0/0:1-65535; out tls to public:443; out tcp to host:1-65535",
             "loopback",
         );
         for (id, addr) in [
@@ -2655,7 +2655,7 @@ pub mod tests {
     #[test]
     fn tcp_to_port_53_is_refused_under_each_port() {
         let bench = bench(
-            "out tcp to 8.8.8.8:1-65535\nout tcp to host:1-65535",
+            "out tcp to 8.8.8.8:1-65535; out tcp to host:1-65535",
             "port-53",
         );
         for (id, addr) in [(1, "8.8.8.8".parse().unwrap()), (2, HOST_V4.into())] {
@@ -2671,7 +2671,7 @@ pub mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let bench = bench(
-            &format!("out tls to host:{port}\nout tls to ok.test:443"),
+            &format!("out tls to host:{port}; out tls to ok.test:443"),
             "tls",
         );
         // Bytes that are no ClientHello: refused, with no alert.
@@ -2759,7 +2759,7 @@ pub mod tests {
 
     #[test]
     fn names_pass_by_the_set() {
-        let bench = bench("out tls to ok.test:443\nout tcp to www.test:22", "names");
+        let bench = bench("out tls to ok.test:443; out tcp to www.test:22", "names");
         let ask = |id, qtype, text: &str| {
             bench.send(Up::Ask {
                 id,
@@ -2854,7 +2854,7 @@ pub mod tests {
     #[test]
     fn an_answer_keeps_a_private_address_that_a_prefix_holds() {
         let bench = bench(
-            "out tcp to ok.test:5432\nout tcp to 10.0.0.0/8:5432",
+            "out tcp to ok.test:5432; out tcp to 10.0.0.0/8:5432",
             "private",
         );
         bench.send(Up::Ask {
@@ -2923,7 +2923,7 @@ pub mod tests {
         );
         // `public` permits each lookup of the nameserver, and this name is no such lookup.
         let without = bench(
-            "out tcp to public:3000\nout tls to *.rasta.internal:443",
+            "out tcp to public:3000; out tls to *.rasta.internal:443",
             "no-host-name",
         );
         assert_eq!(
@@ -3071,7 +3071,7 @@ pub mod tests {
             }
         });
         let bench = bench_at(
-            "out tls to silent.test:443\nout tls to ok.test:443",
+            "out tls to silent.test:443; out tls to ok.test:443",
             "silent",
             server,
         );
@@ -3342,7 +3342,7 @@ pub mod tests {
     fn each_flow_of_one_port_of_the_task_leaves_from_one_port_of_the_host() {
         let ((one, port_one), (two, port_two)) = (far_side(), far_side());
         let bench = bench_flows(
-            &format!("out udp to host:{port_one}, out udp to host:{port_two}"),
+            &format!("out udp to host:{port_one}; out udp to host:{port_two}"),
             "udp-out",
             limits(1_500, 60_000),
             Vec::new(),
@@ -3431,7 +3431,7 @@ pub mod tests {
     fn a_flow_that_a_flood_of_a_peer_displaces_ends_at_the_gate() {
         let (far, far_port) = far_side();
         let (set, sockets, port, _) = claimed(|port, _| {
-            format!("in udp {port} from 192.0.2.0/24, out udp to host:{far_port}")
+            format!("in udp {port} from 192.0.2.0/24; out udp to host:{far_port}")
         });
         let (bench, release) = bench_stalled(&set, "peer-flood", sockets);
         // A stranger fills the queue of events. The pauses are for the
@@ -3494,7 +3494,7 @@ pub mod tests {
     fn a_flow_outside_the_set_is_refused() {
         let (far, port) = far_side();
         let bench = bench_flows(
-            &format!("out udp to host:{port}, out udp to 192.0.2.0/24:4433, out tcp to host:9"),
+            &format!("out udp to host:{port}; out udp to 192.0.2.0/24:4433; out tcp to host:9"),
             "udp-refuse",
             Limits::default(),
             Vec::new(),
@@ -3621,7 +3621,7 @@ pub mod tests {
     #[test]
     fn a_peer_of_the_host_connects_and_a_stranger_is_reset() {
         let (set, sockets, port, other) = claimed(|port, other| {
-            format!("in tcp {port} from host, in tcp {other} from 192.0.2.0/24")
+            format!("in tcp {port} from host; in tcp {other} from 192.0.2.0/24")
         });
         let bench = bench_flows(&set, "tcp-in", Limits::default(), sockets, None);
         // An admitted peer: the gate gets the peer as the task sees it, the
@@ -3705,7 +3705,7 @@ pub mod tests {
         let (far, far_port) = far_side();
         let (set, sockets, port, other) = claimed(|port, other| {
             format!(
-                "in udp {port} from host, in udp {other} from 192.0.2.0/24, out udp to host:{far_port}"
+                "in udp {port} from host; in udp {other} from 192.0.2.0/24; out udp to host:{far_port}"
             )
         });
         let bench = bench_flows(&set, "udp-in", Limits::default(), sockets, None);
@@ -3901,7 +3901,7 @@ pub mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let out = listener.local_addr().unwrap().port();
         let (set, sockets, port, _) =
-            claimed(|port, _| format!("in tcp {port} from host, out tcp to host:{out}"));
+            claimed(|port, _| format!("in tcp {port} from host; out tcp to host:{out}"));
         let bench = bench_flows(&set, "in-half", Limits::default(), sockets, Some(4));
         // Two idle peers hold the half of the bound. The third is reset.
         let mut idle = Vec::new();
@@ -3930,7 +3930,7 @@ pub mod tests {
     fn a_new_peer_replaces_a_peer_and_no_flow_of_the_task() {
         let (far, far_port) = far_side();
         let (set, sockets, port, _) =
-            claimed(|port, _| format!("in udp {port} from host, out udp to host:{far_port}"));
+            claimed(|port, _| format!("in udp {port} from host; out udp to host:{far_port}"));
         let bench = bench_flows(&set, "in-replaces", Limits::default(), sockets, Some(4));
         let mut buf = [0u8; 16];
         // The task's flow rests longest of all.
@@ -3965,7 +3965,7 @@ pub mod tests {
     fn many_peers_leave_the_facts_of_a_flow_of_the_task() {
         let (_far, far_port) = far_side();
         let (set, sockets, port, _) =
-            claimed(|port, _| format!("in udp {port} from host, out udp to host:{far_port}"));
+            claimed(|port, _| format!("in udp {port} from host; out udp to host:{far_port}"));
         // At a low bound each new peer replaces one, and few sockets are open.
         let bench = bench_flows(&set, "in-many", Limits::default(), sockets, Some(20));
         socket2::SockRef::from(bench.chan())
@@ -4003,7 +4003,7 @@ pub mod tests {
     fn a_flow_of_the_task_replaces_no_peer() {
         let (far, far_port) = far_side();
         let (set, sockets, port, _) =
-            claimed(|port, _| format!("in udp {port} from host, out udp to host:{far_port}"));
+            claimed(|port, _| format!("in udp {port} from host; out udp to host:{far_port}"));
         let bench = bench_flows(&set, "out-replaces", Limits::default(), sockets, Some(2));
         let mut buf = [0u8; 16];
         // The peer's flow rests longest of all.
@@ -4029,7 +4029,7 @@ pub mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let out = listener.local_addr().unwrap().port();
         let (set, sockets, port, _) = claimed(|port, _| {
-            format!("in udp {port} from host, out tcp to host:{out}, out udp to host:{out}")
+            format!("in udp {port} from host; out tcp to host:{out}; out udp to host:{out}")
         });
         let bench = bench_flows(&set, "no-wait", Limits::default(), sockets, Some(4));
         // A peer's flow waits for the gate, so the mover holds no flow.
@@ -4099,7 +4099,7 @@ pub mod tests {
         let (far, far_port) = far_side();
         let (set, sockets, port, _) = claimed(|port, _| {
             format!(
-                "in udp {port} from host, out udp to host:{far_port}, out tcp to host:{far_port}"
+                "in udp {port} from host; out udp to host:{far_port}; out tcp to host:{far_port}"
             )
         });
         let bench = bench_flows(&set, "type", Limits::default(), sockets, None);
@@ -4215,7 +4215,7 @@ pub mod tests {
         let (_at_host, host_port) = far_side();
         let mut opener = Opener::new(
             Set::parse(&format!(
-                "out udp to 192.0.2.0/24:4433, out udp to host:{host_port}"
+                "out udp to 192.0.2.0/24:4433; out udp to host:{host_port}"
             ))
             .unwrap(),
             opener_side,
@@ -4369,7 +4369,7 @@ pub mod tests {
             .map(|(_, port)| format!("out udp to host:{port}"))
             .collect();
         let (set, sockets, port, _) =
-            claimed(|port, _| format!("in udp {port} from 192.0.2.0/24, {}", out.join(", ")));
+            claimed(|port, _| format!("in udp {port} from 192.0.2.0/24; {}", out.join("; ")));
         let bench = bench_flows(&set, "udp-flood", Limits::default(), sockets, None);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopped = Arc::clone(&stop);

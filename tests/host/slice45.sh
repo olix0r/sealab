@@ -582,7 +582,7 @@ check "udp out: with the UDP allowance alone, time.cloudflare.com:123 gives one 
 WHY="the probe gave \"$(gave ntp)\""
 check "udp out: with the UDP allowance alone, the task fetches no page" \
     grep -q '^fetch fails ' "$WORK/ntp.out"
-island both 'out tls to public:443, out udp to time.cloudflare.com:123' ntp
+island both 'out tls to public:443; out udp to time.cloudflare.com:123' ntp
 WHY="the probe gave \"$(gave both)\"; rasta said: $(said both)"
 check "udp out: with \`out tls to public:443\` beside it, the task gets the answer and the page" \
     sh -c "grep -q '^ntp answer 48 bytes' '$WORK/both.out' && grep -q '^fetch status 200 ' '$WORK/both.out'"
@@ -592,7 +592,7 @@ check "udp out: with \`out tls to public:443\` alone, a datagram to port 443 is 
     grep -Eq '^one fails (ConnectionRefusedError|PermissionError) after [01]\.' "$WORK/quic.out"
 
 # --- 4. One port of the task is one port of the host.
-island pair "out udp to host:$PORT, out udp to host:$PORT2" pair "$PORT" "$PORT2"
+island pair "out udp to host:$PORT; out udp to host:$PORT2" pair "$PORT" "$PORT2"
 WHY="the probe gave \"$(gave pair)\"; rasta said: $(said pair)"
 check "udp out: two sockets of one local port, to two destinations, leave from one port of the host" \
     sh -c "sed -n 's/^pair ports \\([0-9]*\\) \\([0-9]*\\) words pair-a pair-b\$/\\1 \\2/p' '$WORK/pair.out' | { read -r a b && [ -n \"\$a\" ] && [ \"\$a\" = \"\$b\" ]; }"
@@ -663,7 +663,7 @@ if [ -n "$HOST_ADDR" ]; then
 fi
 
 # --- 6. UDP in.
-if starts udpin "in udp $CLAIM from host, out udp to host:$PORT" udpin "$CLAIM" "$PORT"; then
+if starts udpin "in udp $CLAIM from host; out udp to host:$PORT" udpin "$CLAIM" "$PORT"; then
     client udp-host udp 127.0.0.1 "$CLAIM" hello again out
     WHY="the client gave \"$(gave udp-host)\"; the task gave \"$(gave udpin)\"; rasta said: $(said udpin)"
     check "udp in: a datagram of the host to 127.0.0.1:$CLAIM reaches the task, and the answer comes back from port $CLAIM" \
@@ -716,7 +716,7 @@ flows_counted() {
 # --- 7. Load: 500 flows and 200 inbound connections. No flow gets an
 # answer, so each ends 30 seconds after its datagram. The facts of flows have
 # a rate: 100 at once, then 20 each second, and a fact counts the rest.
-if starts load "in tcp $CLAIM from host, out udp to host:$PORT, out tls to public:443" load "$CLAIM" "$PORT"; then
+if starts load "in tcp $CLAIM from host; out udp to host:$PORT; out tls to public:443" load "$CLAIM" "$PORT"; then
     RUN=$(pid_of_run load)
     MOVER=$(pgrep -P "${RUN:-0}" -f ' mover confine ' | head -n 1)
     at_start=$(sockets_of "$MOVER")

@@ -661,7 +661,7 @@ fn names_a_hello_and_a_far_side_that_is_down() {
     drop(gone);
     let mut run = Run::start(
         &format!(
-            "out tls to host:{port}\nout tcp to host:{gone_port}\nout tcp to ok.test:22\nout tcp to 0.0.0.0/0:{gone_port}"
+            "out tls to host:{port}; out tcp to host:{gone_port}; out tcp to ok.test:22; out tcp to 0.0.0.0/0:{gone_port}"
         ),
         true,
     );
@@ -927,7 +927,7 @@ fn flows_and_peers_pass_through_the_confined_processes() {
     let ((one, port_one), (two, port_two)) = (far_udp(), far_udp());
     let (claimed_port, claimed) = claim();
     let set = format!(
-        "out udp to host:{port_one}, out udp to host:{port_two}, in tcp {claimed_port} from host, in udp {claimed_port} from host"
+        "out udp to host:{port_one}; out udp to host:{port_two}; in tcp {claimed_port} from host; in udp {claimed_port} from host"
     );
     let (mut run, _) = Run::start_claimed(&set, true, &[], &claimed);
     drop(claimed);
@@ -1064,7 +1064,7 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
     NOFILE.set(Some((soft.min(400), 400)));
     let (sink, sink_port) = far_udp();
     let (claimed_port, claimed) = claim();
-    let set = format!("out udp to host:{sink_port}, in tcp {claimed_port} from host");
+    let set = format!("out udp to host:{sink_port}; in tcp {claimed_port} from host");
     // Without confinement the test reads the descriptors of the mover.
     let (mut run, _) = Run::start_claimed(&set, false, &[], &claimed);
     NOFILE.set(None);

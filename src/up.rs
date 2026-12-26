@@ -381,7 +381,7 @@ mod tests {
     fn reads_a_command() {
         let up = parse(&args(&[
             "--allow",
-            "out tls to a.example:443, out tcp to host:22",
+            "out tls to a.example:443; out tcp to host:22",
             "--at",
             "/run/x/island",
             "--facts",
@@ -392,7 +392,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             up.plan.set.to_string(),
-            "out tls to a.example:443, out tcp to host:22, in tcp 8080 from host"
+            "out tls to a.example:443; out tcp to host:22; in tcp 8080 from host"
         );
         assert_eq!(up.plan.facts, Some(PathBuf::from("f.jsonl")));
         assert_eq!(up.at, Path::new("/run/x/island"));

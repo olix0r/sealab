@@ -399,7 +399,7 @@ pub mod tests {
         Name::parse(text).unwrap()
     }
 
-    /// A set from its text, one allowance on each line.
+    /// A set from its text, with a semicolon between two allowances.
     fn set(text: &str) -> Set {
         Set::parse(text).unwrap_or_else(|error| panic!("{error}"))
     }
@@ -575,7 +575,7 @@ pub mod tests {
     #[test]
     fn never_addresses_pass_no_allowance() {
         let set =
-            "out tcp to 0.0.0.0/0:1-65535\nout tcp to [::]/0:1-65535\nout tcp to host:1-65535";
+            "out tcp to 0.0.0.0/0:1-65535; out tcp to [::]/0:1-65535; out tcp to host:1-65535";
         for addr in [
             "127.0.0.1",
             "127.9.9.9",
@@ -829,7 +829,7 @@ pub mod tests {
             Err(Why::NoAddress)
         );
         // An allowance for the task's own address comes before one by name.
-        let both = "out tls to a.ex.test:443\nout tls to 9.9.9.9:443";
+        let both = "out tls to a.ex.test:443; out tls to 9.9.9.9:443";
         assert_eq!(
             run(both, tcp("9.9.9.9", 443), sni("a.ex.test")),
             open("9.9.9.9")
@@ -838,7 +838,7 @@ pub mod tests {
 
     #[test]
     fn tcp_to_a_name_needs_the_name_map() {
-        let set = "out tcp to a.ex.test:22\nout tcp to *.a.ex.test:22";
+        let set = "out tcp to a.ex.test:22; out tcp to *.a.ex.test:22";
         assert_eq!(
             run(set, tcp("1.1.1.1", 22), Hello::Absent),
             Ok((ip("1.1.1.1"), Some("a.ex.test".into())))
@@ -871,7 +871,7 @@ pub mod tests {
         );
         assert_eq!(
             run(
-                "out tcp to db.test:5432\nout tcp to 10.0.0.0/8:5432",
+                "out tcp to db.test:5432; out tcp to 10.0.0.0/8:5432",
                 tcp("10.0.0.5", 5432),
                 Hello::Absent
             ),
@@ -886,7 +886,7 @@ pub mod tests {
         assert_eq!(says("", "a.ex.test"), Lookup::Refuse);
         assert_eq!(
             says(
-                "in tcp 80 from public\nout tcp to 1.1.1.1:80\nout tcp to 0.0.0.0/0:80\nout tcp to host:80",
+                "in tcp 80 from public; out tcp to 1.1.1.1:80; out tcp to 0.0.0.0/0:80; out tcp to host:80",
                 "a.ex.test"
             ),
             Lookup::Refuse
@@ -906,14 +906,14 @@ pub mod tests {
         );
         assert_eq!(says("out tls to a.ex.test:443", "ex.test"), Lookup::Refuse);
         // A `*.` name permits each name below it, and not the name itself.
-        let below = "out tcp to host:1\nout tcp to *.a.ex.test:22";
+        let below = "out tcp to host:1; out tcp to *.a.ex.test:22";
         assert_eq!(says(below, "b.a.ex.test"), Lookup::Ask(1));
         assert_eq!(says(below, "c.b.a.ex.test"), Lookup::Ask(1));
         assert_eq!(says(below, "a.ex.test"), Lookup::Refuse);
         assert_eq!(says(below, "xa.ex.test"), Lookup::Refuse);
         assert_eq!(says(below, "test"), Lookup::Refuse);
         // `public` permits each name.
-        let public = "in tcp 80 from host\nout tls to public:443";
+        let public = "in tcp 80 from host; out tls to public:443";
         assert_eq!(says(public, "a.ex.test"), Lookup::Ask(1));
         assert_eq!(says(public, "localhost"), Lookup::Ask(1));
         // The name of the host needs a `host` allowance, and no other text gives it.
@@ -936,22 +936,22 @@ pub mod tests {
         for addr in ["10.0.0.5", "192.168.1.9", "127.0.0.1", "fd00::1", "::1"] {
             assert!(!keeps(&names, ip(addr)), "{addr}");
         }
-        let both = set("out tls to a.ex.test:443\nout tcp to 10.0.0.0/8:5432");
+        let both = set("out tls to a.ex.test:443; out tcp to 10.0.0.0/8:5432");
         assert!(keeps(&both, ip("10.0.0.5")));
         assert!(keeps(&both, ip("::ffff:10.0.0.5")));
         assert!(!keeps(&both, ip("192.168.1.9")));
         // A prefix after `from` holds no port of an opening.
-        let peer = set("out tls to a.ex.test:443\nin tcp 80 from 10.0.0.0/8");
+        let peer = set("out tls to a.ex.test:443; in tcp 80 from 10.0.0.0/8");
         assert!(!keeps(&peer, ip("10.0.0.5")));
         // `host` permits no address by name.
-        let host = set("out tls to a.ex.test:443\nout tcp to host:5432");
+        let host = set("out tls to a.ex.test:443; out tcp to host:5432");
         assert!(!keeps(&host, ip("10.255.255.1")));
     }
 
     #[test]
     fn ingress() {
         let set =
-            set("in tcp 80 from 192.0.2.0/24\nin udp 4433 from public\nin tcp 22 from host\nin tcp 25 from 0.0.0.0/0");
+            set("in tcp 80 from 192.0.2.0/24; in udp 4433 from public; in tcp 22 from host; in tcp 25 from 0.0.0.0/0");
         let admit = |transport, port, peer: &str| admit(&set, transport, port, ip(peer), &Model);
         assert_eq!(admit(Transport::Tcp, 80, "192.0.2.9"), Some(0));
         assert_eq!(admit(Transport::Tcp, 8080, "192.0.2.9"), None);

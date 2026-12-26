@@ -775,6 +775,15 @@ fn out_step(words: &[&str]) -> Option<Step> {
     };
     let with = |end: &str, ports: &str| format!("out {proto} to {end}:{ports}");
     if end.contains(',') || ports.contains(',') {
+        const WHY: &str = "one allowance holds one end and one range of ports";
+        if end
+            .split(',')
+            .count()
+            .saturating_mul(ports.split(',').count())
+            > MOST
+        {
+            return Step::none(WHY);
+        }
         let mut texts = Vec::new();
         for end in end.split(',') {
             for ports in ports.split(',') {
@@ -782,7 +791,7 @@ fn out_step(words: &[&str]) -> Option<Step> {
             }
         }
         return Some(Step {
-            why: "one allowance holds one end and one range of ports".to_string(),
+            why: WHY.to_string(),
             lead: None,
             texts,
         });
@@ -838,20 +847,64 @@ fn in_step(words: &[&str]) -> Option<Step> {
     })
 }
 
+/// The most texts of one repair.
+const MOST: usize = 64;
+
+/// The allowances of a text that has another sign than a semicolon between
+/// them: a comma, a line end or a space. Each starts at "in" or "out" with a
+/// word after it, or at a URL, which can stand in place of a whole one. A
+/// comma between two ends or two ports stays where it is.
+fn several(text: &str) -> Vec<String> {
+    let direction = |word: &str| ["in", "out"].iter().any(|w| word.eq_ignore_ascii_case(w));
+    let mut texts: Vec<String> = Vec::new();
+    let mut words = text.split_whitespace().peekable();
+    let mut before = "";
+    while let Some(word) = words.next() {
+        let pieces = word.split(',').count();
+        for (at, piece) in word.split(',').enumerate() {
+            let starts = match direction(piece) {
+                true => at + 1 == pieces && words.peek().is_some(),
+                false => piece.contains("://") && !["to", "from"].contains(&before),
+            };
+            before = piece;
+            match texts.last_mut() {
+                None => texts.push(piece.to_string()),
+                Some(last) if starts => {
+                    last.truncate(last.trim_end_matches(',').len());
+                    texts.push(piece.to_string());
+                }
+                Some(last) => {
+                    last.push(if at == 0 { ' ' } else { ',' });
+                    last.push_str(piece);
+                }
+            }
+        }
+    }
+    // A text that starts as no allowance has a fault of its own.
+    let first = texts
+        .first()
+        .map_or("", |first| first.split(' ').next().unwrap_or(""));
+    match direction(first) || first.contains("://") {
+        true => texts,
+        false => vec![text.to_string()],
+    }
+}
+
 fn step(text: &str) -> Option<Step> {
+    let texts = several(text);
+    if texts.len() > 1 {
+        return Some(Step {
+            why: "a semicolon stands between two allowances".to_string(),
+            lead: None,
+            texts,
+        });
+    }
     if let Some(word) = text.split_whitespace().find(|word| word.contains("://")) {
         return url_step(word);
     }
-    if text.contains([';', '\n']) {
-        return Some(Step {
-            why: "one text holds one allowance".to_string(),
-            lead: None,
-            texts: text
-                .split([';', '\n'])
-                .map(|part| part.trim().to_string())
-                .filter(|part| !part.is_empty())
-                .collect(),
-        });
+    let bare = text.trim_end_matches([',', ' ']);
+    if text.ends_with(',') && !bare.is_empty() {
+        return Step::one("no comma ends an allowance", bare.to_string());
     }
     let tidy = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if tidy.is_empty() {
@@ -883,7 +936,6 @@ pub struct Fault {
 /// step. A repair exists only when each text at the end is of the language.
 fn diagnose(text: &str, strict_why: String) -> Fault {
     const ROUNDS: usize = 8;
-    const MOST: usize = 16;
     let (mut why, mut lead) = (None, None);
     let mut texts = vec![text.to_string()];
     let mut dead = false;
@@ -911,6 +963,7 @@ fn diagnose(text: &str, strict_why: String) -> Fault {
             break;
         }
     }
+    dead |= texts.len() > MOST;
     let mut normal: Vec<String> = Vec::new();
     for text in &texts {
         match strict(text) {
@@ -930,7 +983,7 @@ fn diagnose(text: &str, strict_why: String) -> Fault {
         [] => None,
         [one] => Some(format!("{}: {one}", lead.unwrap_or("Write"))),
         // A set on one line: the text works as it stands.
-        many => Some(format!("Write: {}", many.join(", "))),
+        many => Some(format!("Write: {}", many.join("; "))),
     };
     Fault {
         why: why.unwrap_or(strict_why),
@@ -944,6 +997,9 @@ impl Allowance {
         strict(text).map_err(|why| diagnose(text, why))
     }
 }
+
+/// The white space that is free around an allowance.
+const BLANK: [char; 4] = [' ', '\t', '\r', '\n'];
 
 /// A set of allowances. Its meaning is their union.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -978,9 +1034,9 @@ impl fmt::Display for ParseError {
 }
 
 impl Set {
-    /// Reads a set: a comma or a newline separates two allowances. The
-    /// empty text is the empty set. One newline may end the text, as it ends
-    /// a file.
+    /// Reads a set: a semicolon separates two allowances, and one may end the
+    /// last. White space, a line end among it, is free before and after each
+    /// allowance. A text of white space alone is the empty set.
     pub fn parse(text: &str) -> Result<Set, ParseError> {
         let mut set = Set::default();
         set.extend(text)?;
@@ -991,38 +1047,21 @@ impl Set {
     /// after the other. A fault names the place of its allowance in the
     /// whole, and a text with a fault adds nothing.
     pub fn extend(&mut self, text: &str) -> Result<(), ParseError> {
-        let text = text.strip_suffix('\n').unwrap_or(text);
+        let text = text.trim_matches(BLANK);
         if text.is_empty() {
             return Ok(());
         }
         let mut added = Vec::new();
-        for line in text.split('\n') {
-            let on_one_line = line.contains(',');
-            for part in line.split(',') {
-                // Spaces may stand beside a comma, as `rasta` prints one.
-                let part = match on_one_line {
-                    true => part.trim_matches(' '),
-                    false => part,
-                };
-                match Allowance::parse(part) {
-                    Ok(allowance) => added.push(allowance),
-                    Err(fault) => {
-                        // A comma inside one allowance is a list of the
-                        // older grammar. The fault of the whole line then
-                        // knows the text that works, and the part does not.
-                        let whole = Allowance::parse(line)
-                            .err()
-                            .filter(|whole| on_one_line && whole.repair.is_some());
-                        let (text, fault) = match whole {
-                            Some(whole) => (line, whole),
-                            None => (part, fault),
-                        };
-                        return Err(ParseError {
-                            allowance: self.0.len() + added.len() + 1,
-                            text: text.to_string(),
-                            fault,
-                        });
-                    }
+        for part in text.strip_suffix(';').unwrap_or(text).split(';') {
+            let part = part.trim_matches(BLANK);
+            match Allowance::parse(part) {
+                Ok(allowance) => added.push(allowance),
+                Err(fault) => {
+                    return Err(ParseError {
+                        allowance: self.0.len() + added.len() + 1,
+                        text: part.to_string(),
+                        fault,
+                    })
                 }
             }
         }
@@ -1070,11 +1109,11 @@ impl Set {
 }
 
 /// The text of a set: one line, each allowance in its normal text, and
-/// `, ` between two.
+/// `; ` between two.
 impl fmt::Display for Set {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (at, allowance) in self.0.iter().enumerate() {
-            write!(f, "{}{allowance}", if at == 0 { "" } else { ", " })?;
+            write!(f, "{}{allowance}", if at == 0 { "" } else { "; " })?;
         }
         Ok(())
     }
@@ -1161,44 +1200,42 @@ mod tests {
     ];
 
     #[test]
-    fn a_comma_or_a_newline_separates_two_allowances() {
+    fn a_semicolon_separates_two_allowances() {
         let two = set(&[
             "out tls to relay.example.net:443",
             "in udp 4433 from public",
         ]);
-        // The example of RFC 0003, "Where the texts stand".
+        // The first is the example of RFC 0003, "Where the texts stand".
         for text in [
-            "out tls to relay.example.net:443, in udp 4433 from public",
-            "out tls to relay.example.net:443,in udp 4433 from public",
-            "out tls to relay.example.net:443 , in udp 4433 from public",
-            "out tls to relay.example.net:443\nin udp 4433 from public",
-            "out tls to relay.example.net:443\nin udp 4433 from public\n",
-            "out tls to relay.example.net:443, in udp 4433 from public\n",
+            "out tls to relay.example.net:443; in udp 4433 from public",
+            "out tls to relay.example.net:443;in udp 4433 from public",
+            "out tls to relay.example.net:443 ; in udp 4433 from public",
+            "out tls to relay.example.net:443; in udp 4433 from public;",
+            "out tls to relay.example.net:443; in udp 4433 from public ; \n",
+            "out tls to relay.example.net:443\n; in udp 4433 from public",
+            "\n  out tls to relay.example.net:443;\r\n\n\tin udp 4433 from public;\n",
         ] {
             assert_eq!(Set::parse(text).as_ref(), Ok(&two), "{text:?}");
         }
         // A set prints on one line, and its print is a text of the same set.
         assert_eq!(
             two.to_string(),
-            "out tls to relay.example.net:443, in udp 4433 from public"
+            "out tls to relay.example.net:443; in udp 4433 from public"
         );
-        let three =
-            Set::parse("out tcp to host:22, out tcp to host:23\nout tcp to host:24").unwrap();
-        assert_eq!(three.0.len(), 3);
-        assert_eq!(Set::parse(&three.to_string()), Ok(three));
-        // No allowance is empty, and no line is skipped.
+        for empty in ["", " ", "\n", " \t\r\n"] {
+            assert_eq!(Set::parse(empty).unwrap(), Set::default(), "{empty:?}");
+        }
+        // No allowance between two semicolons is empty.
         for (text, allowance) in [
-            ("out tcp to host:22,", 2),
-            (",out tcp to host:22", 1),
-            ("out tcp to host:22,,out tcp to host:23", 2),
-            ("out tcp to host:22, \nout tcp to host:23", 2),
-            ("out tcp to host:22\n,", 2),
+            (";", 1),
+            ("out tcp to host:22;;", 2),
+            ("out tcp to host:22; ;", 2),
+            ("; out tcp to host:22", 1),
+            ("out tcp to host:22;;out tcp to host:23", 2),
             (
-                "out tcp to host:22, out tcp to host:23\nout ftp to host:24",
+                "out tcp to host:22; out tcp to host:23; out ftp to host:24",
                 3,
             ),
-            (" out tcp to host:22", 1),
-            ("out tcp to host:22;out tcp to host:23", 1),
         ] {
             let error = Set::parse(text).expect_err(text);
             assert_eq!(error.allowance, allowance, "{text:?}: {error}");
@@ -1206,11 +1243,11 @@ mod tests {
         // Union: a second text adds to the first, and its faults count on.
         let mut union = Set::parse("out tcp to host:22").unwrap();
         union
-            .extend("out tcp to host:23, out tcp to host:24")
+            .extend("out tcp to host:23; out tcp to host:24")
             .unwrap();
         assert_eq!(union.0.len(), 3);
         let error = union
-            .extend("out tcp to host:25, out ftp to host:21")
+            .extend("out tcp to host:25; out ftp to host:21")
             .unwrap_err();
         assert_eq!((error.allowance, union.0.len()), (5, 3));
         union.extend("").unwrap();
@@ -1218,12 +1255,78 @@ mod tests {
     }
 
     #[test]
-    fn one_newline_may_end_a_set() {
-        let one = Set::parse("out tcp to 1.1.1.1:80").unwrap();
-        assert_eq!(Set::parse("out tcp to 1.1.1.1:80\n").unwrap(), one);
-        assert_eq!(Set::parse("\n").unwrap(), Set::default());
-        assert!(Set::parse("out tcp to 1.1.1.1:80\n\n").is_err());
-        assert!(Set::parse("\nout tcp to 1.1.1.1:80").is_err());
+    fn another_sign_between_two_allowances_is_refused_with_the_text_that_works() {
+        for text in [
+            "out tls to a.example:443, in tcp 80 from host",
+            "out tls to a.example:443,in tcp 80 from host",
+            "out tls to a.example:443 , in tcp 80 from host,",
+            "out tls to a.example:443\nin tcp 80 from host",
+            "out tls to a.example:443,\n  in tcp 80 from host\n",
+            "out tls to a.example:443 in tcp 80 from host",
+            "OUT HTTPS to a.example, IN tcp 80 from host",
+        ] {
+            let error = Set::parse(text).expect_err(text).to_string();
+            let end = ": a semicolon stands between two allowances. Write: out tls to a.example:443; in tcp 80 from host";
+            assert!(error.starts_with("allowance 1: "), "{error}");
+            assert!(error.ends_with(end), "{text:?}: {error}");
+            let works = error.split_once("Write: ").unwrap().1;
+            assert_eq!(Set::parse(works).unwrap().to_string(), works);
+        }
+        // Beside a semicolon, the fault is of the part that holds the comma.
+        let error = Set::parse("out tcp to host:1; out tcp to host:2, out tcp to host:3")
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("allowance 2: "), "{error}");
+        assert!(
+            error.ends_with("Write: out tcp to host:2; out tcp to host:3"),
+            "{error}"
+        );
+        // No text works for a part of another language, and the sign is named.
+        let error = Set::parse("out tcp to host:1, out ftp to host:2").unwrap_err();
+        assert_eq!(error.fault.why, "a semicolon stands between two allowances");
+        assert_eq!(error.fault.repair, None);
+        // Each part has its own repair, and none is dropped.
+        for (text, works) in [
+            (
+                "out tcp to host:22\nhttps://x.example",
+                "out tcp to host:22; out tls to x.example:443",
+            ),
+            (
+                "https://a.example, https://b.example",
+                "out tls to a.example:443; out tls to b.example:443",
+            ),
+            (
+                "out tcp to https://a.example/x,y",
+                "out tls to a.example:443",
+            ),
+        ] {
+            let error = Set::parse(text).expect_err(text).to_string();
+            assert!(
+                error.ends_with(&format!("Write: {works}")),
+                "{text:?}: {error}"
+            );
+        }
+        let many = |n: usize| {
+            let part = |port| format!("OUT tcp to host:{port}");
+            Set::parse(&(1..=n).map(part).collect::<Vec<_>>().join(", ")).unwrap_err()
+        };
+        assert_eq!(many(64).fault.repair.unwrap().matches("; ").count(), 63);
+        assert_eq!(many(65).fault.repair, None);
+        // "in" or "out" in another place is no second allowance.
+        for text in [
+            "in tcp 80 from out",
+            "out tcp to in",
+            "out tcp to host:1 in",
+            "allow out tcp to host:22",
+        ] {
+            let error = Set::parse(text).expect_err(text).to_string();
+            assert!(!error.contains("semicolon"), "{error}");
+        }
+        // A comma that ends one allowance, and a line end inside one.
+        for text in ["out tcp to host:22,", "out tcp to\n  host:22"] {
+            let error = Set::parse(text).expect_err(text).to_string();
+            assert!(error.ends_with("Write: out tcp to host:22"), "{error}");
+        }
     }
 
     #[test]
@@ -1245,7 +1348,7 @@ mod tests {
             assert_eq!(normal(text), *text);
         }
         let all = set(OF_THE_RFC);
-        assert_eq!(all.to_string(), OF_THE_RFC.join(", "));
+        assert_eq!(all.to_string(), OF_THE_RFC.join("; "));
         assert_eq!(Set::parse(&all.to_string()).unwrap(), all);
         assert_eq!(Set::parse("").unwrap(), Set::default());
         assert_eq!(Set::default().to_string(), "");
@@ -1406,7 +1509,7 @@ mod tests {
             ),
             (
                 "out https to index.crates.io,static.crates.io",
-                "no protocol \"https\". Write: out tls to index.crates.io:443, out tls to static.crates.io:443",
+                "no protocol \"https\". Write: out tls to index.crates.io:443; out tls to static.crates.io:443",
             ),
             (
                 "out http to example.com",
@@ -1501,22 +1604,18 @@ mod tests {
                 "out udp to public:*",
                 "no word \"*\": a range of ports states both ends. Write: out udp to public:1-65535",
             ),
-            // A list with commas, and `;`.
+            // A list with commas, and a line for each allowance.
             (
                 "out tcp to a.example,b.example:443",
-                "one allowance holds one end and one range of ports. Write: out tcp to a.example:443, out tcp to b.example:443",
+                "one allowance holds one end and one range of ports. Write: out tcp to a.example:443; out tcp to b.example:443",
             ),
             (
                 "out tcp to example.com:80,443",
-                "one allowance holds one end and one range of ports. Write: out tcp to example.com:80, out tcp to example.com:443",
+                "one allowance holds one end and one range of ports. Write: out tcp to example.com:80; out tcp to example.com:443",
             ),
             (
-                "out https to relay.example.net; out udp to public:*",
-                "one text holds one allowance. Write: out tls to relay.example.net:443, out udp to public:1-65535",
-            ),
-            (
-                "out tls to a.example:443\nout tcp to host:22",
-                "one text holds one allowance. Write: out tls to a.example:443, out tcp to host:22",
+                "out https to relay.example.net\nout udp to public:*",
+                "a semicolon stands between two allowances. Write: out tls to relay.example.net:443; out udp to public:1-65535",
             ),
             // A missing `from`, and `at`.
             (
@@ -1629,7 +1728,7 @@ mod tests {
                 .repair
                 .unwrap_or_else(|| panic!("{text:?} has no repair"));
             let (_, texts) = repair.split_once(": ").unwrap();
-            for part in texts.split(", ") {
+            for part in texts.split("; ") {
                 let part = part.trim_matches('"');
                 assert_eq!(normal(part), part, "{text:?}: {repair}");
             }
@@ -1655,16 +1754,11 @@ mod tests {
                 .to_string(),
             "allowance 1: \"out tcp to localhost:5432\": \"localhost\" is the task itself. For the host, write: out tcp to host:5432"
         );
-        // A set is refused whole: no line is skipped, and no line is empty.
-        // One newline at the end of the text ends the last line, and no more.
+        // A set is refused whole, and the error is one line.
         for (text, allowance) in [
-            ("out tls to public:443\nout ftp to public:21", 2),
-            ("out tls to public:443\n\n", 2),
-            ("\nout tls to public:443", 1),
-            ("out tls to public:443\n\nout tcp to host:22", 2),
-            ("out tls to public:443; out tcp to host:22", 1),
-            ("\n\n", 1),
-            (" ", 1),
+            ("out tls to public:443;\nout ftp to public:21", 2),
+            ("out tls to public:443\nout tcp to host:22", 1),
+            ("out tls to public:443;\n;\nout tcp to host:22", 2),
         ] {
             let error = Set::parse(text).expect_err(text);
             assert_eq!(error.allowance, allowance, "{text:?}: {error}");
@@ -1684,6 +1778,12 @@ mod tests {
             ",".repeat(10_000),
             format!("out tcp to {}:1", ",".repeat(10_000)),
             format!("out tcp to a.example:{}", "1,".repeat(10_000)),
+            format!(
+                "out tcp to a.example{}:{}1",
+                ",b.example".repeat(20_000),
+                "1,".repeat(20_000)
+            ),
+            "out tcp to host:1, ".repeat(20_000),
             "out tcp to \u{202e}:\u{1F600}".to_string(),
             "out tcp to [::]/129:1".to_string(),
             "out tcp to ]:[:1".to_string(),

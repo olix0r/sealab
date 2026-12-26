@@ -146,7 +146,7 @@ pub mod tests {
     fn two_allowances_for_one_port_are_one_claim() {
         assert_eq!(
             ports(&set(
-                "in tcp 8080 from host, out tls to public:443, in tcp 8080 from 192.0.2.0/24, in udp 8080 from public, in tcp 22 from host"
+                "in tcp 8080 from host; out tls to public:443; in tcp 8080 from 192.0.2.0/24; in udp 8080 from public; in tcp 22 from host"
             )),
             [(Proto::Tcp, 8080), (Proto::Udp, 8080), (Proto::Tcp, 22)]
         );
@@ -157,7 +157,7 @@ pub mod tests {
     fn a_claim_holds_each_address_of_the_host() {
         let port = free_port();
         let claims = claim(&set(&format!(
-            "in tcp {port} from host, in udp {port} from host, in tcp {port} from public"
+            "in tcp {port} from host; in udp {port} from host; in tcp {port} from public"
         )))
         .unwrap();
         // One claim for each protocol, on one address of each family.

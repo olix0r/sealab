@@ -35,7 +35,7 @@ WORK=$(mktemp -d)
 DIR=$(mktemp -d "${XDG_RUNTIME_DIR:?names no directory}/rasta-up.XXXXXX") || exit 1
 PORT=${RASTA_TEST_PORT_UP:-28710}
 CLAIM=$((PORT + 1))
-CLAIMS="in tcp $CLAIM from host, in udp $CLAIM from host"
+CLAIMS="in tcp $CLAIM from host; in udp $CLAIM from host"
 LISTENER="rastatryup-host-listener-$$"
 READER="rastatryup-host-reader-$$"
 unset NOTIFY_SOCKET
@@ -565,7 +565,7 @@ check "ready: the first connection of a container that starts after \"ready\" pa
 # A second `rasta up` at the path of a living one. The container of the first
 # connects, waits for a file, and connects again.
 mkdir "$WORK/second"
-if starts live --allow "out tcp to host:$PORT, $CLAIMS"; then
+if starts live --allow "out tcp to host:$PORT; $CLAIMS"; then
     first=$STARTED first_pid=$PID first_four=$FOUR
     join live live -v "$WORK/second:/word:ro" "$IMAGE" python3 -c '
 import os, socket, sys, time
@@ -623,7 +623,7 @@ fi
 # holds a connection to the host, waits for a file, and then tries each way
 # out that the set gave it.
 mkdir "$WORK/word"
-if starts killed --allow "out tcp to host:$PORT, out tcp to public:1-65535, out udp to public:1-65535, $CLAIMS"; then
+if starts killed --allow "out tcp to host:$PORT; out tcp to public:1-65535; out udp to public:1-65535; $CLAIMS"; then
     join killed killed -v "$WORK/word:/word:ro" "$IMAGE" python3 -c '
 import os, socket, sys, time
 port = int(sys.argv[1])

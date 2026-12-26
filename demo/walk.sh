@@ -54,7 +54,7 @@ for step in $STEPS; do case $step in
     expect "another name at the same address fails" "example.org/ gives status 000"
     ;;
 4)  title "4. TLS and a UDP allowance do both; the UDP allowance alone fetches no page."
-    run "out tls to public:443, out udp to time.cloudflare.com:123" "probe ntp time.cloudflare.com; page https://example.com/"
+    run "out tls to public:443; out udp to time.cloudflare.com:123" "probe ntp time.cloudflare.com; page https://example.com/"
     expect "the peer answers over UDP" "answers with 48 bytes"
     expect "the page comes" "gives status 200"
     run "out udp to time.cloudflare.com:123" "probe ntp time.cloudflare.com; page https://example.com/"

@@ -67,22 +67,22 @@ fn check_prints_the_normal_text() {
         "out tcp to [2001:0db8::7]/128:1-65535",
     ]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    // One line, with `, ` between two allowances.
-    let line = "out tls to api.example.com:443, in udp 4433 from 203.0.113.0/24, out tcp to 192.0.2.7:22, out tcp to [2001:db8::7]:1-65535\n";
+    // One line, with `; ` between two allowances.
+    let line = "out tls to api.example.com:443; in udp 4433 from 203.0.113.0/24; out tcp to 192.0.2.7:22; out tcp to [2001:db8::7]:1-65535\n";
     assert_eq!(stdout(&out), line);
     // The printed line is a set, and a request with the same print.
     assert_eq!(stdout(&rasta(&["check", "--allow", line.trim_end()])), line);
     assert_eq!(stdout(&rasta(&["check", "--allow", line])), line);
-    // One option holds a set, with a comma or a newline between two
+    // One option holds a set, with a semicolon between two
     // allowances, and several options add up.
     let out = rasta(&[
         "check",
         "--allow",
-        "out tls to api.example.com:443,in udp 4433 from 203.0.113.0/24",
+        "out tls to api.example.com:443; in udp 4433 from 203.0.113.0/24",
         "--allow",
         "",
         "--allow",
-        "out tcp to 192.0.2.7:22\nout tcp to [2001:db8::7]:1-65535\n",
+        "out tcp to 192.0.2.7:22; out tcp to [2001:db8::7]:1-65535;\n",
     ]);
     assert_eq!(stdout(&out), line);
     // The empty set prints nothing.
@@ -93,9 +93,9 @@ fn check_prints_the_normal_text() {
     let out = rasta(&[
         "check",
         "--allow",
-        "out tls to public:443, out tcp to host:22",
+        "out tls to public:443; out tcp to host:22",
         "--allow",
-        "out tcp to host:23, out ftp to host:21",
+        "out tcp to host:23; out ftp to host:21",
     ]);
     assert_eq!(out.status.code(), Some(2));
     assert!(
@@ -123,11 +123,12 @@ fn check_refuses_a_second_text_for_one_meaning() {
         "in tcp 8080 at 80 from host",
         "out tcp to host@192.168.1.5:22",
         "out tls to a.example,b.example:443",
-        "out tls to a.example:443; out tls to b.example:443",
-        ",out tls to a.example:443",
-        "\nout tls to b.example:443",
+        "out tls to a.example:443, out tls to b.example:443",
+        "out tls to a.example:443\nout tls to b.example:443",
+        ", out tls to a.example:443",
+        "; out tls to b.example:443",
         "out tcp to 127.0.0.1:5432",
-        " ",
+        ";",
     ] {
         let out = rasta(&["check", "--allow", text]);
         assert_eq!(out.status.code(), Some(2), "{text:?}");
@@ -222,20 +223,21 @@ fn within_says_yes_no_or_that_it_cannot_read() {
             2,
         ),
         (&["out tcp to host:3000"], &["out tcp to 127.0.0.1:3000"], 2),
-        (&[" "], &lent[..], 2),
+        (&[" "], &lent[..], 0),
         // A set in one option, on either side.
         (
-            &["out tls to a.example:443, in udp 4433 from public"],
-            &["in udp 4433 from public\nout tls to public:443"],
+            &["out tls to a.example:443; in udp 4433 from public"],
+            &["in udp 4433 from public; out tls to public:443"],
             0,
         ),
         (
-            &["out tls to a.example:443, out tcp to host:22"],
-            &["out tls to public:443, in udp 4433 from public"],
+            &["out tls to a.example:443; out tcp to host:22"],
+            &["out tls to public:443; in udp 4433 from public"],
             1,
         ),
         (&[""], &lent[..], 0),
-        (&["out tls to a.example:443,"], &lent[..], 2),
+        (&["out tls to a.example:443;"], &lent[..], 0),
+        (&["out tls to a.example:443;;"], &lent[..], 2),
     ] {
         let out = within(set, of);
         assert_eq!(

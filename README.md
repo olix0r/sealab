@@ -103,7 +103,7 @@ Two more examples stand in `docs/reference.md`, "Examples": a server on your mac
 ## Allowances
 
 An allowance has one of two forms: `out PROTOCOL to WHERE:PORTS`, or `in PROTOCOL PORT from WHERE`.
-Allowances add up. Put a comma between them in one `--allow`, or give `--allow` more than once.
+Allowances add up. Put a semicolon between them in one `--allow`, or give `--allow` more than once.
 
 | Allowance | What it permits |
 |---|---|
@@ -128,8 +128,8 @@ Allowances add up. Put a comma between them in one `--allow`, or give `--allow` 
 It reads the text alone, and tries nothing on your machine.
 
 ```
-$ rasta check --allow "out tls to public:443, in tcp 8080 from host"
-out tls to public:443, in tcp 8080 from host
+$ rasta check --allow "out tls to public:443; in tcp 8080 from host"
+out tls to public:443; in tcp 8080 from host
 $ rasta check --allow "out https to example.com"
 rasta: allowance 1: "out https to example.com": no protocol "https". Write: out tls to example.com:443
 ```

@@ -422,7 +422,7 @@ mod tests {
             "meta l4proto tcp counter reject with tcp reset"
         );
         assert_eq!(
-            refuse_line("in tcp 80 from public\nout udp to public:53"),
+            refuse_line("in tcp 80 from public; out udp to public:53"),
             "meta l4proto tcp counter reject with tcp reset"
         );
         assert_eq!(
@@ -430,19 +430,19 @@ mod tests {
             "meta l4proto tcp tcp dport != { 443 } counter reject with tcp reset"
         );
         assert_eq!(
-            refuse_line("out tls to a.example:443\nout tcp to host:8000-8100\nout tls to public:22\nout tcp to 10.0.0.0/8:8101-8200\nout tcp to public:8050"),
+            refuse_line("out tls to a.example:443; out tcp to host:8000-8100; out tls to public:22; out tcp to 10.0.0.0/8:8101-8200; out tcp to public:8050"),
             "meta l4proto tcp tcp dport != { 22, 443, 8000-8200 } counter reject with tcp reset"
         );
         assert_eq!(
-            refuse_line("out tcp to public:1-100\nout tcp to public:50-65535"),
+            refuse_line("out tcp to public:1-100; out tcp to public:50-65535"),
             ""
         );
         assert_eq!(
-            refuse_line("out tls to public:443\nout tcp to public:1-65535"),
+            refuse_line("out tls to public:443; out tcp to public:1-65535"),
             ""
         );
         assert_eq!(
-            refuse_line("out tcp to public:65535\nout tcp to public:1"),
+            refuse_line("out tcp to public:65535; out tcp to public:1"),
             "meta l4proto tcp tcp dport != { 1, 65535 } counter reject with tcp reset"
         );
     }
@@ -471,10 +471,10 @@ mod tests {
         const LOG: &str = " limit rate 100/second burst 200 packets log group 5";
         for (set, rejects) in [
             ("", 3),
-            ("out tls to public:443, out udp to public:4433", 3),
-            ("in tcp 8080 from host, in udp 4433 from public", 3),
+            ("out tls to public:443; out udp to public:4433", 3),
+            ("in tcp 8080 from host; in udp 4433 from public", 3),
             ("out tcp to public:1-65535", 2),
-            ("out tcp to public:1-65535, out udp to public:1-65535", 1),
+            ("out tcp to public:1-65535; out udp to public:1-65535", 1),
         ] {
             let text = nft_text(&Set::parse(set).unwrap());
             let lines: Vec<&str> = text.lines().collect();
@@ -520,7 +520,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            refuse_chain("out udp to 203.0.113.7:4433, out udp to public:443, out udp to host:5000-5010, out udp to a.example:5011"),
+            refuse_chain("out udp to 203.0.113.7:4433; out udp to public:443; out udp to host:5000-5010; out udp to a.example:5011"),
             [
                 "meta l4proto tcp counter reject with tcp reset",
                 "meta l4proto udp udp dport != { 53, 443, 4433, 5000-5011 } counter reject",
@@ -544,7 +544,7 @@ mod tests {
         // The task answers a peer at the peer's port, which no allowance
         // names. The line of the claimed ports stands before each reject.
         assert_eq!(
-            refuse_chain("in tcp 8080 from host, in tcp 22 from public, in tcp 8080 from 192.0.2.0/24, in udp 4433 from public"),
+            refuse_chain("in tcp 8080 from host; in tcp 22 from public; in tcp 8080 from 192.0.2.0/24; in udp 4433 from public"),
             [
                 "meta l4proto tcp tcp sport { 22, 8080 } accept",
                 "meta l4proto tcp counter reject with tcp reset",
@@ -554,7 +554,7 @@ mod tests {
         );
         assert_eq!(
             refuse_chain(
-                "in udp 4433 from public, out udp to public:1-65535, out tcp to public:1-65535"
+                "in udp 4433 from public; out udp to public:1-65535; out tcp to public:1-65535"
             ),
             ["meta l4proto udp udp sport { 4433 } accept"]
         );

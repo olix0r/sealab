@@ -150,7 +150,7 @@ pkgs.testers.runNixOSTest {
         stop()
 
     with subtest("an `in` allowance opens nothing outward"):
-        island("in tcp 8080 from 192.168.1.0/24, in udp 8080 from 192.168.1.0/24")
+        island("in tcp 8080 from 192.168.1.0/24; in udp 8080 from 192.168.1.0/24")
         peer.succeed("systemd-run --unit=web python3 -m http.server 9000")
         host.wait_until_succeeds("python3 -c \"import socket; socket.create_connection((\\\"192.168.1.2\\\", 9000), 2)\"", timeout=20)
         host.fail(alice(f"podman unshare nsenter --net={DIR}/island python3 -c \"import socket; socket.create_connection((\\\"192.168.1.2\\\", 9000), 5)\""))

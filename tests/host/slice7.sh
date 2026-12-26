@@ -480,7 +480,7 @@ until podman logs "$FLOOD" 2>/dev/null | grep -q ready || [ "$tries" -ge 50 ]; d
     tries=$((tries + 1))
     sleep 0.2
 done
-island flood "in udp $CLAIM from 192.0.2.0/24, out udp to host:$PORT-$LAST" flows "$CLAIM" "$PORT" "$LAST"
+island flood "in udp $CLAIM from 192.0.2.0/24; out udp to host:$PORT-$LAST" flows "$CLAIM" "$PORT" "$LAST"
 WHY="the facts: $(facts flood '"dir":"in"')"
 check "flood: the stranger's datagrams come to the claimed port, and a fact refuses one" \
     grep -q '"ev":"refuse","dir":"in","proto":"udp".*"why":"no-allowance"' "$WORK/flood.facts"
@@ -531,7 +531,7 @@ check "facts: a fact counts the opens and closes of flows that the rate left out
     grep -Eq '"ev":"left-out","dir":"out","proto":"udp","count":[1-9]' "$WORK/many.facts"
 
 # The facts of the peers' flows have a rate of their own.
-if starts crowd "in udp $CLAIM from host, out udp to host:$PORT-$LAST" serve "$CLAIM" "$PORT"; then
+if starts crowd "in udp $CLAIM from host; out udp to host:$PORT-$LAST" serve "$CLAIM" "$PORT"; then
     client crowd-peers crowd 127.0.0.1 "$CLAIM" 300
     WHY="the client gave \"$(gave crowd-peers)\"; rasta said: $(said crowd)"
     check "facts: after 300 flows of peers, a new flow of the task starts and gets its answer" \
@@ -550,7 +550,7 @@ check "facts: a fact with \`dir\` in counts the opens and closes of peers that t
 # --- 4. The bound of the peers. A hard limit of 1,024 descriptors gives a
 # bound of 352 openings, and 176 of them to peers.
 NOFILE=1024
-if starts idle "in tcp $CLAIM from host, out tcp to host:$PORT" hold "$CLAIM" "$PORT"; then
+if starts idle "in tcp $CLAIM from host; out tcp to host:$PORT" hold "$CLAIM" "$PORT"; then
     client idle-peers idle 127.0.0.1 "$CLAIM" 400
     WHY="the client gave \"$(gave idle-peers)\"; rasta said: $(said idle)"
     check "bound: of 400 idle connections of peers, 176 live" \
@@ -565,7 +565,7 @@ else
     not_ok "bound: a task with a listener starts under a limit of 1,024 descriptors" "the task gave \"$(gave idle)\"; rasta said: $(said idle)"
 fi
 ends
-if starts peers "in udp $CLAIM from host, out udp to host:$PORT" serve "$CLAIM" "$PORT"; then
+if starts peers "in udp $CLAIM from host; out udp to host:$PORT" serve "$CLAIM" "$PORT"; then
     client udp-peers peers 127.0.0.1 "$CLAIM" 500
     before=$(sed -n 's/^own-port //p' "$WORK/peers.out" | head -n 1)
     after=$(sed -n 's/^own-port //p' "$WORK/udp-peers.out" | head -n 1)
@@ -579,7 +579,7 @@ ends
 NOFILE=
 
 # --- 5. The peers on the host.
-if starts host "in udp $CLAIM from host, out udp to host:$PORT" serve "$CLAIM" "$PORT"; then
+if starts host "in udp $CLAIM from host; out udp to host:$PORT" serve "$CLAIM" "$PORT"; then
     for addr in 127.0.0.1 ::1 $HOST_ADDR $HOST_ADDR6; do
         client "host-$addr" udp "$addr" "$CLAIM" "at-$addr"
         WHY="the client gave \"$(gave "host-$addr")\"; the facts: $(facts host '"refuse"'); rasta said: $(said host)"
