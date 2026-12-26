@@ -306,16 +306,19 @@ pkgs.testers.runNixOSTest {
         (self.lib.fragments.openai { secret = "/var/lib/sealab/secrets/openai"; })
         (self.lib.fragments.antigravity { secret = "/var/lib/sealab/secrets/antigravity"; })
       ];
-      # The provider of each service is the stand-in: port 18080 of the
-      # daemon's own `localhost` is that of the machine.
-      services.sealab.networks.inet = "pasta:--map-guest-addr,none,-T,18080";
+      # With `rasta`, each service has a tether of its own and no network. The
+      # provider is the stand-in on the machine's `localhost`, which a task
+      # with a tether finds at 10.255.255.1.
+      services.sealab.rasta = packages.rasta;
+      services.sealab.tethers."/net/openai" = "out tcp to host:18080";
+      services.sealab.tethers."/net/antigravity" = "out tcp to host:18080";
       services.sealab.realms.svc.realms.openai.daemons.openai.args = pkgs.lib.mkAfter [
         "--insecure-upstream"
-        "http://127.0.0.1:18080"
+        "http://10.255.255.1:18080"
       ];
       services.sealab.realms.svc.realms.antigravity.daemons.antigravity.args = pkgs.lib.mkAfter [
         "--insecure-upstream"
-        "http://127.0.0.1:18080"
+        "http://10.255.255.1:18080"
       ];
       services.sealab.realms.pair = {
         bind = [
@@ -614,6 +617,18 @@ pkgs.testers.runNixOSTest {
         calls = system.succeed("cat /var/log/standin.jsonl")
         assert "/v1/responses" in calls and "sealabtask" in calls, calls
         assert "Bearer sk-made-up-for-the-test" in calls, calls
+
+    with subtest("a fragment gives its service a tether when the description has rasta"):
+        # Each of the three daemons has the tether of its own realm alone.
+        # `svc` was there before, for the git service, which keeps its network.
+        rules = {"openai": "out tcp to host:18080", "antigravity": "out tcp to host:18080", "antigravity-login": "out tls to oauth2.googleapis.com:443"}
+        for name, text in rules.items():
+            realm = json.loads(system.succeed(sealab + f"sealab realm show svc/{name} --json'"))
+            assert realm["tethers"] == [{"name": f"/net/{name}", "text": text}], realm
+            assert "networks" not in realm, realm
+        daemons = json.loads(system.succeed(sealab + "sealab daemon list --json'"))["daemons"]
+        networks = {d["realm"]: d.get("network") for d in daemons if d["realm"].startswith("svc/")}
+        assert networks == {"svc/git": "lan"} | {f"svc/{name}": None for name in rules}, networks
 
     with subtest("the front of agy sends its task through the Antigravity service, and a daemon renews the login"):
         system.wait_until_succeeds(sealab + "sealab service list | grep -Eq \"^/?antigravity \"'", timeout=300)

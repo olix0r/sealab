@@ -43,11 +43,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798229754,
-        "narHash": "sha256-RJfI5oTihP28+C/SidbdFqBYCh+gpRJOqH/DZYg9+dA=",
+        "lastModified": 1798308531,
+        "narHash": "sha256-beFKhygxzjBhB8UewLfdgEPsKr9FhaqCYDHgP0fhs6s=",
         "ref": "refs/heads/main",
-        "rev": "4e634c7df7d1c8c94fb88828cb88ea006f477c8f",
-        "revCount": 112,
+        "rev": "bc90facf4dcc42836e5419171ff94ee4544ce8a0",
+        "revCount": 120,
         "type": "git",
         "url": "https://tangled.org/olix0r.net/rasta"
       },

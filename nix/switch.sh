@@ -7,8 +7,9 @@
 # Each function makes a thing that the host lacks. A realm, a daemon, a
 # volume, a word and a service that is there stays as it is. A function
 # compares the source of a word of the root or of a realm directly below it,
-# of a volume of a directory and of a service from below, and the value of an
-# attribute, and says when it differs; it compares nothing else. A realm that
+# of a volume of a directory and of a service from below, the rules of a
+# tether of the root, the value of an attribute, and the network of a daemon,
+# and says when it differs; it compares nothing else. A realm that
 # is there and that this module did not make ends the unit with an error. An
 # image of a stated name is replaced by the stated build, and an image of
 # this module that it replaces is removed when no container uses it.
@@ -280,6 +281,29 @@ sealab_word() {
   fi
 }
 
+# sealab_tether PATH RULES: a tether of the root, with RULES in the form in
+# which the Linker stores them. The Linker asks the Runner to check the rules,
+# and a Runner that has just started may not answer yet.
+sealab_tether() {
+  local path=$1 rules=$2 json held refusal tries=0
+  json=$(sealab_read realm show)
+  held=$("$sealabJq" -r --arg p "$path" '.tethers[]? | select(.name == $p) | .text' <<<"$json")
+  if [ "$held" = "$rules" ]; then
+    return
+  elif [ -n "$held" ]; then
+    echo "sealab: the root holds the tether $path with the rules $held, and the description states $rules; it stays" >&2
+    return
+  fi
+  until refusal=$("$sealab" realm bind "--tether=$path=$rules" 2>&1 >/dev/null); do
+    tries=$((tries + 1))
+    if [[ $refusal != "sealab: unavailable: "* ]] || [ "$tries" -ge 10 ]; then
+      echo "$refusal" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+
 # sealab_directory NAME DIR [REALM]: a volume of a directory, which the host
 # offers, or which REALM owns.
 sealab_directory() {
@@ -298,9 +322,11 @@ sealab_directory() {
 # which sealab_bind adds. The mark holds the id of a realm that this function
 # made. A realm that is there with another id is not this module's, and the
 # unit ends with an error: to add a word or a volume to it would give its tasks more than
-# its maker gave. A realm of this module gets each stated word and each
-# stated attribute that it lacks, which the Linker takes while tasks run, and
-# nothing else of it changes.
+# its maker gave. A realm of this module gets each stated word, each
+# stated tether and each stated attribute that it lacks, which the Linker
+# takes while tasks run, and nothing else of it changes. A stated tether is
+# there when the realm holds it, or one below its path, because a path can be
+# a prefix.
 # The Linker says which word of the maker a word is from only for a realm
 # directly below the root, so the source of a word is compared there alone.
 sealab_realm() {
@@ -336,6 +362,14 @@ sealab_realm() {
           "$sealab" realm bind "$flag" "$path" >/dev/null
         elif [ "$held" != "?" ] && [ "$held" != "$source" ]; then
           echo "sealab: the realm $path holds the $kind $word from $held, and the description states $source; it stays" >&2
+        fi
+        ;;
+      --tether=*)
+        word=${flag#--tether=}
+        word=${word%%=*}
+        if ! "$sealabJq" -e --arg p "$word" \
+          'any(.tethers[]?; .name == $p or (.name | startswith($p + "/")))' <<<"$json" >/dev/null; then
+          "$sealab" realm bind "$flag" "$path" >/dev/null
         fi
         ;;
       --attr=*)
@@ -491,7 +525,10 @@ sealab_daemon() {
   local path=$1 name=$2 json key waits=
   shift 2
   json=$(sealab_read daemon show --realm "$path" "$name") || return 1
-  [ -z "$json" ] || return 0
+  if [ -n "$json" ]; then
+    sealab_daemon_network "$path" "$name" "$json" "$@" || return
+    return 0
+  fi
   for key in "${!sealabWaits[@]}"; do
     if [[ $key == "$path|"* ]]; then
       waits+="${waits:+, }${key#"$path|"}"
@@ -503,6 +540,26 @@ sealab_daemon() {
     echo "sealab: the daemon $name of the realm $path starts before these calls of the realm are made: $waits. It has their names from its next task on." >&2
   fi
   sealab_try "$sealab" daemon new --realm "$path" "$name" "$@" || return
+}
+
+# sealab_daemon_network PATH NAME JSON FLAG...: says when the daemon that is
+# there, JSON, has another network than FLAG... state. With none, a task has
+# the tethers of its realm, so a daemon from before a tether was stated still
+# reaches all that its network does.
+sealab_daemon_network() {
+  local path=$1 name=$2 json=$3 held want= flag
+  shift 3
+  for flag in "$@"; do
+    case "$flag" in
+      --network=*) want=${flag#--network=} ;;
+      --*) ;;
+      *) break ;;
+    esac
+  done
+  held=$("$sealabJq" -r '.network // empty' <<<"$json") || return 1
+  if [ "$held" != "$want" ]; then
+    echo "sealab: the daemon $name of the realm $path has the network \`${held:-none}\`, and the description states \`${want:-none}\`; it stays. To replace it, run: sealab daemon remove --realm $path $name && systemctl --user restart sealab-apply" >&2
+  fi
 }
 
 # sealab_service NAME TARGET [REALM]: the root, or REALM, takes the service

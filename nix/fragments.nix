@@ -32,12 +32,45 @@ let
       message = "sealab.lib.fragments.${fragment}: two uses state the realm svc/${realm}; give each a `name`, or a `realm`, of its own";
     }
   ];
+  # How a service reaches its provider. With the option `rasta`, it is the
+  # tether `/net/NAME` of the root, and the service reaches what `rules` lead
+  # to and nothing else. Without, it is the word `inet`, which is the whole
+  # connection of the host: `--map-guest-addr,none` closes one address of the
+  # host to a task, and no network is a wall against the host
+  # (`docs/realm-contract.md`, "A realm's networks").
+  #
+  # `root`, `realm` and `daemon` are what each of the three states. `root`
+  # holds `mkIf` and no `if`: the names of its options must not hang on an
+  # option of the same module.
+  outward =
+    {
+      config,
+      lib,
+      name,
+      rules,
+      network ? "inet",
+    }:
+    let
+      closed = config.services.sealab.rasta != null && rules != null;
+    in
+    {
+      root = {
+        tethers = lib.mkIf closed { "/net/${name}" = lib.mkDefault rules; };
+        networks = lib.mkIf (!closed && network == "inet") {
+          inet = lib.mkDefault "pasta:--map-guest-addr,none";
+        };
+      };
+      realm = {
+        tethers = lib.optional closed "/net/${name}";
+        networks = lib.optional (!closed) network;
+      };
+      daemon.network = if closed then null else network;
+    };
 in
 {
   # The git service for one remote, as a daemon in the realm `svc/REALM`.
   # The root has it as `/NAME`, and it has the words `git`, for the image of
-  # the service, `work`, for the image of the agents with git and jj, and,
-  # with no other `network`, `inet`.
+  # the service, and `work`, for the image of the agents with git and jj.
   #
   # `remote` is the URL of the remote, as git takes it. `state` is a
   # directory of the host that is there, for the service's copy of the
@@ -45,8 +78,10 @@ in
   # of SSH in the file `key` and the remote's host key in the file
   # `known_hosts`; a remote that needs no key has none. `allow` holds the
   # patterns of the refs that a caller may push: with none, the service
-  # pushes no ref. `network` is the word of the root for a network that
-  # reaches the remote.
+  # pushes no ref. `tether` holds the rules that reach the remote, with `;`
+  # between two. The fragment does not read them from `remote`, because a
+  # remote can redirect git to another host. Without `tether`, the service has
+  # `network`, the word of the root for a network that reaches the remote.
   #
   # The realm of the daemon holds the key, so it has no other name and no
   # other task.
@@ -56,6 +91,7 @@ in
       state,
       secret ? null,
       allow ? [ ],
+      tether ? null,
       network ? "inet",
       name ? "git",
       realm ? name,
@@ -91,30 +127,42 @@ in
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       keyed = secret != null;
+      out = outward {
+        inherit
+          config
+          lib
+          name
+          network
+          ;
+        rules = tether;
+      };
     in
     {
-      assertions = single "git" realm config lib;
+      assertions = single "git" realm config lib ++ [
+        {
+          assertion = tether == null || config.services.sealab.rasta != null;
+          message = "sealab.lib.fragments.git: `tether` needs `services.sealab.rasta`, which makes its network";
+        }
+      ];
       services.sealab = {
         images.git = lib.mkDefault packages.svc-git-image;
         images.work = lib.mkDefault packages.work-image;
-        networks = lib.mkIf (network == "inet") {
-          inet = lib.mkDefault "pasta:--map-guest-addr,none";
-        };
+        inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
           images = [ "git" ];
-          networks = [ network ];
+          inherit (out.realm) tethers networks;
           directories = {
             "${name}.state" = state;
           }
           // lib.optionalAttrs keyed { "${name}.key" = secret; };
           realms.${realm} = {
             images = [ "git" ];
-            networks = [ network ];
+            inherit (out.realm) tethers networks;
             volumes = [ "${name}.state:state" ] ++ lib.optional keyed "${name}.key:key:ro";
             daemons.${realm} = {
               image = "git";
-              inherit network;
+              inherit (out.daemon) network;
               serve = [ name ];
               args = [
                 "--name"
@@ -140,8 +188,8 @@ in
     );
 
   # The inference service for Anthropic, as a daemon in the realm `svc/REALM`.
-  # The root has it as `/NAME`, and it has the words `agent`, for the image of
-  # the agents, and `inet`, for a network. `secret` is the directory of the
+  # The root has it as `/NAME`, and it has the word `agent`, for the image of
+  # the agents. `secret` is the directory of the
   # host that holds the key in the file `key`. The images of the agents of
   # the description hold the harness `claude`.
   #
@@ -149,10 +197,6 @@ in
   # states the tokens of each call, and without the attribute on its realm
   # and on the realm above, the Linker does not read them, and the telemetry
   # service counts no tokens.
-  #
-  # `--map-guest-addr,none` closes one address of the host to a task, and no
-  # network is a wall against the host (`docs/realm-contract.md`, "A realm's
-  # networks").
   anthropic =
     {
       secret,
@@ -168,6 +212,10 @@ in
     }:
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+      out = outward {
+        inherit config lib name;
+        rules = "out tls to api.anthropic.com:443";
+      };
     in
     {
       assertions = single "anthropic" realm config lib;
@@ -175,21 +223,21 @@ in
         images.ant = lib.mkDefault packages.svc-anthropic-image;
         images.agent = lib.mkDefault packages.agent-image;
         harnesses = [ "claude" ];
-        networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
+        inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
           attrs."sealab.telemetry/facts" = "enabled";
           images = [ "ant" ];
-          networks = [ "inet" ];
+          inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
             attrs."sealab.telemetry/facts" = "enabled";
             images = [ "ant" ];
-            networks = [ "inet" ];
+            inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
             daemons.${realm} = {
               image = "ant";
-              network = "inet";
+              inherit (out.daemon) network;
               serve = [ name ];
               args = [
                 "--name"
@@ -205,7 +253,7 @@ in
     );
 
   # The inference service for OpenAI, as a daemon in the realm `svc/REALM`,
-  # in the form of `anthropic`, with the same words `agent` and `inet`. The
+  # in the form of `anthropic`, with the same word `agent`. The
   # images of the agents of the description hold the harness `codex`.
   #
   # `secret` is the directory of the host that holds the credential. It is an
@@ -232,6 +280,10 @@ in
     }:
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+      out = outward {
+        inherit config lib name;
+        rules = if login then "out tls to chatgpt.com:443" else "out tls to api.openai.com:443";
+      };
     in
     {
       assertions = single "openai" realm config lib;
@@ -239,21 +291,21 @@ in
         images.oai = lib.mkDefault packages.svc-openai-image;
         images.agent = lib.mkDefault packages.agent-image;
         harnesses = [ "codex" ];
-        networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
+        inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
           attrs."sealab.telemetry/facts" = "enabled";
           images = [ "oai" ];
-          networks = [ "inet" ];
+          inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
             attrs."sealab.telemetry/facts" = "enabled";
             images = [ "oai" ];
-            networks = [ "inet" ];
+            inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
             daemons.${realm} = {
               image = "oai";
-              network = "inet";
+              inherit (out.daemon) network;
               serve = [ name ];
               args = [
                 "--name"
@@ -271,8 +323,8 @@ in
     );
 
   # The inference service for the Antigravity CLI `agy`, as a daemon in the
-  # realm `svc/REALM`, in the form of `anthropic`, with the same words
-  # `agent` and `inet`. The images of the agents of the description hold the
+  # realm `svc/REALM`, in the form of `anthropic`, with the same word
+  # `agent`. The images of the agents of the description hold the
   # harness `agy`.
   #
   # `secret` is the directory of the host that holds the login of a Google
@@ -280,8 +332,7 @@ in
   # never renews it, and a login ends within the hour. So a second realm,
   # `svc/REALM-login`, holds the directory writable, and its daemon starts
   # a task every two minutes that renews a login within its margin, with
-  # the image of the word `agy-login`. Each task has the image and the
-  # network of its own start. A person makes the first login with that
+  # the image of the word `agy-login`. A person makes the first login with that
   # image (`docs/reference/install.md`, "A fragment").
   antigravity =
     {
@@ -301,6 +352,15 @@ in
     }:
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+      out = outward {
+        inherit config lib name;
+        rules = "out tls to daily-cloudcode-pa.googleapis.com:443";
+      };
+      outLogin = outward {
+        inherit config lib;
+        name = "${name}-login";
+        rules = "out tls to oauth2.googleapis.com:443";
+      };
     in
     {
       assertions = single "antigravity" realm config lib;
@@ -309,7 +369,11 @@ in
         images.agy-login = lib.mkDefault packages.agy-login-image;
         images.agent = lib.mkDefault packages.agent-image;
         harnesses = [ "agy" ];
-        networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
+        inherit (out.root) networks;
+        tethers = lib.mkMerge [
+          out.root.tethers
+          outLogin.root.tethers
+        ];
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
           attrs."sealab.telemetry/facts" = "enabled";
@@ -317,16 +381,17 @@ in
             "antigravity"
             "agy-login"
           ];
-          networks = [ "inet" ];
+          inherit (out.realm) networks;
+          tethers = out.realm.tethers ++ outLogin.realm.tethers;
           directories."${name}.key" = secret;
           realms.${realm} = {
             attrs."sealab.telemetry/facts" = "enabled";
             images = [ "antigravity" ];
-            networks = [ "inet" ];
+            inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
             daemons.${realm} = {
               image = "antigravity";
-              network = "inet";
+              inherit (out.daemon) network;
               serve = [ name ];
               args = [
                 "--name"
@@ -338,11 +403,11 @@ in
           };
           realms."${realm}-login" = {
             images = [ "agy-login" ];
-            networks = [ "inet" ];
+            inherit (outLogin.realm) tethers networks;
             volumes = [ "${name}.key:key" ];
             daemons.renew = {
               image = "agy-login";
-              network = "inet";
+              inherit (outLogin.daemon) network;
               cron = "*/2 * * * *";
               env.SEALAB_AGY_LOGIN_DIR = "/vol/key";
               args = [

@@ -16,7 +16,7 @@
 #   the same rule, with its own unit file. A failure of this step does not
 #   end the unit there: the unit goes on, and ends with an error after all
 #   else.
-# - It gives the root its words, and makes what the description states. It
+# - It gives the root its words and its tethers, and makes what the description states. It
 #   does not bring a realm, a daemon or a volume that is there to the
 #   description, and it removes none of them. A realm of a stated name that it
 #   did not make ends it with an error.
@@ -67,7 +67,7 @@ let
       throw "services.sealab: ${path}: a local path is `./REALM/NAME`, of two parts or more"
     else
       path;
-  # A bind of a realm: `/PATH`, or `/PATH=/SOURCE` for a path of the maker
+  # A bind or a tether of a realm: `/PATH`, or `/PATH=/SOURCE` for a path of the maker
   # under another path.
   bound =
     entry:
@@ -75,9 +75,17 @@ let
       sides = lib.splitString "=" entry;
     in
     if lib.length sides > 2 then
-      throw "services.sealab: ${entry}: a bind is `/PATH` or `/PATH=/SOURCE`"
+      throw "services.sealab: ${entry}: a bind or a tether is `/PATH` or `/PATH=/SOURCE`"
     else
       lib.concatMapStringsSep "=" given sides;
+
+  # The rules as the Linker stores them, so that `nix/switch.sh` compares
+  # equal texts: "; " between two, no white space around one, and each once.
+  rules =
+    text:
+    lib.concatStringsSep "; " (
+      lib.unique (lib.filter (rule: rule != "") (map lib.trim (lib.splitString ";" text)))
+    );
 
   # Every stated realm with its path, parents first.
   realmsBelow =
@@ -109,6 +117,7 @@ let
             map (v: "--image=${v}") realm.images
             ++ map (v: "--network=${v}") realm.networks
             ++ map (v: "--device=${v}") realm.devices
+            ++ map (v: "--tether=${bound v}") realm.tethers
             ++ map (v: "--volume=${v}") realm.volumes
           )
           ++ lib.mapAttrsToList (key: value: "--attr=${key}=${value}") realm.attrs
@@ -181,6 +190,7 @@ let
     ++ lib.mapAttrsToList (word: image: "word image ${esc word} ${esc (fullName image)}") cfg.images
     ++ lib.mapAttrsToList (word: source: "word network ${esc word} ${esc source}") cfg.networks
     ++ lib.mapAttrsToList (word: source: "word device ${esc word} ${esc source}") cfg.devices
+    ++ lib.mapAttrsToList (path: text: "tether ${esc (given path)} ${esc (rules text)}") cfg.tethers
     ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir}") cfg.directories
     ++ lib.concatMap make stated
     ++ lib.concatMap take (lib.reverseList stated)
@@ -281,6 +291,14 @@ let
 in
 rec {
   assertions = [
+    {
+      assertion = cfg.rasta != null || (cfg.tethers == { } && lib.all (r: r.realm.tethers == [ ]) stated);
+      message = "services.sealab: the description states a tether, and `rasta` makes its network: set `services.sealab.rasta`.";
+    }
+    {
+      assertion = lib.all (text: rules text != "") (lib.attrValues cfg.tethers);
+      message = "services.sealab.tethers: a tether holds one rule or more.";
+    }
     {
       assertion = lib.hasPrefix "/" cfg.hostPrograms;
       message = "services.sealab.hostPrograms: the directory is an absolute path of the host.";

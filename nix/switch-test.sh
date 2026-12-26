@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # switch-test.sh SWITCH: tests of the queue of `nix/switch.sh`, the file
-# SWITCH, with a program in place of `sealab` that answers from files. It
+# SWITCH, and of its tethers, with a program in place of `sealab` that answers from files. It
 # needs bash, jq, grep and coreutils, and no Linker. The check `switch` of the
 # flake runs it.
 #
@@ -192,4 +192,106 @@ cmp -s "$state/want" "$state/calls" || fail "both: the calls are not those of th
 grep -q "the daemon two of the realm stuck starts before .*[:,] bind[,.]" "$state/messages" || fail "both: the notice does not name the bind" "$state/messages"
 grep -q "the daemon two of the realm stuck starts before .*[:,] service /api[,.]" "$state/messages" || fail "both: the notice does not name the service" "$state/messages"
 
-echo "switch-test: 5 cases pass"
+# tethers NAME CALL: runs CALL, a function of SWITCH with its arguments, with a
+# stand-in for `sealab` that holds the root and the realm `svc` as the case
+# states them in `root.json` and `svc.json`. It writes each bind as a line of
+# `calls`. While `refusals` holds a line, a bind takes one and is refused
+# with it. It prints the status of the call.
+printf '#!%s\n' "$BASH" > "$work/sealab-tethers"
+cat >> "$work/sealab-tethers" <<'EOF'
+state=$SEALAB_TEST_STATE
+case "$1 $2 ${3:-}" in
+  "realm show svc") cat "$state/svc.json" ;;
+  "daemon show "*) cat "$state/daemon.json" ;;
+  "realm show "*) cat "$state/root.json" ;;
+  "realm bind "*)
+    shift 2
+    echo "$*" >> "$state/calls"
+    if [ -s "$state/refusals" ]; then
+      head -n 1 "$state/refusals" >&2
+      sed -i 1d "$state/refusals"
+      exit 1
+    fi
+    ;;
+  *)
+    echo "the stand-in knows no call: $*" >&2
+    exit 2
+    ;;
+esac
+EOF
+chmod +x "$work/sealab-tethers"
+tethers() {
+  local state=$work/$1 status=0
+  SEALAB_TEST_STATE=$state timeout 20 bash -c '
+    set -eu -o pipefail
+    sealab=$1 sealabJq=jq sealabPodman=false sealabSystemctl=false sealabMarks=$2/marks
+    source "$3"
+    sleep() { echo sleep >> "$SEALAB_TEST_STATE/calls"; }
+    sealab_note realm-svc r1
+    eval "sealab_$4"
+  ' bash "$work/sealab-tethers" "$state" "$switch" "$2" 2> "$state/messages" || status=$?
+  echo "$status"
+}
+rules="out tls to a.example:443; out tls to b.example:443"
+
+# case_of NAME ROOT SVC: the directory of a case, with no call yet.
+case_of() {
+  state=$work/$1
+  mkdir -p "$state/marks"
+  printf %s "$2" > "$state/root.json"
+  printf %s "$3" > "$state/svc.json"
+  : > "$state/calls"
+}
+
+# The root lacks the tether, and gets it whole. The Runner does not answer at
+# the first call.
+case_of tether-new '{"tethers":[{"name":"/net/other","text":"out tls to c.example:443"}]}' '{}'
+echo "sealab: unavailable: the Runner does not answer" > "$state/refusals"
+[ "$(tethers tether-new "tether /net/git '$rules'")" = 0 ] || fail "tether-new: the call failed" "$state/messages"
+printf '%s\n' "--tether=/net/git=$rules" sleep "--tether=/net/git=$rules" > "$state/want"
+cmp -s "$state/want" "$state/calls" || fail "tether-new: the calls are others" "$state/calls"
+
+# A Runner that never answers ends the call at the tenth try.
+case_of tether-silent '{}' '{}'
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "sealab: unavailable: the Runner does not answer"; done > "$state/refusals"
+[ "$(tethers tether-silent "tether /net/git '$rules'")" = 1 ] || fail "tether-silent: the call did not fail" "$state/messages"
+[ "$(grep -c '^--tether=' "$state/calls")" = 10 ] || fail "tether-silent: the call was not made ten times" "$state/calls"
+
+# Rules that rasta refuses end the call at once, with the refusal.
+case_of tether-refused '{}' '{}'
+echo "sealab: invalid_argument: rasta refuses it" > "$state/refusals"
+[ "$(tethers tether-refused "tether /net/git '$rules'")" = 1 ] || fail "tether-refused: the call did not fail" "$state/messages"
+grep -q "rasta refuses it" "$state/messages" || fail "tether-refused: the refusal is not printed" "$state/messages"
+[ "$(wc -l < "$state/calls")" = 1 ] || fail "tether-refused: the call was made again" "$state/calls"
+
+# The root holds the tether: with these rules in silence, and with others with
+# a line. It stays in both.
+case_of tether-held "{\"tethers\":[{\"name\":\"/net/git\",\"text\":\"$rules\"}]}" '{}'
+[ "$(tethers tether-held "tether /net/git '$rules'")" = 0 ] || fail "tether-held: the call failed" "$state/messages"
+[ ! -s "$state/calls" ] && [ ! -s "$state/messages" ] || fail "tether-held: a call or a message" "$state/calls" "$state/messages"
+[ "$(tethers tether-held "tether /net/git 'out tls to c.example:443'")" = 0 ] || fail "tether-held: the call with other rules failed" "$state/messages"
+[ ! -s "$state/calls" ] || fail "tether-held: the root got other rules" "$state/calls"
+grep -q "the root holds the tether /net/git .* it stays" "$state/messages" || fail "tether-held: no message names the difference" "$state/messages"
+
+# A realm that is there gets each stated tether that it lacks. It holds one
+# itself, and it holds one below the path of another.
+case_of tether-realm '{}' '{"id":"r1","tethers":[{"name":"/net/git","text":"x"},{"name":"/some/deep","text":"x"},{"name":"/held","text":"x"}]}'
+[ "$(tethers tether-realm "realm svc --tether=/net/git --tether=/some --tether=/som --tether=/held=/net/held --tether=/api=/net/api")" = 0 ] || fail "tether-realm: the call failed" "$state/messages"
+printf '%s\n' "--tether=/som svc" "--tether=/api=/net/api svc" > "$state/want"
+cmp -s "$state/want" "$state/calls" || fail "tether-realm: the realm got others" "$state/calls"
+
+# A refusal of a bind of the realm ends the call.
+case_of tether-realm-refused '{}' '{"id":"r1"}'
+echo "sealab: not_found: the root holds no tether /net/git" > "$state/refusals"
+[ "$(tethers tether-realm-refused "realm svc --tether=/net/git")" = 1 ] || fail "tether-realm-refused: the call did not fail" "$state/messages"
+
+# A daemon that is there keeps its network. A line names it when the
+# description states another, and an argument of the program is no flag.
+case_of daemon-network '{}' '{}'
+echo '{"name":"one","network":"inet"}' > "$state/daemon.json"
+[ "$(tethers daemon-network "daemon svc one --serve=one base -- --network=inet")" = 0 ] || fail "daemon-network: the call failed" "$state/messages"
+grep -q 'the daemon one of the realm svc has the network `inet`, and the description states `none`; it stays' "$state/messages" || fail "daemon-network: no message names the network" "$state/messages"
+[ "$(tethers daemon-network "daemon svc one --network=inet --serve=one base")" = 0 ] || fail "daemon-network: the call with the same network failed" "$state/messages"
+[ ! -s "$state/messages" ] || fail "daemon-network: a message for the same network" "$state/messages"
+
+echo "switch-test: 12 cases pass"

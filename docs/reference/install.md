@@ -363,15 +363,17 @@ A service is a daemon in a realm, and the options state one with the members of 
 |---|---|
 | `images.WORD` | A word of the root for an image, from a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one. The image has a name that begins with a host, such as `localhost/NAME`, and a stated `tag` |
 | `networks.WORD`, `devices.WORD` | A word of the root for a network or a device, with its source of the host |
+| `tethers."/PATH"` | A tether of the root, with its rules, with `;` between two. It needs `services.sealab.rasta` |
 | `directories.NAME` | A volume of a directory of the host |
 | `services."/PATH"` | A service of the root, with the local path `./REALM/NAME` that leads down to its daemon |
 | `realms.NAME` | A realm below the root |
 
-A realm has `bind`, `attrs`, `images`, `networks`, `devices`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
+A realm has `bind`, `attrs`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
 A daemon has `image`, `network`, `devices`, `serve`, `args`, `env`, `workdir` and `cron`.
 
 A service is written as a path, as the commands take it: `/NAME` and `/NAME/NAME` are paths that a realm is given, and `./REALM/NAME` is a local path, to a name below the realm.
 A `bind` is `/PATH`, or `/PATH=/SOURCE` for a path of the maker under another path, such as `/telemetry/write` or `/model/anthropic=/anthropic`.
+An entry of `tethers` of a realm has the same two forms, for a tether of the maker.
 The module checks, when the description is built, that each part of a path is a letter and then letters, digits, `.`, `_` or `-`, and it refuses a local path of one part.
 The Linker makes every other check when the unit runs, and a refusal there ends the unit with the Linker's message.
 
@@ -388,11 +390,18 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 (sealab.lib.fragments.anthropic { secret = "/home/me/.config/sealab/secrets/anthropic"; })
 ```
 
-A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent`, `ant` and `inet`.
+A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent` and `ant`.
 The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry service counts the tokens of each call (`docs/reference/telemetry.md`, "The Linker's spans").
 `sealab realm new reef --bind /model/anthropic=/anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
+
+With `services.sealab.rasta = sealab.packages.x86_64-linux.rasta;`, the service reaches the host of its provider and no other, through a tether; without it, the service has the network `inet`, which is the whole connection of the host.
+
+- The same holds for each service of a fragment, and for `git` when you state its rules (below). The tether of the service `NAME` is `/net/NAME` of the root, that of the renewal of a login is `/net/NAME-login`, and `sealab realm show` prints their rules.
+- **A daemon that is there keeps `inet`**, on a host that had it before `rasta` was set, or before the fragments stated a tether: a switch gives the realm the tether and leaves the daemon. The journal of `sealab-apply` names each such daemon, with the command that replaces it. `antigravity` has two: its service, and `renew` in `svc/antigravity-login`.
+- When you take `rasta` away again, replace each such daemon in the same way: a daemon made with a tether starts no task without `rasta`.
+- With `rasta`, the inference fragments give the root no word `inet`. A realm of your own that takes `inet` needs `services.sealab.networks.inet = "pasta:--map-guest-addr,none";`.
 
 The fragment `openai` states the inference service for OpenAI in the same form, for the harness Codex (`docs/reference/inference.md`, "The OpenAI service"):
 
@@ -405,7 +414,7 @@ The fragment `openai` states the inference service for OpenAI in the same form, 
 - The directory is of mode 0700 and belongs to the account of sealab, as the directory of a key does. On NixOS that account is the one of the module, so the login runs as that account.
 - A change of `login` reaches no daemon that is there: remove the daemon and start the unit again, as the text on the fragment `git` below says.
 
-A switch then makes the realm `svc/openai` with a daemon that serves `openai`, and gives the root the service `/openai` and the words `agent`, `oai` and `inet`.
+A switch then makes the realm `svc/openai` with a daemon that serves `openai`, and gives the root the service `/openai` and the words `agent` and `oai`.
 `sealab realm new pair --bind /model/openai=/openai --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
 
 The fragment `antigravity` states the inference service for the harness `agy`, on a Google account's subscription (`docs/reference/inference.md`, "The Antigravity service"):
@@ -417,7 +426,7 @@ The fragment `antigravity` states the inference service for the harness `agy`, o
 `secret` is a directory of the host of mode 0700 that holds the login and nothing else, and that the account of sealab owns.
 Make it, with `install -d -m 700`, and switch.
 A directory that is not there ends the unit of the switch before it makes a daemon, also the daemons of the other fragments: make it, and start the unit again with `systemctl --user restart sealab-apply`.
-A switch then makes the realm `svc/antigravity` with a daemon that serves `antigravity`, and gives the root the service `/antigravity` and the words `agent`, `antigravity`, `agy-login` and `inet`.
+A switch then makes the realm `svc/antigravity` with a daemon that serves `antigravity`, and gives the root the service `/antigravity` and the words `agent`, `antigravity` and `agy-login`.
 Until a login is there, the service refuses to start, and its daemon starts it again, at most a minute apart.
 So `sealab service list` says that `antigravity` does not answer, and the service serves within a minute of the login.
 Then make the login, once, at a terminal, as the account of sealab, when `systemctl --user is-active sealab-apply` says `active`: the image is there from then.
@@ -466,18 +475,20 @@ The fragment `git` states the git service for one remote, so that a task with no
 - `secret` is a directory of the host that holds the private key of SSH in the file `key`, of mode 0600, and the remote's host key in the file `known_hosts` (`docs/reference/git.md`, "The key of SSH"). A remote that needs no key, such as a public one over HTTPS, takes no `secret`. The service takes no other credential: put no password and no token in the URL, because each value of the description is in the store, and the fragment refuses a URL with a password, and a URL of HTTP with a user part.
 - `state` is a directory of the host for the service's copy of the remote. Make it before the switch, with `install -d -m 700`: a switch makes no directory of the host. A `state` or a `secret` that is not there ends the unit before it makes a daemon, also the daemons of the other fragments. Each use of the fragment has a `state` of its own.
 - `allow` holds the patterns of the refs that a task may push. With none, the service pushes no ref.
-- `network` is the word of the root for a network that reaches the remote, by default `inet`. For a remote on the host itself, state a word such as `networks.lan = "pasta:--map-guest-addr,none,-T,22"` and give `network = "lan"`.
+- `tether` holds the rules that reach the remote, with `;` between two, such as `tether = "out tls to example.org:443"`, or `"out tcp to example.org:22"` for a remote over SSH. It needs `services.sealab.rasta`, and the build fails without it. A remote can redirect git to another host, and then both need a rule: `https://tangled.org` does. `sealab task output --tether` of the daemon's task names each host that it was refused.
+- `network` is the word of the root for a network that reaches the remote, by default `inet`. The service has it when you state no `tether`, also with `rasta`. For a remote on the host itself, state a word such as `networks.lan = "pasta:--map-guest-addr,none,-T,22"` and give `network = "lan"`.
 - `name` is the name of the service, by default `git`, and `realm` the name of its realm below `svc`, by default the same. A name of a service with a dot or an upper-case letter is no name of a realm, so give `realm` beside it. `anthropic` takes the two in the same way.
 
-A switch then makes the realm `svc/git` with a daemon that serves `git`, gives the root the service `/git`, and gives the root the words `git`, for the image of the service, `work`, for the image of the agents with `git`, `jj` and `patch`, and `inet`.
+A switch then makes the realm `svc/git` with a daemon that serves `git`, gives the root the service `/git`, and gives the root the words `git`, for the image of the service, and `work`, for the image of the agents with `git`, `jj` and `patch`. Without `tether` and `network`, the root also gets the word `inet`.
 A realm with `bind = [ "/git" ]` and `images = [ "work" ]` then runs `git clone sealab::git DIR` and `git push origin HEAD:refs/heads/dev/change`, or `jj git clone sealab::git DIR` and `jj git push --bookmark dev/change`.
 A task commits as `sealab work <work@sealab.invalid>`, the identity of each image of the agents of Nix.
 The guide starts an agent with the word `agent`: a realm of a team whose agents work on the repository states `images = [ "work" "agent=work" ]`, so that the word leads to the image with git.
 After the switch, `sealab task run --realm REALM work -- sealab service call git/Refs` answers with the refs of the remote when the service reaches it. A wrong mode of the key or no `known_hosts` passes the switch, and the daemon's task then ends again and again: `sealab daemon list --realm svc` counts its starts.
 
 The daemon keeps the flags that it was made with ("What a switch does, and what it leaves").
-So a change of `allow`, of `remote` or of `network` reaches no service that runs, and a narrower `allow` still pushes the old refs.
+So a change of `allow`, of `remote`, of `tether` or of `network` reaches no service that runs, and a narrower `allow` still pushes the old refs.
 Remove the daemon with `sealab daemon remove --realm svc/git git`, and start the unit again with `systemctl --user restart sealab-apply`.
+For a changed `tether`, give the root the new rules between the two, with `sealab realm bind --tether /net/git='RULES'`: a switch leaves a tether that the root holds, and the Linker refuses new rules while the daemon runs.
 A new `remote` also needs an empty `state`, because the service refuses a copy of another remote, and a `secret` that comes later needs a new realm: remove `svc/git` first.
 A second remote is a second use of the fragment with another `name`; a realm takes it as `git` with `bind = [ "/git=/NAME" ]`.
 The realm of the daemon holds the key, so state no other daemon and no other name there.
@@ -567,8 +578,8 @@ On a machine with no network, each start of the Linker and the Runner waits abou
 - A call that still waits after ten seconds with no other call done ends the unit with an error, and its journal holds the Linker's refusal of each call that is left. A service with a path that leads nowhere ends so.
 
 - A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
-- A realm that the module made gets each stated word, each stated attribute and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
-- The journal of the unit names a difference in five places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below, and the value of an attribute of a realm. It compares nothing else.
+- A realm that the module made gets each stated word, each stated tether, each stated attribute and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
+- The journal of the unit names a difference in seven places, and the thing stays: the network of a daemon, the rules of a tether of the root, the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below, and the value of an attribute of a realm. It compares nothing else.
 - A realm of a stated name that the module did not make ends the unit with an error. The module keeps the id of each realm that it made in the directory `sealab-nix` of your state directory, by default `~/.local/state`.
 - An image of a stated name is replaced.
 - A switch removes no realm, no daemon and no volume. A realm that the description no longer states stays, with its daemons.

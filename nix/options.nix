@@ -43,7 +43,7 @@ let
         type = types.str;
         description = "The word of the realm for the image of each task.";
       };
-      network = strOrNone "The word of the realm for the network of each task, or none.";
+      network = strOrNone "The word of the realm for the network of each task. With none, a task has the tethers of its realm, or no network when the realm holds none.";
       devices = listOfStr "The words of the realm for the devices of each task.";
       serve = listOfStr "The names that the daemon serves, each of one part.";
       args = listOfStr "What the image runs. An argument is in the store, which every user of the host reads.";
@@ -61,6 +61,7 @@ let
       images = listOfStr "Words of images, each as `WORD` or `WORD=SOURCE`.";
       networks = listOfStr "Words of networks, each as `WORD` or `WORD=SOURCE`.";
       devices = listOfStr "Words of devices, each as `WORD` or `WORD=SOURCE`.";
+      tethers = listOfStr "Tethers of the maker, each as `/PATH` or `/PATH=/SOURCE`. A task of the realm whose start names no network reaches what they lead to, and nothing else.";
       volumes = listOfStr "Volumes, each as `SOURCE:NAME` or `SOURCE:NAME:ro`.";
       attrs = mkOption {
         type = types.attrsOf types.str;
@@ -153,7 +154,8 @@ in
       description = ''
         The package of `rasta`, with `bin/rasta`, which makes the network of a task with tethers.
         The package holds the `nft` and the `ip` that `rasta` runs. With null,
-        the Runner starts no task with tethers.
+        the Runner starts no task with tethers, and a fragment gives its
+        service the network `inet` in place of a tether.
       '';
     };
 
@@ -236,6 +238,18 @@ in
         inet = "pasta:--map-guest-addr,none";
       };
       description = "The words of the root for networks, each with a source of the host.";
+    };
+
+    tethers = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        "/net/api" = "out tls to api.example.com:443";
+      };
+      description = ''
+        The tethers of the root, each a path with its rules, with `;` between
+        two rules. They need the option `rasta`.
+      '';
     };
 
     devices = mkOption {
