@@ -96,6 +96,10 @@ func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
 		}
 	}
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
+	// A line and the head are two reads of the screen. The columns are narrow
+	// until the screen holds what widens them: a task and a daemon.
+	wait(t, sim, "tttt0001   on")
+	wait(t, sim, "dddd0001   &bot")
 	for _, name := range []string{"rrrr0001 team/", "rrrr0002 calm/", rootRow} {
 		glyph := ""
 		if strings.Contains(name, "team") {
