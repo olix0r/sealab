@@ -134,6 +134,16 @@ cd DIR
 cargo test --release --locked
 ```
 
+## A version
+
+A change that names a version has these steps:
+
+1. Add the heading `## vMAJOR.MINOR.PATCH, DATE` to `CHANGES.md`, above the entries that came with the version.
+2. Set that version in `tether/Cargo.toml` and `bridge/Cargo.toml`, and in the entry of the package in the `Cargo.lock` beside each.
+3. Run `go test .`, which names each file that differs, and the version that it needs.
+
+A tag of the same name makes the release, and an agent makes no tag.
+
 ## A build with Nix
 
 `flake.nix` gives its packages for `x86_64-linux` and `aarch64-linux`, and `sealab` is the default package.
