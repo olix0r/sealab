@@ -355,6 +355,8 @@ func TestAClickOnTheBorderOfWhatTheRealmHoldsSelectsNothing(t *testing.T) {
 			}
 			selected(t, sim, "reaches    6")
 			screenLacks(t, sim, "devices    1")
+			// The first read of the holders gives serves its count.
+			wait(t, sim, "serves     0")
 			before := text(sim)
 			// The line of status is below the bottom border.
 			bottom, side := c.height-2, rowOf(t, sim, "reaches    6")+1

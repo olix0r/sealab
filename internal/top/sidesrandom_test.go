@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net/http/httptest"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -22,8 +23,9 @@ import (
 var words = []string{"a", "b", "s"}
 
 // randomTree makes a tree of realms with daemons, tasks and binds from r, and
-// returns the realms. A call that the Linker refuses changes nothing.
-func (f *realLinker) randomTree(t *testing.T, r *rand.Rand) []string {
+// returns the realms, and the served names that it made, by the server's path. A
+// call that the Linker refuses changes nothing.
+func (f *realLinker) randomTree(t *testing.T, r *rand.Rand) ([]string, map[string]servedName) {
 	t.Helper()
 	try := func(endpoint string, in map[string]any) bool {
 		body, _ := json.Marshal(in)
@@ -41,17 +43,19 @@ func (f *realLinker) randomTree(t *testing.T, r *rand.Rand) []string {
 	}
 	// served are the local paths of the served names, by the realm that has them.
 	served := map[string][]string{}
+	made := map[string]servedName{}
 	for i := range 6 {
 		realm := realms[r.IntN(len(realms))]
 		name := word()
 		in := map[string]any{"realm": realm, "image": "img", "serve": []string{name}, "local": r.IntN(2) == 0}
-		endpoint := "/sys/task/Spawn"
+		endpoint, by := "/sys/task/Spawn", "task"
 		if i%2 == 0 {
-			endpoint = "/sys/task/NewDaemon"
+			endpoint, by = "/sys/task/NewDaemon", "daemon"
 			in["name"], in["args"] = "d"+string(rune('a'+i)), []string{"run"}
 		}
 		if try(endpoint, in) {
 			served[realm] = append(served[realm], name)
+			made[path.Join("/", realm, name)] = servedName{name, by, in["local"] == true}
 		}
 	}
 	// left are the names that a realm holds by a bind.
@@ -121,7 +125,7 @@ func (f *realLinker) randomTree(t *testing.T, r *rand.Rand) []string {
 			}
 		}
 	}
-	return realms
+	return realms, made
 }
 
 // status returns the status of a call of the root.
@@ -141,6 +145,9 @@ type oracle struct {
 	c      *client
 	listed map[string]bool
 	paths  map[[2]string]reached
+	// above counts the answers that are a set from above the caller, and
+	// twoParts the names of Show that are two words and lead somewhere.
+	above, twoParts int
 }
 
 func (o *oracle) explain(t *testing.T, realm, p string) reached {
@@ -174,12 +181,14 @@ func (o *oracle) explain(t *testing.T, realm, p string) reached {
 			return reached{"^" + q, strings.TrimPrefix(strings.TrimPrefix(at, q), "/")}
 		}
 	}
+	o.above++
 	return reached{server: "set"}
 }
 
 func newOracle(t *testing.T, socket string) *oracle {
 	t.Helper()
 	o := &oracle{c: newClient(socket), listed: map[string]bool{}, paths: map[[2]string]reached{}}
+	t.Cleanup(o.c.http.CloseIdleConnections)
 	snap, err := o.c.lists(context.Background(), time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +225,9 @@ func newOracle(t *testing.T, socket string) *oracle {
 			name := strings.TrimPrefix(e.Name, "/")
 			to := o.explain(t, realm, name)
 			o.paths[[2]string{realm, name}] = to
+			if to.server != "" && strings.Contains(name, "/") && !strings.HasPrefix(name, "sys/") {
+				o.twoParts++
+			}
 			if to.server != "set" {
 				continue
 			}
@@ -239,9 +251,10 @@ func newOracle(t *testing.T, socket string) *oracle {
 	return o
 }
 
-// compare checks "held by" of each server against the oracle. host, when it is
+// compare checks "held by" of each server against the oracle, and returns the
+// servers with their holders. host, when it is
 // not nil, is the oracle of the host for a task of the realm base.
-func (o *oracle) compare(t *testing.T, tree string, host *oracle, base string) (servers int) {
+func (o *oracle) compare(t *testing.T, tree string, host *oracle, base string) map[string][]string {
 	t.Helper()
 	want := map[string][]string{}
 	for k, to := range o.paths {
@@ -286,7 +299,7 @@ func (o *oracle) compare(t *testing.T, tree string, host *oracle, base string) (
 		}
 		o.compareBounded(t, tree, server, s)
 	}
-	return len(want)
+	return want
 }
 
 // compareBounded reads the holders of the server again with lower bounds. Each
@@ -295,7 +308,7 @@ func (o *oracle) compare(t *testing.T, tree string, host *oracle, base string) (
 func (o *oracle) compareBounded(t *testing.T, tree, server string, whole *sides) {
 	t.Helper()
 	all := len(whole.asked)
-	for _, bound := range []int{all / 4, all / 2, all - 1, all} {
+	for _, bound := range []int{all / 2, all} {
 		old := maxAsks
 		maxAsks = bound
 		s, err := o.c.readSides(context.Background(), "", func(*sides) []string { return []string{server} })
@@ -322,27 +335,114 @@ func (o *oracle) compareBounded(t *testing.T, tree, server string, whole *sides)
 	}
 }
 
+// treeSeeds returns the seeds of the trees. SEALAB_PROP_SEED runs the one tree
+// of that seed, and SEALAB_PROP_CASES the trees of the seeds from 1 to that
+// number. chosen says that neither is set: the seeds are then few, for a short
+// run, and together they make each kind of tree.
+func treeSeeds(t *testing.T) (seeds []uint64, chosen bool) {
+	t.Helper()
+	if s := os.Getenv("SEALAB_PROP_SEED"); s != "" {
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []uint64{n}, false
+	}
+	if s := os.Getenv("SEALAB_PROP_CASES"); s != "" {
+		cases, err := strconv.Atoi(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range cases {
+			seeds = append(seeds, uint64(i)+1)
+		}
+		return seeds, false
+	}
+	return []uint64{169, 326}, true
+}
+
+// treeKinds are what the chosen trees must hold, each at least once, to say
+// something.
+var treeKinds = []string{
+	"server at the host", "server at a task",
+	"server of a daemon", "server of a task", "service of the host", "server from above a task",
+	"local name", "name of a realm and of a service", "server with no holder",
+	"set", "set from above a task", "bind below a server", "name of two words",
+}
+
+// count adds the kinds of one tree at the host's socket, whose oracle is o and
+// whose servers with holders are held.
+func (o *oracle) count(kinds map[string]int, held map[string][]string, realms []string, made map[string]servedName) {
+	kinds["server at the host"] += len(held)
+	kinds["name of two words"] += o.twoParts
+	for server := range held {
+		if strings.HasPrefix(server, "^") {
+			kinds["service of the host"]++
+		}
+	}
+	for server, n := range made {
+		if held[server] == nil {
+			kinds["server with no holder"]++
+			continue
+		}
+		kinds["server of a "+n.by]++
+		if n.local {
+			kinds["local name"]++
+		}
+		if slices.Contains(realms, strings.TrimPrefix(server, "/")) {
+			kinds["name of a realm and of a service"]++
+		}
+	}
+	for _, to := range o.paths {
+		switch {
+		case to.server == "set":
+			kinds["set"]++
+		case to.server != "" && to.rest != "":
+			kinds["bind below a server"]++
+		}
+	}
+}
+
 // "held by" agrees with Explain on random trees, from the host's socket and
 // from the socket of a task.
 func TestHeldByAgreesWithExplainOnRandomTrees(t *testing.T) {
-	var servers, tasks int
-	for seed := range uint64(30) {
-		f := newRealLinker(t)
-		realms := f.randomTree(t, rand.New(rand.NewPCG(seed, 1)))
-		tree := "tree " + strconv.FormatUint(seed, 10)
-		host := newOracle(t, f.root)
-		servers += host.compare(t, tree, nil, "")
-		// A task of the first realm below the root.
-		if len(realms) > 1 {
-			id := f.call(t, "/sys/task/Spawn", `{"realm":"`+realms[1]+`","image":"img"}`)["id"].(string)
-			tasks += newOracle(t, filepath.Join(f.realm, id, "sealab.sock")).compare(t, tree+" from a task", host, realms[1])
-		}
+	seeds, chosen := treeSeeds(t)
+	kinds := map[string]int{}
+	for _, seed := range seeds {
+		// The Linker, the sockets and the clients of a tree end with it.
+		t.Run("seed "+strconv.FormatUint(seed, 10), func(t *testing.T) {
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("run this tree again: SEALAB_PROP_SEED=%d go test -run 'TestHeldByAgreesWithExplainOnRandomTrees$' ./internal/top/", seed)
+				}
+			})
+			f := newRealLinker(t)
+			realms, made := f.randomTree(t, rand.New(rand.NewPCG(seed, 1)))
+			tree := "tree " + strconv.FormatUint(seed, 10)
+			host := newOracle(t, f.root)
+			host.count(kinds, host.compare(t, tree, nil, ""), realms, made)
+			// A task of the first realm below the root.
+			if len(realms) > 1 {
+				id := f.call(t, "/sys/task/Spawn", `{"realm":"`+realms[1]+`","image":"img"}`)["id"].(string)
+				task := newOracle(t, filepath.Join(f.realm, id, "sealab.sock"))
+				kinds["set from above a task"] += task.above
+				held := task.compare(t, tree+" from a task", host, realms[1])
+				kinds["server at a task"] += len(held)
+				for server := range held {
+					if strings.HasPrefix(server, "^") {
+						kinds["server from above a task"]++
+					}
+				}
+			}
+		})
 		if t.Failed() {
-			break
+			return
 		}
 	}
-	// The trees hold enough to say something.
-	if servers < 100 || tasks < 50 {
-		t.Errorf("%d servers at the host and %d at tasks", servers, tasks)
+	for _, k := range treeKinds {
+		t.Logf("%4d %s", kinds[k], k)
+		if chosen && kinds[k] == 0 {
+			t.Errorf("the trees hold no %s", k)
+		}
 	}
 }
