@@ -303,6 +303,7 @@ func TestNoRefusalGoesMissingInSilence(t *testing.T) {
 	}{
 		"refusals left out": {[]string{fact(46, "refuse", `"why":"left-out","count":7`)}, []string{"refused 0+", "7 refusals left out"}},
 		"openings left out": {[]string{fact(46, "left-out", `"dir":"in","proto":"udp","count":3`)}, []string{"opened  0+", "3 openings left out"}},
+		"an unknown of":     {[]string{fact(46, "left-out", `"of":"close","count":3`)}, []string{"refused 0+", "opened  0+", "1 lines not read"}},
 		"no JSON":           {[]string{"rasta: hello", fact(46, "surprise", `"x":1`)}, []string{"refused 0+", "opened  0+", "2 lines not read"}},
 		"a long line":       {[]string{strings.Repeat("x", 3<<20)}, []string{"1 lines not read"}},
 	} {
@@ -320,6 +321,30 @@ func TestNoRefusalGoesMissingInSilence(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The lookups that rasta left out are no refusal and no opening, and no line
+// that the view cannot read. The refusal after them says that they are read.
+func TestTheLookupsLeftOutAreNotShown(t *testing.T) {
+	sim := factScreen(t, newFactFeed(
+		fact(46, "open", `"dir":"out","proto":"tls","addr":"192.0.2.1","port":443,"name":"example.com"`),
+		fact(46, "left-out", `"of":"resolve","count":365`),
+		refuseName(47, "example.org"),
+	), 80, 30)
+	wait(t, sim, "1×  example.org")
+	key(sim, tcell.KeyTab, 0)
+	presses(sim, tcell.KeyDown, 3)
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "1×  example.com:443")
+	wantPart(t, sim,
+		"command 3  claude --print brief",
+		"refused 1  example.org",
+		"opened  1",
+		"  "+shownTime(46)+"  1×  example.com:443 tls  -  up 0 B  down 0 B",
+		"tethers 3  /llm, /web, /zed",
+	)
+	screenLacks(t, sim, "left out")
+	screenLacks(t, sim, "not read")
 }
 
 // 1,000 lines at the start can have older ones before them.

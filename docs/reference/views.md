@@ -223,6 +223,8 @@ A name and an address in a fact are text that the task chose: they have the boun
 The count of a section ends with `+` when the view knows that the section can lack a place, and its last lines say why.
 On a host whose Runner has an `--output-limit` below its default of 1 MiB, an answer can lack older facts, and the view does not say so.
 The facts that `rasta` left out show as `7 refusals left out` or `3 openings left out`.
+A count of lookups that `rasta` left out shows nowhere: its one effect is that the name beside an address can be missing, and a count with an unknown `of` counts in `N lines not read`.
+The refusals left out can include lookups in the facts of an earlier `rasta`, which wrote one count for both.
 A section holds at most 256 places; past that the oldest go, and the last line says `N places left out`.
 A read that begins with 1,000 lines, or with nearly 1 MiB of them, can lack older ones, and each section says `older facts not read`.
 A line that is no JSON, has more than 64 KiB or has an `ev` that the view does not know counts in `N lines not read`, and stops nothing.

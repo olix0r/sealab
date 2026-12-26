@@ -55,6 +55,7 @@ type tetherFact struct {
 	Up        int64     `json:"up"`
 	Down      int64     `json:"down"`
 	Count     int64     `json:"count"`
+	Of        string    `json:"of"`
 	Addrs     []string  `json:"addrs"`
 }
 
@@ -75,7 +76,7 @@ type place struct {
 }
 
 // placeSet is the places of one section. gone counts the places that left for
-// the bound, and left the facts that rasta left out.
+// the bound, and left the refusals or the openings that rasta left out.
 type placeSet struct {
 	places     map[placeKey]*place
 	gone, left int64
@@ -148,7 +149,14 @@ func (s *factState) add(line []byte, began time.Time) {
 			}
 		}
 	case "left-out":
-		s.opened.left = plus(s.opened.left, max(f.Count, 1))
+		switch f.Of {
+		case "":
+			s.opened.left = plus(s.opened.left, max(f.Count, 1))
+		case "resolve":
+			// A lookup is no opening and no refusal.
+		default:
+			s.unread++
+		}
 	case "open", "close", "refuse", "refuse-name":
 		refusal := f.Ev == "refuse" || f.Ev == "refuse-name"
 		if refusal && f.Why == "left-out" {
