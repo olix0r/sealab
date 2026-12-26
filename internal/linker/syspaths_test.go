@@ -435,7 +435,7 @@ func TestARecordOfTodaysFormRestoresAndIsWrittenAnewAtAChange(t *testing.T) {
 }
 
 // The Linker does not start while the host has a service sys or telemetry, or
-// with a record of the root that binds a path that is one of the five, is
+// with a record of the root that binds a path that is one of the six, is
 // above one or is below one. No record changes, and the Linker starts when
 // the cause is gone.
 func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
@@ -453,10 +453,10 @@ func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 	}{
 		{"a service sys of the host", "sys", "", "the host has a service sys"},
 		{"a service telemetry of the host", "telemetry", "", "the host has a service telemetry"},
-		{"a bind of a path of the five", "", "/sys/task", "the record of the root binds /sys/task, which meets /sys/task"},
+		{"a bind of a path of the six", "", "/sys/task", "the record of the root binds /sys/task, which meets /sys/task"},
 		{"a bind of the version path", "", "/sys/version", "the record of the root binds /sys/version, which meets /sys/version"},
-		{"a bind above the five", "", "/telemetry", "the record of the root binds /telemetry, which meets /telemetry/"},
-		{"a bind below one of the five", "", "/sys/realm/deep", "the record of the root binds /sys/realm/deep, which meets /sys/realm"},
+		{"a bind above the six", "", "/telemetry", "the record of the root binds /telemetry, which meets /telemetry/"},
+		{"a bind below one of the six", "", "/sys/realm/deep", "the record of the root binds /sys/realm/deep, which meets /sys/realm"},
 	} {
 		if c.bind != "" {
 			putRecord(t, f.l, rootRecordID, map[string]any{"own": map[string]string{c.bind: "./svc/x"}})

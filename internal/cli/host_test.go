@@ -175,7 +175,7 @@ func (dl *dirLinker) post(t *testing.T, path string) int {
 }
 
 // The host's own socket holds every service of the directory and the system's
-// three services, as the directory is at each request. It never holds a service
+// four services, as the directory is at each request. It never holds a service
 // of the Runner, though the Linker gets one socket for both, and whatever the
 // directory holds.
 func TestTheHostsSocketHoldsTheServicesAndTheSystemsNamesAndNotTheRunner(t *testing.T) {

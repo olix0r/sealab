@@ -712,7 +712,7 @@ const (
 )
 
 // rootHolds is what the root realm holds in these tests, as a bind names it:
-// the system's three services and the one service of the host's table.
+// the system's four services and the one service of the host's table.
 var rootHolds = []string{RealmService, TaskService, VersionPath, VolumeService, serviceA}
 
 // rootShows is rootHolds as GET / of the root lists it, in order.

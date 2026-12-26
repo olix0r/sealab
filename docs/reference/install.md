@@ -680,6 +680,8 @@ systemctl --user daemon-reload
 systemctl --user restart sealab-runner sealab-linker
 ```
 
+The copy drops a `--sealab-tether PATH` that you added to `sealab-runner.container` ("Tethers"): add it again before the reload.
+
 Then compare the build of your command with the build of the Linker that runs:
 
 ```
@@ -688,8 +690,6 @@ bin/sealab service call /sys/version/Get
 ```
 
 The answer `not_found` means a Linker from before `/sys/version`.
-
-The copy drops a `--sealab-tether PATH` that you added to `sealab-runner.container` ("Tethers"): add it again before the reload.
 
 For each service of the host, print its unit again with `sealab host unit` into its file, as at its install, run `systemctl --user daemon-reload` again, and restart the service.
 

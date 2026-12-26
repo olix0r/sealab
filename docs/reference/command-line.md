@@ -140,6 +140,7 @@ When the tree of the build had changes that no commit holds, the line of the com
 A version, commit or date that the build does not hold is absent, and `modified` is `false` when the build does not know.
 The command calls no service, so it works on a host where nothing of sealab runs, and in a task with no service.
 It takes no other flag and no argument.
+`sealab service call /sys/version/Get` prints the same members for the Linker that runs, and for its Runner (`docs/realm-contract.md`, "The system's services").
 
 What each value is depends on the build:
 

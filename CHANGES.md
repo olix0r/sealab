@@ -62,6 +62,7 @@ A realm that holds the set `/sys` gets `/sys/version` with it, also a realm from
 Before the restart, look at what `sealab realm show` prints for the root.
 If it lists a bind at `/sys/version` or below it, run `sealab realm unbind --bind /sys/version` with the path that it lists: the new Linker does not start while the record of the root holds it.
 If the new Linker does not start for that reason, take the steps of "A step back" at the head of this file, run that unbind with the older sealab, and update again.
+A realm that holds that name from the root, such as by `/v=/sys/version`, keeps its bind, which leads to the version service after the update: take it away with `sealab realm unbind REALM --bind /v` before the restart, from the deepest realm that holds it up, while no task runs in the realm.
 With Nix, take such a bind out of the description too.
 A realm below the root that binds something of its own there keeps it.
 If a realm that holds `/sys` must not learn the build, bind the single paths in its place.

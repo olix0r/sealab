@@ -91,7 +91,7 @@ func TestTheHostGivesNoNameOfTheSystem(t *testing.T) {
 	}
 }
 
-// The host's socket holds every service of the host and the system's three
+// The host's socket holds every service of the host and the system's four
 // names; a realm holds the names that it was granted, and a name stays held
 // while its service comes and goes.
 func TestAServiceAddedChangedAndRemovedWhileARealmLives(t *testing.T) {

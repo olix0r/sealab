@@ -1370,14 +1370,19 @@ Five service names are read as five of the paths:
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `/sys/volume` names no service other than `/sys/realm`, which a realm holds with it, and gives no size and no content of a volume.
-- `/sys/version/Get` takes no input, and says which build runs. It changes nothing.
+- `/sys/version/Get` takes no input, and says which build runs.
+  It changes nothing.
   It gives `version`, `commit`, `date`, `modified`, `platform` and `built_by` of the Linker, as `sealab version --json` gives those of a command: a version, commit or date that the build does not hold is absent.
   `platform` is the operating system and the architecture of the binary that the member speaks of, such as `linux/amd64`.
   `built_by` says what made that binary: `nix` for a build of Nix, and `go` for each other build.
   A later sealab can have more words, so a reader treats a word that it does not know as unknown.
   `runner` gives the same six members of the Runner.
-  `tethers` is `true` when the Runner has a path for `sealab-tether`, and `false` when it has none. It is the Runner's setting, and no test that a tether works.
-  The Linker asks the Runner at each call, and waits at most 2 seconds. The two members `runner` and `tethers` are absent when the Runner is older, is away or does not answer in that time. No error of the Runner goes into the answer. The request to the Runner ends with the caller.
+  `tethers` is `true` when the Runner has a path for `sealab-tether`, and `false` when it has none.
+  It is the Runner's setting, and no test that a tether works.
+  The Linker asks the Runner at each call, and waits at most 2 seconds.
+  The two members `runner` and `tethers` are absent when the Runner is older, is away or does not answer in that time.
+  No error of the Runner goes into the answer.
+  The request to the Runner ends with the caller.
   The answer has no other member: no id of a host or of an installation, no name of the host or of a user, no path, no address, no version of the kernel, and no list of realms or images.
   It gives no id of a host because the path of a call says which host answered, and the bridge checks the key of its peer.
   An id that a host gives of itself proves nothing, and each realm that reads the version could tell the machine by it.
@@ -1385,7 +1390,8 @@ Five service names are read as five of the paths:
   A task at depth 16 can run no task with no realm named, and a task in a realm at depth 15 can make no realm.
   A realm at any depth may hold any service name.
   `New`, `NewDaemon`, `Spawn` and `Run` refuse with `invalid_argument` a call that would put a realm or a task deeper.
-- The Linker answers the four services, and reads and stops tasks through the Runner in the caller's scope. The Runner's own services are the Linker's alone, and no realm holds one.
+- The Linker answers the four services, and reads and stops tasks through the Runner in the caller's scope.
+  The Runner's own services are the Linker's alone, and no realm holds one.
 - After a restart, the Linker serves each task as soon as it restores it, before the realms and the tasks that it restores later. Until the restore is whole, every call of a service of the system answers `unavailable`, so that no call reads a part of the realms or acts on one that is not restored yet. `GET /`, `GET /<service>` and a call of a service of the host are answered.
 - The description of each endpoint other than `Run` and `Output` gives its input schema with prose on every member, its output schema, and an example.
   `Run` and `Output` are streams: the prose of each gives its input.
