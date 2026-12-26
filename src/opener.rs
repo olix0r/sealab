@@ -2324,8 +2324,7 @@ pub mod tests {
         fn facts_of(&self, ev: &str, count: usize) -> Vec<Value> {
             for _ in 0..1000 {
                 let text = std::fs::read_to_string(&self.facts).unwrap();
-                let facts: Vec<Value> = text
-                    .lines()
+                let facts: Vec<Value> = whole_lines(&text)
                     .map(|line| serde_json::from_str::<Value>(line).unwrap())
                     .filter(|fact| fact["ev"] == ev)
                     .collect();
@@ -2341,8 +2340,7 @@ pub mod tests {
         pub fn facts(&self, ev: &str) -> Vec<Value> {
             for _ in 0..400 {
                 let text = std::fs::read_to_string(&self.facts).unwrap();
-                let facts: Vec<Value> = text
-                    .lines()
+                let facts: Vec<Value> = whole_lines(&text)
                     .map(|line| serde_json::from_str(line).unwrap())
                     .collect();
                 if facts.iter().any(|fact| fact["ev"] == ev) {
@@ -2624,6 +2622,12 @@ pub mod tests {
         assert!(flows.by_opening.is_empty() && flows.ports.is_empty());
         assert_eq!(lock(&opener.counts).openings, [0, 0]);
         ends_at_the_host(facts);
+    }
+
+    /// The whole lines of `text`. A reader of a file that grows can meet the
+    /// first part of a line alone: the kernel shows a write page by page.
+    fn whole_lines(text: &str) -> std::str::Lines<'_> {
+        text[..text.rfind('\n').map_or(0, |end| end + 1)].lines()
     }
 
     /// Holds that the file has the `open` and the `close` of one flow that

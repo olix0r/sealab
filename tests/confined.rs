@@ -125,6 +125,20 @@ fn nameserver() -> SocketAddr {
     addr
 }
 
+/// The whole lines of `text`. A reader of a file that grows can meet the
+/// first part of a line alone: the kernel shows a write page by page.
+fn whole_lines(text: &str) -> std::str::Lines<'_> {
+    text[..text.rfind('\n').map_or(0, |end| end + 1)].lines()
+}
+
+#[test]
+fn a_line_with_no_end_is_not_whole() {
+    let lines = |text| whole_lines(text).collect::<Vec<_>>();
+    assert_eq!(lines("one\ntwo\n"), ["one", "two"]);
+    assert_eq!(lines("one\ntw"), ["one"]);
+    assert!(lines("on").is_empty());
+}
+
 /// The three processes, and the gate's end of the socket to the opener.
 struct Run {
     gate: Socket,
@@ -320,8 +334,7 @@ impl Run {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let text = std::fs::read_to_string(&self.facts).unwrap();
-            let facts: Vec<serde_json::Value> = text
-                .lines()
+            let facts: Vec<serde_json::Value> = whole_lines(&text)
                 .map(|line| serde_json::from_str(line).unwrap())
                 .collect();
             let found: Vec<_> = facts.iter().filter(|f| f["ev"] == ev).cloned().collect();

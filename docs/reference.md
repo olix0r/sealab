@@ -210,6 +210,7 @@ The island holds IP traffic alone. A socket of another family passes beside it: 
 ## The facts
 
 - With `--facts FILE`, the facts go to the file, one line of JSON each. Without it, `rasta` writes no fact.
+- A program that reads the file while `rasta` writes can meet the first part of a line. A line is whole when its line end is there.
 - An `open`, a `close` and a `refuse` have `dir` (`out`, `in`) and `proto` (`tcp`, `tls`, `udp`). An `open` names the allowance that permits it. A `close` counts the bytes each way.
 - A packet that the island's table refuses gives a `refuse` with `"by":"table"`: `{"t":…,"ev":"refuse","dir":"out","proto":"tcp","addr":"1.1.1.1","port":22,"why":"no-allowance","by":"table"}`. Its `proto` is `tcp`, `udp` or `other`. A fact with `other` has no `port`: a ping, another protocol, or a packet whose port stands behind its first 64 bytes. A packet of the kernel's own gives no fact.
 - The island gives a ping socket to a process of group 0, as podman's default does in a container's own network. The table refuses the echo request, so a ping fails with "operation not permitted" and leaves a fact.
