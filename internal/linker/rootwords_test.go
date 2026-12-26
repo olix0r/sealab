@@ -578,7 +578,7 @@ func TestTheRealmServiceDescribesTheWordsOfTheRoot(t *testing.T) {
 		"Bind realm":    "on the host images, networks, devices and tethers too",
 		"Bind images":   "the images of the root, each with its full name",
 		"Bind networks": "the name of a podman network of the host",
-		"Bind devices":  "VENDOR/CLASS=NAME, and no path",
+		"Bind devices":  "VENDOR/CLASS=NAME, or the path /dev/kvm, and no other path",
 		"Bind exact":    "each word and each tether of the root that it does not give goes too",
 		"Bind":          "a call that gives only bind and exact takes each word away. A word that a realm below holds does not go, and the call is refused.",
 	} {

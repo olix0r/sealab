@@ -65,14 +65,14 @@ The format of a body, the format of an answer and a service's errors are that se
   No task of the daemon starts until the stop has landed, and the next one has a directory of its own.
 - A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory and, with `serve`, the directory `serve` in it: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
   A read-only mount does not stop a connection, so every socket that a task can see is authority that it holds.
-- A task's container has a read-only root file system, unless the task has a device ("A realm's devices"). The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
+- A task's container has a read-only root file system, unless the task has a device other than `/dev/kvm` ("A realm's devices"). The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
   `/run` and `/dev` are tmpfs that belong to the container's root: a task whose image runs as root writes there too.
   A task of another user writes in neither, but it can write in a directory below them that its mode opens, such as `/run/lock` and `/dev/mqueue`.
   `/run/sealab` is read-only for both, but for `/run/sealab/serve` of a task that started with `serve`.
   A path that the task's image declares a volume of is the image's directory there, as the rest of the root is: the image gives a task no volume.
   Every byte in a tmpfs counts against a memory limit, and every task has one above it: the limit of each realm above it ("A realm's limits").
 - A volume can hold a socket that a task put there. Every realm that has the volume reaches that socket, so two realms that share a volume can pass each other what they hold.
-- A task's container holds no capability and gains none, also through a setuid file. A task whose user is root keeps only what the owner of a file may do.
+- A task's container holds no capability and gains none, also through a setuid file. A task whose user is root keeps only what the owner of a file may do, but for the groups that a task with `/dev/kvm` has ("A realm's devices").
 - A task's container opens a socket of the families `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and of no other, so that no task reaches past its network through a family that no network namespace binds, such as `AF_VSOCK`.
   A socket or a socket pair of another family gets `EAFNOSUPPORT`, and a `NETLINK_AUDIT` socket gets `EINVAL`.
   For `AF_INET` and `AF_INET6`, a socket has the protocol 0, 1 (ICMP), 6 (TCP), 17 (UDP) or 58 (ICMPv6), and each other protocol, such as MPTCP or SCTP, gets `EPROTONOSUPPORT`.
@@ -426,7 +426,7 @@ A maker whose realm holds the attribute holds the name, and `Show` gives the att
 
 ## The words of the root
 
-The root holds words of images, networks and devices, each with a source of the host: the full name of an image, a network of the host or a CDI name.
+The root holds words of images, networks and devices, each with a source of the host: the full name of an image, a network of the host, or for a device a CDI name or the path `/dev/kvm`.
 The host gives them in the members `images`, `networks` and `devices` of a `Bind` with no `realm`, and a realm directly below the root takes them by word, as any realm takes the words of the realm above.
 The same `Bind` gives the root its tethers, in the member `tethers`, and the rules of a tether are in "A realm's tethers".
 
@@ -521,21 +521,30 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 A maker lends a realm's devices in the member `devices` of `/sys/realm/New` and of `/sys/realm/Bind`, an object from each word to its source.
 The rules of a word, of a missing word, of a realm below and of the bound of 16 are those of "A realm's networks".
 
-- The root takes the CDI name of a device of the host as its source: `VENDOR/CLASS=NAME`, such as `nvidia.com/gpu=0`.
-  Another source gets `invalid_argument`, and so does a path such as `/dev/sda`.
+- The root takes as the source of a device the CDI name of a device of the host, `VENDOR/CLASS=NAME`, such as `nvidia.com/gpu=0`, or the path `/dev/kvm`.
+  Another source gets `invalid_argument`, and so does every other path, such as `/dev/sda`.
   The Runner checks the source again at each start.
-  The Linker does not ask whether the host has the device. If its CDI specification is missing when podman starts the task, the task fails.
+  The Linker does not ask whether the host has the device. If a CDI specification is missing when podman starts the task, the task fails.
 - `Run`, `Spawn` and `NewDaemon` take a list of words as the member `devices`.
   A word given twice gets `invalid_argument`. Two words that lead to one device give it once.
   A task whose start gives no word has no device, whatever its realm holds.
 - As for a network, the word is no wall inside the realm: a task that holds `/sys/task` can run any image that its realm holds with any device that its realm holds.
-- The root of a task with a device is not read-only, because the start hooks of a device write into it and a start fails on a read-only root.
-  Such a task writes in what each task writes in, and also wherever its user may on its root: a user's own home, and the whole root when the user is root.
+- A task with `/dev/kvm` can run virtual machines, so it reaches the part of the host's kernel that runs them.
+  Its start needs the runtime `crun`, and an account in the group of the device.
+  podman gets `--group-add=keep-groups` for it, so the task has each further group of the account, not `kvm` alone, and the account's own group, which is group 0 in the task.
+  It has the rights of those groups on each file that is mounted in it: give such a realm volumes of its own.
+  The state of the Linker and of the Runner is out of its reach, because no task mounts it.
+- Before podman runs, the host checks `/dev/kvm` in the user manager of the account.
+  The task fails with status 4 and one line in its log when the host has no such device, or when the manager cannot read and write it.
+  A manager that started before the account got the group of the device gets it at its next start, such as after a reboot.
+- The root of a task with a device other than `/dev/kvm` is not read-only, because the start hooks of a CDI device write into it and a start fails on a read-only root.
+  `/dev/kvm` has no start hooks, so a task with no other device has a read-only root.
+  A task with a writable root writes in what each task writes in, and also wherever its user may on its root: a user's own home, and the whole root when the user is root.
   The root is on the host's disk. No limit of the realm counts what the task writes there, and it goes with the container.
   `/tmp`, `/var/tmp`, `/run` and `/dev/shm` are a tmpfs each, as for any task, and the task holds no capability and gains none.
 - No limit bounds the memory of a device or its time, and sealab offers none: two tasks on one GPU, of one realm or of two, can take it all from each other.
 - sealab clears nothing of a device between two tasks.
-- `Show` and `List` of `/sys/realm` and `GET /` give a realm's devices in the member `devices`, sorted by word, each with `device`, the word, and `source`, the CDI name.
+- `Show` and `List` of `/sys/realm` and `GET /` give a realm's devices in the member `devices`, sorted by word, each with `device`, the word, and `source`, the CDI name or `/dev/kvm`.
   `Show`, `List` and `Wait` of `/sys/task`, and `ShowDaemon` and `ListDaemons`, give the words in `devices`, absent for none.
 
 ## A realm's tethers
@@ -902,7 +911,7 @@ A service of the host is trusted not to name itself where that matters, as "What
 A task is a program in a container with a read-only root and `/tmp` to write in, and with no device but those that its start names ("A realm's devices").
 It has the network that its start names ("A realm's networks").
 A task whose start names none has the realm's tethers, and has no network when the realm holds none ("A realm's tethers").
-The root of a task with a device is not read-only.
+The root of a task with a device other than `/dev/kvm` is not read-only.
 It runs in a realm and holds the realm's services, under the same paths. A task cannot narrow or rename them: a task that must hold less runs in a realm that holds less.
 Each task has a scope of its own on the Runner's tree, directly below the realm or the task that it runs under. The task's socket is the socket of that scope.
 
@@ -955,7 +964,7 @@ A task is in one of five states.
 | `starting` | The task's container is being made. A task is starting from the moment that `Run` or `Spawn` accepts it. |
 | `running` | The container exists. |
 | `exited` | The task ended with status 0. |
-| `failed` | The task ended with another status, or could not start. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3. |
+| `failed` | The task ended with another status, or could not start. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, and a `/dev/kvm` that is not there or that the account cannot open with status 4. |
 | `stopped` | A stop ended the task while it was starting or running: a `Stop` of the task itself or of a task above it, or the removal of its realm. A task that the host lost, as at a reboot, is `stopped` too. |
 
 The states name nothing of the backend that runs a task.
@@ -1364,7 +1373,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   An entry with an `error` has no protocol.
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
 - `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none. On the host's socket, the networks of the root ("The words of the root").
-- `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none. On the host's socket, the devices of the root ("The words of the root").
+- `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name or `/dev/kvm` that it leads to; absent when it has none. On the host's socket, the devices of the root ("The words of the root").
 - `tethers`: the realm's tethers, sorted by `name`, each with `name`, the realm's path, and `text`, the stored form of the text; absent when it has none. On the host's socket, the tethers of the root ("A realm's tethers"). A task of the realm whose start names no network has them.
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 

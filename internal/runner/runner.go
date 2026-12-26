@@ -389,7 +389,7 @@ type StartInput struct {
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. One in a volume of the task must be a directory there, or Start answers invalid_argument and starts nothing; one on the image's root that is missing fails the task at its start. When absent, the task starts in its image's own."`
 	Volumes      []Volume          `json:"volumes,omitempty" jsonschema:"The volumes of the task, each at its path: one that the host offers, by a name that Volumes gives, a volume that a realm on the task's path owns, by the realm's id and the volume's name. With a part, the task has that directory of the volume alone. When a volume is not on the host now, Start answers unavailable, and podman makes no empty one. When absent, the task has no volume."`
 	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4, -T,PORT, -u,PORT and -U,PORT, joined by commas, and no other. -u,PORT opens UDP port PORT of the host, on each of its addresses, to the task. -U,PORT gives the task UDP port PORT of the host's loopback. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
-	Devices      []string          `json:"devices,omitempty" jsonschema:"The devices of the task, each the CDI name of a device of the host, VENDOR/CLASS=NAME, such as nvidia.com/gpu=0. A path is refused. The root file system of a task with a device is not read-only. When absent, the task has no device."`
+	Devices      []string          `json:"devices,omitempty" jsonschema:"The devices of the task, each the CDI name of a device of the host, VENDOR/CLASS=NAME, such as nvidia.com/gpu=0, or the path /dev/kvm. Any other path is refused. A task with /dev/kvm has each further group of the account. The root file system of a task with a device other than /dev/kvm is not read-only. When absent, the task has no device."`
 	Tethers      []string          `json:"tethers,omitempty" jsonschema:"The rules of the task's tethers, one in each text: at most 64, each as CheckTethers takes it. The task then has a network that is closed by default and reaches what the tethers lead to, and nothing else. With tethers, network must be absent. When the host has no rasta, a start with tethers is refused and starts nothing. An absent or empty list is no rule."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
 }
@@ -521,7 +521,7 @@ func (r *Runner) Services() []service.Service {
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with a device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails with status 137 and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no rasta; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts, MaxRules),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device, or with /dev/kvm alone, is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with another device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails with status 137 and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no rasta; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME. A start with /dev/kvm fails the task with status %[5]d and one line in its log when the host has no such device, or when the user manager of the account cannot read and write it.", MaxDepth, MinProcesses, MaxParts, MaxRules, deviceRefusedStatus),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -1150,6 +1150,9 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	}
 	if in.Network != "" {
 		argv = waitForRoute(argv)
+	}
+	if keepsGroups(in.Devices) {
+		argv = checkDevice(kvmDevice, argv)
 	}
 
 	r.mu.Lock()
@@ -1808,12 +1811,40 @@ const NetworkRule = "pasta, alone or with a colon and options among --map-guest-
 // deviceRE is the qualified name of a device in the Container Device Interface.
 var deviceRE = regexp.MustCompile(`^[a-zA-Z]([a-zA-Z0-9_.-]*[a-zA-Z0-9])?/[a-zA-Z]([a-zA-Z0-9_-]*[a-zA-Z0-9])?=[a-zA-Z0-9]([a-zA-Z0-9_.:-]*[a-zA-Z0-9])?$`)
 
+// kvmDevice is the one device of a task that is a path of the host.
+const kvmDevice = "/dev/kvm"
+
 // ValidDevice reports whether source is a device that a task may have: a CDI
-// name. podman reads any other value of --device as a path of the host.
-func ValidDevice(source string) bool { return deviceRE.MatchString(source) }
+// name, or kvmDevice. podman reads any other value of --device that is no CDI
+// name as a path of the host.
+func ValidDevice(source string) bool { return source == kvmDevice || deviceRE.MatchString(source) }
 
 // DeviceRule says what ValidDevice takes, for a refusal.
-const DeviceRule = "the CDI name VENDOR/CLASS=NAME, such as nvidia.com/gpu=0, and no path"
+const DeviceRule = "the CDI name VENDOR/CLASS=NAME, such as nvidia.com/gpu=0, or the path " + kvmDevice + ", and no other path"
+
+// keepsGroups reports whether a start with devices keeps the further groups of
+// the account: the mode of kvmDevice opens it to its group alone. Such a start
+// also checks that the account can open the device.
+func keepsGroups(devices []string) bool { return slices.Contains(devices, kvmDevice) }
+
+// deviceRefusedStatus is the exit status of deviceScript when it refuses a
+// device. It is the status of the task's unit, and so of the task.
+const deviceRefusedStatus = 4
+
+// deviceScript takes the path of a device and then a command. It ends with one
+// line when the path is not there or the account cannot read and write it, and
+// else it runs the command. It runs on the host, in the user manager: the
+// Runner runs in a container and cannot read the groups of the manager.
+var deviceScript = strings.ReplaceAll(`[ -e "$1" ] || { echo "sealab: the host has no device $1" >&2; exit @STATUS@; }
+[ -r "$1" ] && [ -w "$1" ] || { echo "sealab: the user manager of the account does not have the group of the device $1: a manager that started before the account got the group gets it at its next start, such as after a reboot" >&2; exit @STATUS@; }
+shift
+exec "$@"
+`, "@STATUS@", strconv.Itoa(deviceRefusedStatus))
+
+// checkDevice returns the command that runs argv after deviceScript on path.
+func checkDevice(path string, argv []string) []string {
+	return append([]string{"/bin/sh", "-c", deviceScript, "sh", path}, argv...)
+}
 
 // ValidRealms reports whether dir can be the realms directory: an absolute,
 // clean path with no colon and no comma, which would change the meaning of a
@@ -1825,8 +1856,10 @@ func ValidRealms(dir string) bool {
 // podmanArgs builds the argument list for one task.
 //
 // A task with no network has --network=none. Network adds no mount and takes
-// away no other argument. A task with a device has a writable root, and each
-// other argument of a task with none.
+// away no other argument. A task with a CDI device has a writable root, and
+// each other argument of a task with none. kvmDevice has no start hooks, so it
+// leaves the root as it is, and adds --group-add=keep-groups: podman gives a
+// container no further group of the account without it.
 //
 // Each value from the caller sits inside one argument of the form
 // --option=value, or after "--". podman can then read no value as an option of
@@ -1870,8 +1903,8 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 	// not a full disk. So every task has a limit above it: every realm
 	// and task directly below the root has one (DefaultMemoryMax).
 	root := []string{"--read-only", "--read-only-tmpfs=true"}
-	if len(in.Devices) > 0 {
-		// The start hooks of a device write into the root, and the start fails
+	if slices.ContainsFunc(in.Devices, func(d string) bool { return d != kvmDevice }) {
+		// The start hooks of a CDI device write into the root, and the start fails
 		// on a read-only one. The tmpfs are the same without --read-only, which
 		// alone makes podman mount them. The rest of the root is then on the
 		// host's disk, where no limit of the realm counts it, and it goes with
@@ -1883,6 +1916,9 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 			return invalid("%q is no device of a task: %s", d, DeviceRule)
 		}
 		root = append(root, "--device="+d)
+	}
+	if keepsGroups(in.Devices) {
+		root = append(root, "--group-add=keep-groups")
 	}
 	argv := []string{
 		r.Podman, "run", "--rm",

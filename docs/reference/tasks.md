@@ -9,7 +9,7 @@ A task is a program that runs in a realm, in a container with a read-only root.
 It writes in `/tmp` and in the realm's volumes, holds the realm's services under the same paths, and has no device unless its start names it.
 Its network is the one of the realm's that its start names (see `docs/reference/realms.md`, "A realm's networks").
 A task whose start names none has the realm's tethers, and has no network when the realm holds none (`docs/reference/realms.md`, "A realm's tethers").
-The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
+The root of a task with a device other than `/dev/kvm` is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
 bin/sealab realm new team-work --bind /model/anthropic=/main.anthropic --bind /sys/task --memory 4G \
@@ -90,7 +90,7 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
 
 A task is `starting`, `running`, `exited`, `failed` or `stopped`.
 It is `starting` from the moment that `Run` or `Spawn` accepts it, and `running` once its container exists.
-It ends as `exited` with status 0, as `failed` with another status or when it could not start, such as status 3 for a part of a volume that is no directory when the start opens it, or as `stopped` when a stop ended it: `sealab task stop` of the task or of a task above it, or the removal of its realm.
+It ends as `exited` with status 0, as `failed` with another status or when it could not start, such as status 3 for a part of a volume that is no directory when the start opens it, or status 4 for a `/dev/kvm` that is not there or that the account cannot open, or as `stopped` when a stop ended it: `sealab task stop` of the task or of a task above it, or the removal of its realm.
 `docs/realm-contract.md`, "A task's states", is the rule.
 
 A task that ended stays, with its state, its exit status, the reason of its end and what it printed, until `sealab task remove` of it or of a task above it, until `sealab realm remove` of its realm, or until a bound drops it.

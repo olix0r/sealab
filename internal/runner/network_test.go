@@ -50,9 +50,15 @@ func TestOnlyPastaWithAKnownOptionAndTheNameOfANetworkAreSources(t *testing.T) {
 // profile, which each Runner of a test has of its own, is taken out.
 func startArgv(t *testing.T, members string) []string {
 	t.Helper()
+	return startArgvOf(t, `,"image":"localhost/i"`+members)
+}
+
+// startArgvOf is startArgv with the image among the members.
+func startArgvOf(t *testing.T, members string) []string {
+	t.Helper()
 	h, f, _ := newRunner(t, "cd34")
 	f.asked = listed
-	call(t, h, "/sealab.runner.Write/Start", `{"id":"cd34","image":"localhost/i"`+members+`}`, &struct{}{})
+	call(t, h, "/sealab.runner.Write/Start", `{"id":"cd34"`+members+`}`, &struct{}{})
 	argv := f.started["sealab-realm-cd34.service"].Argv
 	for i, a := range argv {
 		if path, ok := strings.CutPrefix(a, "--security-opt=seccomp="); ok {

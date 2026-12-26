@@ -98,8 +98,8 @@ func TestARealmBelowHoldsADeviceOnlyWhenItIsLent(t *testing.T) {
 }
 
 // The host's source passes the Runner's rule at a Bind of the root, and the
-// refusal gives the rule. A path of the host is no source. The root holds a
-// bounded number.
+// refusal gives the rule. A path of the host other than /dev/kvm is no source.
+// The root holds a bounded number.
 func TestTheHostRefusesADeviceThatIsNoSource(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
@@ -278,16 +278,68 @@ func TestARealmKeepsItsDevicesAcrossARestartAndABadOneIsHeld(t *testing.T) {
 }
 
 // The descriptions say how many devices a realm holds, that no limit bounds
-// what a task takes of one, and that such a task writes on its root.
+// what a task takes of one, and which task writes on its root.
 func TestTheDescriptionsSayWhatADeviceIs(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	for _, c := range []struct{ service, want string }{
 		{RealmService, fmt.Sprintf("At most %d devices.", maxDevices)},
 		{RealmService, "No limit of a realm bounds the memory of a device or its time."},
-		{TaskService, "The root of a task with a device is not read-only: what the task writes there is on the host's disk, no limit counts it, and it goes with the task."},
+		{TaskService, "A task whose only device is /dev/kvm has a read-only root too. The root of a task with another device is not read-only: what the task writes there is on the host's disk, no limit counts it, and it goes with the task."},
+		{RealmService, "with the CDI name of a device of the host as its source, VENDOR/CLASS=NAME, or the path /dev/kvm, and no other path."},
 	} {
 		if a := mustCall(t, rootCaller(l), "GET", "/"+c.service, ""); !strings.Contains(string(a.body), c.want) {
 			t.Errorf("the description of %s does not say %q", c.service, c.want)
 		}
 	}
+}
+
+// The root lends /dev/kvm by a word, to a realm and to a realm below it, and
+// their tasks get the path. A realm gives the word, and not the path.
+func TestDevKVMIsLentByAWordAlone(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	giveRoot(t, root, `"devices":{"kvm":"/dev/kvm"}`)
+	newNamed(t, root, `{"name":"top","devices":{"kvm":"kvm"}}`)
+	newNamed(t, root, `{"name":"top/low","devices":{"vm":"kvm"}}`)
+	n := len(fr.started())
+	spawnIn(t, root, `{"realm":"top","image":"img","devices":["kvm"]}`)
+	spawnIn(t, root, `{"realm":"top/low","image":"img","devices":["vm"]}`)
+	for _, s := range fr.started()[n:] {
+		if !slices.Equal(s.Devices, []string{"/dev/kvm"}) {
+			t.Errorf("a task has the devices %q", s.Devices)
+		}
+	}
+	for _, name := range []string{"path", "top/path"} {
+		a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"`+name+`","devices":{"kvm":"/dev/kvm"}}`)
+		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+		if m := messageOf(a); !strings.Contains(m, "word of the") {
+			t.Errorf("%s: the refusal is %q", name, m)
+		}
+	}
+}
+
+// A record of the root with a device whose source is refused is held, as the
+// record of a root that holds /dev/kvm is by a Linker that takes no path: the
+// root holds no word, and a realm that takes any word of the root is held too,
+// also one that takes no device. A realm that takes none restores.
+func TestARecordOfTheRootWithABadDeviceIsHeld(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	giveRoot(t, root, `"images":{"other":"localhost/other"},"devices":{"gpu":"`+gpu+`"}`)
+	takes := newNamed(t, root, `{"name":"takes","images":{"i":"other"}}`)
+	callOK(t, root, realmSvc+"/New", `{"name":"bare"}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, rootRecordID, map[string]any{"images": map[string]string{"other": "localhost/other"}, "devices": map[string]string{"gpu": "/dev/other"}})
+	l = relink(t, fr, l, nil)
+	root = rootCaller(l)
+	if shown := callOK(t, root, realmSvc+"/Show", `{}`); shown["images"] != nil || shown["devices"] != nil {
+		t.Errorf("Show of the root gives %v", shown)
+	}
+	callOK(t, root, realmSvc+"/Show", `{"realm":"bare"}`)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"takes"}`), http.StatusNotFound, service.NotFound)
+	wantKept(t, fr, l, takes)
 }

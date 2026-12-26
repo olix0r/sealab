@@ -323,7 +323,8 @@ Options:
   --device WORD[=SOURCE]            a task of the realm can take the device
                                     SOURCE by the word WORD, as for realm new.
                                     For the root, SOURCE is a CDI name,
-                                    VENDOR/CLASS=NAME, and no path
+                                    VENDOR/CLASS=NAME, or the path /dev/kvm,
+                                    and no other path
   --tether NAME[=SOURCE]            the realm holds at NAME what the realm above
                                     holds at SOURCE, as for realm new. A tether
                                     is a path with a text of one or more rules.
@@ -415,8 +416,9 @@ The guide to work in a realm: sealab skill
 
 The task runs IMAGE, a word of the target realm's images, in a container with no
 network unless --network names one or its realm holds a tether, and a read-only
-root unless --device names a device. With no --network, a task of a realm with
-tethers reaches what the tethers lead to, and nothing else.
+root unless --device names a device other than /dev/kvm. With no --network,
+a task of a realm with tethers reaches what the tethers lead to, and nothing
+else.
 "sealab realm show NAME" lists the words for --realm NAME, and
 "sealab realm show" lists those of the caller's realm. Without --detach, the
 task ends with the command: standard input goes to the task, its output and log

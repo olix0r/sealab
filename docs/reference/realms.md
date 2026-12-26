@@ -231,12 +231,15 @@ bin/sealab realm new dev --image base --device gpu
 bin/sealab task run --realm dev --device gpu base -- ls /dev
 ```
 
-For the root, the source is a CDI name, `VENDOR/CLASS=NAME`, which needs a CDI specification of the device on the host (`nvidia-ctk cdi generate`).
-A path such as `/dev/sda` gets `invalid_argument`.
+For the root, the source is a CDI name, `VENDOR/CLASS=NAME`, which needs a CDI specification of the device on the host (`nvidia-ctk cdi generate`), or the path `/dev/kvm`.
+Every other path, such as `/dev/sda`, gets `invalid_argument`.
 A realm takes a word of the realm above, or of the root, and `--device WORD` is short for `--device WORD=WORD`.
 A task takes more than one device with one `--device` for each.
 
-The root of a task with a device is not read-only, because a start with a device fails on a read-only root.
+A task with `/dev/kvm` has each further group of the account, and the account's own group, and not `kvm` alone.
+`docs/realm-contract.md`, "A realm's devices", says what that opens and what the start needs.
+
+The root of a task with a device other than `/dev/kvm` is not read-only, because a start with a CDI device fails on a read-only root.
 What the task writes there is on the host's disk, no limit of the realm counts it, and it goes with the container.
 No limit bounds the memory of a GPU: two tasks on one GPU can take it all from each other.
 `docs/realm-contract.md`, "A realm's devices", gives the rules.

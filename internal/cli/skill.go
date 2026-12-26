@@ -68,7 +68,7 @@ func guide(rexHere bool) string {
 	return fmt.Sprintf(`# Work in a sealab realm
 
 When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm.
-A task has the network that it names, else its realm's tethers, else none. Its root is read-only unless it names a device.
+A task has the network that it names, else its realm's tethers, else none. Only a device other than /dev/kvm makes its root writable.
 With tethers it reaches what `+"`sealab realm show`"+` lists under TETHER, and each other address or name is refused: `+"`sealab task output --tether TASK`"+` lists them.
 A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.
 /tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's limit.

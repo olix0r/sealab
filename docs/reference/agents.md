@@ -40,7 +40,7 @@ The build fetches Debian 13 slim by its digest.
 The image holds `sealab` at `/usr/local/bin/sealab`, its names `/usr/local/bin/sealab-proxy` and `/usr/local/bin/git-remote-sealab`, `bash`, `sh`, `curl`, `jq`, `python3`, `sleep` and the module `sealab` for Python at `/usr/local/lib/python3.13/dist-packages/sealab.py` (see "The module `sealab` for Python").
 The name `git-remote-sealab` is git's helper for a remote `sealab::NAME`, in the image for the work, which holds git (see `docs/reference/git.md`, "The git service").
 Its user is `sealab`, uid 1000, with the home `/home/sealab`; the temporary directory is `/tmp`, and the working directory is `/work`, where a task starts when neither its realm nor the task gives another (see `docs/reference/realms.md`, "A realm's working directory").
-In a task with no device, the root file system is read-only, so the home and `/work` are read-only too.
+In a task with no device, or with `/dev/kvm` alone, the root file system is read-only, so the home and `/work` are read-only too.
 `docs/realm-contract.md`, "The socket", says where a task writes.
 A task holds no capability and gains none, so a setuid file such as `su` or `passwd` gives it nothing.
 The image holds no credential and no setting of the host.
