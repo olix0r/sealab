@@ -323,7 +323,7 @@ The tether stays in the root: only `realm bind --exact` takes it away (see "The 
 
 ### A daemon that serves a port to a prefix
 
-This example runs on the same host.
+This example runs on a host with `rasta` and the base image of `docs/reference/install.md`, "Install".
 The daemon serves TCP port 8080 to the addresses of `192.168.1.0/24`:
 
 ```
@@ -335,6 +335,7 @@ bin/sealab daemon show web --realm served
 ```
 
 `sealab realm remove served` stops the daemon and removes the realm.
+The tether `/serve/web` stays in the root, as in the example above.
 
 ## A realm's environment
 

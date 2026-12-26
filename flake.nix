@@ -73,6 +73,13 @@
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
 
+      # Two machines, and a daemon with an `in` tether that the second one
+      # calls (`nix/tether-test.nix`).
+      checks.x86_64-linux.tethers = import ./nix/tether-test.nix {
+        inherit self;
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
+
       # The queue of the unit of a switch, with a program in place of
       # `sealab` (`nix/switch-test.sh`). It needs no machine.
       checks.x86_64-linux.switch =
