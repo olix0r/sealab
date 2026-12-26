@@ -34,6 +34,8 @@ An update without Nix has these steps, in the directory of the checkout.
 5. Copy `units/sealab-runner.container` and `units/sealab-linker.container` to `~/.config/containers/systemd/`, and put back what you had added to them, such as `--rasta PATH`.
 6. Print the unit of each service of the host again with `bin/sealab host unit` and the options of its install, and keep the old unit until the new one runs: it shows the image, the secret and the network.
 7. Run `systemctl --user daemon-reload`, then `systemctl --user restart sealab-runner sealab-linker`, and restart each service of the host.
+   The restart ends each `sealab task run` without `--detach`: wait for those first, or tell who runs them.
+   A daemon's task runs on with the old image: `sealab daemon stop NAME --realm REALM`, then `sealab daemon start NAME --realm REALM`, start it on the new one.
 8. Do what is left of the Do parts, and see that `sealab realm list` and `sealab daemon list` show what they showed before, but for what a Do part changes.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
@@ -90,6 +92,9 @@ It is a service of its own: build its image and start its daemon only if you wan
 `sealab realm unbind REALM --image WORD` takes one thing away, and the rest stays.
 It also takes `--bind`, `--network`, `--device` and `--tether`.
 Take from the deepest realm first: `sealab realm unbind --image WORD`, with no REALM, takes it from the root.
+A realm below that would lose an image, a network, a device or a tether refuses the call.
+A name of the root is the exception: `sealab realm unbind --bind PATH` takes it while realms below hold it, and their calls then fail.
+Look for a realm that holds the name before you take it; `sealab realm bind --bind PATH=SOURCE` gives it back, and each realm below has it again.
 
 ### Stop using
 
