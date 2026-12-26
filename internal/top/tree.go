@@ -576,13 +576,13 @@ func useOf(mem, usec *uint64, cpu map[string]float64, id string) use {
 }
 
 // count writes a count of calls or of tokens: exact up to four digits, and
-// then with three or four figures and k, M or G.
+// then with three or four figures and k, M or B, for a billion.
 func count(n int64) string {
 	if n < 10000 {
 		return strconv.FormatInt(n, 10)
 	}
 	f, unit := float64(n), ""
-	for _, u := range []string{"k", "M", "G"} {
+	for _, u := range []string{"k", "M", "B"} {
 		f, unit = f/1000, u
 		if f < 999.95 {
 			break

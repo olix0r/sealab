@@ -258,7 +258,8 @@ func TestTheTasksOfARealmAreInTheOrderOfTheirTokens(t *testing.T) {
 // A count of tokens above 9999 is short, and one below it is exact; a sum
 // that passes the greatest integer stays at it.
 func TestACountIsShortAboveFourDigitsAndASumDoesNotWrap(t *testing.T) {
-	for n, want := range map[int64]string{0: "0", 9999: "9999", 10000: "10.0k", 98255: "98.3k", 256653: "256.7k", 1500000: "1.50M", 999950000: "1.00G"} {
+	for n, want := range map[int64]string{0: "0", 9999: "9999", 10000: "10.0k", 98255: "98.3k", 256653: "256.7k", 1500000: "1.50M",
+		999949999: "999.9M", 999950000: "1.00B", 1000000000: "1.00B", 1500000000: "1.50B", 12345678901: "12.3B"} {
 		if got := count(n); got != want {
 			t.Errorf("count(%d) is %q, want %q", n, got, want)
 		}
