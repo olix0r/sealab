@@ -84,6 +84,10 @@ func taskViewSetup(t *testing.T) (tcell.SimulationScreen, *rextest.Stub, string)
 	h := tracesHost(traces)
 	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Task, ID: "tttt0001"})
+	// Show of the task can answer after the spans. Its answer fills the box
+	// task and adds the part detail, which move the spans down.
+	wait(t, sim, "state   running")
+	wait(t, sim, " detail ")
 	wait(t, sim, "session")
 	selected(t, sim, "claude_code.tool")
 	return sim, s, socket
