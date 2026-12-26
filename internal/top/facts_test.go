@@ -321,7 +321,7 @@ func TestNoRefusalGoesMissingInSilence(t *testing.T) {
 		"refusals left out": {[]string{fact(46, "refuse", `"why":"left-out","count":7`)}, []string{"refused 0+", "7 refusals left out"}},
 		"openings left out": {[]string{fact(46, "left-out", `"dir":"in","proto":"udp","count":3`)}, []string{"opened  0+", "3 openings left out"}},
 		"an unknown of":     {[]string{fact(46, "left-out", `"of":"close","count":3`)}, []string{"refused 0+", "opened  0+", "1 lines not read"}},
-		"no JSON":           {[]string{"rasta: hello", fact(46, "surprise", `"x":1`)}, []string{"refused 0+", "opened  0+", "2 lines not read"}},
+		"no JSON":           {[]string{"sealab-tether: hello", fact(46, "surprise", `"x":1`)}, []string{"refused 0+", "opened  0+", "2 lines not read"}},
 		"a long line":       {[]string{strings.Repeat("x", 3<<20)}, []string{"1 lines not read"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -340,7 +340,7 @@ func TestNoRefusalGoesMissingInSilence(t *testing.T) {
 	}
 }
 
-// The lookups that rasta left out are no refusal and no opening, and no line
+// The lookups that sealab-tether left out are no refusal and no opening, and no line
 // that the view cannot read. The refusal after them says that they are read.
 func TestTheLookupsLeftOutAreNotShown(t *testing.T) {
 	sim := factScreen(t, newFactFeed(

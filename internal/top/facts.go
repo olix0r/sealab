@@ -41,7 +41,7 @@ const (
 	maxResolved = 4096
 )
 
-// tetherFact is a line of the stream tether of Output, as rasta writes it
+// tetherFact is a line of the stream tether of Output, as sealab-tether writes it
 // (tether/docs/reference.md, "The facts").
 type tetherFact struct {
 	T         time.Time `json:"t"`
@@ -77,7 +77,7 @@ type place struct {
 }
 
 // placeSet is the places of one section. gone counts the places that left for
-// the bound, and left the refusals or the openings that rasta left out.
+// the bound, and left the refusals or the openings that sealab-tether left out.
 type placeSet struct {
 	places     map[placeKey]*place
 	gone, left int64

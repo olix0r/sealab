@@ -32,7 +32,7 @@ let
       message = "sealab.lib.fragments.${fragment}: two uses state the realm svc/${realm}; give each a `name`, or a `realm`, of its own";
     }
   ];
-  # How a service reaches its provider. With the option `rasta`, it is the
+  # How a service reaches its provider. With the option `tetherPackage`, it is the
   # tether `/net/NAME` of the root, and the service reaches what `rules` lead
   # to and nothing else. Without, it is the word `inet`, which is the whole
   # connection of the host: `--map-guest-addr,none` closes one address of the
@@ -51,7 +51,7 @@ let
       network ? "inet",
     }:
     let
-      closed = config.services.sealab.rasta != null && rules != null;
+      closed = config.services.sealab.tetherPackage != null && rules != null;
     in
     {
       root = {
@@ -140,8 +140,8 @@ in
     {
       assertions = single "git" realm config lib ++ [
         {
-          assertion = tether == null || config.services.sealab.rasta != null;
-          message = "sealab.lib.fragments.git: `tether` needs `services.sealab.rasta`, which makes its network";
+          assertion = tether == null || config.services.sealab.tetherPackage != null;
+          message = "sealab.lib.fragments.git: `tether` needs `services.sealab.tetherPackage`, which makes its network";
         }
       ];
       services.sealab = {

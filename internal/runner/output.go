@@ -886,7 +886,7 @@ func (r *Runner) logUnit() string {
 type journalLog struct{ unit, drop string }
 
 // logOf returns the log of the task id that the stream names: the standard
-// error of its processes, or the facts of its tethers. rasta says the line
+// error of its processes, or the facts of its tethers. sealab-tether says the line
 // "ready" first, which is no fact.
 func (r *Runner) logOf(id, stream string) journalLog {
 	if stream == StreamTether {

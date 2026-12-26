@@ -40,7 +40,7 @@ cargo build --release && export PATH=$PWD/target/release:$PATH
 Or build with Nix, which brings its own `ip` and `nft`:
 
 ```
-nix build ..#rasta && export PATH=$PWD/result/bin:$PATH
+nix build ..#sealab-tether && export PATH=$PWD/result/bin:$PATH
 ```
 
 The binary is then in `result/bin` of the directory where the command ran.

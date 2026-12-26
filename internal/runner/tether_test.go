@@ -22,36 +22,36 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// checkRasta stands in for rasta check: it takes one rule, and refuses
+// checkStub stands in for sealab-tether check: it takes one rule, and refuses
 // every other text with status 2 and a reason on standard error.
-const checkRasta = `#!/bin/sh
-[ "$#" = 3 ] && [ "$1 $2" = "check --allow" ] || { echo "rasta: not a check: $*" >&2; exit 64; }
+const checkStub = `#!/bin/sh
+[ "$#" = 3 ] && [ "$1 $2" = "check --allow" ] || { echo "sealab-tether: not a check: $*" >&2; exit 64; }
 case $3 in
 "out tls to api.example.com:443") exit 0 ;;
 "out crash") exit 1 ;;
 esac
-printf 'rasta: no such allowance: %s\n' "$3" >&2
+printf 'sealab-tether: no such allowance: %s\n' "$3" >&2
 exit 2
 `
 
-const noRastaMessage = `this host has no rasta, so no task starts with tethers: see "Tethers" in docs/reference/install.md`
+const noSealabTetherMessage = `this host has no sealab-tether, so no task starts with tethers: see "Tethers" in docs/reference/install.md`
 
-// rastaRunner returns a Runner with the rasta at path, whose asks run here as
+// sealabTetherRunner returns a Runner with the sealab-tether at path, whose asks run here as
 // the unit would run them on the host.
-func rastaRunner(t *testing.T, rasta string) (http.Handler, *fakeManager) {
+func sealabTetherRunner(t *testing.T, program string) (http.Handler, *fakeManager) {
 	t.Helper()
 	f := newFake()
 	f.answer = func(argv []string) ([]byte, error) {
 		return exec.Command(argv[0], argv[1:]...).Output()
 	}
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Rasta: rasta}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), SealabTether: program}
 	return service.Handler(r.Services()...), f
 }
 
-func stubRasta(t *testing.T) string {
+func stubSealabTether(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "rasta")
-	if err := os.WriteFile(path, []byte(checkRasta), 0o700); err != nil {
+	path := filepath.Join(t.TempDir(), "sealab-tether")
+	if err := os.WriteFile(path, []byte(checkStub), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -78,9 +78,9 @@ func wantError(t *testing.T, w *httptest.ResponseRecorder, code string, says ...
 	}
 }
 
-func TestCheckTethersTakesWhatRastaTakes(t *testing.T) {
-	rasta := stubRasta(t)
-	h, f := rastaRunner(t, rasta)
+func TestCheckTethersTakesWhatSealabTetherTakes(t *testing.T) {
+	program := stubSealabTether(t)
+	h, f := sealabTetherRunner(t, program)
 	w := checkTethersCall(t, h, "out tls to api.example.com:443", "out tls to api.example.com:443")
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
 		t.Fatalf("answer %d %s", w.Code, w.Body)
@@ -90,15 +90,15 @@ func TestCheckTethersTakesWhatRastaTakes(t *testing.T) {
 	}
 }
 
-func TestCheckTethersGivesTheReasonOfRasta(t *testing.T) {
-	h, _ := rastaRunner(t, stubRasta(t))
+func TestCheckTethersGivesTheReasonOfSealabTether(t *testing.T) {
+	h, _ := sealabTetherRunner(t, stubSealabTether(t))
 	w := checkTethersCall(t, h, "out tls to api.example.com:443", "out nothing")
-	wantError(t, w, service.InvalidArgument, `"out nothing" is no rule`, "rasta: no such allowance: out nothing")
+	wantError(t, w, service.InvalidArgument, `"out nothing" is no rule`, "sealab-tether: no such allowance: out nothing")
 }
 
-// A text is an argument of rasta, and no part of the shell's program.
+// A text is an argument of sealab-tether, and no part of the shell's program.
 func TestCheckTethersRunsNoWordOfAText(t *testing.T) {
-	h, f := rastaRunner(t, stubRasta(t))
+	h, f := sealabTetherRunner(t, stubSealabTether(t))
 	mark := filepath.Join(t.TempDir(), "ran")
 	text := `out $(touch ` + mark + `) "& touch ` + mark + `& "`
 	wantError(t, checkTethersCall(t, h, text), service.InvalidArgument, "no such allowance: "+text)
@@ -111,13 +111,13 @@ func TestCheckTethersRunsNoWordOfAText(t *testing.T) {
 	}
 }
 
-func TestCheckTethersOfAHostWithNoRasta(t *testing.T) {
-	for name, rasta := range map[string]string{"no option": "", "no program": filepath.Join(t.TempDir(), "rasta")} {
+func TestCheckTethersOfAHostWithNoSealabTether(t *testing.T) {
+	for name, program := range map[string]string{"no option": "", "no program": filepath.Join(t.TempDir(), "sealab-tether")} {
 		t.Run(name, func(t *testing.T) {
-			h, f := rastaRunner(t, rasta)
-			wantError(t, checkTethersCall(t, h, "out tls to api.example.com:443"), service.Unavailable, noRastaMessage)
-			if rasta == "" && len(f.asks) != 0 {
-				t.Errorf("a unit ran with no rasta: %q", f.asks)
+			h, f := sealabTetherRunner(t, program)
+			wantError(t, checkTethersCall(t, h, "out tls to api.example.com:443"), service.Unavailable, noSealabTetherMessage)
+			if program == "" && len(f.asks) != 0 {
+				t.Errorf("a unit ran with no sealab-tether: %q", f.asks)
 			}
 		})
 	}
@@ -125,26 +125,26 @@ func TestCheckTethersOfAHostWithNoRasta(t *testing.T) {
 
 // An empty list asks only whether the host can check a tether.
 func TestCheckTethersOfAnEmptyList(t *testing.T) {
-	h, f := rastaRunner(t, stubRasta(t))
+	h, f := sealabTetherRunner(t, stubSealabTether(t))
 	w := call(t, h, "/"+WriteService+"/CheckTethers", `{"tethers":[]}`, nil)
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
-		t.Errorf("with rasta: answer %d %s", w.Code, w.Body)
+		t.Errorf("with sealab-tether: answer %d %s", w.Code, w.Body)
 	}
 	if len(f.asks) != 1 {
-		t.Errorf("with rasta: %d units, want one: %q", len(f.asks), f.asks)
+		t.Errorf("with sealab-tether: %d units, want one: %q", len(f.asks), f.asks)
 	}
-	for name, rasta := range map[string]string{"no option": "", "no program": filepath.Join(t.TempDir(), "rasta")} {
+	for name, program := range map[string]string{"no option": "", "no program": filepath.Join(t.TempDir(), "sealab-tether")} {
 		t.Run(name, func(t *testing.T) {
-			h, _ := rastaRunner(t, rasta)
+			h, _ := sealabTetherRunner(t, program)
 			w := call(t, h, "/"+WriteService+"/CheckTethers", `{"tethers":[]}`, nil)
-			wantError(t, w, service.Unavailable, noRastaMessage)
+			wantError(t, w, service.Unavailable, noSealabTetherMessage)
 		})
 	}
 }
 
-// A status that is neither of rasta check's two says nothing of the text.
-func TestCheckTethersThatRastaDoesNotAnswer(t *testing.T) {
-	h, f := rastaRunner(t, stubRasta(t))
+// A status that is neither of sealab-tether check's two says nothing of the text.
+func TestCheckTethersThatSealabTetherDoesNotAnswer(t *testing.T) {
+	h, f := sealabTetherRunner(t, stubSealabTether(t))
 	wantError(t, checkTethersCall(t, h, "out crash"), service.Internal)
 	f.answer = func([]string) ([]byte, error) { return nil, context.DeadlineExceeded }
 	wantError(t, checkTethersCall(t, h, "out crash"), service.Internal)
@@ -155,7 +155,7 @@ func TestCheckTethersThatRastaDoesNotAnswer(t *testing.T) {
 // The bounds of a text are those of the root's tethers, so that a text that
 // passes here is one that a start takes.
 func TestCheckTethersBoundsItsTextsBeforeItAsks(t *testing.T) {
-	h, f := rastaRunner(t, stubRasta(t))
+	h, f := sealabTetherRunner(t, stubSealabTether(t))
 	for _, c := range []struct {
 		texts []string
 		says  string
@@ -188,7 +188,7 @@ func tetherStart(t *testing.T) (bus *wireBus, r *Runner) {
 		}
 		return []byte(strings.Repeat("directory\n", len(argv)-slices.Index(argv, "--")-1))
 	}
-	r = &Runner{Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", Rasta: "/opt/rasta", Realms: t.TempDir(), Output: t.TempDir(),
+	r = &Runner{Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: t.TempDir(), Output: t.TempDir(),
 		SystemdCat: "/usr/bin/systemd-cat", Cat: "/usr/bin/cat"}
 	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
 		t.Fatal(err)
@@ -281,7 +281,8 @@ func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
 	image := slices.Index(argv, "localhost/client:dev")
 	for _, option := range []string{
 		"--network=ns:" + at, "--dns=10.255.255.1", "--dns-search=.", "--hosts-file=none",
-		"--add-host=host.rasta.internal:10.255.255.1", "--pid=private", "--ipc=private", "--userns=host",
+		"--add-host=host.sealab.internal:10.255.255.1", "--add-host=host.rasta.internal:10.255.255.1",
+		"--pid=private", "--ipc=private", "--userns=host",
 		"--ulimit=nofile=131072:131072",
 		// Today's options stay.
 		"--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
@@ -315,7 +316,7 @@ func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
 		}
 	}
 	run, flags := execOf(t, tether, "ExecStartEx")
-	if want := []string{"/usr/bin/podman", "unshare", "/opt/rasta", "up",
+	if want := []string{"/usr/bin/podman", "unshare", "/opt/sealab-tether", "up",
 		"--allow", "out tls to api.example.com:443", "--allow", "in tcp 8080 from host",
 		"--facts", "/dev/stdout", "--at", at}; !slices.Equal(run, want) {
 		t.Errorf("the network unit runs %q, want %q", run, want)
@@ -360,7 +361,7 @@ func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 		"too many":              {func(_ *Runner, in *StartInput) { in.Tethers = make([]string, MaxRules+1) }, service.InvalidArgument, "at most 64"},
 		"no rule":               {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out x", "--facts"} }, service.InvalidArgument, `"--facts"`},
 		"a comma":               {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out a,b"} }, service.InvalidArgument, "comma"},
-		"no rasta":              {func(r *Runner, _ *StartInput) { r.Rasta = "" }, service.Unavailable, noRastaMessage},
+		"no sealab-tether":      {func(r *Runner, _ *StartInput) { r.SealabTether = "" }, service.Unavailable, noSealabTetherMessage},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bus, r := tetherStart(t)
@@ -377,7 +378,7 @@ func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 	}
 }
 
-// An empty list is no rule, also on a host with no rasta.
+// An empty list is no rule, also on a host with no sealab-tether.
 func TestAStartWithNoTetherInTheListHasNone(t *testing.T) {
 	h, f, _ := newRunner(t, "ab12")
 	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","tethers":[]}`, &struct{}{})
@@ -410,7 +411,7 @@ func TestTheNamesOfATethersUnitsAreNoRealmsUnits(t *testing.T) {
 	}
 }
 
-// tethersLeft makes the files that rasta leaves of the network of the task id.
+// tethersLeft makes the files that sealab-tether leaves of the network of the task id.
 func tethersLeft(t *testing.T, output, id string) []string {
 	t.Helper()
 	dir := filepath.Join(output, "tethers.d")
@@ -471,7 +472,7 @@ func TestAStartRefusesAnIDWhoseTethersAreNotYetRemoved(t *testing.T) {
 }
 
 // The facts of a task are the lines that the logger of its tethers holds, but
-// for the line that rasta says when it is ready. They are read as the log is.
+// for the line that sealab-tether says when it is ready. They are read as the log is.
 func TestOutputOfTheTetherStreamGivesTheFactsAsTheLogIsRead(t *testing.T) {
 	j := newFakeJournal()
 	for _, line := range []string{"ready", "open a", "refuse b"} {
@@ -505,7 +506,7 @@ func TestOutputOfTheTetherStreamGivesTheFactsAsTheLogIsRead(t *testing.T) {
 	}
 }
 
-// A follow gives each fact as it comes, and the line of rasta's readiness also
+// A follow gives each fact as it comes, and the line of sealab-tether's readiness also
 // when it comes after the call.
 func TestAFollowOfTheTetherStreamGivesEachFactAndEndsWithTheTask(t *testing.T) {
 	j := newFakeJournal()
@@ -567,7 +568,7 @@ func TestOutputOfTheTetherStreamOfATaskWithNoneIsEmpty(t *testing.T) {
 // still holds the pipe of the log.
 func TestStartForegroundWithTethersEndsWithTheTask(t *testing.T) {
 	r, m, sock := foregroundRunner(t)
-	r.Rasta = "/opt/rasta"
+	r.SealabTether = "/opt/sealab-tether"
 	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/i","tethers":["out x"]}`))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -579,10 +580,10 @@ func TestStartForegroundWithTethersEndsWithTheTask(t *testing.T) {
 	}
 	log := m.unitLog()
 	defer log.Close()
-	if _, err := log.WriteString("rasta: said\n"); err != nil {
+	if _, err := log.WriteString("sealab-tether: said\n"); err != nil {
 		t.Fatal(err)
 	}
-	wantFrame(t, resp, service.FrameLog, "rasta: said\n")
+	wantFrame(t, resp, service.FrameLog, "sealab-tether: said\n")
 	m.end.Store("failed")
 	wantEnd(t, resp)
 }

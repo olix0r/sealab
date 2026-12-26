@@ -142,7 +142,7 @@ var networkWord = regexp.MustCompile(`--network\b|\bpasta:|\binet\b|\blan=`)
 
 // Tethers are the one way to a network that the examples show. A task of a
 // realm is given a network by a word in one place, "Networks of the host", for
-// a host without rasta. A unit of the host is no task, so it takes --network.
+// a host without sealab-tether. A unit of the host is no task, so it takes --network.
 func TestNoExampleGivesATaskANetworkByAWord(t *testing.T) {
 	check := func(name, text string) {
 		text = regexp.MustCompile(`\\\n\s*`).ReplaceAllString(text, " ")

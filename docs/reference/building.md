@@ -105,7 +105,7 @@ The first build fetches the crates that `tether/Cargo.lock` names.
 Two sets of tests need the host:
 
 - The scripts of `tether/tests/host` need rootless podman, and no realm can run them.
-- The test of two machines needs KVM: `nix build .#checks.x86_64-linux.rasta-two-machines`.
+- The test of two machines needs KVM: `nix build .#checks.x86_64-linux.sealab-tether-two-machines`.
 
 `tether/docs/reference.md`, "Tests", says how to run them.
 
@@ -113,19 +113,19 @@ A change says which tests it needs:
 
 - A change of `tether/` alone runs the tests of `sealab-tether`.
 - A change of Go alone does not run them.
-- A change of the way that the Runner calls `sealab-tether` runs the Go tests with `SEALAB_TEST_RASTA` set to the built binary.
+- A change of the way that the Runner calls `sealab-tether` runs the Go tests with `SEALAB_TEST_TETHER` set to the built binary.
 
-When `SEALAB_TEST_RASTA` names the program `sealab-tether`, by an absolute path, the tests of `internal/runner` start real tasks with tethers (`tether_podman_test.go`).
+When `SEALAB_TEST_TETHER` names the program `sealab-tether`, by an absolute path, the tests of `internal/runner` start real tasks with tethers (`tether_podman_test.go`).
 Without it, they skip.
 One of them reaches `example.com` and `example.org`.
 The binary that Cargo builds runs the `nft` and the `ip` of the host.
 
 ```
-SEALAB_TEST_RASTA=$PWD/tether/target/release/sealab-tether go test ./internal/runner/
+SEALAB_TEST_TETHER=$PWD/tether/target/release/sealab-tether go test ./internal/runner/
 ```
 
 `tether/` stands alone: its build and its tests read no file outside it.
-`nix build .#rasta` checks this, because it builds and tests `sealab-tether` with no other file of the repository.
+`nix build .#sealab-tether` checks this, because it builds and tests `sealab-tether` with no other file of the repository.
 Without Nix, a copy of the directory does the same, where `DIR` is a path that does not exist:
 
 ```
@@ -148,7 +148,7 @@ nix run . -- help
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package holds the binary and the link `git-remote-sealab`.
-The package `rasta` holds the program that makes the network of a task with tethers, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Tethers").
+The package `sealab-tether` holds the program that makes the network of a task with tethers, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Tethers").
 It is a dynamic binary from `tether/` alone, and its build runs the tests of `tether/` (see "sealab-tether").
 
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
@@ -198,7 +198,7 @@ It is the check `switch` of the flake, and a build of the Nix daemon runs it in 
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.
 
-`tether/tests/vm/two-machines.nix` is the check `rasta-two-machines` of the flake (see "sealab-tether").
+`tether/tests/vm/two-machines.nix` is the check `sealab-tether-two-machines` of the flake (see "sealab-tether").
 
 - The source of a Go binary is `go.mod`, `go.sum`, `changes.go`, `CHANGES.md`, `cmd`, `internal` and `service`, and the version of its package holds the day of the flake's tree.
   So a new commit builds the binary of a service again when it changes one of these files, `flake.lock` or the build in `nix/packages.nix`, or has a new day.

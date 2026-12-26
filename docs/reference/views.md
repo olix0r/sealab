@@ -206,7 +206,7 @@ The count of the section and its folded line are of the tethers, and not of the 
 
 **The sections `refused` and `opened`** show what the task opened and what was refused.
 For a task that `Show` gives tethers for, and for no other, the view reads `Output` of `/sys/task` with the stream `tether`, `lines` 1000 and `follow`.
-Each line is one JSON object of `rasta` ("The facts" in `tether/docs/reference.md`).
+Each line is one JSON object of `sealab-tether` ("The facts" in `tether/docs/reference.md`).
 One line of a section is one place: the name or the address, the port, the `proto` and the direction.
 It has the time of the last fact, the count of facts as `12×`, and the place; the newest is the first.
 The count of a line of `opened` is that of its `open` facts, or of its `close` facts when they are more.
@@ -214,7 +214,7 @@ The lines do not move while the person has the selection in the section: a new p
 A place is `NAME:PORT` when the fact has a name, and `NAME` for a refused lookup.
 Otherwise it is `ADDR:PORT`, with an address of IPv6 in brackets, and the last column has the name when an earlier `resolve` of the task gave that address for one name alone.
 A fact with no port has the place `ADDR`, and a fact that came in has `in` before its place.
-A line of `refused` gives the `why`: `no-allowance` shows as `no tether`, and any other as `rasta` wrote it, with a space for each `-`.
+A line of `refused` gives the `why`: `no-allowance` shows as `no tether`, and any other as `sealab-tether` wrote it, with a space for each `-`.
 A line of `opened` gives the path of the tether that has the `allowance` of the fact as a rule, the first by name when two tethers have it, and the sums of `up` and `down` of its `close` facts.
 A `resolve` alone opens nothing and makes no line.
 The folded line of each section has the count of places and the first of them that fit.
@@ -224,9 +224,9 @@ A name and an address in a fact are text that the task chose: they have the boun
 
 The count of a section ends with `+` when the view knows that the section can lack a place, and its last lines say why.
 On a host whose Runner has an `--output-limit` below its default of 1 MiB, an answer can lack older facts, and the view does not say so.
-The facts that `rasta` left out show as `7 refusals left out` or `3 openings left out`.
-A count of lookups that `rasta` left out shows nowhere: its one effect is that the name beside an address can be missing, and a count with an unknown `of` counts in `N lines not read`.
-The refusals left out can include lookups in the facts of an earlier `rasta`, which wrote one count for both.
+The facts that `sealab-tether` left out show as `7 refusals left out` or `3 openings left out`.
+A count of lookups that `sealab-tether` left out shows nowhere: its one effect is that the name beside an address can be missing, and a count with an unknown `of` counts in `N lines not read`.
+The refusals left out can include lookups in the facts of an earlier `sealab-tether`, which wrote one count for both.
 A section holds at most 256 places; past that the oldest go, and the last line says `N places left out`.
 A read that begins with 1,000 lines, or with nearly 1 MiB of them, can lack older ones, and each section says `older facts not read`.
 A line that is no JSON, has more than 64 KiB or has an `ev` that the view does not know counts in `N lines not read`, and stops nothing.

@@ -146,7 +146,7 @@ func TestTheStartLineNamesTheAddress(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is missing")
 	}
-	for address, want := range map[string]bool{"host.rasta.internal": true, "": false} {
+	for address, want := range map[string]bool{"host.sealab.internal": true, "": false} {
 		dir := t.TempDir()
 		key := filepath.Join(dir, "key")
 		for _, f := range []string{key, filepath.Join(dir, "known_hosts")} {

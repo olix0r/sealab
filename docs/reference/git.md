@@ -124,16 +124,16 @@ bin/sealab realm new git-sealab --image svc=git --tether /git \
   --volume git.sealab.key:key:ro --volume git.sealab.state:state
 bin/sealab daemon new sealab --realm git-sealab --serve git.sealab svc -- \
   --name git.sealab --key /vol/key/key --state /vol/state \
-  --remote src@localhost:sealab.git --address host.rasta.internal --allow 'refs/heads/dev/*'
+  --remote src@localhost:sealab.git --address host.sealab.internal --allow 'refs/heads/dev/*'
 bin/sealab realm bind --bind git.sealab=git-sealab/git.sealab
 ```
 
 - The tether reaches port 22 of the host and nothing else.
-  The task finds the host under `host.rasta.internal`, so `--address` gives SSH that name, and the remote stays as it is written.
+  The task finds the host under `host.sealab.internal`, so `--address` gives SSH that name, and the remote stays as it is written.
 - For a remote on another host, give the tether that host, as `out tcp to example.org:22`, and give no `--address`.
 - Two services do not share a state: stop the unit before the daemon starts.
 - The realm holds the key, so give it no other name and no other task.
-- A host without `rasta` gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
+- A host without `sealab-tether` gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
 
 ## The key of SSH
 

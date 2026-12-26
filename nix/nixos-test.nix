@@ -306,10 +306,11 @@ pkgs.testers.runNixOSTest {
         (self.lib.fragments.openai { secret = "/var/lib/sealab/secrets/openai"; })
         (self.lib.fragments.antigravity { secret = "/var/lib/sealab/secrets/antigravity"; })
       ];
-      # With `rasta`, each service has a tether of its own and no network. The
+      # With `sealab-tether`, each service has a tether of its own and no network. The
       # provider is the stand-in on the machine's `localhost`, which a task
       # with a tether finds at 10.255.255.1.
-      services.sealab.rasta = packages.rasta;
+      # The earlier name of `tetherPackage`, which goes on working.
+      services.sealab.rasta = packages.sealab-tether;
       services.sealab.tethers."/net/openai" = "out tcp to host:18080";
       services.sealab.tethers."/net/antigravity" = "out tcp to host:18080";
       services.sealab.realms.svc.realms.openai.daemons.openai.args = pkgs.lib.mkAfter [
@@ -618,7 +619,7 @@ pkgs.testers.runNixOSTest {
         assert "/v1/responses" in calls and "sealabtask" in calls, calls
         assert "Bearer sk-made-up-for-the-test" in calls, calls
 
-    with subtest("a fragment gives its service a tether when the description has rasta"):
+    with subtest("a fragment gives its service a tether when the description has sealab-tether"):
         # Each of the three daemons has the tether of its own realm alone.
         # `svc` was there before, for the git service, which keeps its network.
         rules = {"openai": "out tcp to host:18080", "antigravity": "out tcp to host:18080", "antigravity-login": "out tls to oauth2.googleapis.com:443"}

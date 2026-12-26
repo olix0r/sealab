@@ -161,7 +161,7 @@ func TestTheHelpsSayWhatATetherIs(t *testing.T) {
 		{"realm new", realmNewHelp, "A task of the realm whose start gives no network has the realm's tethers."},
 		{"realm bind", realmBindHelp, "--tether NAME[=SOURCE]"},
 		{"realm bind", realmBindHelp, `For the root, SOURCE is the text of one tether: one rule or more, with ";" between two`},
-		{"realm bind", realmBindHelp, "rasta checks each new or changed text, so a host with no rasta refuses it."},
+		{"realm bind", realmBindHelp, "sealab-tether checks each new or changed text, so a host with no sealab-tether refuses it."},
 		{"realm bind", realmBindHelp, "sealab realm bind --tether /llm='out tls to api.anthropic.com:443'"},
 		{"realm bind", realmBindHelp, "A task of the realm whose start gives no network has the realm's tethers."},
 		{"realm bind", realmBindHelp, "devices, attributes and tethers is taken at any time"},

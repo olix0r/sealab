@@ -1,8 +1,8 @@
-# A test that boots two machines of NixOS: `host` has sealab with `rasta`, and
+# A test that boots two machines of NixOS: `host` has sealab with `sealab-tether`, and
 # `peer` is another machine on its network. It holds what an `in` rule
 # admits to a daemon of a realm when the peer comes from outside the host.
-# `rasta` has a test of its own for each source and each family; this one
-# holds that sealab gives `rasta` the text, and that the firewall of the
+# `sealab-tether` has a test of its own for each source and each family; this
+# one holds that sealab gives `sealab-tether` the text, and that the firewall of the
 # machine stays the operator's.
 #
 # `nix build .#checks.x86_64-linux.tethers` runs it, and needs KVM.
@@ -66,7 +66,7 @@ pkgs.testers.runNixOSTest {
     # machine starts.
     systemd.targets.network-online.wantedBy = [ "multi-user.target" ];
     services.sealab.enable = true;
-    services.sealab.rasta = packages.rasta;
+    services.sealab.tetherPackage = packages.sealab-tether;
     services.sealab.realms.first.images = [ "base" ];
   };
   # Two private addresses, and one that is `public`.
@@ -126,7 +126,7 @@ pkgs.testers.runNixOSTest {
         facts = sealab(f"task output --tether --realm door {task}")
         assert '"addr":"192.168.1.77"' in facts and '"ev":"refuse"' in facts, facts
 
-    with subtest("a text that rasta refuses is refused, with its path"):
+    with subtest("a text that sealab-tether refuses is refused, with its path"):
         refused = sealab("realm bind --tether /bad='in tcp 8081 from any'", check=False)
         assert "/bad" in refused and "sealab-tether" in refused, refused
 

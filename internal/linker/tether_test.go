@@ -481,8 +481,8 @@ func TestTheDescriptionsSayTheTethers(t *testing.T) {
 			text["task "+e.Name+" "+name] = p.Description
 		}
 	}
-	if !strings.Contains(text["Bind"], "when a call adds or changes a tether on a host with no rasta") {
-		t.Errorf("Bind does not say what a host with no rasta refuses")
+	if !strings.Contains(text["Bind"], "when a call adds or changes a tether on a host with no sealab-tether") {
+		t.Errorf("Bind does not say what a host with no sealab-tether refuses")
 	}
 	for where, want := range map[string]string{
 		"the service":            "A task of the realm whose start gives no network has the realm's tethers",
@@ -490,7 +490,7 @@ func TestTheDescriptionsSayTheTethers(t *testing.T) {
 		"the task service":       "A start that gives none gives the task the realm's tethers",
 		"task Spawn network":     "When absent, the task has its realm's tethers",
 		"task NewDaemon network": "each task has the tethers that the realm holds at its start",
-		"task Spawn":             "the host has no rasta",
+		"task Spawn":             "the host has no sealab-tether",
 		"List":                   "with tethered when it holds a tether now",
 		"task List":              "A task that started with a tether has tethered",
 		"task ListDaemons":       "with tethered when its start names no network and its realm holds a tether",

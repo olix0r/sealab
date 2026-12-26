@@ -551,10 +551,10 @@ The rules of a word, of a missing word, of a realm below and of the bound of 16 
 
 A realm holds *tethers* for the network.
 A tether is a path with a text of one or more *rules*.
-A rule is one line of rasta's language, such as `out tls to api.example.com:443`.
+A rule is one line of sealab-tether's language, such as `out tls to api.example.com:443`.
 An operator splits a tether when a part of it is lent alone.
 A task of the realm whose start names no network has the realm's tethers, and reaches what they lead to and nothing else.
-`rasta` calls a rule an allowance, and the network that it makes an island.
+`sealab-tether` calls a rule an allowance, and the network that it makes an island.
 
 | The realm's tethers | The start names a network | The task has |
 |---|---|---|
@@ -569,7 +569,7 @@ A task of the realm whose start names no network has the realm's tethers, and re
 - The tethers of a task are those of its start.
   A changed or a removed tether is refused while a task runs.
   An added tether reaches the next task, and not one that runs.
-- On a host with no `rasta`, the start of a task that has tethers gets the Runner's `unavailable`, and starts nothing.
+- On a host with no `sealab-tether`, the start of a task that has tethers gets the Runner's `unavailable`, and starts nothing.
   A daemon waits and tries again, as after any start that fails.
 - A realm that holds a prefix only to lend it on gives each tether below it to its own tasks too.
 - A realm that holds a network word too has a way beside its tethers: each start in it can name the word.
@@ -605,8 +605,8 @@ A maker lends a realm's tethers in the member `tethers` of `/sys/realm/New` and 
   The text of a tether has no bound of its own: 64 rules of 1024 bytes, with `; ` between two, bound it.
 - The Linker does not judge the language of a rule.
   A `Bind` of the root that adds a tether, or changes a text, has the Runner check the rules of each such path, in one call for each path, before it writes a record.
-  A rule that `rasta` refuses gets `invalid_argument`, with the path of the tether, the rule and the reason of `rasta`.
-  On a host with no `rasta`, such a `Bind` gets the Runner's `unavailable`.
+  A rule that `sealab-tether` refuses gets `invalid_argument`, with the path of the tether, the rule and the reason of `sealab-tether`.
+  On a host with no `sealab-tether`, such a `Bind` gets the Runner's `unavailable`.
   A `Bind` that only removes tethers, or that touches none, asks nothing, so an operator can clear the tethers on such a host.
   A restore asks nothing, so the Linker starts on such a host, and holds what it held.
 - A realm below the root takes a path of the realm above as the source.

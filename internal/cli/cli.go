@@ -138,7 +138,8 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, and the bound of an answer with the end of its log")
-	rasta := fs.String("rasta", "", "the absolute path of rasta on the host, which makes a task's network from its tethers; without it, no task starts with tethers")
+	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which makes a task's network from its tethers; without it, no task starts with tethers; --rasta is its earlier name")
+	rasta := fs.String("rasta", "", "the earlier name of --sealab-tether")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
 	cat := fs.String("cat", "/usr/bin/cat", "the path of cat on the host, with which a task's logger copies the task's standard error to the journal")
 	journalctl := fs.String("journalctl", "/usr/bin/journalctl", "the path of journalctl on the host, with which the Runner reads a task's log from the journal")
@@ -164,8 +165,15 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	if !filepath.IsAbs(*podman) {
 		return fail(fmt.Errorf("--podman %q is not an absolute path", *podman))
 	}
-	if *rasta != "" && !filepath.IsAbs(*rasta) {
-		return fail(fmt.Errorf("--rasta %q is not an absolute path", *rasta))
+	tetherFlag, tether := "--sealab-tether", *sealabTether
+	if *rasta != "" {
+		if tether != "" {
+			return fail(errors.New("--rasta is the earlier name of --sealab-tether: keep --sealab-tether alone"))
+		}
+		tetherFlag, tether = "--rasta", *rasta
+	}
+	if tether != "" && !filepath.IsAbs(tether) {
+		return fail(fmt.Errorf("%s %q is not an absolute path", tetherFlag, tether))
 	}
 	if !filepath.IsAbs(*systemdCat) {
 		return fail(fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat))
@@ -185,14 +193,14 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 		return fail(fmt.Errorf("the realms directory %s is not a directory", *realms))
 	}
 	return &runner.Runner{
-		Podman:      *podman,
-		Rasta:       *rasta,
-		Realms:      *realms,
-		Output:      *output,
-		OutputLimit: *limit,
-		SystemdCat:  *systemdCat,
-		Cat:         *cat,
-		Journalctl:  *journalctl,
+		Podman:       *podman,
+		SealabTether: tether,
+		Realms:       *realms,
+		Output:       *output,
+		OutputLimit:  *limit,
+		SystemdCat:   *systemdCat,
+		Cat:          *cat,
+		Journalctl:   *journalctl,
 	}, *socket, *cgroup, nil
 }
 

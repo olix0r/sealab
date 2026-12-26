@@ -32,7 +32,7 @@ An update without Nix has these steps, in the directory of the checkout.
 2. Get the new code with `git pull`, and build the binary: `CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`.
 3. Run `bin/sealab skill changes`, and do what a Do part asks for before the restart.
 4. Build the images again: `localhost/sealab:dev`, which the two units run, `localhost/sealab-base:dev`, and each other that `podman images` lists and you built.
-5. Copy `units/sealab-runner.container` and `units/sealab-linker.container` to `~/.config/containers/systemd/`, and put back what you had added to them, such as `--rasta PATH`.
+5. Copy `units/sealab-runner.container` and `units/sealab-linker.container` to `~/.config/containers/systemd/`, and put back what you had added to them, such as `--sealab-tether PATH`.
 6. Print the unit of each service of the host again with `bin/sealab host unit` and the options of its install, and keep the old unit until the new one runs: it shows the image, the secret and the network.
 7. Run `systemctl --user daemon-reload`, then `systemctl --user restart sealab-runner sealab-linker`, and restart each service of the host.
    The restart ends each `sealab task run` without `--detach`: wait for those first, or tell who runs them.
@@ -41,22 +41,34 @@ An update without Nix has these steps, in the directory of the checkout.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
 
-## 2026-12-26: rasta comes with sealab
+## 2026-12-26: `rasta` is `sealab-tether`, and comes with sealab
 
 ### New
 
-The source of `rasta`, the program that makes the network of a task with tethers, is in this repository, in `tether/`, and it has the name `sealab-tether`.
-One checkout, or one input of a flake, gives both programs.
+The program that makes the network of a task with tethers has the name `sealab-tether`, and its source is in this repository, in `tether/`.
+A task finds its host as `host.sealab.internal`.
 
 ### Do
 
-Only a host that has `--rasta` in its Runner's unit does this.
+Only a host that has `--rasta` in its Runner's unit, or `services.sealab.rasta` in its description, does this, but for the last line.
 Without Nix, run `cargo install --locked --path tether` in the checkout, with Rust 1.87 or later.
-In the line `Exec=` of `sealab-runner.container`, give `--rasta` the path of the new binary, then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-runner`.
-This command takes the place of each `cargo install --git` of `rasta` in an older entry: the repository that they name gets no more changes.
-With a flake, `nix flake update sealab` brings it, and `services.sealab.rasta` stays as it is.
-With Nix and no flake, set `services.sealab.rasta` to `sealab.packages.rasta`, which `default.nix` now gives, in place of a package of your own.
-If your flake sets an input of `sealab.inputs.rasta`, take that line out: the input is gone.
+In the line `Exec=` of `sealab-runner.container`, put `--sealab-tether PATH` in place of `--rasta PATH`, with the path of the new program, then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-runner`.
+When a task with tethers has started with it, `cargo uninstall rasta` takes the old program away.
+A task that runs keeps the network that the old program made, and needs that file no more: restart no daemon for this.
+This takes the place of each `cargo install --git` of `rasta` in an older entry: the repository that they name gets no more changes.
+With Nix, run `nix flake update sealab`, and write `services.sealab.tetherPackage = sealab.packages.${system}.sealab-tether;` in place of `services.sealab.rasta`.
+With Nix and no flake, the package is `sealab.packages.sealab-tether`, which `default.nix` gives.
+A package of your own needs `bin/sealab-tether`.
+If your flake sets `sealab.inputs.rasta`, take that line out, also when you use no tether: the input is gone.
+
+### Stop using
+
+`--rasta`, `services.sealab.rasta`, `packages.rasta` and the name `host.rasta.internal` go on working.
+
+### Going back
+
+An older Runner knows `--rasta` alone: put that word back in the unit, with the path of the new program or of the old one.
+With Nix, write `services.sealab.rasta` with `packages.rasta` again: an older module has no `tetherPackage`.
 
 ## 2026-12-26: `sealab version` says which build a binary is
 

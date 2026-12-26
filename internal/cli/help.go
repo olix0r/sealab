@@ -125,12 +125,13 @@ Options:
                                     WORD=WORD
   --tether NAME[=SOURCE]            the realm holds at the path NAME what SOURCE
                                     gives. A tether is a path with a text of
-                                    one or more rules, each a line of rasta's
-                                    language. SOURCE of --tether is a path of
-                                    the realm above, and a prefix gives each
-                                    tether below it, also one that is added
-                                    later. A task of the realm whose start
-                                    gives no network has the realm's tethers.
+                                    one or more rules, each a line of the
+                                    language of sealab-tether. SOURCE of
+                                    --tether is a path of the realm above, and a
+                                    prefix gives each tether below it, also one
+                                    that is added later. A task of the realm
+                                    whose start gives no network has the
+                                    realm's tethers.
                                     --tether NAME is short for --tether
                                     NAME=NAME
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
@@ -339,8 +340,9 @@ Options:
                                     a rule that is added is a change of the
                                     tether. A task of the realm whose start
                                     gives no network has the realm's tethers.
-                                    rasta checks each new or changed text, so a
-                                    host with no rasta refuses it.
+                                    sealab-tether checks each new or changed
+                                    text, so a host with no sealab-tether
+                                    refuses it.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the

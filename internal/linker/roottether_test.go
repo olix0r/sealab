@@ -55,12 +55,12 @@ func TestARefusalOfATetherNamesItsPath(t *testing.T) {
 	before := readRecordMap(t, l, rootRecordID)
 	fr.checkFault = func(text string) error {
 		if text == "out bad" {
-			return service.Errorf(service.InvalidArgument, `"out bad" is no rule: rasta does not read it`)
+			return service.Errorf(service.InvalidArgument, `"out bad" is no rule: sealab-tether does not read it`)
 		}
 		return nil
 	}
 	m := refused(t, root, `{"tethers":{"/good":"out good","/llm":"out bad"}}`)
-	for _, want := range []string{"/llm", "rasta does not read it"} {
+	for _, want := range []string{"/llm", "sealab-tether does not read it"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("the refusal %q lacks %q", m, want)
 		}
@@ -74,17 +74,17 @@ func TestARefusalOfATetherNamesItsPath(t *testing.T) {
 	}
 }
 
-// With no rasta a Bind that adds a tether gets the Runner's line. One that
+// With no sealab-tether a Bind that adds a tether gets the Runner's line. One that
 // only removes, or that touches none, passes: an operator clears tethers on a
-// host that lost rasta.
-func TestAHostWithNoRastaRemovesTethersAndAddsNone(t *testing.T) {
+// host that lost sealab-tether.
+func TestAHostWithNoSealabTetherRemovesTethersAndAddsNone(t *testing.T) {
 	fr := newFakeRunner()
 	_, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
-	fr.checkFault = func(string) error { return service.Errorf(service.Unavailable, noRasta) }
+	fr.checkFault = func(string) error { return service.Errorf(service.Unavailable, noSealabTether) }
 	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"tethers":{"/b":"out b"}}`)
 	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
-	if m := messageOf(a); m != noRasta {
-		t.Errorf("the message is %q, want %q", m, noRasta)
+	if m := messageOf(a); m != noSealabTether {
+		t.Errorf("the message is %q, want %q", m, noSealabTether)
 	}
 	wantTethers(t, root, "", "/a=out a")
 	giveRoot(t, root, `"images":{"other":"localhost/other"}`)
@@ -155,13 +155,13 @@ func TestTheRunnerJudgesAnInboundTether(t *testing.T) {
 }
 
 // A restore asks the Runner nothing, so a Linker starts on a host with no
-// rasta and holds what it held.
+// sealab-tether and holds what it held.
 func TestARestoreAsksNothingOfTheRunner(t *testing.T) {
 	fr := newFakeRunner()
 	l, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
 	newTetherRealm(t, root, "top", `{"/a":"/a"}`)
 	fr.asked()
-	fr.checkFault = func(string) error { return service.Errorf(service.Unavailable, noRasta) }
+	fr.checkFault = func(string) error { return service.Errorf(service.Unavailable, noSealabTether) }
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}

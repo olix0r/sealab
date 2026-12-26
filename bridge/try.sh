@@ -65,7 +65,7 @@ step sealab realm new try-us/peers --image base --tether /bridge --volume bridge
 key_us=$(step sealab task run --realm try-us/peers base -- $bridge key --key /vol/bridge/us.key)
 # A tethered task finds the host under this name, and the bridge takes an
 # address.
-host=$(step sealab task run --realm try-us/peers base -- python3 -c 'import socket; print(socket.gethostbyname("host.rasta.internal"))')
+host=$(step sealab task run --realm try-us/peers base -- python3 -c 'import socket; print(socket.gethostbyname("host.sealab.internal"))')
 
 step sealab daemon new bridge --realm try-apple/us base -- \
   $bridge --key /vol/bridge/apple.key --peer "$key_us" --connect /run/sealab/sealab.sock --port "$PORT" >/dev/null

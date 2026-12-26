@@ -104,18 +104,18 @@ func TestTheRootRefusesATextThatIsNoListOfRules(t *testing.T) {
 	wantTethers(t, root, "", "/kept=out kept", "/long="+long+"; out b")
 }
 
-// The refusal of rasta names the path and the one rule that it refuses.
+// The refusal of sealab-tether names the path and the one rule that it refuses.
 func TestARefusalOfARuleNamesThePathAndTheRule(t *testing.T) {
 	fr := newFakeRunner()
 	_, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
 	fr.checkFault = func(text string) error {
 		if text == "out bad" {
-			return service.Errorf(service.InvalidArgument, `%q is no rule: rasta does not read it`, text)
+			return service.Errorf(service.InvalidArgument, `%q is no rule: sealab-tether does not read it`, text)
 		}
 		return nil
 	}
 	m := refused(t, root, `{"tethers":{"/llm":"out good; out bad; out c"}}`)
-	if want := `the source of /llm: "out bad" is no rule: rasta does not read it`; m != want {
+	if want := `the source of /llm: "out bad" is no rule: sealab-tether does not read it`; m != want {
 		t.Errorf("the message is %q, want %q", m, want)
 	}
 	wantTethers(t, root, "", "/a=out a")

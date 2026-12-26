@@ -35,7 +35,7 @@ const (
 
 	// tetherStepTimeout bounds each step of the stop of a network's unit,
 	// which begins when the task's unit has ended: SIGTERM, SIGKILL, the
-	// command after the end, and SIGTERM and SIGKILL to what remains. rasta
+	// command after the end, and SIGTERM and SIGKILL to what remains. sealab-tether
 	// ends within two seconds of SIGTERM.
 	tetherStepTimeout = 5 * time.Second
 

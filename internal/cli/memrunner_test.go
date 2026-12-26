@@ -179,7 +179,7 @@ type memTask struct {
 	dropped    int64
 	errOut     []byte
 	errDropped int64
-	// facts is what rasta said of the task's tethers, the stream tether.
+	// facts is what sealab-tether said of the task's tethers, the stream tether.
 	facts []byte
 }
 

@@ -348,11 +348,11 @@ func TestUnbindThatPassesTheBoundOfRulesIsRefused(t *testing.T) {
 }
 
 // A removal of the root asks the Runner nothing, so it works on a host with no
-// rasta.
+// sealab-tether.
 func TestUnbindOfARootTetherAsksTheRunnerNothing(t *testing.T) {
 	fr := newFakeRunner()
 	_, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a", "/b": "out b"})
-	fr.checkFault = func(string) error { return service.Errorf(service.Unavailable, noRasta) }
+	fr.checkFault = func(string) error { return service.Errorf(service.Unavailable, noSealabTether) }
 	fr.asked()
 	unbound(t, root, "", `{"tethers":["/a"]}`)
 	if got := fr.asked(); len(got) != 0 {

@@ -248,7 +248,7 @@ let
       ]
     )
     # sealab-tether is no program of the host: its package is in the store.
-    + lib.optionalString (cfg.rasta != null) "--rasta ${cfg.rasta}/bin/sealab-tether ";
+    + lib.optionalString (cfg.tetherPackage != null) "--sealab-tether ${cfg.tetherPackage}/bin/sealab-tether ";
 
   linkerText = unitText "sealab-linker.container" { };
   runnerText = unitText "sealab-runner.container" {
@@ -292,8 +292,8 @@ in
 rec {
   assertions = [
     {
-      assertion = cfg.rasta != null || (cfg.tethers == { } && lib.all (r: r.realm.tethers == [ ]) stated);
-      message = "services.sealab: the description states a tether, and `rasta` makes its network: set `services.sealab.rasta`.";
+      assertion = cfg.tetherPackage != null || (cfg.tethers == { } && lib.all (r: r.realm.tethers == [ ]) stated);
+      message = "services.sealab: the description states a tether, and `sealab-tether` makes its network: set `services.sealab.tetherPackage`.";
     }
     {
       assertion = lib.all (text: rules text != "") (lib.attrValues cfg.tethers);

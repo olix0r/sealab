@@ -79,9 +79,9 @@
 
       # What `from` admits to a port of an `in` allowance of sealab-tether, from
       # a second machine (`tether/tests/vm/two-machines.nix`).
-      checks.x86_64-linux.rasta-two-machines = import ./tether/tests/vm/two-machines.nix {
+      checks.x86_64-linux.sealab-tether-two-machines = import ./tether/tests/vm/two-machines.nix {
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
-        tether = self.packages.x86_64-linux.rasta;
+        tether = self.packages.x86_64-linux.sealab-tether;
       };
 
       # The queue of the unit of a switch, with a program in place of

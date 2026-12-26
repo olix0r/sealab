@@ -257,11 +257,11 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "sealab: unavailable: the Runner do
 [ "$(tethers tether-silent "tether /net/git '$rules'")" = 1 ] || fail "tether-silent: the call did not fail" "$state/messages"
 [ "$(grep -c '^--tether=' "$state/calls")" = 10 ] || fail "tether-silent: the call was not made ten times" "$state/calls"
 
-# Rules that rasta refuses end the call at once, with the refusal.
+# Rules that sealab-tether refuses end the call at once, with the refusal.
 case_of tether-refused '{}' '{}'
-echo "sealab: invalid_argument: rasta refuses it" > "$state/refusals"
+echo "sealab: invalid_argument: sealab-tether refuses it" > "$state/refusals"
 [ "$(tethers tether-refused "tether /net/git '$rules'")" = 1 ] || fail "tether-refused: the call did not fail" "$state/messages"
-grep -q "rasta refuses it" "$state/messages" || fail "tether-refused: the refusal is not printed" "$state/messages"
+grep -q "sealab-tether refuses it" "$state/messages" || fail "tether-refused: the refusal is not printed" "$state/messages"
 [ "$(wc -l < "$state/calls")" = 1 ] || fail "tether-refused: the call was made again" "$state/calls"
 
 # The root holds the tether: with these rules in silence, and with others with

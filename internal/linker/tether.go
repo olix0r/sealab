@@ -154,7 +154,7 @@ func newTethers(old, tethers map[string]string) []string {
 // and the paths that it asked about. It asks the rules of one path in each
 // call, so that a refusal names its path, and the Runner names the rule. A Bind
 // that adds and changes nothing asks nothing, so it passes on a host with no
-// rasta. The caller holds no lock of the Linker: the Runner starts a unit.
+// sealab-tether. The caller holds no lock of the Linker: the Runner starts a unit.
 func (l *Linker) checkNew(ctx context.Context, tethers map[string]string) (map[string]string, []string, error) {
 	// The bounds of the Linker come first: they need no Runner, and they
 	// bound the calls.

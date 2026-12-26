@@ -20,10 +20,10 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// These tests start tasks that have tethers, with real units, podman and rasta. The
-// variable rastaProgram names rasta on the host, and without it each test
-// skips.
-const rastaProgram = "SEALAB_TEST_RASTA"
+// These tests start tasks that have tethers, with real units, podman and
+// sealab-tether. The variable tetherProgram names sealab-tether on the host,
+// and without it each test skips.
+const tetherProgram = "SEALAB_TEST_TETHER"
 
 // A tether that leads to nothing that a test asks for, and the start of the
 // line that says that the end of the task's network ended the task.
@@ -32,28 +32,29 @@ const (
 	tetherEnded = "sealab: the network of this task ended ("
 )
 
-// testTether is testPodman with a Runner that has rasta.
+// testTether is testPodman with a Runner that has sealab-tether.
 func testTether(t *testing.T) *podmanEnv {
 	t.Helper()
-	rasta := os.Getenv(rastaProgram)
-	if rasta == "" {
-		t.Skipf("%s is not set", rastaProgram)
+	program := os.Getenv(tetherProgram)
+	if program == "" {
+		t.Skipf("%s is not set", tetherProgram)
 	}
-	if !filepath.IsAbs(rasta) {
-		t.Fatalf("%s=%q is not an absolute path", rastaProgram, rasta)
+	if !filepath.IsAbs(program) {
+		t.Fatalf("%s=%q is not an absolute path", tetherProgram, program)
 	}
 	e := testPodman(t)
-	e.r.Rasta = rasta
+	e.r.SealabTether = program
 	return e
 }
 
-// takes fails the test unless rasta takes each text, so that a text of a test
-// that is not of rasta's language reads as that, and not as a fault of a task.
+// takes fails the test unless sealab-tether takes each text, so that a text of
+// a test that is not of its language reads as that, and not as a fault of a
+// task.
 func (e *podmanEnv) takes(t *testing.T, texts ...string) {
 	t.Helper()
 	for _, text := range texts {
-		if out, err := exec.Command(e.podman, "unshare", e.r.Rasta, "check", "--allow", text).CombinedOutput(); err != nil {
-			t.Fatalf("rasta refuses the text %q: %v: %s", text, err, out)
+		if out, err := exec.Command(e.podman, "unshare", e.r.SealabTether, "check", "--allow", text).CombinedOutput(); err != nil {
+			t.Fatalf("sealab-tether refuses the text %q: %v: %s", text, err, out)
 		}
 	}
 }
@@ -116,9 +117,9 @@ func wantStatus(t *testing.T, task Task, state string, status int) {
 	}
 }
 
-// The rows of rasta's RFC 0002, "What the container must be", as the container
+// The rows of sealab-tether's RFC 0002, "What the container must be", as the container
 // reads them.
-func TestTheContainerWithTethersIsWhatRastaNeeds(t *testing.T) {
+func TestTheContainerWithTethersIsWhatSealabTetherNeeds(t *testing.T) {
 	t.Parallel()
 	e := testTether(t)
 	e.takes(t, quietTether)
@@ -159,7 +160,7 @@ func TestTheContainerWithTethersIsWhatRastaNeeds(t *testing.T) {
 			t.Errorf("the task's network namespace is %s, and that of its tethers %s", got, want)
 		}
 	})
-	t.Run("the only resolver is rasta's, with no search", func(t *testing.T) {
+	t.Run("the only resolver is sealab-tether's, with no search", func(t *testing.T) {
 		var servers []string
 		for _, line := range rows["resolv"] {
 			f := strings.Fields(line)
@@ -179,19 +180,23 @@ func TestTheContainerWithTethersIsWhatRastaNeeds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		named := false
+		var named []string
 		for _, line := range rows["hosts"] {
 			f := strings.Fields(line)
 			if len(f) < 2 {
 				continue
 			}
-			named = named || f[0] == tetherHost && slices.Contains(f[1:], "host.rasta.internal")
+			if f[0] == tetherHost {
+				named = append(named, f[1:]...)
+			}
 			if ip := net.ParseIP(f[0]); ip != nil && !ip.IsLoopback() && f[0] != tetherHost && strings.Contains(string(host), f[0]) {
 				t.Errorf("the task's hosts has the host's line %q", line)
 			}
 		}
-		if !named {
-			t.Errorf("no line names host.rasta.internal: %q", rows["hosts"])
+		for _, name := range []string{"host.sealab.internal", "host.rasta.internal"} {
+			if !slices.Contains(named, name) {
+				t.Errorf("no line names %s: %q", name, rows["hosts"])
+			}
 		}
 	})
 	t.Run("the processes are the task's own", func(t *testing.T) {
@@ -223,7 +228,7 @@ func TestTheContainerWithTethersIsWhatRastaNeeds(t *testing.T) {
 			t.Errorf("the task's uid_map is %q, and podman's %q", got, want)
 		}
 	})
-	t.Run("the open descriptors are a quarter of rasta's", func(t *testing.T) {
+	t.Run("the open descriptors are a quarter of sealab-tether's", func(t *testing.T) {
 		want := strconv.Itoa(containerFiles)
 		if soft, hard := one(t, "soft"), one(t, "hard"); soft != want || hard != want {
 			t.Errorf("the limits are %s and %s, want %s", soft, hard, want)
@@ -300,7 +305,7 @@ func TestARemoveOfARealmWithATaskWithTethersLeavesNothing(t *testing.T) {
 	e.assertNothingLeft(t, h, container{})
 }
 
-// rasta killed while the task runs ends the task, and the log says so.
+// sealab-tether killed while the task runs ends the task, and the log says so.
 func TestAKilledTethersUnitEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 	t.Parallel()
 	e := testTether(t)
@@ -331,7 +336,7 @@ func TestAKilledTethersUnitEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 		killed++
 	}
 	if killed == 0 {
-		t.Fatalf("no process rasta is in %s", e.names.tether(id))
+		t.Fatalf("no process sealab-tether is in %s", e.names.tether(id))
 	}
 	wantStatus(t, e.waitState(t, id, StateFailed, 30*time.Second), StateFailed, 137)
 	e.logWith(t, id, tetherEnded)
@@ -353,7 +358,7 @@ func portInUse(t *testing.T) (tether, says string) {
 }
 
 // A network that does not start gives a task that runs and fails, with the
-// reason of rasta in its log.
+// reason of sealab-tether in its log.
 func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 	t.Parallel()
 	e := testTether(t)
@@ -362,7 +367,7 @@ func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 	for name, c := range map[string]struct {
 		text, says string
 		// break, when set, makes the directory of the tethers one in
-		// which rasta can make no file.
+		// which sealab-tether can make no file.
 		breaks bool
 	}{
 		"a port in use":         {text: port, says: inUse},
@@ -515,7 +520,7 @@ func TestARunnerThatStartsLeavesATaskWithTethersAndSeesItsEnd(t *testing.T) {
 	e.stopWatch()
 
 	old := e.r
-	r := &Runner{Manager: old.Manager, Podman: old.Podman, Rasta: old.Rasta, Realms: old.Realms, Watcher: old.Watcher, Output: old.Output,
+	r := &Runner{Manager: old.Manager, Podman: old.Podman, SealabTether: old.SealabTether, Realms: old.Realms, Watcher: old.Watcher, Output: old.Output,
 		SystemdCat: old.SystemdCat, Cat: old.Cat, Journalctl: old.Journalctl, names: old.names}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

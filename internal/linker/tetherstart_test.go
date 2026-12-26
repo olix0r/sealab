@@ -140,11 +140,11 @@ func TestAnAddedTetherReachesTheNextTask(t *testing.T) {
 	wantStart(t, fr, "the next task", "", []string{"out tcp to more.example:1", anthropicOut, openaiOut})
 }
 
-const noRasta = "this host has no rasta, so no task starts with tethers"
+const noSealabTether = "this host has no sealab-tether, so no task starts with tethers"
 
 func refuseTethers(in runner.StartInput) error {
 	if len(in.Tethers) > 0 {
-		return service.Errorf(service.Unavailable, noRasta)
+		return service.Errorf(service.Unavailable, noSealabTether)
 	}
 	return nil
 }
@@ -155,8 +155,8 @@ func TestTheRefusalOfTethersReachesTheCaller(t *testing.T) {
 	fr.onStart = refuseTethers
 	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"isle","image":"img"}`)
 	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
-	if m := messageOf(a); m != noRasta {
-		t.Errorf("the message is %q, want %q", m, noRasta)
+	if m := messageOf(a); m != noSealabTether {
+		t.Errorf("the message is %q, want %q", m, noSealabTether)
 	}
 }
 

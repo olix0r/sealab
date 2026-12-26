@@ -446,10 +446,10 @@ let
   # lock file of `tether/`. It is a dynamic binary of `pkgs`. The build runs
   # the tests of the package. The source is `tether/` alone: this build and
   # its tests hold that nothing in `tether/` reads a file outside it.
-  rastaManifest = (lib.importTOML ../tether/Cargo.toml).package;
-  rasta = pkgs.rustPlatform.buildRustPackage {
-    pname = rastaManifest.name;
-    version = rastaManifest.version;
+  tetherManifest = (lib.importTOML ../tether/Cargo.toml).package;
+  sealab-tether = pkgs.rustPlatform.buildRustPackage {
+    pname = tetherManifest.name;
+    version = tetherManifest.version;
     src = lib.fileset.toSource {
       root = ../tether;
       fileset = lib.fileset.unions [
@@ -466,8 +466,12 @@ let
     # sealab-tether makes the island with `ip` and `nft`. The wrapper puts
     # these two first on PATH, so a host needs neither. podman stays the
     # host's: sealab-tether joins the host's containers, and builds none.
+    # The program keeps its own name in `libexec`, which the kernel shows:
+    # `wrapProgram` would make it `.sealab-tether-wrapped`.
     postInstall = ''
-      wrapProgram $out/bin/sealab-tether --prefix PATH : ${
+      mkdir $out/libexec
+      mv $out/bin/sealab-tether $out/libexec/sealab-tether
+      makeWrapper $out/libexec/sealab-tether $out/bin/sealab-tether --prefix PATH : ${
         lib.makeBinPath [
           pkgs.iproute2
           pkgs.nftables
@@ -525,7 +529,8 @@ in
   };
 
   packages = {
-    inherit sealab rasta;
+    inherit sealab sealab-tether;
+    rasta = lib.warn "sealab: the package `rasta` has the name `sealab-tether` now" sealab-tether;
     sealab-bridge = bridge;
     default = sealab;
 

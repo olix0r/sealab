@@ -11,7 +11,7 @@
 - A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`), as ext4, XFS, Btrfs and tmpfs can.
 - For the service of a model: its key, and the host's certificate authorities, by default `/etc/ssl/certs/ca-certificates.crt`.
 - For the image for the work alone: a static `jj` ("The images").
-- For tethers alone, which give a task its network: Linux 6.12 or later and, without Nix, `nft`, `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `rasta` ("Tethers").
+- For tethers alone, which give a task its network: Linux 6.12 or later and, without Nix, `nft`, `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `sealab-tether` ("Tethers").
 
 sealab runs on a host with systemd 259 and podman 5.7, and older versions are not tested.
 
@@ -73,10 +73,10 @@ When a unit does not start, `journalctl --user -u sealab-linker` or `journalctl 
 ### Tethers
 
 A task gets a network from the *tethers* of its realm: the network reaches only what they lead to (`docs/reference/realms.md`, "A realm's tethers").
-The program `rasta` makes that network, and needs Linux 6.12 or later (`uname -r` shows the version).
-`rasta` calls a rule of a tether an allowance, and the network that it makes an island.
+The program `sealab-tether` makes that network, and needs Linux 6.12 or later (`uname -r` shows the version).
+`sealab-tether` calls a rule of a tether an allowance, and the network that it makes an island.
 A task has tethers when its start names no network and its realm holds them.
-A host without `rasta` runs each task of a realm with no tether, and each task that names a network.
+A host without `sealab-tether` runs each task of a realm with no tether, and each task that names a network.
 There, a task that needs a tether does not start, and a `realm bind` of the root that adds or changes a tether is refused.
 
 Without Nix, the host needs `nft` and `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) to build `sealab-tether` from `tether/`.
@@ -89,7 +89,7 @@ cargo install --locked --path tether
 It puts the binary at `~/.cargo/bin/sealab-tether`, unless your Cargo says another place.
 The first build fetches the crates that `tether/Cargo.lock` names.
 
-Then add `--rasta PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, where PATH is the absolute path of `sealab-tether` on the host, such as `/home/me/.cargo/bin/sealab-tether`.
+Then add `--sealab-tether PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, where PATH is the absolute path of `sealab-tether` on the host, such as `/home/me/.cargo/bin/sealab-tether`.
 Start the Runner again:
 
 ```
@@ -97,10 +97,10 @@ systemctl --user daemon-reload
 systemctl --user restart sealab-runner
 ```
 
-With Nix, give the option `services.sealab.rasta` the package of this flake, which holds `nft` and `ip`:
+With Nix, give the option `services.sealab.tetherPackage` the package of this flake, which holds `nft` and `ip`:
 
 ```
-services.sealab.rasta = sealab.packages.${pkgs.stdenv.hostPlatform.system}.rasta;
+services.sealab.tetherPackage = sealab.packages.${pkgs.stdenv.hostPlatform.system}.sealab-tether;
 ```
 
 #### The first tether
@@ -115,7 +115,7 @@ bin/sealab realm remove web
 bin/sealab realm unbind --tether /web
 ```
 
-On a host without `rasta`, such as one with a kernel before Linux 6.12, `docs/reference/realms.md`, "Networks of the host", gives the network that a task can name.
+On a host without `sealab-tether`, such as one with a kernel before Linux 6.12, `docs/reference/realms.md`, "Networks of the host", gives the network that a task can name.
 
 ### An agent with a model
 
@@ -369,7 +369,7 @@ in
 ```
 
 `sealab.homeModules.default` is the module of home-manager, `sealab.packages` holds the packages, and `sealab.lib` holds `fragments` and `shellImage`.
-`sealab.packages.rasta` holds `rasta`, with the `nft` and the `ip` that it runs: give it to `services.sealab.rasta` ("Tethers").
+`sealab.packages.sealab-tether` holds `sealab-tether`, with the `nft` and the `ip` that it runs: give it to `services.sealab.tetherPackage` ("Tethers").
 `pkgs` is a nixpkgs with the Go that `go.mod` names: today the unstable channel alone holds it, and `flake.lock` names a revision that builds.
 
 ### A description of the root
@@ -381,7 +381,7 @@ A service is a daemon in a realm, and the options state one with the members of 
 |---|---|
 | `images.WORD` | A word of the root for an image, from a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one. The image has a name that begins with a host, such as `localhost/NAME`, and a stated `tag` |
 | `networks.WORD`, `devices.WORD` | A word of the root for a network or a device, with its source of the host |
-| `tethers."/PATH"` | A tether of the root, with its rules, with `;` between two. It needs `services.sealab.rasta` |
+| `tethers."/PATH"` | A tether of the root, with its rules, with `;` between two. It needs `services.sealab.tetherPackage` |
 | `directories.NAME` | A volume of a directory of the host |
 | `services."/PATH"` | A service of the root, with the local path `./REALM/NAME` that leads down to its daemon |
 | `realms.NAME` | A realm below the root |
@@ -414,12 +414,12 @@ The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry ser
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
 
-With `services.sealab.rasta = sealab.packages.x86_64-linux.rasta;`, the service reaches the host of its provider and no other, through a tether; without it, the service has the network `inet`, which is the whole connection of the host.
+With `services.sealab.tetherPackage = sealab.packages.x86_64-linux.sealab-tether;`, the service reaches the host of its provider and no other, through a tether; without it, the service has the network `inet`, which is the whole connection of the host.
 
 - The same holds for each service of a fragment, and for `git` when you state its rules (below). The tether of the service `NAME` is `/net/NAME` of the root, that of the renewal of a login is `/net/NAME-login`, and `sealab realm show` prints their rules.
-- **A daemon that is there keeps its network**, on a host that had it before `rasta` was set, or before the fragments stated a tether: a switch gives the realm the tether and leaves the daemon. The journal of `sealab-apply` names each such daemon, with the command that replaces it. `antigravity` has two: its service, and `renew` in `svc/antigravity-login`.
-- When you take `rasta` away again, replace each such daemon in the same way: a daemon made with a tether starts no task without `rasta`.
-- With `rasta`, the inference fragments give the root no word for a network. State each one that a realm of your own takes, in `services.sealab.networks` (`docs/reference/realms.md`, "Networks of the host").
+- **A daemon that is there keeps its network**, on a host that had it before `sealab-tether` was set, or before the fragments stated a tether: a switch gives the realm the tether and leaves the daemon. The journal of `sealab-apply` names each such daemon, with the command that replaces it. `antigravity` has two: its service, and `renew` in `svc/antigravity-login`.
+- When you take `sealab-tether` away again, replace each such daemon in the same way: a daemon made with a tether starts no task without `sealab-tether`.
+- With `sealab-tether`, the inference fragments give the root no word for a network. State each one that a realm of your own takes, in `services.sealab.networks` (`docs/reference/realms.md`, "Networks of the host").
 
 The fragment `openai` states the inference service for OpenAI in the same form, for the harness Codex (`docs/reference/inference.md`, "The OpenAI service"):
 
@@ -493,8 +493,8 @@ The fragment `git` states the git service for one remote, so that a task with no
 - `secret` is a directory of the host that holds the private key of SSH in the file `key`, of mode 0600, and the remote's host key in the file `known_hosts` (`docs/reference/git.md`, "The key of SSH"). A remote that needs no key, such as a public one over HTTPS, takes no `secret`. The service takes no other credential: put no password and no token in the URL, because each value of the description is in the store, and the fragment refuses a URL with a password, and a URL of HTTP with a user part.
 - `state` is a directory of the host for the service's copy of the remote. Make it before the switch, with `install -d -m 700`: a switch makes no directory of the host. A `state` or a `secret` that is not there ends the unit before it makes a daemon, also the daemons of the other fragments. Each use of the fragment has a `state` of its own.
 - `allow` holds the patterns of the refs that a task may push. With none, the service pushes no ref.
-- `tether` holds the rules that reach the remote, with `;` between two, such as `tether = "out tls to example.org:443"`, or `"out tcp to example.org:22"` for a remote over SSH. It needs `services.sealab.rasta`, and the build fails without it. A remote can redirect git to another host, and then both need a rule: `https://tangled.org` does. `sealab task output --tether` of the daemon's task names each host that it was refused.
-- `network` is the word of the root for a network that reaches the remote, by default the one that each fragment uses without `rasta`. The service has it when you state no `tether`, also with `rasta`. For a remote on the host itself, state a word of a network with the option `-T,22` (`docs/reference/realms.md`, "Networks of the host").
+- `tether` holds the rules that reach the remote, with `;` between two, such as `tether = "out tls to example.org:443"`, or `"out tcp to example.org:22"` for a remote over SSH. It needs `services.sealab.tetherPackage`, and the build fails without it. A remote can redirect git to another host, and then both need a rule: `https://tangled.org` does. `sealab task output --tether` of the daemon's task names each host that it was refused.
+- `network` is the word of the root for a network that reaches the remote, by default the one that each fragment uses without `sealab-tether`. The service has it when you state no `tether`, also with `sealab-tether`. For a remote on the host itself, state a word of a network with the option `-T,22` (`docs/reference/realms.md`, "Networks of the host").
 - `name` is the name of the service, by default `git`, and `realm` the name of its realm below `svc`, by default the same. A name of a service with a dot or an upper-case letter is no name of a realm, so give `realm` beside it. `anthropic` takes the two in the same way.
 
 A switch then makes the realm `svc/git` with a daemon that serves `git`, gives the root the service `/git`, and gives the root the words `git`, for the image of the service, and `work`, for the image of the agents with `git`, `jj` and `patch`. Without `tether` and `network`, the root also gets that default word.
@@ -672,7 +672,7 @@ After the build, run `bin/sealab skill changes`, and read down to that heading.
 Do each Do part at the step that it names, from the oldest to the newest.
 
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
-When `CHANGES.md` says so, build `rasta` again with the command of "Tethers".
+When `CHANGES.md` says so, build `sealab-tether` again with the command of "Tethers".
 Then copy the units again and restart them:
 
 ```
@@ -681,7 +681,7 @@ systemctl --user daemon-reload
 systemctl --user restart sealab-runner sealab-linker
 ```
 
-The copy drops a `--rasta PATH` that you added to `sealab-runner.container` ("Tethers"): add it again before the reload.
+The copy drops a `--sealab-tether PATH` that you added to `sealab-runner.container` ("Tethers"): add it again before the reload.
 
 For each service of the host, print its unit again with `sealab host unit` into its file, as at its install, run `systemctl --user daemon-reload` again, and restart the service.
 

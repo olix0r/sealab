@@ -265,8 +265,8 @@ Three things follow from the table:
   A second task of the realm that starts while the first runs fails, and its log names the port.
   Such a tether belongs in a realm of one daemon.
 
-A host needs the program `rasta` for tethers (see `docs/reference/install.md`, "Tethers").
-The root has `rasta` check the rules of each text that a `Bind` adds or changes, so a `Bind` that does either is refused on a host without it.
+A host needs the program `sealab-tether` for tethers (see `docs/reference/install.md`, "Tethers").
+The root has `sealab-tether` check the rules of each text that a `Bind` adds or changes, so a `Bind` that does either is refused on a host without it.
 A `Bind` that only removes tethers is taken there.
 
 The text of an `in` rule ends in its source, after `from`:
@@ -283,7 +283,7 @@ The source of a UDP datagram can be forged, so the program in the task must auth
 
 ### Tethers from the root to a task
 
-This example runs on a host with `rasta` and the base image of `docs/reference/install.md`, "Install":
+This example runs on a host with `sealab-tether` and the base image of `docs/reference/install.md`, "Install":
 
 ```
 bin/sealab realm bind --image base=localhost/sealab-base:dev
@@ -305,7 +305,7 @@ The tether stays in the root: `realm unbind --tether /providers/example` takes i
 
 A tunnel to Cloudflare needs more than one place, and no part of that need is lent alone.
 So one tether holds the rules.
-This example runs on a host with `rasta` and the base image of `docs/reference/install.md`, "Install":
+This example runs on a host with `sealab-tether` and the base image of `docs/reference/install.md`, "Install":
 
 ```
 bin/sealab realm bind --image base=localhost/sealab-base:dev
@@ -320,7 +320,7 @@ bin/sealab realm remove tunnel
 
 ### A daemon that serves a port to a prefix
 
-This example runs on a host with `rasta` and the base image of `docs/reference/install.md`, "Install".
+This example runs on a host with `sealab-tether` and the base image of `docs/reference/install.md`, "Install".
 The daemon serves TCP port 8080 to the addresses of `192.168.1.0/24`:
 
 ```
@@ -337,7 +337,7 @@ The tether `/serve/web` stays in the root, as in the example above.
 ## Networks of the host
 
 Tethers are the way to give a task a network ("A realm's tethers").
-`--network` is for a host without `rasta`, and for tasks that reach each other on a podman network, which no rule of a tether does.
+`--network` is for a host without `sealab-tether`, and for tasks that reach each other on a podman network, which no rule of a tether does.
 A start that names a network has that network, and leaves the realm's tethers aside.
 So a realm that holds a network and a tether is not closed by default: each start in it can name the word.
 

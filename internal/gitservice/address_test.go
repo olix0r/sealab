@@ -66,12 +66,12 @@ func TestTheSSHCommandDialsTheAddress(t *testing.T) {
 		if got := sshCommand(t, s); got != plain {
 			t.Errorf("%s without an address:\n got %s\nwant %s", c.remote, got, plain)
 		}
-		cfg = keyed(t, c.remote, "host.rasta.internal")
+		cfg = keyed(t, c.remote, "host.sealab.internal")
 		if s, err = New(cfg); err != nil {
 			t.Fatalf("%s: %v", c.remote, err)
 		}
 		want := "ssh -F /dev/null -i '" + cfg.Key + "' -o IdentitiesOnly=yes -o UserKnownHostsFile='" + filepath.Join(filepath.Dir(cfg.Key), KnownHosts) + "' -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30" +
-			" -o 'HostName=host.rasta.internal' -o 'HostKeyAlias=" + c.alias + "'"
+			" -o 'HostName=host.sealab.internal' -o 'HostKeyAlias=" + c.alias + "'"
 		if got := sshCommand(t, s); got != want {
 			t.Errorf("%s with an address:\n got %s\nwant %s", c.remote, got, want)
 		}
@@ -117,7 +117,7 @@ func TestSSHReadsTheOptions(t *testing.T) {
 		{"src@box:sealab.git", "src@box", "box", "22"},
 		{"ssh://src@box:2222/sealab.git", "-p 2222 src@box", "[box]:2222", "2222"},
 	} {
-		s, err := New(keyed(t, c.remote, "host.rasta.internal"))
+		s, err := New(keyed(t, c.remote, "host.sealab.internal"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestSSHReadsTheOptions(t *testing.T) {
 			t.Fatalf("ssh -G: %v %s", err, out)
 		}
 		lines := strings.Split(string(out), "\n")
-		for _, want := range []string{"hostname host.rasta.internal", "hostkeyalias " + c.alias, "port " + c.port} {
+		for _, want := range []string{"hostname host.sealab.internal", "hostkeyalias " + c.alias, "port " + c.port} {
 			if !slices.Contains(lines, want) {
 				t.Errorf("%s: ssh -G has no line %q:\n%s", c.remote, want, out)
 			}
@@ -149,7 +149,7 @@ func TestAnAddressThatTheServiceCannotDialIsRefused(t *testing.T) {
 		"/srv/sealab.git", "sealab.git", "./a:b", "file:///srv/sealab.git", "https://box/sealab.git",
 		"git://box/sealab.git", "sealab::git", "ssh://box",
 	} {
-		refused(keyed(t, remote, "host.rasta.internal"), "not over SSH")
+		refused(keyed(t, remote, "host.sealab.internal"), "not over SSH")
 	}
 	for _, address := range []string{
 		"a b", "a'b", "$(id)", "a;b", "a\nb", "-oProxyCommand=id", "a..b", "a-", ".", "host:22", "[::1]",
@@ -162,12 +162,12 @@ func TestAnAddressThatTheServiceCannotDialIsRefused(t *testing.T) {
 		"ssh:///sealab.git", "ssh://bo%78/sealab.git", "ssh://box:a'b/sealab.git", "ssh://box:65536/sealab.git",
 		"[box:2222]:sealab.git", "[fe80::1%';id;']:sealab.git",
 	} {
-		refused(keyed(t, remote, "host.rasta.internal"), "the remote")
+		refused(keyed(t, remote, "host.sealab.internal"), "the remote")
 	}
-	c := keyed(t, "src@box:sealab.git", "host.rasta.internal")
+	c := keyed(t, "src@box:sealab.git", "host.sealab.internal")
 	c.Key = ""
 	refused(c, "--key")
-	for _, address := range []string{"box", "host.rasta.internal", "a-1.example.org.", "192.0.2.1", "::1", "2001:db8::2"} {
+	for _, address := range []string{"box", "host.sealab.internal", "a-1.example.org.", "192.0.2.1", "::1", "2001:db8::2"} {
 		if _, err := New(keyed(t, "src@box:sealab.git", address)); err != nil {
 			t.Errorf("%s: %v", address, err)
 		}

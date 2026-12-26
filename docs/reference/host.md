@@ -37,8 +37,8 @@ The file of a task whose user is not root belongs to a sub-uid of the host user.
 
 ## The files and units of a task's tethers
 
-A task that has tethers has a second unit, `sealab-tether-ID.service`, in its slice, which runs `rasta`.
-`rasta` makes the task's network namespace at `tethers.d/ID`, in the directory of the kept output, with a second file `ID.lock` beside it.
+A task that has tethers has a second unit, `sealab-tether-ID.service`, in its slice, which runs `sealab-tether`.
+`sealab-tether` makes the task's network namespace at `tethers.d/ID`, in the directory of the kept output, with a second file `ID.lock` beside it.
 A second logger, `sealab-tetherlog-ID.service`, copies the facts of the tethers to the journal, with the identifier `tether-ID`.
 `Output` of `tether` reads them as it reads the log.
 A removal of the task removes the two files, and the Runner removes each file of tethers whose task is gone, as it does for the kept output.

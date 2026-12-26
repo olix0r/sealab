@@ -104,6 +104,10 @@ let
   };
 in
 {
+  imports = [
+    (lib.mkRenamedOptionModule [ "services" "sealab" "rasta" ] [ "services" "sealab" "tetherPackage" ])
+  ];
+
   options.services.sealab = {
     enable = lib.mkEnableOption "sealab, with the Linker and the Runner as units of a user";
 
@@ -147,13 +151,13 @@ in
       '';
     };
 
-    rasta = mkOption {
+    tetherPackage = mkOption {
       type = types.nullOr types.package;
       default = null;
-      example = lib.literalExpression "sealab.packages.\${system}.rasta";
+      example = lib.literalExpression "sealab.packages.\${system}.sealab-tether";
       description = ''
-        The package of `rasta`, with `bin/rasta`, which makes the network of a task with tethers.
-        The package holds the `nft` and the `ip` that `rasta` runs. With null,
+        The package of `sealab-tether`, with `bin/sealab-tether`, which makes the network of a task with tethers.
+        The package holds the `nft` and the `ip` that `sealab-tether` runs. With null,
         the Runner starts no task with tethers, and a fragment gives its
         service the network `inet` in place of a tether.
       '';
@@ -248,7 +252,7 @@ in
       };
       description = ''
         The tethers of the root, each a path with its rules, with `;` between
-        two rules. They need the option `rasta`.
+        two rules. They need the option `tetherPackage`.
       '';
     };
 
