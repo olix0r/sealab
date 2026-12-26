@@ -48,6 +48,9 @@ func realmVerbs() []*verb {
 			flags: bindFlags,
 			hints: limitHints,
 		}, realmBindHelp, realmBind},
+		{command{noun: "realm", verb: "unbind",
+			flags: map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag},
+		}, realmUnbindHelp, realmUnbind},
 		{command{noun: "realm", verb: "remove"}, realmRemoveHelp, realmRemove},
 		{command{noun: "realm", verb: "apply",
 			flags: map[string]kind{"print": boolFlag, "check": valueFlag, "replace": boolFlag},
@@ -79,6 +82,20 @@ type realmOut struct {
 	Workdir      string            `json:"workdir,omitempty"`
 	MemoryBytes  *uint64           `json:"memory_bytes,omitempty"`
 	CPUUsec      *uint64           `json:"cpu_usec,omitempty"`
+	Unbound      *unboundOut       `json:"unbound,omitempty"`
+}
+
+// unboundOut is what an answer of Bind with unbind says of what the removal
+// does that the realm does not show.
+type unboundOut struct {
+	Daemons []struct {
+		Daemon string `json:"daemon"`
+		Realm  string `json:"realm"`
+	} `json:"daemons,omitempty"`
+	Uncovered []struct {
+		Name string `json:"name"`
+		To   string `json:"to"`
+	} `json:"uncovered,omitempty"`
 }
 
 // imageOut is an image of a realm or of the root: its word, and the full name
@@ -1020,6 +1037,93 @@ func (c *client) bindRealm(name string, m members, exact bool) ([]byte, func(io.
 		return nil, nil, saysPath(err, m.Bind)
 	}
 	return answer, func(w io.Writer) error { return printRealm(w, &out, name == "", nil) }, nil
+}
+
+// unbindBody is the member unbind of Bind.
+type unbindBody struct {
+	Bind     []string `json:"bind,omitempty"`
+	Images   []string `json:"images,omitempty"`
+	Networks []string `json:"networks,omitempty"`
+	Devices  []string `json:"devices,omitempty"`
+	Tethers  []string `json:"tethers,omitempty"`
+}
+
+func realmUnbind(c *client, a *args) error {
+	names, err := realmArgs(c.cmd, a, false)
+	if err != nil {
+		return err
+	}
+	var keys unbindBody
+	some := false
+	for _, f := range []struct {
+		flag string
+		into *[]string
+	}{{"bind", &keys.Bind}, {"image", &keys.Images}, {"network", &keys.Networks}, {"device", &keys.Devices}, {"tether", &keys.Tethers}} {
+		for _, v := range a.multi[f.flag] {
+			if v == "" {
+				return usagef("--%s is empty: unbind takes a key", f.flag)
+			}
+			if strings.Contains(v, "=") {
+				return usagef("--%s %q has a source: unbind takes a key alone", f.flag, v)
+			}
+			*f.into = append(*f.into, v)
+			some = true
+		}
+	}
+	if !some {
+		return usagef("\"sealab realm unbind\" needs at least one option: --bind, --image, --network, --device or --tether")
+	}
+	unbind := func(name string) ([]byte, func(io.Writer) error, error) {
+		return c.unbindRealm(name, keys)
+	}
+	if len(names) > 1 {
+		return c.printRealms(names, "\n", unbind)
+	}
+	answer, render, err := unbind(names[0])
+	if err != nil {
+		return err
+	}
+	return c.print(answer, render)
+}
+
+// unbindRealm is the realmCall of unbind.
+func (c *client) unbindRealm(name string, keys unbindBody) ([]byte, func(io.Writer) error, error) {
+	in := struct {
+		Realm  string     `json:"realm,omitempty"`
+		Unbind unbindBody `json:"unbind"`
+	}{name, keys}
+	var out realmOut
+	answer, err := c.call(realmService, "Bind", in, &out)
+	var refused *apiError
+	if errors.As(err, &refused) && strings.Contains(refused.Message, `unknown member "unbind"`) {
+		return nil, nil, failf(refused.Code, "the system is older than this sealab and has no unbind: nothing changed")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return answer, func(w io.Writer) error {
+		if err := printRealm(w, &out, name == "", nil); err != nil {
+			return err
+		}
+		return printUnbound(w, out.Unbound)
+	}, nil
+}
+
+// printUnbound prints what a removal does that the realm does not show.
+func printUnbound(w io.Writer, u *unboundOut) error {
+	if u == nil {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("\n")
+	for _, p := range u.Uncovered {
+		fmt.Fprintf(&b, "%s leads to %s now\n", p.Name, p.To)
+	}
+	for _, d := range u.Daemons {
+		fmt.Fprintf(&b, "the next task of the daemon %s in %s has other tethers\n", d.Daemon, d.Realm)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // removeOut is an answer of Remove.

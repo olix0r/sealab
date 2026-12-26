@@ -298,7 +298,8 @@ Options:
                                     match exactly
   --exact                           the realm becomes what realm new with the
                                     same options makes, and what the options do
-                                    not name goes; without it, the rest stays
+                                    not name goes; without it, the rest stays.
+                                    "sealab realm unbind" takes one thing away
   --bind PATH[=SOURCE]              the realm holds SOURCE, and all below it,
                                     at PATH; --bind PATH is short for --bind
                                     PATH=PATH. A bind above or below another
@@ -351,6 +352,45 @@ Options:
                                     tasks together
   --cpus N                          a bound on CPU for all tasks together, in
                                     cores (4, 0.5)
+  --json                            print the result as JSON
+  -h, --help                        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	realmUnbindHelp = `Take away what a realm holds.
+
+Each option names a key, with no SOURCE, and takes that one thing. What none
+names stays. A realm takes all that the call names, or nothing; with several
+NAMEs, each takes it in turn. A key that the realm does not hold is refused. A
+word goes only when no daemon and no running task names it. A tether goes only
+when no running task has it, and a stopped or waiting daemon whose next task
+has other tethers is named. With NAME, a bind goes only when nothing runs that
+reaches its path; with no NAME, a name waits for no task. A realm below that
+would lose what it holds refuses the call, and the message says what to unbind
+there first; but a name of the root goes also while a realm holds it. With no
+NAME, it takes a name that the task's realm made, with --bind alone, or on the
+host a name, a word or a tether of the root. A call asks the Runner nothing.
+
+Examples:
+  sealab realm unbind team --image base
+  sealab realm unbind team --network inet
+  sealab realm unbind --tether /llm
+  sealab realm unbind --bind bot
+
+Usage:
+  sealab realm unbind [options] [NAME]...
+
+Options:
+  -r, --realm NAME                  supply one realm as NAME or with --realm;
+                                    when both are given, their values must
+                                    match exactly
+  --bind PATH                       the bind with the left side PATH, as realm
+                                    show gives it
+  --image WORD                      the image WORD
+  --network WORD                    the network WORD
+  --device WORD                     the device WORD
+  --tether NAME                     the tether whose left side is NAME
   --json                            print the result as JSON
   -h, --help                        print this help
 

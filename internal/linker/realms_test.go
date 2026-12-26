@@ -454,6 +454,7 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	send(root, task+"/Wait", 0)
 	send(root, task+"/Stop", 0)
 	send(root, task+"/Remove", 0)
+	send(root, realm+"/Bind", 1)
 	send(root, realm+"/Remove", 0)
 	for endpoint, x := range examples {
 		if sent[endpoint] != len(x) {

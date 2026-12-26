@@ -595,7 +595,8 @@ An update is `nix flake update sealab` and a switch.
 - A switch that turns `telemetry.enable` off stops the service that the module started, and its unit file goes. The store stays. This is the one thing that a switch stops. The root lists the two names of the service, which do not answer, until the next boot or until you remove their two directories (`docs/reference/telemetry.md`, "The image and the unit").
 - A step back to an older generation is such a switch: it gives the two units the image of that generation, which the store loads again when it was removed. It removes no realm that a newer description made.
 - Before a step back to a Linker that takes no path as the source of a device, take the word of `/dev/kvm` out of the root, and out of the description.
-  End the tasks and stop the daemons that hold it, take the word out of each realm that holds it, and then out of the root, with `sealab realm bind --exact`, which also takes away all else that it does not give.
+  End the tasks and remove the daemons that name it, take the word out of each realm that holds it, and then out of the root, with `sealab realm unbind --device WORD`.
+  `sealab realm unbind NAME --device WORD` takes it out of the realm NAME.
   A Linker that finds the path in the record of the root holds that record: the root binds no name and holds no word and no tether.
   Each realm that takes a word or a tether of the root is then held too, with everything below it, so none of them is served (`docs/realm-contract.md`, "A realm's services").
   Each record stays, so the newer Linker restores them.

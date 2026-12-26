@@ -174,6 +174,7 @@ On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
 Nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below.
 `+"`--exact`"+` replaces.
 Without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+` adds, and `+"`--exact`"+` replaces.
+`+"`sealab realm unbind REALM --image WORD`"+` takes one thing away.
 `+"`sealab realm apply FILE`"+` applies JSON, exact in stated realms; `+"`--replace`"+` replaces daemons; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.

@@ -55,7 +55,7 @@ On the host it acts on the root (see `docs/reference/services.md`, "A name that 
 With `--exact` and no realm named, each inward bind that such a command made and that this one does not give goes; in a realm, the command is refused when a realm below holds it, or holds a path above it that no other bind keeps.
 It is refused too when it moves a bind or takes one away, and a path that a realm at any depth below holds then leads to no server and no set, where it led to one before.
 On the host, each word of the root and each path of its tethers that the command does not give goes too.
-Without `--exact`, nothing takes a bind away (see "A change of a realm").
+Without `--exact`, `realm bind` takes no bind away; `realm unbind` takes one (see "One thing taken away").
 `realm show` gives each left side, its protocol or `-` when it states none, and as `SOURCE` the maker's own path that it leads to.
 It marks a service that does not answer.
 A bind that leads to a set, such as `/telemetry`, has `-` as its `SOURCE`; `--json` gives its right side in `given`.
@@ -168,7 +168,7 @@ A realm has at most 64 images.
 
 `realm bind --image` adds an image, or binds a word that the realm holds to a new source.
 A task already running in the realm can use a new word on its next Run or Spawn.
-Without `--exact`, it takes no image away.
+Without `--exact`, it takes no image away; `realm unbind --image` takes one (see "One thing taken away").
 `realm bind` needs at least one option (see "A change of a realm").
 The same word from the same source changes nothing, and a word that leads to the same full name by another source is taken while tasks run.
 A source of the wrong form returns `invalid_argument`, and a word missing from the immediate parent returns `not_found`.
@@ -339,7 +339,7 @@ bin/sealab realm remove models
 
 The task says `example.com reached` and `example.org not reached`.
 The output with `--tether` lists both names, and `task show` prints `/web` under `TETHER`.
-The tether stays in the root: only `realm bind --exact` takes it away (see "The words of the root").
+The tether stays in the root: `realm unbind --tether /providers/example` takes it away (see "One thing taken away").
 
 ### A tether of more rules than one
 
@@ -444,17 +444,45 @@ It is not one act: a realm that takes the change keeps it when a later one fails
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
 An inward bind stays while its path leads to a name that its last realm serves or to a realm, or while a realm directly below holds it.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
-No flag takes one thing away, such as `--unbind`: it could not say "and nothing else", and a script could not run it again with the same result.
+`realm unbind` takes one thing away, and states nothing else (see "One thing taken away").
 A realm below follows what a name leads to now, because a record holds the source's name and a restart resolves it again.
 A call that only adds binds, attributes, images, networks, devices and tethers that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 A bind above or below another bind of the realm is an exception: it changes where a path leads.
 It waits as any other change does, while a task runs in the realm, or in a realm below that reaches the path.
 A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
 So is a call that gives a path of a tether another source with the same text.
-Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
+Any other call of `realm bind` is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
 A realm below follows: the Linker resolves its binds, images, networks, devices, tethers and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, with a bind of its tethers that gives no path or more than 64 rules of tethers, or with an attribute that the realm above does not hold.
 The message names that realm.
 `docs/realm-contract.md`, "A change of a realm", gives the whole rule.
+
+## One thing taken away
+
+`realm unbind` takes away what its options name, and nothing else:
+
+```
+bin/sealab realm unbind svc --network inet
+bin/sealab realm unbind svc --image old --image older
+bin/sealab realm unbind --tether /net/example/udp1
+```
+
+Each option names a key alone, with no `=SOURCE`: `--bind`, `--image`, `--network`, `--device` or `--tether`.
+`--bind` and `--tether` take the left side of a bind, as `realm show` gives it.
+With no NAME it acts on the caller's own realm, where it takes only inward names, or on the host on the root.
+With several NAMEs, each realm is a call of its own, as for `realm bind`.
+
+A call takes all that it names or nothing, and it refuses a key that the realm does not hold.
+It is refused while something uses what it takes: a word that a daemon or a running task names, a tether that a running task has, and a bind while something runs that reaches it.
+With no NAME, a name waits for no task.
+A realm below that would lose what it holds refuses it, and the message says what to unbind there first; but a name of the root goes also while a realm holds it.
+So a removal goes from the deepest realm up, and on the host the root is last.
+
+The answer says where a path leads now when a longer bind goes and a shorter one gives it.
+It names each stopped or waiting daemon whose next task has fewer tethers, or a tether with another text.
+No call takes one rule out of a tether: `realm bind --tether` with the new text does that.
+
+A system that is older than this `sealab` has no `unbind`: the command says so, and nothing changes.
+`docs/realm-contract.md`, "A removal from a realm", holds the exact rules.
 
 ## A realm's inside as a text
 

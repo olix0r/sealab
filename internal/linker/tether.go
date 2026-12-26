@@ -233,19 +233,20 @@ func resolveTethers(above, binds map[string]string, root bool) (map[string]strin
 	return out, nil
 }
 
-// tethersThrough returns the tethers that the realm r holds when root are the
-// root's. It reads the records from r up and not the held sets: see holdsChanged.
-func tethersThrough(r *child, root map[string]string) (map[string]string, error) {
+// tethersThrough returns the tethers that the realm r holds when at are those of
+// x, a realm at or above r, or of the root for a nil x. It reads the records
+// from r up and not the held sets: see holdsChanged.
+func tethersThrough(r, x *child, at map[string]string) (map[string]string, error) {
+	if r == x {
+		return at, nil
+	}
 	// A realm with no bind holds nothing, whatever is wrong above it.
 	if len(r.rec.Tethers) == 0 {
 		return nil, nil
 	}
-	above := root
-	if r.parent != nil {
-		var err error
-		if above, err = tethersThrough(r.parent, root); err != nil {
-			return nil, err
-		}
+	above, err := tethersThrough(r.parent, x, at)
+	if err != nil {
+		return nil, err
 	}
 	return resolveTethers(above, r.rec.Tethers, r.parent == nil)
 }

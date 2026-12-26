@@ -150,6 +150,13 @@ func (l *Linker) beginStart(c *child) error {
 	if !l.liveLocked(c.parent) {
 		return errClosed
 	}
+	// A Bind can have taken a word of a daemon since newDaemon read it. From
+	// here on, the daemon is in l.launching, and each Bind sees it.
+	if c.isDaemon() {
+		if err := checkDaemonWords(c.parent, c.rec); err != nil {
+			return err
+		}
+	}
 	if err := l.uniqueLocked(c); err != nil {
 		return err
 	}

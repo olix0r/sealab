@@ -99,7 +99,7 @@ func verbNames(noun string) string {
 // nounOf names the noun that a word that is no noun belongs to, when the
 // word is a verb or a plural. A verb of no one noun has the empty name.
 var nounOf = map[string]string{
-	"new": "", "bind": "realm", "apply": "realm",
+	"new": "", "bind": "realm", "unbind": "realm", "apply": "realm",
 	"list": "", "ls": "", "show": "", "remove": "",
 	"output": "task", "stop": "task", "ps": "task",
 	"describe": "service", "call": "service",

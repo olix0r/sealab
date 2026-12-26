@@ -79,6 +79,9 @@ func (l *Linker) setLimitsBack(ctx context.Context, x *child) {
 // limit of the realm back from the first unlock to the end of the work: the
 // slice then keeps the limits of the Bind whose record wins.
 func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in bindInput) (realmOutput, error) {
+	if in.Unbind != nil {
+		return l.unbind(ctx, caller, callerRealm, in)
+	}
 	if in.Realm == "" {
 		if err := l.bindOwn(ctx, caller, in); err != nil {
 			return realmOutput{}, err
@@ -336,25 +339,43 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 		}
 		return err
 	}
+	part := ""
+	if x != nil {
+		part = x.part
+	}
+	if err := l.commitOwn(x, rec, bound, below); err != nil {
+		return err
+	}
+	if !maps.Equal(own, old.Own) {
+		l.log.Info("names bound", slog.String("realm", id), slog.String("name", part), slog.Any("names", in.Bind.logValue()), slog.Bool("exact", in.Exact))
+	}
+	return nil
+}
+
+// commitOwn writes rec, the record of the caller's own realm x, or of the root
+// for a nil x, and puts in place the binds bound, and below, the new held set
+// of each realm that a change of the root's words or tethers reaches. Of a
+// realm, rec gives the inward names alone. The caller holds l.mu.
+func (l *Linker) commitOwn(x *child, rec record, bound map[string]paths.Bind, below map[*child]*held) error {
+	id, set := RootRealm, l.root.held
+	if x != nil {
+		id, set = x.id, x.held
+	}
 	if err := l.writeRecord(rec); err != nil {
 		l.log.Error("a Bind cannot be recorded", slog.String("realm", id), slog.Any("error", err))
 		return errNotRecorded
 	}
-	part := ""
 	h := set.load()
 	w := h.heldWords
 	if x != nil {
-		x.rec.Own, part = own, x.part
+		x.rec.Own = rec.Own
 	} else {
 		l.rootRec, w = rec, heldWords{rec.Images, rec.Networks, rec.Devices, rec.Tethers}
-		maps.DeleteFunc(l.hidden, func(name string, _ bool) bool { _, ok := own[name]; return !ok })
+		maps.DeleteFunc(l.hidden, func(name string, _ bool) bool { _, ok := rec.Own[name]; return !ok })
 	}
 	set.store(bound, w, h.volumes...)
 	for c, h := range below {
 		c.held.p.Store(h)
-	}
-	if !maps.Equal(own, old.Own) {
-		l.log.Info("names bound", slog.String("realm", id), slog.String("name", part), slog.Any("names", in.Bind.logValue()), slog.Bool("exact", in.Exact))
 	}
 	return nil
 }
@@ -553,8 +574,8 @@ func holdsChanged(r *child, old, next heldWords) bool {
 		return false
 	}
 	if !maps.Equal(old.tethers, next.tethers) {
-		before, errBefore := tethersThrough(r, old.tethers)
-		after, errAfter := tethersThrough(r, next.tethers)
+		before, errBefore := tethersThrough(r, nil, old.tethers)
+		after, errAfter := tethersThrough(r, nil, next.tethers)
 		if errBefore != nil || errAfter != nil || !subsetOf(before, after) {
 			return true
 		}

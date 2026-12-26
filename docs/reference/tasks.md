@@ -78,10 +78,10 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   A realm stays until its maker removes it, or until the realm that it is below goes.
   `sealab realm remove NAME` stops every task that runs in it and in every realm below it, waits for them, removes the realms with every ended task, and with `--json` gives how many of each.
   When not every stop has landed, it prints `realm NAME removing`: the removal goes on, and the names are free already.
-- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `/sys/task`, every verb of `volume` needs `/sys/volume`, and `realm new`, `list`, `show NAME`, `bind`, `remove`, `explain` and `apply` need `/sys/realm`.
+- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `/sys/task`, every verb of `volume` needs `/sys/volume`, and `realm new`, `list`, `show NAME`, `bind`, `unbind`, `remove`, `explain` and `apply` need `/sys/realm`.
   `realm apply FILE` needs `/sys/task` too to make or replace a daemon, and `/sys/volume` to make a volume.
   When a command needs a system service that the caller's own realm lacks, the CLI reports the missing service.
-  A task that holds `/sys/realm` adds to its own realm, and takes from it, only an inward name, with `realm bind` and no realm named (see `docs/realm-contract.md`, "A change of a realm").
+  A task that holds `/sys/realm` adds to its own realm, and takes from it, only an inward name, with `realm bind` or `realm unbind` and no realm named (see `docs/realm-contract.md`, "A change of a realm" and "A removal from a realm").
 - **A restart.** A restart of the Linker restores each realm and task from its record.
 - **A reboot.** A realm comes back after a reboot of the host, and no task does: see "A reboot".
 - **The Runner's view.** A realm is a slice with no unit, whose description marks it as a realm with no task; a task is a unit in a slice of its own.
@@ -299,7 +299,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   A stop of a daemon that is stopped and a start of a daemon that is not change nothing, and they are no error.
 - `daemon remove` stops the task of the daemon and removes it with its ended tasks.
   `realm remove` removes the daemons of the realm too.
-  A change of a realm that is refused while a task runs is refused while a daemon in it, or in a realm below it, is not stopped, and the message names the daemon.
+  A change of a realm with `realm bind` that is refused while a task runs is refused while a daemon in it, or in a realm below it, is not stopped, and the message names the daemon; `realm unbind` has rules of its own (see `docs/reference/realms.md`, "One thing taken away").
 - A realm holds at most 64 ended tasks of each daemon, apart from the tasks of every other daemon and of the realm itself.
 - `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it; in `top` a daemon whose task starts or runs has one row, with the use of that task, and the tasks that the task ran under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.

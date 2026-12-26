@@ -608,6 +608,16 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	return l.daemonAnswer(caller, c, runs), nil
 }
 
+// checkDaemonWords refuses the record rec of a daemon in the realm x when x
+// does not hold a word that it names.
+func checkDaemonWords(x *child, rec record) error {
+	if _, err := imageOf(x, rec.Word); err != nil {
+		return err
+	}
+	_, _, err := x.held.load().use(rec.Network, rec.DeviceWords)
+	return err
+}
+
 // imageOf returns the full name that the word of the images of the realm x
 // leads to, or the refusal that Spawn gives.
 func imageOf(x *child, word string) (string, error) {

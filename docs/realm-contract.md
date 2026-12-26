@@ -191,7 +191,7 @@ A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which bin
 - The root holds tethers too, each path with its text, and each realm takes a path of its source ("A realm's tethers").
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
   A bind that the realm made for itself is the exception: a maker does not replace a served name, and replaces an inward bind only by another one, with `exact` ("A change of a realm").
-  Without `exact`, it takes nothing away. With `exact`, what the call does not name goes, but for some inward names ("A change of a realm").
+  Without `exact`, it takes nothing away. With `exact`, what the call does not name goes, but for some inward names ("A change of a realm"). With `unbind`, what the call names goes ("A removal from a realm").
   Among tethers, a longer bind can take a tether from a shorter one also without `exact` ("A realm's tethers").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
   A prefix of the tethers is the exception: a realm below that takes a prefix gains each tether that a `Bind` adds below it ("A realm's tethers").
@@ -628,8 +628,9 @@ A change of a realm's tethers takes the rule of a word of the root, so a realm b
 
 - An added tether is taken at any time, and each realm below that takes a prefix above it gains it.
   One case differs: while a task still runs in a realm whose removal has not landed, and the realm's tethers do not resolve, each change of the root's tethers is refused.
-- A changed text, such as one with an added rule, and a path that goes, is refused with `invalid_argument` while a task runs or starts, or a daemon is not stopped, in a realm, at any depth, that holds the path.
-  A `Bind` that names a realm follows "A change of a realm": it changes the tethers of that realm only while no task runs or starts in the realm or below it, and no daemon there is not stopped, unless it only adds.
+- Without `unbind`, a changed text, such as one with an added rule, and a path that goes, is refused with `invalid_argument` while a task runs or starts, or a daemon is not stopped, in a realm, at any depth, that holds the path.
+  A `Bind` that names a realm follows "A change of a realm": without `unbind`, it changes the tethers of that realm only while no task runs or starts in the realm or below it, and no daemon there is not stopped, unless it only adds.
+  With `unbind`, a path goes by the rules of "A removal from a realm".
 - A change after which a bind of a realm below gives no path, or a realm below holds more than 64 rules, is refused, and the message names that realm.
   A removal below a prefix that keeps another tether is taken, and each realm below then holds less.
 - A restore resolves the tethers of each realm again, and holds a realm with a bind that gives no path.
@@ -782,6 +783,7 @@ These have no `given`:
 
 `/sys/realm/Bind` changes a realm in place.
 It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max` and `cpu_max`, and `attrs`, and the member `exact`.
+It takes the member `unbind` too, alone or with `realm`, and "A removal from a realm" gives the rules of such a call.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 
 - A call whose result differs from the realm only in added binds, added attributes, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
@@ -795,7 +797,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A realm below reaches the path by a bind of a path at, above or below it, through the binds of each realm between.
   In each of these realms a longer bind takes its paths from a shorter one, so a realm behind such a longer bind does not reach them.
   The refusal and its message are those of the next point.
-- Any other call is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it, and when a daemon there is not stopped.
+- Any other call without `unbind` is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it, and when a daemon there is not stopped.
   A task runs when it has not ended, or when it has ended in the Linker and the Runner's stop has not landed. A task starts while its `Run` or `Spawn` is in flight.
   The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that is not stopped by its name. Nothing changes.
   A daemon that is stopped does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
@@ -809,6 +811,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A realm below that a `New` is making follows too.
   A New whose realm above changed after New read it, and before the new realm began, is refused with `unavailable`, and makes nothing.
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
+  A call with `unbind` takes no other member ("A removal from a realm").
   A call from a task that does not hold `/sys/realm` answers `not_found`.
   A call that gives another member answers `invalid_argument`, and the message names the member.
 - Each bind of such a `Bind` has the form `/PATH=./REALM/.../NAME2`.
@@ -820,7 +823,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A bind of a realm, its own or its maker's, is no source: a path whose way lands on one answers `invalid_argument` ("A realm's services").
   A realm of the path that is not there, or a last realm that serves no `NAME2` and has no realm `NAME2`, answers `not_found`, and the message says which.
   A right side that is not of the form `./REALM/.../NAME2`, or a left side that is no path for a realm to own, answers `invalid_argument`.
-- Such a `Bind` without `exact` only adds.
+- Such a `Bind` without `exact` and without `unbind` only adds.
   A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon or task serves, and an inward name, also one with the empty target.
   So does a path that is above or below the left side of any bind of the realm, or of another path of the same call.
   For the root, a `NAME` that a service of the host's directory has, up or down, answers `already_exists` too.
@@ -857,6 +860,51 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A call that changes no limit is taken meanwhile.
 - A `Bind` is recorded before it answers. One that cannot be recorded answers `internal`, and nothing changes.
   Once a `Bind` is recorded, it answers with no error, and a protocol or a task that cannot be read then is not in the answer; for a `Bind` with no `realm`, neither are the names and the volumes that cannot be listed then.
+
+## A removal from a realm
+
+The member `unbind` of `/sys/realm/Bind` takes away what it names, and nothing else.
+It is an object with the members `bind`, `images`, `networks`, `devices` and `tethers`, each a list of keys.
+It stands alone in its call, with `realm` or without: another member, `exact` included, gets `invalid_argument`, and so does an `unbind` that names nothing.
+
+- A key of `bind` is the left side of a bind of the realm's maker or of an inward name, as `Show` gives it.
+  A key of `tethers` is the left side of a bind of tethers, or with no `realm` on the host the path of a tether of the root.
+  A key of the other members is a word.
+- A name or a path that the realm has only through a shorter bind is no key of its own.
+- A key that the realm does not hold gets `not_found`.
+  The message names each such key, and the left side of a shorter bind: for a bind, the one that is above it, and for a tether, the one that gives the realm a tether at the path or below it.
+- The call takes all that it names or nothing.
+  What it does not name stays in the record as it was.
+- A tether goes whole.
+  No call takes one rule out of it: a `Bind` with the new text does that.
+- A name that a daemon or a task of the realm serves is no bind, and gets `invalid_argument`.
+- With `realm`, an inward name goes only when it serves nothing: its path leads to no name that its last realm serves and to no realm, or for the empty target no daemon or task of the realm serves it.
+- With no `realm`, the call follows `exact`.
+  An inward name with the empty target stays, and its key gets `invalid_argument`.
+  In a realm it takes only inward names of the realm, and on the host also the words, the tethers and the inward names of the root.
+  It gives no right that a `Bind` with `exact` does not give.
+- A realm directly below that would lose what it holds refuses the call with `invalid_argument`, but a name of the root goes also while a realm holds it.
+  The message names each such realm and each left side or word to take away there first.
+  Of a realm that a restart held, the call sees the binds alone: one that the realm needs refuses the call, and the message names the path and not the realm.
+  A word or a tether that such a realm needs can go, and the realm then stays held.
+- The other rules of a change of a realm hold too: a realm at any depth below that would lose something, the volume service without the realm service, and more than 64 rules of tethers in a realm refuse the call.
+
+The call is refused with `invalid_argument` while something uses what it takes away, and the message names one user.
+
+- A word is used by a daemon, in any state, and by a task that runs or starts, in the realm or below it, whose word leads through it.
+  A task that runs and gives the word at a later `Run` or `Spawn` gets `not_found`.
+- A tether is used by a task that runs or starts when a path of the task's record is gone from the task's realm after the call, or leads to another text.
+  The comparison is of paths and texts, and not of rules.
+  A start with no network that has not recorded its tethers has each tether of its realm.
+  A daemon that is stopped or waiting does not hinder the call: the answer names it.
+- With `realm`, a bind is used while a task runs or starts, or a daemon is not stopped, in the realm or in a realm below that reaches the path.
+  With no `realm`, a name does not wait, as for `exact`.
+
+A removal can add to a realm: a longer bind that goes uncovers a shorter one, which can give a path another text, or more rules.
+The answer has the member `unbound` when the removal does what the record does not show.
+`uncovered` gives each path of a bind that went and that a shorter bind gives now, with `name` and `to`.
+`daemons` gives each daemon whose start names no network and whose next task has fewer tethers, or a tether with another text, with `daemon` and `realm`.
+A removal asks the Runner nothing.
 
 ## The caps
 
@@ -1274,6 +1322,7 @@ Five service names are read as the five paths:
 | --- | --- |
 | `sealab realm new` | `/sys/realm/New` |
 | `sealab realm list`, `show`, `bind`, `remove` | `/sys/realm/List`, `Show`, `Bind`, `Remove` |
+| `sealab realm unbind` | `/sys/realm/Bind`, with `unbind` |
 | `sealab realm explain` | `/sys/realm/Explain` |
 | `sealab realm apply` | `GET /`, `GET` of a path that the realm binds, `/sys/realm/List`, `Show`; with a `FILE`, also `New`, `Bind`, `/sys/task/NewDaemon`, `/sys/volume/New`; with `--replace`, also `/sys/task/RemoveDaemon` |
 | `sealab task run` | `/sys/task/Run` |
@@ -1455,7 +1504,7 @@ A call acts on a scope: the caller's own scope ("A task") and every realm below 
   It learns the name of each realm above its own, from the host down, in `GET /`, so that the task can know where it is.
 - A counter or a cursor in an answer says nothing about a realm outside the scope.
 - For a task, the scope of a call of `/sys/realm` and `/sys/task` is its own scope and every realm below it, and the realms below the realm that it is in, when it holds `/sys/realm` ("A realm's maker").
-  Such a task's `/sys/realm/Bind` with no `realm` acts on the realm that it is in too, and only adds and takes away inward names ("A change of a realm").
+  Such a task's `/sys/realm/Bind` with no `realm` acts on the realm that it is in too, and only adds and takes away inward names ("A change of a realm", "A removal from a realm").
   The scope of a call of `/sys/volume` is the realm that the task is in, or with `realm`, a realm that the caller made: `New`, `Show` and `Remove` act on the volumes that that realm owns, and `List` also gives the volumes of each realm below it that the caller made. The Linker reads, stops and removes a task in the Runner in a part of that scope that holds the task: the caller's own path for a task below the caller, and else the path of the top realm below the caller's realm that holds the task.
 - The description of a service says what a scope means for that service's objects.
 

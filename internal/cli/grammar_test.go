@@ -34,7 +34,7 @@ var wordRefusals = []refusal{
 	{[]string{"task", "logs", "x"}, `invalid_argument: "sealab task logs" is no command; the verb is "output"`, "  sealab task VERB [options] [ARGUMENT]...\n"},
 	{[]string{"volume", "make", "x"}, `invalid_argument: "sealab volume make" is no command; the verb is "new"`, "  sealab volume VERB [options] [ARGUMENT]...\n"},
 	{[]string{"realm", "make", "x"}, `invalid_argument: "sealab realm make" is no command; the verb is "new"`, "  sealab realm VERB [options] [ARGUMENT]...\n"},
-	{[]string{"realm", "frob"}, `invalid_argument: realm has no verb "frob"; its verbs are new, list, show, explain, bind, remove, apply`, "  sealab realm VERB [options] [ARGUMENT]...\n"},
+	{[]string{"realm", "frob"}, `invalid_argument: realm has no verb "frob"; its verbs are new, list, show, explain, bind, unbind, remove, apply`, "  sealab realm VERB [options] [ARGUMENT]...\n"},
 	{[]string{"task", "--realm", "x", "list"}, `invalid_argument: task needs a verb before its flags; its verbs are run, list, show, wait, output, stop, remove`, "  sealab task VERB [options] [ARGUMENT]...\n"},
 	{[]string{"help", "nosuch"}, `invalid_argument: there is no help for "nosuch"`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 }

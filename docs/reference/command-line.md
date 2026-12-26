@@ -143,7 +143,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   No column is narrower than its header, the first column stays whole, and so does each other column, so a narrow terminal can still get a wider line.
   Off a terminal, with a width that is not known, and with `--json`, these cells are whole.
   `task list` cuts `LOG` alone, as [tasks.md](tasks.md) says.
-- `realm show`, `realm bind` and `realm remove` take several NAMEs, and each realm is a call of its own.
+- `realm show`, `realm bind`, `realm unbind` and `realm remove` take several NAMEs, and each realm is a call of its own.
   A NAME given twice counts once, and `--realm` beside more than one NAME is a misuse.
   A failure of one realm does not stop the others: in text mode, standard error names the realm, and the status is 1 at the end.
   `realm remove` with several NAMEs first checks each with `Show`, and removes nothing when a check fails.
@@ -175,7 +175,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
     It has no `source` of an inward bind, which `sealab service call /sys/realm/Show` gives, and it adds `server` to a name that a task serves.
     On the host, it prints the answer of `/sys/realm/Show` about the root.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
-  - `realm show`, `realm bind` and `realm remove` with several NAMEs print `{"realms":[...]}`, with one element for each NAME in order.
+  - `realm show`, `realm bind`, `realm unbind` and `realm remove` with several NAMEs print `{"realms":[...]}`, with one element for each NAME in order.
     An element is the answer of the endpoint for that realm, or `{"name":NAME,"error":{"code":...,"message":...}}`.
     An element of `remove` has the member `name` too.
     For a realm that goes with the removal of one above it, the counts of the element are 0.
