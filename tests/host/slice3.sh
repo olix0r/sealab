@@ -569,7 +569,7 @@ check "load: after the load, a new connection to the host passes" \
 WHY="rasta exits $status and said: $(said load)"
 check "load: no process of rasta ends under the load" test "$status" -eq 0
 NAMED=$(grep -c '"ev":"refuse-name"' "$WORK/load.facts")
-LEFT=$(sed -n 's/.*"ev":"refuse","why":"left-out","count":\([0-9]*\).*/\1/p' "$WORK/load.facts" | awk '{ sum += $1 } END { print sum + 0 }')
+LEFT=$(sed -n 's/.*"ev":"refuse","dir":"out","why":"left-out","count":\([0-9]*\).*/\1/p' "$WORK/load.facts" | awk '{ sum += $1 } END { print sum + 0 }')
 # The probe asks for 1,000 names outside the set. A count that also held the
 # lookups of example.com would pass that number.
 WHY="the facts name $NAMED refused lookups and count $LEFT more"

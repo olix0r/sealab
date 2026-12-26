@@ -81,6 +81,7 @@ With no `--allow`, `https://example.com/` fails too: `Could not resolve host: ex
 
 The file of facts holds the lookups, the openings and the refusals, one line of JSON each.
 Lookups, refusals and UDP flows each have a rate: above it, a line holds the count of those that are left out.
+The refusals and the UDP flows of peers have a rate apart from the task's.
 Each run adds to the file. A run with no `--facts` writes no fact.
 These are five of its lines, each without its time:
 

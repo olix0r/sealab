@@ -4147,6 +4147,37 @@ pub mod tests {
     }
 
     #[test]
+    fn a_flood_of_strangers_takes_no_fact_from_a_refusal_of_the_task() {
+        let (set, sockets, port, _) = claimed(|port, _| format!("in tcp {port} from 192.0.2.0/24"));
+        let bench = bench_flows(&set, "stranger-rate", Limits::default(), sockets, None);
+        // Four times what a rate permits at once.
+        for _ in 0..200 {
+            assert_eq!(refused_at(port), io::ErrorKind::ConnectionReset);
+        }
+        bench.send(Up::Tcp {
+            id: 1,
+            addr: HOST_V4.into(),
+            port: 1,
+        });
+        // The opener writes the fact before it answers the gate.
+        assert_eq!(
+            bench.recv(),
+            Down::Refuse {
+                id: 1,
+                alert: false
+            }
+        );
+        let facts = bench.facts("refuse");
+        assert!(
+            facts
+                .iter()
+                .any(|fact| fact["dir"] == "out" && fact["port"] == 1),
+            "no fact of the task's refusal: {:?}",
+            facts.last()
+        );
+    }
+
+    #[test]
     fn a_second_host_peer_with_the_port_of_a_living_one_is_refused() {
         let (set, sockets, port, _) = claimed(|port, _| format!("in udp {port} from host"));
         let bench = bench_flows(&set, "same-port", Limits::default(), sockets, None);

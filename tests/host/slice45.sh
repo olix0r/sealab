@@ -635,6 +635,14 @@ if starts stranger "in tcp $CLAIM from 192.0.2.0/24" tcpin "$CLAIM"; then
     WHY="the facts: $(facts stranger '"ev"')"
     check "tcp in: the fact of this refusal has \`dir\` in, and the facts hold no open" \
         sh -c "grep -q '\"ev\":\"refuse\",\"dir\":\"in\",\"proto\":\"tcp\",\"addr\":\"127.0.0.1\",\"port\":$CLAIM' '$WORK/stranger.facts' && ! grep -q '\"ev\":\"open\"' '$WORK/stranger.facts'"
+    client tcp-flood many 127.0.0.1 "$CLAIM" 200
+    # The rate permits one more fact after a second, and the count stands before it.
+    sleep 1
+    client tcp-late tcp 127.0.0.1 "$CLAIM" late
+    sleep 1
+    WHY="the client gave \"$(gave tcp-flood)\"; the facts: $(facts stranger 'left-out')"
+    check "tcp in: a fact with \`dir\` in counts the refusals of peers that their rate left out" \
+        grep -q '"ev":"refuse","dir":"in","why":"left-out","count":[1-9]' "$WORK/stranger.facts"
 else
     not_ok "tcp in: a task with \`in tcp $CLAIM from 192.0.2.0/24\` starts and listens" "the task gave \"$(gave stranger)\"; rasta said: $(said stranger)"
 fi

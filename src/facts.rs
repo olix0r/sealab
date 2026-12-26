@@ -8,12 +8,13 @@ use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// The rate of the facts of refusals, and the rate of the facts of lookups:
-/// this many at once, and this many more in each second. A task makes a
-/// refusal with one packet and a lookup with one datagram, so without a rate
-/// it fills the disk of the host. The two rates are apart: a program makes
-/// lookups by the hundred in its ordinary work, and they take no name of a
-/// refusal from the facts. An opening of TCP costs the task or a peer a
+/// The rates of the facts of refusals, one for each direction, and the rate of
+/// the facts of lookups: this many at once, and this many more in each second.
+/// A task or a peer makes a refusal with one packet, and a task makes a lookup
+/// with one datagram, so without a rate they fill the disk of the host. The
+/// rates are apart: a program makes lookups by the hundred in its ordinary
+/// work, and they take no name of a refusal from the facts, and the refusals
+/// of peers take none of the task's. An opening of TCP costs the task or a peer a
 /// connection, and the facts of that opening and of its close have no rate.
 const BURST: f64 = 50.0;
 const EACH_SECOND: f64 = 10.0;
@@ -65,14 +66,21 @@ impl Rate {
 
 struct State {
     to: File,
-    refusals: Rate,
+    /// The rates of the refusals, in the order of `DIRS`.
+    refusals: [Rate; 2],
     lookups: Rate,
     /// The rates of the flows, in the order of `DIRS`.
     flows: [Rate; 2],
 }
 
-/// The directions of a flow, as its facts have them.
+/// The directions of a flow and of a refusal, as their facts have them.
 const DIRS: [&str; 2] = ["out", "in"];
+
+/// The place in `DIRS` of the `dir` of a fact. A fact with no `dir` is the
+/// task's.
+fn side(fields: &[(&str, Value)]) -> usize {
+    usize::from(fields.iter().any(|(key, dir)| *key == "dir" && dir == "in"))
+}
 
 /// The date of a day, counted from 1970-01-01, in the Gregorian calendar.
 fn date(days: u64) -> (u64, u64, u64) {
@@ -129,10 +137,16 @@ impl State {
     /// some. Each count starts anew.
     fn counts(&mut self) -> String {
         let mut text = String::new();
-        let refusals = std::mem::take(&mut self.refusals.left_out);
-        if refusals > 0 {
-            let count = [("why", "left-out".into()), ("count", refusals.into())];
-            text.push_str(&line(&now(), "refuse", &count));
+        for (dir, rate) in DIRS.iter().zip(&mut self.refusals) {
+            let refusals = std::mem::take(&mut rate.left_out);
+            if refusals > 0 {
+                let count = [
+                    ("dir", (*dir).into()),
+                    ("why", "left-out".into()),
+                    ("count", refusals.into()),
+                ];
+                text.push_str(&line(&now(), "refuse", &count));
+            }
         }
         let lookups = std::mem::take(&mut self.lookups.left_out);
         if lookups > 0 {
@@ -167,7 +181,7 @@ impl Facts {
     pub fn new(to: File) -> Facts {
         Facts(Mutex::new(State {
             to,
-            refusals: Rate::new(BURST, EACH_SECOND),
+            refusals: DIRS.map(|_| Rate::new(BURST, EACH_SECOND)),
             lookups: Rate::new(BURST, EACH_SECOND),
             flows: DIRS.map(|_| Rate::new(FLOW_BURST, FLOW_EACH_SECOND)),
         }))
@@ -189,17 +203,16 @@ impl Facts {
     /// direction. A later fact counts those that the rate leaves out:
     /// `"ev":"left-out","dir":"in","proto":"udp","count":N`.
     pub fn flow(&self, ev: &str, fields: &[(&str, Value)]) {
-        let inward = fields.iter().any(|(key, dir)| *key == "dir" && dir == "in");
         let mut state = self.state();
-        if state.flows[usize::from(inward)].permits() {
+        if state.flows[side(fields)].permits() {
             state.write(ev, fields);
         }
     }
 
     /// Writes the fact of a refusal or of a lookup, when its rate permits
-    /// one: `ev` names the rate, so no caller chooses it. A later fact counts
-    /// those that a rate leaves out:
-    /// `"ev":"refuse","why":"left-out","count":N` for `refuse` and
+    /// one: `ev` and `dir` name the rate, so no caller chooses it. A later
+    /// fact counts those that a rate leaves out:
+    /// `"ev":"refuse","dir":"in","why":"left-out","count":N` for `refuse` and
     /// `refuse-name`, and `"ev":"left-out","of":"resolve","count":N` for
     /// `resolve`.
     pub fn limited(&self, ev: &str, fields: &[(&str, Value)]) {
@@ -207,7 +220,7 @@ impl Facts {
         let rate = if ev == "resolve" {
             &mut state.lookups
         } else {
-            &mut state.refusals
+            &mut state.refusals[side(fields)]
         };
         if rate.permits() {
             state.write(ev, fields);
@@ -474,6 +487,57 @@ mod tests {
         assert_eq!(refused.count() as u64 + refusals_counted(&lines), REFUSALS);
     }
 
+    /// The refusals that the facts count for one direction.
+    fn refusals_counted_of(lines: &[Value], dir: &str) -> u64 {
+        counted(lines, |fact| {
+            fact["why"] == "left-out" && fact["ev"] == "refuse" && fact["dir"] == dir
+        })
+    }
+
+    /// A refusal, as its caller makes it: a `refuse-name` has no `dir`, and
+    /// the task makes it.
+    fn refusal(facts: &Facts, dir: &str, port: u64) {
+        if dir == "out" && port % 2 == 1 {
+            facts.limited("refuse-name", &[("port", port.into())]);
+        } else {
+            facts.limited("refuse", &[("dir", dir.into()), ("port", port.into())]);
+        }
+    }
+
+    /// A flood of the refusals of one side, and then as many refusals of the
+    /// other side as its rate permits at once.
+    fn a_flood_of_refusals_beside_a_few(many: &str, few: &str) {
+        let (facts, path) = facts_in_a_file(&format!("refusals-{many}"));
+        const MANY: u64 = 20_000;
+        for port in 0..MANY {
+            refusal(&facts, many, port);
+        }
+        for port in 0..BURST as u64 {
+            refusal(&facts, few, MANY + port);
+        }
+        facts.end();
+        let lines = read(&path);
+        let _ = std::fs::remove_file(&path);
+        let ports = lines.iter().filter_map(|fact| fact["port"].as_u64());
+        let (of_few, of_many): (Vec<u64>, Vec<u64>) = ports.partition(|port| *port >= MANY);
+        assert_eq!(of_few.len(), BURST as usize, "{few} beside {many}");
+        assert_eq!(refusals_counted_of(&lines, few), 0);
+        assert_eq!(
+            of_many.len() as u64 + refusals_counted_of(&lines, many),
+            MANY
+        );
+    }
+
+    #[test]
+    fn a_flood_of_the_refusals_of_peers_takes_no_fact_from_those_of_the_task() {
+        a_flood_of_refusals_beside_a_few("in", "out");
+    }
+
+    #[test]
+    fn a_flood_of_the_refusals_of_the_task_takes_no_fact_from_those_of_peers() {
+        a_flood_of_refusals_beside_a_few("out", "in");
+    }
+
     #[test]
     fn each_count_has_its_own_line() {
         let (facts, path) = facts_in_a_file("count-lines");
@@ -481,17 +545,25 @@ mod tests {
         // then its count stands in two lines.
         {
             let mut state = facts.state();
-            state.refusals.left_out = 7;
+            state.refusals[0].left_out = 7;
+            state.refusals[1].left_out = 11;
             state.lookups.left_out = 365;
+            state.flows[0].left_out = 2;
+            state.flows[1].left_out = 3;
         }
+        facts.end();
+        // Each count starts anew.
         facts.end();
         let text = untimed(&path);
         let _ = std::fs::remove_file(&path);
         assert_eq!(
             text,
             [
-                "\"ev\":\"refuse\",\"why\":\"left-out\",\"count\":7}",
+                "\"ev\":\"refuse\",\"dir\":\"out\",\"why\":\"left-out\",\"count\":7}",
+                "\"ev\":\"refuse\",\"dir\":\"in\",\"why\":\"left-out\",\"count\":11}",
                 "\"ev\":\"left-out\",\"of\":\"resolve\",\"count\":365}",
+                "\"ev\":\"left-out\",\"dir\":\"out\",\"proto\":\"udp\",\"count\":2}",
+                "\"ev\":\"left-out\",\"dir\":\"in\",\"proto\":\"udp\",\"count\":3}",
             ]
         );
     }

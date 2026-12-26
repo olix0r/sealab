@@ -273,8 +273,8 @@ WHY="the probe gave \"$(gave many)\"; rasta said: $(said many)"
 check "many: each of 1,000 connections to a refused port is refused" \
     grep -q '^many refused 1000 of 1000 in ' "$WORK/many.out"
 WRITTEN=$(count many '"by":"table"')
-COUNTS=$(count many '"why":"left-out"')
-LEFT=$(sed -n 's/.*"why":"left-out","count":\([0-9]*\).*/\1/p' "$WORK/many.facts" | awk '{ sum += $1 } END { print sum + 0 }')
+COUNTS=$(count many '"dir":"out","why":"left-out"')
+LEFT=$(sed -n 's/.*"dir":"out","why":"left-out","count":\([0-9]*\).*/\1/p' "$WORK/many.facts" | awk '{ sum += $1 } END { print sum + 0 }')
 # The opener's rate: 50 at once, and 10 in each second of the run. The run
 # lasts the loop, the second of the probe, and the end of the container.
 MOST=$((50 + 10 * (${TOOK:-0} + 3)))

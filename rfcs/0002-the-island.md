@@ -212,7 +212,7 @@ A socket of another family passes beside it: two containers with no network exch
 
 The opener writes one line of JSON for each decision and for each refusal that the island's table reports, on a descriptor that it got at its start (R13).
 The descriptor is never the container's own output, where a task could write a false fact.
-Refusals have a rate, and lookups have a rate of their own; a fact counts those that each leaves out. So have the open and the close of a UDP flow, which cost one datagram: one rate for the flows of peers and one for the flows of the task, so that peers take no fact of the task. Above its rate, the facts count the flows of a task and do not name them; an allowance that names its destinations keeps the record whole. A TCP opening has none: each costs a true connection.
+Refusals have a rate, one for the refusals of peers and one for those of the task, and lookups have a rate of their own; a fact counts those that each leaves out. So have the open and the close of a UDP flow, which cost one datagram: one rate for the flows of peers and one for the flows of the task, so that peers take no fact of the task. Above its rate, the facts count the flows of a task and do not name them; an allowance that names its destinations keeps the record whole. A TCP opening has none: each costs a true connection.
 The table has a rate of its own for what it reports, and counts nothing above it: of a burst of refusals, the facts show the first ones.
 A refusal by the table carries `"by":"table"`. Its `proto` is `tcp`, `udp` or `other`, and `other` has no port.
 Without a descriptor for facts, rasta writes none.
