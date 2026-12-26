@@ -245,7 +245,8 @@ No limit bounds the memory of a GPU: two tasks on one GPU can take it all from e
 
 ## A realm's tethers
 
-A realm holds *tethers* for the network, each a text under a path.
+A realm holds *tethers* for the network.
+A tether is a path with a text of one or more *rules*, such as `out tls to api.example.com:443`.
 A task of the realm whose start names no network has the realm's tethers, and reaches what they lead to and nothing else.
 
 | The realm's tethers | The start names a network | The task has |
@@ -260,6 +261,20 @@ This holds for `task run`, `daemon new` and each start in a task.
 `sealab task output --tether TASK` lists what a task with tethers opened and what was refused.
 
 The root states the text of each tether.
+A `;` stands between two rules, and one can stand after the last.
+White space, a line end among it, is free before and after each rule:
+
+```
+sealab realm bind --tether /net/cloudflared='
+  out udp to region1.v2.argotunnel.com:7844;
+  out udp to region2.v2.argotunnel.com:7844;
+  out tls to 1.1.1.1:853;
+'
+```
+
+The root keeps the text in one form, with `; ` between two rules, so other white space is no change.
+Another order of the rules is a change, and so is an added rule: each waits for the tasks, as a changed text does.
+A realm lends and takes a tether whole, so split a tether when a part of it is lent alone.
 Each realm below takes tethers by the paths of the realm above, whole or by a prefix, and can rename them:
 
 ```
@@ -273,6 +288,8 @@ sealab realm new models/claude --tether /llm=/providers/anthropic
 `--tether NAME` is short for `--tether NAME=NAME`.
 A prefix also gives what is added below it later, so `models` gains each tether that the root adds below `/providers`.
 `sealab realm show` prints the tethers in a table with the columns `TETHER` and `TEXT`, and `GIVEN` for a realm directly below your own.
+The table has one line for each rule, with the path and `GIVEN` on the first line of a tether alone.
+A realm holds at most 64 rules in its tethers.
 `docs/realm-contract.md`, "A realm's tethers", gives the rules.
 
 Three things follow from the table:
@@ -281,15 +298,15 @@ Three things follow from the table:
   Above, a task of `models` reaches both providers.
 - A realm that holds a network word too has a way beside its tethers: each start in it can name the word.
   To make the tethers the only way out, lend the realm no network word.
-- An `in` tether claims a port of the host for one task.
+- An `in` rule claims a port of the host for one task.
   A second task of the realm that starts while the first runs fails, and its log names the port.
   Such a tether belongs in a realm of one daemon.
 
 A host needs the program `rasta` for tethers (see `docs/reference/install.md`, "Tethers").
-The root has `rasta` check each text that a `Bind` adds or changes, so a `Bind` that does either is refused on a host without it.
+The root has `rasta` check the rules of each text that a `Bind` adds or changes, so a `Bind` that does either is refused on a host without it.
 A `Bind` that only removes tethers is taken there.
 
-The text of an `in` tether ends in its source, after `from`:
+The text of an `in` rule ends in its source, after `from`:
 
 - `from host` is a peer that runs on the host itself.
 - `from PREFIX` is each address in the prefix but the host's own.
@@ -297,7 +314,7 @@ The text of an `in` tether ends in its source, after `from`:
 - `from public` is each globally reachable address.
   It holds no address of a private network.
 
-An `in` tether claims its port on each address of the host.
+An `in` rule claims its port on each address of the host.
 The host's firewall still decides which packets arrive.
 The source of a UDP datagram can be forged, so the program in the task must authenticate its peer.
 
@@ -320,6 +337,23 @@ bin/sealab realm remove models
 The task says `example.com reached` and `example.org not reached`.
 The output with `--tether` lists both names, and `task show` prints `/web` under `TETHER`.
 The tether stays in the root: only `realm bind --exact` takes it away (see "The words of the root").
+
+### A tether of more rules than one
+
+A tunnel to Cloudflare needs more than one place, and no part of that need is lent alone.
+So one tether holds the rules.
+This example runs on a host with `rasta` and the base image of `docs/reference/install.md`, "Install":
+
+```
+bin/sealab realm bind --image base=localhost/sealab-base:dev
+bin/sealab realm bind --tether /net/cloudflared='out udp to region1.v2.argotunnel.com:7844; out udp to region2.v2.argotunnel.com:7844; out tls to 1.1.1.1:853'
+bin/sealab realm new tunnel --image base --tether /net/cloudflared
+bin/sealab task run --detach --realm tunnel --label held base -- true
+bin/sealab task show --realm tunnel held
+bin/sealab realm remove tunnel
+```
+
+`task show` prints `/net/cloudflared` once under `TETHER`, with one line for each rule.
 
 ### A daemon that serves a port to a prefix
 
@@ -415,7 +449,7 @@ It waits as any other change does, while a task runs in the realm, or in a realm
 A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
 So is a call that gives a path of a tether another source with the same text.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
-A realm below follows: the Linker resolves its binds, images, networks, devices, tethers and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, with a bind of its tethers that gives no path or more than 64 tethers, or with an attribute that the realm above does not hold.
+A realm below follows: the Linker resolves its binds, images, networks, devices, tethers and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, with a bind of its tethers that gives no path or more than 64 rules of tethers, or with an attribute that the realm above does not hold.
 The message names that realm.
 `docs/realm-contract.md`, "A change of a realm", gives the whole rule.
 

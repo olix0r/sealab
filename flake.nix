@@ -73,7 +73,7 @@
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
 
-      # Two machines, and a daemon with an `in` tether that the second one
+      # Two machines, and a daemon with an `in` rule that the second one
       # calls (`nix/tether-test.nix`).
       checks.x86_64-linux.tethers = import ./nix/tether-test.nix {
         inherit self;

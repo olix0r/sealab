@@ -227,10 +227,14 @@ The words stay after a restart and a reboot, and a build of an image under the s
 
 The Runner can start a task with *tethers*: its network then reaches only what they lead to (`docs/reference/realms.md`, "A realm's tethers").
 The program `rasta` makes that network.
-`rasta` calls the text of a tether an allowance, and the network that it makes an island.
+`rasta` calls a rule of a tether an allowance, and the network that it makes an island.
 A task has tethers when its start names no network and its realm holds them.
 A host without `rasta` runs each task of a realm with no tether, and each task that names a network.
 There, a task that needs a tether does not start, and a `realm bind` of the root that adds or changes a tether is refused.
+
+Before a step back to a version of sealab in which a tether is one rule, give each tether of the root one rule.
+Such a version does not split a text at `;`: it gives the whole text to `rasta` as one rule, at each start of a task.
+It holds the whole root when such a text has more than 1024 bytes (`docs/reference/tasks.md`, "The record of the root").
 
 Without Nix, the host needs `nft` and `ip`, and a build of `rasta`, which is in Rust:
 

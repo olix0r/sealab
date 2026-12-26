@@ -173,8 +173,8 @@ func TestTheViewOfATaskListsWhatWasRefused(t *testing.T) {
 }
 
 // A folded line of refused has the count and the places that fit. opened has
-// the path of the tether by its text, the first by name, and the sums of its
-// closes.
+// the path of the tether by a rule of its text, the first by name, and the
+// sums of its closes.
 func TestAnOpenedPlaceHasItsTetherAndItsBytes(t *testing.T) {
 	sim := factScreen(t, newFactFeed(brief3...), 100, 30)
 	wait(t, sim, "refused 3")
@@ -189,6 +189,23 @@ func TestAnOpenedPlaceHasItsTetherAndItsBytes(t *testing.T) {
 		"tethers 3  /llm, /web, /zed",
 	)
 	key(sim, tcell.KeyDown, 0)
+}
+
+// A line of opened finds its tether by one rule of the text: a fact names one
+// rule, here the second.
+func TestAnOpenedPlaceHasTheTetherOfASecondRule(t *testing.T) {
+	h := tetheredHost(newFactFeed(brief3...))
+	h.show = func(id string) (int, string) {
+		return 200, `{"id":"` + id + `","label":"reach","realm":"team","image":"localhost/base:dev","word":"base","state":"running",
+		"args":["claude","--print","brief"],
+		"tethers":[{"name":"/llm","text":"out tls to api.example.com:443"},{"name":"/web","text":"out tls to other.example.com:443; out tls to example.com:443"}]}`
+	}
+	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Task, ID: "tttt0001"}, 100, 30)
+	wait(t, sim, "refused 3")
+	key(sim, tcell.KeyTab, 0)
+	presses(sim, tcell.KeyDown, 5)
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  "+shownTime(46)+"  1×  example.com:443 tls  /web  up 1.9 KiB  down 6.3 KiB")
 }
 
 // A view of a task with no refusal opens tethers, and one with a task with no

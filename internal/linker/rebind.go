@@ -258,7 +258,7 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	}
 	var checked []string
 	if x == nil {
-		if checked, err = l.checkNew(ctx, in.Tethers); err != nil {
+		if in.Tethers, checked, err = l.checkNew(ctx, in.Tethers); err != nil {
 			return err
 		}
 	}

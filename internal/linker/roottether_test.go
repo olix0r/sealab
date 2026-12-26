@@ -37,7 +37,7 @@ func TestABindOfTheRootAsksForTheNewTexts(t *testing.T) {
 	_, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a", "/b": "out b"})
 	wantAsked(t, fr, "the first Bind", "out a", "out b")
 	giveRoot(t, root, `"tethers":{"/a":"out a","/b":"out b2","/c":"out c","/d":"out c"}`)
-	wantAsked(t, fr, "a change and two added paths of one text", "out b2", "out c")
+	wantAsked(t, fr, "a change and two added paths of one text", "out b2", "out c", "out c")
 	const keeps = `"images":{"img":"localhost/img"},"tethers":{"/a":"out a","/b":"out b2","/c":"out c","/d":"out c"}`
 	giveRoot(t, root, `"exact":true,`+keeps)
 	wantAsked(t, fr, "an exact Bind of the tethers that stay")
@@ -55,7 +55,7 @@ func TestARefusalOfATetherNamesItsPath(t *testing.T) {
 	before := readRecordMap(t, l, rootRecordID)
 	fr.checkFault = func(text string) error {
 		if text == "out bad" {
-			return service.Errorf(service.InvalidArgument, `"out bad" is no tether: rasta does not read it`)
+			return service.Errorf(service.InvalidArgument, `"out bad" is no rule: rasta does not read it`)
 		}
 		return nil
 	}
@@ -142,11 +142,11 @@ func TestTheRunnerJudgesAnInboundTether(t *testing.T) {
 	_, root := newTetherLinker(t, fr, nil, map[string]string{"/ok": "in tcp 8080 from host"})
 	fr.asked()
 	fr.checkFault = func(text string) error {
-		return service.Errorf(service.InvalidArgument, "%q is no tether", text)
+		return service.Errorf(service.InvalidArgument, "%q is no rule", text)
 	}
 	for _, text := range []string{"in tcp 8080 from any", "in from host.example", "in tcp 8080"} {
 		m := refused(t, root, `{"tethers":{"/in":"`+text+`"}}`)
-		if want := `the source of /in: "` + text + `" is no tether`; m != want {
+		if want := `the source of /in: "` + text + `" is no rule`; m != want {
 			t.Errorf("%q: the message is %q, want %q", text, m, want)
 		}
 		wantAsked(t, fr, text, text)

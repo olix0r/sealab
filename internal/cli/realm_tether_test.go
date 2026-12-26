@@ -160,7 +160,7 @@ func TestTheHelpsSayWhatATetherIs(t *testing.T) {
 		{"realm new", realmNewHelp, "sealab realm new team --tether /llm=/providers/anthropic"},
 		{"realm new", realmNewHelp, "A task of the realm whose start gives no network has the realm's tethers."},
 		{"realm bind", realmBindHelp, "--tether NAME[=SOURCE]"},
-		{"realm bind", realmBindHelp, "For the root, SOURCE is the text of one tether"},
+		{"realm bind", realmBindHelp, `For the root, SOURCE is the text of one tether: one rule or more, with ";" between two`},
 		{"realm bind", realmBindHelp, "rasta checks each new or changed text, so a host with no rasta refuses it."},
 		{"realm bind", realmBindHelp, "sealab realm bind --tether /llm='out tls to api.anthropic.com:443'"},
 		{"realm bind", realmBindHelp, "A task of the realm whose start gives no network has the realm's tethers."},
@@ -174,6 +174,35 @@ func TestTheHelpsSayWhatATetherIs(t *testing.T) {
 	} {
 		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
 			t.Errorf("%s does not say %q", c.name, c.want)
+		}
+	}
+}
+
+// cloudflared is the text of a tether of three rules, as a shell gives it from
+// more than one line.
+const cloudflared = `
+  out udp to region1.v2.argotunnel.com:7844;
+  out udp to region2.v2.argotunnel.com:7844;
+  out tls to 1.1.1.1:853;
+`
+
+// realm show and task show give one line for each rule of a tether, with the
+// path and GIVEN on the first alone. --json gives one entry for each path, with
+// the stored form.
+func TestATetherOfSeveralRulesHasALineForEach(t *testing.T) {
+	h := tetherHost(t)
+	h.must(t, "realm", "bind", "--tether", "/net/cloudflared="+cloudflared)
+	h.must(t, "realm", "new", "net", "--image", "runs", "--bind", "sealab.realm", "--bind", "sealab.task", "--tether", "/net")
+	const one, two, dns = "out udp to region1.v2.argotunnel.com:7844", "out udp to region2.v2.argotunnel.com:7844", "out tls to 1.1.1.1:853"
+	lines := []string{`/net/cloudflared +` + one + ` +/net=/net`, ` +` + two, ` +` + dns}
+	wantLines(t, "the maker", h.must(t, "realm", "show", "net"), lines...)
+	wantLines(t, "the host", h.must(t, "realm", "show"), `/net/cloudflared +`+one, ` +`+two, ` +`+dns)
+	id := h.task(t, "net")
+	wantLines(t, "task show", h.must(t, "task", "show", id), `TETHER +TEXT`, `/net/cloudflared +`+one, ` +`+two, ` +`+dns)
+	want := `"text":"` + one + "; " + two + "; " + dns + `"`
+	for _, args := range [][]string{{"realm", "show", "--json", "net"}, {"task", "show", "--json", id}} {
+		if out := h.must(t, args...); strings.Count(out, `"name":"/net/cloudflared"`) != 1 || !strings.Contains(out, want) {
+			t.Errorf("%q: %s", args, out)
 		}
 	}
 }
@@ -275,4 +304,16 @@ func TestTheExampleOfAnInboundTetherRuns(t *testing.T) {
 	}
 	// The command that the reference gives after the block.
 	h.must(t, "realm", "remove", "served")
+}
+
+// Each command of the example of a tether of three rules in the reference runs,
+// and its task starts with the three.
+func TestTheExampleOfATetherOfThreeRulesRuns(t *testing.T) {
+	h, shown := runExample(t, "### A tether of more rules than one")
+	wantLines(t, "task show", shown["task show"], `TETHER +TEXT`, `/net/cloudflared +out udp to region1.v2.argotunnel.com:7844`,
+		` +out udp to region2.v2.argotunnel.com:7844`, ` +out tls to 1.1.1.1:853`)
+	want := []string{"out tls to 1.1.1.1:853", "out udp to region1.v2.argotunnel.com:7844", "out udp to region2.v2.argotunnel.com:7844"}
+	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Tethers, want) {
+		t.Errorf("the starts are %+v", got)
+	}
 }

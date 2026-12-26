@@ -148,7 +148,7 @@ On Ubuntu a build user may not open `/dev/kvm`, so the machines would run with n
 `nix/switch-test.sh` tests the queue of `nix/switch.sh` with a program in place of `sealab`, and with no machine.
 It is the check `switch` of the flake, and a build of the Nix daemon runs it in a second: `nix build .#checks.x86_64-linux.switch`.
 
-`nix/tether-test.nix` boots two machines, and holds what an `in` tether admits to a daemon when the peer is another machine.
+`nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.
 
 - The source of a Go binary is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds no Go binary again.

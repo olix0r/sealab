@@ -122,14 +122,15 @@ Options:
                                     --device WORD is short for --device
                                     WORD=WORD
   --tether NAME[=SOURCE]            the realm holds at the path NAME what SOURCE
-                                    gives. A tether is one line to one place,
-                                    and not the whole connection of the host.
-                                    SOURCE of --tether is a path of the realm
-                                    above, and a prefix gives each tether below
-                                    it, also one that is added later. A task of
-                                    the realm whose start gives no network has
-                                    the realm's tethers. --tether NAME is short
-                                    for --tether NAME=NAME
+                                    gives. A tether is a path with a text of
+                                    one or more rules, each a line of rasta's
+                                    language. SOURCE of --tether is a path of
+                                    the realm above, and a prefix gives each
+                                    tether below it, also one that is added
+                                    later. A task of the realm whose start
+                                    gives no network has the realm's tethers.
+                                    --tether NAME is short for --tether
+                                    NAME=NAME
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, read-only with :ro; with
                                     /PATH, the directory PATH of the volume
@@ -324,17 +325,19 @@ Options:
                                     For the root, SOURCE is a CDI name,
                                     VENDOR/CLASS=NAME, and no path
   --tether NAME[=SOURCE]            the realm holds at NAME what the realm above
-                                    holds at SOURCE, as for realm new. For the
-                                    root, SOURCE is the text of one tether,
-                                    such as 'out tls to HOST:443'. An added
-                                    tether is taken at any time. A changed
-                                    text, or a path that goes, waits as a change
-                                    of a word does. A task of the realm
-                                    whose start gives no network has the realm's
-                                    tethers. rasta checks each new or changed
-                                    text, so a host with no rasta refuses it. A
-                                    tether is one line to one place, and not the
-                                    whole connection of the host.
+                                    holds at SOURCE, as for realm new. A tether
+                                    is a path with a text of one or more rules.
+                                    For the root, SOURCE is the text of one
+                                    tether: one rule or more, with ";" between
+                                    two, such as 'out tls to HOST:443; out tls
+                                    to OTHER:443'. An added tether is taken at
+                                    any time. A changed text, or a path that
+                                    goes, waits as a change of a word does, and
+                                    a rule that is added is a change of the
+                                    tether. A task of the realm whose start
+                                    gives no network has the realm's tethers.
+                                    rasta checks each new or changed text, so a
+                                    host with no rasta refuses it.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the

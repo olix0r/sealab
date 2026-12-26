@@ -247,8 +247,8 @@ func TestRunnerClientChecksTethersInTheRootsScope(t *testing.T) {
 	if len(scopes) != 1 || !slices.Equal(scopes[0], []string{service.RootPath().String()}) {
 		t.Errorf("CheckTethers came in the scope %q", scopes)
 	}
-	s.answer(path, func() (any, error) { return nil, service.Errorf(service.InvalidArgument, "no tether") })
-	wantServiceError(t, c.CheckTethers(context.Background(), []string{"out a"}), service.InvalidArgument, "no tether")
+	s.answer(path, func() (any, error) { return nil, service.Errorf(service.InvalidArgument, "no rule") })
+	wantServiceError(t, c.CheckTethers(context.Background(), []string{"out a"}), service.InvalidArgument, "no rule")
 }
 
 // The client's Stop is the Runner's Stop of the id, and its Remove the

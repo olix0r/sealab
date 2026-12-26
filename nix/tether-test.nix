@@ -1,5 +1,5 @@
 # A test that boots two machines of NixOS: `host` has sealab with `rasta`, and
-# `peer` is another machine on its network. It holds what an `in` tether
+# `peer` is another machine on its network. It holds what an `in` rule
 # admits to a daemon of a realm when the peer comes from outside the host.
 # `rasta` has a test of its own for each source and each family; this one
 # holds that sealab gives `rasta` the text, and that the firewall of the

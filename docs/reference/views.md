@@ -200,7 +200,9 @@ A task that an earlier version of the system recorded has no `args` in its recor
 The view shows no variable of the start and names none: a value can be a token.
 A daemon has no view of its own: Enter on its line opens its task, whose command is that of the daemon.
 
-**The section `tethers`** has the path and the text of each tether that the task started with, as `tethers` of `Show` of the task gives them, and never those that the realm holds now.
+**The section `tethers`** has a line for each rule of each tether that the task started with, as `tethers` of `Show` of the task gives them, and never those that the realm holds now.
+The path stands on the first line of a tether alone.
+The count of the section and its folded line are of the tethers, and not of the rules.
 
 **The sections `refused` and `opened`** show what the task opened and what was refused.
 For a task that `Show` gives tethers for, and for no other, the view reads `Output` of `/sys/task` with the stream `tether`, `lines` 1000 and `follow`.
@@ -213,7 +215,7 @@ A place is `NAME:PORT` when the fact has a name, and `NAME` for a refused lookup
 Otherwise it is `ADDR:PORT`, with an address of IPv6 in brackets, and the last column has the name when an earlier `resolve` of the task gave that address for one name alone.
 A fact with no port has the place `ADDR`, and a fact that came in has `in` before its place.
 A line of `refused` gives the `why`: `no-allowance` shows as `no tether`, and any other as `rasta` wrote it, with a space for each `-`.
-A line of `opened` gives the path of the tether whose text is the `allowance` of the fact, the first by name when two paths have one text, and the sums of `up` and `down` of its `close` facts.
+A line of `opened` gives the path of the tether that has the `allowance` of the fact as a rule, the first by name when two tethers have it, and the sums of `up` and `down` of its `close` facts.
 A `resolve` alone opens nothing and makes no line.
 The folded line of each section has the count of places and the first of them that fit.
 The count, the places and the lines of `refused` are red when there is a refusal, and the word `refused` has no color.
@@ -322,7 +324,7 @@ A click on a line of the part selects it and moves the selection to the part, an
 A double click on a line does what Enter does there.
 Right and Enter on the line of a section show one line for each member and fold the section that was open, so one section is open at a time; Left folds the open section.
 An open section takes at most half of the pane's rows with its own line, and scrolls within them.
-A line of `reaches` has the name, the protocol and the source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a tether's its path and text; an attribute's its key and value; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
+A line of `reaches` has the name, the protocol and the source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a tether's, one for each rule, its path, on the first alone, and the rule; an attribute's its key and value; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
 Enter on a line of `tethers` opens nothing.
 Enter on a line of `reaches` opens the view of that service ("The view of a service"), and a modifier chooses the place of its pane, as in the tree of `sealab top`.
 

@@ -10,6 +10,8 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/rivo/uniseg"
+
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // The sections of what a realm holds, in the order of the view: the words
@@ -79,7 +81,8 @@ type holdDaemon struct {
 // that its members follow. depth counts the sets that the line is in. enter,
 // when it is not nil, is what Enter does. loose says that the last cell widens
 // no column. more, when it is not 0, says that the line stands for as many
-// members that have no line.
+// members that have no line. rest says that the line is a further line of the
+// member above, and no member.
 type holdRow struct {
 	name    string
 	cells   []string
@@ -91,6 +94,7 @@ type holdRow struct {
 	enter  func()
 	loose  bool
 	more   int
+	rest   bool
 }
 
 // holdSection is a section of what a realm holds. widths is the width of each
@@ -120,7 +124,7 @@ type holdSection struct {
 func (s holdSection) names() []string {
 	var out []string
 	for _, r := range s.rows {
-		if r.depth == 0 && r.more == 0 {
+		if r.depth == 0 && r.more == 0 && !r.rest {
 			out = append(out, r.name)
 		}
 	}
@@ -141,7 +145,7 @@ func (s holdSection) count() string {
 	}
 	n := 0
 	for _, r := range s.rows {
-		if r.depth == 0 {
+		if r.depth == 0 && !r.rest {
 			// A line that stands for members counts as them.
 			n += max(r.more, 1)
 		}
@@ -237,11 +241,18 @@ func (r *realmShow) holds() []holdSection {
 	}
 }
 
-// tetherRows are the lines of tethers: the path and the text of each.
+// tetherRows are the lines of tethers: one for each rule, with the path on the
+// first line of a tether alone.
 func tetherRows(tethers []holdTether) []holdRow {
 	var rows []holdRow
 	for _, t := range tethers {
-		rows = append(rows, holdRow{name: t.Name, cells: dashes(t.Name, t.Text)})
+		for i, rule := range runner.Rules(t.Text) {
+			if i == 0 {
+				rows = append(rows, holdRow{name: t.Name, cells: dashes(t.Name, rule)})
+				continue
+			}
+			rows = append(rows, holdRow{cells: []string{"", rule}, rest: true})
+		}
 	}
 	return rows
 }

@@ -58,8 +58,8 @@ func (w heldWords) extends(old heldWords) bool {
 // its tethers. The
 // Linker checks the form of the source and does not ask whether the host has it:
 // if it is missing when podman starts a task, the task fails and Wait reports
-// its status.
-func (w heldWords) checkOffer() error {
+// its status. It puts each text of a tether in its stored form.
+func (w *heldWords) checkOffer() error {
 	err := imageKind.checkOffer(w.images)
 	if err == nil {
 		err = networkKind.checkOffer(w.networks)
@@ -68,7 +68,7 @@ func (w heldWords) checkOffer() error {
 		err = deviceKind.checkOffer(w.devices)
 	}
 	if err == nil {
-		err = checkTethers(w.tethers)
+		w.tethers, err = checkTethers(w.tethers)
 	}
 	return err
 }

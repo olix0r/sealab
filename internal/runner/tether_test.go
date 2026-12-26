@@ -22,7 +22,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// checkRasta stands in for rasta check: it takes one tether, and refuses
+// checkRasta stands in for rasta check: it takes one rule, and refuses
 // every other text with status 2 and a reason on standard error.
 const checkRasta = `#!/bin/sh
 [ "$#" = 3 ] && [ "$1 $2" = "check --allow" ] || { echo "rasta: not a check: $*" >&2; exit 64; }
@@ -93,14 +93,14 @@ func TestCheckTethersTakesWhatRastaTakes(t *testing.T) {
 func TestCheckTethersGivesTheReasonOfRasta(t *testing.T) {
 	h, _ := rastaRunner(t, stubRasta(t))
 	w := checkTethersCall(t, h, "out tls to api.example.com:443", "out nothing")
-	wantError(t, w, service.InvalidArgument, `"out nothing" is no tether`, "rasta: no such allowance: out nothing")
+	wantError(t, w, service.InvalidArgument, `"out nothing" is no rule`, "rasta: no such allowance: out nothing")
 }
 
 // A text is an argument of rasta, and no part of the shell's program.
 func TestCheckTethersRunsNoWordOfAText(t *testing.T) {
 	h, f := rastaRunner(t, stubRasta(t))
 	mark := filepath.Join(t.TempDir(), "ran")
-	text := `out $(touch ` + mark + `) "; touch ` + mark + `; "`
+	text := `out $(touch ` + mark + `) "& touch ` + mark + `& "`
 	wantError(t, checkTethersCall(t, h, text), service.InvalidArgument, "no such allowance: "+text)
 	if _, err := os.Lstat(mark); err == nil {
 		t.Fatal("a word of the text ran")
@@ -160,11 +160,12 @@ func TestCheckTethersBoundsItsTextsBeforeItAsks(t *testing.T) {
 		texts []string
 		says  string
 	}{
-		{make([]string, MaxTethers+1), "a task has at most 64 tethers"},
-		{[]string{"tls to a:443"}, `is no tether: its text starts with "in " or "out "`},
-		{[]string{"out tls\nto a:443"}, "is no tether: its text holds printable ASCII alone"},
-		{[]string{"out tls to a:443,b:443"}, "one path holds one tether"},
-		{[]string{"out " + strings.Repeat("a", 1021)}, "is no tether: its text has at most 1024 bytes"},
+		{make([]string, MaxRules+1), "a task has at most 64 rules"},
+		{[]string{"tls to a:443"}, `is no rule: it starts with "in " or "out "`},
+		{[]string{"out tls\nto a:443"}, "is no rule: it holds printable ASCII alone"},
+		{[]string{"out tls to a:443,b:443"}, "holds a comma: a semicolon goes between two rules"},
+		{[]string{"out tls to a:443; out tls to b:443"}, "holds a semicolon: a text here is one rule"},
+		{[]string{"out " + strings.Repeat("a", 1021)}, "is no rule: it has at most 1024 bytes"},
 	} {
 		wantError(t, checkTethersCall(t, h, c.texts...), service.InvalidArgument, c.says)
 	}
@@ -354,11 +355,12 @@ func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 		code   string
 		says   string
 	}{
-		"a network too": {func(_ *Runner, in *StartInput) { in.Network = "pasta" }, service.InvalidArgument, "tethers"},
-		"too many":      {func(_ *Runner, in *StartInput) { in.Tethers = make([]string, MaxTethers+1) }, service.InvalidArgument, "at most 64"},
-		"no tether":     {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out x", "--facts"} }, service.InvalidArgument, `"--facts"`},
-		"a comma":       {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out a,b"} }, service.InvalidArgument, "comma"},
-		"no rasta":      {func(r *Runner, _ *StartInput) { r.Rasta = "" }, service.Unavailable, noRastaMessage},
+		"a network too":         {func(_ *Runner, in *StartInput) { in.Network = "pasta" }, service.InvalidArgument, "tethers"},
+		"two rules in one text": {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out a; out b"} }, service.InvalidArgument, "a text here is one rule"},
+		"too many":              {func(_ *Runner, in *StartInput) { in.Tethers = make([]string, MaxRules+1) }, service.InvalidArgument, "at most 64"},
+		"no rule":               {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out x", "--facts"} }, service.InvalidArgument, `"--facts"`},
+		"a comma":               {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out a,b"} }, service.InvalidArgument, "comma"},
+		"no rasta":              {func(r *Runner, _ *StartInput) { r.Rasta = "" }, service.Unavailable, noRastaMessage},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bus, r := tetherStart(t)
@@ -375,7 +377,7 @@ func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 	}
 }
 
-// An empty list is no tether, also on a host with no rasta.
+// An empty list is no rule, also on a host with no rasta.
 func TestAStartWithNoTetherInTheListHasNone(t *testing.T) {
 	h, f, _ := newRunner(t, "ab12")
 	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","tethers":[]}`, &struct{}{})

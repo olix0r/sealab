@@ -442,9 +442,9 @@ func needName(t *testing.T, name string) {
 	c.Close()
 }
 
-// reach asks the name $0 for its page, then the name $1, and says for each
+// reach asks each name for its page, $0 and then the others, and says for each
 // whether an answer of HTTP came back.
-const reach = `for name in "$0" "$1"; do
+const reach = `for name in "$0" "$@"; do
 	if timeout 15 bash -c 'exec 3<>/dev/tcp/$0/80 && printf "HEAD / HTTP/1.0\r\nHost: %s\r\n\r\n" "$0" >&3 && head -n1 <&3 | grep -q ^HTTP/' "$name" 2>/dev/null
 	then echo "$name reached"
 	else echo "$name not reached"
@@ -479,6 +479,27 @@ func TestTwoTasksWithTethersEachReachTheirOwnName(t *testing.T) {
 		e.stop(t, id)
 		e.assertTetherGone(t, id, container{})
 	}
+}
+
+// A task with the two rules of one tether reaches both places, and not a third.
+// The Linker gives the Runner each rule as a text of its own.
+func TestATaskWithTwoRulesReachesBothPlacesAndNoThird(t *testing.T) {
+	t.Parallel()
+	e := testTether(t)
+	names := []string{"example.com", "example.org", "example.net"}
+	for _, name := range names {
+		needName(t, name)
+	}
+	rules := []string{"out tcp to example.com:80", "out tcp to example.org:80"}
+	e.takes(t, rules...)
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: testImage, Args: append([]string{"sh", "-c", reach}, names...), Tethers: rules})
+	wantStatus(t, e.waitState(t, id, StateExited, time.Minute), StateExited, 0)
+	if got, want := string(e.outputOf(t, id)), "example.com reached\nexample.org reached\nexample.net not reached\n"; got != want {
+		t.Errorf("the task said %q, want %q", got, want)
+	}
+	e.stop(t, id)
+	e.assertTetherGone(t, id, container{})
 }
 
 // A Runner that starts while a task with tethers runs leaves the task and the

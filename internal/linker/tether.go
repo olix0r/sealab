@@ -11,24 +11,25 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// A realm holds tethers, each a path with its leading "/" and a text. A held
-// set maps each path to its text. A record and a call of a realm below the root
-// map each path that the maker gave to a path of the realm above. The record of
-// the root and a call of it map each path to its text. The Linker does not
-// judge the language of a text: a Bind of the root has the Runner check each
-// text that it adds or changes (checkNew).
+// A realm holds tethers, each a path with its leading "/" and a text of one or
+// more rules. A held set maps each path to the stored form of its text. A
+// record and a call of a realm below the root map each path that the maker gave
+// to a path of the realm above. The record of the root maps each path to its
+// stored form, and a call of it to the text as the caller wrote it. The Linker
+// does not judge the language of a rule: a Bind of the root has the Runner
+// check the rules of each text that it adds or changes (checkNew).
 
-// maxTetherPaths bounds the tethers of a realm, and maxTetherText the bytes of
-// the text of one tether.
+// maxRules bounds the rules of the tethers of a realm, and maxRuleText the
+// bytes of one rule.
 const (
-	maxTetherPaths = runner.MaxTethers
-	maxTetherText  = runner.MaxTetherText
+	maxRules    = runner.MaxRules
+	maxRuleText = runner.MaxRuleText
 )
 
 // tetherEntry is a tether in GET / and in Show.
 type tetherEntry struct {
 	Name  string `json:"name" jsonschema:"The realm's path for the tether, such as /llm."`
-	Text  string `json:"text" jsonschema:"The text of the tether, as the root states it."`
+	Text  string `json:"text" jsonschema:"The rules of the tether, as the root states them, with \"; \" between two."`
 	Given string `json:"given,omitempty" jsonschema:"The bind of the maker of the realm that gives the path, whole, such as /llm=/providers, in a form that New and Bind take again. Entries that one bind gives have the same one. Only an entry of an answer about a realm directly below the caller's realm has it."`
 }
 
@@ -54,33 +55,86 @@ func checkTetherPath(path string) error {
 	return service.Errorf(service.InvalidArgument, "%.256q is no path of a tether: a \"/\", then parts joined by \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\"", path)
 }
 
-// checkTethers checks the tethers of the root.
-func checkTethers(in map[string]string) error {
-	if len(in) > maxTetherPaths {
-		return service.Errorf(service.InvalidArgument, "the root holds at most %d tethers", maxTetherPaths)
+// spaces is the white space that is free before and after a rule.
+const spaces = " \t\r\n"
+
+// storedTether returns the stored form of text, the text of the tether of the
+// root at path: its rules in the order given, each once.
+func storedTether(path, text string) (string, error) {
+	refuse := func(text, why string) error {
+		return service.Errorf(service.InvalidArgument, "the source of %s, %.256q, %s", path, text, why)
 	}
+	parts := strings.Split(text, ";")
+	for i, part := range parts {
+		parts[i] = strings.Trim(part, spaces)
+	}
+	if !slices.ContainsFunc(parts, func(part string) bool { return part != "" }) {
+		return "", refuse(text, "holds no rule")
+	}
+	// One ";" can stand after the last rule.
+	if parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	var rules []string
+	seen := map[string]bool{}
+	for i, rule := range parts {
+		why := ""
+		switch {
+		case rule == "":
+			return "", refuse(text, "holds an empty rule: one \";\" stands between two rules")
+		case i == 0 && strings.HasPrefix(rule, "/"):
+			why = "is a path: the root takes the text of a tether, such as `out tls to api.example.com:443`"
+		case strings.ContainsAny(rule, "\r\n"):
+			why = "holds a line end with no \";\" before it: a semicolon goes between two rules"
+		default:
+			why = runner.RuleFault(rule)
+		}
+		if why != "" {
+			return "", refuse(rule, why)
+		}
+		if !seen[rule] {
+			seen[rule] = true
+			rules = append(rules, rule)
+		}
+	}
+	return runner.JoinRules(rules), nil
+}
+
+// checkTethers checks the tethers of the root, and returns them with each text
+// in its stored form. It returns nil for none.
+func checkTethers(in map[string]string) (map[string]string, error) {
+	tooMany := service.Errorf(service.InvalidArgument, "the root holds at most %d rules of tethers", maxRules)
+	// Each tether has a rule.
+	if len(in) > maxRules {
+		return nil, tooMany
+	}
+	var out map[string]string
+	rules := 0
 	paths := slices.Sorted(maps.Keys(in))
 	for _, path := range paths {
 		if err := checkTetherPath(path); err != nil {
-			return err
+			return nil, err
 		}
-		text := in[path]
-		why := runner.TetherFault(text)
-		if strings.HasPrefix(text, "/") {
-			why = "is a path: the root takes the text of a tether, such as `out tls to api.example.com:443`"
+		text, err := storedTether(path, in[path])
+		if err != nil {
+			return nil, err
 		}
-		if why != "" {
-			return service.Errorf(service.InvalidArgument, "the source of %s, %.256q, %s", path, text, why)
+		if rules += len(runner.Rules(text)); rules > maxRules {
+			return nil, tooMany
 		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[path] = text
 	}
 	for _, path := range paths {
 		for _, other := range paths {
 			if other != path && under(other, path) {
-				return service.Errorf(service.InvalidArgument, "the root holds %s and %s below it: a tether of the root has no other below it", path, other)
+				return nil, service.Errorf(service.InvalidArgument, "the root holds %s and %s below it: a tether of the root has no other below it", path, other)
 			}
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // newTethers returns the paths of tethers whose text old does not hold at
@@ -95,37 +149,33 @@ func newTethers(old, tethers map[string]string) []string {
 	return out
 }
 
-// checkNew asks the Runner whether each text that the tethers of a Bind of the
-// root add or change is a tether, and returns the paths that it asked
-// about. It asks one text in each call, so that a refusal names its path. A
-// Bind that adds and changes nothing asks nothing, so it passes on a host with
-// no rasta. The caller holds no lock of the Linker: the Runner starts a unit.
-func (l *Linker) checkNew(ctx context.Context, tethers map[string]string) ([]string, error) {
+// checkNew asks the Runner whether each rule of the tethers that a Bind of the
+// root adds or changes is a rule, and returns the tethers in their stored form
+// and the paths that it asked about. It asks the rules of one path in each
+// call, so that a refusal names its path, and the Runner names the rule. A Bind
+// that adds and changes nothing asks nothing, so it passes on a host with no
+// rasta. The caller holds no lock of the Linker: the Runner starts a unit.
+func (l *Linker) checkNew(ctx context.Context, tethers map[string]string) (map[string]string, []string, error) {
 	// The bounds of the Linker come first: they need no Runner, and they
 	// bound the calls.
-	if err := checkTethers(tethers); err != nil {
-		return nil, err
+	tethers, err := checkTethers(tethers)
+	if err != nil {
+		return nil, nil, err
 	}
 	paths := newTethers(l.root.held.load().tethers, tethers)
-	asked := map[string]bool{}
 	for _, path := range paths {
-		text := tethers[path]
-		if asked[text] {
-			continue
-		}
-		asked[text] = true
 		callCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
-		err := l.runner.CheckTethers(callCtx, []string{text})
+		err := l.runner.CheckTethers(callCtx, runner.Rules(tethers[path]))
 		cancel()
 		var e *service.Error
 		if errors.As(err, &e) && e.Code == service.InvalidArgument {
-			return nil, service.Errorf(service.InvalidArgument, "the source of %s: %s", path, e.Message)
+			return nil, nil, service.Errorf(service.InvalidArgument, "the source of %s: %s", path, e.Message)
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return paths, nil
+	return tethers, paths, nil
 }
 
 // bindOf returns the left side of binds that takes path: the longest one at or
@@ -158,7 +208,7 @@ func resolveTethers(above, binds map[string]string, root bool) (map[string]strin
 		}
 	}
 	paths := slices.Sorted(maps.Keys(above))
-	out := map[string]string{}
+	out, rules := map[string]string{}, 0
 	for _, left := range lefts {
 		source, gave := binds[left], false
 		for _, path := range paths {
@@ -169,10 +219,10 @@ func resolveTethers(above, binds map[string]string, root bool) (map[string]strin
 			if by, _ := bindOf(binds, at); by != left {
 				continue
 			}
-			// The bound is of the paths, and not of the binds: binds of one
-			// prefix multiply the paths at each level.
-			if len(out) == maxTetherPaths {
-				return nil, service.Errorf(service.InvalidArgument, "a realm holds at most %d tethers", maxTetherPaths)
+			// The bound is of the rules that the paths hold, and not of the
+			// binds: binds of one prefix multiply the paths at each level.
+			if rules += len(runner.Rules(above[path])); rules > maxRules {
+				return nil, service.Errorf(service.InvalidArgument, "a realm holds at most %d rules of tethers", maxRules)
 			}
 			out[at], gave = above[path], true
 		}

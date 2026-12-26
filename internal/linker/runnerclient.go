@@ -72,7 +72,7 @@ type RunnerClient interface {
 	// for a realm goes out in that scope and names the realm.
 	MakeVolume(ctx context.Context, scope service.RealmPath, name string, directory *string) error
 	RemoveVolume(ctx context.Context, scope service.RealmPath, name string) error
-	// CheckTethers answers nil when each text is a tether. The Runner takes it
+	// CheckTethers answers nil when each text is one rule of a tether. The Runner takes it
 	// in the root's scope.
 	CheckTethers(ctx context.Context, texts []string) error
 }

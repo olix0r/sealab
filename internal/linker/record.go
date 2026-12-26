@@ -837,6 +837,7 @@ func (l *Linker) restoreRoot() error {
 		l.rootHeld = true
 		return nil
 	}
+	r.Tethers = w.tethers
 	l.rootRec = r
 	l.root.held.store(bound, w)
 	return nil

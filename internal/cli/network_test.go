@@ -87,8 +87,8 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 	_, realm, _ := run("skill", "realm")
 	for _, c := range []struct{ name, text, want string }{
 		{"the top help", topHelp(), "a task runs in a container with the network that its start names, else its realm's tethers, else no network."},
-		{"realm new", realmNewHelp, "A tether is one line to one place, and not the whole connection of the host."},
-		{"realm bind", realmBindHelp, "A tether is one line to one place, and not the whole connection of the host."},
+		{"realm new", realmNewHelp, "A tether is a path with a text of one or more rules"},
+		{"realm bind", realmBindHelp, "A tether is a path with a text of one or more rules"},
 		{"realm new", realmNewHelp, "--network WORD[=SOURCE]"},
 		{"realm new", realmNewHelp, "Two realms on one podman network reach each other"},
 		{"realm new", realmNewHelp, "sealab realm new team --network inet --device gpu"},

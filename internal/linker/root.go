@@ -42,7 +42,7 @@ const about = `This socket serves one realm: a list of services, which its maker
 	`"images", apart from the services, holds the realm's images, sorted by "image": each a word that a task of the realm gives to Run or Spawn, with the "source" that it leads to. ` +
 	`"networks" holds the realm's networks in the same form, sorted by "network": a task of the realm has one of them only when its start gives such a word. ` +
 	`"devices" holds the realm's devices in the same form, sorted by "device". On the host's socket, the three hold the words of the root. ` +
-	`"tethers" holds the tethers of the realm, sorted by "name": each a path of the realm, with the text of the tether as "text". On the host's socket, it holds the tethers of the root. A task of the realm whose start gives no network has the realm's tethers: it reaches what they lead to, and nothing else. A task whose start gives a network has that network, and not the tethers.`
+	`"tethers" holds the tethers of the realm, sorted by "name": each a path of the realm, with the rules of the tether as "text", "; " between two. On the host's socket, it holds the tethers of the root. A task of the realm whose start gives no network has the realm's tethers: it reaches what they lead to, and nothing else. A task whose start gives a network has that network, and not the tethers.`
 
 const (
 	// maxDescription bounds a description that GET / accepts from a

@@ -160,10 +160,10 @@ func TestTheLongestBindOfATetherWins(t *testing.T) {
 func TestTheRootRefusesAMalformedTether(t *testing.T) {
 	_, root := newTetherLinker(t, newFakeRunner(), nil, map[string]string{"/kept": "out kept"})
 	many := map[string]string{}
-	for i := range maxTetherPaths {
+	for i := range maxRules {
 		many[fmt.Sprintf("/w%d", i)] = "out w"
 	}
-	long := "out " + strings.Repeat("a", maxTetherText-4)
+	long := "out " + strings.Repeat("a", maxRuleText-4)
 	giveTethers(t, root, map[string]string{"/long": long, "/in": "in x from host", "/eq": "out a=b"})
 	for _, c := range []struct{ tethers, want string }{
 		{`{"a":"out a"}`, `"a" is no path of a tether`},
@@ -173,13 +173,13 @@ func TestTheRootRefusesAMalformedTether(t *testing.T) {
 		{`{"/a":"/kept"}`, "the root takes the text of a tether, such as `out tls to api.example.com:443`"},
 		{`{"/a":"tls to x"}`, `starts with "in " or "out "`},
 		{`{"/a":"out"}`, `starts with "in " or "out "`},
-		{`{"/a":"out a\n"}`, "printable ASCII"},
+		{`{"/a":"out a\u0001"}`, "printable ASCII"},
 		{`{"/a":"out é"}`, "printable ASCII"},
-		{`{"/a":"out a, out b"}`, "one path holds one tether"},
+		{`{"/a":"out a, out b"}`, "a semicolon goes between two rules"},
 		{`{"/a":"` + long + `a"}`, "at most 1024 bytes"},
 		{`{"/a":"out a","/a/b/c":"out c"}`, "the root holds /a and /a/b/c below it"},
 		{`{"/kept/b":"out b"}`, "the root holds /kept and /kept/b below it"},
-		{jsonOf(many), fmt.Sprintf("the root holds at most %d tethers", maxTetherPaths)},
+		{jsonOf(many), fmt.Sprintf("the root holds at most %d rules of tethers", maxRules)},
 	} {
 		if m := refused(t, root, `{"tethers":`+c.tethers+`}`); !strings.Contains(m, c.want) {
 			t.Errorf("%s: the message is %q, want %q", c.tethers, m, c.want)
@@ -189,12 +189,12 @@ func TestTheRootRefusesAMalformedTether(t *testing.T) {
 	// The bound is of the paths of the root, the call's and those it keeps.
 	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"exact":true,"images":{"img":"localhost/img"},"tethers":`+jsonOf(many)+`}`)
 	if a.status != http.StatusOK {
-		t.Fatalf("%d paths: answer %d %s", maxTetherPaths, a.status, a.body)
+		t.Fatalf("%d paths: answer %d %s", maxRules, a.status, a.body)
 	}
 }
 
 // A realm below gives a path of its own and a path of the realm above, and
-// holds at most 64 tethers.
+// holds at most 64 rules.
 func TestARealmBelowRefusesAMalformedTether(t *testing.T) {
 	// 32 paths below one prefix: two binds of it give 64, and one more path
 	// passes the bound.
@@ -218,8 +218,8 @@ func TestARealmBelowRefusesAMalformedTether(t *testing.T) {
 		{"top/x", `{"/a":"out a"}`, "a realm takes a path of the realm above", 400, service.InvalidArgument, false},
 		{"x", `{"/a":"/none"}`, "/a=/none", 404, service.NotFound, false},
 		{"top/x", `{"/a":"/many/w99"}`, "no tether at /many/w99 or below it", 404, service.NotFound, false},
-		{"x", `{"/a":"/many","/b":"/many","/c":"/one"}`, fmt.Sprintf("a realm holds at most %d tethers", maxTetherPaths), 400, service.InvalidArgument, false},
-		{"top/x", `{"/a":"/many","/b":"/many","/c":"/one"}`, fmt.Sprintf("a realm holds at most %d tethers", maxTetherPaths), 400, service.InvalidArgument, false},
+		{"x", `{"/a":"/many","/b":"/many","/c":"/one"}`, fmt.Sprintf("a realm holds at most %d rules", maxRules), 400, service.InvalidArgument, false},
+		{"top/x", `{"/a":"/many","/b":"/many","/c":"/one"}`, fmt.Sprintf("a realm holds at most %d rules", maxRules), 400, service.InvalidArgument, false},
 	} {
 		answers := []answer{mustCall(t, root, "POST", realmSvc+"/New", `{"name":"`+c.realm+`","tethers":`+c.tethers+`}`)}
 		// A Bind of top takes its paths from the root, as New of x does.
@@ -389,7 +389,7 @@ func TestAnAddedTetherThatPassesTheBoundOfARealmIsRefused(t *testing.T) {
 	}
 	_, root := newTetherLinker(t, newFakeRunner(), nil, tethers)
 	newTetherRealm(t, root, "twice", `{"/a":"/many","/b":"/many"}`)
-	if m := refused(t, root, `{"tethers":{"/many/more":"out more"}}`); !strings.Contains(m, "the realm twice") || !strings.Contains(m, "at most 64 tethers") {
+	if m := refused(t, root, `{"tethers":{"/many/more":"out more"}}`); !strings.Contains(m, "the realm twice") || !strings.Contains(m, "at most 64 rules") {
 		t.Errorf("the refusal is %q", m)
 	}
 }
@@ -409,7 +409,7 @@ func TestATetherThatABindAddsPastTheBoundOfARealmBelowIsRefused(t *testing.T) {
 	}
 	before := held()
 	m := refused(t, root, `{"realm":"top","tethers":{"/m/more":"/more"}}`)
-	if !strings.Contains(m, "the realm top/low below") || !strings.Contains(m, "at most 64 tethers") {
+	if !strings.Contains(m, "the realm top/low below") || !strings.Contains(m, "at most 64 rules") {
 		t.Errorf("the refusal is %q", m)
 	}
 	if after := held(); len(after) != 64 || !slices.Equal(after, before) {
@@ -495,13 +495,25 @@ func TestTheDescriptionsSayTheTethers(t *testing.T) {
 		"task List":              "A task that started with a tether has tethered",
 		"task ListDaemons":       "with tethered when its start names no network and its realm holds a tether",
 		"New networks":           "a task that gives none has the realm's tethers",
-		"New tethers":            fmt.Sprintf("At most %d tethers.", maxTetherPaths),
+		"New tethers":            fmt.Sprintf("At most %d rules", maxRules),
 		"New":                    "A prefix also gives what is added below it later.",
 		"Show":                   "its tethers",
-		"Bind":                   fmt.Sprintf("After Bind, the realm may hold at most %d tethers.", maxTetherPaths),
+		"Bind":                   fmt.Sprintf("After Bind, the realm's tethers may hold at most %d rules.", maxRules),
 		"Bind tethers":           "A prefix also gives what is added below it later.",
 		"Bind realm":             "and on the host images, networks, devices and tethers too",
 		"Bind exact":             "each word and each tether of the root that it does not give goes too",
+	} {
+		if !strings.Contains(text[where], want) {
+			t.Errorf("%s does not say %q", where, want)
+		}
+	}
+	// A tether is a text of one or more rules, and each bound counts rules.
+	for where, want := range map[string]string{
+		"the service":  "each a path with a text of one or more rules",
+		"about":        `with the rules of the tether as "text"`,
+		"New tethers":  "At most 64 rules, counted after the prefixes are read",
+		"Bind":         "A rule that is added to a tether is a change of it",
+		"Bind tethers": `each path with the text of one tether as its source: one rule or more, with ";" between two`,
 	} {
 		if !strings.Contains(text[where], want) {
 			t.Errorf("%s does not say %q", where, want)

@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	// MaxTethers bounds the tethers of a task, and the paths of a realm's tethers.
-	MaxTethers = 64
-	// MaxTetherText bounds the bytes of the text of a tether.
-	MaxTetherText = 1024
+	// MaxRules bounds the rules of the tethers of a task, and of a realm.
+	MaxRules = 64
+	// MaxRuleText bounds the bytes of one rule. With MaxRules it bounds the
+	// text of a tether, which has no bound of its own.
+	MaxRuleText = 1024
 	// tethersDir is the directory of the files of the tethers, beside the
 	// seccomp profile. Its name is no task's id, so no file of a task is in
 	// its place and no sweep of the output takes it for one.
@@ -100,31 +101,43 @@ func (r *Runner) startFactsLogger(ctx context.Context, id string) (*os.File, err
 // errNoRasta refuses what needs rasta on a host that has none.
 var errNoRasta = service.Errorf(service.Unavailable, `this host has no rasta, so no task starts with tethers: see "Tethers" in docs/reference/install.md`)
 
-// TetherFault says why text cannot be the text of a tether, or "" when
-// it can. The language of the texts is rasta's: this is what sealab bounds of
-// a text before it reaches a command line. The Linker checks the tethers of the
-// root with it.
-func TetherFault(text string) string {
+// ruleSeparator stands between two rules in the stored form of the text of a
+// tether. No rule holds a ";".
+const ruleSeparator = "; "
+
+// Rules returns the rules of text, the stored form of the text of a tether.
+func Rules(text string) []string { return strings.Split(text, ruleSeparator) }
+
+// JoinRules returns the stored form of the text of a tether with rules.
+func JoinRules(rules []string) string { return strings.Join(rules, ruleSeparator) }
+
+// RuleFault says why rule cannot be one rule of a tether, or "" when it can.
+// The language of the rules is rasta's: this is what sealab bounds of a rule
+// before it reaches a command line. The Linker checks the rules of the root's
+// tethers with it.
+func RuleFault(rule string) string {
 	switch {
-	case !strings.HasPrefix(text, "in ") && !strings.HasPrefix(text, "out "):
-		return "is no tether: its text starts with \"in \" or \"out \""
-	case strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 || r > 0x7e }):
-		return "is no tether: its text holds printable ASCII alone"
-	case strings.Contains(text, ","):
-		return "holds a comma, and one path holds one tether"
-	case len(text) > MaxTetherText:
-		return fmt.Sprintf("is no tether: its text has at most %d bytes", MaxTetherText)
+	case !strings.HasPrefix(rule, "in ") && !strings.HasPrefix(rule, "out "):
+		return "is no rule: it starts with \"in \" or \"out \""
+	case strings.ContainsFunc(rule, func(r rune) bool { return r < 0x20 || r > 0x7e }):
+		return "is no rule: it holds printable ASCII alone"
+	case strings.Contains(rule, ";"):
+		return "holds a semicolon: a text here is one rule"
+	case strings.Contains(rule, ","):
+		return "holds a comma: a semicolon goes between two rules"
+	case len(rule) > MaxRuleText:
+		return fmt.Sprintf("is no rule: it has at most %d bytes", MaxRuleText)
 	}
 	return ""
 }
 
-// checkTexts refuses a list of texts that sealab's own bounds refuse.
+// checkTexts refuses a list of rules that sealab's own bounds refuse.
 func checkTexts(texts []string) error {
-	if len(texts) > MaxTethers {
-		return service.Errorf(service.InvalidArgument, "a task has at most %d tethers", MaxTethers)
+	if len(texts) > MaxRules {
+		return service.Errorf(service.InvalidArgument, "a task has at most %d rules", MaxRules)
 	}
 	for _, text := range texts {
-		if why := TetherFault(text); why != "" {
+		if why := RuleFault(text); why != "" {
 			return service.Errorf(service.InvalidArgument, "%.256q %s", text, why)
 		}
 	}
@@ -150,7 +163,7 @@ done
 echo ok`
 
 type checkInput struct {
-	Tethers []string `json:"tethers" jsonschema:"The texts of tethers, at most 64, each at most 1024 bytes of printable ASCII with no comma, that starts with \"in \" or \"out \". An empty list asks only whether the host can check one."`
+	Tethers []string `json:"tethers" jsonschema:"Rules of tethers, one in each text: at most 64, each at most 1024 bytes of printable ASCII with no comma and no semicolon, that starts with \"in \" or \"out \". An empty list asks only whether the host can check one."`
 }
 
 // checkTethers asks rasta, in one unit, whether it takes each text.
@@ -177,7 +190,7 @@ func (r *Runner) checkTethers(ctx context.Context, in checkInput) (struct{}, err
 	// Status 2 is rasta's refusal of a text. Any other says nothing of it.
 	if place, ok := strings.CutPrefix(first, "2 "); ok {
 		if i, err := strconv.Atoi(place); err == nil && i >= 0 && i < len(in.Tethers) {
-			return struct{}{}, service.Errorf(service.InvalidArgument, "%.256q is no tether: %.1024s", in.Tethers[i], strings.TrimSpace(said))
+			return struct{}{}, service.Errorf(service.InvalidArgument, "%.256q is no rule: %.1024s", in.Tethers[i], strings.TrimSpace(said))
 		}
 	}
 	return struct{}{}, fmt.Errorf("the tethers cannot be checked: the unit answered %.256q", out)

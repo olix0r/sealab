@@ -17,6 +17,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/printable"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // The verbs of realm call /sys/realm: New, List, Show, Bind and Remove.
@@ -573,8 +574,8 @@ func sortedKeys(m map[string]string) []string {
 	return k
 }
 
-// tetherTable writes to b a blank line and the tethers under TETHER, and
-// nothing for no tether.
+// tetherTable writes to b a blank line and the tethers under TETHER, one line
+// for each rule with the path on the first alone, and nothing for no tether.
 func tetherTable(b *strings.Builder, columns int, tethers []tetherOut) {
 	if len(tethers) == 0 {
 		return
@@ -586,11 +587,16 @@ func tetherTable(b *strings.Builder, columns int, tethers []tetherOut) {
 	}
 	var rows [][]string
 	for _, i := range tethers {
-		row := []string{i.Name, i.Text}
-		if given {
-			row = append(row, dash(i.Given))
+		for n, rule := range runner.Rules(i.Text) {
+			row := []string{i.Name, rule}
+			if given {
+				row = append(row, dash(i.Given))
+			}
+			if n > 0 {
+				row = []string{"", rule}
+			}
+			rows = append(rows, row)
 		}
-		rows = append(rows, row)
 	}
 	b.WriteString("\n")
 	table(b, columns, header, rows)

@@ -124,3 +124,25 @@ func nextRow(t *testing.T, sim tcell.SimulationScreen, x, y string) {
 		return false
 	})
 }
+
+// rulesRealm is the answer of Show for a realm with a tether of three rules and
+// one of one.
+func rulesRealm(id string) (int, string) {
+	return 200, `{"id":"` + id + `","name":"team","networks":[{"network":"inet","source":"pasta"}],
+	"tethers":[{"name":"/net/cloudflared","text":"out udp to a.example.com:7844; out udp to b.example.com:7844; out tls to 192.0.2.1:853"},
+	{"name":"/web","text":"out tls to example.com:443"}]}`
+}
+
+// The section tethers of a view has a line for each rule, with the path on the
+// first alone. Its count and its folded line are of the paths.
+func TestTheViewOfARealmHasALineForEachRuleOfATether(t *testing.T) {
+	sim := holdScreen(t, rulesRealm, 100, 30)
+	wait(t, sim, "tethers    2  /net/cloudflared, /web")
+	key(sim, tcell.KeyTab, 0)
+	presses(sim, tcell.KeyDown, 5)
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "tethers    2")
+	nextRow(t, sim, "  /net/cloudflared  out udp to a.example.com:7844", "                    out udp to b.example.com:7844")
+	nextRow(t, sim, "out udp to b.example.com:7844", "                    out tls to 192.0.2.1:853")
+	nextRow(t, sim, "out tls to 192.0.2.1:853", "  /web              out tls to example.com:443")
+}

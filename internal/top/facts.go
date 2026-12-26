@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // The sections of the facts of a task's tethers.
@@ -417,7 +418,7 @@ func (f *facts) sections(tethers []holdTether, order map[string][]placeKey, froz
 	refused.bad = len(places) > 0 || state.refused.left > 0
 	opened, openedPlaces := section(holdOpened, "openings", &state.opened, func(p *place) []string {
 		path := ""
-		if i := slices.IndexFunc(tethers, func(t holdTether) bool { return t.Text == p.allowance }); i >= 0 {
+		if i := slices.IndexFunc(tethers, func(t holdTether) bool { return slices.Contains(runner.Rules(t.Text), p.allowance) }); i >= 0 {
 			path = tethers[i].Name
 		}
 		return []string{dash(path), "up " + bytesOf(uint64(p.up)), "down " + bytesOf(uint64(p.down))}

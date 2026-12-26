@@ -540,10 +540,12 @@ The rules of a word, of a missing word, of a realm below and of the bound of 16 
 
 ## A realm's tethers
 
-A realm holds *tethers* for the network, each a text under a path.
-A tether is one line to one place, and not the whole connection of the host.
+A realm holds *tethers* for the network.
+A tether is a path with a text of one or more *rules*.
+A rule is one line of rasta's language, such as `out tls to api.example.com:443`.
+An operator splits a tether when a part of it is lent alone.
 A task of the realm whose start names no network has the realm's tethers, and reaches what they lead to and nothing else.
-`rasta` calls the text of a tether an allowance, and the network that it makes an island.
+`rasta` calls a rule an allowance, and the network that it makes an island.
 
 | The realm's tethers | The start names a network | The task has |
 |---|---|---|
@@ -552,9 +554,9 @@ A task of the realm whose start names no network has the realm's tethers, and re
 | one or more | no | the realm's tethers |
 | one or more | yes | that network, and not the tethers |
 
-- One rule holds for `Run`, `Spawn`, a task of a daemon, a start of a task in its own realm and a foreground start.
-- No call of a start takes a tether, a path of a tether or a switch for one: the texts come from what the realm holds.
-  A start gives the Runner the texts of the tethers, sorted, each one once.
+- The table holds for `Run`, `Spawn`, a task of a daemon, a start of a task in its own realm and a foreground start.
+- No call of a start takes a tether, a path of a tether or a switch for one: the rules come from what the realm holds.
+  A start gives the Runner the rules of the tethers, sorted, each one once, and one in each text.
 - The tethers of a task are those of its start.
   A changed or a removed tether is refused while a task runs.
   An added tether reaches the next task, and not one that runs.
@@ -563,16 +565,16 @@ A task of the realm whose start names no network has the realm's tethers, and re
 - A realm that holds a prefix only to lend it on gives each tether below it to its own tasks too.
 - A realm that holds a network word too has a way beside its tethers: each start in it can name the word.
   An operator who wants the tethers as the only way out lends the realm no network word.
-- An `in` tether claims a port of the host for one task.
+- An `in` rule claims a port of the host for one task.
   A second task of the realm that starts while the first runs fails, and its log names the port.
   Such a tether belongs in a realm of one daemon.
-- The text of an `in` tether ends in its source, after `from`:
+- The text of an `in` rule ends in its source, after `from`:
   - `from host` is a peer that runs on the host itself.
   - `from PREFIX` is each address in the prefix but the host's own.
     A private address is admitted by its prefix and by nothing else.
   - `from public` is each globally reachable address.
     It holds no address of a private network.
-- An `in` tether claims its port on each address of the host.
+- An `in` rule claims its port on each address of the host.
   The host's firewall still decides which packets arrive.
 - The source of a UDP datagram can be forged, so the program in the task must authenticate its peer.
 
@@ -580,11 +582,21 @@ A maker lends a realm's tethers in the member `tethers` of `/sys/realm/New` and 
 
 - A path is a `/` and one part or more, joined by `/`, as a path of a service is.
 - The root takes the text of one tether as the source of a path, such as `out tls to api.example.com:443`, in a `Bind` with no `realm`.
-  Each of these gets `invalid_argument`: a name that is no path, a source that starts with `/`, a text that does not start with `in ` or `out `, a text with a byte outside printable ASCII or with a comma, a text of more than 1024 bytes, a path with another path of the root below it, and more than 64 tethers.
-  One path holds one tether.
-- The Linker does not judge the language of a text.
-  A `Bind` of the root that adds a tether, or changes a text, has the Runner check each new text before it writes a record.
-  A text that `rasta` refuses gets `invalid_argument`, with the path of the tether and the reason of `rasta`.
+  The text holds one rule or more, with `;` between two.
+  A space, a tab, a carriage return and a line end are free before and after each rule.
+  A line end is white space alone, and separates nothing.
+  One `;` can stand after the last rule.
+- The Linker keeps a text in its *stored form*: the rules in the order given, each once, with `; ` between two and none at the end.
+  It puts a text in this form before it compares it with what the root holds.
+  So the same rules with other white space are no change, and ask the Runner nothing.
+  Another order of the rules is a change, and so is a rule that is added to a tether.
+- Each of these gets `invalid_argument`: a name that is no path, a source that starts with `/`, a text with no rule, an empty rule between two, a line end inside a rule, a path with another path of the root below it, and more than 64 rules in the tethers of the root.
+  So does a rule that does not start with `in ` or `out `, that has a byte outside printable ASCII or a comma, or that has more than 1024 bytes.
+  A comma has no use in a rule yet, and the refusal of one names the `;`.
+  The text of a tether has no bound of its own: 64 rules of 1024 bytes, with `; ` between two, bound it.
+- The Linker does not judge the language of a rule.
+  A `Bind` of the root that adds a tether, or changes a text, has the Runner check the rules of each such path, in one call for each path, before it writes a record.
+  A rule that `rasta` refuses gets `invalid_argument`, with the path of the tether, the rule and the reason of `rasta`.
   On a host with no `rasta`, such a `Bind` gets the Runner's `unavailable`.
   A `Bind` that only removes tethers, or that touches none, asks nothing, so an operator can clear the tethers on such a host.
   A restore asks nothing, so the Linker starts on such a host, and holds what it held.
@@ -596,22 +608,27 @@ A maker lends a realm's tethers in the member `tethers` of `/sys/realm/New` and 
   A prefix then gives both.
 - A side of a bind that is no path gets `invalid_argument`.
   A bind that gives no path gets `not_found`: the realm above holds no tether at the source or below it, or a longer bind takes each one.
-- A realm holds at most 64 tethers, counted after the prefixes are read.
+- A realm takes and lends a tether whole, by its path or by a prefix.
+  No bind takes one rule of a tether.
+- A realm holds at most 64 rules in its tethers, counted after the prefixes are read.
+  A rule that two tethers of the realm hold counts twice, and so does a text that two paths hold.
+  A task gets each rule once.
   A call that gives more gets `invalid_argument`.
 
 A change of a realm's tethers takes the rule of a word of the root, so a realm below never holds what its maker does not hold.
 
 - An added tether is taken at any time, and each realm below that takes a prefix above it gains it.
   One case differs: while a task still runs in a realm whose removal has not landed, and the realm's tethers do not resolve, each change of the root's tethers is refused.
-- A changed text, and a path that goes, is refused with `invalid_argument` while a task runs or starts, or a daemon is not stopped, in a realm, at any depth, that holds the path.
+- A changed text, such as one with an added rule, and a path that goes, is refused with `invalid_argument` while a task runs or starts, or a daemon is not stopped, in a realm, at any depth, that holds the path.
   A `Bind` that names a realm follows "A change of a realm": it changes the tethers of that realm only while no task runs or starts in the realm or below it, and no daemon there is not stopped, unless it only adds.
-- A change after which a bind of a realm below gives no path, or a realm below holds more than 64 tethers, is refused, and the message names that realm.
+- A change after which a bind of a realm below gives no path, or a realm below holds more than 64 rules, is refused, and the message names that realm.
   A removal below a prefix that keeps another tether is taken, and each realm below then holds less.
 - A restore resolves the tethers of each realm again, and holds a realm with a bind that gives no path.
+  A restore puts each text of the root in its stored form.
   A record of the root with a text that fails a check of its form is held, and so is each realm that takes a word or a tether of the root.
 
 `Show` of `/sys/realm` and `GET /` give a realm's tethers in the member `tethers`, a list sorted by `name` and absent when it is empty.
-Each entry has `name`, the path in the realm, and `text`, the text.
+Each entry has `name`, the path in the realm, and `text`, the stored form of the text.
 `Show` of a realm directly below the caller's realm gives in `given` the bind that gives the path, whole, as `/llm=/providers` ("What the maker gave").
 `List` does not give the tethers.
 It gives the member `tethered`, which is `true` for a realm that holds a tether now, and absent for each other.
@@ -774,7 +791,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that is not stopped by its name. Nothing changes.
   A daemon that is stopped does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
 - A realm below follows. The Linker resolves the binds, the images, the networks, the devices, the tethers and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
-  A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 tethers, or an attribute that its source does not hold, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
+  A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 rules of tethers, or an attribute that its source does not hold, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
   The record of a realm below holds its binds, the words of images, networks and devices, the paths of the tethers and the volume names of its source, and is not written.
   A change that makes a server of a set, above a path that a realm below holds, is refused in the same way, also a `Bind` with no `realm` that only replaces a bind.
   A set that gained a server with no change of a bind refuses no change.
@@ -1348,7 +1365,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
 - `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none. On the host's socket, the networks of the root ("The words of the root").
 - `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none. On the host's socket, the devices of the root ("The words of the root").
-- `tethers`: the realm's tethers, sorted by `name`, each with `name`, the realm's path, and `text`, the text; absent when it has none. On the host's socket, the tethers of the root ("A realm's tethers"). A task of the realm whose start names no network has them.
+- `tethers`: the realm's tethers, sorted by `name`, each with `name`, the realm's path, and `text`, the stored form of the text; absent when it has none. On the host's socket, the tethers of the root ("A realm's tethers"). A task of the realm whose start names no network has them.
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<path>` of a server gets the same entry that `GET /` gives that path, from the same check.
