@@ -27,6 +27,8 @@ var (
 	keyWindow  = barKey{"←→", "Window"}
 	keySibling = barKey{"nN", "Sibling"}
 	keyDaemon  = barKey{"d", "Daemon"}
+	keyDetail  = barKey{"Tab", "Detail"}
+	keySpans   = barKey{"Tab", "Spans"}
 )
 
 // keyGap is the space between two keys, and between the keys and the fact.
@@ -181,6 +183,9 @@ func spansKeys(kind viewKind, back bool) []barKey {
 		open = barKey{"o", "Task"}
 	case realmKind:
 		enter = barKey{"⏎", "Task"}
+	case taskKind:
+		// A view of a task has its detail beside its spans.
+		return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyFold, enter, keyDetail, open, keyOutput})
 	}
 	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyFold, keySibling, enter, open, keyOutput})
 }
@@ -209,6 +214,11 @@ func holdKeys(back, small bool) []barKey {
 		traces = []barKey{keyTraces}
 	}
 	return keysOf([]barKey{keyQuit}, escKey(back), traces, []barKey{keyFold, {"⏎", "Open"}})
+}
+
+// detailKeys are the keys of the part detail of a view of a task.
+func detailKeys(back bool) []barKey {
+	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyFold, keySpans, keyTrace, keyOutput})
 }
 
 // serviceKeys are the keys of the view of a service.

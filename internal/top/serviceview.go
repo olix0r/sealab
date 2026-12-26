@@ -221,7 +221,7 @@ func newServiceView(ctx context.Context, app *tview.Application, c *client, n *n
 	sv.hold.table.SetBlurFunc(func() { sv.inHold = false; sv.hold.focus(false); sv.fillStatus() })
 	sv.status = newStatusBar()
 	sv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(sv.head, 1, 0, false).AddItem(sv.hold.table, 0, 0, false).AddItem(sv.table, 0, 1, true).AddItem(sv.status, 1, 0, false)
-	sv.layout(smallRows)
+	sv.layout(0, smallRows)
 	sv.fillHead()
 	sv.fillStatus()
 	return sv
@@ -532,7 +532,7 @@ func (sv *serviceView) fillHead() {
 
 // layout sizes the upper part for a screen of height rows, as the view of a
 // subject does.
-func (sv *serviceView) layout(height int) {
+func (sv *serviceView) layout(width, height int) {
 	if small := height < smallRows; small != sv.small || !sv.sized {
 		sv.small, sv.sized = small, true
 		sv.head.SetBorder(!small)
@@ -543,7 +543,7 @@ func (sv *serviceView) layout(height int) {
 		rows = strings.Count(sv.head.GetText(false), "\n") + 2
 	}
 	sv.root.ResizeItem(sv.head, rows, 0)
-	sv.hold.size(height)
+	sv.hold.size(width, height)
 	// The calls keep their head and one line.
 	sv.root.ResizeItem(sv.hold.table, max(min(sv.hold.height(), height-rows-5), 0), 0)
 }

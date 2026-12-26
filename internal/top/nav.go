@@ -24,9 +24,9 @@ type frame struct {
 	// hush, when it is not nil, clears the answer to a key that did nothing:
 	// it runs at each key and click, before the view acts on it.
 	hush func()
-	// layout, when it is not nil, sizes the view for a screen of height rows
-	// before each draw.
-	layout func(height int)
+	// layout, when it is not nil, sizes the view for a screen of width by
+	// height before each draw.
+	layout func(width, height int)
 	// start and stop, when they are not nil, start and end what the view
 	// reads.
 	start, stop func()
@@ -89,8 +89,7 @@ func (n *nav) start(f *frame) {
 	n.app.SetMouseCapture(n.mouse)
 	n.app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		if f := n.frames[len(n.frames)-1]; f.layout != nil {
-			_, h := screen.Size()
-			f.layout(h)
+			f.layout(screen.Size())
 		}
 		return false
 	})

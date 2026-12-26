@@ -78,7 +78,7 @@ func TestTheSelectedLineHasNoColorOfItsOwn(t *testing.T) {
 	wantOwnColors(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyEscape, 0)
 	rune_(sim, 'o')
-	wait(t, sim, "⏎ Span  t Trace")
+	wait(t, sim, "⏎ Span  Tab Detail")
 	wait(t, sim, "claude_code.tool")
 	wantOwnColors(t, sim, "claude_code.tool")
 }

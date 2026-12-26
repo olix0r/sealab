@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -82,28 +83,6 @@ type taskOut struct {
 	// tasks, and note is what the daemon's row has in the place of a log line.
 	isDaemon bool
 	note     string
-}
-
-// maxShownArg is the most bytes of one argument that task show prints.
-const maxShownArg = 200
-
-// commandLine returns the arguments as task show prints them: each through
-// envValue, joined by one space, an argument of more than maxShownArg bytes
-// cut at a rune start. cut is the number of bytes left out.
-func commandLine(args []string) (line string, cut int) {
-	words := make([]string, len(args))
-	for i, a := range args {
-		if len(a) > maxShownArg {
-			n := maxShownArg
-			for !utf8.RuneStart(a[n]) {
-				n--
-			}
-			cut += len(a) - n
-			a = a[:n]
-		}
-		words[i] = envValue(a)
-	}
-	return strings.Join(words, " "), cut
 }
 
 // imageCell is the image of a task as a cell: WORD=FULL NAME, and the full name
@@ -1170,7 +1149,7 @@ func taskShow(c *client, a *args) error {
 			fmt.Fprintf(&b, "devices %s\n", strings.Join(t.Devices, ", "))
 		}
 		if len(t.Args) > 0 {
-			line, cut := commandLine(t.Args)
+			line, cut := printable.CommandLine(t.Args)
 			fmt.Fprintf(&b, "command %s", line)
 			if cut > 0 {
 				fmt.Fprintf(&b, "  # %d bytes cut; --json gives the whole", cut)
@@ -1178,13 +1157,13 @@ func taskShow(c *client, a *args) error {
 			b.WriteString("\n")
 		}
 		if t.Workdir != "" {
-			fmt.Fprintf(&b, "workdir %s\n", envValue(t.Workdir))
+			fmt.Fprintf(&b, "workdir %s\n", printable.Word(t.Workdir))
 		}
 		if len(t.Serve) > 0 {
 			fmt.Fprintf(&b, "serve   %s\n", served(t.Serve, t.Local))
 		}
 		for _, k := range slices.Sorted(maps.Keys(t.Env)) {
-			fmt.Fprintf(&b, "env     %s=%s\n", k, envValue(t.Env[k]))
+			fmt.Fprintf(&b, "env     %s=%s\n", k, printable.Word(t.Env[k]))
 		}
 		if t.TraceID != "" {
 			fmt.Fprintf(&b, "trace   %s\n", t.TraceID)

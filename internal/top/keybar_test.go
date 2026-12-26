@@ -76,7 +76,7 @@ func topScreen(t *testing.T, socket string, width int, opts ...Option) (tcell.Si
 
 const (
 	topKeysText    = "q Quit  ←→ Fold  ⏎ Open  t Trace  p Output  u Usage  i Info  / Filter  e Ended"
-	taskKeysText   = "q Quit  ←→ Fold  nN Sibling  ⏎ Span  t Trace  p Output"
+	taskKeysText   = "q Quit  ←→ Fold  ⏎ Span  Tab Detail  t Trace  p Output"
 	realmKeysText  = "q Quit  ←→ Fold  nN Sibling  ⏎ Task  t Trace  p Output"
 	traceKeysText  = "q Quit  ←→ Fold  nN Sibling  ⏎ Span  o Task  p Output"
 	spanKeysText   = "q Quit  ←→ Step  t Trace"
@@ -133,7 +133,7 @@ func TestAViewThatAnotherOpenedHasEscBack(t *testing.T) {
 	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 'o')
 	wait(t, sim, "claude_code.tool")
-	wantBar(t, sim, w, "q Quit  Esc Back  ←→ Fold  nN Sibling  ⏎ Span  t Trace  p Output", "5 spans")
+	wantBar(t, sim, w, "q Quit  Esc Back  ←→ Fold  ⏎ Span  Tab Detail  t Trace  p Output", "5 spans")
 }
 
 // So has each other kind of view.

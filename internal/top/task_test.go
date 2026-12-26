@@ -145,7 +145,7 @@ func TestTheViewOfATaskTakesEnterEscAndQ(t *testing.T) {
 	wait(t, sim, "←→ Step")
 	wait(t, sim, "span claude_code.tool")
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "⏎ Span  t Trace")
+	wait(t, sim, "⏎ Span  Tab Detail")
 	wait(t, sim, "Bash: go vet ./...")
 	key(sim, tcell.KeyRune, 'q')
 	select {

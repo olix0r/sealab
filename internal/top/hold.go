@@ -103,6 +103,13 @@ type holdSection struct {
 	widths []int
 	unread bool
 	open   bool
+
+	// total, when it is not empty, is the count of the section, and folded,
+	// when it is not nil, writes the folded line after head in width cells.
+	total  string
+	folded func(head string, width int) string
+	// wrap, when it is not nil, gives the rows for a part of width cells.
+	wrap func(width int) []holdRow
 }
 
 // names are the names of the members, each once, for the folded line. The
@@ -123,8 +130,11 @@ func (s holdSection) names() []string {
 
 // count is the count of the members of the section.
 func (s holdSection) count() string {
-	if s.unread {
+	switch {
+	case s.unread:
 		return "…"
+	case s.total != "":
+		return s.total
 	}
 	n := 0
 	for _, r := range s.rows {
@@ -305,7 +315,9 @@ type holdView struct {
 	// open is the open section, or -1. scroll is the first member that the
 	// open section shows, and rows the most lines that it takes with its own.
 	open, scroll, rows int
-	sel                holdAt
+	// width is the cells of a line, which the sections that wrap take.
+	width int
+	sel   holdAt
 	// service opens the view of a service of the realm, and toggle opens or
 	// closes the set of a line.
 	service func(name string)
@@ -333,6 +345,7 @@ func newHoldView(service func(string)) *holdView {
 // and selected as far as the sections still hold it.
 func (h *holdView) set(sections []holdSection) {
 	h.sections = sections
+	h.wrap()
 	if h.open >= 0 && h.open < len(sections) {
 		h.scroll = min(h.scroll, max(len(sections[h.open].rows)-1, 0))
 	}
@@ -342,12 +355,34 @@ func (h *holdView) set(sections []holdSection) {
 	h.fill()
 }
 
-// size takes the height of the screen: an open section takes at most half of
-// it, with its own line.
-func (h *holdView) size(height int) {
-	if rows := max(height/2, 2); rows != h.rows {
-		h.rows = rows
-		h.fill()
+// size takes the size of the screen: an open section takes at most half of its
+// height, with its own line, and a section that wraps takes its width, less
+// the border of the part.
+func (h *holdView) size(width, height int) {
+	rows, wide := max(height/2, 2), max(width-2, 1)
+	if rows == h.rows && wide == h.width {
+		return
+	}
+	h.rows, h.width = rows, wide
+	h.wrap()
+	// Fewer lines leave the selection and the scroll within them.
+	if h.sel.section < len(h.sections) && h.sel.member >= 0 {
+		h.sel.member = min(h.sel.member, len(h.sections[h.sel.section].rows)-1)
+	}
+	if h.open >= 0 && h.open < len(h.sections) {
+		h.scroll = max(min(h.scroll, len(h.sections[h.open].rows)-h.rows+1), 0)
+	}
+	h.fill()
+}
+
+// wrap writes the rows of the sections that wrap.
+func (h *holdView) wrap() {
+	for i, s := range h.sections {
+		if s.wrap == nil || h.width == 0 {
+			continue
+		}
+		w := newHoldSection(s.word, s.wrap(h.width))
+		h.sections[i].rows, h.sections[i].widths = w.rows, w.widths
 	}
 }
 
@@ -386,6 +421,8 @@ func (h *holdView) fill() {
 			text = "  " + s.line(p.member)
 		case p.section == h.open:
 			text = heads[p.section]
+		case s.folded != nil:
+			text = s.folded(heads[p.section], w)
 		default:
 			text = foldedLine(heads[p.section], s.names(), w)
 		}

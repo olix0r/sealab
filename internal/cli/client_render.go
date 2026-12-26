@@ -234,7 +234,7 @@ func callLine(service string, ep *endpoint, ex example, realm string) string {
 	line := "sealab service call " + realmFlag(realm) + service + "/" + ep.Name
 	if pairs, ok := examplePairs(ep.InputSchema, ex.Input); ok {
 		for _, p := range pairs {
-			line += " " + shellQuote(p)
+			line += " " + printable.Quote(p)
 		}
 		return line
 	}
@@ -246,17 +246,7 @@ func callLine(service string, ep *endpoint, ex example, realm string) string {
 	} else {
 		compact.Write(ex.Input)
 	}
-	return line + " " + shellQuote(compact.String())
-}
-
-var safeWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
-
-// shellQuote quotes s for a POSIX shell when it needs quotes.
-func shellQuote(s string) string {
-	if safeWord.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return line + " " + printable.Quote(compact.String())
 }
 
 // screen is a writer to a terminal that is columns wide, or to no terminal when

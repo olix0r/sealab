@@ -12,11 +12,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/paths"
+	"tangled.org/olix0r.net/sealab/internal/printable"
 )
 
 // The verbs of realm call /sys/realm: New, List, Show, Bind and Remove.
@@ -655,7 +655,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		fmt.Fprintf(&b, "attrs   %s\n", strings.Join(attrs, ", "))
 	}
 	if r.Workdir != "" {
-		fmt.Fprintf(&b, "workdir %s\n", envValue(r.Workdir))
+		fmt.Fprintf(&b, "workdir %s\n", printable.Word(r.Workdir))
 	}
 	b.WriteString("\n")
 	header := []string{"SERVICE", "PROTOCOL"}
@@ -724,7 +724,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 	if len(r.Env) > 0 {
 		var rows [][]string
 		for _, k := range sortedKeys(r.Env) {
-			rows = append(rows, []string{k, envValue(r.Env[k])})
+			rows = append(rows, []string{k, printable.Word(r.Env[k])})
 		}
 		b.WriteString("\n")
 		table(&b, columns, []string{"VARIABLE", "VALUE"}, rows)
@@ -733,16 +733,6 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		return err
 	}
 	return nil
-}
-
-// envValue returns the value of a variable as a shell reads it, and quoted
-// as Go quotes it when it holds a character that a terminal would act on: a
-// task may give the value of a realm below it, and its maker reads it.
-func envValue(v string) string {
-	if strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
-		return strconv.Quote(v)
-	}
-	return shellQuote(v)
 }
 
 // printRealmTasks prints what Show gave below a realm: the realms below it

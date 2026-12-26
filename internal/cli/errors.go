@@ -119,7 +119,7 @@ func report(err error, asJSON bool, usage string, stdout, stderr io.Writer) int 
 func quoteArgs(args []string) string {
 	q := make([]string, len(args))
 	for i, a := range args {
-		q[i] = shellQuote(a)
+		q[i] = printable.Quote(a)
 	}
 	return strings.Join(q, " ")
 }

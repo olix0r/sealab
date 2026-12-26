@@ -218,7 +218,7 @@ func openTask(t *testing.T, mono bool) tcell.SimulationScreen {
 	sim, _ := screen(t, serveHost(t, h))
 	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 'o')
-	wait(t, sim, "⏎ Span  t Trace")
+	wait(t, sim, "⏎ Span  Tab Detail")
 	wait(t, sim, "claude_code.llm_request")
 	// The last line of the head. The head moves the spans down as it fills,
 	// and a click before that meets another line.
@@ -272,7 +272,7 @@ func TestAnAttackerNameChoosesNoColor(t *testing.T) {
 	wait(t, sim, "tttt0001")
 	clickOn(t, sim, "tttt0001")
 	rune_(sim, 'o')
-	wait(t, sim, "⏎ Span  t Trace")
+	wait(t, sim, "⏎ Span  Tab Detail")
 	wait(t, sim, "[red]llm")
 	if got := anyColorIs(sim, red); got != "" {
 		t.Errorf("a name of a span made a cell red: %s", got)

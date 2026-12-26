@@ -402,7 +402,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 		h := traces()
 		h.read = ""
 		sim, s, socket := withRex(t, h, rex.View{Kind: rex.Task, ID: "tttt0001"})
-		wait(t, sim, "⏎ Span  t Trace")
+		wait(t, sim, "⏎ Span  Tab Detail")
 		rune_(sim, 'p')
 		callsAre(t, s, openView(socket, "below", ownBlock, target("tttt0001")))
 	})

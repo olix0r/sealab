@@ -179,6 +179,23 @@ Its views work in its own task, at the task's socket, and show what the read ser
 `sealab view task TASK` fills the terminal with a view of one task, until `q`, Ctrl-C, SIGINT, SIGTERM or SIGHUP, and ends with the status 0.
 TASK is an id or a label, with `--realm` as the verbs of `task` take it, and a task that does not exist is refused before the screen starts, as `sealab task show` refuses it.
 The upper part is the task's id, label, realm, image, network and devices when it has them, state with its exit status or reason, time, memory and processor time, as `Show` of `/sys/task` gives them.
+Below it, the part `detail` shows what the task started with, and below that the tree of the task's spans.
+The part `detail` is the part `holds` of the view of a realm, with the same keys, folds and bounds ("The view of a realm and of the root").
+It opens with each section folded, and takes at most the rows that leave the spans their border and three lines.
+
+**The section `command`** shows the member `args` of `Show`.
+Its count is the number of arguments.
+Folded, it is one line: the arguments as `sealab task show` prints them, cut with `…` to the pane.
+Open, each argument starts a line of its own with its number, whole and wrapped to the pane, and it wraps again when the pane changes its width.
+A line end inside an argument starts a line with `| `.
+A line that the view wrapped has no such mark, so no text of an argument reads as another argument.
+An argument has the bounds of a sender's text ("The view of a host"): each control character but the line end is `?`, a tab is a space, and it chooses no color.
+The section shows at most 64 KiB of the arguments, and then a last line says how many bytes are left out.
+A task with no `args` shows `command 0  the image's own`.
+A task that an earlier version of the system recorded has no `args` in its record, and shows so too.
+The view shows no variable of the start and names none: a value can be a token.
+A daemon has no view of its own: Enter on its line opens its task, whose command is that of the daemon.
+
 The lower part is the tree of the task's spans, drawn as "The view of a trace" draws a trace, from the path of the task's line in `sealab top`.
 The span of the task's own life shows on no line, because the upper part says what it says: its children stand at the left edge.
 Each line starts with the time of its start, `15:04:05`, in local time, and has no bar.
@@ -189,8 +206,11 @@ A view that would start with one line unfolds it, and then the only line below i
 So the view of an agent's task opens on the lines of its turn.
 The newest line is the last, and the view follows it while the last line is selected; another selection stays on its span.
 Enter and a double click on a line open the view of its span (see "The view of a span"), and `o` and `t` open its trace at that span.
-The keys and the bounds on a sender's text are those of "The view of a trace".
+The bounds on a sender's text are those of "The view of a trace", and the keys are too, with Tab between the part `detail` and the spans.
+The line of status of the spans has `Tab Detail`, and names no `n` and `N`.
+The line of status of the part has `←→ Fold`, `Tab Spans`, `t Trace` and `p Output`, and `t` and `p` act on the selected span.
 When the screen has fewer than 24 rows, the upper part is one line with no border: the id, the label, the state with its exit status, the time, the memory and the processor time, in this order, so that a narrow pane cuts the last ones.
+Such a pane shows the spans, and Tab shows the part `detail` in their place, and Tab again the spans.
 A removal and a read that failed show on that line first after the id, and the line of status says them too.
 The upper part changes with the size of the pane while the view runs.
 While the task runs, the view reads `Show` of the task and `Trace` each 2 seconds, and the lists with `Trace`.

@@ -92,13 +92,16 @@ func subjectOf(v rex.View) subject {
 
 // taskShow is a task as /sys/task answers Show.
 type taskShow struct {
-	ID          string    `json:"id"`
-	Label       string    `json:"label"`
-	Realm       string    `json:"realm"`
-	Image       string    `json:"image"`
-	Word        string    `json:"word"`
-	Network     string    `json:"network"`
-	Devices     []string  `json:"devices"`
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Realm   string   `json:"realm"`
+	Image   string   `json:"image"`
+	Word    string   `json:"word"`
+	Network string   `json:"network"`
+	Devices []string `json:"devices"`
+	// Args are the arguments of the start. The view reads no variable of it:
+	// a value can be a token.
+	Args        []string  `json:"args"`
 	State       string    `json:"state"`
 	ExitCode    *int      `json:"exit_code"`
 	Reason      string    `json:"reason"`
@@ -138,10 +141,15 @@ func (s *taskSubject) read(ctx context.Context, c *client) reading {
 	case err != nil:
 		r.err = err
 	default:
-		r.head = t.head(s.id)
+		r.head, r.holds = t.head(s.id), t.holds()
 		r.done = t.ended()
 	}
 	return r
+}
+
+// holds returns the sections of the part detail of a task.
+func (t *taskShow) holds() []holdSection {
+	return []holdSection{commandSection(t.Args)}
 }
 
 func (t *taskShow) head(id string) *headText {
@@ -368,8 +376,8 @@ type objView struct {
 	sub   subject
 	tv    *traceView
 	head  *tview.TextView
-	// hold shows what a realm holds, below head, and is nil for another
-	// subject.
+	// hold shows what a realm holds, or the detail of a task, below head, and
+	// is nil for another subject.
 	hold *holdView
 	// sides shows what a realm serves and who holds it, and is nil for another
 	// subject.
@@ -385,8 +393,8 @@ type objView struct {
 	// small says that the upper part is its one line, and sized that layout
 	// has set it.
 	small, sized bool
-	// traces says that a small pane shows the traces of a realm in the place
-	// of what the realm holds.
+	// traces says that a small pane shows the traces of a realm, or the spans of
+	// a task, in the place of the part hold.
 	traces bool
 }
 
@@ -400,7 +408,11 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 	o.head = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
 	o.head.SetTitle(strongTitle(" " + sub.word() + " "))
 	o.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(o.head, 1, 0, false)
-	if sub.word() == rex.Realm {
+	switch sub.word() {
+	case rex.Task:
+		o.hold = newHoldView(nil)
+		o.hold.table.SetTitle(strongTitle(" detail "))
+	case rex.Realm:
 		// The view of a service of the root has no realm.
 		var id string
 		r, isRealm := sub.(*realmSubject)
@@ -415,13 +427,15 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 			o.sides.changed = func() { o.fillHold(); o.fillHead() }
 			o.hold.toggle = o.sides.toggle
 		}
+	}
+	if o.hold != nil {
 		o.hold.table.SetFocusFunc(func() { o.showPart(o.inHold()) })
 		// The table calls this while HasFocus still says true.
 		o.hold.table.SetBlurFunc(func() { o.showPart(o.small && !o.traces) })
 		o.root.AddItem(o.hold.table, 0, 0, false)
 	}
 	o.root.AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
-	o.layout(smallRows)
+	o.layout(0, smallRows)
 	return o
 }
 
@@ -555,11 +569,12 @@ func (o *objView) fillHead() {
 	o.head.SetText(b.String())
 }
 
-// layout sizes the upper part for a screen of height rows: its lines and
+// layout sizes the upper part for a screen of width by height: its lines and
 // its border, or in a screen below smallRows one line with no border.
-func (o *objView) layout(height int) {
+func (o *objView) layout(width, height int) {
 	if small := height < smallRows; small != o.small || !o.sized {
-		o.small, o.sized, o.traces = small, true, false
+		// A small pane of a task opens on its spans.
+		o.small, o.sized, o.traces = small, true, small && o.sub.word() == rex.Task
 		o.head.SetBorder(!small)
 		o.fillHead()
 		if o.hold != nil {
@@ -572,12 +587,17 @@ func (o *objView) layout(height int) {
 	}
 	o.root.ResizeItem(o.head, rows, 0)
 	if o.hold != nil {
-		o.hold.size(height)
+		o.hold.size(width, height)
 		switch {
 		case !o.small:
 			// A part that is taller than the pane scrolls: the flex would draw
-			// its last lines below the screen.
-			o.root.ResizeItem(o.hold.table, min(o.hold.height(), height-rows-1), 0)
+			// its last lines below the screen. The spans of a task keep their
+			// border and three lines, as a part can open by itself.
+			keep := 1
+			if o.sub.word() == rex.Task {
+				keep += 5
+			}
+			o.root.ResizeItem(o.hold.table, max(min(o.hold.height(), height-rows-keep), 0), 0)
 			o.root.ResizeItem(o.tv.tree, 0, 1)
 		case o.traces:
 			o.root.ResizeItem(o.hold.table, 0, 0)
@@ -603,8 +623,12 @@ func (o *objView) inHold() bool {
 // says that this is what the realm holds, the selection there.
 func (o *objView) showPart(in bool) {
 	o.hold.focus(in)
-	o.tv.holdKeys, o.tv.inner = nil, o.small && o.traces
-	if in {
+	task := o.sub.word() == rex.Task
+	o.tv.holdKeys, o.tv.inner = nil, o.small && o.traces && !task
+	switch {
+	case in && task:
+		o.tv.holdKeys = detailKeys(o.tv.leave != nil)
+	case in:
 		o.tv.holdKeys = holdKeys(o.tv.leave != nil, o.small)
 	}
 	o.tv.fillStatus()
@@ -641,10 +665,20 @@ func (o *objView) key(ev *tcell.EventKey) *tcell.EventKey {
 
 // smallKey is key for a small pane. t and Tab show the traces in the place of
 // what the realm holds, and Esc and Tab give that back. A key that acts on a
-// trace does nothing while the traces do not show.
+// trace does nothing while the traces do not show. Tab alone moves between the
+// spans and the detail of a task, and each other key acts as in a large pane.
 func (o *objView) smallKey(ev *tcell.EventKey) *tcell.EventKey {
 	esc, tab := ev.Key() == tcell.KeyEscape, ev.Key() == tcell.KeyTab
+	task := o.sub.word() == rex.Task
 	switch {
+	case task && tab:
+		o.traces = !o.traces
+	case task:
+		o.focusPart()
+		if o.inHold() && o.hold.key(ev) {
+			return nil
+		}
+		return o.tv.key(ev)
 	case o.traces && (esc || tab):
 		o.traces = false
 	case !o.traces && (tab || letterOf(ev) == 't'):

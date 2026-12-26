@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/internal/printable"
 )
 
 // The verbs of daemon call /sys/task: NewDaemon, ListDaemons, ShowDaemon,
@@ -282,7 +284,7 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 		fmt.Fprintf(&b, "devices %s\n", strings.Join(d.Devices, ", "))
 	}
 	if len(d.Args) > 0 {
-		line, cut := commandLine(d.Args)
+		line, cut := printable.CommandLine(d.Args)
 		fmt.Fprintf(&b, "command %s", line)
 		if cut > 0 {
 			fmt.Fprintf(&b, "  # %d bytes cut; --json gives the whole", cut)
@@ -290,10 +292,10 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 		b.WriteString("\n")
 	}
 	if d.Workdir != "" {
-		fmt.Fprintf(&b, "workdir %s\n", envValue(d.Workdir))
+		fmt.Fprintf(&b, "workdir %s\n", printable.Word(d.Workdir))
 	}
 	for _, k := range slices.Sorted(maps.Keys(d.Env)) {
-		fmt.Fprintf(&b, "env     %s=%s\n", k, envValue(d.Env[k]))
+		fmt.Fprintf(&b, "env     %s=%s\n", k, printable.Word(d.Env[k]))
 	}
 	if len(d.Serve) > 0 {
 		fmt.Fprintf(&b, "serve   %s\n", served(d.Serve, d.Local))

@@ -38,15 +38,18 @@ func viewVerbs() []*verb {
 const viewTaskHelp = `Watch one task in a terminal.
 
 The command fills the terminal with the task's id, label, realm, image, state,
-time, memory and processor time, and below them the tree of its spans, each
-line with its start time. The tree opens on the lines of the task's turn and
-follows the newest line. Right unfolds a line, Left folds it, n and N select the
-next and the previous sibling, Enter opens the
-span in the view of a span, and o opens its trace; Alt opens to the right and
-Ctrl in a new tab. Fewer than 24 rows show the task as one line. The command
-ends with 0 at q, Ctrl-C, SIGINT, SIGTERM and SIGHUP. With --open, it opens a
-new pane of Rex, prints the id of the pane alone, and ends with 0; it needs
-REX_BLOCK, which a pane of Rex sets, and rex on the path, or fails with
+time, memory and processor time, the part detail below them, and below that the
+tree of its spans, each line with its start time. The part detail has the
+command that the task started with: one line, and open, each argument with its
+number. It shows no variable of the start. The tree opens on the lines of the
+task's turn and follows the newest line. Tab moves between the part and the
+spans, and Right unfolds and Left folds in each; n and N select the next and
+the previous sibling span, Enter opens the span in the view of a span, and o
+opens its trace; Alt opens to the right and Ctrl in a new tab. Fewer than 24
+rows show the task as one line, and the spans or, after Tab, the part. The
+command ends with 0 at q, Ctrl-C, SIGINT, SIGTERM and SIGHUP. With --open, it
+opens a new pane of Rex, prints the id of the pane alone, and ends with 0; it
+needs REX_BLOCK, which a pane of Rex sets, and rex on the path, or fails with
 unavailable. A task that does not exist is refused.
 
 Examples:

@@ -208,7 +208,7 @@ func realmFlag(realm string) string {
 	if realm == "" {
 		return ""
 	}
-	return "--realm " + shellQuote(realm) + " "
+	return "--realm " + printable.Quote(realm) + " "
 }
 
 // serviceOf returns the description of svc: of the caller's own name, or
