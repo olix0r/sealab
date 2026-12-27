@@ -24,7 +24,7 @@ The Runner does not start with no `sealab-tether`, on an older kernel, or where 
 
 By hand, the host needs Rust 1.87 or later with Cargo and a linker (`cc`).
 By hand, before the restart, run `cargo install --locked --path tether` in the checkout, and then `~/.cargo/bin/sealab-tether log --check "${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output"`.
-With Nix, before the switch, run `nix run --inputs-from . sealab#sealab-tether -- log --check "${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output"` in your flake's directory.
+With Nix, after `nix flake update sealab` and before the switch, run `nix run --inputs-from . sealab#sealab-tether -- log --check "${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output"` in your flake's directory.
 Go on only when this check exits 0: else the new Runner does not start, so do not restart or switch.
 By hand, then copy `units/sealab-runner.container` to `~/.config/containers/systemd/` with your own changes, and where your program or your `--output` differs, name yours there and in the check.
 With Nix, remove a line that sets `services.sealab.tetherPackage` to null: the option has the package as its default.
