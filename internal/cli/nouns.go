@@ -31,7 +31,7 @@ func init() {
 	nouns["daemon"] = daemonVerbs()
 	nouns["volume"] = volumeVerbs()
 	nouns["service"] = serviceVerbs()
-	nouns["host"] = hostVerbs()
+	nouns["host"] = append(hostVerbs(), installVerbs()...)
 	nouns["view"] = viewVerbs()
 }
 

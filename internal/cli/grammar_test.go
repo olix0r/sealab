@@ -65,11 +65,11 @@ func TestAMisuseWithJSONIsOneObjectOnStandardOutput(t *testing.T) {
 }
 
 // The parser of every verb takes --json and --realm, and none takes them twice as two
-// realms. "host unit" and "realm apply" take no --realm.
+// realms. The verbs of host and "realm apply" take no --realm.
 func TestEveryVerbTakesJSONAndRealm(t *testing.T) {
 	for noun, verbs := range nouns {
 		for _, v := range verbs {
-			if noun == "host" && v.verb == "unit" || noun == "realm" && v.verb == "apply" {
+			if noun == "host" || noun == "realm" && v.verb == "apply" {
 				continue
 			}
 			for _, argv := range [][]string{{"--json", "--realm", "x", "--realm=x"}, {"--json", "-r", "x", "-r=x"}} {

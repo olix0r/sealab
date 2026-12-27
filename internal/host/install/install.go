@@ -1,0 +1,587 @@
+// Package install sets sealab up on a host from files that the host holds: the
+// units of the Runner, the Linker and the telemetry service.
+//
+// It keeps no state of its own. The first line of each unit file that it writes
+// says so and holds the sum of the rest, so the file alone says whether it is
+// still as written.
+package install
+
+import (
+	"archive/tar"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/version"
+)
+
+// Run runs a program of the host and returns its standard output. The error
+// holds what the program wrote on standard error.
+type Run func(ctx context.Context, name string, args ...string) (string, error)
+
+// Linker is what an install asks of the Linker that runs.
+type Linker interface {
+	// Version returns the build of the Linker.
+	Version(ctx context.Context) (version.Build, error)
+	// Word returns the source of the root's word for an image, or "".
+	Word(ctx context.Context, word string) (string, error)
+	// Bind gives the root the word for image.
+	Bind(ctx context.Context, word, image string) error
+	// Realms returns the name of each realm of the host by its id.
+	Realms(ctx context.Context) (map[string]string, error)
+}
+
+// Host is the host that an install acts on.
+type Host struct {
+	// Build is that of the running binary, and Exe its real path.
+	Build version.Build
+	Exe   string
+	// ConfigHome, StateHome and RuntimeDir are those of the user.
+	ConfigHome, StateHome, RuntimeDir string
+	UID                               int
+	User                              string
+	// Root stands before each path of a file of the system that a check
+	// reads. It is empty but in a test.
+	Root string
+	Run  Run
+	// Linker asks the Linker on the socket of the host.
+	Linker Linker
+	// Check is "sealab linker --check" of this binary.
+	Check func() error
+	// RunnerUnit and LinkerUnit are the files of units/.
+	RunnerUnit, LinkerUnit string
+	// Step says one step, before it is taken.
+	Step func(string)
+	// Wait bounds the wait for the Linker, and Pause is between two asks.
+	Wait, Pause time.Duration
+}
+
+// Options are those of "sealab host install".
+type Options struct {
+	DryRun, NoTelemetry bool
+	// Images is the directory of the image archives, or empty for that
+	// beside the binary.
+	Images string
+}
+
+// Refusal is what the checks found. Nothing changed.
+type Refusal struct {
+	// Problems are one for each check that failed. A problem with a
+	// difference has it in the lines below its first.
+	Problems []string
+}
+
+func (r *Refusal) Error() string {
+	return "the checks failed, and nothing changed: " + strings.Join(r.Problems, "; ")
+}
+
+const (
+	linkerUnit    = "sealab-linker"
+	runnerUnit    = "sealab-runner"
+	telemetryUnit = host.UnitPrefix + host.TelemetryWriteName
+
+	sealabImage    = "localhost/sealab"
+	telemetryImage = "localhost/sealab-svc-telemetry"
+	// word is the root's word for the image of the version.
+	word = "sealab"
+)
+
+// units are the units that an install owns, in the order of their starts: the
+// Linker makes a bind of /telemetry/write only while the host has the service.
+var units = []string{telemetryUnit, runnerUnit, linkerUnit}
+
+// plan is what an install is to do.
+type plan struct {
+	// images are the archives, each with its name by digest.
+	images []archived
+	// want is the text of each unit, and have that of its file now. A unit
+	// with no text is not there.
+	want, have map[string]string
+}
+
+type archived struct{ file, ref string }
+
+// Install installs the version of h.Build.
+func (h *Host) Install(ctx context.Context, o Options) error {
+	p, problems := h.check(ctx, o)
+	if len(problems) > 0 {
+		return &Refusal{problems}
+	}
+	return h.apply(ctx, p, o.DryRun)
+}
+
+// check makes every check, and changes nothing.
+func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
+	p := &plan{want: map[string]string{}, have: map[string]string{}}
+	var problems []string
+	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
+
+	manager := h.checkManager(ctx, bad)
+	h.checkSystem(bad)
+	tether := filepath.Join(filepath.Dir(h.Exe), "sealab-tether")
+	h.checkTether(ctx, tether, bad)
+
+	dir := o.Images
+	if dir == "" {
+		if h.Build.Version == "" {
+			bad("this binary holds no version, so it cannot find its images: name their directory with --images")
+		} else {
+			dir = filepath.Join(filepath.Dir(h.Exe), "..", "share", "sealab", h.Build.Version)
+		}
+	}
+	refs := map[string]string{}
+	wanted := []struct{ unit, file, image string }{{linkerUnit, "sealab.oci.tar", sealabImage}}
+	if !o.NoTelemetry {
+		wanted = append(wanted, struct{ unit, file, image string }{telemetryUnit, "telemetry.oci.tar", telemetryImage})
+	}
+	for _, w := range wanted {
+		if dir == "" {
+			break
+		}
+		file := filepath.Join(dir, w.file)
+		digest, err := archiveDigest(file)
+		if err != nil {
+			bad("no image archive %s (%v): get the files of the release with install.sh, or name their directory with --images", file, err)
+			continue
+		}
+		refs[w.unit] = w.image + "@" + digest
+		p.images = append(p.images, archived{file, refs[w.unit]})
+	}
+
+	for _, unit := range units {
+		have, err := h.readUnit(unit)
+		var changed *changedError
+		if errors.As(err, &changed) {
+			have = changed.text
+		} else if err != nil {
+			bad("%v", err)
+			continue
+		}
+		p.have[unit] = have
+		// A unit whose image is unknown has no text to compare with.
+		ref := refs[linkerUnit]
+		if unit == telemetryUnit {
+			ref = refs[telemetryUnit]
+		}
+		if ref != "" {
+			text, err := h.unitText(unit, ref, tether)
+			if err != nil {
+				if unit == runnerUnit {
+					bad("%v", err)
+				}
+				continue
+			}
+			p.want[unit] = text
+		}
+		if changed != nil {
+			bad("%s: %s. Keep what you want of it elsewhere, then remove the file. The difference to the file that this command writes:\n%s", h.unitPath(unit), changed.why, diff(have, p.want[unit]))
+		}
+		if manager {
+			h.checkSource(ctx, unit, bad)
+		}
+	}
+	return p, problems
+}
+
+// checkManager reports whether the user manager answers, and refuses a host
+// where the module of Nix runs sealab.
+func (h *Host) checkManager(ctx context.Context, bad func(string, ...any)) bool {
+	load, err := h.show(ctx, "LoadState", "sealab-apply.service")
+	switch {
+	case err != nil:
+		bad("the user manager of systemd does not answer (%v): run this as the user of sealab, in a login session or with XDG_RUNTIME_DIR=/run/user/%d", err, h.UID)
+		return false
+	case load != "not-found":
+		bad("the Nix module services.sealab runs sealab on this host (it has the unit sealab-apply.service): update it with your flake, or remove the module first")
+	}
+	return true
+}
+
+// checkSystem checks what the host needs: docs/reference/install.md, "What
+// the host needs".
+func (h *Host) checkSystem(bad func(string, ...any)) {
+	release, err := os.ReadFile(h.Root + "/proc/sys/kernel/osrelease")
+	var major, minor int
+	if err == nil {
+		_, err = fmt.Sscanf(string(release), "%d.%d", &major, &minor)
+	}
+	switch {
+	case err != nil:
+		bad("cannot read the version of the kernel: %v", err)
+	case major < 6 || major == 6 && minor < 12:
+		bad("the kernel is %d.%d, and the Runner needs Linux 6.12 or later: update the kernel", major, minor)
+	}
+	for _, program := range []string{"/usr/bin/podman", "/usr/bin/systemd-cat", "/usr/bin/mkdir", "/bin/sh"} {
+		if !executable(h.Root + program) {
+			bad("no program %s: install it at that path, with the packages of your distribution", program)
+		}
+	}
+	if !slices.ContainsFunc([]string{"/usr/lib/systemd/user-generators/podman-user-generator", "/usr/local/lib/systemd/user-generators/podman-user-generator", "/etc/systemd/user-generators/podman-user-generator"},
+		func(p string) bool { return executable(h.Root + p) }) {
+		bad("no generator of Quadlet for a user: install podman with Quadlet")
+	}
+	for _, file := range []string{"/etc/subuid", "/etc/subgid"} {
+		text, _ := os.ReadFile(h.Root + file)
+		if !slices.ContainsFunc(strings.Split(string(text), "\n"), func(line string) bool {
+			owner, _, _ := strings.Cut(line, ":")
+			return owner != "" && (owner == h.User || owner == strconv.Itoa(h.UID))
+		}) {
+			bad("%s gives %s no range of sub-ids, which rootless podman needs: add one, as with \"sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 %s\"", file, h.User, h.User)
+		}
+	}
+}
+
+func executable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+}
+
+// checkTether checks sealab-tether beside the binary, and what the Runner asks
+// of its output directory. That directory need not be there yet, so the check
+// runs in the nearest one above it that is.
+func (h *Host) checkTether(ctx context.Context, tether string, bad func(string, ...any)) {
+	if !executable(tether) {
+		bad("no program %s: the files of a release hold it beside sealab", tether)
+		return
+	}
+	dir := filepath.Join(h.StateHome, "sealab", "output")
+	for {
+		if _, err := os.Stat(dir); err == nil || dir == filepath.Dir(dir) {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+	if _, err := h.Run(ctx, tether, "log", "--check", dir); err != nil {
+		bad("the Runner does not start on this host: \"%s log --check %s\" fails: %v", tether, dir, err)
+	}
+}
+
+// checkSource refuses a unit of a name of ours that another file states.
+func (h *Host) checkSource(ctx context.Context, unit string, bad func(string, ...any)) {
+	source, err := h.show(ctx, "SourcePath", unit+".service")
+	if err == nil && source != "" && source != h.unitPath(unit) {
+		bad("%s.service is stated by %s, which this command did not write: stop the unit and remove that file first", unit, source)
+	}
+}
+
+func (h *Host) systemctl(ctx context.Context, args ...string) (string, error) {
+	return h.Run(ctx, "systemctl", append([]string{"--user"}, args...)...)
+}
+
+func (h *Host) show(ctx context.Context, property, unit string) (string, error) {
+	out, err := h.systemctl(ctx, "show", "--property="+property, "--value", unit)
+	return strings.TrimSpace(out), err
+}
+
+func (h *Host) unitPath(unit string) string {
+	return filepath.Join(h.ConfigHome, "containers", "systemd", unit+".container")
+}
+
+// changedError is a unit file that is not as the command wrote it.
+type changedError struct{ text, why string }
+
+func (e *changedError) Error() string { return e.why }
+
+// readUnit returns the text of the file of unit, or "" when there is none.
+func (h *Host) readUnit(unit string) (string, error) {
+	path := h.unitPath(unit)
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", err
+	case !info.Mode().IsRegular():
+		return "", fmt.Errorf("%s is not a regular file, so this command did not write it: remove it first", path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	first, rest, _ := strings.Cut(string(b), "\n")
+	stated, ours := strings.CutPrefix(first, firstLine)
+	switch {
+	case !ours:
+		return "", &changedError{string(b), "this command did not write it"}
+	case stated != sumOf(rest):
+		return "", &changedError{string(b), "it changed since this command wrote it"}
+	}
+	return string(b), nil
+}
+
+func sumOf(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+
+// unitText is the file of unit for the image ref, with tether as the path of
+// sealab-tether. The text is that of units/, or of "sealab host unit", with the
+// values of this host.
+func (h *Host) unitText(unit, ref, tether string) (string, error) {
+	var text string
+	// Each pair is a part of the text and what takes its place.
+	var parts []string
+	switch unit {
+	case linkerUnit:
+		text = h.LinkerUnit
+		parts = []string{"Image=" + sealabImage + ":dev\n", "Image=" + ref + "\n"}
+	case runnerUnit:
+		if !host.SafePath(tether) {
+			return "", fmt.Errorf("the path %s of sealab-tether holds a character that a unit does not carry as it is: install sealab at a path of letters, digits and . _ / @ + -", tether)
+		}
+		text = h.RunnerUnit
+		parts = []string{"Image=" + sealabImage + ":dev\n", "Image=" + ref + "\n",
+			" --sealab-tether %h/.cargo/bin/sealab-tether\n", " --sealab-tether " + tether + " --sealab-image " + ref + "\n"}
+	case telemetryUnit:
+		printed, err := host.Unit(host.UnitSpec{Name: host.TelemetryWriteName, Also: host.TelemetryReadName, Image: ref, State: true,
+			Args: []string{"--read-name", host.TelemetryReadName}})
+		if err != nil {
+			return "", err
+		}
+		// The comment at the head of a printed unit says that the operator
+		// owns it.
+		_, body, _ := strings.Cut(printed, "\n[Unit]\n")
+		text = "[Unit]\n" + body
+	}
+	for i := 0; i < len(parts); i += 2 {
+		if !strings.Contains(text, parts[i]) {
+			return "", fmt.Errorf("the unit %s of this binary lacks %q", unit, parts[i])
+		}
+		text = strings.Replace(text, parts[i], parts[i+1], 1)
+	}
+	return firstLine + sumOf(text) + "\n" + text, nil
+}
+
+// apply takes the steps of p, or only says them in a dry run.
+func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
+	step := func(say string, do func() error) error {
+		h.Step(say)
+		if dry {
+			return nil
+		}
+		if err := do(); err != nil {
+			return fmt.Errorf("%s: %w", say, err)
+		}
+		return nil
+	}
+	run := func(name string, args ...string) error {
+		return step(name+" "+strings.Join(args, " "), func() error {
+			_, err := h.Run(ctx, name, args...)
+			return err
+		})
+	}
+
+	if linger, _ := h.Run(ctx, "loginctl", "show-user", strconv.Itoa(h.UID), "--property=Linger", "--value"); strings.TrimSpace(linger) != "yes" {
+		if err := run("loginctl", "enable-linger"); err != nil {
+			return fmt.Errorf("%w: turn linger on as root, with \"sudo loginctl enable-linger %s\", and run this again", err, h.User)
+		}
+	}
+	for _, image := range p.images {
+		if _, err := h.Run(ctx, "podman", "image", "exists", image.ref); err == nil {
+			continue
+		}
+		if err := run("podman", "load", "-i", image.file); err != nil {
+			return err
+		}
+		if _, err := h.Run(ctx, "podman", "image", "exists", image.ref); err != nil && !dry {
+			return fmt.Errorf("podman loaded %s and does not hold %s: %w", image.file, image.ref, err)
+		}
+	}
+	for _, unit := range units {
+		if p.want[unit] == "" {
+			continue
+		}
+		if err := step("write "+h.unitPath(unit), func() error { return h.writeUnit(unit, p.want[unit]) }); err != nil {
+			return err
+		}
+	}
+	if err := run("systemctl", "--user", "daemon-reload"); err != nil {
+		return err
+	}
+	for _, unit := range units {
+		if p.want[unit] == "" {
+			continue
+		}
+		if err := run("systemctl", "--user", "restart", unit+".service"); err != nil {
+			return fmt.Errorf("%w: \"journalctl --user -u %s\" holds the cause", err, unit)
+		}
+	}
+	if err := step("wait until the Linker answers with version "+h.Build.Version, func() error { return h.await(ctx) }); err != nil {
+		return err
+	}
+	ref := p.images[0].ref
+	return step("give the root the word "+word+" for "+ref, func() error { return h.Linker.Bind(ctx, word, ref) })
+}
+
+// writeUnit puts text in the file of unit by a rename, so that no reader sees
+// a part of it.
+func (h *Host) writeUnit(unit, text string) error {
+	path := h.unitPath(unit)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	// Quadlet reads no file of this name.
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// runs reports whether b is the build of this binary. A commit that one of the
+// two builds lacks says nothing.
+func (h *Host) runs(b version.Build) bool {
+	return b.Version == h.Build.Version && (b.Commit == h.Build.Commit || b.Commit == "" || h.Build.Commit == "")
+}
+
+// await returns when the Linker answers /sys/version with the version of this
+// binary.
+func (h *Host) await(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, h.Wait)
+	defer cancel()
+	for {
+		b, err := h.Linker.Version(ctx)
+		if err == nil && h.runs(b) {
+			return nil
+		}
+		if err == nil {
+			err = fmt.Errorf("it answers with version %s, commit %s", b.Version, b.Commit)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the Linker did not answer with version %s within %v (%v): \"journalctl --user -u sealab-linker -u sealab-runner\" holds the cause", h.Build.Version, h.Wait, err)
+		case <-time.After(h.Pause):
+		}
+	}
+}
+
+// archiveDigest returns the digest of the one image of the OCI archive at
+// path, which "podman load" keeps.
+func archiveDigest(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	r := tar.NewReader(f)
+	for {
+		header, err := r.Next()
+		if err == io.EOF {
+			return "", errors.New("it is no OCI archive: it has no index.json")
+		}
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimPrefix(header.Name, "./") != "index.json" {
+			continue
+		}
+		var index struct {
+			Manifests []struct {
+				Digest string `json:"digest"`
+			} `json:"manifests"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r, 1<<20)).Decode(&index); err != nil {
+			return "", fmt.Errorf("its index.json does not parse: %w", err)
+		}
+		if len(index.Manifests) != 1 || !digestForm.MatchString(index.Manifests[0].Digest) {
+			return "", errors.New("its index.json does not name one image")
+		}
+		return index.Manifests[0].Digest, nil
+	}
+}
+
+var digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// diff is the lines of have and want that differ, with "-" before one of have
+// and "+" before one of want. It shows no value of a variable: one can be a
+// token.
+func diff(have, want string) string {
+	a, b := strings.Split(strings.TrimSuffix(have, "\n"), "\n"), strings.Split(strings.TrimSuffix(want, "\n"), "\n")
+	if have == "" {
+		a = nil
+	}
+	if want == "" {
+		b = nil
+	}
+	shownA, shownB := hidden(a), hidden(b)
+	// common[i][j] is the length of the longest common part of a[i:] and b[j:].
+	common := make([][]int, len(a)+1)
+	for i := range common {
+		common[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+	var out []string
+	for i, j := 0, 0; i < len(a) || j < len(b); {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			i, j = i+1, j+1
+		case j == len(b) || i < len(a) && common[i+1][j] >= common[i][j+1]:
+			out = append(out, "-"+shownA[i])
+			i++
+		default:
+			out = append(out, "+"+shownB[j])
+			j++
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// variable is a line of a unit that gives a variable, up to its value. systemd
+// and Quadlet ignore space around the "=" of a directive.
+var variable = regexp.MustCompile(`^(\s*(?:Set)?(?:Environment|PodmanArgs)\s*=\s*(?:"?[A-Za-z_][A-Za-z0-9_]*=)?).+$`)
+
+// hidden returns lines with the value of each variable hidden. A line that ends
+// with "\" goes on in the next one, past comments, so the directive is that of
+// the lines joined, and each line that goes on with a value is hidden whole.
+func hidden(lines []string) []string {
+	out := slices.Clone(lines)
+	// joined is the directive so far, or "" between two of them.
+	joined := ""
+	for i, line := range lines {
+		text := strings.TrimSpace(line)
+		// A comment or an empty line does not end a directive here: to hide
+		// too much is the safe error.
+		if strings.HasPrefix(text, "#") || strings.HasPrefix(text, ";") {
+			if joined != "" {
+				out[i] = "…"
+			}
+			continue
+		}
+		if text == "" {
+			continue
+		}
+		part, goesOn := strings.CutSuffix(text, `\`)
+		first := joined == ""
+		joined += part + " "
+		switch {
+		case !variable.MatchString(joined):
+		case first:
+			out[i] = variable.ReplaceAllString(line, "${1}…")
+		default:
+			out[i] = "…"
+		}
+		if !goesOn {
+			joined = ""
+		}
+	}
+	return out
+}
+
+const firstLine = "# sealab host install wrote this unit and keeps it. The sum of the lines below is sha256:"

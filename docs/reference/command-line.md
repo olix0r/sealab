@@ -68,6 +68,13 @@ Without one, a task starts in its realm's working directory, when the realm's ma
 `sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print its topics, `sealab skill upgrade` prints the steps of an upgrade, with the entries of `CHANGES.md` that are newer than the Linker that runs, `sealab skill upgrade -` prints them with the entries that the list on its standard input lacks, `sealab skill changes` prints all of `CHANGES.md`, and `sealab skill setup` writes the skill that points to the guide (see `docs/reference/agents.md`, "The guide and the skill").
 `skill` is no noun, and takes no `--json` and no `--realm`.
 
+## Setting a host up
+
+`sealab host install` sets sealab up for the user who runs it, from files that are already on the host: the binary, `sealab-tether` beside it, and the image archives of its version.
+`sealab host install --help` describes the files that it owns and what it refuses.
+`--dry-run` makes the same checks, prints each step and changes nothing.
+It acts on the host, so it takes no `--realm`.
+
 ## A call of an endpoint
 
 In these examples, `daftpunk` stands for a realm that you made, and `example.Service` below for a service with an endpoint that has no schemas.
@@ -227,6 +234,7 @@ What each value is depends on the build:
   - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own path.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
+  - `host install --json` prints `{"dry_run":...,"steps":[...]}`, with each step as the text mode prints it.
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
 The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `/sys/realm/New`, `sealab task run` calls `/sys/task/Run`, `sealab task run --detach` calls `/sys/task/Spawn`, `sealab daemon new` calls `/sys/task/NewDaemon`, and `sealab volume new` calls `/sys/volume/New` (see `docs/realm-contract.md`, "The system's services").

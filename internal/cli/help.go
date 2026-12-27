@@ -48,7 +48,7 @@ var nounLines = map[string]string{
 	"daemon":  "A daemon is a standing order to run a task.",
 	"volume":  "Make, show and remove the volumes of the host and of realms.",
 	"service": "List the services that a realm holds, and call them.",
-	"host":    "Print a systemd unit for a service of the host.",
+	"host":    "Set sealab up on a host, and print units for its services.",
 	"view":    "Watch one thing in a terminal or a pane of Rex, or print its rows.",
 }
 
@@ -971,6 +971,44 @@ Options:
   -r, --realm NAME  remove a volume of a realm that "sealab realm list" lists
   --json            print the answer as JSON
 ` + helpOption
+
+	hostInstallHelp = `Set sealab up on this host, for the user who runs the command.
+
+The command checks the host, turns linger on, loads the images, writes the units
+of the Runner, the Linker and the telemetry service, starts them, waits until the
+Linker answers with the version of this binary, and gives the root the word
+"sealab" for the image of that version. It reports each check that fails before
+it changes anything, and prints each step as it takes it.
+
+The images are the archives sealab.oci.tar and telemetry.oci.tar in DIR, and the
+program sealab-tether stands beside this binary. The files of a release hold
+them. The units name each image by its digest, and a task runs any image.
+
+The command writes sealab-runner.container, sealab-linker.container and
+sealab-svc-sealab.telemetry.write.container in the directory of Quadlet,
+~/.config/containers/systemd. The first line of each says so and holds a sum of
+the rest. A file of one of these names that lacks that line, or changed since,
+stops the command, which shows the difference. So does a host where the module
+of Nix runs sealab. The command changes no realm, volume, key or daemon.
+
+Examples:
+  sealab host install --dry-run
+  sealab host install
+  sealab host install --no-telemetry --images /srv/sealab/images
+
+Usage:
+  sealab host install [options]
+
+Options:
+  --dry-run       make the same checks, print each step, and change nothing
+  --no-telemetry  leave the telemetry service out
+  --images DIR    the directory of the image archives, by default
+                  ../share/sealab/VERSION from the real path of this binary
+  --json          print {"dry_run":...,"steps":[...]}
+  -h, --help      print this help
+
+The guide to work in a realm: sealab skill
+`
 
 	hostUnitHelp = `Print a systemd (Quadlet) unit for a service of the host.
 

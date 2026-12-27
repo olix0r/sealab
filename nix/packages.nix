@@ -46,6 +46,9 @@ let
             ../go.sum
             ../changes.go
             ../CHANGES.md
+            ../units.go
+            ../units/sealab-linker.container
+            ../units/sealab-runner.container
             ../cmd
             ../internal
             ../service

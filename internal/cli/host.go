@@ -7,8 +7,9 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
-// The verb of host prints the host's side, and acts on no realm and no
-// socket: host unit writes no file, keeps no state and calls no systemctl.
+// The verbs of host act on the host's side, and on no realm. host unit prints:
+// it asks no socket, writes no file, keeps no state and calls no systemctl.
+// install.go holds the verbs that set the host up.
 
 func hostVerbs() []*verb {
 	return []*verb{

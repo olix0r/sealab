@@ -14,6 +14,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/paths`: the rule that resolves a path in a tree of realms.
 - `internal/cron`: the cron expression of a daemon.
 - `internal/host`: the services of the host: their names, their directory and their units.
+  `install` below it holds the steps of `sealab host install`.
 - `internal/find`: finds a service of the system for a client. `findtest` below it is a stand-in for the Linker.
 - `internal/inference`: what the inference services share. A package below it holds what is of one provider.
 - `internal/gitservice`: the git service and git's helper.

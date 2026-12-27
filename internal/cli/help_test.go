@@ -48,6 +48,7 @@ func TestEachWayToAskForHelpPrintsItsText(t *testing.T) {
 		{[]string{"host"}, nounHelp("host")},
 		{[]string{"host", "--help"}, nounHelp("host")},
 		{[]string{"host", "unit", "--help"}, hostUnitHelp},
+		{[]string{"host", "install", "--help"}, hostInstallHelp},
 		{[]string{"help", "task", "run"}, taskRunHelp},
 	} {
 		code, out, errb := run(c.args...)
@@ -83,8 +84,8 @@ func partsOf(t *testing.T, name, help string) helpParts {
 }
 
 // Each verb's help gives, under Options, exactly the flags that the verb takes
-// and the flags that every command takes, except --realm for "host unit" and
-// "realm apply". Its usage starts "sealab NOUN VERB" and shows no flag that the
+// and the flags that every command takes, except --realm for the verbs of
+// host and "realm apply". Its usage starts "sealab NOUN VERB" and shows no flag that the
 // verb lacks.
 func TestEachOptionsPartGivesExactlyTheFlagsOfItsVerb(t *testing.T) {
 	for noun, verbs := range nouns {
@@ -92,7 +93,7 @@ func TestEachOptionsPartGivesExactlyTheFlagsOfItsVerb(t *testing.T) {
 			name := noun + " " + v.verb
 			p := partsOf(t, name, v.help)
 			want := []string{"help", "json"}
-			if name != "host unit" && name != "realm apply" {
+			if noun != "host" && name != "realm apply" {
 				want = append(want, "realm")
 			}
 			for f := range v.flags {
