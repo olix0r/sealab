@@ -226,6 +226,13 @@ func (l *Linker) liveTasksLocked(top *child) []*child {
 	return tasks
 }
 
+// unlanded returns c and the tasks below it whose stop has not landed.
+func (l *Linker) unlanded(c *child) []*child {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.DeleteFunc(l.liveTasksLocked(c), func(d *child) bool { return !d.stopPending })
+}
+
 // daemonOf returns the daemon that the task c is below, at any depth, or nil.
 func daemonOf(c *child) *child {
 	p := c.parent
@@ -404,7 +411,7 @@ func (l *Linker) endLater(c *child, reason string, run *runner.Task) {
 type stopJob struct {
 	// c is the task whose id the Runner stops.
 	c *child
-	// pending holds the tasks whose stopPending the job sets until the stop
+	// pending holds the tasks whose stopPending the job clears when the stop
 	// lands. It is guarded by Linker.mu.
 	pending []*child
 }

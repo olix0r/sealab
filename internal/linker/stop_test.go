@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -379,4 +380,42 @@ func TestAStopLetsAShortRunGetItsStatus(t *testing.T) {
 	if rest, err := io.ReadAll(resp.Body); err != nil || !strings.Contains(string(rest), `"state":"exited"`) {
 		t.Errorf("Run gave %d %q, %v; want the task's status", resp.StatusCode, rest, err)
 	}
+}
+
+// A second stop of a task, while the first is in the Runner, says done when the
+// Runner does. What waits for the task and the tasks below it is free then,
+// though the first stop has not returned.
+func TestAStopThatLandsBeforeAnEarlierOneLeavesNoTaskToStop(t *testing.T) {
+	fr := newFakeRunner()
+	l, dir := newBareLinker(t, fr, nil)
+	root := rootCaller(l)
+	giveRoot(t, root, `"images":{"img":"localhost/img"}`)
+	callOK(t, root, realmSvc+"/New", `{"name":"svc","bind":["/sys/task"],"images":{"img":"img"}}`)
+	task := spawnIn(t, root, `{"realm":"svc","image":"img"}`)
+	spawnIn(t, socketCaller(socketOf(dir, task)), `{"image":"img"}`)
+	held, release := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	fr.mu.Lock()
+	fr.beforeStop = func(string) {
+		if first.CompareAndSwap(false, true) {
+			close(held)
+			<-release
+		}
+	}
+	fr.mu.Unlock()
+	stop := `{"realm":"svc","task":"` + task + `"}`
+	earlier := make(chan struct{})
+	go func() {
+		defer close(earlier)
+		mustCall(t, root, "POST", taskSvc+"/Stop", stop)
+	}()
+	defer func() {
+		close(release)
+		<-earlier
+	}()
+	await(t, held, "stop in the Runner")
+	if out := callOK(t, root, taskSvc+"/Stop", stop); out["done"] != true {
+		t.Fatalf("the second stop says %v, want done", out)
+	}
+	unbound(t, root, "svc", `{"images":["img"]}`)
 }

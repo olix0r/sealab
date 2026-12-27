@@ -2085,18 +2085,22 @@ func (l *Linker) stopChild(ctx context.Context, c *child, scope service.RealmPat
 	if err != nil {
 		return false, err
 	}
-	if job == nil {
+	began := job != nil
+	if !began {
 		// The task ended already, or a stop of it began: the Runner says
-		// whether every end landed.
-		job = &stopJob{c: c}
+		// whether every end landed. A stop that began clears stopPending
+		// only when its own call returns, and this call can return first,
+		// so this job holds those tasks too.
+		job = &stopJob{c: c, pending: l.unlanded(c)}
 	}
 	done, err := l.tryStopTask(ctx, job, scope)
 	if !done {
 		if err != nil {
 			l.log.Warn("the Runner did not stop a task; the Linker tries again", slog.String("realm", c.id), slog.Any("error", err))
 		}
+		// Only the call that began the stop tries again.
 		l.mu.Lock()
-		pending := len(job.pending) > 0
+		pending := began && len(job.pending) > 0
 		l.mu.Unlock()
 		if pending {
 			l.retryStop(job, 1)

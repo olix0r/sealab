@@ -62,6 +62,14 @@ A start takes longer, because the Runner first reads the image.
 When a start names a link of an image of yours, build the image with a directory, or nothing, in place of the link.
 When it names a link on the path of the working directory, give the `WORKDIR` or the `--workdir` that the link leads to.
 When an image of yours names a `WORKDIR` in a volume that a task has read-only, make the directory in the volume first, or give the task a `--workdir`.
+## 2026-12-27: a task that a stop reports ended holds nothing back
+
+### New
+
+A stop of a task or of a daemon could answer `done` true while the Linker still counted a task as not stopped.
+That happened when a second stop of the same task was under way, such as the daemon's own.
+The next call that waits for the task, such as `sealab realm unbind` of the image that the task names, was then refused.
+It is taken now.
 
 ## 2026-12-26: `/sys/version` says which build the Linker is
 
