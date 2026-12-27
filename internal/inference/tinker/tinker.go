@@ -11,6 +11,7 @@ package tinker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -131,11 +132,7 @@ func Provider(now func() time.Time) inference.Provider {
 	}
 	var endpoints []inference.Endpoint
 	for _, c := range calls {
-		method := c.method
-		if method == "" {
-			method = http.MethodPost
-		}
-		prose := fmt.Sprintf(callProse, method, Base, c.path, c.prose)
+		prose := fmt.Sprintf(callProse, cmp.Or(c.method, http.MethodPost), Base, c.path, c.prose)
 		if c.part != "" {
 			prose += " The call takes the query " + c.part + "=ID and no other query."
 		}
@@ -229,11 +226,7 @@ func (x *exchanger) exchange(ctx context.Context, do inference.Do, endpoint stri
 
 // fetch gets a JWT from the provider's auth/token with key.
 func (x *exchanger) fetch(ctx context.Context, do inference.Do, key string) *inference.Refusal {
-	timeout := x.timeout
-	if timeout == 0 {
-		timeout = fetchTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(x.timeout, fetchTimeout))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://provider"+Base+"auth/token", bytes.NewReader([]byte("{}")))
 	if err != nil {

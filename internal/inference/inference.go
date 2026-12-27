@@ -21,6 +21,7 @@ package inference
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -349,12 +350,8 @@ func New(c Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.MaxCalls == 0 {
-		c.MaxCalls = DefaultMaxCalls
-	}
-	if c.MaxCallsPerRealm == 0 {
-		c.MaxCallsPerRealm = DefaultMaxCallsPerRealm
-	}
+	c.MaxCalls = cmp.Or(c.MaxCalls, DefaultMaxCalls)
+	c.MaxCallsPerRealm = cmp.Or(c.MaxCallsPerRealm, DefaultMaxCallsPerRealm)
 	if c.MaxCalls < 0 || c.MaxCallsPerRealm < 0 {
 		return nil, errors.New("a bound on calls at once must be at least 1")
 	}
@@ -772,11 +769,7 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 			rec.status, rec.down = a.Status, int64(n)
 			return true
 		}
-		status := refused.Status
-		if status == 0 {
-			status = http.StatusInternalServerError
-		}
-		fail(status, refused.Message, RetryNever, http.Header{})
+		fail(cmp.Or(refused.Status, http.StatusInternalServerError), refused.Message, RetryNever, http.Header{})
 		return true
 	}
 	if s.provider.Exchange != nil {
@@ -1081,12 +1074,9 @@ func outboundHeader(in http.Header) http.Header {
 // path, its query, header, which outboundHeader made and the
 // provider's rule gave the credential of the service, and the body.
 func (s *Service) outbound(ctx context.Context, method string, origin *url.URL, path, query string, header http.Header, up *upBody) *http.Request {
-	if method == "" {
-		method = http.MethodPost
-	}
 	u := &url.URL{Scheme: origin.Scheme, Host: origin.Host, Path: path, RawQuery: query}
 	out := (&http.Request{
-		Method:     method,
+		Method:     cmp.Or(method, http.MethodPost),
 		URL:        u,
 		Proto:      "HTTP/1.1",
 		ProtoMajor: 1,
