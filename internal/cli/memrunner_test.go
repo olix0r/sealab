@@ -19,6 +19,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/internal/version"
 	"tangled.org/olix0r.net/sealab/service"
@@ -900,4 +901,13 @@ func (s *memRunner) failLists(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.listErr = err
+}
+
+// quoteArgs writes args as a shell reads them.
+func quoteArgs(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		q[i] = printable.Quote(a)
+	}
+	return strings.Join(q, " ")
 }

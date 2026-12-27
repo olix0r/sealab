@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/printable"
 )
@@ -110,13 +109,4 @@ func report(err error, asJSON bool, usage string, stdout, stderr io.Writer) int 
 		fmt.Fprint(stderr, "\nUsage:\n"+usage)
 	}
 	return e.exit
-}
-
-// quoteArgs writes args as a shell reads them.
-func quoteArgs(args []string) string {
-	q := make([]string, len(args))
-	for i, a := range args {
-		q[i] = printable.Quote(a)
-	}
-	return strings.Join(q, " ")
 }
