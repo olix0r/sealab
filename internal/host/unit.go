@@ -35,9 +35,6 @@ const (
 	maxArg = 1024
 )
 
-// UnitFile returns the name of the Quadlet file of the service called name.
-func UnitFile(name string) string { return UnitPrefix + name + ".container" }
-
 // UnitSpec is what Unit makes a unit of.
 type UnitSpec struct {
 	// Name is the service's name, a ValidName.

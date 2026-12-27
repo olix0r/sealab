@@ -168,7 +168,7 @@ func TestQuadletReadsTheUnitAndPassesTheArgumentsUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	args := []string{"--kind", "token", "--insecure-upstream", "http://host.containers.internal:18080", "--max-calls=32", "a,b", "x@y+z"}
 	text := mustUnit(t, UnitSpec{Name: "dpx.try", Image: "localhost/dpx-try-a:dev", Secret: "/s/dpx.try", Network: true, Args: args})
-	if err := os.WriteFile(filepath.Join(dir, UnitFile("dpx.try")), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, unitFile("dpx.try")), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(quadlet, "-dryrun", "-user")
@@ -285,7 +285,7 @@ func TestQuadletReadsTheHostsNetworkAndTheState(t *testing.T) {
 	}
 	dir := t.TempDir()
 	text := mustUnit(t, UnitSpec{Name: "dpx.git", Image: "localhost/dpx-git:dev", HostNetwork: true, State: true, Args: []string{"--allow", "refs/heads/a/*"}})
-	if err := os.WriteFile(filepath.Join(dir, UnitFile("dpx.git")), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, unitFile("dpx.git")), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(quadlet, "-dryrun", "-user")
@@ -465,7 +465,7 @@ func TestQuadletReadsTheSecondName(t *testing.T) {
 	}
 	dir := t.TempDir()
 	text := mustUnit(t, UnitSpec{Name: "main.telemetry", Also: "main.telemetry_read", Image: "localhost/sealab-svc-telemetry:dev", State: true, Args: []string{"--read-name", "main.telemetry_read"}})
-	if err := os.WriteFile(filepath.Join(dir, UnitFile("main.telemetry")), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, unitFile("main.telemetry")), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(quadlet, "-dryrun", "-user")
@@ -665,7 +665,7 @@ func TestQuadletReadsTheServiceToCall(t *testing.T) {
 	}
 	dir := t.TempDir()
 	text := mustUnit(t, UnitSpec{Name: "bsky.label", Calls: "bsky.read", Image: "localhost/sealab-svc-label:dev", Args: []string{"--appeals", "bsky.read"}})
-	if err := os.WriteFile(filepath.Join(dir, UnitFile("bsky.label")), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, unitFile("bsky.label")), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(quadlet, "-dryrun", "-user")
@@ -680,3 +680,6 @@ func TestQuadletReadsTheServiceToCall(t *testing.T) {
 		}
 	}
 }
+
+// unitFile returns the name of the Quadlet file of the service called name.
+func unitFile(name string) string { return UnitPrefix + name + ".container" }
