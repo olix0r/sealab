@@ -536,7 +536,7 @@ func (l *Linker) daemonNamed(caller *child, ref, realm string, own bool) (*child
 }
 
 // newDaemon makes a daemon for caller. See NewDaemon.
-func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Realm, in daemonNewInput) (daemonOutput, error) {
+func (l *Linker) newDaemon(ctx context.Context, caller *child, in daemonNewInput) (daemonOutput, error) {
 	if !validNamePart(in.Name) {
 		return daemonOutput{}, service.Errorf(service.InvalidArgument, "%q is not a daemon's name: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", in.Name, maxNamePart)
 	}

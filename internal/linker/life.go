@@ -565,7 +565,7 @@ func (l *Linker) trimEnded(holder *child) {
 		return cmp.Or(a.endedAt.Compare(b.endedAt), strings.Compare(a.id, b.id))
 	})
 	for _, d := range ended[:len(ended)-maxEndedInRealm] {
-		l.closeLater(d, fmt.Sprintf("its realm holds more than %d ended tasks, and it ended first", maxEndedInRealm), nil)
+		l.closeLater(d, fmt.Sprintf("its realm holds more than %d ended tasks, and it ended first", maxEndedInRealm))
 	}
 }
 
@@ -590,7 +590,7 @@ func (l *Linker) trimHost() {
 		return cmp.Or(a.endedAt.Compare(b.endedAt), strings.Compare(a.id, b.id))
 	})
 	for _, d := range ended[:min(over, len(ended))] {
-		l.closeLater(d, fmt.Sprintf("the host holds more than %d ended tasks, and it ended first", l.maxEnded), nil)
+		l.closeLater(d, fmt.Sprintf("the host holds more than %d ended tasks, and it ended first", l.maxEnded))
 	}
 }
 
@@ -724,8 +724,8 @@ func (l *Linker) removeNow(ctx context.Context, job *closeJob, scope service.Rea
 
 // closeLater removes c and everything below it, and removes c in the Runner in
 // the background. See beginClose.
-func (l *Linker) closeLater(c *child, reason string, ended *runner.Task) {
-	if job, _ := l.beginClose(c, reason, ended, false); job != nil {
+func (l *Linker) closeLater(c *child, reason string) {
+	if job, _ := l.beginClose(c, reason, nil, false); job != nil {
 		l.retry(job, 0)
 	}
 }

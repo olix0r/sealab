@@ -376,11 +376,12 @@ func (l *Linker) holdersLocked(owner, b *child, name string) []volumeHolder {
 	return out
 }
 
-// holders is holdersLocked for a caller that holds no lock.
-func (l *Linker) holders(owner, b *child, name string) []volumeHolder {
+// holders is holdersLocked of a volume of the host, for a caller that holds no
+// lock.
+func (l *Linker) holders(b *child, name string) []volumeHolder {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.holdersLocked(owner, b, name)
+	return l.holdersLocked(nil, b, name)
 }
 
 // holdersError is the refusal of a Remove of a volume that the realms of held
@@ -428,7 +429,7 @@ func (l *Linker) listVolumes(ctx context.Context, caller *child, in volumeListIn
 	}
 	if x == nil {
 		for _, e := range offered {
-			out.Volumes = append(out.Volumes, volumeOutput{Name: e.Source, Directory: directories[e.Source], Realms: l.holders(nil, b, e.Source)})
+			out.Volumes = append(out.Volumes, volumeOutput{Name: e.Source, Directory: directories[e.Source], Realms: l.holders(b, e.Source)})
 		}
 	}
 	l.mu.Lock()
@@ -480,7 +481,7 @@ func (l *Linker) showVolume(ctx context.Context, caller *child, in volumeNameInp
 	if !slices.Contains(offered, volumeEntry{Source: in.Name}) {
 		return volumeOutput{}, noVolume(in.Name)
 	}
-	return volumeOutput{Name: in.Name, Directory: directories[in.Name], Realms: l.holders(nil, b, in.Name)}, nil
+	return volumeOutput{Name: in.Name, Directory: directories[in.Name], Realms: l.holders(b, in.Name)}, nil
 }
 
 // showOwned answers Show of the volume name that the realm x owns, for a
@@ -623,7 +624,7 @@ func (l *Linker) removeVolume(ctx context.Context, caller *child, in volumeNameI
 	if !slices.Contains(offered, volumeEntry{Source: in.Name}) {
 		return struct{}{}, noVolume(in.Name)
 	}
-	if held := l.holders(nil, b, in.Name); len(held) > 0 {
+	if held := l.holders(b, in.Name); len(held) > 0 {
 		return struct{}{}, holdersError(held, in.Name)
 	}
 	cctx, cancel := context.WithTimeout(ctx, l.callTimeout)

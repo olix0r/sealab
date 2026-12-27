@@ -511,7 +511,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 					Output: `{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","args":["python3","-m","app.live"],"state":"waiting","next_at":"2026-12-12T09:14:05Z","starts":0}`,
 				}},
 				Call: service.Typed(func(ctx context.Context, in daemonNewInput) (daemonOutput, error) {
-					return l.newDaemon(ctx, self, realm, in)
+					return l.newDaemon(ctx, self, in)
 				}),
 			},
 			{

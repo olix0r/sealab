@@ -1113,7 +1113,7 @@ func (l *Linker) reconcile(ctx context.Context) error {
 		case !ok && c.isSlice():
 			switch err := l.ensureOne(ctx, c); {
 			case errors.As(err, &e) && e.Code == service.InvalidArgument:
-				l.closeLater(c, reasonNotMade, nil)
+				l.closeLater(c, reasonNotMade)
 			case err != nil && err != errRealmGoing && failed == nil:
 				failed = fmt.Errorf("the Runner did not make the realm %s again: %w", c.id, err)
 			}
@@ -1125,7 +1125,7 @@ func (l *Linker) reconcile(ctx context.Context) error {
 		case parentDiffers(c.rec.Parent, run):
 			l.hold(c, run)
 		case c.isSlice() != (run.State == runner.StateOpen):
-			l.closeLater(c, reasonDiffer, nil)
+			l.closeLater(c, reasonDiffer)
 		case ended[c]:
 			// An ended task stays until a Remove.
 		case runner.Ended(run.State):
@@ -1203,7 +1203,7 @@ func (l *Linker) hold(c *child, run runner.Task) {
 	l.logHeld(rec, run)
 	l.closeOne(c, reasonParent)
 	for _, d := range tops {
-		l.closeLater(d, kindOf(c)+" "+c.id+" is held", nil)
+		l.closeLater(d, kindOf(c)+" "+c.id+" is held")
 	}
 }
 
