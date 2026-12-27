@@ -232,8 +232,8 @@ enum Event {
     /// The gate's answer to request `id`: the island's socket of a peer's
     /// flow, or none.
     Island { id: u32, island: Option<OwnedFd> },
-    /// The mover closed this flow.
-    Closed { opening: u64 },
+    /// The mover closed a flow, which stands in `Opener::closed`.
+    Closed,
 }
 
 /// The port of the host from which each flow of one local port of the task
@@ -350,7 +350,10 @@ pub struct Opener {
     /// queue until `serve` starts the thread.
     events: SyncSender<Event>,
     evented: Mutex<Option<Receiver<Event>>>,
-    /// The flows whose close found the queue of events full.
+    /// The flows that the mover closed, for the thread of the flows. It
+    /// forgets them before its next event. A close does not go through the
+    /// queue of events: a datagram of the task that stands before it there
+    /// would go on the closed flow.
     closed: Mutex<Vec<u64>>,
     /// The gate's numbers of the flows whose first record found the queue of
     /// events full. The thread of the flows tells the gate that each is over.
@@ -1522,6 +1525,10 @@ impl Opener {
 
     /// Acts on one event of the flows.
     fn event(&self, flows: &mut Flows, event: Event) {
+        let closed = std::mem::take(&mut *lock(&self.closed));
+        for opening in closed {
+            self.forget(flows, opening);
+        }
         match event {
             Event::Out {
                 id,
@@ -1596,9 +1603,7 @@ impl Opener {
                     self.forget(flows, opening);
                 }
             }
-            Event::Closed { opening } => {
-                self.forget(flows, opening);
-            }
+            Event::Closed => {}
         }
     }
 
@@ -1683,10 +1688,6 @@ impl Opener {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            let closed = std::mem::take(&mut *lock(&self.closed));
-            for opening in closed {
-                self.forget(&mut flows, opening);
-            }
             // The gate forgets each pair, and the task's next datagram asks
             // again. The lock is free before the first send, which can wait.
             let lost = std::mem::take(&mut *lock(&self.lost));
@@ -1737,15 +1738,11 @@ impl Opener {
                 self.answered(side);
             }
             drop(slot);
-            // This thread waits for no other: the mover waits for it. With
-            // a full queue, the thread of the flows finds the close here.
-            if flow
-                && self
-                    .events
-                    .try_send(Event::Closed { opening: moved.id })
-                    .is_err()
-            {
+            // This thread waits for no other: the mover waits for it. The
+            // event wakes the thread of the flows. A full queue needs none.
+            if flow {
                 lock(&self.closed).push(moved.id);
+                let _ = self.events.try_send(Event::Closed);
             }
             fields.extend([("up", moved.up.into()), ("down", moved.down.into())]);
             if moved.reset {
@@ -2566,6 +2563,59 @@ pub mod tests {
             Facts::new(std::fs::File::create(&facts).unwrap()),
         );
         (opener, gate, mover, facts)
+    }
+
+    #[test]
+    fn a_datagram_after_the_close_of_a_flow_is_decided_anew() {
+        let (far, port) = far_side();
+        let set = format!("out udp to host:{port}");
+        let (opener, _gate, mover, facts) = still(&set, "after-close");
+        let opener = Arc::new(opener);
+        let me = Arc::clone(&opener);
+        thread::spawn(move || me.closes());
+        let mut flows = Flows::default();
+        let first = |id, data: &[u8]| {
+            let (_task, island) = crate::flow::tests::pair();
+            Event::Out {
+                id,
+                from: task_at(5000),
+                to: host_at(port),
+                data: data.to_vec(),
+                island: Some(island.into()),
+            }
+        };
+        opener.event(&mut flows, first(1, b"one"));
+        let mut buf = [0u8; 16];
+        assert_eq!(far.recv(&mut buf).unwrap(), 3);
+        // The mover reports the close of the flow.
+        let moved = crate::wire::Moved {
+            id: 1,
+            up: 0,
+            down: 0,
+            reset: false,
+            replaced: false,
+        };
+        mover.send(&moved.encode()).unwrap();
+        let count = |ev: &str| {
+            let text = std::fs::read_to_string(&facts).unwrap();
+            let member = format!("\"ev\":\"{ev}\"");
+            whole_lines(&text)
+                .filter(|line| line.contains(&member))
+                .count()
+        };
+        for _ in 0..500 {
+            if count("close") == 1 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(count("close"), 1);
+        // The task's next datagram reaches the thread of the flows before
+        // the event of the close does: two threads of the opener send them.
+        opener.event(&mut flows, first(2, b"two"));
+        assert_eq!(far.recv(&mut buf).unwrap(), 3);
+        assert_eq!(count("open"), 2, "it went on the closed flow");
+        let _ = std::fs::remove_file(&facts);
     }
 
     #[test]
