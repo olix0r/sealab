@@ -229,35 +229,26 @@ func sealed(t *testing.T, c caller, realm string, names, lefts []string) caller 
 	}
 }
 
-// Random trees of binds below servers, each lent as a set through one to three
-// realms, answer below as they answer above. No answer to a realm names a
-// service of the host or a left side from above it.
-func TestLentSetsOfBindsBelowServersAnswerAsAbove(t *testing.T) {
-	if testing.Short() {
-		t.Skip("200 trees")
-	}
-	f := lentBelowFixture(t)
-	drainSpans(t, f)
-	// The service answers without its own name, so that the name in an answer
-	// is the Linker's.
-	f.l.host.(*fakeHost).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		below := strings.TrimPrefix(r.URL.Path, "/"+serviceA)
-		switch {
-		case r.Method != http.MethodGet:
-			io.WriteString(w, "host "+below)
-		case below == "/v1" || below == "":
-			io.WriteString(w, description(serviceA))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			io.WriteString(w, `{"code":"not_found","message":"the service has no such path"}`)
-		}
-	}))
-	hostNames, err := f.l.host.Names()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := rand.New(rand.NewPCG(3, 4))
+// lentTree is what one tree of the random test binds, lends and asks.
+type lentTree struct {
+	// binds are the binds of the realm at the top, but for the local one.
+	// local is the right side of that one, and is empty in a tree without it.
+	// daemon says that the realm below that side has the daemon q.
+	binds  []string
+	local  string
+	daemon bool
+	// The first realm below binds lent as left, and second of it as /own.
+	// deeper counts the realms below that one.
+	lent, second, left string
+	deeper             int
+	// The last realm below asks paths, which are below lent. ownRest is below
+	// second.
+	paths   []string
+	ownRest string
+}
+
+// drawLentTree draws the next tree of r.
+func drawLentTree(r *rand.Rand) lentTree {
 	pick := func(from []string) string { return from[r.IntN(len(from))] }
 	// The key l is for the maker's local bind.
 	keys := []string{"a", "b", "c/x", "c/y", "l"}
@@ -271,103 +262,172 @@ func TestLentSetsOfBindsBelowServersAnswerAsAbove(t *testing.T) {
 	}
 	rests := []string{"", "", "/foo", "/.foo", "/my-app", "/leaf", "/press/x", "/x/.foo", "/apple", "/apple/v1.0",
 		"/a/b/c", "/x/.foo/y", "/Cap", "/sealab.task", "/a-b-c/1", "/apple/my-app/1"}
-	for i := range 200 {
-		var binds []string
-		var bound []string
-		for _, k := range keys {
-			if r.IntN(2) == 0 {
-				bound = append(bound, k)
-			}
+	var tree lentTree
+	var bound []string
+	for _, k := range keys {
+		if r.IntN(2) == 0 {
+			bound = append(bound, k)
 		}
-		if len(bound) == 0 {
-			bound = []string{pick(keys)}
+	}
+	if len(bound) == 0 {
+		bound = []string{pick(keys)}
+	}
+	for _, k := range bound {
+		if k != "l" {
+			tree.binds = append(tree.binds, `"/s/`+k+`":"`+pick(rights)+`",`)
 		}
-		name := fmt.Sprintf("c%d", i)
-		text, local := "", false
-		for _, k := range bound {
-			if k == "l" {
-				local = true
-				continue
-			}
-			b := `"/s/` + k + `":"` + pick(rights) + `",`
-			binds, text = append(binds, b), text+b
+	}
+	// A daemon is there in half of the trees with a local bind.
+	if slices.Contains(bound, "l") {
+		tree.local = "./r"
+		if r.IntN(2) == 0 {
+			tree.daemon = true
+			tree.local = pick([]string{"./r", "./r/q", "./r/q/a/b/c"})
 		}
-		c := f.side(t, name, text)
-		made := []string{name}
-		// The local bind is made after the realm below, which it names. A
-		// daemon is there in half of the trees.
-		if local {
-			f.realms(t, name+"/r")
-			made = append(made, name+"/r")
-			right := "./r"
-			if r.IntN(2) == 0 {
-				f.daemonIn(t, name+"/r", "q", "q")
-				right = pick([]string{"./r", "./r/q", "./r/q/a/b/c"})
-			}
-			b := `"/s/l":"` + right + `"`
-			binds = append(binds, b)
-			callOK(t, f.root, realmSvc+"/Bind", `{"realm":"`+name+`","bind":{`+b+`}}`)
+	}
+	// The set that is lent is /s, or /s/c when a bind is below it.
+	tree.lent = "/s"
+	if r.IntN(3) == 0 && slices.ContainsFunc(bound, func(k string) bool { return strings.HasPrefix(k, "c/") }) {
+		tree.lent = "/s/c"
+	}
+	var names []string
+	for _, k := range bound {
+		if rel, ok := strings.CutPrefix("/s/"+k, tree.lent); ok && strings.HasPrefix(rel, "/") {
+			names = append(names, rel)
 		}
-		c.task = sealed(t, c.task, name, hostNames, []string{"/peers"})
-		// The set that is lent is /s, or /s/c when a bind is below it.
-		lent := "/s"
-		if r.IntN(3) == 0 && slices.ContainsFunc(bound, func(k string) bool { return strings.HasPrefix(k, "c/") }) {
-			lent = "/s/c"
-		}
-		var names []string
-		for _, k := range bound {
-			if rel, ok := strings.CutPrefix("/s/"+k, lent); ok && strings.HasPrefix(rel, "/") {
-				names = append(names, rel)
-			}
-		}
-		// The first realm below also binds one name of the set on its own.
-		second := pick(names)
-		names = append(names, "/nothing", "/c")
+	}
+	// The first realm below also binds one name of the set on its own.
+	tree.second = pick(names)
+	names = append(names, "/nothing", "/c")
+	tree.left = pick([]string{"/t", "/y/w"})
+	tree.deeper = r.IntN(3)
+	for range 6 {
+		tree.paths = append(tree.paths, pick(names)+pick(rests))
+	}
+	tree.ownRest = pick(rests)
+	return tree
+}
 
-		left := pick([]string{"/t", "/y/w"})
-		above := []string{"/peers", "/s"}
-		first := f.side(t, name+"/d", `"`+left+`":"`+lent+`","/own":"`+lent+second+`",`)
-		first.task = sealed(t, first.task, first.realm, hostNames, above)
-		made = append(made, first.realm)
-		below, belowLeft := first, left
-		above = append(above, left, "/own")
-		for _, next := range []struct{ name, left string }{{"/e", "/u"}, {"/f", "/down"}}[:r.IntN(3)] {
-			below = f.side(t, below.realm+next.name, `"`+next.left+`":"`+belowLeft+`",`)
-			below.task = sealed(t, below.task, below.realm, hostNames, above)
-			made = append(made, below.realm)
-			belowLeft = next.left
-			above = append(above, next.left)
+// check makes the realms of the tree below c<i>, fails the test unless they
+// answer below as above, and removes them.
+func (tree lentTree) check(t *testing.T, f *belowFixture, i int, hostNames []string) {
+	t.Helper()
+	name := fmt.Sprintf("c%d", i)
+	c := f.side(t, name, strings.Join(tree.binds, ""))
+	made := []string{name}
+	binds := tree.binds
+	// The local bind is made after the realm below, which it names.
+	if tree.local != "" {
+		f.realms(t, name+"/r")
+		made = append(made, name+"/r")
+		if tree.daemon {
+			f.daemonIn(t, name+"/r", "q", "q")
 		}
-		pair := func(below side, aboveLeft, belowLeft, rel string) lentPair {
-			return lentPair{above: c, below: below, abovePath: aboveLeft + rel, belowPath: belowLeft + rel, aboveLeft: aboveLeft, belowLeft: belowLeft}
+		b := `"/s/l":"` + tree.local + `"`
+		binds = append(slices.Clip(binds), b)
+		callOK(t, f.root, realmSvc+"/Bind", `{"realm":"`+name+`","bind":{`+b+`}}`)
+	}
+	c.task = sealed(t, c.task, name, hostNames, []string{"/peers"})
+
+	lent, second, left := tree.lent, tree.second, tree.left
+	above := []string{"/peers", "/s"}
+	first := f.side(t, name+"/d", `"`+left+`":"`+lent+`","/own":"`+lent+second+`",`)
+	first.task = sealed(t, first.task, first.realm, hostNames, above)
+	made = append(made, first.realm)
+	below, belowLeft := first, left
+	above = append(above, left, "/own")
+	for _, next := range []struct{ name, left string }{{"/e", "/u"}, {"/f", "/down"}}[:tree.deeper] {
+		below = f.side(t, below.realm+next.name, `"`+next.left+`":"`+belowLeft+`",`)
+		below.task = sealed(t, below.task, below.realm, hostNames, above)
+		made = append(made, below.realm)
+		belowLeft = next.left
+		above = append(above, next.left)
+	}
+	pair := func(below side, aboveLeft, belowLeft, rel string) lentPair {
+		return lentPair{above: c, below: below, abovePath: aboveLeft + rel, belowPath: belowLeft + rel, aboveLeft: aboveLeft, belowLeft: belowLeft}
+	}
+	// A task's Explain follows its own local bind, and ends at its maker's
+	// bind. At /s/l, c and the realm below so know different things.
+	ownExplain := func(p lentPair) {
+		if p.abovePath != "/s/l" && !strings.HasPrefix(p.abovePath, "/s/l/") {
+			p.ownExplain(t)
 		}
-		// A task's Explain follows its own local bind, and ends at its maker's
-		// bind. At /s/l, c and the realm below so know different things.
-		ownExplain := func(p lentPair) {
-			if p.abovePath != "/s/l" && !strings.HasPrefix(p.abovePath, "/s/l/") {
-				p.ownExplain(t)
+	}
+	for _, path := range tree.paths {
+		p := pair(below, lent, belowLeft, path)
+		p.compare(t, f.root)
+		ownExplain(p)
+	}
+	pair(below, lent, belowLeft, "").compare(t, f.root)
+	for _, rest := range []string{"", tree.ownRest} {
+		p := pair(first, lent+second, "/own", rest)
+		p.compare(t, f.root)
+		ownExplain(p)
+	}
+	for _, s := range []side{c, first, below} {
+		mustCall(t, s.task, "GET", "/", "")
+	}
+	for _, realm := range slices.Backward(made) {
+		callOK(t, f.root, realmSvc+"/Remove", `{"realm":"`+realm+`"}`)
+	}
+	if t.Failed() {
+		t.Fatalf("the binds %v, %s lent as %s to %s, and %s as /own", binds, lent, belowLeft, below.realm, lent+second)
+	}
+}
+
+// Random trees of binds below servers, each lent as a set through one to three
+// realms, answer below as they answer above. No answer to a realm names a
+// service of the host or a left side from above it.
+//
+// All trees come from one seed. The parts run at the same time, each in a
+// fixture of its own: one after another, the trees take many minutes with the
+// race detector.
+func TestLentSetsOfBindsBelowServersAnswerAsAbove(t *testing.T) {
+	if testing.Short() {
+		t.Skip("200 trees")
+	}
+	const seed1, seed2, parts = 3, 4, 8
+	r := rand.New(rand.NewPCG(seed1, seed2))
+	trees := make([]lentTree, 200)
+	for i := range trees {
+		trees[i] = drawLentTree(r)
+	}
+	for part := range parts {
+		t.Run(fmt.Sprintf("part%d", part), func(t *testing.T) {
+			t.Parallel()
+			f := lentBelowFixture(t)
+			drainSpans(t, f)
+			// The service answers without its own name, so that the name in
+			// an answer is the Linker's.
+			f.l.host.(*fakeHost).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				below := strings.TrimPrefix(r.URL.Path, "/"+serviceA)
+				switch {
+				case r.Method != http.MethodGet:
+					io.WriteString(w, "host "+below)
+				case below == "/v1" || below == "":
+					io.WriteString(w, description(serviceA))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+					io.WriteString(w, `{"code":"not_found","message":"the service has no such path"}`)
+				}
+			}))
+			hostNames, err := f.l.host.Names()
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		for range 6 {
-			p := pair(below, lent, belowLeft, pick(names)+pick(rests))
-			p.compare(t, f.root)
-			ownExplain(p)
-		}
-		pair(below, lent, belowLeft, "").compare(t, f.root)
-		for _, rest := range []string{"", pick(rests)} {
-			p := pair(first, lent+second, "/own", rest)
-			p.compare(t, f.root)
-			ownExplain(p)
-		}
-		for _, s := range []side{c, first, below} {
-			mustCall(t, s.task, "GET", "/", "")
-		}
-		for _, realm := range slices.Backward(made) {
-			callOK(t, f.root, realmSvc+"/Remove", `{"realm":"`+realm+`"}`)
-		}
-		if t.Failed() {
-			t.Fatalf("tree %d: the binds %v, %s lent as %s to %s, and %s as /own", i, binds, lent, belowLeft, below.realm, lent+second)
-		}
+			for i := part; i < len(trees); i += parts {
+				// A failure ends the part, and its last line names the tree.
+				func() {
+					defer func() {
+						if t.Failed() {
+							t.Logf("seed %d, %d: tree %d", seed1, seed2, i)
+						}
+					}()
+					trees[i].check(t, f, i, hostNames)
+				}()
+			}
+		})
 	}
 }
 
