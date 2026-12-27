@@ -168,34 +168,31 @@ func treeOf(tasks []taskOut, daemons []daemonOut) []taskOut {
 	return out
 }
 
-// daemonRef returns the NAME of a daemon, and the realm that --realm names:
-// both are required, as a daemon is in a realm and a realm is always named.
-func daemonRef(cmd *command, a *args) (string, error) {
-	if err := cmd.noRest(a); err != nil {
-		return "", err
+// callDaemon calls endpoint for the daemon NAME in the realm that --realm names,
+// with in as the other members of the body, and decodes the answer in out. Both
+// names are required, as a daemon is in a realm and a realm is always named. It
+// explains a not_found: the daemon is not in the realm, or the caller made no
+// such realm.
+func callDaemon(c *client, a *args, endpoint string, in map[string]any, out any) (name string, answer []byte, err error) {
+	if err := c.cmd.noRest(a); err != nil {
+		return "", nil, err
 	}
 	switch {
 	case len(a.pos) == 0:
-		return "", usagef("\"sealab %s\" needs NAME", cmd.name())
+		return "", nil, usagef("\"sealab %s\" needs NAME", c.cmd.name())
 	case len(a.pos) > 1:
-		return "", usagef("\"sealab %s\" takes one NAME, and %q is a second", cmd.name(), a.pos[1])
+		return "", nil, usagef("\"sealab %s\" takes one NAME, and %q is a second", c.cmd.name(), a.pos[1])
 	case a.realm == "":
-		return "", usagef("\"sealab %s\" needs --realm: a daemon is in a realm", cmd.name())
+		return "", nil, usagef("\"sealab %s\" needs --realm: a daemon is in a realm", c.cmd.name())
 	}
-	return a.pos[0], nil
-}
-
-// noDaemon explains a not_found: the daemon is not in the realm, or the
-// caller made no such realm.
-func noDaemon(err error, name, realm string) error {
-	if !isCode(err, "not_found") {
-		return err
-	}
+	name = a.pos[0]
+	in["daemon"], in["realm"] = name, a.realm
+	answer, err = c.call(taskService, endpoint, in, out)
 	var ce *cliError
-	if errors.As(err, &ce) {
-		return err
+	if isCode(err, "not_found") && !errors.As(err, &ce) {
+		err = failf("not_found", "daemon %s not found in realm %s", name, a.realm)
 	}
-	return failf("not_found", "daemon %s not found in realm %s", name, realm)
+	return name, answer, err
 }
 
 func daemonNew(c *client, a *args) error {
@@ -319,49 +316,23 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 }
 
 func daemonShow(c *client, a *args) error {
-	name, err := daemonRef(c.cmd, a)
+	var out daemonOut
+	_, answer, err := callDaemon(c, a, "ShowDaemon", map[string]any{"usage": true}, &out)
 	if err != nil {
 		return err
-	}
-	var out daemonOut
-	answer, err := c.call(taskService, "ShowDaemon", map[string]any{"daemon": name, "realm": a.realm, "usage": true}, &out)
-	if err != nil {
-		return noDaemon(err, name, a.realm)
 	}
 	return c.print(answer, func(w io.Writer) error { return printDaemon(w, &out) })
 }
 
 func daemonStop(c *client, a *args) error {
-	name, err := daemonRef(c.cmd, a)
-	if err != nil {
-		return err
-	}
-	var out struct {
-		Done bool `json:"done"`
-	}
-	answer, err := c.call(taskService, "StopDaemon", map[string]string{"daemon": name, "realm": a.realm}, &out)
-	if err != nil {
-		return noDaemon(err, name, a.realm)
-	}
-	return c.print(answer, func(w io.Writer) error {
-		state := "stopped"
-		if !out.Done {
-			state = "stopping"
-		}
-		_, err := fmt.Fprintf(w, "daemon %s %s\n", name, state)
-		return err
-	})
+	return endDaemon(c, a, "StopDaemon", "stopped", "stopping")
 }
 
 func daemonStart(c *client, a *args) error {
-	name, err := daemonRef(c.cmd, a)
+	var out daemonOut
+	name, answer, err := callDaemon(c, a, "StartDaemon", map[string]any{}, &out)
 	if err != nil {
 		return err
-	}
-	var out daemonOut
-	answer, err := c.call(taskService, "StartDaemon", map[string]string{"daemon": name, "realm": a.realm}, &out)
-	if err != nil {
-		return noDaemon(err, name, a.realm)
 	}
 	return c.print(answer, func(w io.Writer) error {
 		_, err := fmt.Fprintf(w, "daemon %s %s\n", name, out.State)
@@ -370,21 +341,23 @@ func daemonStart(c *client, a *args) error {
 }
 
 func daemonRemove(c *client, a *args) error {
-	name, err := daemonRef(c.cmd, a)
-	if err != nil {
-		return err
-	}
+	return endDaemon(c, a, "RemoveDaemon", "removed", "removing")
+}
+
+// endDaemon calls endpoint, and says done when every stop has landed, and doing
+// when one has not.
+func endDaemon(c *client, a *args, endpoint, done, doing string) error {
 	var out struct {
 		Done bool `json:"done"`
 	}
-	answer, err := c.call(taskService, "RemoveDaemon", map[string]string{"daemon": name, "realm": a.realm}, &out)
+	name, answer, err := callDaemon(c, a, endpoint, map[string]any{}, &out)
 	if err != nil {
-		return noDaemon(err, name, a.realm)
+		return err
 	}
 	return c.print(answer, func(w io.Writer) error {
-		state := "removed"
+		state := done
 		if !out.Done {
-			state = "removing"
+			state = doing
 		}
 		_, err := fmt.Fprintf(w, "daemon %s %s\n", name, state)
 		return err
