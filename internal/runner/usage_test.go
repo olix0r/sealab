@@ -271,44 +271,6 @@ func TestSystemdUsageLeavesOutTheCacheOfFiles(t *testing.T) {
 	t.Logf("%s, and MemoryCurrent %d", shownUsage(u), current())
 }
 
-// The time of the reads of a list of 100 running units, on the real user
-// manager, beside the time of the listing that List makes in any case. It
-// runs with SEALAB_MEASURE=1 alone.
-func TestMeasureTheUsageOfAHundredUnits(t *testing.T) {
-	if os.Getenv("SEALAB_MEASURE") != "1" {
-		t.Skip("a measure: SEALAB_MEASURE=1 runs it")
-	}
-	m, ctx := testManager(t), testContext(t)
-	n := hostNames(t, m)
-	var names []string
-	for range 100 {
-		name := newTestUnitIn(t, m, n)
-		if err := start(ctx, m, name, notifying("/usr/bin/sleep", "120")); err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, name)
-	}
-	var units []Unit
-	for _, name := range names {
-		units = append(units, waitFor(t, ctx, m, name, "active"))
-	}
-	pattern := n.realmPrefix() + "-*"
-	for round := range 5 {
-		start := time.Now()
-		listed, err := m.List(ctx, pattern)
-		took := time.Since(start)
-		if err != nil {
-			t.Fatal(err)
-		}
-		start = time.Now()
-		rctx, cancel := context.WithTimeout(ctx, usageWait)
-		got := m.Usage(rctx, units)
-		cancel()
-		read := time.Since(start)
-		t.Logf("round %d: the listing of %d units took %v; the reads of %d units took %v, and %d have a Usage", round, len(listed), took, len(units), read, len(got))
-	}
-}
-
 // systemd answers MemoryCurrent and CPUUsageNSec of a slice on the Slice
 // interface alone, and of a service on the Service interface alone.
 func TestUsageReadsASliceOnTheSliceInterface(t *testing.T) {
