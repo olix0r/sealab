@@ -71,25 +71,6 @@ An image of no layer does not start.
 
 When a program of an image of yours needs a home or a name and its user is not in the image, give the task `--env HOME=DIR`, or build the image with the user in its `/etc/passwd`.
 
-## 2026-12-27: an image changes nothing outside its container
-
-### New
-
-A start leaves nothing in a read-only volume or in the realm's socket directory for what the image holds.
-Until now podman could make a directory there.
-The start does not check a `WORKDIR` that passes a link in a volume that the task writes.
-A task does not start when its image has a link on the path of a mount of the task, such as `/vol`, `/run`, `/tmp` or `/etc/hosts`, or on the path of its working directory.
-The start gets `invalid_argument`, and the message names the link and where it leads.
-A task does not start when the `WORKDIR` of its image is missing in a read-only volume or below `/run/sealab`.
-The `HEALTHCHECK` of an image does not run.
-A start takes longer, because the Runner first reads the image.
-
-### Do
-
-When a start names a link of an image of yours, build the image with a directory, or nothing, in place of the link.
-When it names a link on the path of the working directory, give the `WORKDIR` or the `--workdir` that the link leads to.
-When an image of yours names a `WORKDIR` in a volume that a task has read-only, make the directory in the volume first, or give the task a `--workdir`.
-
 ## 2026-12-27: a call whose caller left is not recorded as answered
 
 ### New
@@ -140,6 +121,25 @@ Give the realm of such a program a rule that states no name, such as `out tls to
 ### Going back
 
 An older `sealab-tether` takes such a hello, and checks only the name that stands in the open.
+
+## 2026-12-27: an image changes nothing outside its container
+
+### New
+
+A start leaves nothing in a read-only volume or in the realm's socket directory for what the image holds.
+Until now podman could make a directory there.
+The start does not check a `WORKDIR` that passes a link in a volume that the task writes.
+A task does not start when its image has a link on the path of a mount of the task, such as `/vol`, `/run`, `/tmp` or `/etc/hosts`, or on the path of its working directory.
+The start gets `invalid_argument`, and the message names the link and where it leads.
+A task does not start when the `WORKDIR` of its image is missing in a read-only volume or below `/run/sealab`.
+The `HEALTHCHECK` of an image does not run.
+A start takes longer, because the Runner first reads the image.
+
+### Do
+
+When a start names a link of an image of yours, build the image with a directory, or nothing, in place of the link.
+When it names a link on the path of the working directory, give the `WORKDIR` or the `--workdir` that the link leads to.
+When an image of yours names a `WORKDIR` in a volume that a task has read-only, make the directory in the volume first, or give the task a `--workdir`.
 
 ## 2026-12-26: `/sys/version` says which build the Linker is
 
