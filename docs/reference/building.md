@@ -200,6 +200,7 @@ Each is a program that writes its image to standard output, so no copy of the im
 $(nix build --no-link --print-out-paths .#base-image) | podman load
 ```
 
+The package `dev-image` is `localhost/sealab-dev:dev`, the image for work on sealab (see "The image for work on sealab").
 The base image has the same entry point, user and working directory as that of `images/base/Containerfile`, and its tools come from nixpkgs.
 Its programs are in `/bin` alone, which is the whole `PATH`, and its `sh` is bash: a script that names `/usr/bin/python3` or `/usr/local/bin/sealab` does not run there.
 The package `agent-image` stands on the same tools, with the build of Claude Code that `images/agent/Containerfile` names.
@@ -227,6 +228,10 @@ On a slow machine, set `SEALAB_TEST_SLOW=4` for that command: `made()` and `unti
 `nix flake check` runs the same test in a build of the Nix daemon.
 On Ubuntu a build user may not open `/dev/kvm`, so the machines would run with no KVM, and nobody has run the test so: `nix flake check --no-build` evaluates each output and runs no test.
 
+`nix/dev-image-test.nix` unpacks the image of `dev-image`, runs its tools, builds a small package with Cargo, and runs `go vet ./...` and `go build ./cmd/...` of the flake's tree with the module cache of the image.
+It is the check `dev-image` of the flake, for `x86_64-linux` alone, and it needs no machine: `nix build .#checks.x86_64-linux.dev-image`.
+It starts no container.
+
 `nix/switch-test.sh` tests the queue of `nix/switch.sh`, its tethers, and what it says of an attribute and of the build of the Linker, with a program in place of `sealab`, and with no machine.
 It is the check `switch` of the flake, and a build of the Nix daemon runs it in a second: `nix build .#checks.x86_64-linux.switch`.
 
@@ -250,7 +255,25 @@ It needs KVM and runs in about a minute, as the check `tethers` of the flake: bu
 - `vendorHash` is the hash of the modules that `go.mod` names.
   After a change of `go.mod` or `go.sum`, `nix build` fails and names the new hash, and that hash goes in `nix/packages.nix`.
   Only a host with Nix and the network finds it: a task has neither.
+- `devModules` in `nix/packages.nix` fetches the modules of `go.mod` for `dev-image`, with a hash of its own.
+  After a change of `go.mod` or `go.sum`, set that hash to `lib.fakeHash`, run `nix build .#dev-image`, and take the hash that it names.
 - The build of a Go binary runs the tests of its own command.
   That of `sealab-svc-git` runs those of `internal/gitservice` too, that of `sealab-svc-items` those of `internal/itemservice`, and that of `sealab-svc-telemetry` those of `internal/telemetry`.
   That of `sealab` skips two tests, which run `sleep` and `cat` from `/usr/bin` or `/bin`, where a build of Nix has only `sh`.
 - `flake.lock` pins nixpkgs. `nix flake update` moves it, on a host with the network.
+
+### The image for work on sealab
+
+The package `dev-image` is the image `localhost/sealab-dev:dev` (see `docs/reference/agents.md`, "The image for the work").
+On a host with Nix, in the checkout, this builds it and loads it:
+
+```
+nix build .#dev-image && ./result | podman load
+```
+
+The root then gives its realms the image under a word, such as `dev`:
+
+```
+sealab realm bind --image dev=localhost/sealab-dev:dev
+```
+

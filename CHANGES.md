@@ -10,6 +10,27 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: the flake builds `sealab-dev`, the image for work on sealab
+
+### New
+
+The package `dev-image` of the flake is the image `localhost/sealab-dev:dev`, for a task that works on sealab's code.
+It holds Go, Rust with `rustfmt` and `clippy`, a C compiler, git, `jj`, and the harnesses Claude Code, Codex and `agy`, so an agent and a plain command use one image.
+It holds the modules of sealab's `go.mod`, so `go build ./...` and `go test ./...` need no network.
+It holds no crate: `cargo` fetches each crate through a tether of the realm.
+The tools from nixpkgs have the versions of `flake.lock`, and the harnesses have the versions that `images/agent/Containerfile` names.
+
+### Do
+
+Nothing, unless you work on sealab's code in a realm.
+On a host with Nix, run `nix build .#dev-image && ./result | podman load` in the checkout.
+Give the root the image with `sealab realm bind --image dev=localhost/sealab-dev:dev`, and then give a realm the word with `--image dev`.
+The image of `images/work` stays as it is.
+
+### Going back
+
+An older version has no package `dev-image`: use the image of `images/work`.
+
 ## v0.1.0-rc.1, 2026-12-27
 
 ## 2026-12-27: an attached task is one unit too, and the Runner carries no byte of a task

@@ -523,10 +523,10 @@ When the renewal keeps failing on a network that works, make a new login by the 
 A fragment of an inference service brings its harness.
 Each image of the agents of the description holds the harnesses that the description states in the option `harnesses`: `anthropic` states `claude`, `openai` states `codex`, and `antigravity` states `agy`.
 So with one of the fragments the images hold one harness, and with all three they hold all three.
-The rule holds for the image `agent`, for the image `work` of the fragment `git`, and for an image of `sealab.lib.shellImage`.
+The rule holds for the image `agent`, for the image `work` of the fragment `git`, for the package `dev-image`, and for an image of `sealab.lib.shellImage`.
 Nix fetches no harness that the description does not state.
-With no harness stated, an image of the agents holds Claude Code, as its package builds it, and Nix fetches that.
-The first harness that is stated takes the place of that default.
+With no harness stated, an image of the agents holds the harnesses that its package builds, and Nix fetches those: all three for `dev-image`, and Claude Code for each other image unless its call of `sealab.lib.shellImage` names others.
+The harnesses that are stated take the place of that default.
 So a description that runs a harness whose fragment it does not use states that harness itself, beside the fragments: one that serves Anthropic by a daemon of its own and adds the fragment `openai` states `services.sealab.harnesses = [ "claude" ];`.
 A description that drops a fragment drops its harness: the realm of the old service stays, as a switch removes no realm, and the images lose the program, so a task that runs it ends with 127.
 An image that a caller changed with `override` stays as it is.
@@ -575,7 +575,7 @@ An agent can have the tools of a project beside the tools of the base image.
 
 ```
 services.sealab.images.dev = sealab.lib.shellImage {
-  name = "sealab-dev";
+  name = "myproject-dev";
   shell = myproject.devShells.x86_64-linux.default;
 };
 ```
@@ -584,6 +584,7 @@ A switch gives the root the word `dev`, and a task of `sealab realm new work --b
 `sealab task run --realm work dev -- go test ./...` runs a program of the shell, and `sealab task run --realm work dev -- claude 'the task'` starts an agent that has the same programs.
 
 - The image holds the programs of the packages that the shell names. A program of the shell stands before a program of the base image with the same name.
+- Give the image a name that no package of sealab has: `localhost/sealab-dev:dev` is the package `dev-image`.
 - It does not hold the shell's variables or its hook, a package that another package asks for, or the C compiler that `mkShell` adds to a shell by itself. A tool that finds its parts through a hook, such as `pkg-config`, does not find them.
 - The packages come from the nixpkgs of the shell. sealab and the tools of the base image come from the nixpkgs of sealab's flake.
 

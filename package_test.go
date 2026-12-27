@@ -41,3 +41,116 @@ func TestTheDefaultPackageOfNixHoldsAWholeInstall(t *testing.T) {
 		}
 	}
 }
+
+// The package `dev-image` of the flake is the image for work on sealab's code.
+// The check `dev-image` of the flake builds it and runs its tools, on a host
+// with Nix. This test holds what a task, which has no Nix, can hold: that the
+// package and the check name each tool and each variable.
+func TestTheDevelopmentImageOfNixHoldsTheToolsOfTheWork(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	_, after, _ := strings.Cut(read("nix/packages.nix"), "\n    dev-image = agentImage {\n")
+	image, _, ok := strings.Cut(after, "\n    };\n")
+	if !ok {
+		t.Fatal("nix/packages.nix has no package dev-image")
+	}
+	for _, s := range []string{
+		`name = "sealab-dev";`,
+		`harnesses = [ "claude" "codex" "agy" ];`,
+		"pkgs.go\n",
+		"pkgs.govulncheck\n",
+		"pkgs.rustc\n",
+		"pkgs.cargo\n",
+		"pkgs.rustfmt\n",
+		"pkgs.clippy\n",
+		"pkgs.stdenv.cc\n",
+		"pkgs.stdenv.cc.bintools\n",
+		"pkgs.pkg-config\n",
+		"pkgs.gnumake\n",
+		"pkgs.util-linux\n",
+		"pkgs.gitMinimal\n",
+		"pkgs.jujutsu\n",
+		"pkgs.patch\n",
+		"pkgs.openssh\n",
+		"pkgs.openssl\n",
+		`"GOMODCACHE=${devModCache}"`,
+		`"GOFLAGS=-mod=mod"`,
+		`"GOPROXY=off"`,
+		`"GOSUMDB=off"`,
+		`"GOTOOLCHAIN=local"`,
+		// The home is read-only in a task, and Go and Cargo write below
+		// these.
+		`"GOCACHE=/tmp/go-build"`,
+		`"CARGO_HOME=/tmp/cargo"`,
+	} {
+		if !strings.Contains(image, s) {
+			t.Errorf("the package dev-image lacks %q", s)
+		}
+	}
+
+	if !strings.Contains(read("flake.nix"), "checks.x86_64-linux.dev-image = import ./nix/dev-image-test.nix {") {
+		t.Error("flake.nix has no check dev-image")
+	}
+	check := read("nix/dev-image-test.nix")
+	for _, s := range []string{
+		"go version",
+		"cargo --version",
+		"rustfmt --version",
+		"cargo clippy --version",
+		"jj --version",
+		"setsid --version",
+	} {
+		if !strings.Contains(check, "run "+s+"\n") {
+			t.Errorf("nix/dev-image-test.nix does not run %q", s)
+		}
+	}
+}
+
+// The package `dev-image` is an image of the agents, so the harnesses that a
+// description states take the place of its three. Each text that lists the
+// images of that rule names it.
+func TestTheTextsOnHarnessesNameTheDevelopmentImage(t *testing.T) {
+	// Each text begins after its heading line and ends before its end.
+	for _, c := range []struct{ file, start, end, want string }{
+		{"nix/options.nix", "    harnesses = mkOption {\n", "\n    };\n", "`dev-image`"},
+		{"docs/reference/install.md", "A fragment of an inference service brings its harness.\n", "```", "`dev-image`"},
+		{"docs/reference/agents.md", "## The image for the work\n", "```", "states harnesses"},
+	} {
+		b, err := os.ReadFile(c.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, ok := strings.Cut(string(b), c.start)
+		if !ok {
+			t.Fatalf("%s has no %q", c.file, c.start)
+		}
+		if text, _, _ := strings.Cut(after, c.end); !strings.Contains(text, c.want) {
+			t.Errorf("%s: the text on harnesses lacks %q", c.file, c.want)
+		}
+	}
+}
+
+// `shellImage` writes its name as `localhost/NAME:dev`, so an example with
+// the name of a package's image takes that image's place on a host.
+func TestTheExampleOfAProjectImageTakesNoNameOfSealab(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	_, after, ok := strings.Cut(read("docs/reference/install.md"), "sealab.lib.shellImage {\n  name = \"")
+	if !ok {
+		t.Fatal("docs/reference/install.md has no example of shellImage")
+	}
+	name, _, _ := strings.Cut(after, "\"")
+	if strings.Contains(read("nix/packages.nix"), "name = \""+name+"\";") {
+		t.Errorf("the example of docs/reference/install.md takes the name %q of a package's image", name)
+	}
+}

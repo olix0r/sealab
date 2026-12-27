@@ -378,6 +378,35 @@ let
   agyLogin = pkgs.runCommand "sealab-agy-login" { } ''
     install -D -m 0755 ${../images/sealab/sealab-agy-login} $out/bin/sealab-agy-login
   '';
+  # The modules that `go.mod` names, as a proxy of files. This is not the
+  # fetch of the `vendorHash` of a binary: that one holds a directory
+  # `vendor`, and `go` needs a module cache where it builds with `-mod=mod`.
+  # A change of `go.mod` or `go.sum` needs a new hash. The old hash gives the
+  # old modules, and the build of `devModCache` then lacks one.
+  devModules =
+    (pkgs.buildGoModule {
+      pname = "sealab-dev";
+      version = "modules";
+      src = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          ../go.mod
+          ../go.sum
+        ];
+      };
+      proxyVendor = true;
+      vendorHash = lib.fakeHash;
+    }).goModules;
+  # The module cache of those modules, unpacked: a task cannot write the
+  # image, so `go` cannot unpack a module there.
+  devModCache = pkgs.runCommand "sealab-dev-gomodcache" { nativeBuildInputs = [ pkgs.go ]; } ''
+    export HOME=$TMPDIR GOPATH=$TMPDIR/go GOCACHE=$TMPDIR/go-cache
+    export GOMODCACHE=$out GOPROXY=file://${devModules} GOSUMDB=off GOTOOLCHAIN=local
+    install -m 0644 ${../go.mod} go.mod
+    install -m 0644 ${../go.sum} go.sum
+    go mod download
+  '';
+
   # The image of the agents with the harnesses that the caller names. Its
   # entry point is the proxy, as in the base image, so a task names the
   # program that it runs: `claude 'TASK'` starts an agent, and any other
@@ -394,6 +423,7 @@ let
       name ? "sealab-agent",
       contents ? [ ],
       harnesses ? [ "claude" ],
+      env ? [ ],
     }@args:
     let
       parts = map (
@@ -423,7 +453,8 @@ let
         "JJ_USER=sealab work"
         "JJ_EMAIL=work@sealab.invalid"
         "XDG_CONFIG_HOME=/tmp/config"
-      ];
+      ]
+      ++ env;
     }
     // {
       withHarnesses = harnesses: agentImage (args // { inherit harnesses; });
@@ -698,6 +729,51 @@ in
         pkgs.gitMinimal
         pkgs.jujutsu
         pkgs.patch
+      ];
+    };
+
+    # The image for work on sealab's code in a realm
+    # (`docs/reference/agents.md`, "The image for the work"), with each
+    # harness, so that an agent and a plain command use one image. Its tools
+    # are what the builds and the tests of this repository call. It holds no
+    # podman, so the tests that need it skip. Its user is that of the base
+    # image and of `images/work`: the images that write one volume need one
+    # uid.
+    dev-image = agentImage {
+      name = "sealab-dev";
+      harnesses = [ "claude" "codex" "agy" ];
+      contents = [
+        pkgs.go
+        pkgs.govulncheck
+        pkgs.rustc
+        pkgs.cargo
+        pkgs.rustfmt
+        pkgs.clippy
+        # The C compiler and the linker, for cgo and for Cargo.
+        pkgs.stdenv.cc
+        pkgs.stdenv.cc.bintools
+        pkgs.pkg-config
+        pkgs.gnumake
+        # `setsid`, which tests of `tether/` run.
+        pkgs.util-linux
+        pkgs.gitMinimal
+        pkgs.jujutsu
+        pkgs.patch
+        # `ssh`, which a test of the git service runs, and `openssl`, which a
+        # test of `tether/` runs. Each test skips without its program.
+        pkgs.openssh
+        pkgs.openssl
+      ];
+      env = [
+        "GOMODCACHE=${devModCache}"
+        "GOFLAGS=-mod=mod"
+        "GOPROXY=off"
+        "GOSUMDB=off"
+        "GOTOOLCHAIN=local"
+        # The home is read-only in a task, and /tmp is memory. A realm with a
+        # volume names another directory with `--env`.
+        "GOCACHE=/tmp/go-build"
+        "CARGO_HOME=/tmp/cargo"
       ];
     };
 

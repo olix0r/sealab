@@ -595,7 +595,31 @@ The realm holds at `/model/antigravity` a service of the protocol `google.com/an
 
 ## The image for the work
 
-`images/work/Containerfile` builds `localhost/sealab-work:dev`, the image of a task that works on sealab's code in a realm (see `docs/reference/install.md`, "Install").
+The image of work on sealab is `localhost/sealab-dev:dev`, the package `dev-image` of the flake (see `docs/reference/building.md`, "The image for work on sealab").
+It holds these:
+
+- The harnesses Claude Code, the Codex CLI and `agy`, so an agent and a plain command use one image.
+- Go, `govulncheck`, and Rust with `rustfmt` and `clippy`.
+- A C compiler and linker, for cgo and for Cargo, with `pkg-config`, `make` and `setsid`.
+- git, `jj`, `patch`, `ssh` and `openssl`, and the tools of the base image of Nix.
+- A module cache with the modules of sealab's `go.mod`, so `go build ./...` and `go test ./...` read nothing from a network.
+
+In a description of Nix that states harnesses, the image holds those harnesses in place of the three (see `docs/reference/install.md`, "A fragment").
+
+It holds no crate: Cargo fetches each crate through a tether of the realm, such as `/net/crates`.
+Its user is `1000:1000`, as that of the image of `images/work`, so a volume that tasks of both write has files of one user.
+It sets `GOMODCACHE`, `GOFLAGS=-mod=mod`, `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, `GOCACHE=/tmp/go-build` and `CARGO_HOME=/tmp/cargo`.
+`/tmp` is memory, so a realm names a volume for the Go cache or for Cargo with `--env`.
+It holds no podman, so the tests that need systemd or podman skip.
+
+The root takes the image as a word, and then a realm below takes the word, as in the example below with `dev` in the place of `work`:
+
+```
+bin/sealab realm bind --image dev=localhost/sealab-dev:dev
+```
+
+`images/work/Containerfile` builds `localhost/sealab-work:dev`, the older image for the work, which stays until the realms use `sealab-dev` (see `docs/reference/install.md`, "Install").
+The rest of this section is about that image.
 It is the base image with these:
 
 - git, and the `jj` and the Go tree of the host that built the image (see `docs/reference/install.md`, "Install").

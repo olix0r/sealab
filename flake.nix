@@ -94,6 +94,14 @@
           touch $out
         '';
 
+      # The image for work on sealab, unpacked, with its tools run
+      # (`nix/dev-image-test.nix`). It needs no machine.
+      checks.x86_64-linux.dev-image = import ./nix/dev-image-test.nix {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        image = self.packages.x86_64-linux.dev-image;
+        source = self;
+      };
+
       # The module `services.sealab` for NixOS: sealab for one account of the
       # system.
       nixosModules.default = import ./nix/nixos.nix self;

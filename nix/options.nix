@@ -241,12 +241,13 @@ in
       default = [ ];
       description = ''
         The harnesses that each image of the agents of the description holds:
-        the package `agent-image`, the package `work-image`, and an image of
-        `sealab.lib.shellImage`. A fragment of an inference service states
-        its own, so the images follow the services: `claude` with
-        `anthropic`, `codex` with `openai`, and `agy` with `antigravity`. With
-        none stated, an image
-        holds what its package builds, which is `claude`.
+        the package `agent-image`, the package `work-image`, the package
+        `dev-image`, and an image of `sealab.lib.shellImage`. A fragment of
+        an inference service states its own, so the images follow the
+        services: `claude` with `anthropic`, `codex` with `openai`, and `agy`
+        with `antigravity`. With none stated, an image holds what its package
+        builds: all three for `dev-image`, and `claude` for each other image
+        unless its call of `sealab.lib.shellImage` names others.
       '';
     };
 
