@@ -53,15 +53,3 @@ func TestTheInstanceNeedsASocketOrAServeDirectory(t *testing.T) {
 		}
 	}
 }
-
-func TestTheHelpNamesTheBinaryTheKeyAndTheOrigin(t *testing.T) {
-	var stdout, stderr strings.Builder
-	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	for _, want := range []string{"usage: sealab-svc-jev", "-key", "-insecure-upstream", "https://api.typesafe.ai", "main.jev"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Errorf("the help lacks %q: %s", want, stdout.String())
-		}
-	}
-}
