@@ -1094,11 +1094,8 @@ func otlpHandler(socket, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		endpoint, ok := otlp.Endpoint(r.URL.Path)
 		if !ok || r.Method != http.MethodPost || r.URL.RawPath != "" {
-			body, _ := json.Marshal(otlpFailure(http.StatusNotFound, "not_found",
-				Name+" serves OTLP over HTTP for the name "+name+": POST /v1/traces, /v1/metrics and /v1/logs and nothing else"))
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			w.Write(body)
+			Kind{Failure: otlpFailure}.Error(w, http.StatusNotFound, "not_found",
+				Name+" serves OTLP over HTTP for the name "+name+": POST /v1/traces, /v1/metrics and /v1/logs and nothing else")
 			return
 		}
 		out := r.Clone(r.Context())
