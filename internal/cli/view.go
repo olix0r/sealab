@@ -521,12 +521,8 @@ func viewOfTask(c *client, a *args, kind string, rows bool) error {
 // taskID finds the task that body names first, so that a wrong TASK opens no
 // pane, and returns its id.
 func taskID(c *client, body map[string]string) (string, error) {
-	in := map[string]any{"usage": true}
-	for k, v := range body {
-		in[k] = v
-	}
 	var t taskOut
-	if _, err := c.call(taskService, "Show", in, &t); err != nil {
+	if _, err := c.call(taskService, "Show", with(body, "usage", true), &t); err != nil {
 		return "", c.noTask(err, body)
 	}
 	return t.ID, nil
@@ -643,10 +639,7 @@ func viewService(c *client, a *args) error {
 		return err
 	}
 	v.Realm = r.ID
-	var names []string
-	for _, n := range r.Services {
-		names = append(names, n.Name)
-	}
+	names := namesOf(r.Services)
 	if !held(names) {
 		return failf("not_found", "the realm %s holds no name %s; it holds %s", a.realm, v.ID, orNothing(names))
 	}

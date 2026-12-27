@@ -122,10 +122,7 @@ func (c *client) reachOf(here *rootInfo, sources []string) (reach, error) {
 	if _, err := c.call(realmService, "Show", struct{}{}, &own); err != nil {
 		return out, err
 	}
-	for _, s := range own.Services {
-		out = append(out, s.Name)
-	}
-	return out, nil
+	return append(out, namesOf(own.Services)...), nil
 }
 
 func (r *rootInfo) holds(name string) bool { return r.entry(name) != nil }

@@ -175,6 +175,15 @@ func taskIn(body map[string]string) string {
 	return body["task"] + " in realm " + body["realm"]
 }
 
+// with returns the members of body, and the member name with value.
+func with(body map[string]string, name string, value any) map[string]any {
+	out := map[string]any{name: value}
+	for k, v := range body {
+		out[k] = v
+	}
+	return out
+}
+
 // noTask reports that the lookup did not find the task under the supplied
 // reference. On the host, a label with no --realm names no task, and the refusal
 // says so. In a realm, the refusal names a realm below where the caller ran a
@@ -517,6 +526,14 @@ var retryPause = time.Second
 // without --follow tries outputTries times.
 var reconnectFor = 60 * time.Second
 
+// pause waits for the next try, or for the end of ctx.
+func (c *client) pause() {
+	select {
+	case <-c.ctx.Done():
+	case <-time.After(retryPause):
+	}
+}
+
 // waitEnd calls Wait until the task that body names has ended, and returns it
 // with the last answer. limit, when above 0, bounds the wait. Wait holds each
 // call for at most maxHold seconds, and a task that ended answers at once: an
@@ -544,10 +561,7 @@ func (c *client) waitEnd(body map[string]string, limit time.Duration) (*taskOut,
 			// later call says that the task went during the wait.
 			hold = 0
 		}
-		in := map[string]any{"timeout_seconds": hold}
-		for k, v := range body {
-			in[k] = v
-		}
+		in := with(body, "timeout_seconds", hold)
 		var t taskOut
 		answer, err := c.callFor(time.Duration(hold)*time.Second+holdMargin, taskService, "Wait", in, &t)
 		switch {
@@ -560,17 +574,11 @@ func (c *client) waitEnd(body map[string]string, limit time.Duration) (*taskOut,
 			if lost.IsZero() {
 				lost = time.Now()
 			}
-			select {
-			case <-c.ctx.Done():
-			case <-time.After(retryPause):
-			}
+			c.pause()
 			continue
 		case isCode(err, "unavailable"):
 			lost = time.Time{}
-			select {
-			case <-c.ctx.Done():
-			case <-time.After(retryPause):
-			}
+			c.pause()
 			continue
 		case isCode(err, "not_found") && !first:
 			return nil, nil, failf("not_found", "task %s removed during the wait", taskIn(body))
@@ -736,14 +744,10 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 		note = false
 	}
 	for try := 1; ; try++ {
-		ask := map[string]any{}
-		for k, v := range body {
-			ask[k] = v
-		}
+		ask := with(body, "stream", stream)
 		if follow {
 			ask["follow"] = true
 		}
-		ask["stream"] = stream
 		if headed && stream == "stdout" {
 			ask["from"] = base + cw.n
 		}
@@ -795,10 +799,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 			try = 0
 			cut = cut || again != "" && headed
 		}
-		select {
-		case <-c.ctx.Done():
-		case <-time.After(retryPause):
-		}
+		c.pause()
 	}
 }
 
@@ -1138,12 +1139,8 @@ func taskShow(c *client, a *args) error {
 	}
 	// Show asks for the figures of the memory and the processor, which
 	// cost the host a read of each; a list does not.
-	in := map[string]any{"usage": true}
-	for k, v := range body {
-		in[k] = v
-	}
 	var t taskOut
-	answer, err := c.call(taskService, "Show", in, &t)
+	answer, err := c.call(taskService, "Show", with(body, "usage", true), &t)
 	if err != nil {
 		return c.noTask(err, body)
 	}

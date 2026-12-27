@@ -148,6 +148,15 @@ type nameOut struct {
 	Server bool `json:"server,omitempty"`
 }
 
+// namesOf returns the name of each entry of list.
+func namesOf(list []nameOut) []string {
+	var names []string
+	for _, n := range list {
+		names = append(names, n.Name)
+	}
+	return names
+}
+
 // realmArg returns the realm that a verb of realm acts on: its argument NAME,
 // or --realm. Both name the same realm when both are given.
 func realmArg(c *command, a *args, required bool) (string, error) {
@@ -499,9 +508,7 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 			}
 			return err
 		}
-		for _, n := range p.Services {
-			held = append(held, n.Name)
-		}
+		held = namesOf(p.Services)
 		attrs = p.Attrs
 	} else {
 		r, rerr := c.here()
@@ -531,19 +538,14 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 	if len(missing) > 0 && parent == "" {
 		var own realmOut
 		if _, oerr := c.call(realmService, "Show", struct{}{}, &own); oerr == nil {
-			for _, n := range own.Services {
-				may = append(may, n.Name)
-			}
+			may = append(may, namesOf(own.Services)...)
 			missing = slices.DeleteFunc(missing, may.holds)
 		}
 	}
 	if len(missing) == 0 {
 		return namesSources(err, held, bound)
 	}
-	list := "nothing"
-	if len(held) > 0 {
-		list = strings.Join(held, ", ")
-	}
+	list := orNothing(held)
 	if parent != "" {
 		return failf("not_found", "%s holds no name %s; it holds %s", parent, missing[0], list)
 	}
@@ -777,11 +779,7 @@ func printRealmTasks(w io.Writer, r *realmOut) error {
 func realmTable(w io.Writer, columns int, realms []realmEntry) {
 	var rows [][]string
 	for _, r := range realms {
-		var held []string
-		for _, n := range r.Services {
-			held = append(held, n.Name)
-		}
-		rows = append(rows, []string{dash(r.Name), r.ID, dash(strings.Join(held, ", ")), strconv.Itoa(r.TasksRunning), strconv.Itoa(r.TasksEnded)})
+		rows = append(rows, []string{dash(r.Name), r.ID, dash(strings.Join(namesOf(r.Services), ", ")), strconv.Itoa(r.TasksRunning), strconv.Itoa(r.TasksEnded)})
 	}
 	table(w, columns, []string{"REALM", "ID", "HOLDS", "RUNNING", "ENDED"}, rows)
 }
