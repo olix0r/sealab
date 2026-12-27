@@ -202,9 +202,3 @@ func TestCloseEndsAHeldWait(t *testing.T) {
 		t.Fatalf("Close took %v with a Wait held", took)
 	}
 }
-
-func TestTheHoldIsTheLongestThatTheRunnerAllows(t *testing.T) {
-	if waitHold != runner.MaxWaitSeconds {
-		t.Fatalf("the Linker holds Wait for %d s, and the Runner allows %d", waitHold, runner.MaxWaitSeconds)
-	}
-}

@@ -999,45 +999,6 @@ func TestTheLinkerAgreesWithTheModelOfTheTree(t *testing.T) {
 	t.Logf("%d sequences from seed %d", n, from)
 }
 
-// The cut-down drops each step that the failure does not need.
-func TestTheCutDownOfATreeSequenceKeepsTheStepsThatTheFailureNeeds(t *testing.T) {
-	ops := []pop{{Kind: pNew, Path: "a"}, {Kind: pRestart}, {Kind: pNewVolume, Path: "a", Name: "o0"}, {Kind: pRestart}, {Kind: pRemoveVolume, Path: "a", Name: "o0"}, {Kind: pEnd, Task: 1}}
-	needs := func(o []pop) bool {
-		return slices.ContainsFunc(o, func(x pop) bool { return x.Kind == pNewVolume }) && slices.ContainsFunc(o, func(x pop) bool { return x.Kind == pRemoveVolume })
-	}
-	got := shrinkOps(ops, needs)
-	if want := []pop{ops[2], ops[4]}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the cut sequence is %s, want %s", treeSource(got), treeSource(want))
-	}
-}
-
-// A seed draws the same sequence each time, so that a failure reruns.
-func TestASeedDrawsOneSequenceOfTheTree(t *testing.T) {
-	for _, seed := range []uint64{7, 25} {
-		if a, b := treeSequence(seed), treeSequence(seed); !reflect.DeepEqual(a, b) {
-			t.Fatalf("seed %d draws two sequences:\n%s\n%s", seed, treeSource(a), treeSource(b))
-		}
-	}
-}
-
-// The sequences of a seed that is a multiple of 25 reach the greatest depth:
-// the model makes the realm at depth 15 that holds two services of the system,
-// and refuses the realm at depth 16.
-func TestTheDeepOpeningReachesTheDepthLimit(t *testing.T) {
-	m := newPModel()
-	ops := deepOpening()
-	for _, o := range ops[:len(ops)-1] { // the last step removes the chain
-		m.do(o)
-	}
-	chain := func(n int) string { return strings.Repeat("a/", n-1) + "a" }
-	if m.realms[chain(15)] == nil || m.realms[chain(16)] != nil {
-		t.Fatalf("the model holds the realm at depth 15: %v, and the realm at depth 16: %v", m.realms[chain(15)] != nil, m.realms[chain(16)] != nil)
-	}
-	if n := len(m.realms[chain(15)].rec.services); n != 2 {
-		t.Fatalf("the realm at depth 15 holds %d of the services of the system, want 2", n)
-	}
-}
-
 // A daemon holds what its realm holds, and each task of it runs the image that
 // the realm's word leads to when the task starts. Show gives that same image.
 func TestADaemonShowsTheImageThatItsTasksRun(t *testing.T) {

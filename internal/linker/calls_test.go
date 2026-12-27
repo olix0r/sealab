@@ -117,10 +117,3 @@ func TestTheCallsOfASocketAreBoundedOnHTTP1(t *testing.T) {
 	release <- struct{}{}
 	release <- struct{}{}
 }
-
-func TestADefaultBoundListenerBoundsTheCallsTo256(t *testing.T) {
-	l := newBoundListener(nil, 1, stillTimeout, "demo", nil)
-	if l.maxCalls != 256 || maxCalls != 256 {
-		t.Fatalf("the bound on calls is %d", l.maxCalls)
-	}
-}

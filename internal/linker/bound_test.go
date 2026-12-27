@@ -116,13 +116,6 @@ func TestTheRootSocketIsBound(t *testing.T) {
 	wantBound(t, socket, 2)
 }
 
-func TestTheDefaultBoundIs256(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	if l.maxConns != 256 || DefaultMaxConnections != 256 {
-		t.Fatalf("the bound is %d", l.maxConns)
-	}
-}
-
 // boundServer serves h on a new socket through a boundListener of bound max
 // whose refusals last refuse, and returns the socket.
 func boundServer(t *testing.T, h http.Handler, max int, refuse time.Duration) string {

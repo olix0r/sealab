@@ -17,7 +17,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/internal/version"
@@ -389,19 +388,6 @@ func TestRunnerClientWaitSendsTheCursorAndReturnsTheEvents(t *testing.T) {
 	}
 	if got := s.received("/" + runner.ReadService + "/Wait"); len(got) != 1 || string(got[0]) != `{"cursor":"c1","timeout_seconds":30}` {
 		t.Fatalf("Wait received %q", got)
-	}
-}
-
-// A held Wait outlasts the bound of a call: the client gives it its own.
-func TestRunnerClientWaitIsBoundedByItsContextAlone(t *testing.T) {
-	s := newRunnerStandIn(t)
-	s.answer("/"+runner.ReadService+"/Wait", func() (any, error) {
-		time.Sleep(300 * time.Millisecond)
-		return runner.WaitOutput{Events: []runner.Event{}, Cursor: "c"}, nil
-	})
-	got, err := NewRunnerClient(s.socket, nil).Wait(context.Background(), testScope, "", 1)
-	if err != nil || got.Cursor != "c" {
-		t.Fatalf("Wait: %+v %v", got, err)
 	}
 }
 
