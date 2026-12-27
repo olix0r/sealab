@@ -1004,8 +1004,9 @@ func (l *Linker) lostBelow(x *child, old, next map[string]paths.Bind) (string, b
 // right side. Then took is the left side of the bind of x that the path took
 // before the change. The root's names go all the same: see planOwn. A path that
 // led nowhere before the change, as below a set that gained a server, refuses no
-// change. It refuses too a change that gives a realm below the volume service
-// and not the realm service: see checkVolumeService. b is the base of the caller. The caller holds l.mu.
+// change. A change that gives a realm below the volume service and not the realm
+// service is refused too: see checkVolumeService. b is the base of the caller.
+// The caller holds l.mu.
 func (l *Linker) checkSetsBelowLocked(x, b *child, next map[string]paths.Bind) (took string, err error) {
 	id, up := RootRealm, (*heldSet)(nil)
 	if x != nil {

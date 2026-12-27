@@ -1360,7 +1360,7 @@ func (r *Runner) make(ctx context.Context, in MakeInput) (startOutput, error) {
 
 // limit sets the limits of the realm with no task that is live at id below the
 // caller. A task in the realm does not stop it: the Linker alone calls limit,
-// and only for a realm in which it knows of no task.
+// and at a restore the realm can hold running tasks.
 func (r *Runner) limit(ctx context.Context, in LimitInput) (struct{}, error) {
 	scope, err := service.Scope(ctx)
 	if err != nil {

@@ -487,7 +487,7 @@ func TestNewIsRefusedWhenARealmFartherAboveChangesDuringTheCall(t *testing.T) {
 	}
 	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"top/mid/leaf","bind":{"/v":"/q/vol"}}`)
 	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
-	wantSays(t, messageOf(a), "changed during the call")
+	wantSays(t, messageOf(a), "a realm above, or the root, changed during the call")
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"top/mid/leaf"}`), http.StatusNotFound, service.NotFound)
 }
 

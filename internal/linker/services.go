@@ -858,7 +858,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 		// farther above moves where its paths lead, and leaves its set.
 		if !slices.Equal(l.heldSetOf(parent).versions(), seen) {
 			l.mu.Unlock()
-			return service.Errorf(service.Unavailable, "the realm above changed during the call: call again")
+			return service.Errorf(service.Unavailable, "a realm above, or the root, changed during the call: call again")
 		}
 		for _, v := range volumes {
 			if parent != nil && v.Realm == parent.id && !slices.Contains(parent.rec.Owned, v.Name) {
