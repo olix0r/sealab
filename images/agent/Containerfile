@@ -31,16 +31,17 @@
 # localhost/sealab-work:dev: each change of sealab's code would then make the
 # harnesses' layers anew.
 #
-# Build from the repository root, after the base image and its stage lower. The
+# Build from the repository root, after the base image and its stage lower, with
+# the program of the login of agy, images/sealab/sealab-agy-login, in bin. The
 # sha256 of the Codex release package has no default: it is in the release's
 # asset list on GitHub, under the tag rust-v$CODEX_VERSION.
 #   podman build -t localhost/sealab-agent:dev \
-#     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+#     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile bin
 # For an agent that works on sealab, build on the stage lower of the image for
 # the work, and name the image localhost/sealab-work-agent:dev:
 #   podman build --build-arg BASE=localhost/sealab-work-lower:dev \
 #     -t localhost/sealab-work-agent:dev \
-#     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+#     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile bin
 #
 # The build fetches the harnesses; a task fetches nothing.
 # The image holds no credential and no setting of the host.

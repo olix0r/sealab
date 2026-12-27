@@ -1,4 +1,4 @@
-package base
+package sealab
 
 import (
 	"encoding/json"

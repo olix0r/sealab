@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -53,6 +54,11 @@ func (c Config) withDefaults() Config {
 		c.Kinds = proxy.Kinds
 	}
 	return c
+}
+
+// Names are the names of the fronts, sorted.
+func Names() []string {
+	return slices.Sorted(maps.Keys(harnesses))
 }
 
 // Is says whether name is the name of a front.

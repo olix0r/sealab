@@ -112,7 +112,7 @@ let
   # The module `sealab` of Python is in the interpreter's own packages, so
   # `python3 -I` finds it too.
   pythonModule = pkgs.runCommand "sealab-python-module" { } ''
-    install -D -m 0644 ${../images/base/sealab.py} $out/${pkgs.python3.sitePackages}/sealab.py
+    install -D -m 0644 ${../images/sealab/sealab.py} $out/${pkgs.python3.sitePackages}/sealab.py
   '';
   python = pkgs.python3.withPackages (packages: [ (packages.toPythonModule pythonModule) ]);
   names = pkgs.runCommand "sealab-names" { } ''
@@ -379,11 +379,11 @@ let
     };
   };
 
-  # The program of the login of `agy`, that of `images/agent`: it makes a
+  # The program of the login of `agy`, that of `images/sealab`: it makes a
   # login on a terminal and, with `--renew`, renews one that ends within
   # its margin.
   agyLogin = pkgs.runCommand "sealab-agy-login" { } ''
-    install -D -m 0755 ${../images/agent/sealab-agy-login} $out/bin/sealab-agy-login
+    install -D -m 0755 ${../images/sealab/sealab-agy-login} $out/bin/sealab-agy-login
   '';
   # The image of the agents with the harnesses that the caller names. Its
   # entry point is the proxy, as in the base image, so a task names the
@@ -550,10 +550,20 @@ in
     default = sealab;
 
     # The image of the Linker and the Runner, as `images/sealab/Containerfile` builds it.
+    # Its files are copies and not links into the store, so that a container
+    # that mounts the image can run them.
     sealab-image = pkgs.dockerTools.streamLayeredImage {
       name = "localhost/sealab";
       tag = "dev";
-      config.Entrypoint = [ "${sealab}/bin/sealab" ];
+      extraCommands = ''
+        install -m 0755 ${sealab}/bin/sealab sealab
+        install -m 0755 ${../images/sealab/sealab-agy-login} sealab-agy-login
+        install -D -m 0644 ${../images/sealab/sealab.py} python/sealab.py
+        for name in sealab-proxy git-remote-sealab claude codex agy sealab-claude-inbox; do
+          ln -s sealab $name
+        done
+      '';
+      config.Entrypoint = [ "/sealab" ];
     };
 
     # The base image of a task. Its entry point is the proxy.

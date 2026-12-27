@@ -9,6 +9,17 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: the image `sealab` holds the names of sealab, the module and the login of agy
+
+### New
+
+The image `localhost/sealab:dev` holds, beside the binary, the links `sealab-proxy`, `git-remote-sealab`, `claude`, `codex`, `agy` and `sealab-claude-inbox`, the module `python/sealab.py` and the script `sealab-agy-login`.
+No task gets the image yet.
+
+### Do
+
+Build the images with the commands of `docs/reference/install.md`, "Install", "An agent with a model" and "The images": the files that the build of each image needs have new places.
+
 ## v0.1.0, 2026-12-27
 
 ## 2026-12-27: `sealab skill upgrade` gives a step back by hand as steps of its own

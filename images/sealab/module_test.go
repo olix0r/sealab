@@ -1,5 +1,5 @@
-// Package base holds the tests of the base image's files. It has no code.
-package base
+// Package sealab holds the tests of the files of the image sealab. It has no code.
+package sealab
 
 import (
 	"context"

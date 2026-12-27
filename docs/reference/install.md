@@ -28,7 +28,7 @@ Without it, the user manager ends at the last logout, with every task, and no un
 ```
 loginctl enable-linger
 CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab
-cp images/base/sealab.py bin/sealab.py
+cp images/sealab/sealab.py images/sealab/sealab-agy-login bin/
 podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
 podman build --target lower -t localhost/sealab-base-lower:dev -f images/base/Containerfile bin
 podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
@@ -135,7 +135,7 @@ CGO_ENABLED=0 go build -o bin/sealab-svc-anthropic ./cmd/sealab-svc-anthropic
 cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-anthropic:dev -f images/svc-anthropic/Containerfile bin
 podman build -t localhost/sealab-agent:dev \
-  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile bin
 ```
 
 If you placed the key already, leave out the next two commands.
@@ -228,7 +228,7 @@ The base image is a build from the same binary (see `docs/reference/agents.md`, 
 Its stage `lower` is the base image without the binary, and the agent image, the image for the work and the Tinker image stand on it, as `localhost/sealab-base-lower:dev`.
 
 The agent image is layers on the stage `lower` of the base image, with the binary of the base image, so it needs both builds of the core (see `docs/reference/agents.md`, "The agent image").
-Its build context is `images/agent`, which holds the program that makes and renews the login of `agy`.
+Its build context is `bin`, which holds the program that makes and renews the login of `agy`, as the build of `localhost/sealab:dev` needs it too.
 For an arm64 host, give `CODEX_SHA256_ARM64`, the sha256 of `codex-package-aarch64-unknown-linux-musl.tar.zst`.
 Nobody has built this image for arm64.
 
@@ -261,12 +261,12 @@ The image of an agent that works on sealab is a build of `images/agent` on the s
 
 ```
 podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/sealab-work-agent:dev \
-  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile bin
 ```
 
 Build each image again after the build that it stands on, and after each build of the base image, whose binary it holds.
 
-`localhost/sealab:dev` holds only the static binary `sealab`.
+`localhost/sealab:dev` holds the static binary `sealab`, its links `sealab-proxy`, `git-remote-sealab`, `claude`, `codex`, `agy` and `sealab-claude-inbox`, the module `python/sealab.py` and the program `sealab-agy-login`.
 The image of each service of a model but `llama` holds the static binary of the service and the certificate authorities of the host that built it, for a daemon of a realm; the unit of a service of the host mounts the host's own over them.
 On a host whose bundle of certificate authorities is at another path, copy that file to `bin/ca-certificates.crt`.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.

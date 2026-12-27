@@ -1,6 +1,4 @@
-// Package agent holds the tests of the files of the image of the agents. It has
-// no code.
-package agent
+package sealab
 
 import (
 	"bytes"
@@ -74,7 +72,7 @@ func loginScript(t *testing.T, bin string) string {
 
 // run runs sealab-agy-login with args under a made-up environment, with a
 // standard input that holds a line.
-func run(t *testing.T, bin, rec string, env []string, args ...string) result {
+func runLogin(t *testing.T, bin, rec string, env []string, args ...string) result {
 	t.Helper()
 	cmd := exec.Command("/bin/sh", append([]string{loginScript(t, bin)}, args...)...)
 	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec}, env...)
@@ -180,7 +178,7 @@ func (e *loginEnv) write(path, text string) {
 
 func (e *loginEnv) run(args ...string) result {
 	e.t.Helper()
-	return run(e.t, e.bin, e.rec, e.env, args...)
+	return runLogin(e.t, e.bin, e.rec, e.env, args...)
 }
 
 // held checks that the secret's directory holds the login with the text, in

@@ -97,7 +97,7 @@ cd sealab
 loginctl enable-linger        # keeps your units running after you log out
 
 CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab
-cp images/base/sealab.py bin/
+cp images/sealab/sealab.py images/sealab/sealab-agy-login bin/
 podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
 podman build -t localhost/sealab-base-lower:dev --target lower -f images/base/Containerfile bin
 podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin

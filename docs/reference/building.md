@@ -27,7 +27,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `service`: what every service shares (`docs/reference/services.md`, "A service in Go"). `servicetest` below it checks a service.
 - `bridge/`: the program `sealab-bridge`, a Rust package that the Go commands do not see (see "The bridge").
 - `tether/`: the program `sealab-tether`, which makes the network of a task with tethers, a Rust package that the Go commands do not see (see "sealab-tether").
-- `images/`: one directory for each image, with its Containerfile. `images/base` also holds the module `sealab` for Python, and `images/agent` the program that renews the login of `agy`.
+- `images/`: one directory for each image, with its Containerfile. `images/sealab` also holds the module `sealab` for Python and the program that renews the login of `agy`.
 - `brand/`: the mark and its generator (`brand/README.md`).
 - `demo/`: the demos (`docs/reference/demo.md`), and `demo/provider`, a stand-in for a provider.
 - `gomod/`: fills a Go module proxy for a realm (`docs/reference/agents.md`, "Go modules for a realm").
@@ -58,12 +58,18 @@ A failure prints its seed.
 Give a long run a timeout of its own, because `go test` stops a test binary after 10 minutes:
 `SEALAB_TREE_SEQUENCES=20000 go test -timeout 60m -run TestTheLinkerAgreesWithTheModelOfTheTree -count=1 ./internal/linker/`.
 
-The tests of the module `sealab` for Python, in `images/base`, need `python3` and skip without it.
+The tests of the module `sealab` for Python, in `images/sealab`, need `python3` and skip without it.
 
 The tests of `gomod` run `gomod/fill.sh` against Go's module proxy and Go's checksum database, and skip where the proxy does not answer, as in a task.
 
 The tests that read a built image need the images of this build, and skip when podman or an image is missing.
 A test checks the form of an image, and not that its binary comes from this build, so build the images again after a change of the code that they hold (see `docs/reference/install.md`, "Install").
+The tests of `images/sealab` and `images/agent` that read a built image judge only the image that a variable names, and skip without it:
+
+```
+SEALAB_TEST_SEALAB_IMAGE=localhost/sealab:dev go test ./images/sealab/
+SEALAB_TEST_AGENT_IMAGE=localhost/sealab-agent:dev go test ./images/agent/
+```
 
 `TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner` runs a real session of Claude Code, and runs only when its caller sets the three variables that `telemetry_path_test.go` names.
 
@@ -162,9 +168,10 @@ The package `sealab-tether` holds the program that makes the network of a task w
 It is a dynamic binary from `tether/` alone, and its build runs the tests of `tether/` (see "sealab-tether").
 
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
+The package `sealab-image` holds the files that the image of `images/sealab/Containerfile` holds, as copies and not as links into the store.
 The packages `svc-openai-image` and `svc-antigravity-image` are `localhost/sealab-svc-openai:dev` and `localhost/sealab-svc-antigravity:dev`.
 The package `svc-items-image` is `localhost/sealab-svc-items:dev`, as `images/svc-items/Containerfile` builds it.
-The package `agy-login-image` is `localhost/sealab-agy-login:dev`, with `agy`, the program `sealab-agy-login` of `images/agent`, and what that program runs; it has no user and no entry point.
+The package `agy-login-image` is `localhost/sealab-agy-login:dev`, with `agy`, the program `sealab-agy-login` of `images/sealab`, and what that program runs; it has no user and no entry point.
 The package `sealab-bridge` is the program of a bridge from `bridge/Cargo.lock`, and its build runs the tests of `bridge/`.
 It is a static binary that links musl, where the build of "The bridge" links the GNU C library.
 The package `bridge-image` is `localhost/sealab-bridge:dev`, as `images/bridge/Containerfile` builds it.

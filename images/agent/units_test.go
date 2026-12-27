@@ -79,7 +79,7 @@ func TestTheLoginTimerStartsTheUnitEveryTwoMinutes(t *testing.T) {
 			t.Errorf("sealab-agy-login.timer lacks %q", want)
 		}
 	}
-	script, err := os.ReadFile("sealab-agy-login")
+	script, err := os.ReadFile(filepath.Join("..", "sealab", "sealab-agy-login"))
 	if err != nil {
 		t.Fatal(err)
 	}

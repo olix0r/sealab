@@ -1,3 +1,30 @@
+# The image sealab: the binary, its names, the module sealab for Python and the
+# program of the login of agy. The units of the Linker and the Runner run it.
+# The names are links to the binary, which answers to the name that it runs under
+# (internal/proxy, internal/front, internal/gitservice). Each file is at the top
+# of the image or one directory below, so that a container that mounts the image
+# finds them by those paths.
+#
+# Build from the repository root, with the static binary, the module and the
+# program of the login in bin:
+#   cp images/sealab/sealab.py images/sealab/sealab-agy-login bin/
+#   podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
+#
+# The build fetches the Debian image, for the shell that makes the links.
+# The image holds no credential and no setting of the host.
+
+# Debian 13, slim, by the digest of its index.
+FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS tree
+RUN mkdir -p /out/python
+COPY --chmod=0755 sealab sealab-agy-login /out/
+COPY --chmod=0644 sealab.py /out/python/sealab.py
+RUN ln -s sealab /out/sealab-proxy \
+ && ln -s sealab /out/git-remote-sealab \
+ && ln -s sealab /out/claude \
+ && ln -s sealab /out/codex \
+ && ln -s sealab /out/agy \
+ && ln -s sealab /out/sealab-claude-inbox
+
 FROM scratch
-COPY sealab /sealab
+COPY --from=tree /out/ /
 ENTRYPOINT ["/sealab"]

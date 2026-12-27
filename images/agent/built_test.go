@@ -18,9 +18,6 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
-// image is the image of the agents, which images/agent/Containerfile builds.
-const image = "localhost/sealab-agent:dev"
-
 // standInRealm serves a realm socket in a new directory, for a realm that holds
 // the service of each harness. It answers each model call with an error, and
 // records the paths and the bodies of the calls.
@@ -91,18 +88,23 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 	}
 }
 
-// TestTheBuiltImageRunsACommandAndEachAgent runs the image's own programs, each
-// with the arguments that a task gives after "--", under the image's entry
-// point, on a read-only root and with no network. It skips when podman or the
-// image is missing, as the tests of the other images do:
-// docs/reference/install.md, "Install", builds the image.
+// TestTheBuiltImageRunsACommandAndEachAgent runs the programs of the image that
+// SEALAB_TEST_AGENT_IMAGE names, built from this tree by
+// images/agent/Containerfile, each with the arguments that a task gives after
+// "--", under the image's entry point, on a read-only root and with no network.
+// It skips without the variable, so that it judges no image of an earlier
+// build, and without podman.
 func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
+	image := os.Getenv("SEALAB_TEST_AGENT_IMAGE")
+	if image == "" {
+		t.Skip("SEALAB_TEST_AGENT_IMAGE names no image of this build")
+	}
 	podman, err := exec.LookPath("podman")
 	if err != nil {
 		t.Skip("podman is missing")
 	}
 	if err := exec.Command(podman, "image", "exists", image).Run(); err != nil {
-		t.Skipf("the image %s is missing", image)
+		t.Fatalf("the image %s is missing", image)
 	}
 	out, err := exec.Command(podman, "image", "inspect", "--format", "{{json .Config.Entrypoint}}", image).Output()
 	if err != nil {

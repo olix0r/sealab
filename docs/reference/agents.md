@@ -62,7 +62,7 @@ bin/sealab task run --realm try agent -- claude 'List what this realm holds.'
 
 ## The module `sealab` for Python
 
-`images/base/sealab.py` is one file that imports the standard library alone.
+`images/sealab/sealab.py` is one file that imports the standard library alone.
 The base image holds it where Debian's `python3` finds it, so `import sealab` works in a task.
 `sealab.call(NAME, ENDPOINT, BODY)` sends `POST /NAME/ENDPOINT` with `json.dumps(BODY)` as the body, and gives the decoded answer of a status 200.
 `NAME` is a name, or a path such as `/model/anthropic`.

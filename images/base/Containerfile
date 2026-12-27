@@ -21,7 +21,7 @@
 # packages, Go and the harnesses of every image.
 #
 # Build from the repository root, with the static binary and the module in bin:
-#   cp images/base/sealab.py bin/sealab.py
+#   cp images/sealab/sealab.py bin/sealab.py
 #   podman build --target lower -t localhost/sealab-base-lower:dev -f images/base/Containerfile bin
 #   podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
 #
