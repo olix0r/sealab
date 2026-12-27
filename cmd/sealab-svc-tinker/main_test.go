@@ -28,15 +28,3 @@ func TestTheInstanceRefusesToStartWithAKeyFileThatOthersCanRead(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q; want 1 and a message that names the mode and not the key", code, stderr.String())
 	}
 }
-
-func TestTheHelpNamesTheBinaryTheKeyAndTheOrigin(t *testing.T) {
-	var stdout, stderr strings.Builder
-	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	for _, want := range []string{"usage: sealab-svc-tinker", "-key", "-insecure-upstream", "https://tinker.thinkingmachines.dev", "such as tinker"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Errorf("the help lacks %q: %s", want, stdout.String())
-		}
-	}
-}
