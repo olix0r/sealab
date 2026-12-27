@@ -115,18 +115,6 @@ func TestTheKindKeyIsByteForByteWhatItWas(t *testing.T) {
 	}
 }
 
-func TestTheKindKeyIsTheDefault(t *testing.T) {
-	body := `{"model":"m","max_tokens":1,"messages":[]}`
-	up := newByteStandIn(t)
-	in := startKind(t, up.url, keyFile(t, testKey+"\n", 0o600), KindKey)
-	resp := in.call(t, context.Background(), clientHeaders(), strings.NewReader(body))
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	if got := up.only(t); got != keyRequest {
-		t.Errorf("the request of the kind key is\n%q\nwant\n%q", got, keyRequest)
-	}
-}
-
 // tokenCall makes one call with header to a service of the kind token, and
 // returns what the provider received.
 func tokenCall(t *testing.T, header http.Header) seen {

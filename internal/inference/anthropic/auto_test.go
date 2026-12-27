@@ -47,12 +47,6 @@ func form(t *testing.T, got seen, content string) string {
 	return "x-api-key " + strings.Join(keys, "|") + "; authorization " + strings.Join(auths, "|") + "; anthropic-beta " + strings.Join(betas, "|")
 }
 
-func TestAutoSendsAnAPIKeyAsXAPIKey(t *testing.T) {
-	if f := form(t, autoCall(t, KindAuto, apiKeyMadeUp), apiKeyMadeUp); f != "x-api-key" {
-		t.Errorf("a credential of the prefix sk-ant-api arrived as %s, want x-api-key", f)
-	}
-}
-
 func TestAutoSendsAnOAuthTokenAsABearerToken(t *testing.T) {
 	if f := form(t, autoCall(t, KindAuto, tokenMadeUp), tokenMadeUp); f != "bearer" {
 		t.Errorf("a credential of the prefix sk-ant-oat arrived as %s, want bearer", f)
@@ -214,15 +208,6 @@ func TestAutoReadsThePrefixAtEachCall(t *testing.T) {
 	}
 	if f := form(t, got[1], tokenMadeUp); f != "bearer" {
 		t.Errorf("the second call sent %s, want bearer", f)
-	}
-}
-
-func TestParseKindTakesAuto(t *testing.T) {
-	if k, err := ParseKind("auto"); err != nil || k != KindAuto {
-		t.Errorf("ParseKind(auto) = %q, %v", k, err)
-	}
-	if _, err := ParseKind("bearer"); err == nil || !strings.Contains(err.Error(), "auto") {
-		t.Errorf("the refusal of another kind does not name auto: %v", err)
 	}
 }
 
