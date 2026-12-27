@@ -649,9 +649,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		// Only a realm below the root gets the default limits: see newRealm.
 		if x.parent == nil {
 			rec.MemoryMax = runner.MemoryLimit(rec.MemoryMax)
-			if rec.ProcessesMax == 0 {
-				rec.ProcessesMax = defaultProcesses
-			}
+			rec.ProcessesMax = cmp.Or(rec.ProcessesMax, defaultProcesses)
 		}
 	default:
 		rec.Services = merged(x.rec.Services, in.Bind)

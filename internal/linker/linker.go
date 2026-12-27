@@ -211,10 +211,7 @@ type HostServices interface {
 // of the host serves on its socket. A listing that d refuses is an error, and
 // log says why too.
 func HostDir(d *host.Dir, log *slog.Logger) HostServices {
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	return &hostDir{d: d, log: log}
+	return &hostDir{d: d, log: cmp.Or(log, slog.New(slog.DiscardHandler))}
 }
 
 type hostDir struct {
@@ -665,10 +662,7 @@ func New(cfg Config) (*Linker, error) {
 	if err != nil {
 		return nil, fmt.Errorf("linker: %w", err)
 	}
-	log := cfg.Log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
+	log := cmp.Or(cfg.Log, slog.New(slog.DiscardHandler))
 	l := &Linker{
 		read:      cfg.Read,
 		resolve:   paths.Resolve,

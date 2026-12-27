@@ -2,6 +2,7 @@ package linker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,10 +97,7 @@ type runnerClient struct {
 // The client sets no timeout of its own: a Wait is held by design, and the
 // context of each call bounds it.
 func NewRunnerClient(socket string, log *slog.Logger) RunnerClient {
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	return &runnerClient{log: log, http: &http.Client{Transport: &http.Transport{
+	return &runnerClient{log: cmp.Or(log, slog.New(slog.DiscardHandler)), http: &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},

@@ -143,10 +143,7 @@ func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *held
 			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, strings.Join(b.Right.Parts(), "/"))
 		}
 	}
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	return &Realm{name: name, path: path, t: t, all: all, held: held, log: log, describeTimeout: describeTimeout, describing: make(chan struct{}, maxDescribing), clock: systemClock{}}, nil
+	return &Realm{name: name, path: path, t: t, all: all, held: held, log: cmp.Or(log, slog.New(slog.DiscardHandler)), describeTimeout: describeTimeout, describing: make(chan struct{}, maxDescribing), clock: systemClock{}}, nil
 }
 
 // heldSet is the names, volumes and images of one realm. Bind replaces the
