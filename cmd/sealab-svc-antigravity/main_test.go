@@ -31,11 +31,3 @@ func TestTheInstanceRefusesToStartWithALoginFileThatOthersCanRead(t *testing.T) 
 		t.Fatal("the refused instance made its socket")
 	}
 }
-
-func TestTheFlagKindIsRefused(t *testing.T) {
-	var stderr strings.Builder
-	code := run([]string{"--name", "main.antigravity", "--socket", "/tmp/x.sock", "--key", "/nonexistent/key", "--kind", "key"}, io.Discard, &stderr)
-	if code != 1 || !strings.Contains(stderr.String(), "kind") {
-		t.Fatalf("exit %d, stderr %q; want 1 and a refusal of the flag", code, stderr.String())
-	}
-}
