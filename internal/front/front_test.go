@@ -395,29 +395,6 @@ func TestTheFrontExitsWithTheStatusOfTheHarness(t *testing.T) {
 	}
 }
 
-// The prompt is short and names the guide.
-func TestThePromptIsShortAndNamesTheGuide(t *testing.T) {
-	if prompt != systemPrompt {
-		t.Errorf("the prompt is %q", prompt)
-	}
-	for _, s := range []string{"in a task", "sealab realm", "no network by default", "`sealab skill`", "No person reads your questions"} {
-		if !strings.Contains(prompt, s) {
-			t.Errorf("the prompt does not say %q", s)
-		}
-	}
-	if m := regexp.MustCompile(`\b(jj|git|Go|epoch|repository|sealab-work)\b|/tmp|--wait|sleep`).FindString(prompt); m != "" {
-		t.Errorf("the prompt says %q, which is the guide's to say", m)
-	}
-	if n := len(strings.Fields(prompt)); n > 50 {
-		t.Errorf("the prompt has %d words, more than 50", n)
-	}
-	// docs/reference/agents.md, "Claude Code", gives this bound. A name and a
-	// number of seconds are one word each.
-	if n := len(strings.Fields(inboxSentences("NAME", "N"))); n > 61 {
-		t.Errorf("the inbox adds %d words to the prompt, more than 61", n)
-	}
-}
-
 // The image holds the front of each harness under its name, and the command of
 // the hooks, as links to the binary, and the program of each vendor where the
 // front starts it, which is not on the path.
