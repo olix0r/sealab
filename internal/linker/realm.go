@@ -116,30 +116,20 @@ type Realm struct {
 // discards the log lines. The name is for the log; the path is what a service
 // learns of the caller.
 func NewRealm(name string, path sealabservice.RealmPath, table Services, holds []string, log *slog.Logger) (*Realm, error) {
-	bound := make(map[string]string, len(holds))
+	binds := make(map[string]paths.Bind, len(holds))
 	for _, s := range holds {
-		bound[s] = s
-	}
-	return newRealm(name, path, table, bound, false, log)
-}
-
-// newRealm makes a realm over t, whose names are the keys of bound, each
-// reaching the name of t that it maps to. With all, the realm holds every
-// name that t has at each request, under its own name, and bound must be
-// empty.
-func newRealm(name string, path sealabservice.RealmPath, t table, bound map[string]string, all bool, log *slog.Logger) (*Realm, error) {
-	binds := make(map[string]paths.Bind, len(bound))
-	for named, target := range bound {
-		if !validService(named) || !validService(target) {
-			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, target)
+		if !validService(s) {
+			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, s, s)
 		}
-		binds[named] = lentBind(named, target)
+		binds[s] = lentBind(s, s)
 	}
-	return newRealmHeld(name, path, t, newHeldSet(binds, heldWords{}), all, log)
+	return newRealmHeld(name, path, table, newHeldSet(binds, heldWords{}), false, log)
 }
 
-// newRealmHeld is newRealm with the names of held, which the realm shares
-// with every realm that holds the same set.
+// newRealmHeld makes a realm over t with the names of held, which the realm
+// shares with every realm that holds the same set. With all, the realm holds
+// every name that t has at each request, under its own name, and held must have
+// no name.
 func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *heldSet, all bool, log *slog.Logger) (*Realm, error) {
 	if path.IsZero() {
 		return nil, fmt.Errorf("realm %s: no realm path", name)
