@@ -85,7 +85,7 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 			// The caller's context may be over, as when a client hangs
 			// up during Run, so the removal has its own bound.
 			l.closeNow(context.WithoutCancel(ctx), c, "the Runner did not make it", service.RootPath())
-		} else if job, _ := l.beginClose(c, "the Runner did not make it", nil, false); job != nil {
+		} else if job, _ := l.beginClose(c, "the Runner did not make it", false); job != nil {
 			l.dropRecords(job)
 		}
 		// service.WriteError passes a *service.Error to the caller and
@@ -703,7 +703,7 @@ type closeJob struct {
 // again in the background, while it runs. It returns the error of the try,
 // or nil when the removal landed or another closer has c.
 func (l *Linker) closeNow(ctx context.Context, c *child, reason string, scope service.RealmPath) error {
-	job, _ := l.beginClose(c, reason, nil, false)
+	job, _ := l.beginClose(c, reason, false)
 	if job == nil {
 		return nil
 	}
@@ -725,7 +725,7 @@ func (l *Linker) removeNow(ctx context.Context, job *closeJob, scope service.Rea
 // closeLater removes c and everything below it, and removes c in the Runner in
 // the background. See beginClose.
 func (l *Linker) closeLater(c *child, reason string) {
-	if job, _ := l.beginClose(c, reason, nil, false); job != nil {
+	if job, _ := l.beginClose(c, reason, false); job != nil {
 		l.retry(job, 0)
 	}
 }
@@ -735,8 +735,6 @@ func (l *Linker) closeLater(c *child, reason string) {
 // first, see recordClose, and then closes c and each below it, so that none
 // of them is served or named again, also after a restart. It returns the
 // removal that is left to do in the Runner, or nil when another closer has c.
-// ended is the Runner's last report of c's task, which the log line of c
-// carries, or nil.
 //
 // With mustRecord, a removal whose intent cannot be written is not begun:
 // beginClose changes nothing, removes no record, and returns errNotRecorded.
@@ -755,19 +753,16 @@ func (l *Linker) closeLater(c *child, reason string) {
 // and removes what it made. The walk cannot find it: it is not in l.realms.
 // The comparison by pointer keeps a closer from forgetting another child that
 // took the same id afterward.
-func (l *Linker) beginClose(c *child, reason string, ended *runner.Task, mustRecord bool) (*closeJob, error) {
-	return l.beginCloseAs(c, reason, ended, mustRecord, nil)
+func (l *Linker) beginClose(c *child, reason string, mustRecord bool) (*closeJob, error) {
+	return l.beginCloseWith(c, reason, mustRecord, nil, nil)
 }
 
-// beginCloseAs is beginClose, with the end that the span of c's life
-// states when c is a task that the Linker has not seen end: the Runner's
-// report of its end, or the Linker's own answer about a task that the
-// Runner lost. With nil, c ran when it was removed, and the span says so.
-func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustRecord bool, end *runner.Task) (*closeJob, error) {
-	return l.beginCloseWith(c, reason, ended, mustRecord, end, nil)
-}
-
-// beginCloseWith is beginCloseAs with a step that runs under l.mu, after the
+// beginCloseWith is beginClose, with the end that the span of c's life states
+// when c is a task that the Linker has not seen end: the Runner's report of its
+// end, or the Linker's own answer about a task that the Runner lost. With nil,
+// c ran when it was removed, and the span says so.
+//
+// It takes a step too, which runs under l.mu, after the
 // check that c is not closing and before anything of c's close is recorded or
 // set. An error of the step is the error of beginCloseWith, and c is not
 // closing then. The step returns the function that undoes it, which runs when
@@ -778,7 +773,7 @@ func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustR
 // below holds stays as a name that nothing serves. The held set of its realm is
 // refreshed under the same lock, so that no Bind of a realm below sees the name
 // after the daemon or the task is closing.
-func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mustRecord bool, end *runner.Task, step func() (func(), error)) (*closeJob, error) {
+func (l *Linker) beginCloseWith(c *child, reason string, mustRecord bool, end *runner.Task, step func() (func(), error)) (*closeJob, error) {
 	l.mu.Lock()
 	if c.closing {
 		// Whoever set closing closes c and everything below it. close
@@ -883,7 +878,7 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 	l.mu.Unlock()
 
 	l.spans.addLives(lives)
-	l.closeOne(c, reason, runAttrs(ended)...)
+	l.closeOne(c, reason)
 	for _, d := range below {
 		l.closeOne(d, kindOf(c)+" "+c.id+" is removed")
 	}
@@ -1018,14 +1013,14 @@ func (l *Linker) sleep(d time.Duration) bool {
 	}
 }
 
-// closeOne closes c, which is already forgotten, and logs the result with
-// attrs. It leaves c's record.
-func (l *Linker) closeOne(c *child, reason string, attrs ...any) {
+// closeOne closes c, which is already forgotten, and logs the result. It leaves
+// c's record.
+func (l *Linker) closeOne(c *child, reason string) {
 	if err := c.close(); err != nil {
 		l.log.Error("a realm directory did not close", slog.String("realm", c.id), slog.Any("error", err))
 		return
 	}
-	l.log.Info(kindOf(c)+" removed", append([]any{slog.String("realm", c.id), labelAttr(c.rec.Label), slog.String("name", c.part), slog.String("reason", reason)}, attrs...)...)
+	l.log.Info(kindOf(c)+" removed", slog.String("realm", c.id), labelAttr(c.rec.Label), slog.String("name", c.part), slog.String("reason", reason))
 }
 
 // runAttrs returns the log attributes for a task that ended: its state and,

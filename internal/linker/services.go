@@ -1382,7 +1382,7 @@ func (l *Linker) removeRealm(ctx context.Context, caller *child, ref string) (re
 	// The removal must be recorded before the call can answer anything but
 	// a refusal: a removal that a restart forgets would let the next Linker
 	// serve the realm's tasks again.
-	job, err := l.beginClose(x, "removed by "+caller.name(), nil, true)
+	job, err := l.beginClose(x, "removed by "+caller.name(), true)
 	if err != nil {
 		return removeOutput{}, err
 	}
@@ -2152,7 +2152,7 @@ func (l *Linker) removeTask(ctx context.Context, caller *child, ref, realm strin
 	if live {
 		return service.Errorf(service.InvalidArgument, "task %s has not ended", ref)
 	}
-	job, err := l.beginCloseAs(c, "removed by "+caller.name(), nil, true, &end)
+	job, err := l.beginCloseWith(c, "removed by "+caller.name(), true, &end, nil)
 	if err != nil {
 		return err
 	}

@@ -858,7 +858,7 @@ func (l *Linker) removeDaemon(ctx context.Context, caller *child, in daemonInput
 	if err != nil {
 		return daemonRemoveOutput{}, err
 	}
-	job, err := l.beginCloseWith(d, "removed by "+caller.name(), nil, true, nil, func() (func(), error) { return l.keepServedLocked(d) })
+	job, err := l.beginCloseWith(d, "removed by "+caller.name(), true, nil, func() (func(), error) { return l.keepServedLocked(d) })
 	if err != nil {
 		return daemonRemoveOutput{}, err
 	}
