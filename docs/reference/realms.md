@@ -490,7 +490,7 @@ A realm below that would lose what it holds refuses it, and the message says wha
 So a removal goes from the deepest realm up, and on the host the root is last.
 
 The answer says where a path leads now when a longer bind goes and a shorter one gives it.
-It names each stopped or waiting daemon whose next task has fewer tethers, or a tether with another text.
+It names each daemon whose next task has fewer tethers, or a tether with another text.
 No call takes one rule out of a tether: `realm bind --tether` with the new text does that.
 
 A system that is older than this `sealab` has no `unbind`: the command says so, and nothing changes.

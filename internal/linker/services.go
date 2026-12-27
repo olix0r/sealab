@@ -1511,7 +1511,16 @@ func (l *Linker) runIn(ctx context.Context, holder *child, in runInput, begin fu
 		// The Runner places the task directly below the realm that it
 		// runs in, and derives its one mount, the realm directory, from
 		// the id.
+		// The read and the record of the tethers are one step under l.mu: a
+		// removal takes a start with no record of them to have each of the
+		// realm's. A start with a network has none. An empty map records
+		// that the start read none.
+		l.mu.Lock()
 		held := c.held.load()
+		if in.Network == "" {
+			c.rec.Tethers = merged(nil, held.tethers)
+		}
+		l.mu.Unlock()
 		// From launch on, a Bind that takes the image, the network or a device
 		// away, or leads one elsewhere, is refused; one before it may have done
 		// so since the check above.
@@ -1532,7 +1541,6 @@ func (l *Linker) runIn(ctx context.Context, holder *child, in runInput, begin fu
 			// The record holds the tethers before the Runner gets the start,
 			// as each record comes before its task.
 			l.mu.Lock()
-			c.rec.Tethers = held.tethers
 			err := l.writeRecord(c.rec)
 			l.mu.Unlock()
 			if err != nil {

@@ -149,15 +149,23 @@ func bindAbove(names map[string]string, maker boundNames) func(key string) strin
 	}
 }
 
-// tetherGiver is the hint of lackKeys for a tether: it names the shorter bind of
-// binds that gives a tether of held at the path or below it.
+// tetherAbove returns the left side of the shorter bind of binds that gives a
+// tether of held at path or below it. A tether that a longer bind gives there
+// is not of the shorter one.
+func tetherAbove(binds, held map[string]string, path string) (string, bool) {
+	left, ok := prefixOf(binds, path)
+	return left, ok && slices.ContainsFunc(slices.Collect(maps.Keys(held)), func(p string) bool {
+		by, _ := bindOf(binds, p)
+		return by == left && under(p, path)
+	})
+}
+
+// tetherGiver is the hint of lackKeys for a tether: it names the bind of
+// tetherAbove.
 func tetherGiver(binds, held map[string]string) func(path string) string {
 	return func(path string) string {
-		left, ok := prefixOf(binds, path)
-		if !ok || !slices.ContainsFunc(slices.Collect(maps.Keys(held)), func(p string) bool {
-			by, _ := bindOf(binds, p)
-			return by == left && under(p, path)
-		}) {
+		left, ok := tetherAbove(binds, held, path)
+		if !ok {
 			return ""
 		}
 		return fmt.Sprintf("the bind %s gives it: unbind %s takes it away", left, left)
@@ -336,16 +344,27 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	case x != nil && x.closing:
 		return nil, errClosed
 	}
-	t, err := in.keys(noName)
-	if err != nil {
-		return nil, err
-	}
 	id, rec, set, who := RootRealm, l.rootRec, l.root.held, "the root"
 	var source *held
 	var served []string
 	if x != nil {
 		id, rec, set, source, who = x.id, x.rec, x.held, heldOf(x.parent), "the realm"
 		served = l.servedIn(x)
+	} else if l.rootHeld {
+		l.log.Error("a removal from the root cannot be recorded: the record of the root is held")
+		return nil, errNotRecorded
+	}
+	// A record can hold a name of before apart from its path: see
+	// readServices.
+	t, err := in.keys(func(name string) bool {
+		_, bound := rec.Services[name]
+		_, own := rec.Own[name]
+		return bound || own
+	})
+	if err != nil {
+		return nil, err
+	}
+	if x != nil {
 		starting := l.servedWith(x, true)
 		for _, key := range t.binds {
 			if _, ok := rec.Services[key]; ok {
@@ -355,9 +374,6 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 				return nil, errServed(key)
 			}
 		}
-	} else if l.rootHeld {
-		l.log.Error("a removal from the root cannot be recorded: the record of the root is held")
-		return nil, errNotRecorded
 	}
 	old := set.load()
 	names := maps.Collect(maps.All(rec.Services))
@@ -506,7 +522,13 @@ func wordThrough(r, x *child, word string, of func(record) map[string]string) st
 		word = of(p.rec)[word]
 	}
 	if x == nil {
-		word, _ = strings.CutPrefix(word, rootToken)
+		// A source with no rootToken is one of the host's, and no word of the
+		// root.
+		lent, ok := strings.CutPrefix(word, rootToken)
+		if !ok {
+			return ""
+		}
+		return lent
 	}
 	return word
 }
@@ -544,7 +566,7 @@ func lostTether(r, x *child, have, next map[string]string) (string, bool) {
 // daemon in any state or a task that names a word, a task that has a tether,
 // and for a bind of x what runs where the path is reached, as reachingLocked
 // finds it. had holds the binds of x before the call, and next are its
-// tethers after it. A start that has not recorded its tethers has each of its
+// tethers after it. A start that has not read its tethers has each of its
 // realm's. It returns the daemons whose next task has other tethers. The caller holds
 // l.mu.
 func (l *Linker) checkUsersLocked(x, b *child, t taken, had map[string]paths.Bind, next map[string]string) (*unboundOutput, error) {
@@ -618,7 +640,7 @@ func (note *unboundOutput) uncover(t taken, services boundNames, own, tethers, h
 		}
 	}
 	for _, path := range t.tethers {
-		if left, ok := prefixOf(tethers, path); ok && slices.ContainsFunc(slices.Collect(maps.Keys(held)), func(p string) bool { return under(p, path) }) {
+		if left, ok := tetherAbove(tethers, held, path); ok {
 			note.Uncovered = append(note.Uncovered, unboundPath{Name: path, To: tethers[left] + strings.TrimPrefix(path, left)})
 		}
 	}

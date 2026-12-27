@@ -367,8 +367,8 @@ Each option names a key, with no SOURCE, and takes that one thing. What none
 names stays. A realm takes all that the call names, or nothing; with several
 NAMEs, each takes it in turn. A key that the realm does not hold is refused. A
 word goes only when no daemon and no running task names it. A tether goes only
-when no running task has it, and a stopped or waiting daemon whose next task
-has other tethers is named. With NAME, a bind goes only when nothing runs that
+when no running task has it, and each daemon whose next task has other tethers
+is named. With NAME, a bind goes only when nothing runs that
 reaches its path; with no NAME, a name waits for no task. A realm below that
 would lose what it holds refuses the call, and the message says what to unbind
 there first; but a name of the root goes also while a realm holds it. With no

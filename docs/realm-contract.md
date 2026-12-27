@@ -904,8 +904,9 @@ The call is refused with `invalid_argument` while something uses what it takes a
   A task that runs and gives the word at a later `Run` or `Spawn` gets `not_found`.
 - A tether is used by a task that runs or starts when a path of the task's record is gone from the task's realm after the call, or leads to another text.
   The comparison is of paths and texts, and not of rules.
-  A start with no network that has not recorded its tethers has each tether of its realm.
-  A daemon that is stopped or waiting does not hinder the call: the answer names it.
+  A start with no network that has not read its tethers has each tether of its realm.
+  A daemon hinders the call only through a task.
+  The answer names each daemon, running or not, whose start names no network and whose next task has fewer tethers, or a tether with another text.
 - With `realm`, a bind is used while a task runs or starts, or a daemon is not stopped, in the realm or in a realm below that reaches the path.
   With no `realm`, a name does not wait, as for `exact`.
 

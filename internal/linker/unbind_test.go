@@ -3,6 +3,7 @@ package linker
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -623,5 +624,104 @@ func TestAChangeAboveDoesNotGiveARealmBelowTheVolumeServiceAlone(t *testing.T) {
 				t.Errorf("a refused call left the record %v, want %v", got, kept)
 			}
 		})
+	}
+}
+
+// rewriteRecord closes l, changes the record of the realm id by edit, and
+// returns a new Linker on the same state.
+func rewriteRecord(t *testing.T, fr *fakeRunner, l *Linker, id string, edit func(rec map[string]any)) *Linker {
+	t.Helper()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := readRecordMap(t, l, id)
+	edit(rec)
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordFile(l, id), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return relink(t, fr, l, nil)
+}
+
+// A record from before the root held words has a source of the host as the
+// source of a word. It is no word of the root, though they are spelled alike.
+func TestUnbindOfARootWordPassesATaskWhoseWordIsASourceOfTheHost(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newBareLinker(t, fr, nil)
+	root := rootCaller(l)
+	giveRoot(t, root, `"images":{"img":"localhost/img"},"networks":{"lan":"lan"}`)
+	svc := newNamed(t, root, `{"name":"svc"}`)
+	l = rewriteRecord(t, fr, l, svc, func(rec map[string]any) { rec["networks"] = map[string]any{"mynet": "lan"} })
+	root = rootCaller(l)
+	spawnIn(t, root, `{"realm":"svc","image":"img","network":"mynet"}`)
+	unbound(t, root, "", `{"networks":["lan"]}`)
+}
+
+// A removal of a bind of tethers says that a shorter bind gives the path only
+// when that bind gives a tether there, and not when a longer one does.
+func TestUnbindOfATetherBindSaysNothingOfAPathThatOnlyALongerBindGives(t *testing.T) {
+	_, root := newTetherLinker(t, newFakeRunner(), nil, map[string]string{"/src/x": "out x", "/other/z": "out z", "/third": "out t"})
+	newTetherRealm(t, root, "svc", `{"/p":"/src","/p/a":"/other","/p/a/y":"/third"}`)
+	if got := unbound(t, root, "svc", `{"tethers":["/p/a"]}`)["unbound"]; got != nil {
+		t.Errorf("the answer says %v", got)
+	}
+}
+
+// In a record that keeps the older name sealab.task apart from the path
+// sys/task, a call with no realm that names /sealab.task names the maker's
+// bind, and takes no inward name at the path.
+func TestUnbindWithNoRealmOfAnOlderNameThatTheMakerBoundIsRefused(t *testing.T) {
+	fr := newFakeRunner()
+	l, dir := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	svc := newNamed(t, root, `{"name":"svc","bind":["/sys/realm"]}`)
+	l = rewriteRecord(t, fr, l, svc, func(rec map[string]any) {
+		rec["services"] = map[string]any{"/sys/realm": "/sys/realm", "/sealab.task": "/sys/task"}
+		rec["own"] = map[string]any{"/sys/task": "./sub"}
+	})
+	inside := socketCaller(socketOf(dir, spawnIn(t, rootCaller(l), `{"realm":"svc","image":"img"}`)))
+	kept := readRecordMap(t, l, svc)
+	wantSays(t, unbindRefused(t, inside, "", `{"bind":["/sealab.task"]}`, http.StatusBadRequest, service.InvalidArgument), "maker bound /sealab.task")
+	if got := readRecordMap(t, l, svc); !jsonEqual(got, kept) {
+		t.Errorf("a refused call left the record %v, want %v", got, kept)
+	}
+}
+
+// A task that started with no tether has none of those that its realm got
+// later, also while its start has not landed.
+func TestUnbindOfATetherPassesAStartThatTookNoTether(t *testing.T) {
+	fr := newFakeRunner()
+	_, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
+	newNamed(t, root, `{"name":"svc","images":{"img":"img"}}`)
+	var during answer
+	fr.onStart = func(runner.StartInput) error {
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"svc","tethers":{"/a":"/a"}}`)
+		during = unbind(t, root, "svc", `{"tethers":["/a"]}`)
+		return nil
+	}
+	spawnIn(t, root, `{"realm":"svc","image":"img"}`)
+	if during.status != http.StatusOK {
+		t.Fatalf("the removal answered %d %s", during.status, during.body)
+	}
+}
+
+// The answer names each daemon whose next task has fewer tethers, one that
+// runs too: its task has not the tether that goes.
+func TestUnbindOfATetherNamesARunningDaemonWhoseNextTaskHasFewer(t *testing.T) {
+	fr := newFakeRunner()
+	_, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a", "/b": "out b"})
+	newTetherRealm(t, root, "svc", `{"/a":"/a"}`)
+	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"worker","realm":"svc","image":"img","args":["run"]}`)
+	waitFor(t, func() bool { return len(fr.started()) == 1 })
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"svc","tethers":{"/b":"/b"}}`)
+	got := unbound(t, root, "svc", `{"tethers":["/b"]}`)["unbound"]
+	if !jsonEqual(got, map[string]any{"daemons": []any{map[string]any{"daemon": "worker", "realm": "svc"}}}) {
+		t.Errorf("the answer says %v", got)
+	}
+	if len(fr.stops) != 0 {
+		t.Errorf("the Runner stopped %v", fr.stops)
 	}
 }
