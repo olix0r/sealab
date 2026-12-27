@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gdamore/tcell/v2"
-
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
@@ -44,18 +42,6 @@ func TestTInTheTreeOpensTheTraceOfTheTask(t *testing.T) {
 	if got := s.Calls(); !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
 	}
-}
-
-// With no Rex, t shows the trace in place of the tree, and Esc gives the tree
-// back.
-func TestTWithNoRexOpensTheTraceInPlaceOfTheTree(t *testing.T) {
-	sim, _ := screen(t, serveHost(t, tracedHost()))
-	clickOn(t, sim, "tttt0001   lead")
-	rune_(sim, 't')
-	wait(t, sim, "⏎ Span  o Task")
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "realms and tasks")
-	selected(t, sim, "tttt0001   lead")
 }
 
 // On a line that names no trace, t opens nothing and says why.

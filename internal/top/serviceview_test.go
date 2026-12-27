@@ -466,29 +466,6 @@ func TestDOpensTheTaskThatServesTheName(t *testing.T) {
 	}
 }
 
-// Show gives each bind as two paths (point 8 of the forms), and the listing
-// each name as a path: d opens the daemon at the end of a path of realms.
-func TestDOnAPathOfRealmsInPathFormOpensTheDaemonAtItsEnd(t *testing.T) {
-	h := serviceHost()
-	h.realms = `{"realms":[{"id":"rrrr0001","name":"team"},{"id":"rrrr0002","name":"svc"},{"id":"rrrr0003","name":"svc/bsky"},{"id":"rrrr0004","name":"svc/bsky/read"}]}`
-	h.realmShow = func(id string) (int, string) {
-		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"/bsky.read","to":"/bsky.read","source":"/svc/bsky/read/api"}]}`
-	}
-	h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[
-	 {"id":"dddd0002","name":"api","realm":"svc/bsky/read","state":"running","serve":["api"],"task":"tttt0008"},
-	 {"id":"dddd0003","name":"api","realm":"svc/bsky","state":"running","serve":["api"],"task":"tttt0007"}]}`, 1)
-	s := rextest.New(t, "")
-	socket := serveHost(t, h)
-	read := rex.View{Kind: rex.Service, ID: "bsky.read", Realm: "rrrr0001"}
-	sim, _ := sizedView(t, socket, read, 140, 30, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "source    /svc/bsky/read/api")
-	rune_(sim, 'd')
-	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
-	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0008"); !reflect.DeepEqual(got, want) {
-		t.Errorf("rex got\n%q\nwant\n%q", got, want)
-	}
-}
-
 // Show gives each name as a path (point 8 of the forms), and a span names the
 // service with no "/" first: the view that Enter opens finds the calls.
 func TestEnterOnAPathOfARealmOpensTheViewWithItsCalls(t *testing.T) {

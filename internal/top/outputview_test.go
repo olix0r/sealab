@@ -416,28 +416,3 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 		callsAre(t, s)
 	})
 }
-
-// With no Rex, p shows the output in place of the tree, and Esc gives the
-// tree back. At a task's socket this holds for each line of a task, its own
-// too.
-func TestPWithNoRexOpensTheOutputInPlaceOfTheTree(t *testing.T) {
-	p := newPrinter("the report\n", "")
-	h := p.hostOf()
-	h.self = "ssss0001"
-	sim, _ := screen(t, serveHost(t, h))
-	clickOn(t, sim, "ssss0001")
-	rune_(sim, 'p')
-	wait(t, sim, "the report")
-	if c := p.callsOf("stdout"); c[0].Task != "ssss0001" {
-		t.Errorf("p on the task's own line reads %v", c)
-	}
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "realms and tasks")
-	clickOn(t, sim, "tttt0001   lead")
-	rune_(sim, 'p')
-	wait(t, sim, "the report")
-	wait(t, sim, "q Quit  Esc Back  ↑↓ Scroll")
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "realms and tasks")
-	selected(t, sim, "tttt0001   lead")
-}

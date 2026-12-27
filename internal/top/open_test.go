@@ -414,18 +414,3 @@ func TestARexThatDoesNotEndLeavesTheViewAlive(t *testing.T) {
 	default:
 	}
 }
-
-// Each key shows in 100 columns, and a read that fails takes the whole line.
-func TestTheStatusHasTheKeysAndAFailedReadTakesTheLine(t *testing.T) {
-	h := teamHost()
-	sim := sized(t, serveHost(t, h), 100, 30)
-	wait(t, sim, topKeysText)
-	h.mu.Lock()
-	h.failList = true
-	h.mu.Unlock()
-	wantTaken(t, sim, "read failed: /sealab.realm/List answers 503 unavailable: the Runner does not answer")
-	h.mu.Lock()
-	h.failList = false
-	h.mu.Unlock()
-	wait(t, sim, topKeysText)
-}

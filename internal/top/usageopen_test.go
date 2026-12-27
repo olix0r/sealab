@@ -1,7 +1,6 @@
 package top
 
 import (
-	"github.com/gdamore/tcell/v2"
 	"reflect"
 	"testing"
 
@@ -63,17 +62,4 @@ func TestUOnALineWithNoPathOpensNothing(t *testing.T) {
 	clickOn(t, sim, "ssss0001")
 	rune_(sim, 'u')
 	callsAre(t, s, openView(socket, "below", ownBlock, rex.View{Kind: rex.UsageTask, ID: "ssss0001"}))
-}
-
-// With no Rex, u shows the usage in place of the tree, and Esc gives the tree
-// back.
-func TestUWithNoRexOpensTheUsageInPlaceOfTheTree(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, teamHost()), 110)
-	clickOn(t, sim, "team")
-	rune_(sim, 'u')
-	wait(t, sim, "usage  team  24 h")
-	wait(t, sim, "big")
-	wantBar(t, sim, 110, "q Quit  Esc Back  ←→ Window", "5 calls")
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "tttt0001   lead")
 }

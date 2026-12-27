@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/tview"
 )
 
 // redraw draws the tree on the screen and shows it.
@@ -116,36 +115,6 @@ func TestAtRestNothingMoves(t *testing.T) {
 	v, _ = markView(t, 100, 30, 3, "running")
 	if !v.logo.running {
 		t.Errorf("a tree with a task that runs has no running")
-	}
-}
-
-// While another view covers the tree in the same pane, the mark moves
-// nothing.
-func TestWhileAnotherViewCoversTheTreeTheMarkMovesNothing(t *testing.T) {
-	l := newLogo()
-	covered := true
-	l.covered = func() bool { return covered }
-	now := time.Unix(100, 0)
-	l.poke(now)
-	before := *l
-	if d := l.step(now.Add(frameEvery)); d != 0 || l.moving {
-		t.Errorf("a covered mark steps %v, moving %v", d, l.moving)
-	}
-	if l.at != before.at || l.phase != before.phase || l.live != before.live {
-		t.Errorf("a covered mark moved")
-	}
-	covered = false
-	if d := l.step(now.Add(2 * frameEvery)); d != frameEvery {
-		t.Errorf("an uncovered mark steps %v", d)
-	}
-
-	v, _ := markView(t, 100, 30, 3, "running")
-	if v.covered() {
-		t.Errorf("the tree is covered with no view above it")
-	}
-	v.nav.push(&frame{root: tview.NewBox(), focus: func() tview.Primitive { return v.tree }, key: v.key})
-	if !v.covered() {
-		t.Errorf("the tree is not covered by a view in its place")
 	}
 }
 

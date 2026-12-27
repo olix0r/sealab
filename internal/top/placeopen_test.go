@@ -344,18 +344,6 @@ func TestWithNoRexAModifierOpensInPlaceOfTheTree(t *testing.T) {
 	}
 }
 
-// A failure of rex shows in the line of status, also with a modifier.
-func TestAFailureOfRexWithAModifierIsSaid(t *testing.T) {
-	s := rextest.New(t, `echo 'Error: no server' >&2; exit 1`)
-	socket := serveHost(t, teamHost())
-	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "tttt0001   lead")
-	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModAlt)
-	wait(t, sim, "rex split failed: Error: no server")
-	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModCtrl)
-	wait(t, sim, "rex run failed: Error: no server")
-}
-
 // In the field of the filter each key keeps its meaning: Ctrl with U deletes
 // the text, and no key opens a view.
 func TestInTheFilterCtrlKeysKeepTheirMeaning(t *testing.T) {

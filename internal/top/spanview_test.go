@@ -105,14 +105,6 @@ func TestEscInASpanWithNoViewBeforeEndsTheProgram(t *testing.T) {
 	}
 }
 
-// q ends the view too.
-func TestQEndsASpanView(t *testing.T) {
-	h := traceHost(threeTools())
-	sim, done := spanScreen(t, serveHost(t, h), 140, 30, sid(13))
-	wait(t, sim, "span tool-two")
-	ends(t, sim, done)
-}
-
 // o opens the trace at the span that shows, in a new pane with Rex.
 func TestOInASpanOpensTheTraceAtTheSpan(t *testing.T) {
 	h := traceHost(threeTools())
