@@ -1394,6 +1394,11 @@ impl Opener {
             Ok(admitted) => admitted,
             Err(why) => return refuse(why),
         };
+        // A socket that connects to port 0 stays unconnected: it takes the
+        // datagrams of any source, and no answer of the task leaves it.
+        if peer.port() == 0 {
+            return refuse("peer-address");
+        }
         // Each peer of the host shows as one address, so two of them with
         // one source port are one peer to the task: the answer to one would
         // go to the other. The one whose flow lives stays.
@@ -2616,6 +2621,32 @@ pub mod tests {
         assert_eq!(far.recv(&mut buf).unwrap(), 3);
         assert_eq!(count("open"), 2, "it went on the closed flow");
         let _ = std::fs::remove_file(&facts);
+    }
+
+    #[test]
+    fn a_peer_with_port_0_gets_no_flow() {
+        let (opener, gate, _mover, facts) = still("in udp 5000 from host", "port-0");
+        let mut flows = Flows::default();
+        let knock = Event::In {
+            port: 5000,
+            peer: SocketAddr::from(([127, 0, 0, 1], 0)),
+            at: None,
+            data: b"knock".to_vec(),
+        };
+        opener.event(&mut flows, knock);
+        assert!(flows.by_opening.is_empty(), "the peer has a flow");
+        let text = std::fs::read_to_string(&facts).unwrap();
+        let _ = std::fs::remove_file(&facts);
+        let refused: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(
+            (&refused["ev"], &refused["why"], &refused["dir"]),
+            (&"refuse".into(), &"peer-address".into(), &"in".into())
+        );
+        // No request for an island's socket reaches the gate.
+        socket2::SockRef::from(&gate)
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        assert!(gate.recv_big(&mut Vec::new()).is_err());
     }
 
     #[test]
