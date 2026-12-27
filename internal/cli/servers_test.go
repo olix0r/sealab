@@ -181,8 +181,10 @@ func TestTheRunnerSaysOnceThatTheHostLacksItsCertificates(t *testing.T) {
 	// No socket can be in a directory that is not there, so the Runner ends
 	// at the socket.
 	socket := filepath.Join(t.TempDir(), "absent", "x.sock")
-	_, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--ca-file", "/opt/ca.crt")
-	if strings.Count(errb, "/opt/ca.crt") != 1 {
+	// The Runner's own goroutines log to stderr while the command ends.
+	var stderr syncBuffer
+	Run([]string{"runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--ca-file", "/opt/ca.crt"}, strings.NewReader(""), io.Discard, &stderr, noEnv)
+	if errb := stderr.String(); strings.Count(errb, "/opt/ca.crt") != 1 {
 		t.Errorf("stderr %q", errb)
 	}
 }
