@@ -253,13 +253,13 @@ func daemonOf(c *child) *child {
 // see handleIsIDLocked. The caller holds l.mu.
 func (l *Linker) uniqueLocked(c *child) error {
 	if c.taken(l.allLocked()) {
-		if c.hasPart() {
+		if c.isSlice() {
 			return service.Errorf(service.AlreadyExists, "%s %s already exists", kindOf(c), c.part)
 		}
 		return service.Errorf(service.AlreadyExists, "task %s already exists", c.label)
 	}
 	if l.handleIsIDLocked(c) {
-		if c.hasPart() {
+		if c.isSlice() {
 			return service.Errorf(service.InvalidArgument, "name %s is the id of a realm or a task", c.part)
 		}
 		return service.Errorf(service.InvalidArgument, "label %s is the id of a realm or a task", c.label)
@@ -307,7 +307,7 @@ func (l *Linker) allLocked() []*child {
 // is below the parent.
 func (l *Linker) handleIsIDLocked(c *child) bool {
 	handle, scope := c.label, c.parent.realmPath()
-	if c.hasPart() {
+	if c.isSlice() {
 		handle = c.part
 	}
 	if handle == "" {
@@ -317,7 +317,7 @@ func (l *Linker) handleIsIDLocked(c *child) bool {
 		if d == c || d.id != handle || !scope.Contains(d.path) {
 			continue
 		}
-		if c.hasPart() && c.parent != nil && d.isTask() && d.inRealm() == c.parent {
+		if c.isSlice() && c.parent != nil && d.isTask() && d.inRealm() == c.parent {
 			continue
 		}
 		return true
@@ -329,7 +329,7 @@ func (l *Linker) handleIsIDLocked(c *child) bool {
 // task anywhere on the host. The caller holds l.mu.
 func (l *Linker) handleOfLocked(id string) bool {
 	for _, d := range l.allLocked() {
-		if d.hasPart() && d.part == id || d.isTask() && d.label == id {
+		if d.isSlice() && d.part == id || d.isTask() && d.label == id {
 			return true
 		}
 	}
@@ -369,7 +369,7 @@ func (c *child) taken(others []*child) bool {
 		if d == c || d.parent != c.parent || d.isDaemon() != c.isDaemon() || d.isRealm() != c.isRealm() {
 			continue
 		}
-		if c.hasPart() && c.part != "" && d.part == c.part || c.isTask() && c.label != "" && d.label == c.label {
+		if c.isSlice() && c.part != "" && d.part == c.part || c.isTask() && c.label != "" && d.label == c.label {
 			return true
 		}
 	}

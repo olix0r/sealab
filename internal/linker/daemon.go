@@ -134,10 +134,6 @@ func (l *Linker) kickLocked(d *child) {
 	}
 }
 
-// hasPart reports whether c has a name that is a part of a path of names: a
-// realm and a daemon do, and a task has a label.
-func (c *child) hasPart() bool { return c.isRealm() || c.isDaemon() }
-
 // noteRunEndLocked records the end of the run c of the daemon d, at at: end is
 // what the Runner reported, or nil for a stop by the Linker. Unless restoring,
 // it also sets the next start, and it wakes the loop. The caller holds l.mu.

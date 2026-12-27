@@ -541,7 +541,8 @@ func (c *child) isTask() bool { return c != nil && !c.rec.IsRealm && !c.rec.IsDa
 
 // isSlice reports whether the Runner holds c as a realm with no process: a
 // realm or a daemon. A daemon is no realm to its callers: no name leads to
-// it, and the tasks that it started are in the realm that it is in.
+// it, and the tasks that it started are in the realm that it is in. Such a child
+// has a name that is a part of a path of names, and a task has a label.
 func (c *child) isSlice() bool { return c.isRealm() || c.isDaemon() }
 
 // base returns the realm whose realms caller acts on. The host, a nil
