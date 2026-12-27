@@ -91,8 +91,8 @@ func (r *Runner) startForeground(w http.ResponseWriter, req *http.Request) {
 		if inOrder {
 			return
 		}
-		if _, err := r.stop(context.WithoutCancel(req.Context()), idInput{ID: in.ID}); err != nil && r.Log != nil {
-			r.Log.Warn("the task is not stopped after its answer ended", slog.String("task", in.ID), slog.Any("error", err))
+		if _, err := r.stop(context.WithoutCancel(req.Context()), idInput{ID: in.ID}); err != nil {
+			r.log().Warn("the task is not stopped after its answer ended", slog.String("task", in.ID), slog.Any("error", err))
 		}
 	}()
 	// The Runner writes the log to the task's logger, which copies it to the

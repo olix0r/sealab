@@ -583,10 +583,7 @@ func (r *Runner) FreeOutput(ctx context.Context) {
 	if o.dir == "" {
 		return
 	}
-	log := r.Log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
+	log := r.log()
 	wrote := make(chan struct{}, 1)
 	if err := o.watch(ctx, wrote); err != nil {
 		log.Warn("the Runner cannot watch output writes and will free discarded bytes on its timer",
@@ -1022,9 +1019,7 @@ func (r *Runner) readTail(ctx context.Context, l journalLog, lines int64) ([]byt
 // logFailure answers a call whose log cannot be read. A nil w says that the
 // answer has begun, so that only the log has the reason.
 func (r *Runner) logFailure(w http.ResponseWriter, id string, err error) {
-	if r.Log != nil {
-		r.Log.Warn("the log of a task cannot be read", slog.String("task", id), slog.Any("error", err))
-	}
+	r.log().Warn("the log of a task cannot be read", slog.String("task", id), slog.Any("error", err))
 	if w != nil {
 		service.WriteError(w, service.Errorf(service.Internal, "the log of the task %s cannot be read", id))
 	}

@@ -697,10 +697,7 @@ func (r *Runner) Watch(ctx context.Context) {
 	if r.Watcher == nil {
 		return
 	}
-	log := r.Log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
+	log := r.log()
 	w := &watch{r: r, e: r.ev(), log: log, pause: resubscribePause, first: true, sweep: true}
 	for ctx.Err() == nil {
 		subCtx, cancel := context.WithCancel(ctx)

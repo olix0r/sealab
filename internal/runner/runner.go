@@ -1112,9 +1112,7 @@ func (r *Runner) shown(rm *realm, scope service.RealmPath) (Task, error) {
 	}
 	kept, dropped, err := r.outputs().counts(task.ID)
 	if err != nil {
-		if r.Log != nil {
-			r.Log.Warn("the output of a task cannot be read", slog.String("task", task.ID), slog.Any("error", err))
-		}
+		r.log().Warn("the output of a task cannot be read", slog.String("task", task.ID), slog.Any("error", err))
 		return Task{}, service.Errorf(service.Internal, "the output of the task %s cannot be read", task.ID)
 	}
 	task.OutputKept, task.OutputDropped = kept, dropped
@@ -1655,9 +1653,7 @@ func (r *Runner) stop(ctx context.Context, in idInput) (stopOutput, error) {
 	}
 	// systemd took the stop, and the Runner did not see it land. The marks
 	// stay for its ends, which Wait gives.
-	if r.Log != nil {
-		r.Log.Info("a stop is accepted and has not yet landed", slog.String("task", rm.path.Last()), slog.Any("error", err))
-	}
+	r.log().Info("a stop is accepted and has not yet landed", slog.String("task", rm.path.Last()), slog.Any("error", err))
 	return stopOutput{Done: false}, nil
 }
 
@@ -1692,8 +1688,8 @@ func (r *Runner) remove(ctx context.Context, in idInput) (struct{}, error) {
 	// cannot be removed is tried again by FreeOutput.
 	o := r.outputs()
 	for _, q := range below {
-		if err := o.remove(q.path.Last()); err != nil && r.Log != nil {
-			r.Log.Warn("the output of a removed task cannot be removed; the Runner tries again", slog.String("task", q.path.Last()), slog.Any("error", err))
+		if err := o.remove(q.path.Last()); err != nil {
+			r.log().Warn("the output of a removed task cannot be removed; the Runner tries again", slog.String("task", q.path.Last()), slog.Any("error", err))
 		}
 	}
 	// Every task below has ended. Only a realm with no task owns a volume,
@@ -1731,9 +1727,7 @@ func (r *Runner) markStopped(realms []*realm) []service.RealmPath {
 		e.mu.Lock()
 		if t := e.realms[q.path]; t == nil || t.live() && t.reason == "" {
 			if err := o.mark(q.path.Last()); err != nil {
-				if r.Log != nil {
-					r.Log.Warn("a stop cannot be marked; the task's end will show as by itself", slog.String("task", q.path.Last()), slog.Any("error", err))
-				}
+				r.log().Warn("a stop cannot be marked; the task's end will show as by itself", slog.String("task", q.path.Last()), slog.Any("error", err))
 			} else {
 				if t != nil {
 					t.marked = true
@@ -1758,12 +1752,17 @@ func (r *Runner) unmarkStopped(paths []service.RealmPath) {
 			if t != nil {
 				t.marked = false
 			}
-			if err := o.unmark(p.Last()); err != nil && r.Log != nil {
-				r.Log.Warn("the mark of a stop that systemd did not take cannot be removed; the task's end will show as stopped", slog.String("task", p.Last()), slog.Any("error", err))
+			if err := o.unmark(p.Last()); err != nil {
+				r.log().Warn("the mark of a stop that systemd did not take cannot be removed; the task's end will show as stopped", slog.String("task", p.Last()), slog.Any("error", err))
 			}
 		}
 		e.mu.Unlock()
 	}
+}
+
+// log is the Runner's log, or one that drops each record.
+func (r *Runner) log() *slog.Logger {
+	return cmp.Or(r.Log, slog.New(slog.DiscardHandler))
 }
 
 func (r *Runner) realmDir(id string) string { return filepath.Join(r.Realms, id) }
