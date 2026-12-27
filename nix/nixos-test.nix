@@ -631,6 +631,10 @@ pkgs.testers.runNixOSTest {
         soon = system.succeed("date -u -d '+3 minutes' +%Y-%m-%dT%H:%M:%SZ").strip()
         system.succeed("su - sealab -c 'install -d -m 700 secrets/antigravity'")
         system.succeed(f"install -o sealab -g sealab -m 600 /dev/stdin /var/lib/sealab/secrets/antigravity/antigravity-oauth-token <<'EOF'\n{login % soon}\nEOF")
+        # The login by SSH of the test before leaves the user manager of
+        # `git`, which stops some seconds later. A switch ends with the
+        # status 4 when a user manager stops during it.
+        system.wait_until_succeeds("test $(systemctl show -p ActiveState --value user@$(id -u git).service) = inactive")
         system.succeed("/run/booted-system/specialisation/harnesses/bin/switch-to-configuration test >&2")
         system.wait_for_unit("standin.service")
         system.wait_until_succeeds(sealab + "sealab service list | grep -Eq \"^/?openai \"'", timeout=300)
