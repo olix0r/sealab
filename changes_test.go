@@ -2,6 +2,7 @@ package sealab
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,16 +16,17 @@ const entryLines = 25
 
 var (
 	heading        = regexp.MustCompile(`^## (\d{4}-\d{2}-\d{2}): (\S.*)$`)
-	versionHeading = regexp.MustCompile(`^## v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*), (\d{4}-\d{2}-\d{2})$`)
+	versionHeading = regexp.MustCompile(`^## v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?, (\d{4}-\d{2}-\d{2})$`)
 )
 
 // faults gives each way in which text lacks the form of CHANGES.md. An entry
 // is a line "## DATE: NAME" and its parts, in the order of partNames. The
 // newest entry is first, two entries may have one date, and no two have one
 // heading, because a reader stops at a heading that they know. A line
-// "## vMAJOR.MINOR.PATCH, DATE" among the entries has no text of its own. Its
-// version is lower than each one above it, and no heading of either kind has a
-// later date than one above it.
+// "## vMAJOR.MINOR.PATCH, DATE" among the entries has no text of its own. A
+// prerelease has "-rc.N" after PATCH, and is lower than its release. A version
+// is lower than each one above it, and no heading of either kind has a later
+// date than one above it.
 func faults(text string) []string {
 	partNames := []string{"New", "Do", "Stop using", "Going back"}
 	var found []string
@@ -68,10 +70,13 @@ func faults(text string) []string {
 			closeEntry()
 			entry, under, lines, last, body = "", "", 0, 0, 0
 			if m := versionHeading.FindStringSubmatch(line); m != nil {
-				dated(line, m[4])
-				v := make([]int, 3)
+				dated(line, m[5])
+				// With no N, the release is above each of its prereleases.
+				v := []int{0, 0, 0, math.MaxInt}
 				for i := range v {
-					v[i], _ = strconv.Atoi(m[i+1])
+					if m[i+1] != "" {
+						v[i], _ = strconv.Atoi(m[i+1])
+					}
 				}
 				if version != nil && slices.Compare(v, version) >= 0 {
 					bad("%q: not below the version above it", line)
@@ -140,6 +145,7 @@ func TestTheFormOfChangesRefusesEachFault(t *testing.T) {
 	version := func(v, date string) string { return "## " + v + ", " + date + "\n\n" }
 	good := "# Changes\n\n" + version("v0.10.0", "2026-12-02") + entry("2026-12-02", "b") + entry("2026-12-02", "c") +
 		version("v0.9.1", "2026-12-01") + entry("2026-12-01", "a") +
+		version("v0.9.1-rc.10", "2026-12-01") + version("v0.9.1-rc.2", "2026-12-01") + version("v0.9.1-rc.1", "2026-12-01") +
 		"## 2026-11-30: d\n\n### Do\n\n```\n## not a heading\n```\n\n### Going back\n\nText.\n"
 	if f := faults(good); f != nil {
 		t.Errorf("a good text has faults: %q", f)
@@ -173,6 +179,14 @@ func TestTheFormOfChangesRefusesEachFault(t *testing.T) {
 			version("v0.10.0", "2026-12-01") + entry("2026-12-01", "b"),
 		"one version twice": version("v0.1.0", "2026-12-02") + entry("2026-12-02", "a") +
 			version("v0.1.0", "2026-12-01") + entry("2026-12-01", "b"),
+
+		"a prerelease above its release": version("v0.1.0-rc.1", "2026-12-01") + version("v0.1.0", "2026-12-01") + entry("2026-12-01", "a"),
+		"a prerelease that rises":        version("v0.1.0-rc.1", "2026-12-01") + version("v0.1.0-rc.2", "2026-12-01") + entry("2026-12-01", "a"),
+		"one prerelease twice":           version("v0.1.0-rc.1", "2026-12-01") + version("v0.1.0-rc.1", "2026-12-01") + entry("2026-12-01", "a"),
+		"a prerelease of zero":           version("v0.1.0-rc.0", "2026-12-01") + entry("2026-12-01", "a"),
+		"a prerelease with a zero first": version("v0.1.0-rc.01", "2026-12-01") + entry("2026-12-01", "a"),
+		"a prerelease with no number":    version("v0.1.0-rc", "2026-12-01") + entry("2026-12-01", "a"),
+		"another suffix":                 version("v0.1.0-beta.1", "2026-12-01") + entry("2026-12-01", "a"),
 	} {
 		if faults(bad) == nil {
 			t.Errorf("%s: no fault", name)
@@ -184,7 +198,7 @@ func TestTheFormOfChangesRefusesEachFault(t *testing.T) {
 // topic that has the steps of an update. The steps are in the topic alone.
 func TestTheHeadOfChangesNamesTheTopicOfAnUpgrade(t *testing.T) {
 	head, _, _ := strings.Cut(Changes, "\n## ")
-	for _, s := range []string{"`sealab skill upgrade`", "## vMAJOR.MINOR.PATCH, DATE", "No heading on `main` changes"} {
+	for _, s := range []string{"`sealab skill upgrade`", "## vMAJOR.MINOR.PATCH, DATE", "`-rc.N`", "No heading on `main` changes"} {
 		if !strings.Contains(head, s) {
 			t.Errorf("the head lacks %q", s)
 		}

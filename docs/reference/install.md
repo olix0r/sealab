@@ -24,6 +24,7 @@ sealab runs on a host with systemd 259 and podman 5.7, and older versions are no
 A release is a tag `vMAJOR.MINOR.PATCH` of the repository.
 `git tag` lists the tags, and `git checkout TAG` takes one.
 A repository with no such tag has no release: stay on the commit that you cloned.
+A tag with the suffix `-rc.N`, such as `v0.1.0-rc.1`, is a prerelease, which comes before the release `v0.1.0`.
 
 Run every command from the repository root.
 `loginctl enable-linger` needs no root on a host with systemd's own policy.

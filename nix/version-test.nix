@@ -28,9 +28,22 @@ let
 
     ## v0.0.9, 2026-12-25
   '';
+  # A prerelease of two digits, and a suffix that makes no version.
+  candidate = ''
+
+    ## v0.1.0-rc.10, 2026-12-26
+  '';
+  beta = ''
+
+    ## v0.1.0-beta.1, 2026-12-26
+  '';
   none = head + entry;
   tagged = head + release + entry + older;
   after = head + entry + release + entry + older;
+
+  prerelease = head + candidate + entry + older;
+  past = head + entry + candidate + entry + older;
+  other = head + beta + entry;
 
   flake = clean: { inherit day clean; };
   # default.nix gives no argument.
@@ -41,6 +54,10 @@ let
     "no version, a commit" = [ none (flake true) (is "0-unstable-${day}" "0-unstable-${day}") ];
     "no version, changes" = [ none (flake false) (is "0-unstable-${day}" "0-unstable-${day}") ];
     "no version, default.nix" = [ none plain (is "0-unstable" "0-unstable") ];
+    "a prerelease, a commit" = [ prerelease (flake true) (is "0.1.0-rc.10" "v0.1.0-rc.10") ];
+    "a prerelease, default.nix" = [ prerelease plain (is "0.1.0-rc.10-unstable" "v0.1.0-rc.10-unstable") ];
+    "an entry above a prerelease" = [ past (flake true) (is "0.1.0-rc.10-unstable-${day}" "v0.1.0-rc.10-unstable-${day}") ];
+    "another suffix" = [ other (flake true) (is "0-unstable-${day}" "0-unstable-${day}") ];
     "a release, a commit" = [ tagged (flake true) (is "0.1.0" "v0.1.0") ];
     "a release, changes" = [ tagged (flake false) (is "0.1.0-unstable-${day}" "v0.1.0-unstable-${day}") ];
     "a release, default.nix" = [ tagged plain (is "0.1.0-unstable" "v0.1.0-unstable") ];

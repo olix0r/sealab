@@ -3,6 +3,7 @@
 What an operator of sealab, or an agent in a realm, must know or can use.
 The newest entry is first.
 A heading `## vMAJOR.MINOR.PATCH, DATE` names a version: the entries below it, down to the next such heading, came with that version.
+A prerelease has the suffix `-rc.N`, with N from 1 and no zero in front, as in `v0.1.0-rc.1`, and comes before the version without it.
 An entry has at most four parts: New, Do, Stop using and Going back.
 An entry that is on `main` does not change: a later change has an entry of its own.
 No heading on `main` changes: `sealab skill upgrade -` compares two lists by their headings.
@@ -259,8 +260,6 @@ The image `localhost/sealab:dev` holds, beside the binary, the links `sealab-pro
 ### Do
 
 Build the images with the commands of `docs/reference/install.md`, "Install", "An agent with a model" and "The images": the files that the build of each image needs have new places.
-
-## v0.1.0, 2026-12-27
 
 ## 2026-12-27: `sealab skill upgrade` gives a step back by hand as steps of its own
 

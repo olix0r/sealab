@@ -147,6 +147,7 @@ What each value is depends on the build:
 - `go build` in a checkout of git: Go stamps the binary.
   On a commit with the tag `v0.1.0`, the version is `v0.1.0`.
   After that commit, or with no tag, it is a pseudo-version of Go, such as `v0.1.1-0.20261226200923-9b7feb3904da` or `v0.0.0-20261226191746-8989caff1564`.
+  A prerelease has a tag such as `v0.1.0-rc.1`, and a pseudo-version after it is such as `v0.1.0-rc.1.0.20261226200923-9b7feb3904da`.
   With changes in the tree, the version ends with `+dirty`.
   The commit and the date are those of the checked-out commit.
 - `go build` in a jj workspace that is not colocated, or in an unpacked archive: Go finds no VCS, and the version, the commit and the date are `unknown`.
@@ -157,6 +158,7 @@ What each value is depends on the build:
   With no heading of a version there, it is `0-unstable-2026-12-26`, with the day of the flake's tree.
   When the newest heading is `## v0.1.0, DATE` and no entry stands above it, a commit has the version `v0.1.0`.
   With changes in the tree, or with an entry above that heading, it is `v0.1.0-unstable-2026-12-26`.
+  The heading of a prerelease, `## v0.1.0-rc.1, DATE`, names a version in the same way: `v0.1.0-rc.1`.
   With the flake, the commit and the date are those of the flake's tree.
   With `default.nix`, the version has no day: `0-unstable`, or `v0.1.0-unstable` with such a heading, which never names the release alone, and the commit and the date are `unknown`.
 

@@ -122,7 +122,7 @@ func upgradeEntries(run *version.Build, err error, own version.Build, changes st
 	if run.Commit != "" && run.Commit == own.Commit && !run.Modified && !own.Modified {
 		return title + is + "It is the build of this binary, so no entry is newer. To upgrade, get the new version, and ask that one.\n"
 	}
-	// The space and the newline keep v0.1.0 apart from v0.1.0-unstable.
+	// The comma keeps v0.1.0 apart from v0.1.0-rc.1, and rc.1 from rc.10.
 	if newer, _, found := strings.Cut("\n"+entries, "\n## "+run.Version+", "); run.Version != "" && found {
 		if newer = strings.TrimPrefix(newer, "\n"); newer == "" {
 			return title + is + exactWay + "No entry is above that version.\n"

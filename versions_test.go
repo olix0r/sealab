@@ -52,7 +52,11 @@ func newestVersion(changes string) string {
 			fenced = !fenced
 		}
 		if m := versionHeading.FindStringSubmatch(line); m != nil && !fenced {
-			return m[1] + "." + m[2] + "." + m[3]
+			v := m[1] + "." + m[2] + "." + m[3]
+			if m[4] != "" {
+				v += "-rc." + m[4]
+			}
+			return v
 		}
 	}
 	return ""
@@ -117,6 +121,14 @@ func TestTheVersionCheckRefusesEachFault(t *testing.T) {
 		if f := versionFaults(changes, texts("0.2.0")); f != nil {
 			t.Errorf("%s: a good text has faults: %q", name, f)
 		}
+	}
+	// A prerelease is a version, and its release is another one.
+	prerelease := "# Changes\n\n## 2026-12-26: a\n\n## v0.2.0-rc.1, 2026-12-26\n\n## v0.1.0, 2026-12-25\n"
+	if f := versionFaults(prerelease, texts("0.2.0-rc.1")); f != nil {
+		t.Errorf("a prerelease: a good text has faults: %q", f)
+	}
+	if f := versionFaults(prerelease, texts("0.2.0")); len(f) != len(versionFiles) || !strings.Contains(f[0], `change it to "0.2.0-rc.1"`) {
+		t.Errorf("a prerelease and the version of its release: got %q", f)
 	}
 	for i, f := range versionFiles {
 		bad := texts("0.2.0")

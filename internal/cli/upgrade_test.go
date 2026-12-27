@@ -35,6 +35,32 @@ func TestTheUpgradeTopicGivesTheEntriesNewerThanAReleaseThatRuns(t *testing.T) {
 	}
 }
 
+// A version is the whole of its heading up to the comma, so a release, its
+// prereleases and two numbers that start alike are all apart.
+func TestTheUpgradeTopicFindsTheHeadingOfAPrereleaseThatRuns(t *testing.T) {
+	const (
+		release = "## v0.2.0, 2026-12-04\n\n"
+		rc10    = "## v0.2.0-rc.10, 2026-12-03\n\n"
+		rc1     = "## v0.2.0-rc.1, 2026-12-02\n\n"
+		all     = "# Changes\n\n## 2026-12-05: d\n\n" + release + "## 2026-12-04: c\n\n" + rc10 + "## 2026-12-03: b\n\n" + rc1 + "## 2026-12-01: a\n"
+	)
+	entries := []string{"## 2026-12-05: d", "## 2026-12-04: c", "## 2026-12-03: b", "## 2026-12-01: a"}
+	for run, newer := range map[string]int{"v0.2.0": 1, "v0.2.0-rc.10": 2, "v0.2.0-rc.1": 3} {
+		got := upgradeEntries(&version.Build{Version: run, Commit: "bbbb"}, nil, ownBuild, all)
+		for i, e := range entries {
+			if strings.Contains(got, e) != (i < newer) {
+				t.Errorf("%s: %q:\n%s", run, e, got)
+			}
+		}
+	}
+	for run, heading := range map[string]string{"v0.2.0": rc1, "v0.2.0-rc.1": release, "v0.2.0-rc.2": rc10} {
+		got := upgradeEntries(&version.Build{Version: run, Commit: "bbbb"}, nil, ownBuild, "# Changes\n\n"+heading+"## 2026-12-01: a\n")
+		if !strings.Contains(got, "cannot know") {
+			t.Errorf("%s with %q:\n%s", run, heading, got)
+		}
+	}
+}
+
 func TestTheUpgradeTopicLeavesOutNoEntryWhenItCannotKnow(t *testing.T) {
 	for name, c := range map[string]struct {
 		run *version.Build

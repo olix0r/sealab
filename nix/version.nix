@@ -35,7 +35,7 @@ let
     headings
     ;
   # The number in each heading, or null for the heading of an entry.
-  numbers = map (builtins.match "## v([0-9]+[.][0-9]+[.][0-9]+), .*") headings;
+  numbers = map (builtins.match "## v([0-9]+[.][0-9]+[.][0-9]+(-rc[.][1-9][0-9]*)?), .*") headings;
   versions = builtins.filter (number: number != null) numbers;
   newest = builtins.head (builtins.head versions);
   unstable = base: "${base}-unstable${if day == null then "" else "-${day}"}";
