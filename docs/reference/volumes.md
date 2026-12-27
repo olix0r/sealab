@@ -49,6 +49,28 @@ A task learns its realm's volumes from the member `volumes` of `GET /`, apart fr
 The realm's record holds each volume as its maker gave it, and a restart and a reboot resolve the sources again (see `docs/reference/tasks.md`, "A reboot").
 A record of a volume by a path, of the form before names, holds no name: a start holds its realm, with what is below it, and the journal says why.
 
+## An image makes nothing on the host
+
+podman makes a missing directory or file that it mounts on, and a missing `WORKDIR`, also in a read-only volume and in the realm directory, which the task has at `/run/sealab`.
+It follows the links of the image to there.
+So no part of these paths may be a link in the image, wherever the link leads:
+
+- the mounts of the task: `/run/sealab`, `/run/sealab/serve` and each `/vol/NAME`;
+- the mounts of podman: `/dev`, `/dev/shm`, `/dev/pts`, `/dev/mqueue`, `/proc`, `/sys`, `/tmp`, `/var/tmp`, `/run`, `/run/secrets`, `/run/.containerenv`, `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf`, `/etc/passwd` and `/etc/group`;
+- the working directory: the `--workdir` of the task or of its realm, else the image's `WORKDIR`.
+
+A start of an image with such a link gets `invalid_argument`, and the message names the link and where it leads.
+To repair the image, build it with a directory, or nothing, in place of the link.
+For a link on the path of a working directory, you can instead give the path that the link leads to.
+
+An image's `WORKDIR` below `/run/sealab` or below a read-only volume must also be a directory there.
+Make the directory in the volume first, or give the task a `--workdir`.
+
+The check and the start are two steps that each take the image by its name, so an image that gets the same name between them is not checked.
+The check follows no link that a volume holds, and it does not look at the mounts of a device.
+It mounts the image for its time, so each start takes longer.
+The `HEALTHCHECK` of an image does not run.
+
 ## A volume of the root
 
 The host makes and removes a volume that it offers with four commands, which call `/sys/volume`.

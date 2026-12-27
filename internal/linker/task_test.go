@@ -138,7 +138,12 @@ func (m *tinyManager) List(_ context.Context, patterns ...string) ([]runner.Unit
 	return out, nil
 }
 
-func (m *tinyManager) Ask(context.Context, string, []string) ([]byte, error) {
+// Ask answers that the host does not have the image that a start asks of, and
+// an empty list to every other ask.
+func (m *tinyManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
+	if len(argv) > 1 && argv[1] == "unshare" {
+		return []byte("missing\x00"), nil
+	}
 	return []byte("[]"), nil
 }
 

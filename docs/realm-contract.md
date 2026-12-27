@@ -70,6 +70,8 @@ The format of a body, the format of an answer and a service's errors are that se
   A task of another user writes in neither, but it can write in a directory below them that its mode opens, such as `/run/lock` and `/dev/mqueue`.
   `/run/sealab` is read-only for both, but for `/run/sealab/serve` of a task that started with `serve`.
   A path that the task's image declares a volume of is the image's directory there, as the rest of the root is: the image gives a task no volume.
+  A start makes nothing in `/run/sealab` or in a read-only volume for what the image holds: a `Run` or a `Spawn` of an image with a link on the path of a mount of the task, such as `/tmp` or `/etc/hosts`, gets `invalid_argument` and starts no task (`docs/reference/volumes.md`, "An image makes nothing on the host").
+  No health check of the image runs.
   Every byte in a tmpfs counts against a memory limit, and every task has one above it: the limit of each realm above it ("A realm's limits").
 - A volume can hold a socket that a task put there. Every realm that has the volume reaches that socket, so two realms that share a volume can pass each other what they hold.
 - A task's container holds no capability and gains none, also through a setuid file. A task whose user is root keeps only what the owner of a file may do, but for the groups that a task with `/dev/kvm` has ("A realm's devices").
@@ -748,10 +750,12 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - A realm below gets none of the realm above: its maker gives its own.
   In a realm with no working directory, a task that gives no `workdir` starts in its image's own working directory.
 - A `Bind` without `exact` that gives a `workdir` replaces the old one, and one that gives none leaves it. With `exact`, the realm has the working directory of the call, or none.
-- No one makes a working directory.
+- No one makes a working directory that a maker or a task names.
   A `Run` or a `Spawn` whose working directory is in a volume, and is no directory there, gets `invalid_argument`, with a message that names its path, and starts no task.
   In a volume, podman's runtime would make a missing one, owned by root of the container, and the task would start in an empty directory that it may not write.
   A missing working directory on the image's root fails the task at its start, and the task's standard error names the path (`docs/reference/realms.md`, "A realm's working directory").
+  A `Run` or a `Spawn` whose working directory, its own or the image's, passes a link of the image gets `invalid_argument`.
+  podman makes a missing working directory of an image's own, but for one below `/run/sealab` or below a read-only volume: that one gets `invalid_argument`.
 - `/sys/realm/Show` of a realm that the caller made gives it in its member `workdir`; `Show` with no realm does not. `GET /` does not give it.
 - The realm's record holds it, and after a restore a task that starts in the realm and gives no `workdir` starts in it.
 - It is no wall: a task can change to any directory that it can reach.

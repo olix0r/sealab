@@ -81,6 +81,13 @@ type fakeManager struct {
 	usage      map[string]Usage
 	usageReads [][]string
 	usageLate  bool
+
+	imageAsks    [][]string
+	imageWorkdir string
+	// imageAnswer, when set, answers the ask of an image.
+	imageAnswer func(argv []string) ([]byte, error)
+	// realms is the Runner's directory of realms.
+	realms string
 }
 
 func newFake() *fakeManager {
@@ -160,7 +167,17 @@ func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier, ca
 	return nil
 }
 
+// The ask of an image is kept apart from asks, which hold what a test says of
+// volumes and directories. With no imageAnswer, its answer is that of an image
+// with the WORKDIR imageWorkdir and no link.
 func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
+	if len(argv) > 4 && argv[4] == imageScript {
+		f.imageAsks = append(f.imageAsks, argv)
+		if f.imageAnswer != nil {
+			return f.imageAnswer(argv)
+		}
+		return []byte("ok\x00" + f.imageWorkdir + "\x00"), nil
+	}
 	f.asks = append(f.asks, argv)
 	if f.answer != nil {
 		return f.answer(argv)
@@ -335,6 +352,7 @@ func newRunner(t *testing.T, ids ...string) (http.Handler, *fakeManager, string)
 			t.Fatal(err)
 		}
 	}
+	f.realms = realms
 	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms}
 	return service.Handler(r.Services()...), f, realms
 }
@@ -373,6 +391,7 @@ func TestStartMakesTheSliceThenTheRunNamedByThePath(t *testing.T) {
 			"--cgroups=split", "--detach", "--sdnotify=conmon", "--replace",
 			"--network=none", "--pull=never", "--log-driver=passthrough",
 			"--read-only", "--read-only-tmpfs=true", "--image-volume=ignore",
+			"--no-healthcheck",
 			"--cap-drop=all", "--security-opt=no-new-privileges",
 			"--security-opt=seccomp=" + realms + "/seccomp.json",
 			"--label=io.containers.capabilities=",

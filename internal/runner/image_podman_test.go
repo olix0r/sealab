@@ -1,0 +1,241 @@
+package runner
+
+import (
+	"archive/tar"
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
+)
+
+// buildImage builds an image of the lines of a Containerfile on top of
+// testImage, and arranges its removal.
+func (e *podmanEnv) buildImage(t *testing.T, lines ...string) string {
+	t.Helper()
+	image := "localhost/sealab-test-" + randomHex(t) + ":latest"
+	cmd := exec.Command(e.podman, "build", "--pull=never", "--network=none", "--format=docker", "--tag="+image, "--file=-", t.TempDir())
+	cmd.Stdin = strings.NewReader("FROM " + testImage + "\n" + strings.Join(lines, "\n") + "\n")
+	t.Cleanup(func() { exec.Command(e.podman, "rmi", "--force", image).Run() })
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("podman build: %v: %s", err, out)
+	}
+	return image
+}
+
+// linkImage makes an image that holds the links links, by their paths, and the
+// directories that they lie in, and arranges its removal. A build cannot put a
+// link at /run or /dev, which are mounts while its commands run.
+func (e *podmanEnv) linkImage(t *testing.T, links map[string]string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	write := func(h *tar.Header) {
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range links {
+		name := strings.TrimPrefix(link, "/")
+		for i, c := range name {
+			if c == '/' {
+				write(&tar.Header{Typeflag: tar.TypeDir, Name: name[:i+1], Mode: 0o755})
+			}
+		}
+		write(&tar.Header{Typeflag: tar.TypeSymlink, Name: name, Linkname: target, Mode: 0o777})
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	image := "localhost/sealab-test-" + randomHex(t) + ":latest"
+	cmd := exec.Command(e.podman, "import", "-", image)
+	cmd.Stdin = &buf
+	t.Cleanup(func() { exec.Command(e.podman, "rmi", "--force", image).Run() })
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("podman import: %v: %s", err, out)
+	}
+	return image
+}
+
+func randomHex(t *testing.T) string {
+	t.Helper()
+	raw := make([]byte, 6)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(raw)
+}
+
+// emptyVolume makes a volume that the host offers, and returns its label and
+// the host's directory of its files.
+func (e *podmanEnv) emptyVolume(t *testing.T) (label, dir string) {
+	t.Helper()
+	suffix := randomHex(t)
+	name, label := "sealab-vol-test"+suffix, "sealabtest"+suffix
+	e.podmanOut(t, "volume", "create", "--label="+VolumeLabel+"="+label, name)
+	t.Cleanup(func() { exec.Command(e.podman, "volume", "rm", "--force", name).Run() })
+	return label, e.podmanOut(t, "volume", "inspect", "--format={{.Mountpoint}}", name)
+}
+
+// refusedAndNothingMade starts the task in, with an id of its own, and fails
+// the test unless the start is refused and the realm directory and each
+// directory of dirs hold what they held before.
+func (e *podmanEnv) refusedAndNothingMade(t *testing.T, in StartInput, dirs ...string) {
+	t.Helper()
+	cursor := e.cursor(t)
+	id := e.newRun(t)
+	dirs = append(dirs, filepath.Join(e.realms, id))
+	var before [][]string
+	for _, d := range dirs {
+		before = append(before, listTree(t, e, d))
+	}
+	in.ID, in.Args = id, []string{"true"}
+	body, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, e.h, "/"+WriteService+"/Start", string(body), nil)
+	if w.Code == http.StatusOK {
+		e.waitEnd(t, cursor, id)
+		e.stop(t, id)
+	}
+	for i, d := range dirs {
+		if after := listTree(t, e, d); !slices.Equal(before[i], after) {
+			t.Errorf("%s held %q, and after the start %q", d, before[i], after)
+		}
+	}
+	wantCode(t, w, service.InvalidArgument)
+}
+
+// With real podman: an image with a link on the path of a mount of the task
+// makes nothing in the realm directory or in a read-only volume, also through a
+// chain of links, in each order of the volumes' names. The runtime follows such
+// a link and makes the directory that it mounts on.
+func TestAnImagesLinkLeadsNoMountOfATaskIntoTheHost(t *testing.T) {
+	e := testPodman(t)
+	var labels, dirs [3]string
+	for i := range labels {
+		labels[i], dirs[i] = e.emptyVolume(t)
+	}
+	at := func(i int, path, mode string) Volume { return Volume{Name: labels[i], Path: path, Mode: mode} }
+	type links = map[string]string
+	type test struct {
+		name  string
+		links links
+		vols  []Volume
+	}
+	cases := []test{{"a parent into the realm directory", links{"/vol": "/run/sealab"}, []Volume{at(0, "/vol/src", "ro")}}}
+	for _, p := range []string{"/run", "/dev", "/var/tmp"} {
+		cases = append(cases, test{p + " into a read-only volume", links{p: "/vol/src"}, []Volume{at(0, "/vol/src", "ro")}})
+	}
+	for _, n := range [][3]string{{"a", "m", "z"}, {"z", "m", "a"}} {
+		x, m, y := "/vol/"+n[0], "/vol/"+n[1], "/vol/"+n[2]
+		cases = append(cases,
+			test{x + " through a link below " + y, links{x: y + "/l", y + "/l": "/srv"}, []Volume{at(0, x, ""), at(1, y, "ro")}},
+			test{x + " through " + y + " into the realm directory", links{x: y + "/l", y + "/l": "/run/sealab/x"}, []Volume{at(0, x, ""), at(1, y, "")}},
+			test{m + " through " + y + " into " + x, links{m: y + "/l", y + "/l": x + "/made"}, []Volume{at(0, x, "ro"), at(1, m, ""), at(2, y, "")}})
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e.refusedAndNothingMade(t, StartInput{Image: e.linkImage(t, c.links), Volumes: c.vols}, dirs[:]...)
+		})
+	}
+}
+
+// With real podman: the WORKDIR of an image that is missing in a read-only
+// volume or in the realm directory starts no task and makes nothing there. So
+// does a link on the path of the working directory, the image's or the task's
+// own.
+func TestAnImagesWorkingDirectoryMakesNothingInTheHost(t *testing.T) {
+	e := testPodman(t)
+	src, srcDir := e.emptyVolume(t)
+	ro := []Volume{{Name: src, Path: "/vol/src", Mode: "ro"}}
+	for name, c := range map[string]struct {
+		own   string
+		lines []string
+	}{
+		"in a read-only volume":                {"", []string{"WORKDIR /vol/src/x"}},
+		"through a link":                       {"", []string{"RUN mkdir -p /vol/src && ln -s /vol/src /data", "WORKDIR /data/x"}},
+		"in the realm directory":               {"", []string{"WORKDIR /run/sealab/x"}},
+		"behind a link that the volume covers": {"", []string{"RUN mkdir -p /vol/src && ln -s /srv /vol/src/x", "WORKDIR /vol/src/x"}},
+		"a link within the image":              {"", []string{"WORKDIR /var/run"}},
+		"the task's own":                       {"/data/x", []string{"RUN ln -s /vol/src /data"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e.refusedAndNothingMade(t, StartInput{Image: e.buildImage(t, c.lines...), Workdir: c.own, Volumes: ro}, srcDir)
+		})
+	}
+}
+
+// With real podman: an ordinary image starts in its WORKDIR. The WORKDIR may
+// be missing on the image's root, or be a directory of a read-only volume.
+// The image may have links that no mount and no working directory passes.
+func TestAnOrdinaryImageStartsInItsWorkingDirectory(t *testing.T) {
+	e := testPodman(t)
+	src, _ := e.emptyVolume(t)
+	run := func(t *testing.T, in StartInput) string {
+		t.Helper()
+		cursor := e.cursor(t)
+		in.ID = e.newRun(t)
+		e.start(t, in)
+		if ev, _ := e.waitEnd(t, cursor, in.ID); ev.ExitCode == nil || *ev.ExitCode != 0 {
+			t.Fatalf("the task ended %+v: %s", ev, e.errorUntil(t, in.ID, func(got string) bool { return got != "" }))
+		}
+		out := string(e.outputOf(t, in.ID))
+		e.stop(t, in.ID)
+		return out
+	}
+	rw := []Volume{{Name: src, Path: "/vol/src"}}
+	ro := []Volume{{Name: src, Path: "/vol/src", Mode: "ro"}}
+	run(t, StartInput{Image: testImage, Args: []string{"mkdir", "/vol/src/ws"}, Volumes: rw})
+	for name, c := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"missing on the root":    {[]string{"WORKDIR /made/by/podman", "RUN cd / && rm -r /made"}, "/made/by/podman\n"},
+		"in a read-only volume":  {[]string{"WORKDIR /vol/src/ws"}, "/vol/src/ws\n"},
+		"with a link of its own": {[]string{"RUN ln -s /tmp /elsewhere", "WORKDIR /srv"}, "/srv\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := run(t, StartInput{Image: e.buildImage(t, c.lines...), Args: []string{"pwd", "-P"}, Volumes: ro}); got != c.want {
+				t.Fatalf("the task printed %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// With real podman: the HEALTHCHECK of an image does not run.
+func TestTheHealthCheckOfAnImageDoesNotRun(t *testing.T) {
+	e := testPodman(t)
+	// The number marks the process of this test's check among those of the
+	// host.
+	raw := make([]byte, 3)
+	rand.Read(raw)
+	seconds := strconv.Itoa(100000 + int(raw[0])<<16 + int(raw[1])<<8 + int(raw[2]))
+	image := e.buildImage(t, "HEALTHCHECK --interval=2s --timeout=60s CMD sleep "+seconds)
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: image, Args: []string{"sleep", "60"}})
+	e.waitState(t, id, StateRunning, 30*time.Second)
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		cmdlines, err := filepath.Glob("/proc/[0-9]*/cmdline")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range cmdlines {
+			if line, err := os.ReadFile(p); err == nil && bytes.Equal(line, []byte("sleep\x00"+seconds+"\x00")) {
+				t.Fatalf("the health check of the image runs: %s", p)
+			}
+		}
+	}
+	e.stop(t, id)
+}
