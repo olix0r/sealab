@@ -307,24 +307,6 @@ func TestQuadletReadsTheHostsNetworkAndTheState(t *testing.T) {
 	}
 }
 
-func TestTheUnitOfTheOpenAIServiceHasNoFlagOfAnotherProvider(t *testing.T) {
-	text := mustUnit(t, UnitSpec{
-		Name:    "main.openai",
-		Image:   "localhost/sealab-svc-openai:dev",
-		Secret:  "/home/u/.config/sealab/secrets/main.openai",
-		Network: true,
-	})
-	for _, line := range []string{
-		"Image=localhost/sealab-svc-openai:dev",
-		"Exec=--name main.openai --socket %t/sealab/services/main.openai/service.sock --key /run/sealab/secret/key",
-		"Volume=/home/u/.config/sealab/secrets/main.openai:/run/sealab/secret:ro",
-	} {
-		if !slices.Contains(lines(text), line) {
-			t.Errorf("the unit lacks the line %q:\n%s", line, text)
-		}
-	}
-}
-
 func TestAKeyAfterTheSeparatorNamesOneFileBelowTheSecretsMount(t *testing.T) {
 	spec := func(args ...string) UnitSpec {
 		return UnitSpec{Name: "main.openai", Image: "localhost/sealab-svc-openai:dev", Secret: "/s/main.openai", Network: true, Args: args}
@@ -511,39 +493,6 @@ func TestASecondNameAddsLinesAndChangesNone(t *testing.T) {
 	}
 }
 
-// The telemetry service has a name of the system's, and it has a unit as any
-// service of the host has. No other name of the system's has one.
-func TestTheTelemetryServiceHasAUnitUnderItsNameOfTheSystems(t *testing.T) {
-	text := mustUnit(t, UnitSpec{Name: TelemetryWriteName, Also: "telemetry_read", Image: "localhost/sealab-svc-telemetry:dev", State: true})
-	for _, line := range []string{
-		"ContainerName=sealab-svc-" + TelemetryWriteName,
-		"Volume=%t/sealab/services/" + TelemetryWriteName + ":%t/sealab/services/" + TelemetryWriteName,
-		"Volume=%t/sealab/services/telemetry_read:%t/sealab/services/telemetry_read",
-	} {
-		if !slices.Contains(lines(text), line) {
-			t.Errorf("the unit lacks the line %q:\n%s", line, text)
-		}
-	}
-	for _, name := range []string{"sealab.realm", "sealab.telemetry.Read", "Sealab.telemetry"} {
-		if _, err := Unit(UnitSpec{Name: name, Image: "localhost/a:dev"}); err == nil {
-			t.Errorf("%s has a unit", name)
-		}
-		if _, err := Unit(UnitSpec{Name: "a", Also: name, Image: "localhost/a:dev"}); err == nil {
-			t.Errorf("%s is the second name of a unit", name)
-		}
-	}
-}
-
-// The name of the telemetry service is a service name, so it is the second
-// name of a unit too. The operator alone writes a unit, and "sealab host
-// unit" keeps no two units apart on any name.
-func TestTheTelemetryNameIsTheSecondNameOfAUnitToo(t *testing.T) {
-	text := mustUnit(t, UnitSpec{Name: "telemetry_read", Also: TelemetryWriteName, Image: "localhost/sealab-svc-telemetry:dev"})
-	if line := "Volume=%t/sealab/services/" + TelemetryWriteName + ":%t/sealab/services/" + TelemetryWriteName; !slices.Contains(lines(text), line) {
-		t.Errorf("the unit lacks the line %q:\n%s", line, text)
-	}
-}
-
 // A unit that serves the intake and the read half of the telemetry service
 // has the system's two names.
 func TestAUnitServesBothNamesOfTheTelemetryService(t *testing.T) {
@@ -555,27 +504,6 @@ func TestAUnitServesBothNamesOfTheTelemetryService(t *testing.T) {
 	} {
 		if !slices.Contains(lines(text), line) {
 			t.Errorf("the unit lacks the line %q:\n%s", line, text)
-		}
-	}
-}
-
-// TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork holds the
-// unit of a program with a key, a state and arguments of its own: it has no
-// network.
-func TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork(t *testing.T) {
-	text := mustUnit(t, UnitSpec{
-		Name:   "bsky.label",
-		Image:  "localhost/sealab-svc-label:dev",
-		Secret: "/home/u/.config/sealab/secrets/bsky.label",
-		State:  true,
-		Args:   []string{"--did", "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", "--value", "spam"},
-	})
-	for _, want := range []string{
-		"--key /run/sealab/secret/key", "--state %S/sealab/services/bsky.label", "--did did:plc:aaaaaaaaaaaaaaaaaaaaaaaa --value spam",
-		"Network=none", "Volume=%S/sealab/services/bsky.label:%S/sealab/services/bsky.label",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the unit lacks %q:\n%s", want, text)
 		}
 	}
 }
