@@ -347,7 +347,7 @@ func TestAFollowOfStderrOfALogWithNoFileReadsItFromTheStart(t *testing.T) {
 }
 
 // The logger of a task that failed can stay: systemd keeps the pipe of a failed
-// unit. The follow ends logGrace after the task.
+// unit. The follow ends logGrace after it first finds the task ended.
 func TestAFollowOfStderrEndsWhenTheLoggerStaysAfterTheTask(t *testing.T) {
 	grace := logGrace
 	t.Cleanup(func() { logGrace = grace })

@@ -22,8 +22,9 @@ import (
 // "sealab-tether log" appends to. The size of the file is the count of the
 // bytes that it took. The command frees whole blocks before the last LogKeep
 // bytes, so the kept bytes stand at their own places, and SEEK_DATA finds the
-// first of them. The reader knows the file alone: its path, its size and its
-// first kept byte. It asks nothing of the logger's unit.
+// first of them. To read the bytes, the Runner needs the file alone: its path,
+// its size and its first kept byte. A follow also asks systemd for the
+// logger's unit, to learn whether the log can still grow.
 
 const (
 	// LogKeep is the number of bytes of each log that its logger keeps.
@@ -34,8 +35,8 @@ const (
 	factsSuffix = ".facts"
 )
 
-// logGrace bounds how long a follow waits for a logger's unit after the end of
-// its task. It is a variable so that a test can lower it.
+// logGrace bounds how long a follow waits for a logger's unit after its first
+// look that finds the task ended. It is a variable so that a test can lower it.
 var logGrace = 5 * time.Second
 
 // readLog reads a part of the file of a log. A test replaces it to free blocks
@@ -95,7 +96,10 @@ func (o *outputs) logNames(id string) []string {
 }
 
 // startLogger starts the unit that appends input to one log of the task id, in
-// slice.
+// slice. systemd keeps the unit of a task that failed until the task's removal,
+// with its copy of the pipe, so the task's logger stays until then: one process,
+// and a second one for a task with tethers, which count in the bound on the
+// processes of the task's realm.
 func (r *Runner) startLogger(ctx context.Context, unit, slice, id, stream string, input *os.File) error {
 	path, _ := r.outputs().logPath(id, stream)
 	argv := []string{r.SealabTether, "log", "--keep", strconv.Itoa(LogKeep), path}
@@ -104,7 +108,7 @@ func (r *Runner) startLogger(ctx context.Context, unit, slice, id, stream string
 
 // logFile is one log of a task.
 type logFile struct {
-	// unit is the logger that writes the file at path, which is "" for a
+	// unit is the logger that writes the file at path. path is "" for a
 	// Runner with no directory.
 	unit, path string
 	// head is a first line of the file that is no part of the log, or "".
@@ -242,9 +246,10 @@ func lastLines(b []byte, n int64) []byte {
 
 // logGrows returns the one question that a follow of a log asks: whether the
 // log that the logger unit writes can still grow. It can until the task has
-// ended and the unit is gone. systemd can keep the pipe of a task whose unit
-// failed, and the logger then stays, so logGrace after the task's end the log
-// counts as whole too.
+// ended and the unit no longer runs. systemd can keep the pipe of a task whose
+// unit failed, and the logger then stays. So the log counts as whole also
+// logGrace after the first call that finds the task ended, which can be long
+// after the task's end.
 func (r *Runner) logGrows(ctx context.Context, end *ending, unit string) func() (bool, error) {
 	var since time.Time
 	return func() (bool, error) {

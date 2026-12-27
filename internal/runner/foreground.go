@@ -97,8 +97,8 @@ func (r *Runner) startForeground(w http.ResponseWriter, req *http.Request) {
 	}()
 	// The Runner writes the log to the task's logger, which writes it to the
 	// log's file: the logger's pipe is not the unit's standard error, which is
-	// the handler's own pipe. The logger ends when this end closes and the
-	// task's unit has ended.
+	// the handler's own pipe. The logger ends when this end closes: no unit
+	// holds its pipe.
 	defer logW.Close()
 	// The file of the task's standard output is the result, as for Start. It
 	// is nil when the Runner has no output directory.

@@ -372,8 +372,8 @@ func tetherProperties(slice string, i *TetherUnit, after []string) []property {
 //
 // A stop sends SIGCONT, which ends nothing, so the unit goes on to the end of
 // its input, and SIGKILL loggerStepTimeout later, when a copy of the pipe's end
-// of writing is still open. The units that write the pipe have After= for this
-// one, so a stop of the slice ends them first.
+// of writing is still open. The task's unit and its network's unit have After=
+// for this one, so a stop of the slice ends them first.
 func (s *Systemd) StartLogger(ctx context.Context, unit, slice string, argv []string, input *os.File) error {
 	props := []property{
 		{"Description", dbus.MakeVariant("sealab logs a task")},
@@ -539,7 +539,9 @@ func (s *Systemd) serviceInt32(ctx context.Context, path dbus.ObjectPath, name s
 // Stop stops the slice stem.slice, and with it every unit in it and below
 // it, and then clears every failed state, so that nothing of the subtree
 // remains loaded. The subtree is every unit named stem.slice, stem.service or
-// stem-*: every unit below a realm's slice is named by its realm path.
+// stem-*: every unit of a task or of a realm below is named by its realm path.
+// A logger has a name of its own (see names.logger). The stop of the slice
+// stops it too.
 //
 // One StopUnit of the slice queues a stop job for every unit below it, and
 // systemd runs them at once: a stop of three tasks at three depths takes as
@@ -630,8 +632,9 @@ func (s *Systemd) Stop(ctx context.Context, stem string) error {
 
 // StopServices stops each service of the subtree of stem that is starting
 // or running, and waits until none is, within ctx. The subtree's services are
-// stem.service and every service named stem-*: every unit below a realm's
-// slice is named by its realm path. It leaves the slices, and every service
+// stem.service and every service named stem-*: every unit of a task below a
+// realm's slice is named by its realm path. A logger ends with the writers of
+// its pipe, and StopServices does not ask for its stop. It leaves the slices, and every service
 // that fails, loaded: a task that a stop ended stays readable, with its exit
 // status, until Stop of its slice resets it.
 //

@@ -14,7 +14,7 @@ The root holds the words `agent` and `base` (see `docs/reference/install.md`, "T
 For Claude Code, standard output holds the final message, which comes from the result event of the harness, and nothing else on success.
 Standard error, the task's log, holds one line for each step, and its last line is the start of the final message.
 A terminal shows both streams, so it shows the answer twice: `2>/dev/null` leaves the answer alone.
-The log keeps the line so that `sealab task list` and the log show how the agent ended.
+The log keeps the line, so it and `sealab task list` show how the agent ended.
 The exit status is the harness's when the harness runs: 0 when the agent answered, 1 when it failed.
 When the harness reports an error in its result event, the front writes the error to standard output, so a script reads the text and the status together.
 A line of the harness that is not JSON goes to standard error.
@@ -653,7 +653,7 @@ The image for the work holds the modules of sealab's `go.mod`.
 A realm gets other modules, with no build of an image, by a tether or from a volume of modules.
 
 With a tether to Go's module proxy and to Go's checksum database, a task fetches each module that it needs.
-The host needs `sealab-tether` (`docs/reference/install.md`, "Tethers").
+Every host has `sealab-tether`, which each install needs (`docs/reference/install.md`, "Install").
 The root states the tether, and the realm takes it:
 
 ```

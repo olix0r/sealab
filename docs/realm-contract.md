@@ -1084,6 +1084,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - What a task prints on `stdout` while the Runner is down is kept whole, with no bound, until the Runner starts again: a task that prints fast then can fill the host's disk.
   This is a known limit.
   What it prints on `stderr` goes to the task's logger, which does not wait for the Runner and keeps the last 16 MiB.
+- A task that failed can keep its logger until its removal: one process, and a second one for a task with tethers.
+  These processes count in the bound on the processes of the task's realm.
 
 ### What a caller reads after a task's end
 
@@ -1137,7 +1139,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   For `stderr`, it sends the end of the log, and then each byte that the log gains until the task has ended and the log is whole.
   A follow of `stderr` that falls behind what the file keeps jumps to the first byte that is kept.
   A follow of `stdout` ends after the task ends and the caller receives the remaining kept bytes.
-  When the logger stays after the task's end, a follow of `stderr` ends a few seconds after the task.
+  When the logger stays after the task's end, a follow of `stderr` ends a few seconds after the task, or a few seconds after the call when the task ended before it.
   It does not give the exit status: a client asks `Show` or `Wait` after the stream's end.
 - `Output` of `stdout` takes `from`, a count of bytes from the start of the stream, counted as the header `Output-Dropped` counts, with `follow` and without it.
   The answer starts at that byte.

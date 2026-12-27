@@ -601,3 +601,42 @@ func TestStartForegroundWithTethersEndsWithTheTask(t *testing.T) {
 	m.end.Store("failed")
 	wantEnd(t, resp)
 }
+
+// refusedWithPipes is a manager that starts no task unit, and notes at each Stop
+// which loggers have a pipe with an end of writing still open.
+type refusedWithPipes struct {
+	*startFails
+	open []string
+}
+
+func (m *refusedWithPipes) Stop(ctx context.Context, stem string) error {
+	for name, l := range m.loggers {
+		fd := int(l.input.Fd())
+		if err := syscall.SetNonblock(fd, true); err != nil {
+			return err
+		}
+		// The end of the input reads as no byte and no error.
+		if n, err := syscall.Read(fd, make([]byte, 1)); n != 0 || err != nil {
+			m.open = append(m.open, name)
+		}
+	}
+	return m.startFails.Stop(ctx, stem)
+}
+
+// A logger ends by itself when no end of writing of its pipe is open. The Stop
+// of the slice of a start that fails waits for each logger, so the Runner closes
+// its ends first: else the Stop takes as long as the kill of a logger.
+func TestAStartWithTethersThatFailsClosesTheLoggersPipesBeforeTheStop(t *testing.T) {
+	m := &refusedWithPipes{startFails: &startFails{newFake()}}
+	r := &Runner{Manager: m, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: t.TempDir(), Output: t.TempDir()}
+	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w := startWithTethers(t, r, StartInput{ID: "ab12", Image: "localhost/i", Tethers: []string{"out tls to api.example.com:443"}})
+	if w.Code == http.StatusOK || len(m.stops) != 1 || len(m.loggers) != 2 {
+		t.Fatalf("Start answered %d %s, with the stops %q and %d loggers", w.Code, w.Body, m.stops, len(m.loggers))
+	}
+	if len(m.open) != 0 {
+		t.Errorf("at the Stop, the Runner held an end of writing of the pipes of %q", m.open)
+	}
+}

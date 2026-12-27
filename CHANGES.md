@@ -16,8 +16,8 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 A task's log and the facts of its tethers are files in the Runner's output directory, and `sealab task output` reads them there.
 A task that prints fast no longer makes a task of another realm lose log lines.
 The logger of a task runs in the slice of the task's realm, so its work counts toward the limits of the realm.
-Each log keeps its last 16 MiB.
-A blank line and a `\r` at the end of a line come back as the task wrote them.
+Each log keeps its last 16 MiB byte for byte, so blank lines and each `\r` come back.
+The logger of a failed task stays until the task's removal, and counts in the bound on the processes of its realm.
 Every install needs `sealab-tether`, and a Runner with no path for it, or whose output directory fails `sealab-tether log --check`, does not start.
 
 ### Do

@@ -185,7 +185,7 @@ type Command struct {
 	// ready or has failed.
 	Tethers *TetherUnit
 	// After names the units that start before the unit and stop after it:
-	// the loggers of the pipes that the unit and its network's unit write.
+	// the task's loggers.
 	After []string
 }
 
@@ -534,7 +534,7 @@ func (r *Runner) Services() []service.Service {
 						"The Runner keeps at most %[1]d bytes of stdout, the first bytes, and drops and counts the bytes after them: a result is whole, or its count of dropped bytes is above 0 and it is cut. The log of a task is what it wrote to standard error, as it wrote it, and the host keeps the last %[3]d bytes of it. The answer of stderr is the end of the log: its last bytes, at most %[1]d. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. An answer of stdout has the header %[2]s: the position of the first byte of the answer, the from that the call gave, 0 when absent, and the dropped bytes lie after the answer. It and Content-Length come from one look at the file. An answer of stderr has no such header. Get and List give the bytes that the Runner keeps of stdout as output_kept and the bytes that it dropped as output_dropped, from a look of their own; none depends on from or on stream. "+
 						"With from, the answer of stdout starts at that byte, counted as the header %[2]s counts, with follow and without it. A from from the limit to the size gives an empty answer, and the header gives that from. A from beyond the size of stdout is the error invalid_argument, whose message says that the output is shorter than the caller's count; a caller that has seen more bytes than the stream now holds knows that the task truncated it. A from above 0 for stderr or tether is the error invalid_argument, whose message says that from counts the bytes of stdout alone. "+
 						"With follow false, Output returns the retained bytes of the requested stream at the start of the call. Once standard output reaches its limit, later writes add no bytes to its retained prefix. A task that has ended gives the same, also after a Stop, until someone removes it; a Remove removes the output with the task. "+
-						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each byte that the log gains, until the task has ended and the log is whole; a follow that falls behind what the host keeps of the log jumps to the first byte that is kept. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream ends at once. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
+						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each byte that the log gains, until the task has ended and the log is whole; a follow that falls behind what the host keeps of the log jumps to the first byte that is kept. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes, and the stream then ends: at once for stdout, and for stderr and tether a few seconds after the call when the task's logger is still there. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
 						"Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is above 0 for stderr or tether, lines is below 0 or above 0 for stdout, or the id is not 1 to 32 lower-case letters and digits; not_found when no task in the scope has the id, which is the same answer for a task outside the scope as for an id that no task has; internal when the output cannot be read.",
 						r.outputs().limit, OutputDroppedHeader, LogKeep),
 					Call: service.Stream(http.HandlerFunc(r.output)),
@@ -1293,10 +1293,10 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	// The signals of the task's unit carry no label, so the log learns it
 	// here, before the unit exists.
 	e.expect(p, in.Label)
-	// The logger starts before the task, and ends by itself when the pipe
-	// has no end of writing left: after the task's end, and also when the
-	// task's unit fails to start, for the Runner closes its ends below. No
-	// stop is needed for it.
+	// The logger starts before the task, in the task's slice, and ends by
+	// itself when the pipe has no end of writing left. The Runner closes its
+	// ends, and systemd closes its copy when it unloads the task's unit. The
+	// unit of a failed task stays loaded, so its logger stays too.
 	logger := r.names.logger(in.ID)
 	logR, logW, err := os.Pipe()
 	if err == nil {
@@ -1311,10 +1311,9 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 		cmd := Command{Argv: argv, Stop: r.podmanStopArgs(in.ID), Output: output, Stdin: stdin, Stdout: stdout, Stderr: errFile, After: []string{logger}}
 		// The network's unit writes its reason where the task's log goes, and
 		// its facts to a logger of their own, which ends as the task's does.
+		var factsW *os.File
 		if len(in.Tethers) > 0 {
-			var factsW *os.File
 			if factsW, err = r.startFactsLogger(ctx, in.ID, slice); err == nil {
-				defer factsW.Close()
 				cmd.After = append(cmd.After, r.names.tetherLogger(in.ID))
 				cmd.Tethers = r.tetherUnit(in, factsW, errFile)
 			}
@@ -1322,15 +1321,22 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 		if err == nil {
 			err = r.Manager.Start(ctx, r.names.stem(p)+serviceSuffix, slice, description(in.Label), cmd)
 		}
+		// The manager has its copy of each end that a unit writes. A logger
+		// ends only when every end of writing of its pipe is closed, and the
+		// Stop below waits for each logger.
+		if factsW != nil {
+			factsW.Close()
+		}
 	}
 	if err != nil || stderr == nil {
 		logW.Close()
 		logW = nil
 	}
 	if err != nil {
-		// The slice is this Start's own, and nothing is in it. The task
-		// stays starting until the Stop returns, so that no reader takes the
-		// empty slice for a task that exited. A Stop that fails leaves the
+		// The slice is this Start's own, and it holds no task: at most the
+		// task's loggers, which the Stop ends too. The task stays starting
+		// until the Stop returns, so that no reader takes a slice with no
+		// task's unit for a task that exited. A Stop that fails leaves the
 		// slice, and so does a Runner that stops between the slice and the
 		// unit: a reader then takes the slice for a task that exited with
 		// status 0. The caller got an error, and removes it. Only a mark

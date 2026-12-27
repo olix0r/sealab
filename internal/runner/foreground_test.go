@@ -252,7 +252,7 @@ func TestStartForegroundDropsTheOutputPastTheLimit(t *testing.T) {
 }
 
 // The Runner writes each part of the log to the task's logger before it sends
-// the part's frame, so the journal holds what the caller has seen. The task's
+// the part's frame, so the logger has what the caller has seen. The task's
 // own standard error is the handler's pipe, and not the logger's.
 func TestStartForegroundWritesTheLogToTheLoggerAsForAnyTask(t *testing.T) {
 	_, m, sock := foregroundRunner(t)
@@ -269,8 +269,8 @@ func TestStartForegroundWritesTheLogToTheLoggerAsForAnyTask(t *testing.T) {
 	}
 }
 
-// The logger's pipe ends when the answer ends and the task's unit is over: the
-// Runner closes its end of writing when the handler returns.
+// The logger's pipe ends when the answer ends: the Runner closes its end of
+// writing when the handler returns.
 func TestStartForegroundClosesTheLoggersPipeWhenTheAnswerEnds(t *testing.T) {
 	_, m, sock := foregroundRunner(t)
 	resp := startForeground(t, sock)
