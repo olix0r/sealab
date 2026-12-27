@@ -78,9 +78,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv
 	return report(err, false, "", stdout, stderr)
 }
 
-// newFlags makes a flag set that prints its help on stdout when asked for it
-// and its errors on stderr.
-func newFlags(name string, stdout, stderr io.Writer) *flag.FlagSet {
+// newFlags makes a flag set that prints its errors on stderr.
+func newFlags(name string, stderr io.Writer) *flag.FlagSet {
 	fs := flag.NewFlagSet("sealab "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
@@ -132,7 +131,7 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 // that they make, which has no manager yet, its socket and its cgroup tree.
 func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, socketPath, cgroupDir string, err error) {
 	fail := func(err error) (*runner.Runner, string, string, error) { return nil, "", "", err }
-	fs := newFlags("runner", stdout, stderr)
+	fs := newFlags("runner", stderr)
 	socket := fs.String("socket", "", "the unix socket to serve")
 	podman := fs.String("podman", "/usr/bin/podman", "the path of podman on the host")
 	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
@@ -241,7 +240,7 @@ func runLinker(args []string, stdout, stderr io.Writer, getenv Getenv) error {
 
 // parseLinker reads the arguments of the command linker.
 func parseLinker(args []string, stdout, stderr io.Writer) (linkerFlags, error) {
-	fs := newFlags("linker", stdout, stderr)
+	fs := newFlags("linker", stderr)
 	var f linkerFlags
 	fs.StringVar(&f.socket, "socket", "", "the unix socket of the root realm")
 	fs.StringVar(&f.realms, "realms", "", "the directory that holds the realm directories")

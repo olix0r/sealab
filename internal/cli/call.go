@@ -32,7 +32,6 @@ var allows = map[string]string{
 type client struct {
 	ctx            context.Context
 	cmd            *command
-	verb           string
 	json           bool
 	stdin          io.Reader
 	stdout, stderr io.Writer

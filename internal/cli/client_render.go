@@ -151,7 +151,7 @@ func renderEndpoint(w io.Writer, svc string, ep *endpoint, realm string, width i
 	for i, ex := range ep.Examples {
 		fmt.Fprintf(&b, "\nExample %d:\n", i+1)
 		fmt.Fprintf(&b, "  $ %s\n", callLine(svc, ep, ex, realm))
-		fmt.Fprintf(&b, "%s\n", indent(prettyRaw(json.RawMessage(ex.Output))))
+		fmt.Fprintf(&b, "%s\n", indent(prettyRaw(ex.Output)))
 	}
 	fmt.Fprintf(&b, "\nFor the schemas whole: sealab service describe --json %s%s/%s\n", realmFlag(asked), svc, ep.Name)
 	_, err := io.WriteString(w, printable.Text(b.String()))
@@ -214,13 +214,10 @@ func writeMembers(b *strings.Builder, s *schema, width int) bool {
 	return true
 }
 
-func prettyRaw(v any) string {
-	if r, ok := v.(json.RawMessage); ok {
-		var v any
-		if json.Unmarshal(r, &v) != nil {
-			return string(r)
-		}
-		return prettyJSON(v)
+func prettyRaw(r json.RawMessage) string {
+	var v any
+	if json.Unmarshal(r, &v) != nil {
+		return string(r)
 	}
 	return prettyJSON(v)
 }

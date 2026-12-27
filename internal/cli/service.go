@@ -455,7 +455,7 @@ func serviceCall(c *client, a *args) error {
 		return err
 	}
 	// A body that cannot be read fails before any request.
-	src, err := in.open(c.stdin, "the body")
+	src, err := in.open(c.stdin)
 	if err != nil {
 		return err
 	}
@@ -575,9 +575,8 @@ func (in *callInput) body(src *bodySource, target string, ep *endpoint) ([]byte,
 }
 
 // open opens the body that @FILE or - names, and returns nil for any other
-// input. check has passed. noun says what the file holds in the message of a
-// file that cannot be read.
-func (in *callInput) open(stdin io.Reader, noun string) (*bodySource, error) {
+// input. check has passed.
+func (in *callInput) open(stdin io.Reader) (*bodySource, error) {
 	if in.bodyArgs != 1 {
 		return nil, nil
 	}
@@ -592,7 +591,7 @@ func (in *callInput) open(stdin io.Reader, noun string) (*bodySource, error) {
 		}
 		f, err := os.Open(path)
 		if err != nil {
-			return nil, failf("invalid_argument", "cannot read %s: %v", noun, err)
+			return nil, failf("invalid_argument", "cannot read the body: %v", err)
 		}
 		return &bodySource{r: f, length: lengthOf(f), what: path, file: f}, nil
 	}

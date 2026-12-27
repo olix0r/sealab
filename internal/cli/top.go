@@ -136,7 +136,7 @@ func runTop(rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Get
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	c := &client{ctx: find.With(ctx), cmd: &topCommand, verb: topCommand.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	c := &client{ctx: find.With(ctx), cmd: &topCommand, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
 	return report(showTop(c, a), a.json, usageOf(topViewHelp), stdout, stderr)
 }
 

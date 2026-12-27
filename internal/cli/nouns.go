@@ -143,7 +143,7 @@ func help(rest []string, stdout, stderr io.Writer) int {
 func runNoun(noun string, rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv) int {
 	asJSON := slices.Contains(beforeDashDash(rest), "--json")
 	if _, ok := nouns[noun]; !ok {
-		return report(notANoun(noun, rest), asJSON, usageOf(topHelp()), stdout, stderr)
+		return report(notANoun(noun), asJSON, usageOf(topHelp()), stdout, stderr)
 	}
 	if len(rest) == 0 || isHelp(rest[0]) {
 		fmt.Fprint(stdout, nounHelp(noun))
@@ -178,7 +178,7 @@ func runNoun(noun string, rest []string, stdin io.Reader, stdout, stderr io.Writ
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	c := &client{ctx: find.With(withTraceParent(ctx, getenv)), cmd: &v.command, verb: v.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	c := &client{ctx: find.With(withTraceParent(ctx, getenv)), cmd: &v.command, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
 	return report(v.run(c, a), a.json, usageOf(v.help), stdout, stderr)
 }
 
@@ -192,7 +192,7 @@ func beforeDashDash(args []string) []string {
 }
 
 // notANoun is the refusal of a first word that is no noun.
-func notANoun(word string, rest []string) error {
+func notANoun(word string) error {
 	if noun, ok := nounOf[word]; ok {
 		if noun == "" {
 			return usagef("%q is no noun", word)
