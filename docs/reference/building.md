@@ -205,7 +205,7 @@ The second command runs the machines with KVM, for a user that may open `/dev/kv
 `nix flake check` runs the same test in a build of the Nix daemon.
 On Ubuntu a build user may not open `/dev/kvm`, so the machines would run with no KVM, and nobody has run the test so: `nix flake check --no-build` evaluates each output and runs no test.
 
-`nix/switch-test.sh` tests the queue of `nix/switch.sh` with a program in place of `sealab`, and with no machine.
+`nix/switch-test.sh` tests the queue of `nix/switch.sh`, its tethers, and what it says of an attribute and of the build of the Linker, with a program in place of `sealab`, and with no machine.
 It is the check `switch` of the flake, and a build of the Nix daemon runs it in a second: `nix build .#checks.x86_64-linux.switch`.
 
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.

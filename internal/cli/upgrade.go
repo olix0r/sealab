@@ -38,8 +38,8 @@ In your flake's directory:
 1. Keep a copy of ` + "`flake.lock`" + `, and run ` + "`nix flake update sealab`" + `.
 2. Run ` + "`nix run --inputs-from . sealab -- skill upgrade`" + `. It is the new version, and it changes nothing on the host. Go on with what it prints.
 3. Do the Do parts, from the oldest to the newest.
-4. Switch, with home-manager or NixOS.
-5. See that ` + "`systemctl --user is-active sealab-apply`" + ` prints ` + "`active`" + `, as the account of sealab: it can print ` + "`activating`" + ` for a while. Then compare ` + "`sealab version`" + ` with ` + "`sealab service call /sys/version/Get`" + `: the two give the same build.
+4. Switch, with home-manager or NixOS. Before it changes anything, the switch runs ` + "`sealab linker --check`" + ` of the new version, and it stops when the new Linker cannot start: then take the way out that the line gives, and switch again. NixOS with no ` + "`system.preSwitchChecks`" + ` has no check, so run it first, as the account of sealab.
+5. See that ` + "`systemctl --user is-active sealab-apply`" + ` prints ` + "`active`" + `, as that account: it can print ` + "`activating`" + ` for a while. The unit fails when the Linker that runs has another build than it loaded.
 
 A step back: do the Going back parts of the entries that you leave, which ` + "`sealab skill changes`" + ` of the newer binary prints, put back the old ` + "`flake.lock`" + `, and switch.
 

@@ -3,8 +3,10 @@
 # second, the module of NixOS states sealab for an account of its own. On
 # each, with no program at `/usr/bin` and no step in the account:
 #
-# - a boot makes the description, and the log of a task comes back from the
-#   journal;
+# - a boot makes the description, its unit says the build of the Linker, and
+#   the log of a task comes back from the journal;
+# - a switch is refused, and starts nothing again, when the new Linker cannot
+#   start on the host;
 # - the telemetry service answers with a span of the Linker;
 # - a switch to a configuration with one more realm makes the realm and
 #   starts neither the Linker nor the Runner nor the telemetry service
@@ -403,6 +405,7 @@ pkgs.testers.runNixOSTest {
         with subtest(f"{account}: a boot makes the description"):
             machine.succeed("for program in podman systemctl journalctl systemd-cat cat mkdir; do test ! -e /usr/bin/$program || exit 1; done")
             made()
+            until("journalctl --user -b | grep -q \"the Linker that runs has the build\"")
             assert "hello" in machine.succeed(user("sealab task run --realm first base -- echo hello"))
             # The log of a task goes through `cat` and comes back through
             # `journalctl`, each at the path that the Runner was given.
@@ -432,6 +435,22 @@ pkgs.testers.runNixOSTest {
                 spelling(True)
                 switch("")
                 spelling(False)
+
+        # A service of the host with the name of a set of the system's is
+        # one thing that a start of the Linker refuses, and a task of a
+        # test can make it while the Linker runs.
+        with subtest(f"{account}: a switch is refused when the new Linker cannot start"):
+            services = f"/run/user/{uid}/sealab/services"
+            started = container()
+            machine.succeed(user(f"mkdir {services}/sys"))
+            status, out = machine.execute("/run/booted-system/specialisation/text/bin/switch-to-configuration test 2>&1")
+            assert status != 0, out
+            # The line is in the output of the switch, or in the journal of
+            # home-manager's unit.
+            assert "the host has a service sys" in out + machine.succeed("journalctl -b --no-pager"), out
+            assert container() == started, "the Linker or the Runner started again"
+            spelling(False)
+            machine.succeed(user(f"rmdir {services}/sys"))
 
         with subtest(f"{account}: one more realm starts no unit again"):
             started = container()

@@ -84,7 +84,7 @@
         tether = self.packages.x86_64-linux.sealab-tether;
       };
 
-      # The queue of the unit of a switch, with a program in place of
+      # The functions of the unit of a switch, with a program in place of
       # `sealab` (`nix/switch-test.sh`). It needs no machine.
       checks.x86_64-linux.switch =
         let

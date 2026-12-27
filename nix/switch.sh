@@ -190,6 +190,26 @@ sealab_units() {
   sealab_read realm show >/dev/null
 }
 
+# sealab_build: the Linker that runs has the build of `sealab`, the build of
+# the images that the unit loads. /sys/version gives the build of the Linker
+# as `sealab version` gives that of a program, with the Runner's beside it,
+# which is not compared.
+sealab_build() {
+  local have want
+  have=$(sealab_read service call /sys/version/Get) || return 1
+  if [ -z "$have" ]; then
+    echo "sealab: the Linker that runs has no /sys/version, so it is older than the build that this unit loaded" >&2
+    return 1
+  fi
+  have=$("$sealabJq" -cS 'del(.runner, .tethers)' <<<"$have") || return 1
+  want=$("$sealab" version --json | "$sealabJq" -cS .) || return 1
+  if [ "$have" != "$want" ]; then
+    echo "sealab: the Linker that runs has the build $have, and this unit loaded $want" >&2
+    return 1
+  fi
+  echo "sealab: the Linker that runs has the build $have" >&2
+}
+
 # sealab_host_service UNIT IMAGE FILE NAME: a service of the host runs IMAGE
 # from the unit file FILE, in the container UNIT of the unit UNIT.service,
 # and answers under NAME. Nothing else starts it, as for the two units
@@ -262,7 +282,7 @@ sealab_attempt() {
 # `sealab_attempt` failed. The unit calls it after all else.
 sealab_attempted() {
   if [ -n "$sealabFailed" ]; then
-    echo "sealab: the description is made, and a step before it failed: its message is above" >&2
+    echo "sealab: the description is made, and another step of this unit failed: its message is above" >&2
     return 1
   fi
 }
@@ -330,13 +350,18 @@ sealab_directory() {
 # The Linker says which word of the maker a word is from only for a realm
 # directly below the root, so the source of a word is compared there alone.
 sealab_realm() {
-  local path=$1 json id flag kind word source held
+  local path=$1 json id flag kind word source held refusal
   shift
   json=$(sealab_read realm show "$path")
   if [ -z "$json" ]; then
     # With `--json` a refusal is on standard output.
     json=$("$sealab" realm new "$@" "$path" --json) || {
-      echo "sealab: realm $path: $json" >&2
+      # The journal keeps this line, and a refusal can quote the value of
+      # an attribute.
+      case " $* " in
+        *" --attr="*) echo "sealab: realm $path: the Linker refuses it with $("$sealabJq" -r .code <<<"$json"), and its message can quote the value of an attribute, so it is not printed: sealab realm new by hand prints it" >&2 ;;
+        *) echo "sealab: realm $path: $json" >&2 ;;
+      esac
       return 1
     }
     id=$("$sealabJq" -er .id <<<"$json")
@@ -378,9 +403,15 @@ sealab_realm() {
         word=${word%%=*}
         held=$("$sealabJq" -r --arg k "$word" '.attrs[$k] // empty' <<<"$json")
         if [ -z "$held" ]; then
-          "$sealab" realm bind "$flag" "$path" >/dev/null
+          # A refusal can quote the value, so the line holds the code alone.
+          refusal=$("$sealab" realm bind "$flag" "$path" 2>&1 >/dev/null) || {
+            refusal=${refusal#sealab: }
+            echo "sealab: realm $path: the Linker refuses the attribute $word with ${refusal%%:*}, and its message can quote the value, so it is not printed: sealab realm bind by hand prints it" >&2
+            return 1
+          }
         elif [ "$held" != "$source" ]; then
-          echo "sealab: the realm $path holds the attribute $word with $held, and the description states $source; it stays" >&2
+          # The journal keeps this line, so it holds no value.
+          echo "sealab: the realm $path holds the attribute $word with another value than the description states; it stays" >&2
         fi
         ;;
       --volume=*)

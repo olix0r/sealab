@@ -203,7 +203,20 @@ state=$SEALAB_TEST_STATE
 case "$1 $2 ${3:-}" in
   "realm show svc") cat "$state/svc.json" ;;
   "daemon show "*) cat "$state/daemon.json" ;;
+  "version --json ") cat "$state/version.json" ;;
+  "service call /sys/version/Get")
+    if [ ! -e "$state/linker.json" ]; then
+      echo '{"code":"not_found","message":"no such service"}'
+      exit 1
+    fi
+    cat "$state/linker.json"
+    ;;
   "realm show "*) cat "$state/root.json" ;;
+  "realm new "*)
+    # With `--json` a refusal is on standard output.
+    cat "$state/new.json"
+    exit 1
+    ;;
   "realm bind "*)
     shift 2
     echo "$*" >> "$state/calls"
@@ -294,4 +307,49 @@ grep -q 'the daemon one of the realm svc has the network `inet`, and the descrip
 [ "$(tethers daemon-network "daemon svc one --network=inet --serve=one base")" = 0 ] || fail "daemon-network: the call with the same network failed" "$state/messages"
 [ ! -s "$state/messages" ] || fail "daemon-network: a message for the same network" "$state/messages"
 
-echo "switch-test: 12 cases pass"
+# A value of an attribute is not printed: the journal keeps what the unit
+# prints.
+case_of attr-differs '{}' '{"id":"r1","attrs":{"a/b":"MARKHELD"}}'
+[ "$(tethers attr-differs "realm svc --attr=a/b=MARKSTATED")" = 0 ] || fail "attr-differs: the call failed" "$state/messages"
+grep -q "the realm svc holds the attribute a/b with another value than the description states; it stays" "$state/messages" || fail "attr-differs: no message names the difference" "$state/messages"
+! grep -q MARK "$state/messages" || fail "attr-differs: a value is printed" "$state/messages"
+
+# A refusal of the Linker can quote the value of an attribute, so none is
+# printed for a call that gives one. The line keeps the code.
+quoted='attrs gives a/b="MARKSTATED", and its one value is enabled'
+case_of attr-new-refused '{}' ''
+printf '{"code":"invalid_argument","message":"%s"}' "${quoted//\"/\\\"}" > "$state/new.json"
+[ "$(tethers attr-new-refused "realm svc --image=base --attr=a/b=MARKSTATED")" = 1 ] || fail "attr-new-refused: the call did not fail" "$state/messages"
+grep -q "realm svc: .*invalid_argument" "$state/messages" || fail "attr-new-refused: no message gives the code" "$state/messages"
+! grep -q MARK "$state/messages" || fail "attr-new-refused: a value is printed" "$state/messages"
+echo '{"code":"not_found","message":"no image absent"}' > "$state/new.json"
+[ "$(tethers attr-new-refused "realm svc --image=absent")" = 1 ] || fail "attr-new-refused: the call with no attribute did not fail" "$state/messages"
+grep -q "no image absent" "$state/messages" || fail "attr-new-refused: a refusal with no attribute is not printed" "$state/messages"
+
+case_of attr-bind-refused '{}' '{"id":"r1"}'
+echo "sealab: invalid_argument: $quoted" > "$state/refusals"
+[ "$(tethers attr-bind-refused "realm svc --attr=a/b=MARKSTATED")" = 1 ] || fail "attr-bind-refused: the call did not fail" "$state/messages"
+grep -q "realm svc: .*a/b.*invalid_argument" "$state/messages" || fail "attr-bind-refused: no message gives the attribute and the code" "$state/messages"
+! grep -q MARK "$state/messages" || fail "attr-bind-refused: a value is printed" "$state/messages"
+
+# A step that failed ends the unit after all else. It can be a step after the
+# description, so the line says nothing of the order.
+case_of attempted '{}' '{}'
+[ "$(tethers attempted "attempt absent; sealab_attempted")" = 1 ] || fail "attempted: the call did not fail" "$state/messages"
+grep -qx "sealab: the description is made, and another step of this unit failed: its message is above" "$state/messages" || fail "attempted: the line is another" "$state/messages"
+
+# The Linker that runs has the build of the program, whatever it says of the
+# Runner; another build, and a Linker with no /sys/version, fail the call.
+case_of build '{}' '{}'
+echo '{"version":"v1","commit":"aaaa","built_by":"nix"}' > "$state/version.json"
+echo '{"built_by":"nix","commit":"aaaa","version":"v1","runner":{"commit":"cccc"},"tethers":true}' > "$state/linker.json"
+[ "$(tethers build build)" = 0 ] || fail "build: the same build failed" "$state/messages"
+grep -q "the Linker that runs has the build .*aaaa" "$state/messages" || fail "build: no message says the build" "$state/messages"
+echo '{"version":"v1","commit":"bbbb","built_by":"nix"}' > "$state/linker.json"
+[ "$(tethers build build)" = 1 ] || fail "build: another build passed" "$state/messages"
+grep -q "bbbb.*and this unit loaded.*aaaa" "$state/messages" || fail "build: no message names the two builds" "$state/messages"
+rm "$state/linker.json"
+[ "$(tethers build build)" = 1 ] || fail "build: a Linker with no /sys/version passed" "$state/messages"
+grep -q "has no /sys/version" "$state/messages" || fail "build: no message says why" "$state/messages"
+
+echo "switch-test: 17 cases pass"

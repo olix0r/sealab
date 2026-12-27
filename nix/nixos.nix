@@ -10,6 +10,11 @@
 # the Runner in the home of the account, where the Quadlet of that user
 # alone reads them, before it reloads systemd.
 #
+# Before a switch changes anything, `system.preSwitchChecks` asks the new
+# `sealab` whether its Linker can start with the records of the account, and
+# stops the switch when it cannot. A nixpkgs with no such option has no
+# check.
+#
 # A switch of the system does not start a unit of a user again. The script
 # of `system.userActivationScripts` does it, in the account's user manager:
 # it starts the unit again when the script that ran last is not the script
@@ -31,7 +36,29 @@ let
   systemctl = "${config.systemd.package}/bin/systemctl";
 in
 {
-  imports = [ (import ./options.nix self) ];
+  imports = [
+    (import ./options.nix self)
+    # A module of its own, so that the condition reads `options` alone.
+    (
+      { options, ... }:
+      {
+        config = lib.optionalAttrs (options.system ? preSwitchChecks) {
+          # It runs as root, before the switch makes the account at a first
+          # install. The places are those of the units of the account.
+          system.preSwitchChecks = lib.mkIf cfg.enable {
+            sealab = ''
+              if entry=$(${pkgs.getent}/bin/getent passwd ${lib.escapeShellArg cfg.user}); then
+                IFS=: read -r _ _ uid _ _ home _ <<<"$entry"
+                ${cfg.package}/bin/sealab linker --check \
+                  --state "$home/.local/state/sealab/state" \
+                  --services "/run/user/$uid/sealab/services"
+              fi
+            '';
+          };
+        };
+      }
+    )
+  ];
 
   options.services.sealab.user = lib.mkOption {
     type = lib.types.str;

@@ -6,6 +6,9 @@
 # the user does the work (`nix/units.nix`): home-manager starts it when a
 # switch changed it, and the user manager starts it at a boot.
 #
+# Before a switch changes anything, it asks the new `sealab` whether its
+# Linker can start on this host, and stops when it cannot.
+#
 # It installs no podman: `services.sealab.hostPrograms` names the directory
 # of the host that holds it.
 #
@@ -109,6 +112,15 @@ in
     };
 
     home.packages = [ cfg.package ];
+
+    # Before "writeBoundary", after which the switch changes things. A check
+    # that only reads, so a dry run runs it too. An activation can lack
+    # XDG_RUNTIME_DIR, as that of home-manager as a module of NixOS does.
+    home.activation.sealabCheck = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
+      ${cfg.package}/bin/sealab linker --check \
+        --state ${lib.escapeShellArg "${config.xdg.stateHome}/sealab/state"} \
+        --services "''${XDG_RUNTIME_DIR:-/run/user/$(${pkgs.coreutils}/bin/id -u)}/sealab/services"
+    '';
 
     services.sealab.images.base =
       lib.mkDefault

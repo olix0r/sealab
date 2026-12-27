@@ -302,6 +302,7 @@ It puts the command `sealab` in your profile, and it places the Quadlet units of
 - It starts the Linker and the Runner, or starts them again when their image or the text of a unit file is new. Nothing else starts the two: the module writes their unit files with no target that wants them, so that neither starts before its image is there.
 - It loads the image `localhost/sealab-svc-telemetry:dev` and starts the telemetry service, or starts it again when its image or its unit file is new. The unit file is the one that `sealab host unit` prints (`docs/reference/telemetry.md`, "The image and the unit"), without its target and with `mkdir` at the path of the host. This step is before the description, because the Linker makes a bind of `/telemetry/write` only while the host has the service. A failure of it does not stop the unit there: the unit goes on, and ends with an error after all else. A read service that does not answer in 30 tries, a second apart, is such a failure. On a host that never ran the service, a realm that states `/telemetry/write` then gets none of its binds, because the unit makes the binds of a realm in one call.
 - It gives the root the word `base`, and makes what the description states ("A description of the root").
+- At its end it says that the Linker which runs has the build of the command, by `/sys/version`, or it fails.
 
 Nix builds both images, and the base image holds the tools of nixpkgs, not of Debian (`docs/reference/building.md`, "A build with Nix").
 home-manager starts the unit when a switch changed its script, and waits for it, and your user manager starts it at a boot.
@@ -581,6 +582,17 @@ A user of NixOS who has home-manager can take the module of home-manager in plac
 
 ### What a switch does, and what it leaves
 
+To update sealab, take the steps of `sealab skill upgrade`.
+An update is `nix flake update sealab` and a switch, and the new binary gives its steps before the switch: `nix run --inputs-from . sealab -- skill upgrade`.
+A step back has its own steps: the topic gives them, and `sealab skill changes` of the version that you leave gives the Going back parts.
+
+Before a switch changes anything, it asks the new binary whether its Linker can start with the records and the services of the host, with `sealab linker --check` (`docs/reference/host.md`, "The records of the Linker").
+home-manager does so in `home.activation`, and a module of NixOS in `system.preSwitchChecks`, which runs as root and reads the state of the account.
+A nixpkgs with no `system.preSwitchChecks` has no check for the module of NixOS.
+At a refusal the switch ends with the line of the Linker, which gives the way out, before home-manager or NixOS changes anything.
+With home-manager as a module of NixOS, the refusal stops the activation of home-manager alone, and the rest of the switch of the system goes on.
+A first install passes, and a check that cannot run says so and does not stop the switch.
+
 The unit `sealab-apply` makes what the description states and the host lacks.
 It runs at each boot, and after each switch that changed the description or an image.
 Below, "a switch" is one run of that unit.
@@ -604,10 +616,6 @@ On a machine with no network, each start of the Linker and the Runner waits abou
 
 `sealab realm apply` does the same work for the inside of one realm from a text, and it also compares and narrows (`docs/reference/realms.md`, "A realm's inside as a text").
 The module cannot use it, because the host has no text for its root.
-
-`sealab skill upgrade` gives the steps of an update, which is `nix flake update sealab` and a switch.
-Ask the new binary before the switch: `nix run --inputs-from . sealab -- skill upgrade`.
-A step back has its own steps: the topic gives them, and `sealab skill changes` of the version that you leave gives the Going back parts.
 
 - A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
 - The telemetry service starts again when its image or its unit file changed. Its store is on the disk, in the state directory, and stays.

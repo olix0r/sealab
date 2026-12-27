@@ -22,6 +22,8 @@
 #   did not make ends it with an error.
 # - It removes each image that a load of its own replaced, when no
 #   container uses it.
+# - At its end it says that the Linker which runs has the build that it
+#   loaded, or fails.
 #
 # The step that makes the description does by calls of the host what
 # `sealab realm apply` does for the inside of a realm from a text, because
@@ -202,6 +204,7 @@ let
     ++ [ "settle" ]
     # Again, for the image of the telemetry service.
     ++ [ "old_images" ]
+    ++ [ "attempt build" ]
     ++ [ "attempted" ];
 
   # The directory of the user where Quadlet reads unit files, as the script

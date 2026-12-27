@@ -23,6 +23,9 @@ It changes nothing, asks neither the Linker that runs nor the Runner, and prints
 On a refusal it prints the line of the Linker, with the way out, and its status is not 0.
 A check that cannot run says so, and its status is 0.
 It does not see what a start meets after its reads, such as a Runner that does not list its tasks.
+With Nix, a switch runs this check before it changes anything, and a refusal stops the switch.
+NixOS needs a nixpkgs with `system.preSwitchChecks` for that.
+At its end, `sealab-apply` compares the build of the Linker that runs with the build that it loaded, and fails when the two differ.
 
 ### Do
 

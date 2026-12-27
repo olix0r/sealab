@@ -129,6 +129,8 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"`nix run --inputs-from . sealab -- skill upgrade`",
 		"Do the Do parts",
 		"Switch",
+		"the switch runs `sealab linker --check`",
+		"`systemctl --user is-active sealab-apply`",
 		"old `flake.lock`",
 		"## By hand",
 		"the first heading of `sealab skill changes`",
