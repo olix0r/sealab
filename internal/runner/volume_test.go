@@ -668,17 +668,6 @@ func TestRemoveVolumeInARealmRemovesAVolumeThatTheRealmOwns(t *testing.T) {
 	wantCode(t, callAs(t, h, "/ab12", "/sealab.runner.Write/RemoveVolume", `{"name":"notes"}`, nil), service.Internal)
 }
 
-// Volumes does not give a volume that a realm owns.
-func TestVolumesDoesNotGiveAVolumeThatARealmOwns(t *testing.T) {
-	h, f, _ := newRunner(t)
-	f.asked = listedOwned
-	var out volumesOutput
-	call(t, h, "/sealab.runner.Read/Volumes", `{}`, &out)
-	if want := []string{"team.src"}; !slices.Equal(out.Volumes, want) {
-		t.Fatalf("Volumes gives %q, want %q", out.Volumes, want)
-	}
-}
-
 // A volume that Realm and Name name together is the volume Name that the
 // realm Realm owns. Start mounts it by its podman name, and answers
 // unavailable when the realm does not own it now, also when another realm

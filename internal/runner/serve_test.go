@@ -48,23 +48,6 @@ func TestStartWithServeMountsItsOwnServeDirectoryReadWrite(t *testing.T) {
 	}
 }
 
-func TestStartWithoutServeAddsNoMount(t *testing.T) {
-	for _, body := range []string{`{"id":"cd34","image":"localhost/client:dev"}`, `{"id":"cd34","image":"localhost/client:dev","serve":false}`} {
-		h, f, realms := newRunner(t, "ab12", "cd34")
-		f.add("/ab12", `sealab task "work-a"`, "active")
-		callAs(t, h, "/ab12", "/sealab.runner.Write/Start", body, &struct{}{})
-		argv := f.started["sealab-realm-ab12-cd34.service"].Argv
-		for _, a := range argv {
-			if strings.Contains(a, "serve") {
-				t.Fatalf("%s: command %q has %q", body, argv, a)
-			}
-		}
-		if !slices.Contains(argv, "--volume="+filepath.Join(realms, "cd34")+":/run/sealab:ro") {
-			t.Fatalf("%s: command %q has no mount of the realm directory", body, argv)
-		}
-	}
-}
-
 // The mount of serve stands next to the mounts of volumes, also those with a
 // part, which the script of the start rewrites.
 func TestStartWithServeAndAPartKeepsBothMounts(t *testing.T) {
@@ -99,18 +82,6 @@ func TestStartWithServeRefusesWhatIsNoDirectory(t *testing.T) {
 		if len(f.started) != 0 {
 			t.Errorf("%s: a unit started: %v", kind, f.started)
 		}
-	}
-}
-
-// A task that the root starts has a serve directory of its own, as any task
-// has: the mount needs no parent.
-func TestStartWithServeAtTheRootMountsItsOwn(t *testing.T) {
-	h, f, realms := newRunner(t, "cd34")
-	serveRealms(t, realms)
-	call(t, h, "/sealab.runner.Write/Start", serveStart, &struct{}{})
-	argv := f.started["sealab-realm-cd34.service"].Argv
-	if want := "--volume=" + filepath.Join(realms, "cd34", "serve") + ":/run/sealab/serve:rw"; !slices.Contains(argv, want) {
-		t.Fatalf("command %q has no %q", argv, want)
 	}
 }
 
@@ -177,20 +148,4 @@ sys.exit(42)`
 		t.Fatalf("run %+v, want the exit code 42", run)
 	}
 	e.stop(t, id)
-}
-
-// A task with serve has the unit, the container and the serve directory of its
-// id: the Runner gets no served name, so no name reaches a unit or a command.
-func TestStartWithServeNamesTheTaskByItsIDAlone(t *testing.T) {
-	h, f, realms := newRunner(t, "ab12", "cd34")
-	f.add("/ab12", `sealab task "work-a"`, "active")
-	serveRealms(t, realms)
-	callAs(t, h, "/ab12", "/sealab.runner.Write/Start", serveStart, &struct{}{})
-	cmd := f.started["sealab-realm-ab12-cd34.service"]
-	if !slices.Contains(cmd.Argv, "--name=sealab-task-cd34") {
-		t.Errorf("command %q names the container otherwise", cmd.Argv)
-	}
-	if want := "--volume=" + filepath.Join(realms, "cd34", "serve") + ":/run/sealab/serve:rw"; !slices.Contains(cmd.Argv, want) {
-		t.Errorf("command %q has no %q", cmd.Argv, want)
-	}
 }

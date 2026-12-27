@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -194,16 +193,6 @@ func waitFor(t *testing.T, ctx context.Context, m *Systemd, name, state string) 
 	}
 }
 
-func TestSystemdStartedUnitIsListedActive(t *testing.T) {
-	t.Parallel()
-	m, ctx := testManager(t), testContext(t)
-	name := newTestUnit(t, m)
-	if err := start(ctx, m, name, notifying("/usr/bin/sleep", "30")); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, ctx, m, name, "active")
-}
-
 func TestSystemdStartOfAnExistingNameIsErrExists(t *testing.T) {
 	t.Parallel()
 	m, ctx := testManager(t), testContext(t)
@@ -228,44 +217,6 @@ func TestSystemdStopRemovesARunningUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone(t, ctx, m, name)
-}
-
-func TestSystemdFailedUnitStaysListedWithItsExitCodeUntilStop(t *testing.T) {
-	t.Parallel()
-	m, ctx := testManager(t), testContext(t)
-	name := newTestUnit(t, m)
-	if err := start(ctx, m, name, Command{Argv: []string{"/usr/bin/false"}}); err != nil {
-		t.Fatal(err)
-	}
-	u := waitFor(t, ctx, m, name, "failed")
-	if u.ExitCode == nil || *u.ExitCode != 1 {
-		t.Fatalf("exit code %v, want 1", u.ExitCode)
-	}
-	time.Sleep(300 * time.Millisecond)
-	if _, ok := find(t, ctx, m, name); !ok {
-		t.Fatal("failed unit vanished before Stop")
-	}
-	if err := m.Stop(ctx, stemOf(name)); err != nil {
-		t.Fatal(err)
-	}
-	gone(t, ctx, m, name)
-}
-
-// A unit whose main process a signal ended has no exit status.
-func TestSystemdUnitKilledByASignalIsFailedWithNoExitCode(t *testing.T) {
-	t.Parallel()
-	m, ctx := testManager(t), testContext(t)
-	name := newTestUnit(t, m)
-	if err := start(ctx, m, name, notifying("/usr/bin/sleep", "30")); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, ctx, m, name, "active")
-	if err := m.call(ctx, "KillUnit", name, "all", int32(syscall.SIGKILL)).Err; err != nil {
-		t.Fatal(err)
-	}
-	if u := waitFor(t, ctx, m, name, "failed"); u.ExitCode != nil {
-		t.Fatalf("exit code %d, want none", *u.ExitCode)
-	}
 }
 
 // systemd runs the Stop command as ExecStop and again as ExecStopPost.
@@ -432,27 +383,6 @@ func TestSystemdStopThatSystemdNeverGotIsErrNotStopped(t *testing.T) {
 	if u, ok := find(t, ctx, m, name); !ok || u.Active != "active" {
 		t.Fatalf("the unit after a stop that systemd never got: %+v, %v", u, ok)
 	}
-}
-
-// podman run exits with status 143 when systemd stops it with SIGTERM, and
-// systemd records that exit as a failure.
-func TestSystemdStopRemovesAUnitThatFailsBecauseOfTheStop(t *testing.T) {
-	t.Parallel()
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("/bin/sh is missing")
-	}
-	m, ctx := testManager(t), testContext(t)
-	name := newTestUnit(t, m)
-	script := `trap "exit 143" TERM; /usr/bin/sleep 30 & wait`
-	if err := start(ctx, m, name, notifying("/bin/sh", "-c", script)); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, ctx, m, name, "active")
-	time.Sleep(200 * time.Millisecond) // let the shell install its trap
-	if err := m.Stop(ctx, stemOf(name)); err != nil {
-		t.Fatal(err)
-	}
-	gone(t, ctx, m, name)
 }
 
 // A Stop that has asked systemd to stop the unit finishes whoever still

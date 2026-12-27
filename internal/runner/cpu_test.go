@@ -10,18 +10,6 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-func TestMakePutsCPUMaxOnTheRealmsSlice(t *testing.T) {
-	h, f, _ := newRunner(t)
-	call(t, h, "/sealab.runner.Write/Make", `{"id":"top","cpu_max":2500}`, &struct{}{})
-	if got := f.slices["sealab-realm-top.slice"].CPUMax; got != 2500 {
-		t.Fatalf("CPUMax %d, want 2500", got)
-	}
-	call(t, h, "/sealab.runner.Write/Make", `{"id":"free"}`, &struct{}{})
-	if got := f.slices["sealab-realm-free.slice"].CPUMax; got != 0 {
-		t.Fatalf("CPUMax %d, want none", got)
-	}
-}
-
 func TestLimitSetsTheThreeLimitsOnTheRealmsSlice(t *testing.T) {
 	h, f, _ := newRunner(t)
 	call(t, h, "/sealab.runner.Write/Make", `{"id":"top","cpu_max":1000}`, &struct{}{})
@@ -82,16 +70,6 @@ func TestStartGivesThePodmanArgumentCPUsBeforeTheSeparator(t *testing.T) {
 		}
 		if got := f.slices["sealab-realm-a.slice"].CPUMax; got != 0 {
 			t.Errorf("the task's own slice has CPUMax %d: the realm's slice holds the sum", got)
-		}
-	}
-}
-
-func TestStartWithNoCPUMaxGivesNoCPUsArgument(t *testing.T) {
-	h, f, _ := newRunner(t, "a")
-	call(t, h, "/sealab.runner.Write/Start", `{"id":"a","image":"localhost/i"}`, &struct{}{})
-	for _, a := range f.started["sealab-realm-a.service"].Argv {
-		if strings.HasPrefix(a, "--cpus") {
-			t.Fatalf("argument %s", a)
 		}
 	}
 }

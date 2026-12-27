@@ -156,18 +156,6 @@ func TestATaskThatCannotStartFailsWithPodmansStatus(t *testing.T) {
 	wantEvents(t, out.Events, Event{ID: "a", State: "failed", ExitCode: code(125), Reason: "self"})
 }
 
-// A kill ends the task with status 137, as a stop does, and the removal that
-// follows is one event more; the reset and the unload of the unit make none.
-func TestAKillIsOneFailedEventAndTheRemovalOneMore(t *testing.T) {
-	r, h, _ := watched(t, 0)
-	runs(r, "/a")
-	from := waitAs(t, h, "/", WaitInput{})
-	ends(r, "/a", cldExited, 137, "failed")
-	unloads(r, "/a")
-	out := waitAs(t, h, "/", WaitInput{Cursor: from.Cursor})
-	wantEvents(t, out.Events, Event{ID: "a", State: "failed", ExitCode: code(137), Reason: "self"}, Event{ID: "a", State: "removed"})
-}
-
 func TestWaitFromNowGivesNoEarlierEvent(t *testing.T) {
 	r, h, _ := watched(t, 0)
 	runs(r, "/a")

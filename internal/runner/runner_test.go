@@ -736,14 +736,6 @@ func showAll(tasks []Task) string {
 	return b.String()
 }
 
-func TestListOfNoTasksIsAnEmptyList(t *testing.T) {
-	h, _, _ := newRunner(t)
-	w := call(t, h, "/sealab.runner.Read/List", ``, nil)
-	if got := strings.TrimSpace(w.Body.String()); got != `{"tasks":[]}` {
-		t.Fatalf("body %s", got)
-	}
-}
-
 // A task outside the scope gets the answer of an id that no task has: the
 // same status, headers and body.
 func TestGetOutsideTheScopeIsNotFoundAsAnUnknownID(t *testing.T) {

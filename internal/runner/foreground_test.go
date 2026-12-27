@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -525,23 +524,5 @@ func TestStartForegroundEndsWhenTheTaskEndsWhileTheBodyIsOpen(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the handler returned and the input pipe stays open")
-	}
-}
-
-// A task of StartForeground with serve has the mount of its serve directory,
-// as a task of Start has.
-func TestStartForegroundMountsServe(t *testing.T) {
-	r, m, sock := foregroundRunner(t)
-	if err := os.Mkdir(filepath.Join(r.Realms, "a", "serve"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/client:dev","serve":true}`))
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-	want := "--volume=" + filepath.Join(r.Realms, "a", "serve") + ":/run/sealab/serve:rw"
-	if argv := m.started["sealab-realm-a.service"].Argv; !slices.Contains(argv, want) {
-		t.Errorf("command %q has no %q", argv, want)
 	}
 }

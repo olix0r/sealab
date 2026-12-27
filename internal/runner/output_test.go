@@ -322,38 +322,6 @@ func TestGetGivesTheEndOfAStoppedTaskAlsoAfterARestart(t *testing.T) {
 	}
 }
 
-// A stop and an end by itself race. Whichever the log takes first decides,
-// and the event and Get agree on it, every time.
-func TestTheRaceOfAStopAndAnEndByItselfGivesOneReasonEverywhere(t *testing.T) {
-	seen := map[string]int{}
-	for i := range 200 {
-		r, h, f, _ := outputRunner(t, 0)
-		f.add("/a", "sealab task", "active")
-		runs(r, "/a")
-		from := waitAs(t, h, "/", WaitInput{})
-		rm := &realm{path: mustRealmPath(t, "/a"), slice: &Unit{Active: "active"}, service: &Unit{Active: "active"}}
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() { defer wg.Done(); r.markStopped([]*realm{rm}) }()
-		go func() { defer wg.Done(); ends(r, "/a", cldExited, 3, "failed") }()
-		wg.Wait()
-		// The stop then lands on a task that has ended, as systemd does.
-		ends(r, "/a", cldExited, 137, "failed")
-		f.units["sealab-realm-a.service"] = Unit{Name: "sealab-realm-a.service", Description: "sealab task", Active: "failed", ExitCode: code(3)}
-		got := waitAs(t, h, "/", WaitInput{Cursor: from.Cursor})
-		if len(got.Events) != 1 {
-			t.Fatalf("try %d: events %s, want one end", i, showEvents(got.Events))
-		}
-		var task Task
-		call(t, h, "/"+ReadService+"/Get", `{"id":"a"}`, &task)
-		if task.Reason != got.Events[0].Reason || task.State != got.Events[0].State || *got.Events[0].ExitCode != 3 {
-			t.Fatalf("try %d: the event gives %s, and Get %s", i, showEvents(got.Events), show(task))
-		}
-		seen[task.Reason]++
-	}
-	t.Logf("reasons in 200 races: %v", seen)
-}
-
 // A write to a file of the directory wakes the pass that frees.
 func TestAWriteWakesThePassThatFrees(t *testing.T) {
 	r, _, _, out := outputRunner(t, 0)

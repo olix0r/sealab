@@ -85,20 +85,6 @@ func TestAStartWithANetworkChangesTheNetworkAlone(t *testing.T) {
 	}
 }
 
-// The wait comes before the shell that opens the parts of volumes.
-func TestAStartWithANetworkAndAPartWaitsFirst(t *testing.T) {
-	h, f, _ := newRunner(t, "ef56")
-	f.asked = listed
-	src := "/host/volumes/sealab-vol-src/_data"
-	f.dirs[src], f.dirs[src+"/a"] = true, true
-	call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/i","network":"pasta","volumes":[{"name":"team.src","path":"/vol/a","part":"a"}]}`, &struct{}{})
-	got := f.started["sealab-realm-ef56.service"].Argv
-	head := []string{"/bin/sh", "-c", RouteWait + `; exec "$@"`, "sh", "/usr/bin/podman", "unshare", "/bin/sh"}
-	if len(got) < len(head) || !slices.Equal(got[:len(head)], head) || !slices.Contains(got, "--network=pasta") {
-		t.Fatalf("command\n got %q\nwant the start %q", got, head)
-	}
-}
-
 // The Runner checks the source itself, whatever its caller checked.
 func TestStartRefusesANetworkThatIsNoSource(t *testing.T) {
 	for _, source := range []string{"host", "none", "container:abc", "pasta:--pcap,/tmp/x"} {

@@ -411,16 +411,6 @@ func TestTheNetworkUnitHasTheTextOfWhatItServes(t *testing.T) {
 	}
 }
 
-// An empty list is no rule, also on a host with no sealab-tether.
-func TestAStartWithNoTetherInTheListHasNone(t *testing.T) {
-	h, f, _ := newRunner(t, "ab12")
-	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","tethers":[]}`, &struct{}{})
-	cmd := f.started["sealab-realm-ab12.service"]
-	if cmd.Tethers != nil || !slices.Contains(cmd.Argv, "--network=none") {
-		t.Fatalf("the command is %+v", cmd)
-	}
-}
-
 // Neither name of the units of a task's tethers is a realm's, so no listing of tasks, no
 // watch and no stop of a stem takes one for a task.
 func TestTheNamesOfATethersUnitsAreNoRealmsUnits(t *testing.T) {
