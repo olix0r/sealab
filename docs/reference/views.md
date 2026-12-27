@@ -86,9 +86,10 @@ Left folds the line of a realm, and the line of a task that has lines below it, 
 On a folded line, and on one with nothing to fold, Left selects the line above it in the tree; Right on an unfolded line does nothing.
 `/`, `removed` and the task's own line at a task's socket do not fold.
 A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the network or the tethers, and the devices of the daemon or task.
-Its id, its numbers and its color are those of the realm.
+Its id and its numbers are those of the realm.
 Its name is `REALM#LABEL` with a task, as `lab#lead`, and `REALM&NAME` with a daemon, as `bot&simhorse`.
 It is `REALM#` or `REALM&` alone when the label or the name is empty or repeats that of the realm.
+The name has two styles: `REALM` has the color of a realm, and the mark and what follows it have the style that they have on a line of their own (see "The colors of the views").
 On it, Enter, `o` and `u` open the view and the usage of the realm, `t` and `p` open the trace and the output of the task, and `i` says the state of the daemon or task.
 Right splits it into its two lines, and Left on the realm joins them again.
 The two lines also stand apart while the daemon or task is selected, while `e` shows the tasks that ended, and while a filter holds.
@@ -752,6 +753,9 @@ Each color says one thing, and a thing that color shows has its word or its sign
 | reversed | a key in the line of status, and the selected line |
 
 When a thing fits two of these styles, the first of red, yellow, green, magenta, cyan, blue and dim wins.
+The name of a line that a realm shares with its one task or daemon has two halves.
+The name of the realm is blue.
+The mark `#` or `&` and what follows it have the style of the name of that task or daemon on its own line: the text color while it runs, red for one that failed, and dim for one that stopped.
 The selected line has one style, reversed, so that no color makes a part of it hard to read.
 The view of the usage gives each model one color in its row, in its share and in its bar: magenta for the model with the most output, then cyan, blue, green and yellow, and the text color for the others.
 Red is not in that list, because red says that something failed.

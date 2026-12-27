@@ -42,7 +42,8 @@ const (
 	// roleQuiet is what is there to look up and not to read first: the times
 	// of the spans, the head of a table, what ended well, the zeros and the
 	// "-" of an empty cell. The name of a line, with its id and the lines of
-	// the tree, is one cell and has the role of its line.
+	// the tree, is one cell and has the role of its line, but for a shared
+	// name, whose two halves have a role each.
 	roleQuiet
 	// roleStrong is the title of a view, the line / and the name of the thing that
 	// the view shows.
@@ -117,6 +118,10 @@ func strongTitle(title string) string { return "[::b]" + title }
 
 // paint returns text, which has passed cell, in the color of the role failed.
 func paint(text string) string { return "[maroon]" + text + "[-]" }
+
+// inPlace returns text, which has passed cell, in the style of the role place,
+// for a part of a cell that has another style. It drops the dim of that style.
+func inPlace(text string) string { return "[navy::D]" + text + "[-::-]" }
 
 // stateRole returns the role of the state of a task, or false for a state
 // that has none.

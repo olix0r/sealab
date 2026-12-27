@@ -13,7 +13,6 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
-	"github.com/rivo/uniseg"
 
 	"tangled.org/olix0r.net/sealab/internal/rex"
 )
@@ -495,7 +494,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.networkOf(), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, l.nameCell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.networkOf(), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -550,16 +549,37 @@ func (v *view) fillTree() {
 	v.selected = v.shown[at].key
 }
 
+// nameCell returns the text of the column NAME for name, which is the name of
+// l with its indentation, cut to max cells. On a shared line the part of the
+// realm has a tag with the color of a realm, and the rest has the style of the
+// cell.
+func (l line) nameCell(name string, max int) string {
+	if l.one == nil {
+		return cell(name, max)
+	}
+	shown := bound(name, max)
+	realm := oneLine(strings.Repeat("  ", l.depth) + l.name)
+	rest, ok := strings.CutPrefix(shown, realm)
+	if !ok {
+		// The cut is in the part of the realm.
+		return inPlace(guard(shown))
+	}
+	return inPlace(guard(realm)) + guard(rest)
+}
+
 // cellStyle returns the style of column j of the row of line l, or of the head
 // for head: the head is quiet, a realm is a place, the line / is strong, the state
 // has the role of the state, a zero and the "-" of an empty cell are quiet,
-// and a model is a model. The id and the name of a task that failed have the
-// role failed, and those of a task that ended well are quiet. They take
+// and a model is a model. The name of a shared line has the style of the name of
+// its task or daemon (see nameCell). The id and the name of a task that failed
+// have the role failed, and those of a task that ended well are quiet. They take
 // the role of the state only where the column of the state shows its short form.
 func cellStyle(l line, head, stateShown bool, j int, text string) tcell.Style {
 	switch {
 	case head:
 		return styleOf(roleQuiet)
+	case j == colName && l.one != nil:
+		return cellStyle(*l.one, false, stateShown, j, text)
 	case j <= colName && (l.kind == realmLine || l.kind == topLine):
 		return styleOf(rolePlace)
 	case j <= colName && l.kind == totalLine:
@@ -1022,7 +1042,8 @@ func fitColumns(rows [][]string, width int) (int, []bool) {
 	widths := make([]int, len(treeHead))
 	for _, r := range rows {
 		for j, text := range r {
-			widths[j] = max(widths[j], uniseg.StringWidth(text))
+			// A tag of a name takes no cell.
+			widths[j] = max(widths[j], tview.TaggedStringWidth(text))
 		}
 	}
 	shown := make([]bool, len(treeHead))

@@ -26,9 +26,10 @@ const joiner = "͏"
 // starts with "[" and a letter, a digit, '#', ':', '-' or '"'. tview.Escape
 // is not enough: a tag's fourth field, a link, takes every byte but "]",
 // "[" too, so the text "[:::https://x[]" is still a link.
-func cell(text string, max int) string {
-	return strings.ReplaceAll(bound(text, max), "[", "["+joiner)
-}
+func cell(text string, max int) string { return guard(bound(text, max)) }
+
+// guard returns text in which tview reads no tag: see cell.
+func guard(text string) string { return strings.ReplaceAll(text, "[", "["+joiner) }
 
 // bound is cell without the guard for tview: the text that a line shows,
 // for a reader that is no tview.
