@@ -425,7 +425,7 @@ func TestATaskThatEndsKeepsItsKindForAReaderWithoutTheLock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if _, err := l.endTask(c, "ended by the test", nil, false); err != nil {
+		if _, err := l.endTask(c, "ended by the test", nil, false, nil); err != nil {
 			t.Error(err)
 		}
 	}()

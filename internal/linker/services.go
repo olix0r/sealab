@@ -2093,7 +2093,7 @@ func (l *Linker) stopTask(ctx context.Context, caller *child, ref, realm string)
 // reports whether the stop landed. When it did not, the Linker tries again in
 // the background.
 func (l *Linker) stopChild(ctx context.Context, c *child, scope service.RealmPath, reason string) (bool, error) {
-	job, err := l.endTask(c, reason, nil, true)
+	job, err := l.endTask(c, reason, nil, true, nil)
 	if err != nil {
 		return false, err
 	}

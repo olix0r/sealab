@@ -391,7 +391,7 @@ func (l *Linker) liveLocked(c *child) bool {
 // endLater ends the task c, which ended by itself or by a stop of a task above
 // it, and stops in the background what still runs below it. See endTask.
 func (l *Linker) endLater(c *child, reason string, run *runner.Task) {
-	if job, _ := l.endTask(c, reason, run, false); job != nil {
+	if job, _ := l.endTask(c, reason, run, false, run); job != nil {
 		l.retryStop(job, 0)
 	}
 }
@@ -420,14 +420,11 @@ type stopJob struct {
 //
 // The stop of the job is one Stop of c in the Runner: it ends c, when stop is
 // true, and every task below it that still runs.
-func (l *Linker) endTask(c *child, reason string, run *runner.Task, stop bool) (*stopJob, error) {
-	return l.endTaskAs(c, reason, run, stop, run)
-}
-
-// endTaskAs is endTask, with the end that the span of c's life states: the
-// Runner's report of it, or the Linker's own answer about a task that the
-// Runner lost, or nil for an end that the Linker makes with a stop.
-func (l *Linker) endTaskAs(c *child, reason string, run *runner.Task, stop bool, end *runner.Task) (*stopJob, error) {
+//
+// end is the end that the span of c's life states: the Runner's report of it,
+// or the Linker's own answer about a task that the Runner lost, or nil for an
+// end that the Linker makes with a stop.
+func (l *Linker) endTask(c *child, reason string, run *runner.Task, stop bool, end *runner.Task) (*stopJob, error) {
 	l.mu.Lock()
 	if c.closing || c.ended {
 		l.mu.Unlock()

@@ -1099,7 +1099,7 @@ func (l *Linker) reconcile(ctx context.Context) error {
 // running that it no longer serves.
 func (l *Linker) loseLater(c *child) {
 	lost := lostRun(c.id)
-	if job, _ := l.endTaskAs(c, "the Runner no longer holds it", nil, true, &lost); job != nil {
+	if job, _ := l.endTask(c, "the Runner no longer holds it", nil, true, &lost); job != nil {
 		l.retryStop(job, 0)
 	}
 }
