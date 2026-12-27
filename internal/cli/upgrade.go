@@ -55,9 +55,9 @@ In the checkout.
 3. Build the binary: ` + "`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`" + `.
 4. Run ` + "`bin/sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart. Then run ` + "`bin/sealab linker --check`" + `: at an error, do not restart, and take the way out that it gives, with the Linker that runs.
 5. When the file that ` + "`command -v sealab`" + ` names is a copy, and no link to ` + "`bin/sealab`" + `, copy the new one there.
-6. When ` + "`git diff --stat OLD HEAD -- tether`" + ` prints a line, build ` + "`sealab-tether`" + ` again: ` + "`cargo install --locked --path tether`" + ` (` + "`docs/reference/install.md`" + `, "Tethers").
+6. When ` + "`git diff --stat OLD HEAD -- tether`" + ` prints a line, build ` + "`sealab-tether`" + ` again: ` + "`cargo install --locked --path tether`" + ` (` + "`docs/reference/install.md`" + `, "Install").
 7. Build again each image that you built, in the order of ` + "`install.md`" + `, "The images", with all its commands there or in a document that it names, ` + "`go build`" + ` and ` + "`cp`" + ` too, or it gets old files. ` + "`bin/sealab realm show`" + ` prints the images of the root's words, and ` + "`grep -h ^Image= ~/.config/containers/systemd/*.container`" + ` those of the units. An image that you pulled is not yours to build.
-8. Copy ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, with what you had added, such as ` + "`--sealab-tether PATH`" + `.
+8. Copy ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, with what you changed, such as a flag.
 9. For each service of the host, print its unit with ` + "`bin/sealab host unit`" + `, with the options that its file shows, to a new file, and compare the two. When they are the same, keep the file: a new image needs the restart alone. Else take the new one, with what you added, such as ` + "`MemoryMax=`" + `.
 10. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-runner sealab-linker`" + `, and restart each service of the host with a new image or unit. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
 11. Do "The daemons", below.

@@ -732,7 +732,7 @@ Options:
 	taskOutputHelp = `Print what a task printed.
 
 The command prints the task's standard output to standard output, and the end
-of its standard error, the last lines from the host's journal, to standard
+of its standard error, the last lines of its log, to standard
 error. When the Runner cuts standard output, the command reports the
 cut on standard error and exits 1, with or without --follow or --json. With
 --follow, it copies new lines of the log as they arrive and copies standard

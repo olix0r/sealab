@@ -336,11 +336,11 @@ func TestTheUpgradeTopicBuildsTheTetherAsTheDocumentDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, tethers, _ := strings.Cut(string(doc), "\n### Tethers\n")
-	tethers, _, _ = strings.Cut(tethers, "\n### ")
+	_, install, _ := strings.Cut(string(doc), "\n## Install\n")
+	install, _, _ = strings.Cut(install, "\n### ")
 	m := regexp.MustCompile("`(cargo [^`]*)`").FindStringSubmatch(upgradeSteps)
-	if m == nil || !strings.Contains(tethers, "\n"+m[1]+"\n") {
-		t.Errorf("the command %q is not in the part Tethers:\n%s", m, tethers)
+	if m == nil || !strings.Contains(install, "\n"+m[1]+"\n") {
+		t.Errorf("the command %q is not in the part Install:\n%s", m, install)
 	}
 }
 

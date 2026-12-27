@@ -4,14 +4,16 @@
 
 - Linux with systemd, a user manager of systemd for your user, and rootless podman with Quadlet.
 - A range of sub-ids for your user in `/etc/subuid` and `/etc/subgid`, which rootless podman needs.
-- `/usr/bin/podman`, `/usr/bin/journalctl`, `/usr/bin/systemd-cat`, `/usr/bin/cat`, `/usr/bin/mkdir` and `/bin/sh`, at those paths, and `ip` for a service or a task with a network.
-  Each of the first four is the default of a flag of `sealab runner` (`--podman`, `--journalctl`, `--systemd-cat`, `--cat`).
+- `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir` and `/bin/sh`, at those paths, and `ip` for a service or a task with a network.
+  Each of the first two is the default of a flag of `sealab runner` (`--podman`, `--systemd-cat`).
 - Go 1.27, the version that `go.mod` names, or a later one, and `git` for the repository.
-- The network at each build: Go fetches the modules of `go.mod`, and podman fetches a Debian image and Debian's packages.
+- Without Nix, Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `sealab-tether`, which writes the log of each task.
+- The network at each build: Go fetches the modules of `go.mod`, Cargo fetches the crates that `tether/Cargo.lock` names, and podman fetches a Debian image and Debian's packages.
 - A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`), as ext4, XFS, Btrfs and tmpfs can.
+  The Runner does not start where `sealab-tether log --check` fails on its output directory.
 - For the service of a model: its key, and the host's certificate authorities, by default `/etc/ssl/certs/ca-certificates.crt`.
 - For the image for the work alone: a static `jj` ("The images").
-- For tethers alone, which give a task its network: Linux 6.12 or later and, without Nix, `nft`, `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `sealab-tether` ("Tethers").
+- For tethers alone, which give a task its network: Linux 6.12 or later and, without Nix, `nft` and `ip` ("Tethers").
 
 sealab runs on a host with systemd 259 and podman 5.7, and older versions are not tested.
 
@@ -32,11 +34,16 @@ cp images/sealab/sealab.py images/sealab/sealab-agy-login bin/
 podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
 podman build --target lower -t localhost/sealab-base-lower:dev -f images/base/Containerfile bin
 podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
+cargo install --locked --path tether
 mkdir -p ~/.config/containers/systemd
 cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start sealab-runner sealab-linker
 ```
+
+`cargo install` puts `sealab-tether` at `~/.cargo/bin/sealab-tether`, where the unit of the Runner names it.
+Where your Cargo puts the program elsewhere, change the path after `--sealab-tether` in `~/.config/containers/systemd/sealab-runner.container` to the absolute path of the program before the `daemon-reload`.
+The first build fetches the crates that `tether/Cargo.lock` names.
 
 `systemctl start` returns when both programs are ready to serve, because both units have `Notify=true`.
 
@@ -79,32 +86,13 @@ A task gets a network from the *tethers* of its realm: the network reaches only 
 The program `sealab-tether` makes that network, and needs Linux 6.12 or later (`uname -r` shows the version).
 `sealab-tether` calls a rule of a tether an allowance, and the network that it makes an island.
 A task has tethers when its start names no network and its realm holds them.
-A host without `sealab-tether` runs each task of a realm with no tether, and each task that names a network.
-There, a task that needs a tether does not start, and a `realm bind` of the root that adds or changes a tether is refused.
+A host with a kernel before Linux 6.12 has logs and no tethers: it runs each task of a realm with no tether, and each task that names a network.
+There, a task that has tethers does not start.
 
-Without Nix, the host needs `nft` and `ip`, and Rust 1.87 or later with Cargo and a linker (`cc`) to build `sealab-tether` from `tether/`.
-Run this command in the directory of the checkout:
+Without Nix, the host needs `nft` and `ip` for tethers.
+"Install" builds `sealab-tether` and gives the Runner its path, so tethers need no further step.
 
-```
-cargo install --locked --path tether
-```
-
-It puts the binary at `~/.cargo/bin/sealab-tether`, unless your Cargo says another place.
-The first build fetches the crates that `tether/Cargo.lock` names.
-
-Then add `--sealab-tether PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, where PATH is the absolute path of `sealab-tether` on the host, such as `/home/me/.cargo/bin/sealab-tether`.
-Start the Runner again:
-
-```
-systemctl --user daemon-reload
-systemctl --user restart sealab-runner
-```
-
-With Nix, give the option `services.sealab.tetherPackage` the package of this flake, which holds `nft` and `ip`:
-
-```
-services.sealab.tetherPackage = sealab.packages.${pkgs.stdenv.hostPlatform.system}.sealab-tether;
-```
+With Nix, the option `services.sealab.tetherPackage` has the package of this flake by default, which holds `nft` and `ip`.
 
 #### The first tether
 
@@ -120,7 +108,7 @@ bin/sealab realm unbind --tether /web
 
 For HTTPS, the rule of the tether is `out tls to example.com:443`, and the task needs an image that holds certificate authorities, as the base image of `images/base/Containerfile` does.
 
-On a host without `sealab-tether`, such as one with a kernel before Linux 6.12, `docs/reference/realms.md`, "Networks of the host", gives the network that a task can name.
+On a host that makes no tether, such as one with a kernel before Linux 6.12, `docs/reference/realms.md`, "Networks of the host", gives the network that a task can name.
 
 ### An agent with a model
 
@@ -370,7 +358,7 @@ imports = [ sealab.nixosModules.default ];
 services.sealab.enable = true;
 ```
 
-- It makes the account `sealab`, a regular user with its home in `/var/lib/sealab`. `services.sealab.user` names another regular user, which your configuration states. A system user does not serve: journald keeps a journal of its own for a regular user alone, and sealab reads the log of a task from it.
+- It makes the account `sealab`, a regular user with its home in `/var/lib/sealab`. `services.sealab.user` names another regular user, which your configuration states. A system user does not serve: journald keeps a journal of its own for a regular user alone, and `journalctl --user` reads there what the units of sealab say.
 - It gives the account linger and a range of sub-ids, and it turns podman on.
 - It places the unit `sealab-apply` where every user manager reads it, with a condition that holds for the account alone. The unit links the unit files of the Linker and the Runner in the home of the account. The account's own user manager runs all three, and no part of sealab runs as root.
 - It takes the same description, in the same options, but for `skill` ("The skill of an agent of the host").
@@ -401,7 +389,7 @@ in
 ```
 
 `sealab.homeModules.default` is the module of home-manager, `sealab.packages` holds the packages, and `sealab.lib` holds `fragments` and `shellImage`.
-`sealab.packages.sealab-tether` holds `sealab-tether`, with the `nft` and the `ip` that it runs: give it to `services.sealab.tetherPackage` ("Tethers").
+`sealab.packages.sealab-tether` holds `sealab-tether`, with the `nft` and the `ip` that it runs: it is the default of `services.sealab.tetherPackage`.
 `pkgs` is a nixpkgs with the Go that `go.mod` names: today the unstable channel alone holds it, and `flake.lock` names a revision that builds.
 
 ### A description of the root
@@ -413,7 +401,7 @@ A service is a daemon in a realm, and the options state one with the members of 
 |---|---|
 | `images.WORD` | A word of the root for an image, from a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one. The image has a name that begins with a host, such as `localhost/NAME`, and a stated `tag` |
 | `networks.WORD`, `devices.WORD` | A word of the root for a network or a device, with its source of the host |
-| `tethers."/PATH"` | A tether of the root, with its rules, with `;` between two. It needs `services.sealab.tetherPackage` |
+| `tethers."/PATH"` | A tether of the root, with its rules, with `;` between two. |
 | `directories.NAME` | A volume of a directory of the host |
 | `services."/PATH"` | A service of the root, with the local path `./REALM/NAME` that leads down to its daemon |
 | `realms.NAME` | A realm below the root |
@@ -446,12 +434,12 @@ The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry ser
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
 
-With `services.sealab.tetherPackage = sealab.packages.x86_64-linux.sealab-tether;`, the service reaches the host of its provider and no other, through a tether; without it, the service has the network `inet`, which is the whole connection of the host.
+The service reaches the host of its provider and no other, through a tether.
+A tether needs Linux 6.12 or later, so the daemon of a fragment starts on no older kernel.
 
 - The same holds for each service of a fragment, and for `git` when you state its rules (below). The tether of the service `NAME` is `/net/NAME` of the root, that of the renewal of a login is `/net/NAME-login`, and `sealab realm show` prints their rules.
-- **A daemon that is there keeps its network**, on a host that had it before `sealab-tether` was set, or before the fragments stated a tether: a switch gives the realm the tether and leaves the daemon. The journal of `sealab-apply` names each such daemon, with the command that replaces it. `antigravity` has two: its service, and `renew` in `svc/antigravity-login`.
-- When you take `sealab-tether` away again, replace each such daemon in the same way: a daemon made with a tether starts no task without `sealab-tether`.
-- With `sealab-tether`, the inference fragments give the root no word for a network. State each one that a realm of your own takes, in `services.sealab.networks` (`docs/reference/realms.md`, "Networks of the host").
+- **A daemon that is there keeps its network**, on a host that had it before the module had `sealab-tether`, or before the fragments stated a tether: a switch gives the realm the tether and leaves the daemon. The journal of `sealab-apply` names each such daemon, with the command that replaces it. `antigravity` has two: its service, and `renew` in `svc/antigravity-login`.
+- The inference fragments give the root no word for a network. State each one that a realm of your own takes, in `services.sealab.networks` (`docs/reference/realms.md`, "Networks of the host").
 
 The fragment `openai` states the inference service for OpenAI in the same form, for the harness Codex (`docs/reference/inference.md`, "The OpenAI service"):
 
@@ -525,8 +513,8 @@ The fragment `git` states the git service for one remote, so that a task with no
 - `secret` is a directory of the host that holds the private key of SSH in the file `key`, of mode 0600, and the remote's host key in the file `known_hosts` (`docs/reference/git.md`, "The key of SSH"). A remote that needs no key, such as a public one over HTTPS, takes no `secret`. The service takes no other credential: put no password and no token in the URL, because each value of the description is in the store, and the fragment refuses a URL with a password, and a URL of HTTP with a user part.
 - `state` is a directory of the host for the service's copy of the remote. Make it before the switch, with `install -d -m 700`: a switch makes no directory of the host. A `state` or a `secret` that is not there ends the unit before it makes a daemon, also the daemons of the other fragments. Each use of the fragment has a `state` of its own.
 - `allow` holds the patterns of the refs that a task may push. With none, the service pushes no ref.
-- `tether` holds the rules that reach the remote, with `;` between two, such as `tether = "out tls to example.org:443"`, or `"out tcp to example.org:22"` for a remote over SSH. It needs `services.sealab.tetherPackage`, and the build fails without it. A remote can redirect git to another host, and then both need a rule: `https://tangled.org` does. `sealab task output --tether` of the daemon's task names each host that it was refused.
-- `network` is the word of the root for a network that reaches the remote, by default the one that each fragment uses without `sealab-tether`. The service has it when you state no `tether`, also with `sealab-tether`. For a remote on the host itself, state a word of a network with the option `-T,22` (`docs/reference/realms.md`, "Networks of the host").
+- `tether` holds the rules that reach the remote, with `;` between two, such as `tether = "out tls to example.org:443"`, or `"out tcp to example.org:22"` for a remote over SSH. It needs Linux 6.12 or later on the host. A remote can redirect git to another host, and then both need a rule: `https://tangled.org` does. `sealab task output --tether` of the daemon's task names each host that it was refused.
+- `network` is the word of the root for a network that reaches the remote, by default `inet`. The service has it when you state no `tether`. For a remote on the host itself, state a word of a network with the option `-T,22` (`docs/reference/realms.md`, "Networks of the host").
 - `name` is the name of the service, by default `git`, and `realm` the name of its realm below `svc`, by default the same. A name of a service with a dot or an upper-case letter is no name of a realm, so give `realm` beside it. `anthropic` takes the two in the same way.
 
 A switch then makes the realm `svc/git` with a daemon that serves `git`, gives the root the service `/git`, and gives the root the words `git`, for the image of the service, and `work`, for the image of the agents with `git`, `jj` and `patch`. Without `tether` and `network`, the root also gets that default word.
@@ -756,6 +744,7 @@ rm ~/.config/containers/systemd/sealab-svc-anthropic.container
 systemctl --user stop sealab-linker sealab-runner
 rm ~/.config/containers/systemd/sealab-runner.container ~/.config/containers/systemd/sealab-linker.container
 systemctl --user daemon-reload
+cargo uninstall sealab-tether
 rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state
 ```
 

@@ -105,15 +105,14 @@ func (r *Runner) tetherUnit(in StartInput, facts, log *os.File) *TetherUnit {
 	}
 }
 
-// startFactsLogger starts the logger of the facts of the task id's tethers, and
-// returns the end of writing of its pipe, which the caller closes. Its
-// identifier has a "-", which no task's id has.
-func (r *Runner) startFactsLogger(ctx context.Context, id string) (*os.File, error) {
+// startFactsLogger starts the logger of the facts of the task id's tethers in
+// slice, and returns the end of writing of its pipe, which the caller closes.
+func (r *Runner) startFactsLogger(ctx context.Context, id, slice string) (*os.File, error) {
 	read, write, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	err = r.Manager.StartLogger(ctx, r.names.tetherLogger(id), r.names.top(), "tether-"+id, r.Cat, read)
+	err = r.startLogger(ctx, r.names.tetherLogger(id), slice, id, StreamTether, read)
 	read.Close()
 	if err != nil {
 		write.Close()

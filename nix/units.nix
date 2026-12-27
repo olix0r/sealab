@@ -246,12 +246,8 @@ let
       lib.concatMapStrings (program: "--${program} ${hostProgram program} ") [
         "podman"
         "systemd-cat"
-        "cat"
-        "journalctl"
       ]
     )
-    # sealab-tether is no program of the host: its package is in the store.
-    + lib.optionalString (cfg.tetherPackage != null) "--sealab-tether ${cfg.tetherPackage}/bin/sealab-tether "
     # The unit loads this image before it starts the Runner, and starts the
     # Runner again when the image is new.
     + lib.optionalString cfg.sealabImage "--sealab-image ${fullName cfg.image} "
@@ -261,6 +257,8 @@ let
   linkerText = unitText "sealab-linker.container" { };
   runnerText = unitText "sealab-runner.container" {
     "Exec=runner " = "Exec=runner ${runnerFlags}";
+    # sealab-tether is no program of the host: its package is in the store.
+    "%h/.cargo/bin/sealab-tether" = "${cfg.tetherPackage}/bin/sealab-tether";
   };
   # The two units start again when this changes, and not when a path of the
   # store changes that holds the same text.
@@ -299,10 +297,6 @@ let
 in
 rec {
   assertions = [
-    {
-      assertion = cfg.tetherPackage != null || (cfg.tethers == { } && lib.all (r: r.realm.tethers == [ ]) stated);
-      message = "services.sealab: the description states a tether, and `sealab-tether` makes its network: set `services.sealab.tetherPackage`.";
-    }
     {
       assertion = lib.all (text: rules text != "") (lib.attrValues cfg.tethers);
       message = "services.sealab.tethers: a tether holds one rule or more.";

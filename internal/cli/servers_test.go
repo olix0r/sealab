@@ -104,7 +104,7 @@ func TestTheRunnerTakesTheNameOfItsSealabImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := func(more ...string) []string {
-		return append([]string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir()}, more...)
+		return append([]string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether"}, more...)
 	}
 	for want, more := range map[string][]string{"": nil, "localhost/sealab:dev": {"--sealab-image", "localhost/sealab:dev"}} {
 		r, _, _, err := parseRunner(args(more...), io.Discard, io.Discard)
@@ -128,7 +128,7 @@ func TestTheRunnerTakesThePathOfItsCertificates(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := func(more ...string) []string {
-		return append([]string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir()}, more...)
+		return append([]string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether"}, more...)
 	}
 	for _, c := range []struct {
 		more []string
@@ -160,7 +160,14 @@ type bare struct {
 	runner.Watcher
 }
 
-func (bare) Ask(context.Context, string, []string) ([]byte, error) { return []byte("no\n"), nil }
+// Ask answers "ok" to the check of the logs, whose argument before the last is
+// the path of sealab-tether, and "no" to each question for a file.
+func (bare) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
+	if len(argv) > 1 && argv[len(argv)-2] == "/opt/tether" {
+		return []byte("ok\n"), nil
+	}
+	return []byte("no\n"), nil
+}
 
 func (bare) Watch(context.Context, func(string) bool) (runner.Subscription, error) {
 	return runner.Subscription{}, errors.New("no systemd")
@@ -183,7 +190,7 @@ func TestTheRunnerSaysOnceThatTheHostLacksItsCertificates(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "absent", "x.sock")
 	// The Runner's own goroutines log to stderr while the command ends.
 	var stderr syncBuffer
-	Run([]string{"runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--ca-file", "/opt/ca.crt"}, strings.NewReader(""), io.Discard, &stderr, noEnv)
+	Run([]string{"runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether", "--ca-file", "/opt/ca.crt"}, strings.NewReader(""), io.Discard, &stderr, noEnv)
 	if errb := stderr.String(); strings.Count(errb, "/opt/ca.crt") != 1 {
 		t.Errorf("stderr %q", errb)
 	}
@@ -213,7 +220,7 @@ func TestTheRunnerDoesNotStartWithoutItsSealabImage(t *testing.T) {
 	// No socket can be in a directory that is not there, so a Runner that
 	// goes on ends too.
 	socket := filepath.Join(t.TempDir(), "absent", "x.sock")
-	code, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-image", "localhost/sealab:dev")
+	code, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether", "--sealab-image", "localhost/sealab:dev")
 	if code == 0 || !strings.Contains(errb, "the host does not show the image localhost/sealab:dev") {
 		t.Errorf("exit %d, stderr %q", code, errb)
 	}
@@ -231,11 +238,14 @@ func TestTheRunnerRefusesBothNamesOfSealabTether(t *testing.T) {
 	}
 }
 
-// The paths of the Runner's programs are flags, each with its default.
-func TestTheRunnerHasTheFlagsOfCatAndJournalctl(t *testing.T) {
-	code, out, _ := run("runner", "--help")
-	if code != 0 || !strings.Contains(out, `(default "/usr/bin/cat")`) || !strings.Contains(out, `(default "/usr/bin/journalctl")`) {
-		t.Fatalf("exit %d, help %s", code, out)
+// The Runner reads each log from its file, so it takes no path of cat and of
+// journalctl: each flag is refused as any unknown flag is.
+func TestTheRunnerRefusesTheFlagsOfCatAndJournalctl(t *testing.T) {
+	for _, name := range []string{"cat", "journalctl"} {
+		code, _, errb := run("runner", "--"+name, "/usr/bin/"+name)
+		if want := "flag provided but not defined: -" + name; code == 0 || !strings.Contains(errb, want) {
+			t.Errorf("--%s: exit %d, stderr %q, want %q", name, code, errb, want)
+		}
 	}
 }
 
@@ -246,10 +256,54 @@ func TestTheRunnerRefusesARelativePathOfAProgram(t *testing.T) {
 	if err := os.Chmod(output, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"--podman", "--systemd-cat", "--cat", "--journalctl", "--sealab-tether", "--rasta"} {
+	for _, name := range []string{"--podman", "--systemd-cat", "--sealab-tether", "--rasta"} {
 		code, _, errb := run("runner", "--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), name, "bin/x")
 		if want := name + ` "bin/x" is not an absolute path`; code != 1 || !strings.Contains(errb, want) {
 			t.Errorf("%s: exit %d, stderr %q, want %q", name, code, errb, want)
 		}
+	}
+}
+
+// Every Runner writes its logs with sealab-tether, so it does not start without
+// the path.
+func TestTheRunnerDoesNotStartWithoutSealabTether(t *testing.T) {
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errb := run("runner", "--socket", "/x.sock", "--output", output, "--realms", t.TempDir())
+	for _, want := range []string{"every install needs sealab-tether", "docs/reference/install.md"} {
+		if code != 1 || !strings.Contains(errb, want) {
+			t.Errorf("exit %d, stderr %q, want %q", code, errb, want)
+		}
+	}
+}
+
+// uncheckable is a user manager on whose host the check of the logs fails.
+type uncheckable struct{ userManager }
+
+func (uncheckable) Ask(context.Context, string, []string) ([]byte, error) {
+	return []byte("1\nsealab-tether log: cannot free blocks\n"), nil
+}
+
+func (uncheckable) Close() error { return nil }
+
+// A Runner whose output directory cannot hold a log does not start, and says
+// what sealab-tether said.
+func TestTheRunnerDoesNotStartWhenTheCheckOfTheLogsFails(t *testing.T) {
+	old := newUserManager
+	t.Cleanup(func() { newUserManager = old })
+	newUserManager = func(string) (userManager, error) { return uncheckable{}, nil }
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(t.TempDir(), "runner.sock")
+	code, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether")
+	if code != 1 || !strings.Contains(errb, "the Runner does not start") || !strings.Contains(errb, "cannot free blocks") {
+		t.Fatalf("exit %d, stderr %q", code, errb)
+	}
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Errorf("the socket: %v", err)
 	}
 }

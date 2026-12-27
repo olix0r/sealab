@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -189,7 +189,7 @@ func tetherStart(t *testing.T) (bus *wireBus, r *Runner) {
 		return []byte(strings.Repeat("directory\n", len(argv)-slices.Index(argv, "--")-1))
 	}
 	r = &Runner{Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: t.TempDir(), Output: t.TempDir(),
-		SystemdCat: "/usr/bin/systemd-cat", Cat: "/usr/bin/cat"}
+		SystemdCat: "/usr/bin/systemd-cat"}
 	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -259,9 +259,13 @@ func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
 		t.Fatalf("Start answered %d %s", w.Code, w.Body)
 	}
 	task := bus.callOf(t, "sealab-realm-ab12.service")
-	for _, name := range []string{"Wants", "After"} {
-		if got := prop(task.props, name); !reflect.DeepEqual(got, []string{"sealab-tether-ab12.service"}) {
-			t.Errorf("the task's %s is %v", name, got)
+	loggers := []string{"sealab-log-ab12.service", "sealab-tetherlog-ab12.service"}
+	for name, want := range map[string][]string{
+		"Wants": {"sealab-tether-ab12.service"},
+		"After": append(slices.Clone(loggers), "sealab-tether-ab12.service"),
+	} {
+		if got := prop(task.props, name); !reflect.DeepEqual(got, want) {
+			t.Errorf("the task's %s is %v, want %v", name, got, want)
 		}
 	}
 	for _, name := range []string{"BindsTo", "Requires"} {
@@ -310,7 +314,12 @@ func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
 			t.Errorf("the network unit's %s is %#v, want %#v", name, got, want)
 		}
 	}
-	for _, name := range []string{"Wants", "BindsTo", "Requires", "After"} {
+	// The unit of the network prints into the log, so it too ends before the
+	// loggers do.
+	if got := prop(tether, "After"); !reflect.DeepEqual(got, loggers) {
+		t.Errorf("the network unit's After is %v, want %v", got, loggers)
+	}
+	for _, name := range []string{"Wants", "BindsTo", "Requires"} {
 		if got := prop(tether, name); got != nil {
 			t.Errorf("the network unit has %s %v", name, got)
 		}
@@ -345,8 +354,25 @@ func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
 	if got := fileOf(t, facts.props, "StandardInputFileDescriptor"); got != out || out == log {
 		t.Errorf("the network unit's standard output is %s, its logger reads %s, and the task's %s", out, got, log)
 	}
-	if got := prop(facts.props, "SyslogIdentifier"); got != "tether-ab12" {
-		t.Errorf("the logger of the facts has the identifier %v", got)
+	// Each logger is sealab-tether's on its own file, in the slice of the task's
+	// realm. A stop sends it no signal that ends it, so that it writes what its
+	// pipe holds, and kills it after a bound.
+	for name, c := range map[string]struct {
+		call wireCall
+		file string
+	}{"the log": {logger, "ab12.log"}, "the facts": {facts, "ab12.facts"}} {
+		argv, _ := execOf(t, c.call.props, "ExecStartEx")
+		if want := []string{"/opt/sealab-tether", "log", "--keep", "16777216", filepath.Join(r.Output, c.file)}; !slices.Equal(argv, want) {
+			t.Errorf("the logger of %s runs %q, want %q", name, argv, want)
+		}
+		for prop_, want := range map[string]any{
+			"Slice": "sealab-realm-ab12.slice", "KillSignal": int32(syscall.SIGCONT),
+			"TimeoutStopUSec": uint64(2000000), "StandardOutput": "journal", "StandardError": "journal",
+		} {
+			if got := prop(c.call.props, prop_); !reflect.DeepEqual(got, want) {
+				t.Errorf("the logger of %s has %s %#v, want %#v", name, prop_, got, want)
+			}
+		}
 	}
 }
 
@@ -494,33 +520,21 @@ func TestAStartRefusesAnIDWhoseTethersAreNotYetRemoved(t *testing.T) {
 	}
 }
 
-// The facts of a task are the lines that the logger of its tethers holds, but
-// for the line that sealab-tether says when it is ready. They are read as the log is.
+// The facts of a task are the file of the logger of its tethers. They are read
+// as the log is, and the line "ready" of a log stays.
 func TestOutputOfTheTetherStreamGivesTheFactsAsTheLogIsRead(t *testing.T) {
-	j := newFakeJournal()
-	for _, line := range []string{"ready", "open a", "refuse b"} {
-		j.say(line)
-	}
-	_, _, sock := logRunner(t, 100, j)
+	_, _, sock, out := logRunner(t, 100)
+	appendLog(t, out, "a.facts", "ready\nopen a\nrefuse b\n")
+	appendLog(t, out, "a.log", "ready\n")
 	for _, c := range []struct{ body, want string }{
 		{`{"id":"a","stream":"tether"}`, "open a\nrefuse b\n"},
 		{`{"id":"a","stream":"tether","lines":1}`, "refuse b\n"},
 		{`{"id":"a","stream":"tether","lines":3}`, "open a\nrefuse b\n"},
-		// The log keeps such a line.
-		{`{"id":"a","stream":"stderr"}`, "ready\nopen a\nrefuse b\n"},
+		{`{"id":"a","stream":"stderr"}`, "ready\n"},
 	} {
-		resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(c.body))
-		got, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil || string(got) != c.want || resp.ContentLength != int64(len(got)) {
-			t.Errorf("%s: answer %d with %q, length %d, %v; want %q", c.body, resp.StatusCode, got, resp.ContentLength, err, c.want)
+		if got := answerOf(t, sock, c.body); got != c.want {
+			t.Errorf("%s: %q, want %q", c.body, got, c.want)
 		}
-		if _, ok := resp.Header[OutputDroppedHeader]; ok {
-			t.Errorf("%s: the answer has the header %s", c.body, OutputDroppedHeader)
-		}
-	}
-	if got := j.argvOf(0); got[len(got)-1] != "_SYSTEMD_USER_UNIT=sealab-tetherlog-a.service" {
-		t.Errorf("the facts are read with %q", got)
 	}
 	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"tether","from":1}`))
 	defer resp.Body.Close()
@@ -529,44 +543,24 @@ func TestOutputOfTheTetherStreamGivesTheFactsAsTheLogIsRead(t *testing.T) {
 	}
 }
 
-// A follow gives each fact as it comes, and the line of sealab-tether's readiness also
-// when it comes after the call.
-func TestAFollowOfTheTetherStreamGivesEachFactAndEndsWithTheTask(t *testing.T) {
-	j := newFakeJournal()
-	_, m, sock := logRunner(t, 0, j)
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"tether","follow":true}`))
-	defer resp.Body.Close()
-	j.say("ready")
-	j.say("open a")
-	b := make([]byte, 7)
-	if _, err := io.ReadFull(resp.Body, b); err != nil || string(b) != "open a\n" {
-		t.Fatalf("the follow gave %q, %v", b, err)
-	}
-	m.over.Store(true)
-	if rest, err := io.ReadAll(resp.Body); err != nil || len(rest) != 0 {
-		t.Fatalf("the follow ended with %q, %v", rest, err)
-	}
-}
-
 // The facts name what a task reached, so they have the readers of its other
 // streams: the realm of its maker reads them, and a realm outside gets the
-// answer for a task that does not exist, with no read of the journal.
+// answer for a task that does not exist.
 func TestTheFactsHaveTheReadersOfTheLog(t *testing.T) {
-	j := newFakeJournal()
-	j.say("open secret")
 	m := &endable{fakeManager: newFake()}
-	m.readAnswer = j.read
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir(), Journalctl: "/usr/bin/journalctl"}
+	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}
 	m.add("/maker", "sealab task", "active")
 	m.add("/maker/a", "sealab task", "active")
 	m.add("/other", "sealab task", "active")
 	printed(t, r.Output, "a", nil)
+	appendLog(t, r.Output, "a.log", "open secret\n")
+	appendLog(t, r.Output, "a.facts", "open secret\n")
 	h := service.Handler(r.Services()...)
 	outside := servicetest.Serve(h, "/other", "POST", outputPath, `{"id":"a","stream":"tether"}`)
 	absent := servicetest.Serve(h, "/other", "POST", outputPath, `{"id":"nobody","stream":"tether"}`)
 	wantCode(t, outside, service.NotFound)
-	if outside.Body.String() != absent.Body.String() || len(j.argvs) != 0 {
-		t.Fatalf("outside: %s, absent: %s, reads: %q", outside.Body, absent.Body, j.argvs)
+	if outside.Body.String() != absent.Body.String() {
+		t.Fatalf("outside: %s, absent: %s", outside.Body, absent.Body)
 	}
 	for _, stream := range []string{"stderr", "tether"} {
 		w := servicetest.Serve(h, "/maker", "POST", outputPath, `{"id":"a","stream":"`+stream+`"}`)
@@ -578,12 +572,9 @@ func TestTheFactsHaveTheReadersOfTheLog(t *testing.T) {
 
 // A task that had no tether has no logger of facts, and so no facts.
 func TestOutputOfTheTetherStreamOfATaskWithNoneIsEmpty(t *testing.T) {
-	_, _, sock := logRunner(t, 0, newFakeJournal())
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"tether"}`))
-	defer resp.Body.Close()
-	got, err := io.ReadAll(resp.Body)
-	if err != nil || resp.StatusCode != http.StatusOK || len(got) != 0 {
-		t.Fatalf("answer %d with %q, %v", resp.StatusCode, got, err)
+	_, _, sock, _ := logRunner(t, 0)
+	if got := answerOf(t, sock, `{"id":"a","stream":"tether"}`); got != "" {
+		t.Fatalf("answer %q", got)
 	}
 }
 

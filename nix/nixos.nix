@@ -94,7 +94,7 @@ in
         packages = [ cfg.package ];
       }
       # A regular user: journald keeps a journal of its own for a regular
-      # user alone, and the Runner reads the log of a task from it.
+      # user alone, and `journalctl --user` reads there what the units of sealab say.
       (lib.mkIf (cfg.user == "sealab") {
         isNormalUser = true;
         group = "sealab";

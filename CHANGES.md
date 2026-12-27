@@ -9,6 +9,41 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a task's log is in a file that `sealab-tether log` writes, and not in the journal
+
+### New
+
+A task's log and the facts of its tethers are files in the Runner's output directory, and `sealab task output` reads them there.
+A task that prints fast no longer makes a task of another realm lose log lines.
+The logger of a task runs in the slice of the task's realm, so its work counts toward the limits of the realm.
+Each log keeps its last 16 MiB.
+A blank line and a `\r` at the end of a line come back as the task wrote them.
+Every install needs `sealab-tether`, and a Runner with no path for it, or whose output directory fails `sealab-tether log --check`, does not start.
+
+### Do
+
+By hand, the host needs Rust 1.87 or later with Cargo and a linker (`cc`).
+Before you restart the Runner, run `cargo install --locked --path tether` in the checkout, and copy `units/sealab-runner.container` to `~/.config/containers/systemd/`.
+The unit names `~/.cargo/bin/sealab-tether`: where your Cargo puts the program elsewhere, change that path in the unit.
+Add again each change of your own to the unit, such as a flag.
+With Nix, remove a line that sets `services.sealab.tetherPackage` to null: the option has the package as its default.
+With Nix, each fragment of an inference service now gives its service a tether to its provider, also where you set no `services.sealab.tetherPackage`.
+A tether needs Linux 6.12 or later: on an older kernel, a new daemon of such a fragment does not start.
+A daemon that is there keeps its network: `journalctl --user -u sealab-apply` names each one, with the command that replaces it.
+A realm of your own that takes `inet` needs `services.sealab.networks.inet = "pasta:--map-guest-addr,none";`, because these fragments no longer give the root that word.
+`sealab task output` shows no log of a task that started before the restart: read it with `journalctl --user -t ID`, or before the restart.
+
+### Stop using
+
+`journalctl --user -t ID` shows no log of a task that starts after the restart: use `sealab task output ID`.
+The flags `--cat` and `--journalctl` of the Runner are gone, and the Runner refuses them: remove them from your unit.
+
+### Going back
+
+Install the older version and its unit of the Runner.
+The older Runner reads logs from the journal, so it shows no log of a task that ran under this version.
+It does not remove the log files of those tasks, which stay in the output directory.
+
 ## 2026-12-27: the module of Nix has options for the image sealab and the certificates
 
 ### New

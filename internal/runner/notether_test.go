@@ -67,7 +67,7 @@ func TestAStartWithNoTetherMakesTheUnitsOfATaskWithNone(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := &Runner{Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", Realms: realms, Output: output,
-				SystemdCat: "/usr/bin/systemd-cat", Cat: "/usr/bin/cat", Journalctl: "/usr/bin/journalctl"}
+				SystemdCat: "/usr/bin/systemd-cat", SealabTether: "/opt/sealab-tether"}
 			body, err := json.Marshal(c.in)
 			if err != nil {
 				t.Fatal(err)

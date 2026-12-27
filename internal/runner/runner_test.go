@@ -71,11 +71,6 @@ type fakeManager struct {
 	// copy stays open, as systemd's does.
 	keepStderr bool
 	stderrs    map[string]*os.File
-	// reads lists the argv of each Read, and readAnswer, when set, gives the
-	// reader of a Read: the bytes that a test sets for an argv. A Read with
-	// no readAnswer gives no byte.
-	reads      [][]string
-	readAnswer func(ctx context.Context, argv []string) io.ReadCloser
 	// usage answers Usage for the units that it holds; usageReads lists
 	// the names of each Usage. usageLate makes Usage wait until its context
 	// ends and answer what it holds then.
@@ -149,11 +144,12 @@ func (f *fakeManager) Start(_ context.Context, unit, slice, description string, 
 
 // loggerCall is what a logger was started with.
 type loggerCall struct {
-	slice, identifier, cat string
-	input                  *os.File
+	slice string
+	argv  []string
+	input *os.File
 }
 
-func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier, cat string, input *os.File) error {
+func (f *fakeManager) StartLogger(_ context.Context, unit, slice string, argv []string, input *os.File) error {
 	if f.loggerErr != nil {
 		return f.loggerErr
 	}
@@ -164,7 +160,7 @@ func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier, ca
 	if err != nil {
 		return err
 	}
-	f.loggers[unit] = loggerCall{slice: slice, identifier: identifier, cat: cat, input: cp}
+	f.loggers[unit] = loggerCall{slice: slice, argv: argv, input: cp}
 	f.order = append(f.order, unit)
 	return nil
 }
@@ -252,10 +248,6 @@ func (f *fakeManager) Read(ctx context.Context, _ string, argv []string) (io.Rea
 			return nil, err
 		}
 		return io.NopCloser(bytes.NewReader(out)), nil
-	}
-	f.reads = append(f.reads, argv)
-	if f.readAnswer != nil {
-		return f.readAnswer(ctx, argv), nil
 	}
 	return io.NopCloser(strings.NewReader("")), nil
 }
@@ -422,6 +414,7 @@ func TestStartMakesTheSliceThenTheRunNamedByThePath(t *testing.T) {
 			"/usr/bin/podman", "rm", "--force", "--ignore", "--volumes", "--time=10",
 			"--", "sealab-task-cd34",
 		},
+		After: []string{"sealab-log-cd34.service"},
 	}
 	got := f.started["sealab-realm-ab12-cd34.service"]
 	// The task's standard error is the pipe of its logger, whatever else.

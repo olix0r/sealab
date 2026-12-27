@@ -954,14 +954,19 @@ func (l *taskRows) readLines(want []int) (lines map[string]string, left, failed 
 	return lines, left, failed
 }
 
-// lastLineOf reads the last line of a task's standard error with one call of
-// Output: no follow, and no second try.
+// logLines is the last lines that a list asks of a log. The log can end in
+// blank lines, so one line is not enough; a log that ends in logLines of them
+// shows no line.
+const logLines = 64
+
+// lastLineOf reads the last line of a task's standard error that holds a rune
+// to show, with one call of Output: no follow, and no second try.
 func (c *client) lastLineOf(id string) (string, error) {
 	sock, err := c.socket()
 	if err != nil {
 		return "", err
 	}
-	body, _ := json.Marshal(map[string]any{"task": id, "stream": "stderr", "lines": 1})
+	body, _ := json.Marshal(map[string]any{"task": id, "stream": "stderr", "lines": logLines})
 	tasks, err := c.system(taskService)
 	if err != nil {
 		return "", err

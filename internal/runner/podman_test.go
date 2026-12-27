@@ -48,6 +48,7 @@ type podmanEnv struct {
 
 func testPodman(t *testing.T) *podmanEnv {
 	t.Helper()
+	program := testProgram(t)
 	podman, err := exec.LookPath("podman")
 	if err != nil {
 		t.Skip("podman is missing")
@@ -62,7 +63,7 @@ func testPodman(t *testing.T) *podmanEnv {
 	n := hostNames(t, m)
 	// The output is on a tmpfs here, where it counts against a task's
 	// memory. No test here gives a task a memory limit and much output.
-	r := &Runner{Manager: m, Podman: podman, Realms: t.TempDir(), Watcher: m, Output: t.TempDir(), Cat: "/usr/bin/cat", Journalctl: "/usr/bin/journalctl", names: n}
+	r := &Runner{Manager: m, Podman: podman, Realms: t.TempDir(), Watcher: m, Output: t.TempDir(), SealabTether: program, names: n}
 	if cat, err := exec.LookPath("systemd-cat"); err == nil {
 		r.SystemdCat = cat
 	}
@@ -505,8 +506,8 @@ func (e *podmanEnv) outputOf(t *testing.T, id string) []byte {
 }
 
 // errorUntil returns what Output answers for the standard error of the task id
-// once ok holds of it, or what it answers after 10 s: a line reaches the journal
-// a moment after the task writes it.
+// once ok holds of it, or what it answers after 10 s: a line reaches the file
+// of the log a moment after the task writes it.
 func (e *podmanEnv) errorUntil(t *testing.T, id string, ok func(string) bool) []byte {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -536,7 +537,7 @@ func (e *podmanEnv) streamOf(t *testing.T, id, stream string) []byte {
 
 // What a task printed on standard output is that stream's output, byte for byte
 // and in the order of the writes, and the journal holds none of it. Its log is
-// the lines that its logger gave the journal.
+// the file that its logger wrote.
 func TestTheOutputOfARunIsWhatItPrintedAndTheJournalHasNone(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
@@ -550,6 +551,9 @@ func TestTheOutputOfARunIsWhatItPrintedAndTheJournalHasNone(t *testing.T) {
 	if got, want := e.errorOf(t, id, "err-"+id+"\n"), "err-"+id+"\n"; string(got) != want {
 		t.Fatalf("standard error %q, want %q", got, want)
 	}
+	if got, err := os.ReadFile(filepath.Join(e.output, id+logSuffix)); err != nil || string(got) != "err-"+id+"\n" {
+		t.Errorf("the file of the log holds %q (%v)", got, err)
+	}
 	run, _ := e.get(t, id)
 	if run.OutputKept != int64(len(want)) || run.OutputDropped != 0 || run.Reason != ReasonSelf {
 		t.Fatalf("Get gives %+v", run)
@@ -561,7 +565,7 @@ func TestTheOutputOfARunIsWhatItPrintedAndTheJournalHasNone(t *testing.T) {
 		}
 	}
 	e.stop(t, id)
-	for _, name := range []string{id} {
+	for _, name := range []string{id, id + logSuffix} {
 		if _, err := os.Stat(filepath.Join(e.output, name)); !os.IsNotExist(err) {
 			t.Errorf("the file %s of a cleared run: %v", name, err)
 		}

@@ -327,6 +327,40 @@ func TestTheLinkersUnitRunsTheLinkerOnTheDirectoriesThatItMounts(t *testing.T) {
 	}
 }
 
+// The Runner's unit runs the Runner with arguments that the Runner takes, as it
+// ships: the path of sealab-tether is the one at which "cargo install --locked
+// --path tether" puts the program.
+func TestTheRunnersUnitGivesTheRunnerSealabTetherWhereCargoPutsIt(t *testing.T) {
+	data, err := os.ReadFile("../../units/sealab-runner.container")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	// The specifiers of systemd in the unit.
+	specifiers := strings.NewReplacer("%t", dir, "%S", dir, "%h", "/home/me")
+	var argv []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, "Exec="); ok {
+			argv = shellWords(t, specifiers.Replace(value))
+		}
+	}
+	if len(argv) == 0 || argv[0] != "runner" {
+		t.Fatalf("the unit runs %q", argv)
+	}
+	for _, p := range []string{"sealab/realms", "sealab/output"} {
+		if err := os.MkdirAll(filepath.Join(dir, p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _, _, err := parseRunner(argv[1:], io.Discard, io.Discard)
+	if err != nil {
+		t.Fatalf("the Runner refuses the unit's arguments %q: %v", argv[1:], err)
+	}
+	if want := "/home/me/.cargo/bin/sealab-tether"; r.SealabTether != want {
+		t.Errorf("the unit gives the program %q, want %q", r.SealabTether, want)
+	}
+}
+
 func TestALinkerNeedsADirectoryOfServices(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "realms"), 0o700)

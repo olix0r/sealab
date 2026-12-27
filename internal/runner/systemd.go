@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -39,9 +40,15 @@ const (
 	// ends within two seconds of SIGTERM.
 	tetherStepTimeout = 5 * time.Second
 
+	// loggerStepTimeout bounds each step of the stop of a logger's unit, which
+	// begins when the units that write its pipe have ended: the wait for the
+	// end of its input, and SIGKILL.
+	loggerStepTimeout = 2 * time.Second
+
 	// stopTimeout bounds the wait for the units of a slice to leave their
 	// active states and to unload. It is longer than the six steps that
-	// stopStepTimeout bounds and the five of tetherStepTimeout, so that a unit ends before the wait does, even
+	// stopStepTimeout bounds, the five of tetherStepTimeout and the two of
+	// loggerStepTimeout, so that a unit ends before the wait does, even
 	// when every step times out. The units below a slice stop at once, so
 	// the bound does not grow with their number.
 	stopTimeout = 2 * time.Minute
@@ -293,6 +300,7 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 		)
 	}
 	aux := []auxUnit{}
+	after := cmd.After
 	if i := cmd.Tethers; i != nil {
 		// Wants and not BindsTo or Requires: with one of those, a network
 		// that does not start leaves a unit that never runs. systemd unloads
@@ -300,9 +308,12 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 		// that exited with status 0.
 		props = append(props,
 			property{"Wants", dbus.MakeVariant([]string{i.Name})},
-			property{"After", dbus.MakeVariant([]string{i.Name})},
 		)
-		aux = append(aux, auxUnit{i.Name, tetherProperties(slice, i)})
+		after = append(slices.Clone(after), i.Name)
+		aux = append(aux, auxUnit{i.Name, tetherProperties(slice, i, cmd.After)})
+	}
+	if len(after) > 0 {
+		props = append(props, property{"After", dbus.MakeVariant(after)})
 	}
 	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, aux).Err
 	if isDBusError(err, errUnitExists) {
@@ -318,7 +329,8 @@ type exitStatuses struct {
 }
 
 // tetherProperties are the properties of the unit of the network i in slice.
-func tetherProperties(slice string, i *TetherUnit) []property {
+// The unit starts after the units after, and stops before them.
+func tetherProperties(slice string, i *TetherUnit, after []string) []property {
 	props := []property{
 		{"Description", dbus.MakeVariant("sealab holds the network of a task")},
 		{"Slice", dbus.MakeVariant(slice)},
@@ -346,31 +358,34 @@ func tetherProperties(slice string, i *TetherUnit) []property {
 	if len(i.Env) > 0 {
 		props = append(props, property{"Environment", dbus.MakeVariant(i.Env)})
 	}
+	if len(after) > 0 {
+		props = append(props, property{"After", dbus.MakeVariant(after)})
+	}
 	return props
 }
 
-// StartLogger starts a transient service in slice that copies its input to the
-// journal: cat, with the descriptor as its standard input and the journal as
-// its standard output and error. The journal's entries carry the identifier,
-// the priority info for every line, and the unit's name as _SYSTEMD_USER_UNIT,
-// which journald sets and a task cannot. The line must not set its own
-// priority, as "<3>" would: SyslogLevelPrefix is false. systemd takes a copy
-// of input, so the caller may close it after StartLogger returns. The unit
-// ends by itself when every end of writing of the pipe is closed, and
-// CollectMode then unloads it, also after a failure.
-func (s *Systemd) StartLogger(ctx context.Context, unit, slice, identifier, cat string, input *os.File) error {
+// StartLogger starts a transient service in slice that runs argv with input as
+// its standard input. What argv prints goes to the journal, under the unit. The
+// unit ends by itself when every end of writing of the pipe is closed, and
+// CollectMode then unloads it, also after a failure. systemd takes a copy of
+// input, so the caller may close it after StartLogger returns.
+//
+// A stop sends SIGCONT, which ends nothing, so the unit goes on to the end of
+// its input, and SIGKILL loggerStepTimeout later, when a copy of the pipe's end
+// of writing is still open. The units that write the pipe have After= for this
+// one, so a stop of the slice ends them first.
+func (s *Systemd) StartLogger(ctx context.Context, unit, slice string, argv []string, input *os.File) error {
 	props := []property{
 		{"Description", dbus.MakeVariant("sealab logs a task")},
 		{"Slice", dbus.MakeVariant(slice)},
-		{"ExecStartEx", dbus.MakeVariant(newExecCommand([]string{cat}, false))},
+		{"ExecStartEx", dbus.MakeVariant(newExecCommand(argv, false))},
 		{"Type", dbus.MakeVariant("exec")},
 		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
 		{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(input.Fd()))},
 		{"StandardOutput", dbus.MakeVariant("journal")},
 		{"StandardError", dbus.MakeVariant("journal")},
-		{"SyslogIdentifier", dbus.MakeVariant(identifier)},
-		{"SyslogLevel", dbus.MakeVariant(int32(6))},
-		{"SyslogLevelPrefix", dbus.MakeVariant(false)},
+		{"KillSignal", dbus.MakeVariant(int32(syscall.SIGCONT))},
+		{"TimeoutStopUSec", dbus.MakeVariant(uint64(loggerStepTimeout / time.Microsecond))},
 	}
 	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, []auxUnit{}).Err
 	if isDBusError(err, errUnitExists) {
@@ -403,8 +418,7 @@ func (s *Systemd) Ask(ctx context.Context, unit string, argv []string) ([]byte, 
 }
 
 // Read runs argv as Ask does, with the same properties, and returns the read
-// end of the pipe at once, for a command that does not end by itself, such as
-// a follow of the journal. The reader gives each byte that argv wrote, and
+// end of the pipe at once, for a command that does not end by itself. The reader gives each byte that argv wrote, and
 // then EOF once systemd has unloaded the unit, as Ask's rule for the pipe says.
 // When ctx ends, Read asks systemd to stop the unit, with a context of its own
 // that stopStepTimeout bounds, and the reader ends after the stop. A deadline

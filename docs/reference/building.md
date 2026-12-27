@@ -26,7 +26,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/rex`: the calls of the program `rex`. `rextest` below it is a stand-in for `rex`.
 - `service`: what every service shares (`docs/reference/services.md`, "A service in Go"). `servicetest` below it checks a service.
 - `bridge/`: the program `sealab-bridge`, a Rust package that the Go commands do not see (see "The bridge").
-- `tether/`: the program `sealab-tether`, which makes the network of a task with tethers, a Rust package that the Go commands do not see (see "sealab-tether").
+- `tether/`: the program `sealab-tether`, which writes the log of each task and makes the network of a task with tethers, a Rust package that the Go commands do not see (see "sealab-tether").
 - `images/`: one directory for each image, with its Containerfile. `images/sealab` also holds the module `sealab` for Python and the program that renews the login of `agy`.
 - `brand/`: the mark and its generator (`brand/README.md`).
 - `demo/`: the demos (`docs/reference/demo.md`), and `demo/provider`, a stand-in for a provider.
@@ -125,9 +125,10 @@ A change says which tests it needs:
 
 - A change of `tether/` alone runs the tests of `sealab-tether`.
 - A change of Go alone does not run them.
-- A change of the way that the Runner calls `sealab-tether` runs the Go tests with `SEALAB_TEST_TETHER` set to the built binary.
+- A change of the way that the Runner calls `sealab-tether`, or of the way that it starts a task or reads a log, runs the Go tests with `SEALAB_TEST_TETHER` set to the built binary.
 
-When `SEALAB_TEST_TETHER` names the program `sealab-tether`, by an absolute path, the tests of `internal/runner` start real tasks with tethers (`tether_podman_test.go`).
+Each task runs `sealab-tether`, which writes its logs, so the tests of `internal/runner` that start real tasks need the program.
+When `SEALAB_TEST_TETHER` names it, by an absolute path, they run.
 Without it, they skip.
 One of them reaches `example.com` and `example.org`.
 The binary that Cargo builds runs the `nft` and the `ip` of the host.
@@ -170,7 +171,7 @@ nix run . -- help
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package holds the binary and the link `git-remote-sealab`.
-The package `sealab-tether` holds the program that makes the network of a task with tethers, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Tethers").
+The package `sealab-tether` holds the program that writes the log of each task and makes the network of a task with tethers, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Tethers").
 It is a dynamic binary from `tether/` alone, and its build runs the tests of `tether/` (see "sealab-tether").
 
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.

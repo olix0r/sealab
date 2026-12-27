@@ -32,10 +32,10 @@ let
       message = "sealab.lib.fragments.${fragment}: two uses state the realm svc/${realm}; give each a `name`, or a `realm`, of its own";
     }
   ];
-  # How a service reaches its provider. With the option `tetherPackage`, it is the
-  # tether `/net/NAME` of the root, and the service reaches what `rules` lead
-  # to and nothing else. Without, it is the word `inet`, which is the whole
-  # connection of the host: `--map-guest-addr,none` closes one address of the
+  # How a service reaches its provider. With `rules`, it is the tether
+  # `/net/NAME` of the root, and the service reaches what they lead to and
+  # nothing else. With none, it is the word `network`. The word `inet` is the
+  # whole connection of the host: `--map-guest-addr,none` closes one address of the
   # host to a task, and no network is a wall against the host
   # (`docs/realm-contract.md`, "A realm's networks").
   #
@@ -44,14 +44,13 @@ let
   # option of the same module.
   outward =
     {
-      config,
       lib,
       name,
       rules,
       network ? "inet",
     }:
     let
-      closed = config.services.sealab.tetherPackage != null && rules != null;
+      closed = rules != null;
     in
     {
       root = {
@@ -129,7 +128,6 @@ in
       keyed = secret != null;
       out = outward {
         inherit
-          config
           lib
           name
           network
@@ -138,12 +136,7 @@ in
       };
     in
     {
-      assertions = single "git" realm config lib ++ [
-        {
-          assertion = tether == null || config.services.sealab.tetherPackage != null;
-          message = "sealab.lib.fragments.git: `tether` needs `services.sealab.tetherPackage`, which makes its network";
-        }
-      ];
+      assertions = single "git" realm config lib;
       services.sealab = {
         images.git = lib.mkDefault packages.svc-git-image;
         images.work = lib.mkDefault packages.work-image;
@@ -213,7 +206,7 @@ in
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       out = outward {
-        inherit config lib name;
+        inherit lib name;
         rules = "out tls to api.anthropic.com:443";
       };
     in
@@ -281,7 +274,7 @@ in
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       out = outward {
-        inherit config lib name;
+        inherit lib name;
         rules = if login then "out tls to chatgpt.com:443" else "out tls to api.openai.com:443";
       };
     in
@@ -353,11 +346,11 @@ in
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       out = outward {
-        inherit config lib name;
+        inherit lib name;
         rules = "out tls to daily-cloudcode-pa.googleapis.com:443";
       };
       outLogin = outward {
-        inherit config lib;
+        inherit lib;
         name = "${name}-login";
         rules = "out tls to oauth2.googleapis.com:443";
       };

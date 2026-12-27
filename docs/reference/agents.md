@@ -14,7 +14,7 @@ The root holds the words `agent` and `base` (see `docs/reference/install.md`, "T
 For Claude Code, standard output holds the final message, which comes from the result event of the harness, and nothing else on success.
 Standard error, the task's log, holds one line for each step, and its last line is the start of the final message.
 A terminal shows both streams, so it shows the answer twice: `2>/dev/null` leaves the answer alone.
-The log keeps the line so that `sealab task list` and the journal show how the agent ended.
+The log keeps the line so that `sealab task list` and the log show how the agent ended.
 The exit status is the harness's when the harness runs: 0 when the agent answered, 1 when it failed.
 When the harness reports an error in its result event, the front writes the error to standard output, so a script reads the text and the status together.
 A line of the harness that is not JSON goes to standard error.
@@ -281,8 +281,7 @@ A front that fails before the harness for any other reason ends with 1.
 The lines of the log have a bound: each run of white space or control characters becomes one space, and the text is cut to its first 200 characters.
 The lines hold the agent's commands.
 A caller follows them with `sealab task output --follow ID`.
-An operator reads them with `journalctl --user -t ID`, with the task's id.
-The journal keeps them after the task and its realm are gone.
+The host keeps the last 16 MiB of the log, until the task is removed.
 
 The system prompt says that the agent is in a sealab realm, in a container with no network by default, that `sealab skill` prints the guide to work there, and that no person reads its questions.
 It has at most 50 words, and names no other command: the guide holds each other fact, from the binary that runs (see "The guide and the skill").
@@ -529,8 +528,8 @@ What an operator must know:
   It bounds neither the calls of a task, because each turn with a tool is a call, nor its time.
 - Codex writes its final message to standard output, and its prompt, each command with its output, its errors and the final message again to standard error.
   The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the limit.
-  On success, `task output` gives the kept start of the final message on standard output and the end of the transcript on standard error, as lines from the journal.
-  A long task can pass the limit of the Runner (see `docs/reference/tasks.md`, "A task's end"), and the start of the transcript, on standard error, is then missing from `task output`, and not from the journal.
+  On success, `task output` gives the kept start of the final message on standard output and the end of the transcript on standard error.
+  A long task can pass the limit of the Runner (see `docs/reference/tasks.md`, "A task's end"), and the start of the transcript, on standard error, is then missing from `task output`.
   `sealab task output "$id" 2>/dev/null` discards the transcript.
   The exit status is 0 when Codex answered, and 1 when the call to the model failed after its retries.
 - The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").

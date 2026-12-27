@@ -1083,7 +1083,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - An ended task that stays does not count toward the cap on live realms and tasks. Its removal counts toward the cap from the moment that it begins until the Runner confirms it.
 - What a task prints on `stdout` while the Runner is down is kept whole, with no bound, until the Runner starts again: a task that prints fast then can fill the host's disk.
   This is a known limit.
-  What it prints on `stderr` goes to the host's journal, which does not wait for the Runner.
+  What it prints on `stderr` goes to the task's logger, which does not wait for the Runner and keeps the last 16 MiB.
 
 ### What a caller reads after a task's end
 
@@ -1109,10 +1109,12 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Show` gives in `tethers` what the task started with ("A realm's tethers").
 - The Runner keeps at most 1 MiB of `stdout` by default, and an answer of `stderr` without `follow` holds at most as much; the host can set another limit with `sealab runner --output-limit BYTES`.
   `stdout` is the task's result: the Runner keeps its first bytes, and drops and counts the bytes after them, so that a result is whole or known to be cut.
-  `stderr` is the task's log: it goes to the host's journal, and `Output` of `stderr` gives its end, the last lines that fit in the limit.
-  A log is lines: a blank line and a `\r` at a line's end do not come back.
-  The journal can drop lines when the tasks of the host print fast, and nothing tells a caller.
-  An operator reads the log with `journalctl --user -t ID`, with the task's id.
+  `stderr` is the task's log: a logger of the task's own writes it to a file of the host, and the file keeps the last 16 MiB.
+  The logger runs in the slice of the task's realm, so its work counts toward the limits of the realm.
+  `Output` of `stderr` gives the end of the log: its last bytes, as the task wrote them, at most the limit.
+  When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than the limit shows its end.
+  Nothing tells a caller how many bytes of a log the host no longer keeps.
+  A removal of the task removes its log.
 - The counts are two members, each a number of bytes: `output_kept` and `output_dropped` for `stdout`.
   For `stdout`, `output_dropped` above 0 says that the result is cut.
   A task with the reason `lost` gives 0 for both counts, and its result is gone.
@@ -1132,9 +1134,10 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Output` with `follow` true is a stream that ends after the task's end.
   It sends the bytes that the Runner keeps when it starts, from the byte that `from` names, and each byte that the task prints after, and not a byte that the Runner dropped.
   For `stdout`, that is no byte at or past the limit: a follow of `stdout` past the limit moves no byte until the task ends.
-  For `stderr`, it sends the end of the log, and then each later line until the task has ended.
+  For `stderr`, it sends the end of the log, and then each byte that the log gains until the task has ended and the log is whole.
+  A follow of `stderr` that falls behind what the file keeps jumps to the first byte that is kept.
   A follow of `stdout` ends after the task ends and the caller receives the remaining kept bytes.
-  A follow of `stderr` can end before the last lines of the log reach it; `Output` of `stderr` after the end gives them.
+  When the logger stays after the task's end, a follow of `stderr` ends a few seconds after the task.
   It does not give the exit status: a client asks `Show` or `Wait` after the stream's end.
 - `Output` of `stdout` takes `from`, a count of bytes from the start of the stream, counted as the header `Output-Dropped` counts, with `follow` and without it.
   The answer starts at that byte.
@@ -1148,7 +1151,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   An answer of `stderr` has no header `Output-Dropped`.
   A client that resumes a cut follow of `stderr` asks again with no `from`, and the answer holds the end of the log again.
 - `Output` of `stderr` takes `lines`, a count of lines, 0 when absent: a `lines` above 0 bounds the answer to the last `lines` lines of the log that fit in the limit, and a `lines` of 0 sets no bound on lines.
-  A long line comes whole, unless the limit cuts it.
+  A long line comes whole, unless the limit cuts it, and a last line with no newline counts as one.
   A `lines` below 0 is an error `invalid_argument`, and so is a `lines` above 0 for `stdout`, whose message says that `lines` counts the lines of `stderr` and of `tether` alone.
 - An exact output is promised for a task that only appends to its output: a follow that sees the file shrink is cut, and a task that truncates and writes again between two looks of the follow is not seen.
 - `Output` with `follow` true of a task that the host lost gives the empty answer of `Output`, with a length of 0, and ends at once.
@@ -1177,7 +1180,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   The task can then be in any state, and no status frame comes: a client reads the end with `Show` or `Wait` by its `Task-Id`.
 - The Runner keeps the output as for a task of `Spawn`: it appends each part to the file of `stdout` before it sends the part's frame, so `Show`, `Wait` and `Output` give it, and the limit binds what they give.
   The frames carry every byte that the task prints, and the status frame gives `output_kept` and `output_dropped`.
-  The log goes to the host's journal, as for any task: the Runner writes each part to the task's logger before it sends the part's frame, so `Output` of `stderr` gives its end.
+  The log goes to its file too, as for any task: the Runner writes each part to the task's logger before it sends the part's frame, so `Output` of `stderr` gives its end.
 - The task ends with its call.
   When the answer ends while the task has not ended, as when the caller goes, a write fails, or the Runner's answer is cut, the Linker stops the task.
   When the Linker's call to the Runner ends before the task does, as at a restart of the Linker, the Runner stops the task; when the task closed its standard output and its standard error and runs on, the Linker stops it.
@@ -1930,7 +1933,7 @@ A body or an answer may be a stream: bytes that each part passes on as they arri
 - A followed call is bound by the stillness of a call as every call is: the Linker ends a call of `/sys/task/Output` with `follow` that moves no byte for the stillness.
   A client that wants the rest asks again with `from` for `stdout` and with none for `stderr`, as "What a caller reads after a task's end" says; `sealab task output --follow` does so by itself.
 - When a service cuts a stream with no length, the stream ends without a last chunk.
-  A follow never makes a task wait: the log is in the journal, and the Runner holds no byte of it for a follow.
+  A follow never makes a task wait: the log is in a file, and the Runner holds no byte of it for a follow.
   A task of `Run` waits when its caller does not read the answer.
   A restart of sealab, a stop of the Runner or a file that the follow sees shrink can cut a follow of either stream.
   A stream with a length that ends short of it is cut too.

@@ -23,24 +23,27 @@ A stop of the task puts an empty file `<id>.stopped` beside it.
 The Runner opens the file with `O_APPEND` and hands the descriptor to the task's unit, and systemd gives it to each command of the unit as its standard output.
 podman's log driver `passthrough` hands it to the container, so the stream reaches its file in the order of its writes.
 
-## The log and the journal
+## The log of a task
 
-The task's standard error is a pipe, and the Runner starts the task's logger before the task: a second transient unit, `sealab-log-ID.service`, in the top slice.
-The Runner runs `journalctl` and the logger runs `cat`, by default `/usr/bin/journalctl` and `/usr/bin/cat`.
-`sealab runner --journalctl PATH` and `--cat PATH` name other paths, as `--podman` and `--systemd-cat` do for their programs.
-The logger runs `cat` with the pipe as its standard input and the journal as its standard output, with the task's id as its identifier and the priority `info`, and it takes no priority from a line.
+The task's standard error is a pipe, and the Runner starts the task's logger before the task: a second transient unit, `sealab-log-ID.service`, in the slice of the task's realm, so its work counts toward the limits of the realm.
+The logger runs `sealab-tether log --keep 16777216 FILE` with the pipe as its standard input, where FILE is `<id>.log` in the directory of the kept output.
+It appends each byte to the file, with mode 0600, and frees the blocks before the last 16 MiB: the size of the file counts every byte that the task wrote.
+It runs while the Runner is down.
+A write that fails, as on a full disk, drops its bytes, and the task goes on.
 It ends by itself when the pipe has no writer left, also when the task's unit failed to start.
-An operator reads the log with `journalctl --user -t ID`, with the task's id.
+systemd can keep the pipe of a task whose unit failed, and the logger of such a task then stays until a stop of its realm's slice, as at the task's removal.
+A stop of the slice ends the task first, and gives the logger 2 seconds to write what the pipe holds.
+What the logger itself says goes to the journal: `journalctl --user -u sealab-log-ID` shows it.
+The journal holds no log of a task and none of its standard output.
 sealab keeps no order between the two streams.
-Nothing of a task's standard output reaches the journal.
-The file of a task whose user is not root belongs to a sub-uid of the host user.
+The file of the standard output of a task whose user is not root belongs to a sub-uid of the host user.
 
 ## The files and units of a task's tethers
 
 A task that has tethers has a second unit, `sealab-tether-ID.service`, in its slice, which runs `sealab-tether`.
 A process list shows each of the four processes that `sealab-tether up` starts for that network as `sealab-tether TEXT:`, where TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
 `sealab-tether` makes the task's network namespace at `tethers.d/ID`, in the directory of the kept output, with a second file `ID.lock` beside it.
-A second logger, `sealab-tetherlog-ID.service`, copies the facts of the tethers to the journal, with the identifier `tether-ID`.
+A second logger, `sealab-tetherlog-ID.service`, in the same slice, writes the facts of the tethers to `<id>.facts` in the directory of the kept output, as the first writes the log.
 `Output` of `tether` reads them as it reads the log.
 A removal of the task removes the two files, and the Runner removes each file of tethers whose task is gone, as it does for the kept output.
 
@@ -49,13 +52,10 @@ A removal of the task removes the two files, and the Runner removes each file of
 The size of `<id>` is the count of every byte that the task printed on standard output.
 One limit binds the file and the answer of the log, 1 MiB by default: `sealab runner --output-limit BYTES` changes the figure.
 `<id>` is the task's result, and keeps its first bytes: the Runner frees whole blocks beyond the kept prefix with `FALLOC_FL_PUNCH_HOLE` and counts the bytes as dropped, so that a result is whole or known to be cut.
-The log is the task's standard error in the journal, and `Output` of `stderr` gives its end: the last lines that fit in the limit.
-With a `lines` above 0, it gives at most that many last lines, so that `task list` reads one line of each log and not the whole end; a `lines` of 0 sets no bound on lines.
-The Runner reads them with `journalctl --user --output=json --all --quiet --reverse`, which it runs as a unit on the host, with the match `_SYSTEMD_USER_UNIT=` and the logger's unit name.
-The match is exact: `journalctl -u` also matches a field that any process of the user can set.
-A log is lines: a blank line and a `\r` at a line's end do not come back, and a line above the journal's bound comes in parts that the Runner joins.
-The journal can drop lines when the tasks of the host print fast: its rate limit is one for all tasks of the host's user, and nothing tells a caller.
-The journal outlives the task: after the task's removal `Output` answers `not_found`, and the operator can still read the entries.
+The log is the file `<id>.log`, and `Output` of `stderr` gives its end: its last bytes, at most the limit, from the first line that begins among them.
+With a `lines` above 0, it gives at most that many last lines, so that `task list` reads the last 64 lines of each log, enough to pass over blank ones, and not the whole end; a `lines` of 0 sets no bound on lines.
+The Runner reads the file itself, from the first byte that `lseek` with `SEEK_DATA` gives.
+The host keeps the last 16 MiB of each log until the task is removed.
 A Runner with a larger limit than the one that freed a file keeps no byte of a hole: the kept prefix of `<id>` ends at its first hole.
 While a task prints fast, its file can pass the limit by a small part for a moment.
 A Runner that is down loses no byte and stops no task, and the file grows on the disk until it starts again.
@@ -64,7 +64,7 @@ A task that prints fast on standard output while the Runner is down can fill the
 
 ## The end of a file
 
-The name of the file goes when the task is removed; a follower that has the file open keeps its blocks until its follow ends.
+The names of the task's files, its logs among them, go when the task is removed; a follower that has the file open keeps its blocks until its follow ends.
 After its start, the Runner removes each file whose task is gone, once it has a listing of the tasks that no reload of systemd overlapped: during a reload, a task that runs is missing from a listing for a while.
 A file that the removal cannot remove is tried again at each pass, and until it is gone, `Start` refuses its id.
 A task's stop commands (`podman rm`) run under `systemd-cat`, so that their warning and the container's name go to the journal, as `sealab-stop`, and not into the task's output.

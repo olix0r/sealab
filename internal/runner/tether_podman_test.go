@@ -33,8 +33,10 @@ const (
 	tetherEnded = "sealab: the network of this task ended ("
 )
 
-// testTether is testPodman with a Runner that has sealab-tether.
-func testTether(t *testing.T) *podmanEnv {
+// testProgram returns the program sealab-tether that SEALAB_TEST_TETHER names,
+// which each task of a test on the host needs for its logger, and skips without
+// one.
+func testProgram(t *testing.T) string {
 	t.Helper()
 	program := os.Getenv(tetherProgram)
 	if program == "" {
@@ -43,9 +45,7 @@ func testTether(t *testing.T) *podmanEnv {
 	if !filepath.IsAbs(program) {
 		t.Fatalf("%s=%q is not an absolute path", tetherProgram, program)
 	}
-	e := testPodman(t)
-	e.r.SealabTether = program
-	return e
+	return program
 }
 
 // takes fails the test unless sealab-tether takes each text, so that a text of
@@ -81,7 +81,7 @@ func (e *podmanEnv) assertTetherGone(t *testing.T, id string, c container) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	for _, f := range []string{e.r.tetherPath(id), e.r.tetherPath(id) + tetherLock, filepath.Join(e.output, id)} {
+	for _, f := range []string{e.r.tetherPath(id), e.r.tetherPath(id) + tetherLock, filepath.Join(e.output, id), filepath.Join(e.output, id+logSuffix), filepath.Join(e.output, id+factsSuffix)} {
 		if _, err := os.Lstat(f); !os.IsNotExist(err) {
 			t.Errorf("the file %s of a removed task: %v", f, err)
 		}
@@ -94,7 +94,7 @@ func (e *podmanEnv) remove(t *testing.T, id string) {
 	call(t, e.h, "/"+WriteService+"/Remove", `{"id":"`+id+`"}`, &struct{}{})
 }
 
-// logAfterAWhile is the log of the task once the journal has had a second to
+// logAfterAWhile is the log of the task once its logger has had a second to
 // take each line, so that a line that must not be there has had its time.
 func (e *podmanEnv) logAfterAWhile(t *testing.T, id string) string {
 	t.Helper()
@@ -122,7 +122,7 @@ func wantStatus(t *testing.T, task Task, state string, status int) {
 // reads them.
 func TestTheContainerWithTethersIsWhatSealabTetherNeeds(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	e.takes(t, quietTether)
 	id := e.newRun(t)
 	script := `
@@ -243,7 +243,7 @@ func TestTheContainerWithTethersIsWhatSealabTetherNeeds(t *testing.T) {
 // ended the task.
 func TestATaskWithTethersThatExitsLeavesNothing(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	e.takes(t, quietTether)
 	for status, state := range map[int]string{0: StateExited, 7: StateFailed} {
 		id := e.newRun(t)
@@ -262,7 +262,7 @@ func TestATaskWithTethersThatExitsLeavesNothing(t *testing.T) {
 // end one with no tether.
 func TestAStopOfATaskWithTethersLeavesNothing(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	e.takes(t, quietTether)
 	for _, ofRealm := range []bool{false, true} {
 		id, scope, stopped := e.newRun(t), "/", ""
@@ -294,7 +294,7 @@ func TestAStopOfATaskWithTethersLeavesNothing(t *testing.T) {
 // the files of its tethers.
 func TestARemoveOfARealmWithATaskWithTethersLeavesNothing(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	e.takes(t, quietTether)
 	h, id := e.newRun(t), e.newRun(t)
 	call(t, e.h, "/"+WriteService+"/Make", `{"id":"`+h+`"}`, &struct{}{})
@@ -309,7 +309,7 @@ func TestARemoveOfARealmWithATaskWithTethersLeavesNothing(t *testing.T) {
 // sealab-tether killed while the task runs ends the task, and the log says so.
 func TestAKilledTethersUnitEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	e.takes(t, quietTether)
 	id := e.newRun(t)
 	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Tethers: []string{quietTether}})
@@ -365,7 +365,7 @@ func portInUse(t *testing.T) (tether, says string) {
 // reason of sealab-tether in its log.
 func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	port, inUse := portInUse(t)
 	e.takes(t, port)
 	for name, c := range map[string]struct {
@@ -379,7 +379,7 @@ func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 		"a path that cannot be": {text: quietTether, says: "sealab-tether", breaks: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := testTether(t)
+			e := testPodman(t)
 			if c.breaks {
 				if err := os.Symlink("/proc/sys/kernel", e.r.tethersDir()); err != nil {
 					t.Fatal(err)
@@ -408,7 +408,7 @@ func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 // ends.
 func TestStartForegroundOfATethersUnitThatDoesNotStartEnds(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	port, inUse := portInUse(t)
 	e.takes(t, port)
 	id := e.newRun(t)
@@ -465,7 +465,7 @@ sleep 5`
 // tether leads to and not the other's. Each has its own facts.
 func TestTwoTasksWithTethersEachReachTheirOwnName(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	names := []string{"example.com", "example.org"}
 	ids := []string{e.newRun(t), e.newRun(t)}
 	for _, name := range names {
@@ -494,7 +494,7 @@ func TestTwoTasksWithTethersEachReachTheirOwnName(t *testing.T) {
 // The Linker gives the Runner each rule as a text of its own.
 func TestATaskWithTwoRulesReachesBothPlacesAndNoThird(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	names := []string{"example.com", "example.org", "example.net"}
 	for _, name := range names {
 		needName(t, name)
@@ -515,7 +515,7 @@ func TestATaskWithTwoRulesReachesBothPlacesAndNoThird(t *testing.T) {
 // unit of its network as they are, and sees the task's end.
 func TestARunnerThatStartsLeavesATaskWithTethersAndSeesItsEnd(t *testing.T) {
 	t.Parallel()
-	e := testTether(t)
+	e := testPodman(t)
 	e.takes(t, quietTether)
 	id := e.newRun(t)
 	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "sleep 8; exit 7"}, Tethers: []string{quietTether}})
@@ -525,7 +525,7 @@ func TestARunnerThatStartsLeavesATaskWithTethersAndSeesItsEnd(t *testing.T) {
 
 	old := e.r
 	r := &Runner{Manager: old.Manager, Podman: old.Podman, SealabTether: old.SealabTether, Realms: old.Realms, Watcher: old.Watcher, Output: old.Output,
-		SystemdCat: old.SystemdCat, Cat: old.Cat, Journalctl: old.Journalctl, names: old.names}
+		SystemdCat: old.SystemdCat, names: old.names}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -559,7 +559,7 @@ func TestATaskWithAPartOfAVolumeHasTethers(t *testing.T) {
 	if !unshared(t) {
 		return
 	}
-	e := testTether(t)
+	e := testPodman(t)
 	e.takes(t, quietTether)
 	label, dir := partVolume(t, e)
 	if err := os.MkdirAll(filepath.Join(dir, "d"), 0o755); err != nil {

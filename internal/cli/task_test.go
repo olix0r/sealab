@@ -695,16 +695,27 @@ func TestTaskListShowsTheLastLineOfTheLogAndTheTime(t *testing.T) {
 		silent+` +- +daftpunk +runs +running +- +[0-9hms.]+ +-`)
 }
 
-// Task list asks each log for one line, and not for its whole end.
-func TestTaskListAsksForOneLineOfTheLog(t *testing.T) {
+// A log that ends in blank lines shows its last line that holds text.
+func TestTaskListShowsTheLastLineBeforeBlankLines(t *testing.T) {
+	h := newTaskHost(t)
+	id := h.task(t, "daftpunk")
+	h.runner.printErr(id, "step one\nerror: it broke\n\n \n\r\n\n")
+	out := h.must(t, "task", "list")
+	if got := logOf(rowOf(out, id)); got != "error: it broke" {
+		t.Errorf("the row shows %q under LOG", got)
+	}
+}
+
+// Task list asks each log for its last 64 lines, and not for its whole end.
+func TestTaskListAsksForTheLastLinesOfTheLog(t *testing.T) {
 	h := newTaskHost(t)
 	id := h.task(t, "daftpunk")
 	h.runner.printErr(id, "step one\nstep two\n")
 	h.must(t, "task", "list")
 	h.runner.mu.Lock()
 	defer h.runner.mu.Unlock()
-	if h.runner.lines != 1 {
-		t.Errorf("task list asked for lines %d, want 1", h.runner.lines)
+	if h.runner.lines != 64 {
+		t.Errorf("task list asked for lines %d, want 64", h.runner.lines)
 	}
 }
 

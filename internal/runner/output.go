@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,28 +32,27 @@ import (
 // output is a pipe, and the Runner appends each chunk of it to the file before
 // it sends the chunk's frame, so the file holds what the caller has seen. The
 // file's size counts the bytes printed on
-// standard output. The task's standard error is no file: it goes through a pipe
-// to the task's logger, a second unit that copies it to the journal of
-// systemd, and the Runner reads the end of the log from there with journalctl;
-// see Runner.outputLog. No order between the two streams is kept. The facts of
-// a task's tethers go the same way, through a logger of their own.
+// standard output. The task's standard error goes through a pipe to the task's
+// logger, a second unit that runs "sealab-tether log", which appends it to the
+// file <id>.log and bounds that file; see log.go. No order between the two
+// streams is kept. The facts of a task's tethers go the same way, through a
+// logger of their own, to <id>.facts.
 //
 // The limit binds <id>, the result: it keeps its first limit bytes. The Runner
 // frees whole blocks from the limit on with FALLOC_FL_PUNCH_HOLE, and counts
 // the bytes as dropped, so that a result is whole or known to be cut. No byte
 // below the limit is ever freed, so no reader of <id> holds back a punch. The
 // size stays and the disk use does not grow. The same limit bounds the bytes
-// that an answer of stderr holds.
+// that the end of a log holds.
 //
 // The Runner keeps nothing of this in memory that a restart would lose: the
 // size, the kept bytes and the dropped count all come from the file. A task
 // never waits for the Runner, so a Runner that is down for a while costs disk,
-// and no byte of standard output. The log is the journal's, so it lives as the
-// journal does.
+// and no byte of standard output, and no byte of a log.
 //
 // A follow of Output of stdout reads the file as it grows. It sends no byte at
 // or past the limit, still waits for the end of the task, and ends after its
-// last look at the file. A follow of stderr reads the journal as it grows.
+// last look at the file. A follow of stderr reads the file of the log as it grows.
 // Both share one check of the task's end per task. The Runner keeps no state
 // for a follow beyond that check, so a stop or a restart of the Runner ends
 // it, and a new follow of stdout starts where its caller's from says. A
@@ -70,7 +71,7 @@ import (
 // The event log keeps the reason in memory too, once it is decided; see
 // events.reasonLocked.
 //
-// The file of an id lives from the Start of its task to the removal of the
+// The files of an id go with its task. The file of an id lives from the Start of its task to the removal of the
 // task, on one inode: create makes a fresh inode and refuses an id whose file
 // or mark is still there. Each reader opens the file once, without following a
 // link, and then reads, counts and punches through that descriptor. An id is
@@ -87,7 +88,7 @@ import (
 //
 // The directory belongs to the Runner's user and has mode 0700; see
 // CheckOutput. No task mounts it: a task holds only the open file of its own
-// output. Whoever can write into the directory as the host user can already
+// output, and the pipes of its loggers. Whoever can write into the directory as the host user can already
 // do all that the Runner can, so the Runner checks the directory once, at its
 // start, and trusts it after that.
 
@@ -131,9 +132,10 @@ const (
 	OutputDroppedHeader = "Output-Dropped"
 
 	// The flags of fallocate(2), and the whence of lseek(2) that finds the
-	// next hole. The package syscall names none.
+	// next data and the next hole. The package syscall names none.
 	fallocKeepSize  = 0x01
 	fallocPunchHole = 0x02
+	seekData        = 3
 	seekHole        = 4
 
 	// The values of the member reason.
@@ -149,6 +151,9 @@ type outputs struct {
 	// tethers is the directory of the files of the tasks' tethers, which go
 	// with their tasks' output.
 	tethers string
+	// logs is the directory of the files of the logs: dir, and the directory
+	// of the seccomp profile for a Runner with no dir.
+	logs string
 
 	// mu guards pending and ends.
 	mu sync.Mutex
@@ -181,7 +186,11 @@ func (r *Runner) outputs() *outputs {
 		if limit <= 0 {
 			limit = DefaultOutputLimit
 		}
-		r.out = &outputs{dir: r.Output, tethers: r.tethersDir(), limit: limit, pending: map[string]struct{}{}, ends: map[endKey]*ending{}}
+		var logs string
+		if r.Output != "" || r.Realms != "" {
+			logs = filepath.Dir(r.seccompPath())
+		}
+		r.out = &outputs{dir: r.Output, tethers: r.tethersDir(), logs: logs, limit: limit, pending: map[string]struct{}{}, ends: map[endKey]*ending{}}
 	})
 	return r.out
 }
@@ -232,9 +241,10 @@ func (o *outputs) tetherNames(id string) []string {
 // removal failed or has not yet happened, and the file must not be given to a
 // new task while an answer, a pass or a removal may still act on it.
 func (o *outputs) create(id string) (string, error) {
-	// A removal of the files of a task's tethers that failed is tried again,
-	// and must not reach those of a later task.
-	for _, name := range o.tetherNames(id) {
+	// A removal of the files of a task's tethers or logs that failed is tried
+	// again, and must not reach those of a later task. A logger also appends
+	// to the file that it finds.
+	for _, name := range append(o.tetherNames(id), o.logNames(id)...) {
 		if _, err := os.Lstat(name); err == nil {
 			return "", errLeftOver
 		}
@@ -274,7 +284,9 @@ func (o *outputs) remove(id string) error {
 }
 
 func (o *outputs) removeNow(id string) error {
-	names := o.tetherNames(id)
+	// The result goes last: while it is there, no later task of the id has
+	// files, which openLog relies on.
+	names := append(o.tetherNames(id), o.logNames(id)...)
 	if p, ok := o.path(id); ok {
 		names = append(names, p, p+stoppedSuffix)
 	}
@@ -612,8 +624,9 @@ func (r *Runner) FreeOutput(ctx context.Context) {
 	}
 }
 
-// watch sends on wrote, without waiting, after each write to a file of the
-// directory, until ctx ends. inotify reports a write on the file's inode, so
+// watch sends on wrote, without waiting, after each write to a result of the
+// directory, until ctx ends. A write to a log wakes no pass: its logger bounds
+// it, and a task that floods its log costs the Runner nothing. inotify reports a write on the file's inode, so
 // it sees the writes of the task's processes, which are outside this
 // process's namespaces.
 func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
@@ -633,12 +646,16 @@ func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
 		f.Close()
 	}()
 	go func() {
-		// The events say only that some file was written: a pass looks
-		// at every file. One read takes every event that waits.
+		// A pass looks at every result, so one read takes every event
+		// that waits.
 		buf := make([]byte, 64<<10)
 		for {
-			if _, err := f.Read(buf); err != nil {
+			n, err := f.Read(buf)
+			if err != nil {
 				return
+			}
+			if !namesResult(buf[:n]) {
+				continue
 			}
 			select {
 			case wrote <- struct{}{}:
@@ -649,13 +666,28 @@ func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
 	return nil
 }
 
+// namesResult reports whether events, as one read of an inotify descriptor
+// gives them, hold a write to a result, or say that events were lost.
+func namesResult(events []byte) bool {
+	for len(events) >= syscall.SizeofInotifyEvent {
+		mask := binary.NativeEndian.Uint32(events[4:])
+		end := syscall.SizeofInotifyEvent + int(binary.NativeEndian.Uint32(events[12:]))
+		name := bytes.TrimRight(events[syscall.SizeofInotifyEvent:end], "\x00")
+		if mask&syscall.IN_Q_OVERFLOW != 0 || service.ValidID(string(name)) {
+			return true
+		}
+		events = events[end:]
+	}
+	return false
+}
+
 // sweepOutputLocked clears what the Runner finds of what it did not leave
 // itself, by units, a listing of every realm unit that no reload of systemd
 // overlapped, taken under mu. It returns the number of files that it removed.
 // Watch calls it once, with its first listing that no reload overlapped.
 //
 // It removes each file of the output directory whose task has no unit, with
-// its mark, and each file of tethers whose task has no unit, and each mark of
+// its mark and its logs, and each file of tethers whose task has no unit, and each mark of
 // a task that is live with no stop pending: a task
 // that was removed while no Runner ran left its file, and a Runner that ended
 // between the mark of a stop and the stop left a mark on a task that goes on,
@@ -683,6 +715,7 @@ func (r *Runner) sweepOutputLocked(units []Unit) (int, error) {
 	errs := []error{tethersErr}
 	for _, e := range entries {
 		id, mark := strings.CutSuffix(e.Name(), stoppedSuffix)
+		id = strings.TrimSuffix(strings.TrimSuffix(id, logSuffix), factsSuffix)
 		if !service.ValidID(id) {
 			continue
 		}
@@ -764,7 +797,7 @@ func ParseStream(raw json.RawMessage) (string, error) {
 // the answer starts at that byte of the stream. With follow, it sends the
 // bytes and then each byte that the task prints, with no length, and ends when
 // the task has ended and the follow has read the stream to its limit. For
-// stderr and for tether, it serves the end of a log from the journal; see
+// stderr and for tether, it serves the end of a log from its file; see
 // outputLog.
 func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 	scope, err := service.Scope(req.Context())
@@ -869,151 +902,51 @@ func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 	a.send(w)
 }
 
-// journalLog is one log of a task in the journal: the unit of its logger, and a
-// line of it that is no part of the log, or "".
-type journalLog struct{ unit, drop string }
-
-// logOf returns the log of the task id that the stream names: the standard
-// error of its processes, or the facts of its tethers. sealab-tether says the line
-// "ready" first, which is no fact.
-func (r *Runner) logOf(id, stream string) journalLog {
-	if stream == StreamTether {
-		return journalLog{r.names.tetherLogger(id), "ready"}
-	}
-	return journalLog{unit: r.names.logger(id)}
-}
-
-// entries returns a reader of the entries of l that journalctl prints on rd.
-func (l journalLog) entries(rd io.Reader) *entryReader {
-	er := newEntryReader(rd)
-	er.drop = l.drop
-	return er
-}
-
-// journalArgv returns the arguments of journalctl for the entries of the
-// logger unit, with the options given: the user's journal, as JSON,
-// whole, with no line of journalctl's own. It matches _SYSTEMD_USER_UNIT, which
-// journald sets, exactly: "-u" would match a field that any process of the user
-// can set.
-func (r *Runner) journalArgv(unit string, options ...string) []string {
-	argv := append([]string{r.Journalctl, "--user", "--output=json", "--all", "--quiet"}, options...)
-	return append(argv, "_SYSTEMD_USER_UNIT="+unit)
-}
-
-// outputLog serves Output of stderr and of tether: the end of the log l, the last lines
-// of the journal that fit in the limit, or the last lines of the count lines
-// when that is above 0, from the logger's entries. a is the
-// open file <id>, which checks the scope as for stdout and keys the check of
-// the end, and no byte of it is sent. Without follow, the answer is the tail
-// with its length; the Runner stops the read of the journal once the tail is
-// whole. With follow, it is the tail and then each entry that comes after the
-// tail's newest, with no length, until the task has ended and the read has
-// given the entries that the journal held then. A line that the logger has
-// written after that is missing from the follow, and not from the journal.
-func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, l journalLog, path service.RealmPath, follow bool, lines int64) {
+// outputLog serves Output of stderr and of tether: the end of the log l, as
+// logFile.tail gives it. a is the open file <id>, which checks the scope as for
+// stdout and keys the check of the task's end, and no byte of it is sent.
+// Without follow, the answer is the tail with its length. With follow, it is
+// the tail and then each byte that the log gains, with no length, until the log
+// can grow no more.
+func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, l logFile, path service.RealmPath, follow bool, lines int64) {
 	ctx, stop := r.ev().bind(req.Context())
 	defer stop()
-	data, cursor, err := r.readTail(ctx, l, lines)
+	f, err := a.openLog(l)
+	var data []byte
+	var off int64
+	if f != nil {
+		data, off, err = l.tail(f, r.outputs().limit, lines)
+	}
 	if err != nil {
+		if f != nil {
+			f.Close()
+		}
 		r.logFailure(w, a.id, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	if !follow {
+		if f != nil {
+			f.Close()
+		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		w.WriteHeader(http.StatusOK)
 		w.Write(data)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	if len(data) > 0 {
-		if _, err := w.Write(data); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-	}
-	rc := http.NewResponseController(w)
-	rc.Flush()
 	end := r.watchEnd(path, a)
 	defer end.release()
 	defer letGoOfWrite(ctx, w)()
-	options := []string{"--follow", "--synchronize-on-exit=yes", "--lines=all"}
-	if cursor != "" {
-		options[2] = "--after-cursor=" + cursor
+	if len(data) > 0 {
+		// An error here ends the follow at its next write.
+		w.Write(data)
 	}
-	// The read ends with its own context, which the end of the task ends: the
-	// stop of the read's unit makes the journalctl read what it holds and end.
-	readCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	rd, err := r.Manager.Read(readCtx, r.names.once("journal"), r.journalArgv(l.unit, options...))
-	if err != nil {
-		r.logFailure(nil, a.id, err)
+	http.NewResponseController(w).Flush()
+	if err := a.followLog(ctx, w, l, f, off, r.logGrows(ctx, end, l.unit)); err != nil {
+		// As for stdout, any end but the log's own cuts the answer.
 		panic(http.ErrAbortHandler)
 	}
-	defer rd.Close()
-	// copied is closed when the copy has ended, and copyErr is then its end:
-	// io.EOF, or the error that cut it.
-	copied := make(chan struct{})
-	var copyErr error
-	go func() {
-		defer close(copied)
-		er := l.entries(rd)
-		for {
-			e, err := er.next()
-			if err != nil {
-				copyErr = err
-				return
-			}
-			if _, err := w.Write(e.bytes()); err != nil {
-				copyErr = err
-				return
-			}
-			rc.Flush()
-		}
-	}()
-	// The goroutine writes to w, so the handler waits for it before it returns.
-	defer func() {
-		cancel()
-		rd.Close()
-		<-copied
-	}()
-	over := false
-	for {
-		select {
-		case <-copied:
-			// EOF after the stop at the task's end is the clean end. Any other
-			// end cuts the connection, so that the client sees the answer cut.
-			if !errors.Is(copyErr, io.EOF) || !over {
-				panic(http.ErrAbortHandler)
-			}
-			return
-		case <-ctx.Done():
-			panic(http.ErrAbortHandler)
-		case <-time.After(followPoll):
-		}
-		if !over {
-			ended, err := end.ended()
-			if err != nil {
-				panic(http.ErrAbortHandler)
-			}
-			if over = ended; over {
-				cancel()
-			}
-		}
-	}
-}
-
-// readTail returns the end of the log l, at most limit bytes, and
-// the cursor of its newest entry. When lines is above 0, the tail is at most
-// that many lines. It stops the read once the tail is whole.
-func (r *Runner) readTail(ctx context.Context, l journalLog, lines int64) ([]byte, string, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	rd, err := r.Manager.Read(ctx, r.names.once("journal"), r.journalArgv(l.unit, "--reverse"))
-	if err != nil {
-		return nil, "", err
-	}
-	defer rd.Close()
-	return tailOf(l.entries(rd), r.outputs().limit, lines)
 }
 
 // logFailure answers a call whose log cannot be read. A nil w says that the

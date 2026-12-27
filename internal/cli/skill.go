@@ -154,7 +154,7 @@ A task that was asked for a result prints it on its standard output.
 `+"`sealab task run --detach`"+` gives the task no input, prints its id, and returns.
 
 The Runner keeps the first %[1]d bytes of a task's standard output unless its unit sets another limit, and `+"`sealab task output`"+` exits 1 if the result was cut.
-The log goes to the host's journal: `+"`sealab task output`"+` gives its last lines within that bound, and a blank line and a \r at a line's end do not come back.
+`+"`sealab task output`"+` gives the end of the log within that bound, byte for byte, and the host keeps the last 16 MiB of each log.
 `, runner.DefaultOutputLimit), true
 	case "realm":
 		return fmt.Sprintf(`# Realms below yours
@@ -287,7 +287,7 @@ A Codex agent's model and effort change with `+"`--env CODEX_MODEL=MODEL --env C
 
 A Claude Code agent or an agy agent prints its final message alone, and writes one line for each step to standard error.
 `+"`sealab task output --follow helper`"+` shows the lines as they come.
-The lines hold its commands, and the host's journal keeps them after the task and its realm are gone.
+The lines hold its commands, and the host keeps them until the task is removed.
 On success, Codex writes its final message to standard output and its transcript to standard error.
 `+"`sealab task output helper 2>/dev/null`"+` discards the transcript, and shows the final message only as far as the Runner keeps it.
 

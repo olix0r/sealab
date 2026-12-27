@@ -42,6 +42,8 @@ type helperConfig struct {
 	Realms     string `json:"realms"`
 	Output     string `json:"output"`
 	SystemdCat string `json:"systemd_cat"`
+	// SealabTether is the program of the loggers.
+	SealabTether string `json:"sealab_tether"`
 }
 
 func TestMain(m *testing.M) {
@@ -82,9 +84,9 @@ func serveHelper(v string) error {
 		Log:        slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		Output:     c.Output,
 		SystemdCat: c.SystemdCat,
-		Cat:        "/usr/bin/cat",
-		Journalctl: "/usr/bin/journalctl",
-		names:      names{base: c.Base},
+
+		SealabTether: c.SealabTether,
+		names:        names{base: c.Base},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -114,8 +116,8 @@ type TestHost struct {
 // and the output directory output, under names of its own, until the end of
 // the test. Its log goes to log.
 //
-// It skips when podman is missing, when podman holds no image of the name
-// image, and when testManager skips: when /usr/bin/sleep, /usr/bin/false or
+// It skips when SEALAB_TEST_TETHER is not set, when podman is missing, when
+// podman holds no image of the name image, and when testManager skips: when /usr/bin/sleep, /usr/bin/false or
 // /usr/bin/systemd-notify is missing, or the session bus cannot be reached.
 // The check of the image comes before any cleanup and any process of the
 // Runner, so that a missing image skips with nothing started.
@@ -125,6 +127,7 @@ type TestHost struct {
 // removes each container of its names by its exact name.
 func NewTestHost(t *testing.T, image, socket, realms, output string, log io.Writer) *TestHost {
 	t.Helper()
+	program := testProgram(t)
 	podman, err := exec.LookPath("podman")
 	if err != nil {
 		t.Skip("podman is missing")
@@ -151,7 +154,7 @@ func NewTestHost(t *testing.T, image, socket, realms, output string, log io.Writ
 		}
 	})
 	stopTopsAtEnd(t, m, h.names)
-	c := helperConfig{Base: h.names.baseName(), Socket: socket, Podman: podman, Realms: realms, Output: output}
+	c := helperConfig{Base: h.names.baseName(), Socket: socket, Podman: podman, Realms: realms, Output: output, SealabTether: program}
 	if cat, err := exec.LookPath("systemd-cat"); err == nil {
 		c.SystemdCat = cat
 	}

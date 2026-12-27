@@ -2,124 +2,36 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// fakeJournal stands for the journal that journalctl reads: the entries of one
-// logger, oldest first. Its read serves a Manager.Read of journalctl: with
-// --reverse, the entries newest first, and with --follow, the entries after the
-// cursor and then each later one, until ctx ends and then EOF.
-type fakeJournal struct {
-	mu      sync.Mutex
-	entries []string
-	argvs   [][]string
-	wake    chan struct{}
-	// early makes a follow end at once after the entries that it holds, as a
-	// journalctl that dies does.
-	early bool
-}
-
-func newFakeJournal() *fakeJournal { return &fakeJournal{wake: make(chan struct{})} }
-
-// say adds a line to the journal, with a JSON entry as journalctl prints it.
-func (j *fakeJournal) say(message string) { j.add(message, "") }
-
-// add adds an entry whose _LINE_BREAK is lineBreak, when it is not empty.
-func (j *fakeJournal) add(message, lineBreak string) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	m, _ := json.Marshal(message)
-	lb := ""
-	if lineBreak != "" {
-		lb = fmt.Sprintf(`,"_LINE_BREAK":%q`, lineBreak)
-	}
-	j.entries = append(j.entries, fmt.Sprintf(`{"MESSAGE":%s%s,"__CURSOR":"c%d"}`, m, lb, len(j.entries)+1))
-	close(j.wake)
-	j.wake = make(chan struct{})
-}
-
-func (j *fakeJournal) argvOf(i int) []string {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return j.argvs[i]
-}
-
-func (j *fakeJournal) read(ctx context.Context, argv []string) io.ReadCloser {
-	j.mu.Lock()
-	j.argvs = append(j.argvs, argv)
-	j.mu.Unlock()
-	if slices.Contains(argv, "--reverse") {
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		var b strings.Builder
-		for _, e := range slices.Backward(j.entries) {
-			b.WriteString(e + "\n")
-		}
-		return io.NopCloser(strings.NewReader(b.String()))
-	}
-	next := 0
-	for _, a := range argv {
-		if c, ok := strings.CutPrefix(a, "--after-cursor=c"); ok {
-			next, _ = strconv.Atoi(c)
-		}
-	}
-	pr, pw := io.Pipe()
-	go func() {
-		defer pw.Close()
-		for {
-			j.mu.Lock()
-			batch, wake := slices.Clone(j.entries[next:]), j.wake
-			j.mu.Unlock()
-			for _, e := range batch {
-				if _, err := io.WriteString(pw, e+"\n"); err != nil {
-					return
-				}
-			}
-			next += len(batch)
-			if j.early || ctx.Err() != nil && len(batch) == 0 {
-				return
-			}
-			select {
-			case <-wake:
-			case <-ctx.Done():
-			}
-		}
-	}()
-	return pr
-}
-
-// logRunner returns a Runner whose manager's reads come from the journal j, and
-// whose task a runs until the test sets over.
-func logRunner(t *testing.T, limit int64, j *fakeJournal) (*Runner, *endable, string) {
-	t.Helper()
-	m := &endable{fakeManager: newFake()}
-	m.readAnswer = j.read
-	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit, Journalctl: "/usr/bin/journalctl"}
-	m.add("/a", "sealab task", "active")
-	printed(t, out, "a", nil)
-	return r, m, servicetest.Listen(t, service.Handler(r.Services()...))
-}
-
-// A Start starts the task's logger before the task's unit, in the top slice,
-// with the task's id as its identifier, and the task's standard error is the
-// pipe that the logger reads: the logger's input reads what the task writes,
-// and ends with EOF when the task's last copy of the pipe closes.
+// A Start starts the task's logger before the task's unit, in the slice of the
+// task's realm, and orders the task's unit after it, so that a stop of the slice
+// ends the task first. The logger runs sealab-tether on the task's log in the
+// output directory, and the task's standard error is the pipe that it reads: its
+// input reads what the task writes, and ends with EOF when the task's last copy
+// of the pipe closes.
 func TestStartStartsTheLoggerBeforeTheTaskWithThePipeAsItsStandardError(t *testing.T) {
-	h, f, _ := newRunner(t, "ab12")
+	f := newFake()
+	out := t.TempDir()
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, SealabTether: "/opt/sealab-tether"}
+	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := service.Handler(r.Services()...)
 	f.keepStderr = true
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i"}`, &struct{}{})
 	logger, unit := "sealab-log-ab12.service", "sealab-realm-ab12.service"
@@ -127,8 +39,11 @@ func TestStartStartsTheLoggerBeforeTheTaskWithThePipeAsItsStandardError(t *testi
 		t.Fatalf("made %q, want %q", f.order, want)
 	}
 	lc := f.loggers[logger]
-	if lc.slice != "sealab.slice" || lc.identifier != "ab12" {
-		t.Fatalf("the logger is in %q with the identifier %q, want sealab.slice and ab12", lc.slice, lc.identifier)
+	if want := []string{"/opt/sealab-tether", "log", "--keep", "16777216", filepath.Join(out, "ab12.log")}; lc.slice != "sealab-realm-ab12.slice" || !slices.Equal(lc.argv, want) {
+		t.Fatalf("the logger is in %q and runs %q, want sealab-realm-ab12.slice and %q", lc.slice, lc.argv, want)
+	}
+	if got := f.started[unit].After; !slices.Equal(got, []string{logger}) {
+		t.Fatalf("the task's unit starts after %q, want the logger", got)
 	}
 	if f.started[unit].Stderr == nil {
 		t.Fatal("the task's command has no Stderr")
@@ -176,7 +91,7 @@ func TestAStartWhoseTaskFailsLeavesTheLoggerAnEndedPipe(t *testing.T) {
 }
 
 // The logger's name is not a realm's: no Runner takes it for a unit of a task,
-// so no stop of a stem and no watch reaches it.
+// so no listing, no watch and no stop of a stem takes it for one.
 func TestTheNameOfALoggerIsNoRealmsUnit(t *testing.T) {
 	for _, n := range []names{{}, {base: "sealabother"}} {
 		name := n.logger("ab12")
@@ -197,208 +112,307 @@ func TestTheNameOfALoggerIsNoRealmsUnit(t *testing.T) {
 	}
 }
 
-// Output of stderr gives the end of the journal's bytes that fit in the limit,
-// in the journal's order, with its length and no header Output-Dropped. It
-// reads the journal of the logger's unit by the exact field, newest first.
-func TestOutputOfStderrGivesTheTailOfTheJournal(t *testing.T) {
-	j := newFakeJournal()
-	for _, line := range []string{"first", "bb", "ccc"} {
-		j.say(line)
+// logged is a manager whose task a runs until the test sets over, and whose
+// loggers are loaded until the test sets gone.
+type logged struct {
+	*endable
+	gone atomic.Bool
+}
+
+func (m *logged) List(ctx context.Context, patterns ...string) ([]Unit, error) {
+	if len(patterns) == 1 && strings.HasSuffix(patterns[0], "log-a.service") {
+		if m.gone.Load() {
+			return nil, nil
+		}
+		return []Unit{{Name: patterns[0], Active: "active"}}, nil
 	}
-	_, _, sock := logRunner(t, 8, j)
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr"}`))
+	return m.endable.List(ctx, patterns...)
+}
+
+// logRunner returns a Runner whose task a has its files in the directory out.
+func logRunner(t *testing.T, limit int64) (r *Runner, m *logged, sock, out string) {
+	t.Helper()
+	m = &logged{endable: &endable{fakeManager: newFake()}}
+	out = t.TempDir()
+	r = &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
+	m.add("/a", "sealab task", "active")
+	printed(t, out, "a", nil)
+	return r, m, servicetest.Listen(t, service.Handler(r.Services()...)), out
+}
+
+// block is the size of a block of the tests' file system: the unit of a free.
+const block = 4096
+
+// appendLog appends text to the file name of the directory out.
+func appendLog(t *testing.T, out, name, text string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(out, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// freeLog frees the first n blocks of the file name, as sealab-tether does.
+func freeLog(t *testing.T, out, name string, n int64) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(out, name), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := punch(int(f.Fd()), 0, n*block); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func answerOf(t *testing.T, sock, body string) string {
+	t.Helper()
+	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(body))
 	defer resp.Body.Close()
 	got, err := io.ReadAll(resp.Body)
-	if err != nil || string(got) != "bb\nccc\n" || resp.ContentLength != int64(len(got)) {
-		t.Fatalf("answer %d with %q, length %d, %v: want the last lines that fit in 8 bytes", resp.StatusCode, got, resp.ContentLength, err)
+	if err != nil || resp.StatusCode != http.StatusOK || resp.ContentLength != int64(len(got)) {
+		t.Fatalf("%s: answer %d with %q, length %d, %v", body, resp.StatusCode, got, resp.ContentLength, err)
 	}
 	if _, ok := resp.Header[OutputDroppedHeader]; ok {
 		t.Fatalf("the answer has the header %s", OutputDroppedHeader)
 	}
-	want := []string{"/usr/bin/journalctl", "--user", "--output=json", "--all", "--quiet", "--reverse", "_SYSTEMD_USER_UNIT=sealab-log-a.service"}
-	if got := j.argvOf(0); !slices.Equal(got, want) {
-		t.Fatalf("the Runner read the journal with %q, want %q", got, want)
-	}
+	return string(got)
 }
 
-// A lines of 1 gives the last line, with follow and without it.
-func TestOutputOfStderrWithLinesGivesTheLastLines(t *testing.T) {
-	j := newFakeJournal()
-	for _, line := range []string{"first", "bb", "ccc"} {
-		j.say(line)
-	}
-	_, _, sock := logRunner(t, 100, j)
-	for _, c := range []struct{ body, want string }{
-		{`{"id":"a","stream":"stderr","lines":1}`, "ccc\n"},
-		{`{"id":"a","stream":"stderr","lines":2}`, "bb\nccc\n"},
-		{`{"id":"a","stream":"stderr","lines":0}`, "first\nbb\nccc\n"},
-	} {
-		resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(c.body))
-		got, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil || string(got) != c.want || resp.ContentLength != int64(len(got)) {
-			t.Errorf("%s: answer %d with %q, length %d, %v; want %q", c.body, resp.StatusCode, got, resp.ContentLength, err, c.want)
-		}
-	}
-}
-
-// A log with no entry gives an empty answer, with its length.
-func TestOutputOfStderrOfALogWithNoEntryIsEmpty(t *testing.T) {
-	_, _, sock := logRunner(t, 0, newFakeJournal())
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr"}`))
-	defer resp.Body.Close()
-	got, err := io.ReadAll(resp.Body)
-	if err != nil || len(got) != 0 || resp.ContentLength != 0 {
-		t.Fatalf("answer %d with %q, length %d, %v", resp.StatusCode, got, resp.ContentLength, err)
-	}
-}
-
-// A call for stderr of a task outside the scope is not found, as for stdout:
-// the journal is read only for a task that the scope holds.
-func TestOutputOfStderrOfATaskOutsideTheScopeIsNotFoundAndReadsNoJournal(t *testing.T) {
-	j := newFakeJournal()
-	j.say("secret")
-	m := &endable{fakeManager: newFake()}
-	m.readAnswer = j.read
-	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
-	m.add("/a", "sealab task", "active")
-	m.add("/b", "sealab task", "active")
-	printed(t, out, "b", nil)
-	w := servicetest.Serve(service.Handler(r.Services()...), "/a", "POST", outputPath, `{"id":"b","stream":"stderr"}`)
-	wantCode(t, w, service.NotFound)
-	if len(m.reads) != 0 {
-		t.Fatalf("the Runner read the journal: %q", m.reads)
-	}
-}
-
-// A follow of stderr sends the tail, then each line that the journal gains
-// after the tail's newest entry, and ends cleanly once the task has ended and
-// the read has given what the journal held.
-func TestAFollowOfStderrEndsCleanlyAfterTheEndOfTheTaskAndTheEOFOfTheRead(t *testing.T) {
-	j := newFakeJournal()
-	j.say("one")
-	j.say("two")
-	_, m, sock := logRunner(t, 0, j)
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr","follow":true}`))
-	defer resp.Body.Close()
+// follow starts a follow and returns a function that reads exactly the bytes of
+// want from it.
+func follow(t *testing.T, sock, body string) (*http.Response, func(want string)) {
+	t.Helper()
+	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(body))
+	t.Cleanup(func() { resp.Body.Close() })
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Length") != "" {
 		t.Fatalf("answer %d with headers %v", resp.StatusCode, resp.Header)
 	}
-	read := func(n int) string {
-		b := make([]byte, n)
-		if _, err := io.ReadFull(resp.Body, b); err != nil {
-			t.Fatal(err)
+	return resp, func(want string) {
+		t.Helper()
+		b := make([]byte, len(want))
+		if _, err := io.ReadFull(resp.Body, b); err != nil || string(b) != want {
+			t.Fatalf("the follow gave %q and %v, want %q", b, err, want)
 		}
-		return string(b)
-	}
-	if got := read(8); got != "one\ntwo\n" {
-		t.Fatalf("the tail %q", got)
-	}
-	j.say("three")
-	if got := read(6); got != "three\n" {
-		t.Fatalf("a later line %q", got)
-	}
-	j.say("four")
-	m.over.Store(true)
-	rest, err := io.ReadAll(resp.Body)
-	if err != nil || string(rest) != "four\n" {
-		t.Fatalf("the rest %q and %v, want the last line and a clean end", rest, err)
-	}
-	want := []string{"/usr/bin/journalctl", "--user", "--output=json", "--all", "--quiet", "--follow", "--synchronize-on-exit=yes", "--after-cursor=c2", "_SYSTEMD_USER_UNIT=sealab-log-a.service"}
-	if got := j.argvOf(1); !slices.Equal(got, want) {
-		t.Fatalf("the follow read the journal with %q, want %q", got, want)
 	}
 }
 
-// A follow with a lines of 1 sends the last line as its first part, then each
-// line that the journal gains after the cursor of that line.
-func TestAFollowOfStderrWithLinesBoundsItsFirstPart(t *testing.T) {
-	j := newFakeJournal()
-	j.say("one")
-	j.say("two")
-	_, m, sock := logRunner(t, 0, j)
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr","follow":true,"lines":1}`))
-	defer resp.Body.Close()
-	read := func(n int) string {
-		b := make([]byte, n)
-		if _, err := io.ReadFull(resp.Body, b); err != nil {
-			t.Fatal(err)
+// wantCleanEnd ends the task and its logger, and wants a clean end after rest.
+func wantCleanEnd(t *testing.T, m *logged, resp *http.Response, rest string) {
+	t.Helper()
+	m.over.Store(true)
+	m.gone.Store(true)
+	if got, err := io.ReadAll(resp.Body); err != nil || string(got) != rest {
+		t.Fatalf("the rest %q and %v, want %q and a clean end", got, err, rest)
+	}
+}
+
+// Output of stderr gives the last lines of a file with no hole that fit in the
+// limit, byte for byte.
+func TestOutputOfStderrGivesTheEndOfTheFile(t *testing.T) {
+	for _, c := range []struct {
+		limit      int64
+		text, want string
+	}{
+		{100, "a\r\n\n\x00\xff\nlast", "a\r\n\n\x00\xff\nlast"},
+		{8, "first\nbb\nccc\n", "bb\nccc\n"},
+		{7, "first\nbb\nccc\n", "bb\nccc\n"},
+		{6, "first\nbb\nccc\n", "ccc\n"},
+		// A line that is longer than the limit shows its end.
+		{4, "a\nlonger\n", "ger\n"},
+	} {
+		_, _, sock, out := logRunner(t, c.limit)
+		appendLog(t, out, "a.log", c.text)
+		if got := answerOf(t, sock, `{"id":"a","stream":"stderr"}`); got != c.want {
+			t.Errorf("limit %d of %q: %q, want %q", c.limit, c.text, got, c.want)
 		}
-		return string(b)
 	}
-	if got := read(4); got != "two\n" {
-		t.Fatalf("the first part %q, want the last line", got)
+}
+
+// The end of a log whose first block is free starts at the first line that
+// begins after the first kept byte.
+func TestTheEndOfALogThatStartsInTheMiddleOfALine(t *testing.T) {
+	_, _, sock, out := logRunner(t, 0)
+	appendLog(t, out, "a.log", strings.Repeat("x", block+10)+"\nsecond\nthird\n")
+	freeLog(t, out, "a.log", 1)
+	if got := answerOf(t, sock, `{"id":"a","stream":"stderr"}`); got != "second\nthird\n" {
+		t.Errorf("the end %.60q, want the lines that begin after the hole", got)
 	}
-	j.say("three")
-	if got := read(6); got != "three\n" {
-		t.Fatalf("a later line %q", got)
+}
+
+// A block that the logger frees while the Runner reads the end reads as zeros,
+// and no byte of it is in the answer.
+func TestTheEndOfALogDropsWhatWasFreedWhileItWasRead(t *testing.T) {
+	atTheNextRead := freeingReads(t)
+	_, _, sock, out := logRunner(t, 0)
+	appendLog(t, out, "a.log", strings.Repeat("x", block+10)+"\nkept\n")
+	atTheNextRead(func() { freeLog(t, out, "a.log", 1) })
+	if got := answerOf(t, sock, `{"id":"a","stream":"stderr"}`); got != "kept\n" {
+		t.Errorf("the end %.60q, want the kept line alone", got)
 	}
+}
+
+// freeingReads makes the Runner's reads of a log run what the returned function
+// is given, once, just before the next read. Call it before the server starts.
+func freeingReads(t *testing.T) (atTheNextRead func(func())) {
+	t.Helper()
+	read := readLog
+	t.Cleanup(func() { readLog = read })
+	var next atomic.Pointer[func()]
+	readLog = func(f *os.File, b []byte, off int64) (int, error) {
+		if do := next.Swap(nil); do != nil {
+			(*do)()
+		}
+		return read(f, b, off)
+	}
+	return func(do func()) { next.Store(&do) }
+}
+
+// A lines above 0 bounds the end to that many last lines. A last line with no
+// newline counts as one.
+func TestOutputOfStderrWithLinesGivesTheLastLines(t *testing.T) {
+	_, _, sock, out := logRunner(t, 100)
+	appendLog(t, out, "a.log", "first\nbb\n\nccc")
+	for lines, want := range map[int]string{0: "first\nbb\n\nccc", 1: "ccc", 2: "\nccc", 3: "bb\n\nccc", 9: "first\nbb\n\nccc"} {
+		if got := answerOf(t, sock, fmt.Sprintf(`{"id":"a","stream":"stderr","lines":%d}`, lines)); got != want {
+			t.Errorf("lines %d: %q, want %q", lines, got, want)
+		}
+	}
+}
+
+// A task with no file of its log has printed nothing.
+func TestOutputOfStderrOfATaskWithNoLogIsEmpty(t *testing.T) {
+	_, _, sock, _ := logRunner(t, 0)
+	if got := answerOf(t, sock, `{"id":"a","stream":"stderr"}`); got != "" {
+		t.Fatalf("answer %q", got)
+	}
+}
+
+// sealab-tether says the line "ready" before its first fact, which is no fact.
+func TestTheFactsLeaveOutTheLineReady(t *testing.T) {
+	_, m, sock, out := logRunner(t, 0)
+	resp, read := follow(t, sock, `{"id":"a","stream":"tether","follow":true}`)
+	appendLog(t, out, "a.facts", "rea")
+	time.Sleep(3 * followPoll)
+	appendLog(t, out, "a.facts", "dy\nfact\n")
+	read("fact\n")
+	wantCleanEnd(t, m, resp, "")
+	for _, body := range []string{`{"id":"a","stream":"tether"}`, `{"id":"a","stream":"tether","lines":9}`} {
+		if got := answerOf(t, sock, body); got != "fact\n" {
+			t.Errorf("%s: %q, want the fact alone", body, got)
+		}
+	}
+}
+
+// A call for stderr of a task outside the scope is not found, as for stdout.
+func TestOutputOfStderrOfATaskOutsideTheScopeIsNotFound(t *testing.T) {
+	r, m, _, out := logRunner(t, 0)
+	m.add("/b", "sealab task", "active")
+	printed(t, out, "b", nil)
+	appendLog(t, out, "b.log", "secret\n")
+	w := servicetest.Serve(service.Handler(r.Services()...), "/a", "POST", outputPath, `{"id":"b","stream":"stderr"}`)
+	wantCode(t, w, service.NotFound)
+}
+
+// A follow of stderr sends the end, then what the file gains, and ends cleanly
+// once the task has ended and the logger's unit is gone.
+func TestAFollowOfStderrReadsAsTheFileGrows(t *testing.T) {
+	_, m, sock, out := logRunner(t, 0)
+	appendLog(t, out, "a.log", "one\ntwo\n")
+	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true,"lines":1}`)
+	read("two\n")
+	appendLog(t, out, "a.log", "three\n")
+	read("three\n")
+	// The task has ended, and the logger still writes what the pipe held.
 	m.over.Store(true)
-	if rest, err := io.ReadAll(resp.Body); err != nil || len(rest) != 0 {
-		t.Fatalf("the rest %q and %v, want a clean end", rest, err)
-	}
-	if got := j.argvOf(1); !slices.Contains(got, "--after-cursor=c2") {
-		t.Fatalf("the follow read the journal with %q, want --after-cursor=c2", got)
-	}
+	time.Sleep(5 * followPoll)
+	appendLog(t, out, "a.log", "four\n")
+	read("four\n")
+	m.gone.Store(true)
+	wantCleanEnd(t, m, resp, "")
 }
 
-// A follow of a log with no entry reads all lines from the start.
-func TestAFollowOfStderrOfALogWithNoEntryReadsFromTheStart(t *testing.T) {
-	j := newFakeJournal()
-	_, m, sock := logRunner(t, 0, j)
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr","follow":true}`))
-	defer resp.Body.Close()
-	j.say("late")
-	got := make([]byte, 5)
-	if _, err := io.ReadFull(resp.Body, got); err != nil || string(got) != "late\n" {
-		t.Fatalf("the first line %q and %v", got, err)
-	}
+// A follow that starts before the logger made its file reads the file from its
+// start.
+func TestAFollowOfStderrOfALogWithNoFileReadsItFromTheStart(t *testing.T) {
+	_, m, sock, out := logRunner(t, 0)
+	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
+	appendLog(t, out, "a.log", "late\n")
+	read("late\n")
+	wantCleanEnd(t, m, resp, "")
+}
+
+// The logger of a task that failed can stay: systemd keeps the pipe of a failed
+// unit. The follow ends logGrace after the task.
+func TestAFollowOfStderrEndsWhenTheLoggerStaysAfterTheTask(t *testing.T) {
+	grace := logGrace
+	t.Cleanup(func() { logGrace = grace })
+	logGrace = 3 * followPoll
+	_, m, sock, out := logRunner(t, 0)
+	appendLog(t, out, "a.log", "one\n")
+	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
+	read("one\n")
 	m.over.Store(true)
-	if rest, err := io.ReadAll(resp.Body); err != nil || len(rest) != 0 {
-		t.Fatalf("the rest %q and %v, want a clean end", rest, err)
-	}
-	if !slices.Contains(j.argvOf(1), "--lines=all") {
-		t.Fatalf("the follow read the journal with %q, want --lines=all", j.argvOf(1))
+	if got, err := io.ReadAll(resp.Body); err != nil || len(got) != 0 {
+		t.Fatalf("the rest %q and %v, want a clean end", got, err)
 	}
 }
 
-// A follow whose read ends before the task has ended is cut, and not a clean
-// end: a clean end says that the task ended and that every line was sent.
-func TestAFollowOfStderrWhoseReadEndsWhileTheTaskRunsIsCut(t *testing.T) {
-	j := newFakeJournal()
-	j.say("one")
-	j.early = true
-	_, _, sock := logRunner(t, 0, j)
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr","follow":true}`))
-	defer resp.Body.Close()
-	rest, err := io.ReadAll(resp.Body)
-	if err == nil {
-		t.Fatalf("a follow whose read ended while the task ran came to a clean end, after %q", rest)
-	}
+// A free of blocks below a follow's position takes nothing from the follow.
+func TestAFollowOfStderrGoesOnAcrossAFreeOfBlocks(t *testing.T) {
+	_, m, sock, out := logRunner(t, 0)
+	start := strings.Repeat("x", 2*block) + "\n"
+	appendLog(t, out, "a.log", start)
+	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
+	read(start)
+	freeLog(t, out, "a.log", 2)
+	appendLog(t, out, "a.log", "after\n")
+	read("after\n")
+	wantCleanEnd(t, m, resp, "")
 }
 
-// A read of the journal that fails is internal, and says nothing of the
-// journal's own words.
-func TestOutputOfStderrWhoseReadFailsIsInternal(t *testing.T) {
-	m := &endable{fakeManager: newFake()}
-	m.readAnswer = func(context.Context, []string) io.ReadCloser {
-		return io.NopCloser(strings.NewReader("not json\n"))
+// A follow that fell behind jumps to the first kept byte.
+func TestAFollowOfStderrThatFellBehindJumpsToTheFirstKeptByte(t *testing.T) {
+	_, m, sock, out := logRunner(t, 0)
+	start := strings.Repeat("x", block-1) + "\n"
+	appendLog(t, out, "a.log", start)
+	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
+	read(start)
+	freeLog(t, out, "a.log", 1)
+	// One write far past the end leaves a hole from the follow's position on.
+	f, err := os.OpenFile(filepath.Join(out, "a.log"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
-	m.add("/a", "sealab task", "active")
-	printed(t, out, "a", nil)
-	w := servicetest.Serve(service.Handler(r.Services()...), "/", "POST", outputPath, `{"id":"a","stream":"stderr"}`)
-	wantCode(t, w, service.Internal)
+	defer f.Close()
+	if _, err := f.WriteAt([]byte("kept\n"), 8*block); err != nil {
+		t.Fatal(err)
+	}
+	read("kept\n")
+	wantCleanEnd(t, m, resp, "")
+}
+
+// A follow drops what was freed while it read it.
+func TestAFollowOfStderrDropsWhatWasFreedWhileItWasRead(t *testing.T) {
+	atTheNextRead := freeingReads(t)
+	_, m, sock, out := logRunner(t, 0)
+	appendLog(t, out, "a.log", "")
+	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
+	atTheNextRead(func() { freeLog(t, out, "a.log", 1) })
+	appendLog(t, out, "a.log", strings.Repeat("x", block)+"kept\n")
+	read("kept\n")
+	wantCleanEnd(t, m, resp, "")
 }
 
 // The followers of the two streams of one task share one check of its end.
 func TestTheFollowersOfBothStreamsOfATaskShareOneCheckOfItsEnd(t *testing.T) {
-	r, _, sock := logRunner(t, 0, newFakeJournal())
+	r, _, sock, _ := logRunner(t, 0)
 	for _, body := range []string{`{"id":"a","follow":true}`, `{"id":"a","stream":"stderr","follow":true}`} {
-		resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(body))
-		defer resp.Body.Close()
+		follow(t, sock, body)
 	}
 	o := r.outputs()
 	eventually(t, "the check of the end of the two followers", func() bool {
@@ -413,31 +427,131 @@ func TestTheFollowersOfBothStreamsOfATaskShareOneCheckOfItsEnd(t *testing.T) {
 	})
 }
 
-// The task's logger runs the cat that the Runner is given.
-func TestTheLoggerRunsTheCatOfTheRunner(t *testing.T) {
-	f := newFake()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Cat: "/nix/bin/cat"}
-	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	h := service.Handler(r.Services()...)
-	call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i"}`, &struct{}{})
-	if got := f.loggers["sealab-log-ab12.service"].cat; got != "/nix/bin/cat" {
-		t.Fatalf("the logger runs %q, want /nix/bin/cat", got)
+// A removal of a task removes its log and the facts of its tethers with its
+// result.
+func TestARemovalTakesTheLogsOfATask(t *testing.T) {
+	r, m, _, out := logRunner(t, 0)
+	m.over.Store(true)
+	appendLog(t, out, "a.log", "one\n")
+	appendLog(t, out, "a.facts", "ready\n")
+	call(t, service.Handler(r.Services()...), "/"+WriteService+"/Remove", `{"id":"a"}`, &struct{}{})
+	for _, name := range []string{"a", "a.log", "a.facts"} {
+		if _, err := os.Lstat(filepath.Join(out, name)); !os.IsNotExist(err) {
+			t.Errorf("the file %s of a removed task: %v", name, err)
+		}
 	}
 }
 
-// The Runner reads the journal with the journalctl that it is given.
-func TestTheJournalIsReadWithTheJournalctlOfTheRunner(t *testing.T) {
-	j := newFakeJournal()
-	r, _, sock := logRunner(t, 0, j)
-	r.Journalctl = "/nix/bin/journalctl"
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr"}`))
-	defer resp.Body.Close()
-	if _, err := io.ReadAll(resp.Body); err != nil {
+// The sweep removes the logs of a task that has no unit, and keeps those of one
+// that has.
+func TestTheSweepTakesTheLogsOfNoTask(t *testing.T) {
+	r, m, _, out := logRunner(t, 0)
+	for _, name := range []string{"a.log", "a.facts", "gone.log", "gone.facts"} {
+		appendLog(t, out, name, "")
+	}
+	units, err := m.fakeManager.List(context.Background(), "*")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := j.argvOf(0)[0]; got != "/nix/bin/journalctl" {
-		t.Fatalf("the Runner read the journal with %q, want /nix/bin/journalctl", got)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, err := r.sweepOutputLocked(units); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"a", "a.facts", "a.log"}; !slices.Equal(names, want) {
+		t.Errorf("the directory holds %q, want %q", names, want)
+	}
+}
+
+// A logger appends to the file that it finds, so no task starts over the log of
+// an earlier task of its id.
+func TestAStartOverALeftOverLogIsRefused(t *testing.T) {
+	for _, name := range []string{"ab12.log", "ab12.facts"} {
+		f := newFake()
+		out := t.TempDir()
+		r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
+		os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700)
+		appendLog(t, out, name, "earlier\n")
+		w := call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, nil)
+		wantCode(t, w, service.AlreadyExists)
+	}
+}
+
+// A write to a log wakes no pass that frees results: the logger bounds its own
+// file, and a task that floods its log costs the Runner nothing.
+func TestAWriteToALogWakesNoPassOfTheResults(t *testing.T) {
+	out := t.TempDir()
+	printed(t, out, "a", nil)
+	appendLog(t, out, "a.log", "")
+	appendLog(t, out, "a.facts", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wrote := make(chan struct{}, 1)
+	if err := (&outputs{dir: out}).watch(ctx, wrote); err != nil {
+		t.Fatal(err)
+	}
+	appendLog(t, out, "a.log", "x")
+	appendLog(t, out, "a.facts", "x")
+	select {
+	case <-wrote:
+		t.Fatal("a write to a log woke a pass")
+	case <-time.After(200 * time.Millisecond):
+	}
+	appendLog(t, out, "a", "x")
+	select {
+	case <-wrote:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a write to a result woke no pass")
+	}
+}
+
+// The check of the logs runs sealab-tether on the output directory as a unit,
+// and gives what it said when it fails.
+func TestCheckLogsRunsTheCheckOfSealabTetherOnTheOutputDirectory(t *testing.T) {
+	f := newFake()
+	r := &Runner{Manager: f, SealabTether: "/opt/sealab-tether", Output: "/srv/output"}
+	f.answer = func([]string) ([]byte, error) { return []byte("ok\n"), nil }
+	if err := r.CheckLogs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.asks[0]; !slices.Equal(got[len(got)-2:], []string{"/opt/sealab-tether", "/srv/output"}) || got[2] != checkLogsScript {
+		t.Fatalf("the check ran %q", got)
+	}
+	for answer, want := range map[string]string{
+		"1\nsealab-tether log: cannot free blocks\n": "cannot free blocks",
+		"": "gave no answer",
+	} {
+		f.answer = func([]string) ([]byte, error) { return []byte(answer), nil }
+		if err := r.CheckLogs(context.Background()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("an answer %q gives %v, want %q", answer, err, want)
+		}
+	}
+}
+
+// The script of the check says "ok" for a check that passes, and the status
+// with every word for one that fails, also for a program that is not there.
+func TestTheScriptOfTheCheckOfLogs(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "sealab-tether")
+	script := "#!/bin/sh\n[ \"$1 $2\" = 'log --check' ] || exit 9\n[ \"$3\" = /good ] && exit 0\necho \"cannot: $3\" >&2\nexit 1\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ program, dir, want string }{
+		{program, "/good", "ok\n"},
+		{program, "/bad", "1\ncannot: /bad\n"},
+		{program + "-absent", "/good", "127\n"},
+	} {
+		out, err := exec.Command("/bin/sh", "-c", checkLogsScript, "sh", c.program, c.dir).Output()
+		if err != nil || !strings.HasPrefix(string(out), c.want) {
+			t.Errorf("%s %s: %q and %v, want %q", c.program, c.dir, out, err, c.want)
+		}
 	}
 }

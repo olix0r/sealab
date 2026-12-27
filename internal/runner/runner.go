@@ -184,6 +184,9 @@ type Command struct {
 	// manager makes, in the same slice. The command's unit starts after it is
 	// ready or has failed.
 	Tethers *TetherUnit
+	// After names the units that start before the unit and stop after it:
+	// the loggers of the pipes that the unit and its network's unit write.
+	After []string
 }
 
 // TetherUnit is the unit that holds a task's network. It stops once no unit
@@ -257,13 +260,14 @@ type Manager interface {
 	// end of ctx during the wait, leaves the stops that systemd took to go
 	// on.
 	StopServices(ctx context.Context, stem string) error
-	// StartLogger starts a transient service in slice that runs cat, the
-	// path of cat on the host, to copy input, the read end of a pipe, to the
-	// journal, one entry for each line, with identifier as the entries' identifier. The manager takes a copy of
-	// input, so the caller may close it after StartLogger returns. The unit
-	// ends by itself when every end of writing of the pipe is closed. It
-	// returns ErrExists when the name is in use.
-	StartLogger(ctx context.Context, unit, slice, identifier, cat string, input *os.File) error
+	// StartLogger starts a transient service in slice that runs argv with
+	// input, the read end of a pipe, as its standard input. The manager takes
+	// a copy of input, so the caller may close it after StartLogger returns.
+	// The unit ends by itself when every end of writing of the pipe is
+	// closed. A stop sends it no signal that ends it, and kills it after a
+	// bound, so that it writes what the pipe holds. It returns ErrExists when
+	// the name is in use.
+	StartLogger(ctx context.Context, unit, slice string, argv []string, input *os.File) error
 	// Ask runs argv in the transient service unit, and returns what argv
 	// wrote on its standard output once it has ended. Its standard error
 	// goes to the journal.
@@ -294,8 +298,10 @@ type Runner struct {
 	// Podman is the absolute path of podman on the host.
 	Podman string
 	// SealabTether is the absolute path of sealab-tether on the host, which
-	// makes the network of a task that has tethers. A host may have none: it
-	// is then empty, and no task starts with tethers.
+	// writes each task's logs and makes the network of a task that has
+	// tethers. The command runner always has it. A Runner of a test may have
+	// none, with a Manager that runs no program; no task then starts with
+	// tethers.
 	SealabTether string
 	// SealabImage is the full name of the image sealab, which each task then
 	// has at /run/sealab-bin, and whose proxy starts the program of the task's
@@ -325,22 +331,18 @@ type Runner struct {
 	// The Runner opens each file and hands
 	// the descriptor to the task's unit. It must be on a disk; see output.go.
 	// When it is empty, a task's standard output goes to the journal, and
-	// Output of stdout answers no byte. Standard error always goes to the
-	// journal, through the task's logger.
+	// Output of stdout answers no byte; the files of the logs are then in
+	// Realms.
 	Output string
 	// OutputLimit is the number of bytes of a task's standard output that the
 	// Runner keeps, the first ones, and the bound of an answer with the end of
-	// the task's log. Zero is DefaultOutputLimit.
+	// a log. Zero is DefaultOutputLimit.
 	OutputLimit int64
 	// SystemdCat is the absolute path of systemd-cat on the host. A task's
 	// stop commands run under it, so that what they print goes to the
 	// journal and not into the task's output. When it is empty, the stop
 	// commands print into the task's output.
 	SystemdCat string
-	// Cat and Journalctl are the absolute paths of cat and of journalctl on
-	// the host. A task's logger runs the first, and the Runner reads the
-	// journal with the second, each as a unit of systemd.
-	Cat, Journalctl string
 
 	// names are the names of the Runner's slices, units and containers.
 	// The zero value is the installed Runner's. The tests give each Runner
@@ -529,12 +531,12 @@ func (r *Runner) Services() []service.Service {
 					Name: "Output",
 					Description: fmt.Sprintf("Returns what a task in the scope of the call printed on one of its two streams, or the facts of its tethers. The two streams are the bytes that the task's processes wrote to standard output and to standard error, each in the order of the writes. The Runner keeps the two streams apart, and keeps no order between them. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers, and is empty for a task that had no tether. "+
 						"The body of the call is one JSON object with the member id, required; the member stream, stdout, stderr or tether, stdout when absent, and any other value, an empty string and null too, is invalid_argument; the member from, a count of bytes from the start of stdout, 0 when absent, and for stderr and tether it must be 0; the member lines, a count of lines of stderr or of tether, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and for stdout it must be 0; and the member follow, a boolean that is false when absent: {\"id\":\"p07dq4ze\"}. The answer is not JSON: on success with follow false it has status 200, Content-Type application/octet-stream and a Content-Length, and its body is the kept bytes. The kept bytes of stdout, from the byte that from names when it is given, are exactly as the task printed them: they need not be text, need not be UTF-8, and need not end with a newline. "+
-						"The Runner keeps at most %[1]d bytes of stdout, the first bytes, and drops and counts the bytes after them: a result is whole, or its count of dropped bytes is above 0 and it is cut. The answer of stderr is the end of the log, the last lines that fit in %[1]d bytes, from the host's journal. A log is lines: a blank line and a \\r at a line's end do not come back. The journal can drop lines when the tasks of the host print fast. An answer of stdout has the header %[2]s: the position of the first byte of the answer, the from that the call gave, 0 when absent, and the dropped bytes lie after the answer. It and Content-Length come from one look at the file. An answer of stderr has no such header. Get and List give the bytes that the Runner keeps of stdout as output_kept and the bytes that it dropped as output_dropped, from a look of their own; none depends on from or on stream. "+
+						"The Runner keeps at most %[1]d bytes of stdout, the first bytes, and drops and counts the bytes after them: a result is whole, or its count of dropped bytes is above 0 and it is cut. The log of a task is what it wrote to standard error, as it wrote it, and the host keeps the last %[3]d bytes of it. The answer of stderr is the end of the log: its last bytes, at most %[1]d. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. An answer of stdout has the header %[2]s: the position of the first byte of the answer, the from that the call gave, 0 when absent, and the dropped bytes lie after the answer. It and Content-Length come from one look at the file. An answer of stderr has no such header. Get and List give the bytes that the Runner keeps of stdout as output_kept and the bytes that it dropped as output_dropped, from a look of their own; none depends on from or on stream. "+
 						"With from, the answer of stdout starts at that byte, counted as the header %[2]s counts, with follow and without it. A from from the limit to the size gives an empty answer, and the header gives that from. A from beyond the size of stdout is the error invalid_argument, whose message says that the output is shorter than the caller's count; a caller that has seen more bytes than the stream now holds knows that the task truncated it. A from above 0 for stderr or tether is the error invalid_argument, whose message says that from counts the bytes of stdout alone. "+
 						"With follow false, Output returns the retained bytes of the requested stream at the start of the call. Once standard output reaches its limit, later writes add no bytes to its retained prefix. A task that has ended gives the same, also after a Stop, until someone removes it; a Remove removes the output with the task. "+
-						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each later line until the task has ended. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream ends at once. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
+						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each byte that the log gains, until the task has ended and the log is whole; a follow that falls behind what the host keeps of the log jumps to the first byte that is kept. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream ends at once. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
 						"Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is above 0 for stderr or tether, lines is below 0 or above 0 for stdout, or the id is not 1 to 32 lower-case letters and digits; not_found when no task in the scope has the id, which is the same answer for a task outside the scope as for an id that no task has; internal when the output cannot be read.",
-						r.outputs().limit, OutputDroppedHeader),
+						r.outputs().limit, OutputDroppedHeader, LogKeep),
 					Call: service.Stream(http.HandlerFunc(r.output)),
 				},
 				{
@@ -575,7 +577,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name:        "StartForeground",
-					Description: fmt.Sprintf("Starts a task as Start does, and answers with frames of the task's standard output and standard error as the task writes them, while the body gives the task's standard input. Its body and its answer overlap, and the Linker alone calls it. The body is one JSON object on its first line, the input of Start, up to the first newline or the end of the body: {\"id\":\"p07dq4ze\",\"image\":\"localhost/client:dev\",\"args\":[\"tar\",\"c\",\"/vol/src\"]}. Each byte of the body after that line is sent to the task's standard input, with no bound, and the end of the body is the end of the input. A body that breaks cuts the answer. The task is the same as one that Start starts, with the same checks, and differs in its three standard streams, which are pipes. The answer is not JSON: on success it has status 200 and Content-Type application/octet-stream, no Content-Length, and it begins at once, before the task prints. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload; 1, output, the bytes that the task wrote to standard output; and 2, log, the bytes that the task wrote to standard error. The bytes of each kind are in the order that the task wrote them, and all frames have one order. The Runner writes an alive frame when it wrote no frame for one minute. The answer ends in order when the task has ended and every byte that it wrote is sent, with an empty output frame and an empty log frame, and no status: the caller reads the task's state with Get. The Runner keeps the output as for Start, so Get and List show output_kept and output_dropped for it. The log also goes to the journal, as for Start: the Runner writes each part to the task's logger before it sends the part's frame. A caller that goes away ends the answer and closes the pipes, so the task's next write fails; the Runner stops the task when the answer ends before the task does, unless the Runner is closing or the task closed its standard output and its standard error. The answer is cut, with no last chunk, when the Runner stops or restarts, when it cannot send a byte, and when the body breaks. Errors, each a JSON object with a code and a message, and only before the answer begins: the errors of Start, and invalid_argument when the first line is not that object or when it has serve. Start's limits apply: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d.", MaxDepth, MinProcesses),
+					Description: fmt.Sprintf("Starts a task as Start does, and answers with frames of the task's standard output and standard error as the task writes them, while the body gives the task's standard input. Its body and its answer overlap, and the Linker alone calls it. The body is one JSON object on its first line, the input of Start, up to the first newline or the end of the body: {\"id\":\"p07dq4ze\",\"image\":\"localhost/client:dev\",\"args\":[\"tar\",\"c\",\"/vol/src\"]}. Each byte of the body after that line is sent to the task's standard input, with no bound, and the end of the body is the end of the input. A body that breaks cuts the answer. The task is the same as one that Start starts, with the same checks, and differs in its three standard streams, which are pipes. The answer is not JSON: on success it has status 200 and Content-Type application/octet-stream, no Content-Length, and it begins at once, before the task prints. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload; 1, output, the bytes that the task wrote to standard output; and 2, log, the bytes that the task wrote to standard error. The bytes of each kind are in the order that the task wrote them, and all frames have one order. The Runner writes an alive frame when it wrote no frame for one minute. The answer ends in order when the task has ended and every byte that it wrote is sent, with an empty output frame and an empty log frame, and no status: the caller reads the task's state with Get. The Runner keeps the output as for Start, so Get and List show output_kept and output_dropped for it. The log goes to its file too, as for Start: the Runner writes each part to the task's logger before it sends the part's frame. A caller that goes away ends the answer and closes the pipes, so the task's next write fails; the Runner stops the task when the answer ends before the task does, unless the Runner is closing or the task closed its standard output and its standard error. The answer is cut, with no last chunk, when the Runner stops or restarts, when it cannot send a byte, and when the body breaks. Errors, each a JSON object with a code and a message, and only before the answer begins: the errors of Start, and invalid_argument when the first line is not that object or when it has serve. Start's limits apply: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d.", MaxDepth, MinProcesses),
 					Call:        service.Duplex(http.HandlerFunc(r.startForeground)),
 				},
 				{
@@ -712,7 +714,8 @@ func (n names) realmVolume(id, name string) string {
 
 // logger returns the name of the unit of the task id's logger. It starts with
 // the base and "-log-", and never with realmPrefix, so that owns, parseUnit,
-// patterns and ofID take it for no realm's unit, and no stop of a stem ends it.
+// patterns and ofID take it for no realm's unit. It is in the slice of the
+// task's realm, so a stop of that slice stops it, after the task's unit.
 func (n names) logger(id string) string { return n.baseName() + "-log-" + id + serviceSuffix }
 
 // tether returns the name of the unit that holds the task id's network, and
@@ -1136,14 +1139,14 @@ func (r *Runner) shown(rm *realm, scope service.RealmPath) (Task, error) {
 }
 
 // startTask is Start: a task whose standard output the Runner keeps and whose
-// standard error goes to the journal.
+// standard error goes to its log.
 func (r *Runner) startTask(ctx context.Context, in StartInput) (startOutput, error) {
 	out, _, _, err := r.start(ctx, in, nil, nil, nil)
 	return out, err
 }
 
-// start starts the task in, and its logger before it: the unit that copies the
-// task's standard error to the journal. A stdin, a stdout or a stderr that is
+// start starts the task in, and its logger before it: the unit that writes the
+// task's standard error to its log. A stdin, a stdout or a stderr that is
 // not nil is the unit's end of a pipe, which is the task's standard stream in
 // place of its file; the caller closes it after start returns. The unit then
 // writes nothing to the file of the standard output. A stdout makes start
@@ -1294,9 +1297,10 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	// has no end of writing left: after the task's end, and also when the
 	// task's unit fails to start, for the Runner closes its ends below. No
 	// stop is needed for it.
+	logger := r.names.logger(in.ID)
 	logR, logW, err := os.Pipe()
 	if err == nil {
-		err = r.Manager.StartLogger(ctx, r.names.logger(in.ID), r.names.top(), in.ID, r.Cat, logR)
+		err = r.startLogger(ctx, logger, slice, in.ID, StreamStderr, logR)
 		logR.Close()
 	}
 	if err == nil {
@@ -1304,13 +1308,14 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 		if errFile == nil {
 			errFile = logW
 		}
-		cmd := Command{Argv: argv, Stop: r.podmanStopArgs(in.ID), Output: output, Stdin: stdin, Stdout: stdout, Stderr: errFile}
+		cmd := Command{Argv: argv, Stop: r.podmanStopArgs(in.ID), Output: output, Stdin: stdin, Stdout: stdout, Stderr: errFile, After: []string{logger}}
 		// The network's unit writes its reason where the task's log goes, and
 		// its facts to a logger of their own, which ends as the task's does.
 		if len(in.Tethers) > 0 {
 			var factsW *os.File
-			if factsW, err = r.startFactsLogger(ctx, in.ID); err == nil {
+			if factsW, err = r.startFactsLogger(ctx, in.ID, slice); err == nil {
 				defer factsW.Close()
+				cmd.After = append(cmd.After, r.names.tetherLogger(in.ID))
 				cmd.Tethers = r.tetherUnit(in, factsW, errFile)
 			}
 		}

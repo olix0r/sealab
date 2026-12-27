@@ -171,7 +171,7 @@ What each value is depends on the build:
   `task run` prints the task's output and log, and the end line of a task that did not exit 0, and no id otherwise.
   The realm, task and volume commands and `service list` add no prose heading or next-command hint to a successful result.
   A list with no row prints its header row alone.
-  `task list` reads the last line of the log of each row, for at most 64 rows, the rows that run first, and writes on standard error how many rows it left without a line and how many reads failed.
+  `task list` reads the last lines of the log of each row, for at most 64 rows, the rows that run first, and writes on standard error how many rows it left without a line and how many reads failed.
   `task list --follow` with `--json` is a misuse.
   `task list` and `realm show` draw each daemon as a row before its tasks, and `daemon list` gives the daemons alone, with the names that each serves in the column `SERVE`.
   On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `task ID`, `./REALM/.../NAME` from that realm, `/REALM/.../NAME` from the root, or `nothing serves it now`, and the protocol that its server states, as for any name.

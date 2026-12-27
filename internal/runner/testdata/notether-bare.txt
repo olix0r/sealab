@@ -11,16 +11,15 @@ StartTransientUnit sealab-realm-ab12.slice fail
   auxiliary units: 0
 StartTransientUnit sealab-log-ab12.service fail
   Description s "sealab logs a task"
-  Slice s "sealab.slice"
-  ExecStartEx a(sasas) [["/usr/bin/cat",["/usr/bin/cat"],["no-env-expand"]]]
+  Slice s "sealab-realm-ab12.slice"
+  ExecStartEx a(sasas) [["/opt/sealab-tether",["/opt/sealab-tether","log","--keep","16777216","$OUTPUT/ab12.log"],["no-env-expand"]]]
   Type s "exec"
   CollectMode s "inactive-or-failed"
   StandardInputFileDescriptor h pipe 1
   StandardOutput s "journal"
   StandardError s "journal"
-  SyslogIdentifier s "ab12"
-  SyslogLevel i 6
-  SyslogLevelPrefix b false
+  KillSignal i 18
+  TimeoutStopUSec t 2000000
   auxiliary units: 0
 StartTransientUnit sealab-realm-ab12.service fail
   Description s "sealab task"
@@ -35,4 +34,5 @@ StartTransientUnit sealab-realm-ab12.service fail
   StandardErrorFileDescriptor h pipe 1
   ExecStopEx a(sasas) [["/usr/bin/systemd-cat",["/usr/bin/systemd-cat","--identifier=sealab-stop","--","/usr/bin/podman","rm","--force","--ignore","--volumes","--time=10","--","sealab-task-ab12"],["no-env-expand"]]]
   ExecStopPostEx a(sasas) [["/usr/bin/systemd-cat",["/usr/bin/systemd-cat","--identifier=sealab-stop","--","/usr/bin/podman","rm","--force","--ignore","--volumes","--time=10","--","sealab-task-ab12"],["no-env-expand","ignore-failure"]]]
+  After as ["sealab-log-ab12.service"]
   auxiliary units: 0

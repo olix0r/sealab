@@ -52,11 +52,11 @@ So an agent can give a helper a read-only view of its files, half of its memory 
 
 ## Why systemd
 
-systemd already starts programs, limits them, keeps their logs and cleans up after them.
+systemd already starts programs, limits them and cleans up after them.
 sealab adds names and boundaries, and leaves the rest where it is.
 
 - A realm is a slice, and a realm below it is a slice inside that slice.
-- A task is a transient unit below that slice, which runs a rootless podman container. Its standard error goes to the journal, and its standard output is kept as its result.
+- A task is a transient unit below that slice, which runs a rootless podman container. Its standard error is its log, in a file of the host, and its standard output is kept as its result.
 - A service of the host is a unit that you install, start and stop yourself. `sealab host unit` prints it, and sealab finds the service by its socket. A program in a realm can also serve a name.
 
 Two units of sealab's own do the work.
@@ -88,6 +88,7 @@ You run only the ones that you want, and the core needs none of them.
 ## Try it
 
 You need Linux with systemd, git, rootless podman with Quadlet (the part of podman that makes units of systemd from files) and a range of sub-ids for your user, and the version of Go that `go.mod` names, or a later one.
+You also need Rust 1.87 or later with Cargo and a linker (`cc`), for `sealab-tether`, which writes the log of each task.
 The builds need the network.
 
 ```sh
@@ -101,6 +102,7 @@ cp images/sealab/sealab.py images/sealab/sealab-agy-login bin/
 podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
 podman build -t localhost/sealab-base-lower:dev --target lower -f images/base/Containerfile bin
 podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
+cargo install --locked --path tether     # puts sealab-tether in ~/.cargo/bin
 
 mkdir -p ~/.config/containers/systemd
 cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
@@ -121,7 +123,7 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 - [The changes](CHANGES.md): what an update asks of the operator, and what is new. `sealab skill changes` prints it, and `sealab skill upgrade` gives the steps of an upgrade.
 - [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.
 - [A bridge](docs/reference/bridge.md): how to join a realm of one host to a realm of another. Its program is in `bridge/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#the-bridge).
-- [sealab-tether](tether/README.md): the program that makes the network of a task with tethers. It is in `tether/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#sealab-tether).
+- [sealab-tether](tether/README.md): the program that writes the log of each task and makes the network of a task with tethers. It is in `tether/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#sealab-tether).
 - [The demo](docs/reference/demo.md): a tour of services, realms, tasks and limits, with no key. It needs the images of [An agent with a model](docs/reference/install.md#an-agent-with-a-model).
 
 ## Authorship and license

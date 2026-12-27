@@ -133,7 +133,7 @@ bin/sealab realm bind --bind git.sealab=git-sealab/git.sealab
 - For a remote on another host, give the tether that host, as `out tcp to example.org:22`, and give no `--address`.
 - Two services do not share a state: stop the unit before the daemon starts.
 - The realm holds the key, so give it no other name and no other task.
-- A host without `sealab-tether` gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
+- A host that makes no tether gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
 
 ## The key of SSH
 

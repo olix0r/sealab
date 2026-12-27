@@ -551,7 +551,7 @@ bin/sealab realm bind --bind jev=jev/jev
 ```
 
 Every task of that realm reads the key, so the realm holds this daemon alone.
-A host without `sealab-tether` gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
+A host that makes no tether gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
 Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
 The program uses the certificate authorities of its image, which are those of the host that built it.
 On a host whose Runner has the flag `--sealab-image` and gives a bundle, it also uses those of the host that runs it (`docs/reference/images.md`, "The certificates of the host").

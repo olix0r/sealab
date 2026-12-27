@@ -4,7 +4,7 @@
 # each, with no program at `/usr/bin` and no step in the account:
 #
 # - a boot makes the description, its unit says the build of the Linker, and
-#   the log of a task comes back from the journal;
+#   the log of a task comes back from its file;
 # - a switch is refused, and starts nothing again, when the new Linker cannot
 #   start on the host;
 # - the telemetry service answers with a span of the Linker;
@@ -421,8 +421,8 @@ pkgs.testers.runNixOSTest {
             made()
             until("journalctl --user -b | grep -q \"the Linker that runs has the build\"")
             assert "hello" in machine.succeed(user("sealab task run --realm first base -- echo hello"))
-            # The log of a task goes through `cat` and comes back through
-            # `journalctl`, each at the path that the Runner was given.
+            # The log of a task goes through `sealab-tether`, at the path that
+            # the Runner was given, and comes back from its file.
             machine.succeed(user("sealab task run --detach --label noisy --realm first base -- sh -c \"echo oops >&2\""))
             machine.succeed(user("sealab task wait --realm first noisy"))
             until("sealab task output --realm first noisy 2>&1 | grep -q oops")

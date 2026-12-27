@@ -665,7 +665,7 @@ A task that is removed leaves in the view what the view has, and the fact says `
 The view reads `Output` of `/sys/task` with `follow`, one call for each stream that it shows, and `Show` each 2 seconds until the task has ended.
 A follow that is cut, as after the stillness of a call, starts again after a wait of 1 to 30 seconds: the output from the byte after the last one that the view has, and the log from its end.
 When the task cut its output shorter than what the view has, the view reads it from the start again.
-After the end of a follow of the log, one more read gives the last lines.
+After the end of a follow of the log, one more read gives the lines that the log gained after it.
 
 The text is what another program printed, so none of it reaches the terminal as it is.
 An escape sequence is left out whole, and ends at the latest at the end of its line: a color, a move of the cursor, a title and a write to the clipboard do nothing.

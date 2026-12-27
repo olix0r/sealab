@@ -168,14 +168,13 @@ in
     };
 
     tetherPackage = mkOption {
-      type = types.nullOr types.package;
-      default = null;
-      example = lib.literalExpression "sealab.packages.\${system}.sealab-tether";
+      type = types.package;
+      default = packages.sealab-tether;
+      defaultText = lib.literalExpression "sealab.packages.\${system}.sealab-tether";
       description = ''
-        The package of `sealab-tether`, with `bin/sealab-tether`, which makes the network of a task with tethers.
-        The package holds the `nft` and the `ip` that `sealab-tether` runs. With null,
-        the Runner starts no task with tethers, and a fragment gives its
-        service the network `inet` in place of a tether.
+        The package of `sealab-tether`, with `bin/sealab-tether`, which writes
+        the log of each task and makes the network of a task with tethers.
+        The package holds the `nft` and the `ip` that `sealab-tether` runs.
       '';
     };
 
@@ -185,7 +184,7 @@ in
       example = "/run/current-system/sw/bin";
       description = ''
         The directory of the host that holds `podman`, `systemctl`,
-        `journalctl`, `systemd-cat`, `cat` and `mkdir`. The units name each
+        `systemd-cat` and `mkdir`. The units name each
         program there by its full path. Rootless podman needs `newuidmap` of the host, so
         podman is a program of the host and no package of this module.
       '';
@@ -268,7 +267,7 @@ in
       };
       description = ''
         The tethers of the root, each a path with its rules, with `;` between
-        two rules. They need the option `tetherPackage`.
+        two rules.
       '';
     };
 

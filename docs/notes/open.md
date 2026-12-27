@@ -42,7 +42,7 @@ This note holds the points of the design that are not settled, each as a questio
   A member of the object that starts the task can name them.
 - **A second channel in** needs frames in the body.
 - **A cut follow of the log,** asked again, gives the end of the log again.
-  Does a follow resume at a cursor of the journal?
+  Does a follow resume at a count of bytes of the log?
 
 ## Telemetry
 

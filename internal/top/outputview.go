@@ -240,8 +240,8 @@ func (ov *outputView) follow(p *printed) {
 		wait = min(2*wait, retryMost)
 	}
 	if p == ov.log {
-		// A follow of the log can end before its last lines reach it, and a
-		// read after the end gives them.
+		// The host can end a follow of the log while the task's logger still
+		// writes, and a read after the end gives the rest.
 		ov.copy(p, false)
 	}
 	p.change(func() { p.ended, p.err = true, "" })

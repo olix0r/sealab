@@ -119,11 +119,12 @@ bin/sealab task remove "$id"
 `task show` calls `/sys/task/Show` and gives the label and the reason for the end.
 `task wait` calls `/sys/task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
 `--json` prints the last answer of `Wait`, the task in the form of `/sys/task/Show` without `args`, `env`, `workdir`, `serve`, `local` and `tethers`.
-`task output` prints what the task printed, its standard output to standard output exactly as the task printed it, and the end of its standard error to standard error, as lines from the journal.
+`task output` prints what the task printed, its standard output to standard output exactly as the task printed it, and the end of its standard error, its log, to standard error.
 `task output --tether` prints the facts of the task's tethers alone, and prints nothing for a task with no tether.
 For a task with tethers, `task show` prints under `TETHER` the tethers that the task started with.
 For a text result, `x=$(sealab task output TASK 2>/dev/null)` captures the retained standard output with trailing newlines removed.
 The Runner keeps 1 MiB of standard output by default, the first bytes, and gives the last lines of standard error that fit in 1 MiB.
+The host keeps the last 16 MiB of each log, until the task is removed.
 A follow of standard error that is cut is asked again with no `from`, and the command prints the line `sealab: task REF: the follow of standard error was cut, and the end of the log comes again` before the new answer.
 When it dropped the end of standard output, the result is cut: after its copy, with or without `--follow` or `--json`, `task output` asks `Show` for the counts, says on standard error `sealab: task ID: standard output cut, K of N bytes kept`, and exits 1; `task wait` without `--output` and `task show` exit as before.
 `task wait --output` waits as `task wait` does, and when the task has ended prints what `task output` prints, and nothing else on standard output, so `x=$(sealab task wait --output TASK)` is the result alone.
@@ -134,7 +135,7 @@ When the Runner cut standard output, it says so as `task output` does, and the s
 When the output cannot be read after the end, the command ends with that error.
 `--output` goes without `--json`.
 `task output --follow` prints the bytes that the Runner keeps.
-A follow copies new lines of standard error as they arrive and copies standard output up to its limit, then waits for the task to end.
+A follow copies new bytes of standard error as they arrive and copies standard output up to its limit, then waits for the task to end.
 It prints no byte of standard output that the Runner dropped before it began.
 When the call is cut, it asks again by itself; when it gets no answer or gets `unavailable`, it asks again for up to 60 seconds, and then ends with the error: for standard output from where it was, and for standard error with no `from`, so the end of the log comes again.
 Any other error that the Linker or the Runner answers ends it.

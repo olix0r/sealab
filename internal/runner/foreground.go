@@ -95,8 +95,8 @@ func (r *Runner) startForeground(w http.ResponseWriter, req *http.Request) {
 			r.log().Warn("the task is not stopped after its answer ended", slog.String("task", in.ID), slog.Any("error", err))
 		}
 	}()
-	// The Runner writes the log to the task's logger, which copies it to the
-	// journal: the logger's pipe is not the unit's standard error, which is
+	// The Runner writes the log to the task's logger, which writes it to the
+	// log's file: the logger's pipe is not the unit's standard error, which is
 	// the handler's own pipe. The logger ends when this end closes and the
 	// task's unit has ended.
 	defer logW.Close()
@@ -177,7 +177,7 @@ func (r *Runner) startForeground(w http.ResponseWriter, req *http.Request) {
 				panic(http.ErrAbortHandler)
 			}
 			// The log goes to the logger before its frame is sent, so that
-			// the journal holds what the caller has seen.
+			// the file of the log gets what the caller has seen.
 			// The output goes to its file before its frame is sent, so
 			// that the result holds what the caller has seen.
 			if c.kind == service.FrameLog {
