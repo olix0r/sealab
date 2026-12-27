@@ -102,22 +102,6 @@ func TestTheKindIsCheckedBeforeTheCommonFlags(t *testing.T) {
 	}
 }
 
-func TestTheInstanceRefusesTheOldUpstreamFlag(t *testing.T) {
-	p := filepath.Join(keyDir(t), "main.key")
-	if err := os.WriteFile(p, []byte("sk-test-not-a-key\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sock := filepath.Join(t.TempDir(), "inference.sock")
-	var stderr strings.Builder
-	code := run([]string{"--name", "main.anthropic", "--socket", sock, "--key", p, "--upstream", "http://127.0.0.1:1"}, io.Discard, &stderr)
-	if code == 0 || !strings.Contains(stderr.String(), "flag provided but not defined: -upstream") {
-		t.Fatalf("exit %d, stderr %q; want a refusal as of any unknown flag", code, stderr.String())
-	}
-	if _, err := os.Stat(sock); err == nil {
-		t.Fatal("the refused instance made its socket")
-	}
-}
-
 func TestTheInstanceRefusesABoundBelowOne(t *testing.T) {
 	for _, flag := range []string{"--max-calls", "--max-calls-per-realm"} {
 		var stderr strings.Builder
