@@ -503,19 +503,17 @@ func (s *Service) fetch(w http.ResponseWriter, r *http.Request) {
 	for i, h := range wants {
 		ids[i] = h.id
 	}
-	types, err := objectTypes(ctx, s.env, s.c.Copy, ids)
+	lacked, err := s.lacking(ctx, s.env, ids)
 	if err != nil {
 		rec("failed", len(wants), len(haves), 0, err)
 		service.WriteError(w, body.why(err))
 		return
 	}
-	for _, id := range ids {
-		if t := types[id]; t == "" || t == "missing" {
-			err := service.Errorf(service.NotFound, "the service's copy has no object %s; Refs fetches from the remote", id)
-			rec("refused", len(wants), len(haves), 0, err)
-			service.WriteError(w, err)
-			return
-		}
+	if lacked != "" {
+		err := service.Errorf(service.NotFound, "the service's copy has no object %s; Refs fetches from the remote", lacked)
+		rec("refused", len(wants), len(haves), 0, err)
+		service.WriteError(w, err)
+		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	cw := &countWriter{w: w}
