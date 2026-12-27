@@ -1383,8 +1383,8 @@ func TestTheHostReadsTheVolumesOfARealmWhileTheRunnerIsAway(t *testing.T) {
 	wantCodeOf(t, mustCall(t, host, "POST", volumeSvc+"/List", `{}`), http.StatusServiceUnavailable, "unavailable")
 }
 
-// A realm below that holds the volume service and no realm service already
-// refuses no change of the realm above it.
+// A realm that holds the volume service and no realm service already refuses
+// no change of itself or of the realm above it for that.
 func TestARealmBelowThatHoldsTheVolumeServiceAloneRefusesNoChangeAbove(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
@@ -1404,5 +1404,13 @@ func TestARealmBelowThatHoldsTheVolumeServiceAloneRefusesNoChangeAbove(t *testin
 	if got := namesIn(callOK(t, rootCaller(l2), realmSvc+"/Show", `{"realm":"dev/low"}`), "services", "name"); !slices.Equal(got, []string{sysVolume}) {
 		t.Fatalf("dev/low holds %v", got)
 	}
-	callOK(t, rootCaller(l2), realmSvc+"/Bind", `{"realm":"dev","bind":["`+serviceA+`"]}`)
+	for _, body := range []string{
+		`{"realm":"dev","bind":["` + serviceA + `"]}`,
+		`{"realm":"dev","env":{"A":"1"}}`,
+		`{"realm":"dev/low","bind":["` + serviceA + `"]}`,
+		`{"realm":"dev/low","unbind":{"bind":["/` + serviceA + `"]}}`,
+		`{"realm":"dev","unbind":{"bind":["/` + serviceA + `"]}}`,
+	} {
+		callOK(t, rootCaller(l2), realmSvc+"/Bind", body)
+	}
 }

@@ -93,7 +93,7 @@ The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.writ
 It says which build the Linker and the Runner are, with the platform of each, and whether the Runner has a path for `sealab-tether`, and nothing else (see `docs/realm-contract.md`, "The system's services").
 `sealab.telemetry.facts` under its own name is no service, and stands for the attribute `sealab.telemetry/facts`.
 The volume service is bound only with the realm service: a `New` or a `Bind` whose binds lead to the one and not to the other gets `invalid_argument`, by whatever paths they lead there.
-A change of a realm, by `Bind` or by `unbind`, that would leave a realm below so gets `invalid_argument` too.
+A change of a realm, by `Bind` or by `unbind`, that would give a realm below it the volume service without the realm service gets `invalid_argument` too.
 A realm holds at most 128 binds: those that its maker bound, its inward binds and the binds of the names that its daemons and tasks serve, together.
 
 A realm also holds *attributes*, grants that no task calls, each a key with a value.
