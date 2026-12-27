@@ -1443,7 +1443,7 @@ Five service names are read as five of the paths:
   It changes nothing.
   It gives `version`, `commit`, `date`, `modified`, `platform` and `built_by` of the Linker, as `sealab version --json` gives those of a command: a version, commit or date that the build does not hold is absent.
   `platform` is the operating system and the architecture of the binary that the member speaks of, such as `linux/amd64`.
-  `built_by` says what made that binary: `nix` for a build of Nix, and `go` for each other build.
+  `built_by` says what made that binary: `nix` for a build of Nix, `release` for a release of sealab, and `go` for each other build.
   A later sealab can have more words, so a reader treats a word that it does not know as unknown.
   `runner` gives the same six members of the Runner.
   `tethers` is `true` when the Runner has a path for `sealab-tether`, and `false` when it has none.

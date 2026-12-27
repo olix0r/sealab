@@ -1,0 +1,79 @@
+#!/bin/sh
+# release/build OUT writes the files of a release of this checkout into OUT
+# (docs/reference/releasing.md). It runs in the image of images/release, with no
+# network, and writes nothing into the checkout.
+set -eu
+
+die() {
+	echo "release/build: $*" >&2
+	exit 1
+}
+
+[ $# -eq 1 ] || die "usage: release/build OUT"
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+# A directory with no .git of its own is not the checkout of a tree around it.
+[ "$(git -C "$root" rev-parse --show-toplevel)" = "$root" ] &&
+	git -C "$root" rev-parse -q --verify HEAD >/dev/null ||
+	die "$root has no commit: it is no checkout of git, or its history is empty"
+changes=$(git --no-optional-locks -C "$root" status --porcelain --untracked-files=normal)
+[ -z "$changes" ] || die "$root has changes:
+$changes"
+[ -f "$root/site/install.sh" ] || die "$root has no site/install.sh, which a release holds"
+
+if [ -e "$1" ]; then
+	[ -d "$1" ] && [ -z "$(ls -A -- "$1")" ] || die "$1 is not an empty directory"
+fi
+mkdir -p -- "$1"
+out=$(CDPATH= cd -- "$1" && pwd -P)
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$work/bin"
+cd "$root"
+
+# Nothing of the caller's settings changes the bytes.
+export GOENV=off GOFLAGS= GOEXPERIMENT= GOWORK=off GOTOOLCHAIN=local GOPROXY=off
+export GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 GOCACHE="$work/gocache"
+export CGO_CFLAGS= CGO_LDFLAGS= LC_ALL=C
+
+gobuild() {
+	go build -trimpath -buildvcs=true "$@"
+}
+for name in sealab-svc-anthropic sealab-svc-openai sealab-svc-antigravity sealab-svc-items sealab-svc-git; do
+	gobuild -o "$work/bin/" "./cmd/$name"
+done
+gobuild -ldflags "-X tangled.org/olix0r.net/sealab/internal/version.BuildBy=release" -o "$work/bin/" ./cmd/sealab
+# SQLite is C. The binary links musl, and is static (images/svc-telemetry).
+(
+	export CGO_ENABLED=1 CC=musl-gcc
+	gobuild -tags 'sqlite_omit_load_extension netgo osusergo' \
+		-ldflags '-linkmode external -extldflags -static' -o "$work/bin/" ./cmd/sealab-svc-telemetry
+)
+
+# The musl target brings the C library of the Rust toolchain, so the program
+# holds none of the machine that builds it. musl-gcc compiles the C of ring.
+target=x86_64-unknown-linux-musl
+cargo_home=${CARGO_HOME:-${HOME-}/.cargo}
+export CARGO_TARGET_DIR="$work/target"
+unset CARGO_ENCODED_RUSTFLAGS
+export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$root=/sealab --remap-path-prefix=$work=/build"
+export CC_x86_64_unknown_linux_musl=musl-gcc
+export CFLAGS_x86_64_unknown_linux_musl="-ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$work=/build"
+for name in tether bridge; do
+	manifest="$root/$name/Cargo.toml"
+	cargo build --release --locked --offline --target "$target" --manifest-path "$manifest"
+	# The crates that are in the program: no crate of its build or its tests.
+	cargo tree --locked --offline --target "$target" -e normal,no-proc-macro --prefix none -f '{p}' \
+		--manifest-path "$manifest" >"$work/bin/sealab-$name.tree"
+	cargo metadata --locked --offline --format-version 1 --filter-platform "$target" \
+		--manifest-path "$manifest" >"$work/bin/sealab-$name.json"
+	cp "$work/target/$target/release/sealab-$name" "$work/bin/"
+done
+
+modcache=$(go env GOMODCACHE)
+goroot=$(go env GOROOT)
+sysroot=$(rustc --print sysroot)
+go run ./release/pack -bin "$work/bin" -out "$out" -gomodcache "$modcache" -goroot "$goroot" \
+	-rustdoc "$sysroot/share/doc/rust" -musl /usr/share/doc/musl/copyright

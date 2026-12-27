@@ -143,7 +143,7 @@ built by  go
 The date is that of the commit, in UTC.
 A version, commit or date that the build does not hold is `unknown`.
 `platform` is the operating system and the architecture of the binary.
-`built by` says what made the binary, and not how it reached the host: `nix` for a build of Nix, and `go` for each other build, such as that of an image that you build from a checkout.
+`built by` says what made the binary, and not how it reached the host: `nix` for a build of Nix, `release` for a program of a release of sealab, and `go` for each other build, such as that of an image that you build from a checkout.
 A later sealab can have more words: treat a word that you do not know as unknown.
 When the tree of the build had changes that no commit holds, the line of the commit ends with ` with changes`.
 `sealab version --json` prints one object with the members `version`, `commit`, `date`, `modified`, `platform` and `built_by`.
@@ -161,6 +161,8 @@ What each value is depends on the build:
   With changes in the tree, the version ends with `+dirty`.
   The commit and the date are those of the checked-out commit.
 - `go build` in a jj workspace that is not colocated, or in an unpacked archive: Go finds no VCS, and the version, the commit and the date are `unknown`.
+- A release (`release/build`, [releasing.md](releasing.md)) is a `go build` in a checkout of git, so Go gives the version, the commit and the date.
+  The linker sets `built by` to `release`.
 - `go install MODULE@VERSION`: the version is the one that Go resolves `VERSION` to, and the commit and the date are `unknown`.
 - A build of Nix has no `.git`, so the linker sets the values (`nix/packages.nix`).
   It also sets `built by` to `nix`, with the flake and with `default.nix`.

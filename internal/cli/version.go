@@ -19,7 +19,8 @@ It prints the version, the commit, the date of the commit, the platform and
 what built the binary, one on each line. A version, commit or date that the
 build does not hold is "unknown". The line of the commit ends with "with
 changes" when the tree of the build had changes that no commit holds. The line
-"built by" says "nix" for a build of Nix and "go" for each other build.
+"built by" says "nix" for a build of Nix, "release" for a release of sealab
+and "go" for each other build.
 It calls no service, so it works on a host where nothing of sealab runs, and in
 a task with no service.
 

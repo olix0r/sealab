@@ -12,10 +12,11 @@ import (
 
 // The linker sets these with -X, for a build of Nix (nix/packages.nix), which
 // has no directory of a VCS for Go to read. BuildBy names what made the
-// binary, and a build that sets none is one of "go". They are variables of type string
+// binary: a release sets BuildBy and no other (release/build), and a build that sets none
+// is one of "go". They are variables of type string
 // with no value, because -X can set no other. The linker drops a -X that names
 // no variable and says nothing, so a move or a new name changes
-// nix/packages.nix too.
+// nix/packages.nix and release/build too.
 var BuildVersion, BuildCommit, BuildDate, BuildBy string
 
 // Build says which build a binary is. An empty Version, Commit or Date is a
@@ -26,7 +27,7 @@ type Build struct {
 	Date     string `json:"date,omitempty" jsonschema:"The date of the commit. Absent when the build does not hold it."`
 	Modified bool   `json:"modified" jsonschema:"true when the tree of the build had changes that no commit holds."`
 	Platform string `json:"platform" jsonschema:"The operating system and the architecture of the binary, such as linux/amd64."`
-	BuiltBy  string `json:"built_by" jsonschema:"What made the binary: nix for a build of Nix, go for each other build. A later sealab can have more words."`
+	BuiltBy  string `json:"built_by" jsonschema:"What made the binary: nix for a build of Nix, release for a release of sealab, go for each other build. A later sealab can have more words."`
 }
 
 // Current returns the build of this binary.
