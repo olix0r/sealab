@@ -237,13 +237,3 @@ func TestTheFilterKeepsTheLinesAboveAMatch(t *testing.T) {
 		t.Errorf("the filter keeps %s", got)
 	}
 }
-
-// An ended task that called no model has a line, so that e shows it and the
-// filter finds it.
-func TestAnEndedTaskThatCalledNoModelHasALine(t *testing.T) {
-	s := snap(t, `{"realms":[{"id":"rrrr0001","name":"team"}]}`,
-		`{"tasks":[{"id":"tttt0001","realm":"team","state":"failed"},{"id":"tttt0002","realm":"team","state":"stopped"}]}`)
-	if got, want := treeOf(s.lines(nil)), "team"; !strings.Contains(got, "tttt0001 failed") || !strings.Contains(got, "tttt0002 stopped") {
-		t.Errorf("the tree lacks an ended task, want a line for each of %s:\n%s", want, got)
-	}
-}

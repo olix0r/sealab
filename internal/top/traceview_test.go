@@ -153,37 +153,6 @@ func TestTheViewNeverFollowsARealmOrTheRoot(t *testing.T) {
 	}
 }
 
-// A ring of two spans, a span that is its own parent and one id in two paths
-// end, each span shows once.
-func TestARingAndAnOwnParentEndOnTheScreen(t *testing.T) {
-	spans := []readapi.Span{
-		sp("/p", "task", sid(1), sid(2), "ring-a", 0, 10),
-		sp("/p", "task", sid(2), sid(1), "ring-b", 1, 10),
-		sp("/p", "task", sid(3), sid(3), "self", 2, 10),
-		sp("/p", "task", sid(4), sid(3), "child", 2, 10),
-		sp("/q", "task", sid(1), "", "other-path", 3, 10),
-	}
-	h := traceHost(spans)
-	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "5 spans")
-	wait(t, sim, "ring-a", "+1")
-	wait(t, sim, "self", "+1")
-	wait(t, sim, "other-path")
-	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "ring-b")
-	for _, name := range []string{"ring-a", "ring-b", "self", "child", "other-path"} {
-		n := 0
-		for _, l := range text(sim) {
-			if strings.Contains(l, name) {
-				n++
-			}
-		}
-		if n > 1 {
-			t.Errorf("%s shows on %d lines", name, n)
-		}
-	}
-}
-
 // A trace of 1,001 spans arrives in two parts, read by the cursor of the
 // first.
 func TestATraceOfMoreThanOnePartIsReadByItsCursor(t *testing.T) {

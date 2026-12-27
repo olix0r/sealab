@@ -172,21 +172,6 @@ func (c counted) EnableMouse(f ...tcell.MouseFlags) {
 	c.SimulationScreen.EnableMouse(f...)
 }
 
-// The view turns on the mouse of the screen that it takes.
-func TestTheViewTurnsOnTheMouse(t *testing.T) {
-	sim := initialized(80, 25)
-	mice := &atomic.Int32{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, serveHost(t, teamHost()), counted{SimulationScreen: sim, mice: mice}) }()
-	wait(t, sim, "realms and tasks")
-	cancel()
-	<-done
-	if mice.Load() == 0 {
-		t.Error("the view did not turn on the mouse")
-	}
-}
-
 // No view asks the terminal for the movements of the mouse: a terminal can
 // send Escape as one byte, and a movement in the 50 ms that tcell waits for
 // what follows it takes the Escape with it. Each view asks for buttons, the

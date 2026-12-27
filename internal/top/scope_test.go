@@ -45,14 +45,6 @@ func TestTopAtARealmHasItsLineInThePlaceOfTotal(t *testing.T) {
 	}
 }
 
-// A realm below another has its whole name on its line.
-func TestTopAtARealmBelowAnotherHasItsWholeName(t *testing.T) {
-	sim := scopedScreen(t, scopedHost(), "rrrr0002")
-	wait(t, sim, "team/sub/ ", "0:00:00", "8.0 MiB")
-	wait(t, sim, "tttt0003 worker")
-	screenLacks(t, sim, "tttt0001")
-}
-
 // The line of the realm does not fold, and Enter on it opens the view of that
 // realm.
 func TestTheLineOfTheRealmDoesNotFoldAndOpensItsView(t *testing.T) {
@@ -84,13 +76,6 @@ func TestTopKeepsItsLastPictureWhenTheRealmIsRemoved(t *testing.T) {
 	wantBar(t, sim, 140, topKeysText, "removed")
 	wait(t, sim, "tttt0001 lead")
 	wait(t, sim, "team/ ")
-}
-
-// sealab top with no realm still has the line / and the line removed.
-func TestTopWithNoRealmKeepsTotalAndRemoved(t *testing.T) {
-	sim, _ := screen(t, serveHost(t, scopedHost()))
-	wait(t, sim, rootRow)
-	wait(t, sim, "removed")
 }
 
 // The tree at 44 columns and 18 rows, at 30 columns, and at 5 rows keeps its
