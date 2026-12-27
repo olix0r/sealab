@@ -21,6 +21,7 @@ package runner
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -708,6 +709,12 @@ func (n names) tether(id string) string { return n.baseName() + "-tether-" + id 
 
 func (n names) tetherLogger(id string) string {
 	return n.baseName() + "-tetherlog-" + id + serviceSuffix
+}
+
+// once returns a new name for a unit that does one job and ends. Its part job
+// keeps it apart from the pattern of each realm and the name of each logger.
+func (n names) once(job string) string {
+	return n.baseName() + "-" + job + "-" + strings.ToLower(rand.Text()) + serviceSuffix
 }
 
 // container returns the name of the container of the task id.

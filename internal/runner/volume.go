@@ -3,7 +3,6 @@ package runner
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,8 +164,7 @@ func (r *Runner) volumes(ctx context.Context) (offered, owned map[string]string,
 	var all []podmanVolume
 	seen := map[string]bool{}
 	for _, label := range []string{VolumeLabel, RealmLabel} {
-		unit := r.names.baseName() + "-volumes-" + strings.ToLower(rand.Text()) + serviceSuffix
-		out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "volume", "ls", "--format=json", "--filter=label=" + label})
+		out, err := r.Manager.Ask(ctx, r.names.once("volumes"), []string{r.Podman, "volume", "ls", "--format=json", "--filter=label=" + label})
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("podman's volumes cannot be listed: %w", err)
 		}
@@ -296,8 +294,7 @@ func (r *Runner) typesOf(ctx context.Context, dirs []string) (map[string]string,
 	for _, dir := range dirs {
 		argv = append(argv, elements(dir)...)
 	}
-	unit := r.names.baseName() + "-directory-" + strings.ToLower(rand.Text()) + serviceSuffix
-	out, err := r.Manager.Ask(ctx, unit, argv)
+	out, err := r.Manager.Ask(ctx, r.names.once("directory"), argv)
 	if err != nil {
 		return nil, err
 	}
@@ -374,8 +371,7 @@ func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struc
 		return struct{}{}, err
 	}
 	argv = append(append(argv, opts...), name)
-	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
-	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != name+"\n" {
+	if out, err := r.Manager.Ask(ctx, r.names.once("volume"), argv); err != nil || string(out) != name+"\n" {
 		return struct{}{}, service.Errorf(service.Internal, "podman did not answer that it made the volume %s", name)
 	}
 	return struct{}{}, nil
@@ -416,8 +412,7 @@ func (r *Runner) makeOwnedVolume(ctx context.Context, p service.RealmPath, name 
 		return err
 	}
 	argv := append(append([]string{r.Podman, "volume", "create", "--label=" + RealmLabel + "=" + p.String()}, opts...), podman)
-	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
-	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != podman+"\n" {
+	if out, err := r.Manager.Ask(ctx, r.names.once("volume"), argv); err != nil || string(out) != podman+"\n" {
 		return service.Errorf(service.Internal, "podman did not answer that it made the volume %s", podman)
 	}
 	return nil
@@ -458,8 +453,7 @@ func (r *Runner) removeScopeVolume(ctx context.Context, in volumeNameInput) (str
 // container stays, and so does a container of another name: the removal of the
 // volume then fails as podman fails it.
 func (r *Runner) clearVolume(ctx context.Context, volume string) error {
-	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
-	out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "ps", "--all", "--format=json", "--filter=volume=" + volume})
+	out, err := r.Manager.Ask(ctx, r.names.once("volume"), []string{r.Podman, "ps", "--all", "--format=json", "--filter=volume=" + volume})
 	if err != nil {
 		return service.Errorf(service.Internal, "podman did not list the containers of the volume %s", volume)
 	}
@@ -480,8 +474,7 @@ func (r *Runner) clearVolume(ctx context.Context, volume string) error {
 	if len(argv) == 3 {
 		return nil
 	}
-	unit = r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
-	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != strings.Join(argv[3:], "\n")+"\n" {
+	if out, err := r.Manager.Ask(ctx, r.names.once("volume"), argv); err != nil || string(out) != strings.Join(argv[3:], "\n")+"\n" {
 		return service.Errorf(service.Internal, "podman did not remove each of the containers %s", strings.Join(argv[3:], ", "))
 	}
 	return nil
@@ -493,8 +486,7 @@ func (r *Runner) removeVolume(ctx context.Context, name string) error {
 	if err := r.clearVolume(ctx, name); err != nil {
 		return err
 	}
-	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
-	if out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "volume", "rm", name}); err != nil || string(out) != name+"\n" {
+	if out, err := r.Manager.Ask(ctx, r.names.once("volume"), []string{r.Podman, "volume", "rm", name}); err != nil || string(out) != name+"\n" {
 		return service.Errorf(service.Internal, "podman did not remove the volume %s", name)
 	}
 	return nil
@@ -656,8 +648,7 @@ func (r *Runner) areDirectories(ctx context.Context, what, dir, rest string) (bo
 		dir += "/" + e
 		argv = append(argv, dir)
 	}
-	unit := r.names.baseName() + "-workdir-" + strings.ToLower(rand.Text()) + serviceSuffix
-	out, err := r.Manager.Ask(ctx, unit, argv)
+	out, err := r.Manager.Ask(ctx, r.names.once("workdir"), argv)
 	if err != nil || len(out) == 0 {
 		return false, service.Errorf(service.Internal, "podman did not answer whether %s is a directory", what)
 	}
@@ -691,8 +682,7 @@ func (r *Runner) removeVolumes(ctx context.Context, scope service.RealmPath, id 
 	if len(argv) == 3 {
 		return nil
 	}
-	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
-	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != strings.Join(argv[3:], "\n")+"\n" {
+	if out, err := r.Manager.Ask(ctx, r.names.once("volume"), argv); err != nil || string(out) != strings.Join(argv[3:], "\n")+"\n" {
 		return service.Errorf(service.Internal, "podman did not remove each of the volumes %s", strings.Join(argv[3:], ", "))
 	}
 	return nil

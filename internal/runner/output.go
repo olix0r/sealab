@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -873,13 +872,6 @@ func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 	a.send(w)
 }
 
-// logUnit returns a name for a unit that reads the journal for one call. It
-// starts with the base and "-journal-", so that no realm's pattern and no
-// logger's name matches it.
-func (r *Runner) logUnit() string {
-	return r.names.baseName() + "-journal-" + strings.ToLower(rand.Text()) + serviceSuffix
-}
-
 // journalLog is one log of a task in the journal: the unit of its logger, and a
 // line of it that is no part of the log, or "".
 type journalLog struct{ unit, drop string }
@@ -955,7 +947,7 @@ func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, 
 	// stop of the read's unit makes the journalctl read what it holds and end.
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	rd, err := r.Manager.Read(readCtx, r.logUnit(), r.journalArgv(l.unit, options...))
+	rd, err := r.Manager.Read(readCtx, r.names.once("journal"), r.journalArgv(l.unit, options...))
 	if err != nil {
 		r.logFailure(nil, a.id, err)
 		panic(http.ErrAbortHandler)
@@ -1019,7 +1011,7 @@ func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, 
 func (r *Runner) readTail(ctx context.Context, l journalLog, lines int64) ([]byte, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	rd, err := r.Manager.Read(ctx, r.logUnit(), r.journalArgv(l.unit, "--reverse"))
+	rd, err := r.Manager.Read(ctx, r.names.once("journal"), r.journalArgv(l.unit, "--reverse"))
 	if err != nil {
 		return nil, "", err
 	}

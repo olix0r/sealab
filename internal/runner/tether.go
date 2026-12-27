@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -199,9 +198,8 @@ func (r *Runner) checkTethers(ctx context.Context, in checkInput) (struct{}, err
 	if r.SealabTether == "" {
 		return struct{}{}, errNoSealabTether
 	}
-	unit := r.names.baseName() + "-check-" + strings.ToLower(rand.Text()) + serviceSuffix
 	argv := append([]string{"/bin/sh", "-c", checkScript, "sh", r.SealabTether}, in.Tethers...)
-	out, err := r.Manager.Ask(ctx, unit, argv)
+	out, err := r.Manager.Ask(ctx, r.names.once("check"), argv)
 	if err != nil {
 		return struct{}{}, fmt.Errorf("the tethers cannot be checked: %w", err)
 	}
