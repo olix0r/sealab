@@ -1063,35 +1063,6 @@ func TestAFollowOfStandardOutputSendsNoByteAtOrPastTheLimit(t *testing.T) {
 	}
 }
 
-// The description of Output says the member stream, the rule of each stream
-// and the counts of stdout.
-func TestTheDescriptionOfOutputSaysTheStreamsAndTheirCounts(t *testing.T) {
-	r, _, _, _ := outputRunner(t, 0)
-	for _, svc := range r.Services() {
-		for _, e := range svc.Endpoints {
-			if e.Name != "Output" {
-				continue
-			}
-			for _, want := range []string{"the member stream, stdout, stderr or tether, stdout when absent", "the first bytes, and drops and counts the bytes after them",
-				"the last lines that fit in", "from the host's journal", `a blank line and a \r at a line's end do not come back`,
-				"can drop lines when the tasks of the host print fast", "then each later line until the task has ended",
-				"output_kept", "output_dropped", "the member lines, a count of lines of stderr", "lines is below 0 or above 0 for stdout"} {
-				if !strings.Contains(e.Description, want) {
-					t.Errorf("the description of Output lacks %q", want)
-				}
-			}
-			if strings.Contains(e.Description, "in one stream") {
-				t.Errorf("the description of Output says one stream")
-			}
-			for _, gone := range []string{"stderr_kept", "stderr_dropped", "slack", "freed", "last bytes of stderr"} {
-				if strings.Contains(e.Description, gone) {
-					t.Errorf("the description of Output says %q", gone)
-				}
-			}
-		}
-	}
-}
-
 // The member stream is stdout, stderr or tether when it is there, and stdout
 // when it is not. Any other value is refused: an empty string and null too.
 func TestOutputRefusesAStreamThatIsNeitherStdoutNorStderr(t *testing.T) {

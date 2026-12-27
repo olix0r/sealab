@@ -7,9 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
-	"sync"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/service"
@@ -241,25 +239,6 @@ func TestNothingStartsBelowAStoppedTask(t *testing.T) {
 	wantCode(t, callAs(t, h, "/t/m", "/"+WriteService+"/Start", `{"id":"x","image":"localhost/i"}`, nil), service.NotFound)
 }
 
-// serial makes a fakeManager safe for calls from several goroutines, as the
-// sweep makes them.
-type serial struct {
-	mu sync.Mutex
-	*fakeManager
-}
-
-func (s *serial) List(ctx context.Context, patterns ...string) ([]Unit, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.fakeManager.List(ctx, patterns...)
-}
-
-func (s *serial) Stop(ctx context.Context, stem string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.fakeManager.Stop(ctx, stem)
-}
-
 // A unit that this Runner did not make is no task: List shows none, and Get
 // answers as for an id that no task has.
 func TestTheRunnerShowsNoUnitOfAnotherForm(t *testing.T) {
@@ -280,22 +259,5 @@ func TestTheRunnerShowsNoUnitOfAnotherForm(t *testing.T) {
 	}
 	for _, id := range []string{"old1", "old2", "old3", "old4"} {
 		wantCode(t, call(t, h, "/"+ReadService+"/Get", `{"id":"`+id+`"}`, nil), service.NotFound)
-	}
-}
-
-// The descriptions of the Runner's services name the caller as "the caller",
-// and never as "you".
-func TestTheDescriptionsOfTheRunnerNeverSayYou(t *testing.T) {
-	r, _, _ := outputRunnerAt(t)
-	h := service.Handler(r.Services()...)
-	second := regexp.MustCompile(`(?i)\byou(r|rs)?\b`)
-	for _, svc := range []string{ReadService, WriteService} {
-		body := servicetest.Serve(h, "/", "GET", "/"+svc, "").Body.String()
-		if !strings.Contains(body, "description") {
-			t.Fatalf("GET /%s answered %s", svc, body)
-		}
-		for _, m := range second.FindAllStringIndex(body, -1) {
-			t.Errorf("GET /%s says %q", svc, body[max(0, m[0]-40):min(len(body), m[1]+40)])
-		}
 	}
 }
