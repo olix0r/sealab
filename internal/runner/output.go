@@ -132,10 +132,9 @@ const (
 	OutputDroppedHeader = "Output-Dropped"
 
 	// The flags of fallocate(2), and the whence of lseek(2) that finds the
-	// next byte that is not in a hole. The package syscall names none.
+	// next hole. The package syscall names none.
 	fallocKeepSize  = 0x01
 	fallocPunchHole = 0x02
-	seekData        = 3
 	seekHole        = 4
 
 	// The values of the member reason.
@@ -1236,7 +1235,7 @@ func (a *answer) send(w io.Writer) error {
 	buf := make([]byte, outputChunk)
 	end := min(a.end, a.stop)
 	for a.off < end {
-		if _, err := a.sendChunk(w, buf, end); err != nil {
+		if err := a.sendChunk(w, buf, end); err != nil {
 			return err
 		}
 	}
@@ -1275,7 +1274,7 @@ func (a *answer) follow(ctx context.Context, w io.Writer, ended func() (bool, er
 		}
 		seen = size
 		if a.off < min(size, a.stop) {
-			if _, err := a.sendChunk(w, buf, min(size, a.stop)); err != nil {
+			if err := a.sendChunk(w, buf, min(size, a.stop)); err != nil {
 				return err
 			}
 			continue
@@ -1299,23 +1298,22 @@ func (a *answer) follow(ctx context.Context, w io.Writer, ended func() (bool, er
 }
 
 // sendChunk writes to w the bytes of the file from the answer's offset, at most
-// one chunk and not past end, and moves the offset past them. It returns their
-// number.
-func (a *answer) sendChunk(w io.Writer, buf []byte, end int64) (int, error) {
+// one chunk and not past end, and moves the offset past them.
+func (a *answer) sendChunk(w io.Writer, buf []byte, end int64) error {
 	n := int(min(int64(len(buf)), end-a.off))
 	m, err := a.f.ReadAt(buf[:n], a.off)
 	if m < n {
 		if err == nil {
 			err = io.ErrUnexpectedEOF
 		}
-		return 0, err
+		return err
 	}
 	if _, err := w.Write(buf[:n]); err != nil {
-		return 0, err
+		return err
 	}
 	if fl, ok := w.(http.Flusher); ok {
 		fl.Flush()
 	}
 	a.off += int64(n)
-	return n, nil
+	return nil
 }
