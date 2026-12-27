@@ -36,7 +36,7 @@ sealab.homeModules.default
 }
 ```
 On NixOS, add `services.sealab.hostPrograms = "/run/current-system/sw/bin";`.
-Then switch, and start an agent in the realm `work`:
+Then switch, here for a flake in `~/home` with the configuration `me`, and start an agent in the realm `work`:
 ```
 home-manager switch --flake ~/home#me
 sealab realm show work
@@ -184,10 +184,10 @@ Your secrets, your images in podman, your volumes and the state of each service 
 
 ### With home-manager
 Switch to a configuration without the input and the modules of sealab, and do not stop the units before.
-What runs keeps running after that switch: end it with a reboot, or with the first command, which also ends all else that your user runs, your login too.
+What runs keeps running after that switch: end it with a reboot, or with the first command, which also ends all else that your user runs, your login too: log in again for the second.
 ```
 sudo systemctl restart user@$(id -u).service
-rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-~/.local/state}/sealab/output ${XDG_STATE_HOME:-~/.local/state}/sealab/state ${XDG_STATE_HOME:-~/.local/state}/sealab-nix
+rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state ${XDG_STATE_HOME:-$HOME/.local/state}/sealab-nix
 ```
 ### With a Nix profile
 ```
@@ -195,7 +195,7 @@ systemctl --user stop sealab-svc-anthropic.service && rm ~/.config/containers/sy
 sealab host uninstall
 systemctl --user daemon-reload && systemctl --user stop sealab.slice
 nix profile remove sealab
-rm -rf ~/sealab-images $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-~/.local/state}/sealab/output ${XDG_STATE_HOME:-~/.local/state}/sealab/state
+rm -rf ~/sealab-images $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state
 ```
 ### With the script
 ```
@@ -204,5 +204,5 @@ sealab host uninstall
 systemctl --user daemon-reload && systemctl --user stop sealab.slice
 rm ~/.local/bin/sealab ~/.local/bin/sealab-tether ~/.local/bin/sealab-bridge    # below DIR, after --prefix DIR
 rm -r ~/.local/share/sealab ~/.local/share/doc/sealab
-rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-~/.local/state}/sealab/output ${XDG_STATE_HOME:-~/.local/state}/sealab/state
+rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state
 ```

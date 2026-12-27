@@ -330,7 +330,7 @@ It needs no Go and no clone of the repository.
 In the flake of your home-manager configuration, add the input and the module:
 
 ```
-inputs.sealab.url = "git+https://tangled.org/olix0r.net/sealab";
+inputs.sealab.url = "github:olix0r/sealab/stable";
 
 modules = [
   sealab.homeModules.default
