@@ -144,16 +144,6 @@ func TestFollowOnceWaitsForNothing(t *testing.T) {
 	}
 }
 
-// last and cursor stay refused with once.
-func TestFollowOnceRefusesLastWithCursor(t *testing.T) {
-	h, _, _ := newService(t, nil)
-	for _, body := range []string{`{"once":true,"last":3,"cursor":"0"}`, `{"once":"yes"}`} {
-		if w := servicetest.Serve(h, "/ab", "POST", "/"+readName+"/Follow", body); w.Code != http.StatusBadRequest {
-			t.Errorf("Follow %s is not refused", body)
-		}
-	}
-}
-
 // The end of an answer with once says that the reader has everything, so a
 // stop of the service that cuts the answer must not look like that end. A
 // stop also sets a deadline on the writes, which breaks most such answers

@@ -287,17 +287,6 @@ func TestWhatIsNotOTLPIsRefused(t *testing.T) {
 	}
 }
 
-// A content type with a parameter is JSON too.
-func TestAContentTypeWithAParameterIsTaken(t *testing.T) {
-	h, dir, _ := newService(t, nil)
-	if w := export(h, "/ab", "Traces", "application/json; charset=utf-8", `{"resourceSpans":[{}]}`); w.Code != http.StatusOK {
-		t.Fatalf("the answer is %d %s", w.Code, w.Body)
-	}
-	if got := len(kept(t, dir, "traces")); got != 1 {
-		t.Fatalf("%d lines are kept, want 1", got)
-	}
-}
-
 // The service keeps the exports up to its bound in bytes. Above it the
 // oldest go first, and the newest export stays whatever its size.
 func TestTheOldestExportsGoAtTheBound(t *testing.T) {

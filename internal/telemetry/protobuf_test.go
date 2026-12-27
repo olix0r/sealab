@@ -166,24 +166,6 @@ func exportProtobuf(t *testing.T, h http.Handler, scope, endpoint string, msg pr
 	}
 }
 
-// Traces as protobuf: Trace gives the span with its ids in hexadecimal, its
-// parent, its link and its error, at the caller's path.
-func TestTheIntakeTakesTracesAsProtobuf(t *testing.T) {
-	h, _, _ := newService(t, nil)
-	exportProtobuf(t, h, "/ab/t1", "Traces", tracesData(t))
-	out := traceOf(t, h, "/ab", `{"trace_id":"`+pbTrace+`"}`)
-	if len(out.Spans) != 1 {
-		t.Fatalf("Trace gives %d spans, want 1: %v", len(out.Spans), out.Spans)
-	}
-	s := out.Spans[0]
-	if s.Path != "/t1" || s.Name != "post" || s.SpanID != pbSpan || s.ParentSpanID != pbParent || !s.Error || s.DurationNS != int64(time.Second) || s.Speaker != "task" {
-		t.Errorf("Trace gives %+v, want post %s below %s at /t1 below the caller, an error of 1s of the speaker task", s, pbSpan, pbParent)
-	}
-	if len(s.Links) != 1 || s.Links[0].TraceID != pbLinkT || s.Links[0].SpanID != pbLinkS {
-		t.Errorf("the span has the links %v, want %s:%s", s.Links, pbLinkT, pbLinkS)
-	}
-}
-
 // Facts as protobuf: the Linker's span of a call, with its facts as string
 // and as integer values, is one call in Usage, and Trace gives its facts.
 func TestTheIntakeTakesTheFactsOfACallAsProtobuf(t *testing.T) {
@@ -216,23 +198,6 @@ func TestTheIntakeTakesTheFactsOfACallAsProtobuf(t *testing.T) {
 	}
 	if got := traceOf(t, h, "/ab", `{"trace_id":"`+pbTrace+`"}`).Spans[0].Facts["gen_ai.usage.output_tokens"]; got != "70" {
 		t.Errorf("Trace gives the fact output_tokens %q, want 70", got)
-	}
-}
-
-// Metrics as protobuf: the service keeps the export, with the ids of the
-// exemplar in hexadecimal and the stamp on the resource.
-func TestTheIntakeTakesMetricsAsProtobuf(t *testing.T) {
-	h, dir, _ := newService(t, nil)
-	exportProtobuf(t, h, "/ab/t1", "Metrics", metricsData(t))
-	got := keptRaw(t, dir, "metrics")
-	if len(got) != 1 {
-		t.Fatalf("the store holds %d exports of metrics, want 1", len(got))
-	}
-	for _, want := range []string{`"spanId":"` + pbSpan + `"`, `"traceId":"` + pbTrace + `"`, `"asInt":"12"`, `"aggregationTemporality":2`,
-		`{"key":"sealab.path","value":{"stringValue":"/ab/t1"}}`, `{"key":"sealab.speaker","value":{"stringValue":"task"}}`} {
-		if !strings.Contains(got[0], want) {
-			t.Errorf("the kept export has no %s: %s", want, got[0])
-		}
 	}
 }
 

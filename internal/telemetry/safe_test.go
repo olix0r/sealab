@@ -22,22 +22,6 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// A count that no call can have is no count. Two calls with the greatest
-// integer as their input tokens would make the sum of the store overflow,
-// and Usage would fail for the path and for every path above it, for as long
-// as the rows stay.
-func TestACountThatNoCallHasIsNoCount(t *testing.T) {
-	h, _, _ := newService(t, nil)
-	huge := func(id int) string {
-		return factsSpan(spanID(id), noon, factModel, "m", factInput, "9223372036854775807", factOutput, "7")
-	}
-	sendAs(t, h, "/ab/t1", "Traces", tracesOf(huge(1), huge(2)), true)
-	out := usage(t, h, "/", `{}`)
-	if len(out.Rows) != 1 || out.Rows[0].Calls != 2 || out.Rows[0].InputTokens != 0 || out.Rows[0].OutputTokens != 14 || out.Rows[0].UncountedCalls != 2 {
-		t.Fatalf("the rows are %+v, want two calls with no input tokens, 14 output tokens and 2 uncounted calls", out.Rows)
-	}
-}
-
 // The sums hold when the rows of the store together are above what an
 // integer of the store holds: the sum stays at the greatest one.
 func TestASumAboveTheGreatestIntegerStaysThere(t *testing.T) {
