@@ -16,7 +16,6 @@ func (h *Host) Uninstall(ctx context.Context, dry bool) ([]string, error) {
 	var problems []string
 	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 	manager := h.checkManager(ctx, bad)
-	tether := filepath.Join(filepath.Dir(h.Exe), "sealab-tether")
 
 	// present are the units that have a file, in the order of their stops.
 	var present []string
@@ -29,7 +28,7 @@ func (h *Host) Uninstall(ctx context.Context, dry bool) ([]string, error) {
 			var want string
 			for line := range strings.Lines(changed.text) {
 				if ref, ok := strings.CutPrefix(strings.TrimSpace(line), "Image="); ok {
-					want, _ = h.unitText(unit, ref, tether)
+					want, _ = h.unitText(unit, ref, h.tether())
 				}
 			}
 			bad("%s: %s. Keep what you want of it elsewhere, then remove the file. The difference to the file that \"sealab host install\" writes:\n%s", h.unitPath(unit), changed.why, diff(changed.text, want))
@@ -86,7 +85,7 @@ func (h *Host) Uninstall(ctx context.Context, dry bool) ([]string, error) {
 			return nil, err
 		}
 	}
-	return h.left(tether), nil
+	return h.left(filepath.Join(filepath.Dir(h.Exe), "sealab-tether")), nil
 }
 
 // left is what an uninstall leaves, and where.

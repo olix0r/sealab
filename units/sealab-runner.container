@@ -9,7 +9,7 @@ Notify=true
 Network=none
 # sealab-tether writes each task's log and makes the network of its tethers. The path
 # here is where "cargo install --locked --path tether" puts it. "sealab host install"
-# names the program beside its own binary instead.
+# names the program of its own install instead.
 Exec=runner --socket %t/sealab/runner/runner.sock --realms %t/sealab/realms --output %S/sealab/output --cgroup /run/cgroup --sealab-tether %h/.cargo/bin/sealab-tether
 Volume=%t/sealab/runner:%t/sealab/runner
 Volume=%t/sealab/realms:%t/sealab/realms:ro

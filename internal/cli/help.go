@@ -989,6 +989,11 @@ The images are the archives sealab.oci.tar and telemetry.oci.tar in DIR, and the
 program sealab-tether stands beside this binary. The files of a release hold
 them. The units name each image by its digest, and a task runs any image.
 
+The Runner's unit names sealab-tether in the directory through which you ran
+sealab, when the program there is the one beside this binary, and else beside
+this binary. The command refuses a path below /nix/store, which a garbage
+collection removes: add sealab to a Nix profile first.
+
 The command writes sealab-runner.container, sealab-linker.container and
 sealab-svc-sealab.telemetry.write.container in the directory of Quadlet,
 ~/.config/containers/systemd. The first line of each says so and holds a sum of

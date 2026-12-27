@@ -46,6 +46,9 @@ var (
 	installRoot             = ""
 )
 
+// installStore is the store of Nix.
+const installStore = "/nix/store"
+
 // runProgram runs a program of the host. A failure holds the end of its
 // standard error and never its standard output, which can hold the command
 // line of a task, with its variables.
@@ -83,6 +86,15 @@ func theHost(getenv Getenv, step func(string)) (*install.Host, error) {
 	if err != nil {
 		return nil, failf("unavailable", "cannot find the file of this binary: %v", err)
 	}
+	// A path that the shell's lookup refuses, as one of a relative directory
+	// of PATH, says nothing.
+	called, err := exec.LookPath(os.Args[0])
+	if err == nil {
+		called, err = filepath.Abs(called)
+	}
+	if err != nil {
+		called = ""
+	}
 	name := env("USER")
 	if u, err := user.Current(); err == nil {
 		name = u.Username
@@ -95,7 +107,7 @@ func theHost(getenv Getenv, step func(string)) (*install.Host, error) {
 		state = filepath.Join(home, ".local", "state")
 	}
 	return &install.Host{
-		Build: version.Current(), Exe: exe,
+		Build: version.Current(), Exe: exe, Called: called, Store: installStore,
 		ConfigHome: config, StateHome: state, RuntimeDir: runtime,
 		UID: os.Getuid(), User: name,
 		Root: installRoot, Run: installRun,

@@ -49,6 +49,11 @@ type Host struct {
 	// Build is that of the running binary, and Exe its real path.
 	Build version.Build
 	Exe   string
+	// Called is the absolute path by which the user ran the binary, or empty.
+	Called string
+	// Store is the store of Nix, or empty for none. It is /nix/store but in a
+	// test.
+	Store string
 	// ConfigHome, StateHome and RuntimeDir are those of the user.
 	ConfigHome, StateHome, RuntimeDir string
 	UID                               int
@@ -139,8 +144,11 @@ func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
 
 	manager := h.checkManager(ctx, bad)
 	h.checkSystem(bad)
-	tether := filepath.Join(filepath.Dir(h.Exe), "sealab-tether")
+	tether := h.tether()
 	h.checkTether(ctx, tether, bad)
+	if h.Store != "" && strings.HasPrefix(tether, h.Store+"/") {
+		bad("the Runner's unit would name %s, and a garbage collection removes such a path of the store of Nix after an update: add sealab to a profile first, with \"nix profile add 'git+https://tangled.org/olix0r.net/sealab?ref=stable'\", and run the sealab of the profile", tether)
+	}
 
 	dir := o.Images
 	if dir == "" {
@@ -345,7 +353,24 @@ func executable(path string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
 }
 
-// checkTether checks sealab-tether beside the binary, and what the Runner asks
+// tether is the path of sealab-tether that an install names. It is in the
+// directory of h.Called when the program there is the one beside the binary,
+// and else beside the binary. A directory of links, such as a Nix profile,
+// keeps its path through an update, and the real path of a binary may not.
+func (h *Host) tether() string {
+	beside := filepath.Join(filepath.Dir(h.Exe), "sealab-tether")
+	if h.Called == "" {
+		return beside
+	}
+	there := filepath.Join(filepath.Dir(h.Called), "sealab-tether")
+	real, err := filepath.EvalSymlinks(there)
+	if want, wantErr := filepath.EvalSymlinks(beside); err != nil || wantErr != nil || real != want {
+		return beside
+	}
+	return there
+}
+
+// checkTether checks sealab-tether, and what the Runner asks
 // of its output directory. That directory need not be there yet, so the check
 // runs in the nearest one above it that is.
 func (h *Host) checkTether(ctx context.Context, tether string, bad func(string, ...any)) {
