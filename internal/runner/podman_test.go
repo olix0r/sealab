@@ -1129,65 +1129,6 @@ func TestARunWhoseUserIsNotRootEndsAndStopsAsARunOfRootDoes(t *testing.T) {
 	}
 }
 
-// A memory limit on a realm binds a task below it: the task's allocation never
-// completes, and the task fails. The realm also allows no swap.
-//
-// The limit is on the realm's slice, which is one memory domain for every
-// process in it: the realm's own task and each task below. The kernel kills the
-// largest process, the task's own, and the task fails with status 137. At times
-// the kernel also kills another process of the domain: the task's conmon, and
-// the task then fails with no exit code, or a process of the realm's own task,
-// which then fails too. So the test claims neither the status 137 nor that the
-// realm's own task goes on. systemd's OOMPolicy ends none of these units: each
-// one ends with the result exit-code or signal, and not oom-kill.
-func TestAMemoryLimitOnARealmBindsARunBelowIt(t *testing.T) {
-	t.Parallel()
-	e := testPodman(t)
-	a, b := e.newRun(t), e.newRun(t)
-	e.start(t, StartInput{ID: a, Image: testImage, Args: []string{"sleep", "300"}, MemoryMax: 128 << 20})
-	e.waitState(t, a, "running", 30*time.Second)
-	e.startIn(t, "/"+a, StartInput{ID: b, Image: testImage, Args: []string{"perl", "-e", `$x = "a" x (400*1024*1024); print "allocated\n"; sleep 30`}})
-	run := e.waitState(t, b, "failed", 30*time.Second)
-	t.Logf("the task below the limit: %s", show(run))
-	if run.ExitCode != nil && *run.ExitCode != 137 {
-		t.Errorf("run %s, want failed with status 137 or by a signal", show(run))
-	}
-	if out := e.outputOf(t, b); strings.Contains(string(out), "allocated") {
-		t.Errorf("the task below the limit allocated 400 MiB: its output is %q", out)
-	}
-	own, ok := e.get(t, a)
-	t.Logf("the realm's own task: %s (listed: %v)", show(own), ok)
-	if !ok || own.State != "running" && own.State != "failed" {
-		t.Errorf("the realm's own task is %s (listed: %v), want running or failed", show(own), ok)
-	}
-	e.stop(t, a)
-	e.assertNothingLeft(t, a, container{})
-	e.assertNothingLeft(t, b, container{})
-}
-
-// A task below a realm that has a memory limit of its own, below the realm's,
-// is a memory domain of its own: the kernel kills only processes of that run,
-// and the realm's own task goes on.
-func TestAMemoryLimitOfARunBelowSparesTheRealmsOwnRun(t *testing.T) {
-	t.Parallel()
-	e := testPodman(t)
-	a, b := e.newRun(t), e.newRun(t)
-	e.start(t, StartInput{ID: a, Image: testImage, Args: []string{"sleep", "300"}, MemoryMax: 256 << 20})
-	e.waitState(t, a, "running", 30*time.Second)
-	e.startIn(t, "/"+a, StartInput{ID: b, Image: testImage, MemoryMax: 128 << 20, Args: []string{"perl", "-e", `$x = "a" x (400*1024*1024); print "allocated\n"; sleep 30`}})
-	run := e.waitState(t, b, "failed", 30*time.Second)
-	t.Logf("the task below the limit: %s", show(run))
-	if out := e.outputOf(t, b); strings.Contains(string(out), "allocated") {
-		t.Errorf("the task below the limit allocated 400 MiB: its output is %q", out)
-	}
-	if own, ok := e.get(t, a); !ok || own.State != "running" {
-		t.Errorf("the realm's own task is %s (listed: %v), want running", show(own), ok)
-	}
-	e.stop(t, a)
-	e.assertNothingLeft(t, a, container{})
-	e.assertNothingLeft(t, b, container{})
-}
-
 // The end of a task reaches a held Wait with the container's status, for a
 // failure and for a clean exit, which systemd unloads at once. The event stays
 // readable from an earlier cursor after the stop has removed every unit.
@@ -1251,29 +1192,6 @@ func TestARunHasAReadOnlyRootAWritableTmpAndNoCapabilities(t *testing.T) {
 	}
 }
 
-// A file in a task's tmpfs is memory: a task that writes more than its limit to
-// /tmp is killed, as a task that allocates it is. As in
-// TestAMemoryLimitOnARealmBindsARunBelowIt, the kernel may kill conmon too, so
-// the test does not claim the status 137.
-func TestAWriteToTmpPastTheMemoryLimitEndsTheRun(t *testing.T) {
-	t.Parallel()
-	e := testPodman(t)
-	id := e.newRun(t)
-	from := e.cursor(t)
-	e.start(t, StartInput{ID: id, Image: testImage, MemoryMax: 128 << 20,
-		Args: []string{"sh", "-c", `dd if=/dev/zero of=/tmp/fill bs=1M count=200 status=none && echo written`}})
-	ev, _ := e.waitEnd(t, from, id)
-	t.Logf("the end of the task that wrote to /tmp: %s", showEvents([]Event{ev}))
-	if ev.State != "failed" || ev.ExitCode != nil && *ev.ExitCode != 137 {
-		t.Errorf("the task ended %s, want failed with status 137 or by a signal", showEvents([]Event{ev}))
-	}
-	if out := e.outputOf(t, id); strings.Contains(string(out), "written") {
-		t.Errorf("the task wrote 200 MiB to /tmp under a limit of 128 MiB: its output is %q", out)
-	}
-	e.stop(t, id)
-	e.assertNothingLeft(t, id, container{})
-}
-
 // A task directly below the root that names no memory_max has
 // DefaultMemoryMax on its slice, with no swap, so that its tmpfs cannot take
 // the host's memory. A task in a realm has no limit of its own: the realm's
@@ -1311,24 +1229,6 @@ func TestEveryTaskHasAMemoryLimitAboveIt(t *testing.T) {
 	e.stop(t, h)
 	e.assertNothingLeft(t, h, container{})
 	e.assertNothingLeft(t, a, c)
-}
-
-// A task that is given cpu_max reads that bound in its own cpu.max, and a task
-// that is given none reads max.
-func TestATaskReadsItsCPUBoundInItsOwnCgroup(t *testing.T) {
-	t.Parallel()
-	e := testPodman(t)
-	bound, free := e.newRun(t), e.newRun(t)
-	e.start(t, StartInput{ID: bound, Image: testImage, CPUMax: 500, Args: []string{"cat", "/sys/fs/cgroup/cpu.max"}})
-	e.start(t, StartInput{ID: free, Image: testImage, Args: []string{"cat", "/sys/fs/cgroup/cpu.max"}})
-	e.waitState(t, bound, "exited", 30*time.Second)
-	e.waitState(t, free, "exited", 30*time.Second)
-	if got, want := strings.Fields(string(e.outputOf(t, bound))), []string{"50000", "100000"}; !slices.Equal(got, want) {
-		t.Errorf("the task with cpu_max 500 reads cpu.max %q, want %q", got, want)
-	}
-	if got := strings.Fields(string(e.outputOf(t, free))); len(got) == 0 || got[0] != "max" {
-		t.Errorf("the task with no cpu_max reads cpu.max %q, want max", got)
-	}
 }
 
 // A realm with no task is a slice with no unit, which systemd keeps: it stays

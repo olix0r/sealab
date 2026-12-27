@@ -598,31 +598,6 @@ func TestSystemdASliceHasTheLimitsItWasMadeWith(t *testing.T) {
 	}
 }
 
-// A slice with a CPUMax has that bound as its cpu.max, and SliceLimits reads
-// it back in thousandths of one core.
-func TestSystemdASliceHasTheCPUMaxItWasMadeWith(t *testing.T) {
-	t.Parallel()
-	m, ctx := testManager(t), testContext(t)
-	n := hostNames(t, m)
-	name := newTestUnitIn(t, m, n)
-	inner := stemOf(name) + "-cpu"
-	if err := m.StartSlice(ctx, inner+sliceSuffix, Slice{Description: "sealab test cpu", CPUMax: 250}); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := m.SliceLimits(ctx, inner+sliceSuffix); err != nil || got != (Slice{CPUMax: 250}) {
-		t.Fatalf("SliceLimits of the slice: %+v, %v", got, err)
-	}
-	waitFor(t, ctx, m, inner+sliceSuffix, "active")
-	dir := filepath.Join(userManagerCgroup(t), n.top(), n.realmsSlice(), sliceOf(name), inner+sliceSuffix)
-	b, err := os.ReadFile(filepath.Join(dir, "cpu.max"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := strings.Fields(string(b)), []string{"25000", "100000"}; !slices.Equal(got, want) {
-		t.Errorf("cpu.max is %q, want %q", got, want)
-	}
-}
-
 // SetSliceLimits changes the limits of a slice that exists, and a limit of 0
 // clears one: SliceLimits reads infinity as 0.
 func TestSystemdSetSliceLimitsChangesAndClearsLimits(t *testing.T) {

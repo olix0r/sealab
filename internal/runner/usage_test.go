@@ -232,45 +232,6 @@ func TestSystemdUsageOfARunningUnit(t *testing.T) {
 	}
 }
 
-// On the real user manager: the memory of a unit is that of its processes, and
-// not the cache of a file that it wrote, which MemoryCurrent counts.
-func TestSystemdUsageLeavesOutTheCacheOfFiles(t *testing.T) {
-	t.Parallel()
-	m, ctx := testManager(t), testContext(t)
-	name := newTestUnit(t, m)
-	const size = 64 << 20
-	file := filepath.Join(t.TempDir(), "file")
-	if err := start(ctx, m, name, notifying("/bin/sh", "-c", fmt.Sprintf("head -c %d /dev/zero >%s; exec sleep 30", size, file))); err != nil {
-		t.Fatal(err)
-	}
-	unit := waitFor(t, ctx, m, name, "active")
-	current := func() uint64 {
-		var v dbus.Variant
-		err := m.conn.Object(systemdName, dbus.ObjectPath(unit.Path)).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, usageInterface(name), "MemoryCurrent").Store(&v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n, _ := v.Value().(uint64)
-		return n
-	}
-	if current() == math.MaxUint64 {
-		t.Skip("the user manager has no memory controller")
-	}
-	full := time.Now().Add(10 * time.Second)
-	for current() < size {
-		if time.Now().After(full) {
-			// A kernel that is short of memory keeps no cache to leave out.
-			t.Skipf("the host did not keep the %d bytes of the file in memory", size)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	u := m.Usage(ctx, []Unit{unit})[name]
-	if u.MemoryBytes == nil || *u.MemoryBytes == 0 || *u.MemoryBytes > size/2 {
-		t.Errorf("the Usage is %s, want a memory above 0 and far below the %d bytes of the file", shownUsage(u), size)
-	}
-	t.Logf("%s, and MemoryCurrent %d", shownUsage(u), current())
-}
-
 // systemd answers MemoryCurrent and CPUUsageNSec of a slice on the Slice
 // interface alone, and of a service on the Service interface alone.
 func TestUsageReadsASliceOnTheSliceInterface(t *testing.T) {

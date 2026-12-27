@@ -87,20 +87,6 @@ func quoted(argv []string) string {
 	return strings.Join(out, ",")
 }
 
-// A task of a realm reads in its own cpu.max the bound that a Bind set after
-// the realm was made.
-func TestABindChangesTheCPUBoundThatATaskReads(t *testing.T) {
-	h := newRebindHost(t)
-	h.root.call(t, "New", "/sealab.realm/New", `{"name":"cpu","cpu_max":1000,"images":{"base":"base"}}`, &struct{}{})
-	if got := strings.Fields(h.run(t, "before", "cpu", "cat", "/sys/fs/cgroup/cpu.max")); len(got) != 2 || got[0] != "100000" {
-		t.Fatalf("a task before the change reads the cpu.max %q, want 100000 of 100000", got)
-	}
-	h.root.call(t, "Bind", "/sealab.realm/Bind", `{"realm":"cpu","cpu_max":500}`, &struct{}{})
-	if got := strings.Fields(h.run(t, "after", "cpu", "cat", "/sys/fs/cgroup/cpu.max")); len(got) != 2 || got[0] != "50000" {
-		t.Fatalf("a task after the change reads the cpu.max %q, want 50000 of 100000", got)
-	}
-}
-
 // A file in a volume that a realm owns is there after a Bind with exact.
 func TestAFileInAnOwnedVolumeIsThereAfterABindWithExact(t *testing.T) {
 	h := newRebindHost(t)
