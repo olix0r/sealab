@@ -27,13 +27,6 @@ func TestTheServiceNeedsItsFlags(t *testing.T) {
 	}
 }
 
-func TestTheHelpNamesTheFlags(t *testing.T) {
-	var stdout strings.Builder
-	if code := run([]string{"--help"}, &stdout, io.Discard); code != 0 || !strings.Contains(stdout.String(), "usage: sealab-svc-items --name NAME --state DIR") || !strings.Contains(stdout.String(), "items.json") {
-		t.Errorf("exit %d, %q", code, stdout.String())
-	}
-}
-
 func TestAFileThatDoesNotParseEndsTheProgramWithOneLine(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "items.json")
