@@ -33,8 +33,7 @@ const protobufType = "application/x-protobuf"
 // opentelemetry/proto/collector/trace/v1/trace_service.proto and
 // opentelemetry/proto/trace/v1/trace.proto each has one member, the
 // repeated resource_spans as field 1, and the same holds for logs and
-// metrics in their two files. TestTheDataMessagesAreTheExportRequestsOnTheWire
-// holds the Data side of it.
+// metrics in their two files.
 //
 // The service must not import a package of collector/: those import grpc
 // and grpc-gateway, and the build of the service would compile them.

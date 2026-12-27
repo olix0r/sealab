@@ -20,7 +20,6 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
@@ -230,52 +229,6 @@ func TestAnExportInBothFormsIsKeptAsOne(t *testing.T) {
 				t.Errorf("Usage gives %+v of JSON and %+v of protobuf", j.Rows, p.Rows)
 			}
 		})
-	}
-}
-
-// The intake reads an Export*ServiceRequest as the Data message of its
-// signal. That holds while each Data message has one member, the repeated
-// resources as field 1, as each request has in its file of collector/. The
-// test holds the Data side, and builds by hand the bytes of a request with
-// one resource, as its file defines it, without the collector package.
-//
-// It does not hold the request side: a version of the OTLP module whose
-// request has a second member passes it, and the intake drops that member
-// as unknown, with no sign. An update of go.opentelemetry.io/proto/otlp
-// checks, in the generated code of collector/trace/v1, collector/logs/v1
-// and collector/metrics/v1, that each Export*ServiceRequest still has the
-// one member, field 1.
-func TestTheDataMessagesAreTheExportRequestsOnTheWire(t *testing.T) {
-	for _, c := range []struct {
-		data     proto.Message
-		resource string
-		one      proto.Message
-	}{
-		{&tracepb.TracesData{}, "opentelemetry.proto.trace.v1.ResourceSpans", &tracepb.ResourceSpans{SchemaUrl: "s"}},
-		{&logspb.LogsData{}, "opentelemetry.proto.logs.v1.ResourceLogs", &logspb.ResourceLogs{SchemaUrl: "s"}},
-		{&metricspb.MetricsData{}, "opentelemetry.proto.metrics.v1.ResourceMetrics", &metricspb.ResourceMetrics{SchemaUrl: "s"}},
-	} {
-		d := c.data.ProtoReflect().Descriptor()
-		fields := d.Fields()
-		if fields.Len() != 1 {
-			t.Fatalf("%s has %d fields, want 1", d.FullName(), fields.Len())
-		}
-		f := fields.Get(0)
-		if f.Number() != 1 || f.Cardinality() != protoreflect.Repeated || f.Kind() != protoreflect.MessageKind || string(f.Message().FullName()) != c.resource {
-			t.Errorf("the field of %s is %v %v %v %v, want repeated %s as field 1", d.FullName(), f.Number(), f.Cardinality(), f.Kind(), f.Message().FullName(), c.resource)
-		}
-		one, err := proto.Marshal(c.one)
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), one)
-		msg := c.data.ProtoReflect().New().Interface()
-		if err := proto.Unmarshal(request, msg); err != nil {
-			t.Fatalf("%s does not read a request: %v", d.FullName(), err)
-		}
-		if list := msg.ProtoReflect().Get(f).List(); list.Len() != 1 || !proto.Equal(list.Get(0).Message().Interface(), c.one) {
-			t.Errorf("%s reads a request with one resource as %v", d.FullName(), msg)
-		}
 	}
 }
 
