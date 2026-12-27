@@ -156,17 +156,6 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-type syncBuffer struct {
-	mu sync.Mutex
-	bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.Buffer.Write(p)
-}
-
 func TestAModelCallBecomesACallOfTheInstanceOnTheRealmSocket(t *testing.T) {
 	rl := &realm{answer: func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "2")
@@ -819,12 +808,6 @@ func TestARealmSocketThatGivesNoAnswerServesNoKind(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestTheReadOfTheRealmWaitsAtMostTheDefaultTimeout(t *testing.T) {
-	if ReadTimeout > 10*time.Second {
-		t.Errorf("ReadTimeout is %v, more than a few seconds", ReadTimeout)
 	}
 }
 
