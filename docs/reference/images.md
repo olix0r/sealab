@@ -19,7 +19,7 @@ systemctl --user restart sealab-runner
 The Runner finds the id of the image at its start, and does not start when the host lacks the image.
 Each task gets that id until the Runner starts again, so restart the Runner after each new build of the image.
 A task that runs keeps its copy, also after a new build and a prune.
-The module of Nix has no option for the flag.
+With the module of Nix, set `services.sealab.sealabImage = true;` instead (`docs/reference/install.md`, "Install with Nix").
 
 ## What an image must bring
 
@@ -123,6 +123,7 @@ A program with a list of its own, such as Node, Python's `certifi` or Java, does
 The Runner takes the file from the flag `--ca-file PATH`, by default `/etc/ssl/certs/ca-certificates.crt`.
 On a host whose bundle is at another path, add `--ca-file PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, and start the Runner again.
 `--ca-file=` turns all of this off.
+With the module of Nix, set `services.sealab.caFile` instead (`docs/reference/install.md`, "Install with Nix").
 With no file at the path, a task starts without it, and the Runner logs that once at its own start.
 Each start takes the file as it is then.
 A task that runs keeps the file that it started with when the host replaces the bundle by a rename, as `update-ca-certificates` does, and sees the new content when the host writes into the file.

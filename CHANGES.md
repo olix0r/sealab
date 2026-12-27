@@ -9,6 +9,21 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: the module of Nix has options for the image sealab and the certificates
+
+### New
+
+With the option `services.sealab.sealabImage`, the Runner of the module has the flag `--sealab-image`. The default is off.
+The option `services.sealab.caFile` gives the Runner its flag `--ca-file`. The default is the Runner's own, and `""` turns the certificates off.
+
+### Do
+
+Nothing is necessary.
+
+### Going back
+
+Take the two options out of the configuration, and switch.
+
 ## 2026-12-27: a task with a network or with tethers has the certificates of its host
 
 ### New
@@ -81,7 +96,6 @@ Nothing is necessary.
 To turn the mount on, build `localhost/sealab:dev`, add `--sealab-image localhost/sealab:dev` to the line `Exec` of `~/.config/containers/systemd/sealab-runner.container`, run `systemctl --user daemon-reload`, and then `systemctl --user restart sealab-runner`.
 After each new build of that image, restart the Runner: a task gets the image that the Runner found at its start.
 Keep the old images of your tasks until the step is sure: an image without a binary of sealab has no proxy under a Runner without the flag.
-The module of Nix has no option for the flag.
 
 ### Going back
 

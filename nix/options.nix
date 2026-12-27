@@ -128,6 +128,22 @@ in
       '';
     };
 
+    sealabImage = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Whether the Runner has the flag `--sealab-image` with the image of
+        `image`, `localhost/sealab:dev`. Each task then gets that image at
+        `/run/sealab-bin`, and the proxy there starts the program of the
+        task's own image, which needs no part of sealab.
+      '';
+    };
+
+    caFile = strOrNone ''
+      The host's bundle of certificate authorities, which a task with a network or with tethers gets: the Runner's flag `--ca-file`.
+      With null, the Runner has no such flag and takes `/etc/ssl/certs/ca-certificates.crt`. With `""`, no task gets a bundle.
+    '';
+
     telemetry.enable = mkOption {
       type = types.bool;
       default = true;

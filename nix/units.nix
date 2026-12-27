@@ -251,7 +251,12 @@ let
       ]
     )
     # sealab-tether is no program of the host: its package is in the store.
-    + lib.optionalString (cfg.tetherPackage != null) "--sealab-tether ${cfg.tetherPackage}/bin/sealab-tether ";
+    + lib.optionalString (cfg.tetherPackage != null) "--sealab-tether ${cfg.tetherPackage}/bin/sealab-tether "
+    # The unit loads this image before it starts the Runner, and starts the
+    # Runner again when the image is new.
+    + lib.optionalString cfg.sealabImage "--sealab-image ${fullName cfg.image} "
+    # "=" keeps an empty path in the one word of its flag.
+    + lib.optionalString (cfg.caFile != null) "--ca-file=${cfg.caFile} ";
 
   linkerText = unitText "sealab-linker.container" { };
   runnerText = unitText "sealab-runner.container" {
@@ -301,6 +306,19 @@ rec {
     {
       assertion = lib.all (text: rules text != "") (lib.attrValues cfg.tethers);
       message = "services.sealab.tethers: a tether holds one rule or more.";
+    }
+    {
+      # The path is a word of the line `Exec` of the Runner's unit file, and a
+      # part of a --volume of podman.
+      # The Runner refuses a path with a part "." or "..".
+      assertion =
+        cfg.caFile == null
+        || cfg.caFile == ""
+        || (
+          builtins.match "(/[A-Za-z0-9._+-]+)+" cfg.caFile != null
+          && builtins.match ".*/[.][.]?(/.*)?" cfg.caFile == null
+        );
+      message = "services.sealab.caFile: the file is a clean absolute path of the host, of letters, digits, `.`, `_`, `+`, `-` and `/`, or empty.";
     }
     {
       assertion = lib.hasPrefix "/" cfg.hostPrograms;

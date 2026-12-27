@@ -355,6 +355,12 @@ With the service left out, a realm that states `/telemetry/write` gets its binds
 On a host that runs a telemetry service that you installed by hand, turn the option off: the module's unit has the same name.
 A realm sends telemetry of its own with the service `/telemetry/write` in its `bind`, and the variables of the harness in its `env` (`docs/reference/telemetry.md`).
 
+With `services.sealab.sealabImage = true;`, the Runner has the flag `--sealab-image localhost/sealab:dev`, so a task runs any image (`docs/reference/images.md`).
+The option is off by default.
+A switch to another build of that image starts the Runner again.
+`services.sealab.caFile` gives the Runner its flag `--ca-file`: the path of the host's certificate authorities, or `""` to give no task a bundle (`docs/reference/images.md`, "The certificates of the host").
+With no value, the Runner takes its own default.
+
 ### For an account of NixOS
 
 The module of NixOS states sealab for one account in the configuration of the system, with no home-manager:

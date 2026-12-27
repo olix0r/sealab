@@ -86,8 +86,8 @@ let
 
   # Three next configurations, each with one change: one more realm,
   # another text of the Runner's unit file, which names the same programs by
-  # another spelling of their directory, and another build of the image of
-  # the two units.
+  # another spelling of their directory and has the flags of the image sealab
+  # and of the certificates, and another build of the image of the two units.
   next = {
     realm.realms.second = {
       # A path of more than one part, as a bind under itself and as the two
@@ -101,6 +101,8 @@ let
     };
     realm.realms.first.attrs."sealab.telemetry/facts" = "enabled";
     text.hostPrograms = pkgs.lib.mkForce "/run/current-system/sw/bin/.";
+    text.sealabImage = true;
+    text.caFile = "";
     image.image = packages.sealab-image.override (old: {
       config = (old.config or { }) // {
         Labels.generation = "next";
@@ -397,6 +399,7 @@ pkgs.testers.runNixOSTest {
 
         def spelling(there):
             until(("" if there else "! ") + "podman container inspect --format {{.Config.Cmd}} systemd-sealab-runner | grep -q bin/./podman")
+            until(("" if there else "! ") + "podman container inspect --format {{.Config.Cmd}} systemd-sealab-runner | grep -q -e \"--sealab-image localhost/sealab:dev --ca-file= \"")
             made()
 
         # The newest export that the telemetry service holds has a span.
