@@ -8,7 +8,8 @@ An allowance is a firewall rule that can only permit, so the order of two does n
 A program in the container needs no change and no proxy setting.
 
 Beside that, its command `log` keeps the end of a stream, such as the log of a container, in a file of a bounded size.
-It starts no container: you, or a supervisor, make the network with `sealab-tether up` and give it to a rootless container.
+Its command `run` is the one process of a task: it starts the command that you give, and keeps both streams of the task in two such files.
+For the network, it starts no container: you, or a supervisor, make the network with `sealab-tether up` and give it to a rootless container.
 sealab-tether lives in the repository of [sealab](https://tangled.org/olix0r.net/sealab), as `tether/`.
 sealab calls an allowance a rule, a named set of rules a tether, and an island the network of a task.
 
@@ -23,7 +24,7 @@ sealab-tether is a few days old.
 
 ## What the host needs
 
-- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, `sealab-tether log` among them, and needs its ABI 6.
+- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, `sealab-tether log` and `sealab-tether run` among them, and needs its ABI 6.
 - Rootless podman. `podman unshare` starts sealab-tether for a plain user, and sealab-tether refuses to run as root of the host.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
 - x86_64. For aarch64, see "Experimental".
@@ -161,6 +162,24 @@ With a small BYTES the file can hold more than that by then, but less than BYTES
 
 `docs/reference.md`, "What `log` does", says it in full.
 
+## The streams of a task
+
+```
+sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...
+```
+
+`run` is the main process of one task, such as that of a systemd unit with `Type=notify`.
+COMMAND starts the task, returns, and leaves in the pidfile the pid of the process that watches the task, such as with `podman run --detach --log-driver=passthrough --conmon-pidfile FILE`.
+`run` sends `READY=1`, and ends with the status of that process, after it has read both streams to their ends.
+The two files exist and are empty before the start.
+The file of standard output keeps its first `--stdout-keep` bytes, up to a whole block, and the file of standard error its last `--stderr-keep` bytes, as `log` does.
+The size of each file counts the bytes of its stream.
+After a failed write of standard output, the size of its file counts the written bytes alone.
+A SIGTERM goes on to the process of the pidfile, and one that comes while COMMAND runs goes to COMMAND too.
+`run` ends itself by SIGKILL, with one line on standard error, when it cannot give a status of the task.
+
+`docs/reference.md`, "What `run` does", says it in full.
+
 ## What you must hold
 
 sealab-tether does not see your container, so it cannot refuse one that has a way around it.
@@ -181,7 +200,7 @@ In short: no second network, no capability over the network, namespaces of its o
 
 ## Read more
 
-- `docs/reference.md`: what `sealab-tether up` and `sealab-tether log` do, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
+- `docs/reference.md`: what `sealab-tether up`, `sealab-tether log` and `sealab-tether run` do, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
 - `rfcs/0001-a-default-deny-network.md`: the problem, the prior art, and what an answer must hold.
 - `rfcs/0002-the-island.md`: the mechanism.
 - `rfcs/0003-allowances.md`: the language of allowances.

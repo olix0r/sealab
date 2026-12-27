@@ -353,33 +353,6 @@ fn ranges_prints_the_list_of_ranges() {
     assert_eq!(status(&["ranges", "x"]), 2);
 }
 
-#[test]
-fn run_is_no_command() {
-    for args in [
-        &["run"][..],
-        &["run", "--", "podman", "run", "image"],
-        &[
-            "run",
-            "--allow",
-            "out tls to public:443",
-            "--",
-            "podman",
-            "run",
-            "image",
-        ],
-    ] {
-        let out = tether(args);
-        assert_eq!(out.status.code(), Some(2), "{args:?}");
-        let said = stderr(&out);
-        assert!(said.starts_with("sealab-tether check "), "{said}");
-        assert!(
-            said.contains("sealab-tether up ") && !said.contains("sealab-tether run"),
-            "{said}"
-        );
-        assert!(out.stdout.is_empty());
-    }
-}
-
 /// A line of `/proc/self/status`, such as `Uid`.
 fn own_status(key: &str) -> String {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();

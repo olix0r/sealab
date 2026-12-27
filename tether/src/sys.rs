@@ -9,9 +9,9 @@ use std::mem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::ptr;
 use std::time::Duration;
 
@@ -317,22 +317,8 @@ pub fn wait_to_read(
     b: BorrowedFd<'_>,
     limit: Duration,
 ) -> io::Result<(bool, bool)> {
-    let mut fds = [a, b].map(|fd| libc::pollfd {
-        fd: fd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    });
-    let limit = limit.as_millis().min(c_int::MAX as u128) as c_int;
-    // SAFETY: `fds` holds two entries on this stack, and the count says so.
-    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, limit) };
-    if ready < 0 {
-        let error = io::Error::last_os_error();
-        return match error.kind() {
-            io::ErrorKind::Interrupted => Ok((false, false)),
-            _ => Err(error),
-        };
-    }
-    Ok((fds[0].revents != 0, fds[1].revents != 0))
+    let [a, b] = wait_readable([Some(a), Some(b)], Some(limit))?;
+    Ok((a, b))
 }
 
 /// What `wait_to_write` saw.
@@ -771,6 +757,94 @@ pub fn wait_signal(signals: &[c_int]) -> io::Result<c_int> {
     }
 }
 
+/// Makes this process the parent of each orphan below it, in place of the
+/// first process of the system.
+pub fn adopt_orphans() -> io::Result<()> {
+    // SAFETY: the call takes integers alone.
+    check(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) })?;
+    Ok(())
+}
+
+/// The signals that a thread holds back.
+pub struct Mask(libc::sigset_t);
+
+/// Holds back every signal that a process can hold back, from this thread. It
+/// gives a descriptor that reads them one by one, and what the thread held back
+/// before.
+pub fn take_signals() -> io::Result<(OwnedFd, Mask)> {
+    // SAFETY: `sigset_t` is plain data, and the calls write both sets whole.
+    let (mut all, mut before): (libc::sigset_t, libc::sigset_t) =
+        unsafe { (mem::zeroed(), mem::zeroed()) };
+    // SAFETY: the kernel reads one `sigset_t` and writes one.
+    let error = unsafe {
+        libc::sigfillset(&mut all);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &all, &mut before)
+    };
+    if error != 0 {
+        return Err(io::Error::from_raw_os_error(error));
+    }
+    // SAFETY: the kernel reads one `sigset_t` at `all`.
+    let fd = check(unsafe { libc::signalfd(-1, &all, libc::SFD_CLOEXEC) })?;
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    Ok((unsafe { OwnedFd::from_raw_fd(fd) }, Mask(before)))
+}
+
+/// Makes the child of `command` hold back the signals of `mask` alone.
+pub fn hold_back_in_child(command: &mut Command, mask: Mask) {
+    // SAFETY: the closure runs in the child between fork and exec. It calls
+    // `pthread_sigmask` alone, which is async-signal-safe, and allocates nothing.
+    unsafe {
+        command.pre_exec(move || {
+            match libc::pthread_sigmask(libc::SIG_SETMASK, &mask.0, ptr::null_mut()) {
+                0 => Ok(()),
+                error => Err(io::Error::from_raw_os_error(error)),
+            }
+        });
+    }
+}
+
+/// The pid and the status of a child that has ended, and no wait for one that
+/// runs. `pid` names one child, and `None` any. A process with no such child is
+/// an error.
+pub fn ended_child(pid: Option<u32>) -> io::Result<Option<(u32, ExitStatus)>> {
+    let which = pid.map_or(-1, |pid| pid as libc::pid_t);
+    let mut status: c_int = 0;
+    // SAFETY: the kernel writes one `int` at `status`.
+    let got = check(unsafe { libc::waitpid(which, &mut status, libc::WNOHANG) })?;
+    Ok((got > 0).then(|| (got as u32, ExitStatus::from_raw(status))))
+}
+
+/// Waits until one of these descriptors has bytes, an end or an error, for
+/// `limit` at most, or with no bound. It says which. An absent one has nothing.
+pub fn wait_readable<const N: usize>(
+    fds: [Option<BorrowedFd<'_>>; N],
+    limit: Option<Duration>,
+) -> io::Result<[bool; N]> {
+    // The kernel skips a negative descriptor.
+    let mut fds = fds.map(|fd| libc::pollfd {
+        fd: fd.map_or(-1, |fd| fd.as_raw_fd()),
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    // Up to a whole millisecond, so the wait does not end before the limit.
+    let limit = limit.map_or(-1, |limit| {
+        limit
+            .as_nanos()
+            .div_ceil(1_000_000)
+            .min(c_int::MAX as u128) as c_int
+    });
+    // SAFETY: `fds` holds `N` entries on this stack, and the count says so.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), N as libc::nfds_t, limit) };
+    if ready < 0 {
+        let error = io::Error::last_os_error();
+        return match error.kind() {
+            io::ErrorKind::Interrupted => Ok([false; N]),
+            _ => Err(error),
+        };
+    }
+    Ok(fds.map(|fd| fd.revents != 0))
+}
+
 /// Waits until the child `pid` has ended, and leaves its status for the one
 /// `wait` of its owner. Until that `wait`, the kernel gives the number to no
 /// other process, so a signal to it reaches this child or nothing.
@@ -1143,8 +1217,8 @@ pub const SIGHUP: c_int = libc::SIGHUP;
 pub const SIGQUIT: c_int = libc::SIGQUIT;
 pub const SIGKILL: c_int = libc::SIGKILL;
 
-/// Sends a signal to a child. The caller holds the child's `Child` still, so
-/// it has not waited for it, and the number is the child's own.
+/// Sends a signal to a child, or to this process. The caller has not waited for
+/// the child, so the number is the child's own.
 pub fn kill(pid: u32, signal: c_int) {
     // SAFETY: the call takes integers alone. A pid that is gone gives an error.
     unsafe { libc::kill(pid as libc::pid_t, signal) };

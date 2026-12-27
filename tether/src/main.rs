@@ -1,6 +1,7 @@
 //! sealab-tether: a default-deny network for a rootless container.
 //!
-//! One binary. `check`, `within`, `ranges`, `log` and `up` are its commands.
+//! One binary. `check`, `within`, `ranges`, `log`, `run` and `up` are its
+//! commands.
 //! `gate`, `opener`, `mover` and `resolver` are the processes that `up` starts,
 //! each as this binary again.
 //!
@@ -32,6 +33,7 @@ mod pool;
 mod processes;
 mod refused;
 mod resolver;
+mod run;
 mod seccomp;
 mod sys;
 mod up;
@@ -48,6 +50,7 @@ sealab-tether within [--set A]... [--of B]...
 sealab-tether ranges
 sealab-tether log --keep BYTES FILE
 sealab-tether log --check DIR
+sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...
 sealab-tether up [--allow A]... [--facts FILE] --at PATH";
 
 fn fail(message: &str) -> ! {
@@ -142,6 +145,7 @@ fn main() {
             print(&lines.concat());
         }
         "log" => exit(log::main(rest)),
+        "run" => exit(run::main(rest)),
         "up" => exit(up::main(rest)),
         "gate" | "opener" | "mover" | "resolver" => {
             let texts: Vec<String> = rest

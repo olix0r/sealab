@@ -28,16 +28,16 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The least and the most that `--keep` takes.
-const KEEP: std::ops::RangeInclusive<u64> = 4096..=1 << 30;
+pub const KEEP: std::ops::RangeInclusive<u64> = 4096..=1 << 30;
 
 /// The most bytes of one read, and so of one write.
-const CHUNK: usize = 64 * 1024;
+pub const CHUNK: usize = 64 * 1024;
 
 /// The least that one free gives back.
 const FREE: u64 = 64 * 1024;
 
 /// What frees blocks: `sys::punch_hole`, or what a test puts in its place.
-type Punch = fn(BorrowedFd<'_>, u64, u64) -> io::Result<()>;
+pub type Punch = fn(BorrowedFd<'_>, u64, u64) -> io::Result<()>;
 
 /// The file of one log.
 struct Log {
@@ -56,8 +56,7 @@ struct Log {
 }
 
 impl Log {
-    fn open(path: &Path, keep: u64, punch: Punch) -> io::Result<Log> {
-        let file = open(OpenOptions::new().create(true), path)?;
+    fn new(file: File, keep: u64, punch: Punch) -> io::Result<Log> {
         let meta = file.metadata()?;
         // A file of an earlier run has its hole already. A file that knows no
         // `SEEK_DATA` counts as data from its start.
@@ -110,15 +109,81 @@ impl Log {
 }
 
 /// Opens a file for appending, and makes it for its owner alone.
-fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+pub fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
     options.append(true).mode(0o600).open(path)
 }
 
 /// Says on standard error what failed, the first time alone.
-fn say(errors: &mut impl Write, said: &mut bool, what: &str, error: &io::Error) {
+pub fn say(
+    errors: &mut impl Write,
+    command: &str,
+    said: &mut bool,
+    what: &str,
+    error: &io::Error,
+) {
     if !std::mem::replace(said, true) {
         // A reader of the message that is gone is no error of the command.
-        let _ = writeln!(errors, "sealab-tether log: {what}: {error}");
+        let _ = writeln!(errors, "sealab-tether {command}: {what}: {error}");
+    }
+}
+
+/// A stream that goes into a file which keeps its end, for `log` and `run`.
+pub struct Tail {
+    /// The command whose name each message has.
+    command: &'static str,
+    /// Absent when the file did not open, so the bytes are dropped.
+    log: Option<Log>,
+    /// A failed write, and a failed free, have each been said.
+    lost: bool,
+    held: bool,
+    write: String,
+    free: String,
+}
+
+impl Tail {
+    /// `file` is what the open of `path` gave.
+    pub fn new(
+        command: &'static str,
+        file: io::Result<File>,
+        path: &Path,
+        keep: u64,
+        punch: Punch,
+        errors: &mut impl Write,
+    ) -> Tail {
+        let write = format!("cannot write {}, and drops what it cannot", path.display());
+        let free = format!(
+            "cannot free blocks of {}, which takes nothing more once it holds {} bytes of data",
+            path.display(),
+            2 * keep
+        );
+        let mut lost = false;
+        let log = file
+            .and_then(|file| Log::new(file, keep, punch))
+            .map_err(|error| say(errors, command, &mut lost, &write, &error))
+            .ok();
+        Tail {
+            command,
+            log,
+            lost,
+            held: false,
+            write,
+            free,
+        }
+    }
+
+    fn trim(&mut self, errors: &mut impl Write) {
+        if let Some(Err(error)) = self.log.as_mut().map(Log::trim) {
+            say(errors, self.command, &mut self.held, &self.free, &error);
+        }
+    }
+
+    pub fn take(&mut self, bytes: &[u8], errors: &mut impl Write) {
+        let Some(log) = &mut self.log else { return };
+        if let Err(error) = log.append(bytes) {
+            say(errors, self.command, &mut self.lost, &self.write, &error);
+        }
+        // A write that failed for a full disk leaves blocks to free.
+        self.trim(errors);
     }
 }
 
@@ -132,22 +197,12 @@ fn keep(
     confine: impl FnOnce() -> Result<(), String>,
     mut errors: impl Write,
 ) -> Result<(), String> {
-    let (mut lost, mut held) = (false, false);
-    let write = format!("cannot write {}, and drops what it cannot", path.display());
-    let free = format!(
-        "cannot free blocks of {}, which takes nothing more once it holds {} bytes of data",
-        path.display(),
-        2 * keep
-    );
-    let mut log = Log::open(path, keep, punch)
-        .map_err(|error| say(&mut errors, &mut lost, &write, &error))
-        .ok();
+    let file = open(OpenOptions::new().create(true), path);
+    let mut tail = Tail::new("log", file, path, keep, punch, &mut errors);
     confine()?;
     // Before the first append: a file of an earlier run can be full, and only a
     // free that fails tells.
-    if let Some(Err(error)) = log.as_mut().map(Log::trim) {
-        say(&mut errors, &mut held, &free, &error);
-    }
+    tail.trim(&mut errors);
     let mut chunk = vec![0; CHUNK];
     loop {
         let length = match input.read(&mut chunk) {
@@ -156,14 +211,7 @@ fn keep(
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(format!("cannot read standard input: {error}")),
         };
-        let Some(log) = &mut log else { continue };
-        if let Err(error) = log.append(&chunk[..length]) {
-            say(&mut errors, &mut lost, &write, &error);
-        }
-        // A write that failed for a full disk leaves blocks to free.
-        if let Err(error) = log.trim() {
-            say(&mut errors, &mut held, &free, &error);
-        }
+        tail.take(&chunk[..length], &mut errors);
     }
 }
 
@@ -223,17 +271,21 @@ fn try_file(mut file: &File, punch: Punch) -> Result<(), (&'static str, io::Erro
     Ok(())
 }
 
+/// A `BYTES` of the line: digits alone, within `KEEP`.
+pub fn bytes(text: &str) -> Option<u64> {
+    Some(text)
+        // `parse` alone takes a sign.
+        .filter(|text| text.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|text| text.parse().ok())
+        .filter(|bytes| KEEP.contains(bytes))
+}
+
 /// `sealab-tether log`.
 pub fn main(args: &[OsString]) -> i32 {
     let words: Vec<Option<&str>> = args.iter().map(|arg| arg.to_str()).collect();
     let ended = match words[..] {
         [Some("--keep"), text, _] => {
-            let bytes = text
-                // `parse` alone takes a sign.
-                .filter(|text| text.bytes().all(|b| b.is_ascii_digit()))
-                .and_then(|text| text.parse().ok())
-                .filter(|bytes| KEEP.contains(bytes));
-            let Some(bytes) = bytes else {
+            let Some(bytes) = text.and_then(bytes) else {
                 fail(&format!(
                     "\"sealab-tether log --keep\" takes a whole number of bytes from {} to {}, not \"{}\"",
                     KEEP.start(),

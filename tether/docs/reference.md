@@ -16,6 +16,7 @@ sealab-tether within [--set A]... [--of B]...
 sealab-tether ranges
 sealab-tether log --keep BYTES FILE
 sealab-tether log --check DIR
+sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...
 sealab-tether up [--allow A]... [--facts FILE] --at PATH
 ```
 
@@ -24,6 +25,7 @@ sealab-tether up [--allow A]... [--facts FILE] --at PATH
 - `within` exits 0 when set A is within set B. It exits 1 when not, and names the first allowance of A that is within none of B.
 - `ranges` prints the list of ranges that `public` leaves out.
 - `log` keeps the end of a stream in a file of a bounded size: see "What `log` does".
+- `run` starts a task and keeps both of its streams: see "What `run` does".
 - `up` makes an island and holds it. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of sealab-tether ends: see "What `up` does".
 
 ## What `log` does
@@ -53,6 +55,52 @@ It makes a file in DIR, appends to it, frees blocks, finds the first kept byte w
 It exits 0 when each step does what `log --keep` needs, and 1 with the step and the error on standard error when one does not.
 It reads no input and does not confine itself, for it makes and removes a file.
 It first runs `log --keep` on `/dev/null`, which confines itself, and exits 1 with the line of that run when it fails.
+
+## What `run` does
+
+`sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...` is the one process of a task.
+It makes no island.
+The options stand in this order, and `--` stands before COMMAND.
+
+COMMAND starts the task, returns, and leaves in the pidfile the pid of the process that watches the task.
+`run` reads no word of COMMAND.
+It needs two things of the process of the pidfile: it ends with the status of the task, and when it has ended, every process of the task has ended.
+With podman, COMMAND is `podman run` with `--detach`, `--sdnotify=ignore`, `--log-driver=passthrough` and `--conmon-pidfile` with the FILE of `--pidfile`.
+
+The start:
+
+1. `run` opens the file of each stream. Both exist and are empty: `run` makes no file.
+2. It makes a pipe for each stream, and becomes a child subreaper.
+3. It starts COMMAND with its own standard input, the two pipes as standard output and standard error, and no `NOTIFY_SOCKET`. It reads the pipes while COMMAND runs.
+4. When COMMAND exits 0, `run` reads the pidfile, sends `READY=1` to its `NOTIFY_SOCKET` when that is set, and confines itself.
+5. When COMMAND exits with another status, `run` writes what the pipes hold, and exits with that status and no `READY=1`. A COMMAND that a signal ended counts as the status 128 plus the number of the signal.
+
+The files:
+
+- The file of standard output keeps the first bytes of the stream, up to `--stdout-keep` rounded up to a whole block of its file system. Then it takes no byte, and its size is the count of the bytes that `run` read. So the kept bytes end at the first hole.
+- The file of standard error keeps the last `--stderr-keep` bytes, and its size is the count, as with `log --keep`.
+- A write that fails is said once on the standard error of `run`, which reads on. The file of standard output then takes no byte, and its size stays the count of the bytes that are written. So a reader finds no byte that the task did not print, and the count of the bytes that `run` read is lost. The file of standard error tries again with the next bytes.
+- What `run` itself says goes to its standard error, and never into the two files.
+
+After `READY=1`, `run` reads bytes that a task chose, so it confines itself as `log` does, with two differences.
+Its seccomp list also permits `ftruncate`, `poll`, `wait4`, and `kill` for SIGTERM to the process of the pidfile and for SIGKILL to itself.
+Its Landlock domain does not scope signals, because the process of the pidfile is outside the domain.
+A kernel with a Landlock that is too old starts no task: `run` exits 1 before COMMAND, with the line of `log`.
+
+A SIGTERM goes on to the process of the pidfile, once.
+A SIGTERM that comes while COMMAND runs goes to COMMAND, once.
+When COMMAND then exits 0, `run` sends SIGTERM to the process of the pidfile as soon as it has read the pid, before `READY=1`.
+`run` ends at no other signal that it can hold back.
+
+The end: when the process of the pidfile has ended, `run` reads both pipes to their ends, within 2 seconds.
+
+| What happened | How `run` ends |
+| --- | --- |
+| The process of the pidfile exited with status N | It exits N |
+| A signal ended that process, a pipe did not end within 2 seconds, or `run` cannot go on, such as with no pidfile | It says why in one line, and kills itself with SIGKILL |
+
+So an exit status of `run` is one of COMMAND or of the task, but for two cases before COMMAND starts: a line that it cannot read, or a file that does not open, exits 2, and a kernel that cannot confine exits 1.
+BYTES is a whole number from 4096 to 1073741824.
 
 ## What `up` does
 
@@ -324,7 +372,7 @@ The host must hold `ip` and `nft`.
 
 ## Tests
 
-- `cargo test` runs everything that needs no island. It starts the opener, the mover, the resolver and `log` as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
+- `cargo test` runs everything that needs no island. It starts the opener, the mover, the resolver, `log` and `run` as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
 - `cargo test --features misbehave` adds the attempts of a captured opener, mover and resolver.
 - `cargo test --release --test confined the_cost -- --ignored --nocapture` measures 2,000 short connections through the confined opener and mover.
 - The scripts below `tests/host/` run on a host with podman.

@@ -18,7 +18,7 @@ use crate::seccomp::{self, Arg, Rule};
 use crate::sys;
 use std::os::fd::AsFd;
 
-/// The processes that confine themselves: the four of `up`, and `log`.
+/// The processes that confine themselves: the four of `up`, `log` and `run`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Gate,
@@ -26,11 +26,20 @@ pub enum Who {
     Mover,
     Resolver,
     Log,
+    /// `run`, with the pid of the process that it may stop.
+    Run(u32),
 }
 
 impl Who {
     #[cfg(test)]
-    pub const ALL: [Who; 5] = [Who::Gate, Who::Opener, Who::Mover, Who::Resolver, Who::Log];
+    pub const ALL: [Who; 6] = [
+        Who::Gate,
+        Who::Opener,
+        Who::Mover,
+        Who::Resolver,
+        Who::Log,
+        Who::Run(2),
+    ];
 
     #[cfg(any(test, feature = "misbehave"))]
     pub fn name(self) -> &'static str {
@@ -40,6 +49,7 @@ impl Who {
             Who::Mover => "mover",
             Who::Resolver => "resolver",
             Who::Log => "log",
+            Who::Run(_) => "run",
         }
     }
 
@@ -57,6 +67,16 @@ impl Who {
     fn landlock_net(self) -> bool {
         self != Who::Gate
     }
+
+    /// The scopes of Landlock. The process that `run` stops is outside its
+    /// domain, where the scope of signals would hold the signal back: the
+    /// filter alone bounds the signals of `run`.
+    fn scopes(self) -> u64 {
+        match self {
+            Who::Run(_) => SCOPE_ABSTRACT_UNIX,
+            _ => SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL,
+        }
+    }
 }
 
 /// The lowest Landlock ABI that has the scopes.
@@ -66,7 +86,8 @@ const LANDLOCK_ABI: u32 = 6;
 /// scopes: abstract unix sockets and signals.
 const NET_BIND_TCP: u64 = 1;
 const NET_CONNECT_TCP: u64 = 2;
-const SCOPES: u64 = 3;
+const SCOPE_ABSTRACT_UNIX: u64 = 1;
+const SCOPE_SIGNAL: u64 = 2;
 
 /// The flags of `clone` with which glibc makes a thread, and no process:
 /// `CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD |
@@ -211,7 +232,7 @@ pub fn options(who: Who) -> &'static [(i32, i32)] {
         Who::Mover => &[(SOCKET, libc::SO_LINGER)],
         // The time that a nameserver has for its answer.
         Who::Resolver => &[(SOCKET, libc::SO_RCVTIMEO)],
-        Who::Log => &[],
+        Who::Log | Who::Run(_) => &[],
     }
 }
 
@@ -242,12 +263,28 @@ fn send_to_peer(may_not_wait: bool) -> Rule {
     Rule::When(libc::SYS_sendto, vec![vec![Arg::Null(4), flags]])
 }
 
+/// What a file that keeps the end of a stream needs, beside `write`.
+fn tail() -> [Rule; 2] {
+    [
+        // The size of the file.
+        Rule::Any(libc::SYS_lseek),
+        // The free of blocks, and no other change of them.
+        Rule::When(
+            libc::SYS_fallocate,
+            vec![vec![Arg::Int(
+                1,
+                (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u32,
+            )]],
+        ),
+    ]
+}
+
 /// The allow list of a process. `forks` adds what the build that misbehaves
 /// needs for a child of each attempt.
 pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
     let mut rules = match who {
-        // It has one thread for as long as it runs.
-        Who::Log => single(),
+        // Each has one thread for as long as it runs.
+        Who::Log | Who::Run(_) => single(),
         _ => threaded(),
     };
     match who {
@@ -317,18 +354,26 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             set_options(who),
             Rule::Any(libc::SYS_shutdown),
         ]),
-        Who::Log => rules.extend([
-            // The size of the file.
-            Rule::Any(libc::SYS_lseek),
-            // The free of blocks, and no other change of them.
-            Rule::When(
-                libc::SYS_fallocate,
-                vec![vec![Arg::Int(
-                    1,
-                    (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u32,
-                )]],
-            ),
-        ]),
+        Who::Log => rules.extend(tail()),
+        Who::Run(task) => {
+            rules.extend(tail());
+            let signal = |pid: u32, signal: i32| vec![Arg::Int(0, pid), Arg::Int(1, signal as u32)];
+            rules.extend([
+                // The size of the file of the result.
+                Rule::Any(libc::SYS_ftruncate),
+                // The two pipes and the signals, and the end of each child.
+                Rule::Any(libc::SYS_poll),
+                Rule::Any(libc::SYS_wait4),
+                // The stop of the task, and its own end at a fault.
+                Rule::When(
+                    libc::SYS_kill,
+                    vec![
+                        signal(task, libc::SIGTERM),
+                        signal(std::process::id(), libc::SIGKILL),
+                    ],
+                ),
+            ]);
+        }
     }
     with_debug(&mut rules);
     if forks {
@@ -398,12 +443,17 @@ fn landlock_suffices(abi: std::io::Result<u32>) -> Result<(), String> {
     Ok(())
 }
 
+/// Fails when this kernel cannot give the confinement, and confines nothing.
+pub fn supported() -> Result<(), String> {
+    landlock_suffices(sys::landlock_abi())
+}
+
 /// Puts this thread into a Landlock domain: every file access right handled
-/// and no rule, so no file opens; both scopes, so no signal and no abstract
-/// unix socket leaves the domain; and, but for the gate, TCP bind to no port
+/// and no rule, so no file opens; the scopes of the process, so no abstract
+/// unix socket and, but for `run`, no signal leaves the domain; and, but for the gate, TCP bind to no port
 /// and TCP connect to `connect` alone.
 fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
-    landlock_suffices(sys::landlock_abi())?;
+    supported()?;
     let net = if who.landlock_net() {
         NET_BIND_TCP | NET_CONNECT_TCP
     } else {
@@ -411,7 +461,7 @@ fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
     };
     let ruleset = step(
         "landlock_create_ruleset",
-        sys::landlock_ruleset(file_rights(), net, SCOPES),
+        sys::landlock_ruleset(file_rights(), net, who.scopes()),
     )?;
     if who.landlock_net() {
         for range in connect {
@@ -557,9 +607,9 @@ pub mod tests {
             for nr in never {
                 assert_eq!(action(who, nr, &[]), KILL, "{} {nr}", who.name());
             }
-            // A thread passes, but in the log. A child process and a new
-            // namespace do not.
-            let threads = who != Who::Log;
+            // A thread passes, but in the log and in `run`. A child process
+            // and a new namespace do not.
+            let threads = !matches!(who, Who::Log | Who::Run(_));
             assert_eq!(
                 action(who, libc::SYS_clone, &[THREAD_FLAGS as u64]),
                 if threads { ALLOW } else { KILL }
@@ -633,6 +683,39 @@ pub mod tests {
             libc::SYS_futex,
         ] {
             assert_eq!(act(nr, &[THREAD_FLAGS as u64]), KILL, "{nr}");
+        }
+    }
+
+    #[test]
+    fn run_copies_waits_and_signals_the_task_and_itself_alone() {
+        let task = 4242;
+        let act = |nr, args: &[u64]| action(Who::Run(task), nr, args);
+        for nr in [
+            libc::SYS_read,
+            libc::SYS_write,
+            libc::SYS_lseek,
+            libc::SYS_ftruncate,
+            libc::SYS_poll,
+            libc::SYS_wait4,
+        ] {
+            assert_eq!(act(nr, &[]), ALLOW, "{nr}");
+        }
+        let (term, kill) = (libc::SIGTERM as u64, libc::SIGKILL as u64);
+        let (task, own) = (task as u64, std::process::id() as u64);
+        assert_eq!(act(libc::SYS_kill, &[task, term]), ALLOW);
+        assert_eq!(act(libc::SYS_kill, &[own, kill]), ALLOW);
+        let others = [
+            [task, kill],
+            [own, term],
+            [1, term],
+            [task + 1, term],
+            [0, kill],
+        ];
+        for args in others {
+            assert_eq!(act(libc::SYS_kill, &args), KILL, "{args:?}");
+        }
+        for nr in [libc::SYS_openat, libc::SYS_socket, libc::SYS_sendto] {
+            assert_eq!(act(nr, &[]), KILL, "{nr}");
         }
     }
 
@@ -840,8 +923,11 @@ pub mod tests {
 
     #[test]
     fn the_build_that_misbehaves_adds_a_child_and_its_wait_alone() {
-        // No process of `log` misbehaves.
-        for who in Who::ALL.into_iter().filter(|who| *who != Who::Log) {
+        // No process of `log` or `run` misbehaves.
+        for who in Who::ALL
+            .into_iter()
+            .filter(|who| !matches!(who, Who::Log | Who::Run(_)))
+        {
             let (plain, forks) = (rules(who, false), rules(who, true));
             let added: Vec<i64> = forks
                 .iter()
@@ -1040,7 +1126,7 @@ pub mod tests {
 
     /// The name of each call that a list holds.
     fn name(nr: i64) -> &'static str {
-        const NAMES: [(i64, &str); 45] = [
+        const NAMES: [(i64, &str); 47] = [
             (libc::SYS_read, "read"),
             (libc::SYS_write, "write"),
             (libc::SYS_close, "close"),
@@ -1086,6 +1172,8 @@ pub mod tests {
             (libc::SYS_poll, "poll"),
             (libc::SYS_lseek, "lseek"),
             (libc::SYS_fallocate, "fallocate"),
+            (libc::SYS_ftruncate, "ftruncate"),
+            (libc::SYS_kill, "kill"),
         ];
         NAMES
             .iter()
@@ -1144,6 +1232,12 @@ pub mod tests {
             list(Who::Log),
             "brk clock_gettime clock_nanosleep close exit exit_group fallocate? lseek madvise \
              mmap? mprotect? mremap munmap read restart_syscall sigaltstack write"
+        );
+        assert_eq!(
+            list(Who::Run(2)),
+            "brk clock_gettime clock_nanosleep close exit exit_group fallocate? ftruncate kill? \
+             lseek madvise mmap? mprotect? mremap munmap poll read restart_syscall sigaltstack \
+             wait4 write"
         );
         // The one call more in a build with debug assertions.
         let fcntl = rules(Who::Mover, false)

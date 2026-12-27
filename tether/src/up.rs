@@ -197,7 +197,7 @@ fn bind(gate: u32, path: &Path, made: &mut bool) -> io::Result<()> {
 
 /// Sends `READY=1` to the socket that `NOTIFY_SOCKET` names: by a path, or by
 /// an abstract name after `@`.
-fn notify(socket: &OsStr) -> io::Result<()> {
+pub fn notify(socket: &OsStr) -> io::Result<()> {
     let address = match socket.as_bytes() {
         [b'@', name @ ..] => SocketAddr::from_abstract_name(name)?,
         [b'/', ..] => SocketAddr::from_pathname(socket)?,

@@ -5,36 +5,13 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const KEEP: usize = 64 * 1024;
-/// The least that one free gives back.
-const FREE: u64 = 64 * 1024;
+mod common;
 
-/// A directory of one test, which goes with it.
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new(test: &str) -> Dir {
-        let path =
-            std::env::temp_dir().join(format!("sealab-tether-log-{}-{test}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Dir(path)
-    }
-
-    fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::{bytes, filters, holds_the_end, without_landlock, Dir, KEEP};
 
 fn start(keep: usize, file: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
@@ -70,43 +47,6 @@ fn log(keep: usize, file: &Path, input: &[u8]) -> Output {
 
 fn stderr(out: &Output) -> String {
     String::from_utf8(out.stderr.clone()).unwrap()
-}
-
-/// `length` bytes of every value, in an order with no short period.
-fn bytes(length: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed;
-    (0..length)
-        .map(|_| {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            (state >> 56) as u8
-        })
-        .collect()
-}
-
-/// The first byte of data of the file.
-fn first_data(file: &Path) -> u64 {
-    let file = File::open(file).unwrap();
-    // SAFETY: the call takes no pointer.
-    let at = unsafe { libc::lseek(file.as_raw_fd(), 0, libc::SEEK_DATA) };
-    u64::try_from(at).unwrap()
-}
-
-/// The file holds the last `KEEP` bytes of `all`, and takes no more room than
-/// its bound.
-fn holds_the_end(file: &Path, all: &[u8]) {
-    let text = fs::read(file).unwrap();
-    assert_eq!(text.len(), all.len());
-    assert!(
-        text[text.len() - KEEP..] == all[all.len() - KEEP..],
-        "the last bytes differ"
-    );
-    let meta = fs::metadata(file).unwrap();
-    let block = meta.blksize();
-    let cut = (all.len() - KEEP) as u64;
-    let first = first_data(file);
-    assert!(first <= cut, "{first} is past {cut}");
-    assert!(first + FREE + block >= cut, "{first} is far below {cut}");
-    assert!(meta.blocks() * 512 <= KEEP as u64 + FREE + block);
 }
 
 #[test]
@@ -209,15 +149,6 @@ fn a_file_that_does_not_open_is_said_once_and_takes_nothing() {
     assert_eq!(input.stream_position().unwrap(), 20 * KEEP as u64 + 123);
 }
 
-/// The count of the seccomp filters of a process.
-fn filters(process: &str) -> u32 {
-    let status = fs::read_to_string(format!("/proc/{process}/status")).unwrap();
-    let count = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Seccomp_filters:"));
-    count.unwrap().trim().parse().unwrap()
-}
-
 #[test]
 fn the_command_is_confined_before_its_first_input() {
     let dir = Dir::new("confined");
@@ -232,48 +163,6 @@ fn the_command_is_confined_before_its_first_input() {
     drop(child.stdin.take());
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-}
-
-/// Makes `command` run as on a kernel with no Landlock: a filter, which the
-/// program and its children inherit, gives `ENOSYS` for a new rule set.
-fn without_landlock(command: &mut Command) -> &mut Command {
-    let insn = |code: u32, jf, k| libc::sock_filter {
-        code: code as u16,
-        jt: 0,
-        jf,
-        k,
-    };
-    let mut filter = [
-        // The number of the call.
-        insn(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
-        insn(
-            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
-            1,
-            libc::SYS_landlock_create_ruleset as u32,
-        ),
-        insn(
-            libc::BPF_RET | libc::BPF_K,
-            0,
-            libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32,
-        ),
-        insn(libc::BPF_RET | libc::BPF_K, 0, libc::SECCOMP_RET_ALLOW),
-    ];
-    // SAFETY: the closure calls `prctl` alone, which is async-signal-safe, and
-    // the kernel reads the filter that the closure owns.
-    unsafe {
-        command.pre_exec(move || {
-            let program = libc::sock_fprog {
-                len: filter.len() as u16,
-                filter: filter.as_mut_ptr(),
-            };
-            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
-                || libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program) != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        })
-    }
 }
 
 #[test]
