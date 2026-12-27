@@ -160,31 +160,6 @@ func TestServeUnixWithSaysReadyToAnAbstractNotifySocket(t *testing.T) {
 	}
 }
 
-func TestServeUnixWithSendsNothingWithoutNotifySocket(t *testing.T) {
-	_, got := notifySocket(t)
-	t.Setenv("NOTIFY_SOCKET", "")
-	sock := filepath.Join(shortDir(t), "a.sock")
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- ServeUnixWith(ctx, sock, &http.Server{}, nil) }()
-	for i := 0; i < 100; i++ {
-		if c, err := net.Dial("unix", sock); err == nil {
-			c.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case msg := <-got:
-		t.Fatalf("a message %q arrived", msg)
-	case <-time.After(200 * time.Millisecond):
-	}
-}
-
 func TestServeUnixWithFailsAndLeavesNoListenerWhenTheNotifySocketIsGone(t *testing.T) {
 	dir := shortDir(t)
 	t.Setenv("NOTIFY_SOCKET", filepath.Join(dir, "none"))

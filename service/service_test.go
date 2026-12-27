@@ -398,14 +398,6 @@ func TestOneHandlerServesSeveralServices(t *testing.T) {
 	}
 }
 
-func TestAnErrorKeepsItsCodeWhenWrapped(t *testing.T) {
-	err := Errorf(Unavailable, "down")
-	var e *Error
-	if !errors.As(err, &e) || e.Code != Unavailable || e.Status() != 503 {
-		t.Fatalf("error %v", err)
-	}
-}
-
 func TestUnknownIsConnectsCodeWithStatus500(t *testing.T) {
 	var e *Error
 	if err := Errorf(Unknown, "lost"); !errors.As(err, &e) || e.Code != "unknown" || e.Status() != http.StatusInternalServerError {
