@@ -115,16 +115,20 @@ impl Streams {
         let (result, result_end) = io::pipe()?;
         let (log, log_end) = io::pipe()?;
         let (stderr, stderr_path, stderr_keep) = stderr;
+        let mut tail = Tail::new(
+            stderr,
+            stderr_path,
+            stderr_keep,
+            sys::punch_hole,
+            &mut io::stderr(),
+        );
+        // Before the first append: the file may hold bytes past its bound, and
+        // only a free that fails tells the tail to stop there.
+        tail.trim(&mut io::stderr());
         let streams = Streams {
             pipes: [Some(result), Some(log), None],
             result: Head::new(file, path, bound, meta.is_file()),
-            log: Tail::new(
-                stderr,
-                stderr_path,
-                stderr_keep,
-                sys::punch_hole,
-                &mut io::stderr(),
-            ),
+            log: tail,
             facts: None,
             words: None,
             caller: None,

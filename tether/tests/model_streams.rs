@@ -1027,3 +1027,35 @@ proptest! {
         model.verify_free_failing(&file, &journal);
     }
 }
+
+/// The seat trims a `stderr` file that holds bytes before its first append. When
+/// it holds `2 * keep` bytes or more and `fallocate` gives `EOPNOTSUPP`, the
+/// seat warns once and appends nothing.
+#[test]
+fn seat_preexisting_full_stderr_without_free_appends_nothing() {
+    let dir = TrialDir::new("seat-full-stderr-no-free");
+    let keep = 65_536u64;
+    let pre = vec![b'a'; 200_000];
+    let err = vec![b'b'; 50_000];
+    fs::write(dir.join("stderr"), &pre).unwrap();
+    let opts = Opts {
+        stdout_keep: 4096,
+        stderr_keep: keep,
+        deny_free: true,
+        ..Opts::default()
+    };
+    let (code, journal) = run_seat_streams(&dir, &opts, &[], &[err], b"");
+    assert_eq!(code, 0, "journal={journal}");
+    let final_size = fs::metadata(dir.join("stderr")).unwrap().len();
+    assert_eq!(
+        final_size,
+        pre.len() as u64,
+        "seat appended {} bytes to an already-full stderr file when fallocate failed; journal={journal}",
+        final_size - pre.len() as u64
+    );
+    let warnings: Vec<&str> = journal
+        .lines()
+        .filter(|l| l.starts_with("sealab: cannot free blocks"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "expected 1 free-failure warning, got {warnings:?}");
+}
