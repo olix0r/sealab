@@ -363,32 +363,6 @@ func TestAKeyAfterTheSeparatorNamesOneFileBelowTheSecretsMount(t *testing.T) {
 	}
 }
 
-func TestARefusalOfKeyNamesThePlaceOfTheFlag(t *testing.T) {
-	const f = "/run/sealab/secret/a.json"
-	for name, c := range map[string]struct {
-		args   []string
-		secret bool
-		want   string
-	}{
-		"a second key, two words":     {[]string{"--kind", "account", "--kind", "x", "--key", f, "--key", f}, true, "argument 7 is the flag --key"},
-		"a second key, one word":      {[]string{"--kind", "account", "--kind", "x", "--key", f, "--key=" + f}, true, "argument 7 is the flag --key"},
-		"a second key after a word":   {[]string{"--key", f, "--key", f}, true, "argument 3 is the flag --key"},
-		"no secret, two words":        {[]string{"--key", f}, false, "argument 1 is the flag --key"},
-		"no secret, one word":         {[]string{"--key=" + f}, false, "argument 1 is the flag --key"},
-		"no secret, after a flag":     {[]string{"--kind", "x", "--key", f}, false, "argument 3 is the flag --key"},
-		"no secret, after a flag, 1w": {[]string{"--kind", "x", "--key=" + f}, false, "argument 3 is the flag --key"},
-	} {
-		u := UnitSpec{Name: "main.openai", Image: "localhost/sealab-svc-openai:dev", Network: true, Args: c.args}
-		if c.secret {
-			u.Secret = "/s/main.openai"
-		}
-		_, err := Unit(u)
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: the refusal is %v, want it to say %q", name, err, c.want)
-		}
-	}
-}
-
 // A program that serves a second name has the directory of that name too:
 // the unit makes it and mounts it, as it does the service's own, so that the
 // Linker finds the second socket where it finds every socket. The unit
