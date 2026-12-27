@@ -1,0 +1,193 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"tangled.org/olix0r.net/sealab/service"
+)
+
+const (
+	hostCA  = "/etc/ssl/certs/ca-certificates.crt"
+	caMount = "--volume=" + hostCA + ":/run/sealab-certs/ca-certificates.crt:ro"
+)
+
+// certified is a mounted Runner with a bundle of certificate authorities, whose
+// host says of the file what there holds.
+func certified(t *testing.T) (m *mounted, there *string) {
+	t.Helper()
+	m = newMounted(t)
+	m.r.CAFile, m.r.SealabTether = hostCA, "/opt/sealab-tether"
+	there = new(string)
+	*there = "yes\n"
+	m.f.answer = func([]string) ([]byte, error) { return []byte(*there), nil }
+	return m, there
+}
+
+// linked returns the paths of the last check of the links.
+func (m *mounted) linked() []string {
+	return m.f.imageAsks[len(m.f.imageAsks)-1][8:]
+}
+
+// A task with a network or with tethers gets the host's bundle, read-only, at a
+// path of sealab's, which the check of the links looks at too. The Runner asks
+// the host for the file, and does not look itself.
+func TestStartGivesATaskWithANetworkOrTethersTheHostsCertificates(t *testing.T) {
+	for name, more := range map[string]string{
+		"a network": `,"network":"pasta"`,
+		"tethers":   `,"tethers":["out tls to example.com:443"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := certified(t)
+			argv := m.run(t, more)
+			if !slices.Contains(argv, caMount) || slices.Index(argv, caMount) > slices.Index(argv, "--") {
+				t.Errorf("the run lacks %q: %q", caMount, argv)
+			}
+			if !slices.Contains(m.linked(), "/run/sealab-certs/ca-certificates.crt") {
+				t.Errorf("the check of the links got %q", m.linked())
+			}
+			if len(m.f.asks) == 0 || m.f.asks[len(m.f.asks)-1][0] != "/bin/sh" || m.f.asks[len(m.f.asks)-1][4] != hostCA {
+				t.Errorf("the Runner asked the host %q", m.f.asks)
+			}
+		})
+	}
+}
+
+// A task with no network and no tether has the arguments that it has with no
+// bundle, and the Runner asks the host nothing for it.
+func TestStartGivesATaskWithNoNetworkNoCertificates(t *testing.T) {
+	m, _ := certified(t)
+	m.r.CAFile = ""
+	before := m.run(t, "")
+	m.r.CAFile = hostCA
+	asked := len(m.f.asks)
+	// The two tasks differ in their id alone.
+	got := m.run(t, "")
+	for i := range before {
+		before[i] = strings.ReplaceAll(before[i], "ef00", "ef01")
+	}
+	if !slices.Equal(got, before) {
+		t.Errorf("the run has %q, want %q", got, before)
+	}
+	if len(m.f.asks) != asked || slices.ContainsFunc(m.linked(), certs) {
+		t.Errorf("the Runner asked %q and checked %q", m.f.asks[asked:], m.linked())
+	}
+}
+
+func certs(s string) bool { return strings.Contains(s, "sealab-certs") }
+
+// With --ca-file=, no task gets a bundle.
+func TestStartWithNoCAFileGivesNoCertificates(t *testing.T) {
+	m, _ := certified(t)
+	m.r.CAFile = ""
+	asked := len(m.f.asks)
+	if argv := m.run(t, `,"network":"pasta"`); slices.ContainsFunc(argv, certs) || len(m.f.asks) != asked {
+		t.Errorf("the run has %q, and the Runner asked %q", argv, m.f.asks[asked:])
+	}
+}
+
+// Each start takes the file as it is then: one that went away stops no start,
+// and one that is back is mounted again.
+func TestStartGoesOnWithoutAHostsCertificatesThatAreNotThere(t *testing.T) {
+	m, there := certified(t)
+	for _, c := range []struct {
+		answer string
+		mount  bool
+	}{{"yes\n", true}, {"no\n", false}, {"yes\n", true}} {
+		*there = c.answer
+		// Ask the check of the links anew, so that linked shows it.
+		m.r.linkAnswers = nil
+		argv := m.run(t, `,"network":"pasta"`)
+		if slices.Contains(argv, caMount) != c.mount || slices.ContainsFunc(m.linked(), certs) != c.mount {
+			t.Errorf("the host said %q: the run has %q and the check %q", c.answer, argv, m.linked())
+		}
+	}
+}
+
+// A start whose question the host does not answer starts nothing: a task
+// without its certificates would fail later, with no word of why.
+func TestStartStartsNothingWhenTheHostDoesNotSayWhetherItHasCertificates(t *testing.T) {
+	m, _ := certified(t)
+	m.f.answer = func([]string) ([]byte, error) { return nil, errors.New("unit failed") }
+	w, _ := m.start(t, `,"network":"pasta"`)
+	wantCode(t, w, service.Internal)
+	if got := message(t, w); strings.Contains(got, hostCA) || len(m.f.started) != 0 {
+		t.Errorf("the refusal %q, the units %v", got, m.f.started)
+	}
+}
+
+// The mount hides what an image has there, so an image's working directory is
+// not below it in a task that has the mount.
+func TestStartRefusesAWorkdirBelowTheCertificates(t *testing.T) {
+	m, _ := certified(t)
+	for _, dir := range []string{"/run/sealab-certs/ca-certificates.crt", "/run/sealab-certs/x"} {
+		m.image = map[string]any{"Workdir": dir}
+		w, _ := m.start(t, `,"network":"pasta"`)
+		wantCode(t, w, service.InvalidArgument)
+		if got := message(t, w); !strings.Contains(got, "/run/sealab-certs") || !strings.Contains(got, "--workdir") {
+			t.Errorf("%s: the refusal %q", dir, got)
+		}
+	}
+	// With no network, the task has nothing there.
+	m.run(t, "")
+}
+
+// The Runner looks for the file at its start, and says once when it is not
+// there.
+func TestTheRunnerSaysAtItsStartThatTheHostLacksItsCertificates(t *testing.T) {
+	for _, c := range []struct {
+		file, answer string
+		err          error
+		asks, lines  int
+	}{
+		{hostCA, "yes\n", nil, 1, 0},
+		{hostCA, "no\n", nil, 1, 1},
+		{hostCA, "", errors.New("unit failed"), 1, 1},
+		{"", "no\n", nil, 0, 0},
+	} {
+		_, f, _ := newRunner(t)
+		f.answer = func([]string) ([]byte, error) { return []byte(c.answer), c.err }
+		var log strings.Builder
+		r := &Runner{Manager: f, CAFile: c.file, Log: slog.New(slog.NewTextHandler(&log, nil))}
+		r.FindCAFile(context.Background())
+		if len(f.asks) != c.asks || strings.Count(log.String(), "\n") != c.lines || c.lines > 0 && !strings.Contains(log.String(), hostCA) {
+			t.Errorf("%q, %q, %v: asked %q, logged %q", c.file, c.answer, c.err, f.asks, log.String())
+		}
+	}
+}
+
+// The script says of the host's path whether podman can mount it as a file. A
+// link to a file is one, as on a distribution whose bundle is a link.
+func TestTheScriptOfTheCertificatesTellsAFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := errors.Join(os.WriteFile(file, nil, 0o600), os.Symlink(file, filepath.Join(dir, "link")), os.Symlink(dir+"/gone", filepath.Join(dir, "dangling"))); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{file: "yes\n", dir + "/link": "yes\n", dir: "no\n", dir + "/dangling": "no\n", dir + "/absent": "no\n"} {
+		out, err := exec.Command("/bin/sh", "-c", caScript, "sh", path).Output()
+		if err != nil || string(out) != want {
+			t.Errorf("%s: %q, %v, want %q", path, out, err, want)
+		}
+	}
+}
+
+// The mount of the certificates does not hang on the image sealab: without it,
+// a container of an image that holds no proxy has the file too.
+func TestStartGivesTheCertificatesWithoutASealabImageToo(t *testing.T) {
+	_, f, _ := newRunner(t, "ef56")
+	f.answer = func([]string) ([]byte, error) { return []byte("yes\n"), nil }
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: f.realms, CAFile: hostCA}
+	var out startOutput
+	call(t, service.Handler(r.Services()...), "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev","network":"pasta"}`, &out)
+	if argv := f.started["sealab-realm-ef56.service"].Argv; !slices.Contains(argv, caMount) {
+		t.Errorf("the run lacks %q: %q", caMount, argv)
+	}
+}

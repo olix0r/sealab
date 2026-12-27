@@ -11,9 +11,8 @@ Exec=--renew
 # directory, so that the program writes there.
 User=0
 Volume=%h/.config/sealab/secrets/antigravity:/run/sealab/secret
-# The image holds no certificate authority, because a task has no network and
-# the base installs no bundle. Without the host's bundle, read-only at the same
-# path, no certificate of Google verifies.
+# The host's bundle of certificate authorities, read-only over the image's own,
+# follows the host's updates, and the image's own bundle does not.
 Volume=/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
 ReadOnly=true
 Tmpfs=/tmp

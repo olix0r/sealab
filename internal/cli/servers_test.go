@@ -120,6 +120,73 @@ func TestTheRunnerTakesTheNameOfItsSealabImage(t *testing.T) {
 	}
 }
 
+// The flag of the certificates has the host's bundle as its default, takes a
+// path that a --volume of podman can hold, and takes an empty one for none.
+func TestTheRunnerTakesThePathOfItsCertificates(t *testing.T) {
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := func(more ...string) []string {
+		return append([]string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir()}, more...)
+	}
+	for _, c := range []struct {
+		more []string
+		want string
+	}{
+		{nil, "/etc/ssl/certs/ca-certificates.crt"},
+		{[]string{"--ca-file", "/etc/pki/tls/cert.pem"}, "/etc/pki/tls/cert.pem"},
+		{[]string{"--ca-file", ""}, ""},
+		{[]string{"--ca-file="}, ""},
+	} {
+		r, _, _, err := parseRunner(args(c.more...), io.Discard, io.Discard)
+		if err != nil {
+			t.Errorf("%q: %v", c.more, err)
+		} else if r.CAFile != c.want {
+			t.Errorf("%q: the Runner has the file %q, want %q", c.more, r.CAFile, c.want)
+		}
+	}
+	for _, path := range []string{"ca.crt", "/a:b", "/a,b", "/a/../b"} {
+		_, _, _, err := parseRunner(args("--ca-file", path), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--ca-file") {
+			t.Errorf("--ca-file %q: %v", path, err)
+		}
+	}
+}
+
+// bare is a user manager of a host that has no file that the Runner asks for.
+type bare struct {
+	runner.Manager
+	runner.Watcher
+}
+
+func (bare) Ask(context.Context, string, []string) ([]byte, error) { return []byte("no\n"), nil }
+
+func (bare) Watch(context.Context, func(string) bool) (runner.Subscription, error) {
+	return runner.Subscription{}, errors.New("no systemd")
+}
+
+func (bare) Close() error { return nil }
+
+// The Runner looks for its certificates before it serves, and goes on without
+// them.
+func TestTheRunnerSaysOnceThatTheHostLacksItsCertificates(t *testing.T) {
+	old := newUserManager
+	t.Cleanup(func() { newUserManager = old })
+	newUserManager = func(string) (userManager, error) { return bare{}, nil }
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// No socket can be in a directory that is not there, so the Runner ends
+	// at the socket.
+	socket := filepath.Join(t.TempDir(), "absent", "x.sock")
+	_, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--ca-file", "/opt/ca.crt")
+	if strings.Count(errb, "/opt/ca.crt") != 1 {
+		t.Errorf("stderr %q", errb)
+	}
+}
+
 // lacking is a user manager of a host that lacks each image.
 type lacking struct {
 	runner.Manager

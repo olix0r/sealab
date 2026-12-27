@@ -55,7 +55,7 @@ podman makes a missing directory or file that it mounts on, and a missing `WORKD
 It follows the links of the image to there.
 So no part of these paths may be a link in the image, wherever the link leads:
 
-- the mounts of the task: `/run/sealab`, `/run/sealab/serve`, each `/vol/NAME` and, with the Runner's flag `--sealab-image`, `/run/sealab-bin`;
+- the mounts of the task: `/run/sealab`, `/run/sealab/serve`, each `/vol/NAME`, with the Runner's flag `--sealab-image`, `/run/sealab-bin`, and, in a task that has the host's certificates, `/run/sealab-certs/ca-certificates.crt`;
 - the mounts of podman: `/dev`, `/dev/shm`, `/dev/pts`, `/dev/mqueue`, `/proc`, `/sys`, `/tmp`, `/var/tmp`, `/run`, `/run/secrets`, `/run/.containerenv`, `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf`;
 - the working directory: the `--workdir` of the task or of its realm, else the image's `WORKDIR`.
 

@@ -123,7 +123,8 @@ func (r *Runner) readImage(ctx context.Context, name string) (*taskImage, error)
 // directory or a file on the host, in the realm directory of the task or in a
 // read-only volume of it. dirs holds the host's directory of each volume of the
 // task, by its path. The working directory that it checks is the task's own,
-// else the image's WORKDIR, else /.
+// else the image's WORKDIR, else /. certs says that the task has the host's
+// certificates at CAPath.
 //
 // The runtime makes a missing path that it mounts on, and a missing directory
 // below a mount that it starts in, also where the task may not write, and it
@@ -149,7 +150,7 @@ func (r *Runner) readImage(ctx context.Context, name string) (*taskImage, error)
 // checked, and the answer of imageScript for that id and those paths is kept.
 // Without the mount, each names the image, and a new image under the same name
 // between them is not checked.
-func (r *Runner) checkImage(ctx context.Context, in StartInput, dirs map[string]string) (*taskImage, error) {
+func (r *Runner) checkImage(ctx context.Context, in StartInput, dirs map[string]string, certs bool) (*taskImage, error) {
 	image, err := r.readImage(ctx, in.Image)
 	if image == nil || err != nil {
 		return nil, err
@@ -161,10 +162,16 @@ func (r *Runner) checkImage(ctx context.Context, in StartInput, dirs map[string]
 	if r.SealabImage != "" && strings.HasPrefix(workdir, sealabMount+"/") {
 		return nil, service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has sealab: give --workdir", in.Image, workdir, sealabMount)
 	}
+	if certs && strings.HasPrefix(workdir, certsDir+"/") {
+		return nil, service.Errorf(service.InvalidArgument, "the WORKDIR of the image %s, %s, is below %s, where the task has the certificates of the host: give --workdir", in.Image, workdir, certsDir)
+	}
 	kept := map[string]string{realmMount: r.realmDir(in.ID)}
 	paths := []string{in.Image, realmMount, serveMount}
 	if r.SealabImage != "" {
 		paths = []string{image.ID, realmMount, serveMount, sealabMount}
+	}
+	if certs {
+		paths = append(paths, CAPath)
 	}
 	for _, v := range in.Volumes {
 		paths = append(paths, v.Path)

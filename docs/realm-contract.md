@@ -57,6 +57,8 @@ The format of a body, the format of an answer and a service's errors are that se
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
 - On a host whose Runner has the flag `--sealab-image`, a task also has the image `sealab` at `/run/sealab-bin`, read-only, and the proxy there starts its command (`docs/reference/images.md`).
   There, a `Run` or a `Spawn` with no `args` of an image that names no command, one of an image that runs as root with a malformed label `devcontainer.metadata`, and one of an image that the host does not have, get `invalid_argument`, and one of an image whose config the system cannot read gets `unavailable`.
+- A task with a network or with tethers also has the host's bundle of certificate authorities, one file, read-only, at `/run/sealab-certs/ca-certificates.crt`, unless the Runner turns this off or the host has no such file at the start.
+  A task with neither has nothing there (`docs/reference/images.md`, "The certificates of the host").
 - The Linker makes `serve`, with mode 0777, so that a task of any user binds there, in the directory of each task that serves names, its own or those of its daemon, before it asks the Runner for the task, and it asks with `serve`.
   The task binds `/run/sealab/serve/NAME.sock`, with mode 0666, for each name that it serves.
   A task that serves no name starts with no `serve`.
@@ -523,7 +525,9 @@ A word has the form of an image's word, and the rules on a missing word, on the 
   Whether a task reaches the other machines of the host's local network is not known.
 - A podman bridge joins every task on it: two realms that hold the same bridge reach each other, outside the Linker.
   With `pasta`, each task has a network of its own.
-- A network adds no mount and no variable. The host's certificate authorities are not in the container: a program that checks a certificate finds them in its image or in a volume.
+- A task with a network has the host's bundle of certificate authorities at `/run/sealab-certs/ca-certificates.crt`, and so has a task with tethers, on a host that gives it ("The socket").
+  `sealab-proxy` points `SSL_CERT_FILE` and `GIT_SSL_CAINFO` at it, and keeps each of the two that the image or the task sets.
+  A container without the proxy has the file and no variable (`docs/reference/images.md`, "The certificates of the host").
 - `Show` and `List` of `/sys/realm` and `GET /` give a realm's networks in the member `networks`, sorted by word, each with `network`, the word, and `source`, the host's source.
   `Show`, `List` and `Wait` of `/sys/task`, and `ShowDaemon` and `ListDaemons`, give the word in `network`, absent for none.
 
@@ -778,6 +782,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A `Run` or a `Spawn` whose working directory, its own or the image's, passes a link of the image gets `invalid_argument`.
   podman makes a missing working directory of an image's own, but for one below `/run/sealab` or below a read-only volume: that one gets `invalid_argument`.
   On a host that mounts the image `sealab`, an image's own working directory below `/run/sealab-bin` gets `invalid_argument` too.
+  In a task that has the host's certificates, an image's own working directory below `/run/sealab-certs` gets `invalid_argument` too.
   An image's `WORKDIR` that is no absolute, clean path of at most 1024 bytes without a control character gets `invalid_argument`, unless the task or its realm gives a `workdir`.
 - `/sys/realm/Show` of a realm that the caller made gives it in its member `workdir`; `Show` with no realm does not. `GET /` does not give it.
 - The realm's record holds it, and after a restore a task that starts in the realm and gives no `workdir` starts in it.

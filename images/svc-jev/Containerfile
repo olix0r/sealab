@@ -9,9 +9,11 @@
 #   podman build -t localhost/sealab-svc-jev:dev -f images/svc-jev/Containerfile bin
 #
 # The certificate authorities are the building host's, at the path where Go reads
-# them. A daemon of a realm uses them as they were at the build: a task mounts no
-# file of the host. The unit that sealab host unit prints with --network mounts the
-# host's bundle over them, which follows the host's updates.
+# them. A daemon of a realm uses them as they were at the build. On a host whose
+# Runner has the flag --sealab-image and gives a bundle, it also uses the host's
+# bundle, which the proxy names in SSL_CERT_FILE. The unit that sealab host unit
+# prints with --network mounts the host's bundle over them, which follows the
+# host's updates.
 #
 # The image names no user, so the service runs as root of the container. In
 # rootless podman that root is the host user, which owns the key file, of

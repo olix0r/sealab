@@ -9,6 +9,34 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a task with a network or with tethers has the certificates of its host
+
+### New
+
+From this install on, each task with a network or with tethers gets the host's bundle of certificate authorities and trusts whom the host trusts; `--ca-file=` on the Runner turns it off.
+The bundle is at `/run/sealab-certs/ca-certificates.crt`, read-only.
+`sealab-proxy` points `SSL_CERT_FILE` and `GIT_SSL_CAINFO` at that file for the program that it starts, and keeps each of the two that the image or the task sets, also when it is empty.
+A container without the proxy has the file and no variable.
+A task can read the name of each authority in the bundle, also of a private authority of a company.
+The host's file takes the place of the file that a program reads by default, and of git's setting `http.sslCAInfo`.
+Go, OpenSSL and Debian's git still trust an authority that `update-ca-certificates` added to a Debian image.
+A program with a list of its own, such as Node, Python's `certifi` or Java, does not read these variables.
+The Runner has a flag `--ca-file PATH`, by default `/etc/ssl/certs/ca-certificates.crt`.
+With no such file on the host, a task starts without it, and the Runner logs that once at its start.
+A task that runs keeps the file that it started with when the host replaces the bundle by a rename, as `update-ca-certificates` does, and sees the new content when the host writes into the file.
+A task with no network and no tether is as before.
+
+### Do
+
+Build the images again, so that their proxy sets the two variables.
+Start the Runner again.
+For an image that trusts an authority of its own from another place, such as a file that `http.sslCAInfo` names, set `SSL_CERT_FILE` and `GIT_SSL_CAINFO` with `ENV` to the image's own bundle.
+
+### Going back
+
+To turn this off, add `--ca-file=` to the line `Exec` of `~/.config/containers/systemd/sealab-runner.container`, run `systemctl --user daemon-reload`, and restart `sealab-runner`.
+Write it with `=`: Quadlet of podman 5.7.0 drops an empty word, so `--ca-file ''` becomes `--ca-file` with no value, and the Runner does not start.
+
 ## 2026-12-27: the Linker bounds the calls that a realm makes in a second
 
 ### New

@@ -301,3 +301,50 @@ func TestAnImageWithoutSealabRunsWithTheMount(t *testing.T) {
 		t.Errorf("the task ended %+v and printed %q, want %q", ev, out, want)
 	}
 }
+
+// With real podman: a task with a network has the host's bundle at
+// /run/sealab-certs, read-only, and no variable without the proxy, and a task
+// with no network has no file there.
+func TestATaskWithANetworkHasTheHostsCertificates(t *testing.T) {
+	e := testPodman(t)
+	e.r.CAFile = writeCA(t)
+	const script = `f=/run/sealab-certs/ca-certificates.crt
+if [ -e $f ]; then cat $f; (echo x >>$f) 2>/dev/null || echo read-only; else echo none; fi
+echo "${SSL_CERT_FILE-unset}"`
+	for network, want := range map[string]string{"pasta": "a bundle\nread-only\nunset\n", "": "none\nunset\n"} {
+		ev, out := e.runAsAnotherUser(t, StartInput{Image: testImage, Network: network, Args: []string{"sh", "-c", script}})
+		if ev.ExitCode == nil || *ev.ExitCode != 0 || out != want {
+			t.Errorf("with the network %q the task ended %+v and printed %q, want %q", network, ev, out, want)
+		}
+	}
+}
+
+// With real podman: the proxy of the image sealab, which
+// SEALAB_TEST_SEALAB_IMAGE names, points a program of an image with no part of
+// sealab at the host's bundle.
+func TestTheProxyOfTheMountPointsAProgramAtTheHostsCertificates(t *testing.T) {
+	sealab := os.Getenv("SEALAB_TEST_SEALAB_IMAGE")
+	if sealab == "" {
+		t.Skip("SEALAB_TEST_SEALAB_IMAGE names no image of this build")
+	}
+	e := testPodman(t)
+	e.r.SealabImage, e.r.CAFile = sealab, writeCA(t)
+	if err := e.r.FindSealabImage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ev, out := e.runAsAnotherUser(t, StartInput{Image: testImage, Network: "pasta", Args: []string{"sh", "-c", `cat "$SSL_CERT_FILE" "$GIT_SSL_CAINFO"`}})
+	if want := "a bundle\na bundle\n"; ev.ExitCode == nil || *ev.ExitCode != 0 || out != want {
+		t.Errorf("the task ended %+v and printed %q, want %q", ev, out, want)
+	}
+}
+
+// writeCA writes a file that stands for the host's bundle, and returns its
+// path.
+func writeCA(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(path, []byte("a bundle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

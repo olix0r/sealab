@@ -416,6 +416,8 @@ func newRun(t *testing.T, sock, script string) *run {
 		Stdout:  stdout,
 		Stderr:  stderr,
 		Signals: make(chan os.Signal, 1),
+		// No file, whatever the host of the test has.
+		caFile: filepath.Join(dir, "no-ca"),
 	}}
 }
 
@@ -540,8 +542,34 @@ func (r *run) runWithin(t *testing.T, limit time.Duration) (int, error) {
 	}
 }
 
+// With the host's bundle of certificate authorities, the command gets the two
+// variables that name it. One that is set stays, also when it is empty.
+func TestTheCommandIsPointedAtTheCertificatesThatTheTaskHas(t *testing.T) {
+	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	ca := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(ca, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		file, want string
+		env        []string
+	}{
+		{ca, ca + "|" + ca, nil},
+		{ca, "/mine|" + ca, []string{"SSL_CERT_FILE=/mine"}},
+		{ca, ca + "|", []string{"GIT_SSL_CAINFO="}},
+		{ca, "|/mine", []string{"SSL_CERT_FILE=", "GIT_SSL_CAINFO=/mine"}},
+		{ca + ".absent", "unset|unset", nil},
+	} {
+		r := newRun(t, sock, `printf '%s|%s' "${SSL_CERT_FILE-unset}" "${GIT_SSL_CAINFO-unset}"`)
+		r.c.Environ, r.c.caFile = c.env, c.file
+		if status, err := Run(context.Background(), r.c); err != nil || status != 0 || r.out() != c.want {
+			t.Errorf("%q with %q: status %d, %v, stdout %q, want %q", c.env, c.file, status, err, r.out(), c.want)
+		}
+	}
+}
+
 // The command gets the environment of the configuration, and exactly it: not
-// the test's, and nothing that the proxy adds.
+// the test's, and nothing that the proxy adds in a task with no certificates.
 func TestTheCommandGetsExactlyTheEnvironmentOfTheConfig(t *testing.T) {
 	t.Setenv("SEALAB_TEST_CANARY", "sealab-test-canary-7f3a")
 	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))

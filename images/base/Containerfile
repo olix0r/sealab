@@ -31,8 +31,10 @@
 # Debian 13, slim, by the digest of its index.
 FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS lower
 # curl, jq and python3 for a task's shell; bash, sh and sleep are in Debian.
-# Without ca-certificates, no program of a task that has a network can check
-# the certificate of a TLS server, so each such call fails.
+# A task with a network or with tethers has the host's bundle of certificate
+# authorities, which sealab-proxy names in SSL_CERT_FILE and GIT_SSL_CAINFO.
+# ca-certificates is for a program that reads neither, and for a host or a
+# container that gives no bundle.
 # The packages are those of Debian's release on the day of the build.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \

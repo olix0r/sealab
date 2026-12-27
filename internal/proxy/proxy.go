@@ -900,9 +900,10 @@ type Config struct {
 	// included.
 	Path string
 	Args []string
-	// Environ is the program's environment, and the command gets exactly
-	// it: the proxy sets no variable and removes none. A nil Environ is an
-	// empty one.
+	// Environ is the program's environment, and the command gets it: the
+	// proxy removes no variable, changes none, and adds those alone that
+	// point at the certificates of a task (see pointAtCerts). A nil Environ
+	// is an empty one.
 	Environ []string
 	// Stdin, Stdout and Stderr are the task's own, so that the command
 	// reads and writes them with no copy between. Stderr is also the
@@ -928,6 +929,9 @@ type Config struct {
 	beforeStart func()
 	// otlpAddress is a test's own address of OTLP; "" gives OTLPAddress.
 	otlpAddress string
+	// caFile is a test's own path of the host's certificates; "" gives
+	// runner.CAPath.
+	caFile string
 }
 
 // Run reads what the realm holds, serves the address of each kind that the realm
@@ -1042,10 +1046,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 			fmt.Fprintf(c.Stderr, "%s: the telemetry of this realm's name %s is not served: %v\n", Name, name, err)
 		}
 	}
-	env := c.Environ
-	if env == nil {
-		env = []string{}
-	}
+	env := pointAtCerts(c.Environ, cmp.Or(c.caFile, runner.CAPath))
 	cmd := &exec.Cmd{Path: c.Path, Args: c.Args, Env: env, Stdout: c.Stdout, Stderr: c.Stderr}
 	if c.Stdin != nil {
 		cmd.Stdin = c.Stdin
@@ -1064,6 +1065,27 @@ func Run(ctx context.Context, c Config) (int, error) {
 		notes.write(c.Stderr)
 	}
 	return status, nil
+}
+
+// certVariables name a file of certificate authorities to the programs that
+// read them: SSL_CERT_FILE to Go and to OpenSSL, and GIT_SSL_CAINFO to git,
+// which in Debian uses GnuTLS and reads no SSL_CERT_FILE.
+var certVariables = []string{"SSL_CERT_FILE", "GIT_SSL_CAINFO"}
+
+// pointAtCerts returns env, never nil, with each of certVariables naming the
+// file at path, when the file is there. A variable that env holds stays as it
+// is, also an empty one: the image or the task set it.
+func pointAtCerts(env []string, path string) []string {
+	env = append([]string{}, env...)
+	if _, err := os.Stat(path); err != nil {
+		return env
+	}
+	for _, name := range certVariables {
+		if !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") }) {
+			env = append(env, name+"="+path)
+		}
+	}
+	return env
 }
 
 // OTLPAddress is the address of OTLP over HTTP that the proxy serves in a

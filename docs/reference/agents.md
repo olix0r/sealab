@@ -215,7 +215,8 @@ Under the name on the path, one argument that does not start with `-` is a task.
 The sha256 of the Codex package is a build argument with no default.
 The release of `agy` is 1.6.1, by the sha512 of each archive in the Containerfile.
 The same image serves the renewal of the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service").
-The image holds the certificates of the public authorities, of the day that the base was built, so a program of a task with a network or with tethers can check a TLS server.
+The image holds the certificates of the public authorities, of the day that the base was built.
+A task with a network or with tethers also has those of its host, unless the host gives none, and the proxy points `SSL_CERT_FILE` and `GIT_SSL_CAINFO` at them (`docs/reference/images.md`, "The certificates of the host").
 A container of the host that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only, which follows the host's updates.
 
 ## The fronts
@@ -416,7 +417,7 @@ A maker changes `ANTHROPIC_MODEL` or `CLAUDE_CODE_MAX_RETRIES` with `--env` of `
 The front refuses a `CLAUDE_CODE_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero.
 Against the stand-in, the harness's writes below its home fail with no message, and the harness still answers.
 A tool's write there fails with `Read-only file system`, and the model reads that line.
-The proxy sets no variable and removes none.
+The proxy removes no variable, and sets `SSL_CERT_FILE` and `GIT_SSL_CAINFO` alone, in a task that has the host's certificates (`docs/reference/images.md`, "The certificates of the host").
 The harness refuses a Bash command that starts with a long `sleep`, such as `sleep 25; echo done`, and the model gets a tool error.
 
 A maker keeps each Claude Code session record in a volume by setting `--env CLAUDE_CONFIG_DIR=DIR` on `sealab realm new` or `sealab task run`, where `DIR` is a directory the agent can write in that volume.
@@ -782,8 +783,9 @@ A kind whose client sends no warm-up has none.
    The addresses of `openai`, `antigravity` and `tinker` have no warm-up, so `HEAD /api/hello` gets the 404 too.
    The address of `antigravity` answers every other request itself, and sends nothing to the socket.
    The address keeps the rules of a realm socket, with the Linker's own code: at most 32 open connections, and 512 for `tinker`, whose SDK runs up to 400 calls at once and holds a connection for each, a 503 above them in the provider's error format, `api_error` for `anthropic`, `server_error` with the code `unavailable` for `openai`, the status `UNAVAILABLE` for `antigravity` and `{"detail":…}` for `tinker`, and the close of a connection on which no byte moves for 15 minutes.
-5. It runs the command as a child, with the task's standard input, output and error, and with its own environment as it is: it sets no variable and removes none.
-   In the code, the configuration of a run holds the environment, and the command gets exactly that.
+5. It runs the command as a child, with the task's standard input, output and error, and with its own environment.
+   When `/run/sealab-certs/ca-certificates.crt` is there, it sets `SSL_CERT_FILE` and `GIT_SSL_CAINFO` to that path, each only when its environment has no such variable (`docs/reference/images.md`, "The certificates of the host").
+   It sets no other variable and removes none.
 6. It passes `SIGTERM`, `SIGINT`, `SIGQUIT`, `SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGWINCH` and the real-time signals from `SIGRTMIN+1` on to the command, and exits with the command's status, or 128 and the signal's number.
    Go keeps `SIGRTMIN` for itself, so the proxy cannot pass it on.
    `SIGTERM`, `SIGINT` and `SIGQUIT` are stops: the proxy kills the command 8 seconds after the first.

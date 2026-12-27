@@ -27,7 +27,7 @@ The module of Nix has no option for the flag.
 |---|---|
 | Its own static program | Nothing: no shell, no `/tmp`, no entry for its user. |
 | A call to a model or to another service of the realm | Nothing. The call goes through the realm's socket, without TLS. |
-| A TLS connection to the outside, through a tether | Certificates. sealab lends none. |
+| A TLS connection to the outside, through a network or a tether | Nothing, for a program that reads `SSL_CERT_FILE` or `GIT_SSL_CAINFO`: the task has the certificates of the host ("The certificates of the host"). Else certificates of its own. |
 | `git clone sealab::NAME` | git 2.39 or later. |
 | An agent | The harness, its C library or its build for musl, a shell, and the tools that it uses, such as git. Claude Code asks for bash or zsh. |
 
@@ -102,6 +102,30 @@ The root of the task is read-only, so nothing writes in the home.
 
 A realm or a task gives no `WORKDIR` below `/run`.
 An image's `WORKDIR` below `/run/sealab-bin` gets `invalid_argument`, unless the task or its realm gives a `--workdir`.
+
+## The certificates of the host
+
+A task with a network or with tethers has the host's bundle of certificate authorities, one file, read-only, at `/run/sealab-certs/ca-certificates.crt`.
+A task with neither has no such file and no variable.
+This holds with and without `--sealab-image`.
+
+`sealab-proxy` sets `SSL_CERT_FILE`, which Go and OpenSSL read, and `GIT_SSL_CAINFO`, which git reads, for the program that it starts, when the file is there.
+A variable that the image or the task sets stays as it is, also an empty one.
+A container that runs without the proxy has the file and no variable.
+
+The task then trusts whom its host trusts, also a private authority of a company, and it can read that authority's name.
+A program that reads one of the two variables takes the host's file in place of the file that it reads by default.
+Go, OpenSSL and Debian's git also read a directory of certificates, by default `/etc/ssl/certs` on Debian, so they still trust an authority that `update-ca-certificates` added to the image.
+`GIT_SSL_CAINFO` also wins over git's setting `http.sslCAInfo`.
+An image that trusts an authority of its own from another place names its own bundle in both variables with `ENV`.
+A program with a list of its own, such as Node, Python's `certifi` or Java, does not read these variables.
+
+The Runner takes the file from the flag `--ca-file PATH`, by default `/etc/ssl/certs/ca-certificates.crt`.
+On a host whose bundle is at another path, add `--ca-file PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, and start the Runner again.
+`--ca-file=` turns all of this off.
+With no file at the path, a task starts without it, and the Runner logs that once at its own start.
+Each start takes the file as it is then.
+A task that runs keeps the file that it started with when the host replaces the bundle by a rename, as `update-ca-certificates` does, and sees the new content when the host writes into the file.
 
 ## Dev containers
 
