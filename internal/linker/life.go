@@ -550,23 +550,7 @@ func (l *Linker) closeTask(c *child, reason string, attrs ...any) {
 // trimEnded removes the ended tasks of holder, the realm or the task that they
 // run in, that ended first, until it holds maxEndedInRealm.
 func (l *Linker) trimEnded(holder *child) {
-	l.mu.Lock()
-	var ended []*child
-	for _, d := range l.realms {
-		if d.parent == holder && d.ended && d.isTask() {
-			ended = append(ended, d)
-		}
-	}
-	l.mu.Unlock()
-	if len(ended) <= maxEndedInRealm {
-		return
-	}
-	slices.SortFunc(ended, func(a, b *child) int {
-		return cmp.Or(a.endedAt.Compare(b.endedAt), strings.Compare(a.id, b.id))
-	})
-	for _, d := range ended[:len(ended)-maxEndedInRealm] {
-		l.closeLater(d, fmt.Sprintf("its realm holds more than %d ended tasks, and it ended first", maxEndedInRealm))
-	}
+	l.trim(maxEndedInRealm, "its realm", func(d *child) bool { return d.parent == holder })
 }
 
 // trimHost removes the ended tasks of the whole host that ended first, until
@@ -574,23 +558,28 @@ func (l *Linker) trimEnded(holder *child) {
 // realms and tasks until it lands, so a Runner that does not remove them
 // stops new tasks at the cap, and not before.
 func (l *Linker) trimHost() {
+	l.trim(l.maxEnded, "the host", func(*child) bool { return true })
+}
+
+// trim removes the ended tasks that in reports, those that ended first, until
+// holder, the text of who holds them, holds keep.
+func (l *Linker) trim(keep int, holder string, in func(*child) bool) {
 	l.mu.Lock()
 	var ended []*child
 	for _, d := range l.realms {
-		if d.ended && d.isTask() {
+		if d.ended && d.isTask() && in(d) {
 			ended = append(ended, d)
 		}
 	}
 	l.mu.Unlock()
-	over := len(ended) - l.maxEnded
-	if over <= 0 {
+	if len(ended) <= keep {
 		return
 	}
 	slices.SortFunc(ended, func(a, b *child) int {
 		return cmp.Or(a.endedAt.Compare(b.endedAt), strings.Compare(a.id, b.id))
 	})
-	for _, d := range ended[:min(over, len(ended))] {
-		l.closeLater(d, fmt.Sprintf("the host holds more than %d ended tasks, and it ended first", l.maxEnded))
+	for _, d := range ended[:len(ended)-keep] {
+		l.closeLater(d, fmt.Sprintf("%s holds more than %d ended tasks, and it ended first", holder, keep))
 	}
 }
 
