@@ -43,6 +43,7 @@ podman starts `sealab-tether --api-version 1 -c ID -r RUNTIME -b BUNDLE -p CONTA
 It knows which options of `conmon` 2.1.13 take a value, each also as `--name=VALUE`.
 It uses the ones above, `--runtime-arg` and `-s`, and passes over each other word.
 It exits 2 with one line for an `--api-version` other than 1, for `--exec-process-spec`, since it is no monitor of `podman exec`, and for a line that lacks one of the options above.
+It also exits 2 with one line when one of the two variables holds no number of an open descriptor past 2, or when both hold one number.
 
 The caller says the rest in variables, which podman passes on to the tether and not to the task.
 

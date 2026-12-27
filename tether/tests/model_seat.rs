@@ -1658,3 +1658,42 @@ proptest! {
         }
     }
 }
+
+/// `_OCI_STARTPIPE` and `_OCI_SYNCPIPE` pointing to the same open
+/// descriptor must be refused with exit 2 and one `sealab: ` line instead of
+/// constructing two `OwnedFd` handles for one descriptor and aborting on
+/// double-close.
+#[test]
+fn duplicate_oci_start_and_sync_pipe_refused_with_exit_2() {
+    let f = Fixture::new("dup-oci-pipe");
+    f.task("true");
+    let (r, mut w) = io::pipe().unwrap();
+    let fd = r.as_raw_fd();
+    let mut cmd = f.command(&f.line());
+    cmd.env("_OCI_STARTPIPE", fd.to_string())
+        .env("_OCI_SYNCPIPE", fd.to_string());
+    // SAFETY: fcntl is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().unwrap();
+    drop(r);
+    let _ = w.write_all(b"\0");
+    drop(w);
+    let status = child.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(2),
+        "expected usage exit 2 for duplicate pipe fd, got {status:?}; journal={}",
+        f.text("journal")
+    );
+    let own = f.own_lines();
+    assert_eq!(own.len(), 1, "expected 1 sealab line, got {own:?}");
+    assert!(!f.path("seat.pid").exists(), "seat forked despite duplicate pipe fd");
+    assert!(!f.path("argv").exists(), "runtime ran despite duplicate pipe fd");
+}

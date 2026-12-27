@@ -33,7 +33,7 @@ use crate::{processes, sys, up};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, PipeReader, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixDatagram;
@@ -172,13 +172,30 @@ fn parse(args: &[OsString]) -> Result<Line, String> {
     Ok(line)
 }
 
-/// Takes the pipe of podman whose number the variable `name` holds.
-fn pipe(name: &str) -> Result<OwnedFd, String> {
-    let number = std::env::var(name)
+/// The number that the variable `name` holds.
+fn pipe_number(name: &str) -> Result<RawFd, String> {
+    std::env::var(name)
         .ok()
         .and_then(|number| number.parse().ok())
-        .ok_or_else(|| format!("{name} holds no number of a descriptor"))?;
-    sys::inherited(number).map_err(|error| format!("{name} is {number}: {error}"))
+        .ok_or_else(|| format!("{name} holds no number of a descriptor"))
+}
+
+/// Takes the start pipe and the sync pipe of podman. It refuses one number for
+/// both before it takes the second, so each number has one owner.
+fn pipes() -> Result<(OwnedFd, OwnedFd), String> {
+    let take = |name, number| {
+        sys::inherited(number).map_err(|error| format!("{name} is {number}: {error}"))
+    };
+    let ready = pipe_number("_OCI_STARTPIPE")?;
+    let ready_fd = take("_OCI_STARTPIPE", ready)?;
+    let sync = pipe_number("_OCI_SYNCPIPE")?;
+    if sync == ready {
+        return Err(format!(
+            "_OCI_STARTPIPE and _OCI_SYNCPIPE hold the same descriptor {ready}"
+        ));
+    }
+    let sync_fd = take("_OCI_SYNCPIPE", sync)?;
+    Ok((ready_fd, sync_fd))
 }
 
 /// The line `ready` in the bytes of `up`, however the reads cut it.
@@ -667,8 +684,7 @@ fn hold(
 /// The tether in the monitor's seat. `args` is the whole line.
 pub fn main(args: &[OsString]) -> i32 {
     let line = parse(args).unwrap_or_else(|what| fail(&what));
-    let podman = |name| pipe(name).unwrap_or_else(|what| fail(&what));
-    let (ready, sync) = (podman("_OCI_STARTPIPE"), podman("_OCI_SYNCPIPE"));
+    let (ready, sync) = pipes().unwrap_or_else(|what| fail(&what));
     let mut sync = File::from(sync);
     // podman sends one byte when it has placed this process. Then the first
     // process ends, and the one that stays goes on.
