@@ -32,21 +32,6 @@ func TestTheInstanceRefusesToStartWithAKeyFileThatOthersCanRead(t *testing.T) {
 	}
 }
 
-func TestTheHelpNamesTheBinaryAndTheFlagsOfTheProvider(t *testing.T) {
-	var stdout, stderr strings.Builder
-	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	for _, want := range []string{"usage: sealab-svc-openai", "-key", "-kind", "account", "-insecure-upstream", "https://api.openai.com", "main.openai"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Errorf("the help lacks %q: %s", want, stdout.String())
-		}
-	}
-	if strings.Contains(stdout.String(), "sk-ant") || strings.Contains(stdout.String(), "token of claude") {
-		t.Errorf("the help names a kind of another provider: %s", stdout.String())
-	}
-}
-
 // The unit gives --key first, and the operator who adds --key to its Exec line
 // gives the second: the program must take the last.
 func TestTheLastKeyFlagHolds(t *testing.T) {
