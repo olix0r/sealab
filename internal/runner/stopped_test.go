@@ -15,6 +15,10 @@ import (
 // made with: systemd starts a slice above a slice that starts, and keeps the
 // limits of a slice while it is loaded. A Make below stands for a Start here:
 // both pass the same admission, and a Make needs no container.
+//
+// A Make returns once systemd has queued the start jobs, so the slice of top
+// can still be inactive then, with its start job: see realm.live. An inactive
+// slice with no job is one that the start left down.
 func TestARealmWhoseSliceWasStoppedByHandTakesAStartAgain(t *testing.T) {
 	m := testManager(t)
 	if _, err := exec.LookPath("systemctl"); err != nil {
@@ -47,9 +51,12 @@ func TestARealmWhoseSliceWasStoppedByHandTakesAStartAgain(t *testing.T) {
 	}
 
 	callAs(t, h, "/top", "/sealab.runner.Write/Make", `{"id":"low"}`, &struct{}{})
-	if u, ok := find(t, ctx, m, top); !ok || u.Active != "active" {
-		t.Fatalf("the slice of top after a start below it: %+v, listed %v", u, ok)
+	u, ok := find(t, ctx, m, top)
+	t.Logf("the slice of top as the start below it returns: active %q, job %q, listed %v", u.Active, u.Job, ok)
+	if !ok || u.Active != "active" && u.Job != "start" {
+		t.Fatalf("the start below it leaves the slice of top down: %+v, listed %v", u, ok)
 	}
+	waitFor(t, ctx, m, top, "active")
 	out, err := exec.Command("systemctl", "--user", "show", "-p", "MemoryMax", "-p", "TasksMax", top).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "MemoryMax=1073741824") || !strings.Contains(string(out), "TasksMax=100") {
 		t.Fatalf("the slice of top has lost its limits: %v: %s", err, out)
