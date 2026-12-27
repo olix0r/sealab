@@ -24,8 +24,8 @@ type change struct {
 	// adds says that the change only adds names, attributes, images, networks,
 	// devices and tethers that the realm does not hold, or leads a word that
 	// it holds to the same source of the host, or a path of a tether to the
-	// same text, by another way. Such a change waits for no
-	// task, but for an added name above or below another. Any other change
+	// same text, by another way, or changes live_max. Such a change waits for
+	// no task, but for an added name above or below another. Any other change
 	// waits for the tasks: see hindered.
 	adds bool
 	// same says that the change is no change: the call leaves the record as

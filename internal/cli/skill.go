@@ -159,7 +159,7 @@ The log goes to the host's journal: `+"`sealab task output`"+` gives its last li
 	case "realm":
 		return fmt.Sprintf(`# Realms below yours
 
-In a task, the limits that `+"`sealab realm show`"+` prints are the least of your realm's and of each realm above.
+In a task, the limits that `+"`sealab realm show`"+` prints are the least of your realm's and each realm above.
 `+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description; `+"`realm show REALM`"+` prints `+"`-`"+` for a server that has not answered.
 A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
@@ -188,7 +188,7 @@ Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
 The working directory is absolute, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
 A top-level realm defaults to 2G memory, 512 processes; a nested one has none unless given, and counts against each above.
-Set `+"`--memory`"+`, `+"`--processes`"+` and `+"`--cpus`"+`.
+Set `+"`--memory`"+`, `+"`--processes`"+`, `+"`--cpus`"+` and `+"`--live`"+`.
 
 When not every stop has landed, `+"`sealab realm remove helper`"+` prints "realm helper removing": the removal goes on, and the names of the realm are free already.
 A realm that a task makes belongs to the realm REALM of the task, as REALM/NAME, and stays when the task ends.
@@ -205,7 +205,7 @@ Your realm holds /sys/realm, /sys/task and the service of each model that the te
 A worker runs in a realm of its own below yours. That realm reaches the model's service and /sys/task, so the worker can run its own tasks.
 It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
 Bind the model's path that your realm holds.
-A realm below gets none of your environment: give it --env. Bound it with --processes and --cpus.
+A realm below gets none of your environment: give it --env. Bound it with --processes, --cpus and --live.
 ` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes, and you make that directory first.
 
 - Make the directory: ` + "`mkdir /vol/traces/work`" + `
@@ -301,7 +301,7 @@ The realm helper reaches that directory alone, and you have its records at `+"`/
 Claude Code writes each session record below `+"`projects`"+` in its config directory.
 Codex writes each session record at `+"`sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl`"+` below its home.
 
-The standard command and agent images lack git and jj. For work that needs them, use a work image that your realm holds.
+The base and plain agent images lack git and jj. For work that needs them, use a work image that your realm holds.
 The agent image that sealab builds starts Claude Code without the tools AskUserQuestion, ScheduleWakeup, WebFetch, WebSearch.
 `, claude.DefaultService, claude.Protocol, claude.ServiceVar(),
 			codex.DefaultService, codex.Protocol, codex.ServiceVar(),

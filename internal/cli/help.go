@@ -274,10 +274,10 @@ another one of the realm. So is one that leads a word to the same thing of the
 host. So is a change of --live. Any other is refused while a task runs or a
 daemon is not stopped, at or below the realm, or when a realm below loses what
 it holds. With no NAME, it adds a name to the task's realm, or to the root on
-the host: SOURCE is
-REALM/.../NAME2, a path down to a realm that serves NAME2. NAME2 may be a set. A
-local path reads no bind. In a task it takes only --bind and --exact, and
---exact takes only such names away. With NAME, the path starts below NAME.
+the host: SOURCE is REALM/.../NAME2, a path down to a realm that serves NAME2.
+NAME2 may be a set. A local path reads no bind. In a task it takes only --bind
+and --exact, and --exact takes only such names away. With NAME, the path starts
+below NAME.
 
 On the host, it also gives the root words, each with a SOURCE of the host, and
 tethers. A change of a word is refused while a task runs, or a daemon is not
