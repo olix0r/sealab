@@ -471,7 +471,7 @@ func saysPath(err error, bound map[string]string) error {
 	if !errors.As(err, &e) || e.Code != "invalid_argument" {
 		return err
 	}
-	for _, n := range sortedKeys(bound) {
+	for _, n := range sortedNames(bound) {
 		if _, perr := paths.Parse("/" + n); perr == nil && strings.HasPrefix(e.Message, fmt.Sprintf("bind gives %q, which is not a service name:", n)) {
 			e.Message += ". Write /" + n + "."
 		}
@@ -528,7 +528,7 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 	// caller's own binds.
 	may := reach(held)
 	var missing []string
-	for _, n := range sortedKeys(bound) {
+	for _, n := range sortedNames(bound) {
 		// The Linker says what a local path lacks.
 		if !strings.HasPrefix(bound[n], "./") && !may.holds(bound[n]) && !(facts && bound[n] == linker.OldFactsName) {
 			missing = append(missing, bound[n])
@@ -571,7 +571,7 @@ func namesSources(err error, held []string, bound map[string]string) error {
 	}
 	may := reach(held)
 	var sources []string
-	for _, n := range sortedKeys(bound) {
+	for _, n := range sortedNames(bound) {
 		if !strings.HasPrefix(bound[n], "./") && !may.holds(bound[n]) {
 			sources = append(sources, find.URL(bound[n]))
 		}
@@ -580,15 +580,6 @@ func namesSources(err error, held []string, bound map[string]string) error {
 		return err
 	}
 	return failf("not_found", "%s: %s", e.Message, strings.Join(sources, " or "))
-}
-
-func sortedKeys(m map[string]string) []string {
-	var k []string
-	for n := range m {
-		k = append(k, n)
-	}
-	slices.Sort(k)
-	return k
 }
 
 // tetherTable writes to b a blank line and the tethers under TETHER, one line
@@ -672,7 +663,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 	}
 	if len(r.Attrs) > 0 {
 		var attrs []string
-		for _, key := range sortedKeys(r.Attrs) {
+		for _, key := range sortedNames(r.Attrs) {
 			attrs = append(attrs, key+"="+r.Attrs[key])
 		}
 		fmt.Fprintf(&b, "attrs   %s\n", strings.Join(attrs, ", "))
@@ -746,7 +737,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 	}
 	if len(r.Env) > 0 {
 		var rows [][]string
-		for _, k := range sortedKeys(r.Env) {
+		for _, k := range sortedNames(r.Env) {
 			rows = append(rows, []string{k, printable.Word(r.Env[k])})
 		}
 		b.WriteString("\n")

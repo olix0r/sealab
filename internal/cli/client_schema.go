@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -164,7 +164,7 @@ func (s *schema) kinds() []string {
 				k = append(k, str)
 			}
 		}
-		sort.Strings(k)
+		slices.Sort(k)
 		return k
 	}
 	return nil
@@ -229,29 +229,13 @@ func (s *schema) typeName() string {
 	return "any"
 }
 
-func (s *schema) required(name string) bool {
-	for _, r := range s.Required {
-		if r == name {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *schema) memberNames() []string {
-	var names []string
-	for n := range s.Properties {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
-}
+func (s *schema) required(name string) bool { return slices.Contains(s.Required, name) }
 
 // memberList lists the names of the members of the input schema, for a
 // refusal: each name, and "(required)" after one that is.
 func (s *schema) memberList() string {
 	var names []string
-	for _, n := range s.memberNames() {
+	for _, n := range sortedNames(s.Properties) {
 		if s.required(n) {
 			n += " (required)"
 		}
@@ -437,13 +421,8 @@ func examplePairs(in *schema, input json.RawMessage) ([]string, bool) {
 	if err := dec.Decode(&obj); err != nil {
 		return nil, false
 	}
-	keys := make([]string, 0, len(obj))
-	for k := range obj {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 	var pairs []string
-	for _, k := range keys {
+	for _, k := range sortedNames(obj) {
 		m, ok := in.Properties[k]
 		if !ok || strings.Contains(k, "=") {
 			return nil, false
@@ -476,12 +455,7 @@ func examplePairs(in *schema, input json.RawMessage) ([]string, bool) {
 			if json.Unmarshal(obj[k], &vals) != nil || len(vals) == 0 {
 				return nil, false
 			}
-			subs := make([]string, 0, len(vals))
-			for s := range vals {
-				subs = append(subs, s)
-			}
-			sort.Strings(subs)
-			for _, s := range subs {
+			for _, s := range sortedNames(vals) {
 				if s == "" || strings.Contains(s, "=") {
 					return nil, false
 				}

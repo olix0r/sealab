@@ -78,10 +78,8 @@ func said(v any) string {
 // on, in the order of the names, each with the name in Name. A nil value says
 // nothing: a name alone, or in live a word that Show gave no source word for.
 func compare(kind string, text, live map[string]any) []difference {
-	names := append(sortedNames(text), sortedNames(live)...)
-	slices.Sort(names)
 	var out []difference
-	for _, name := range slices.Compact(names) {
+	for _, name := range union(text, live) {
 		t, inText := text[name]
 		l, inLive := live[name]
 		d := difference{Kind: kind, Name: name, Text: t, Live: l}

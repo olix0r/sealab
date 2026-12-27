@@ -170,7 +170,7 @@ func writeMembers(b *strings.Builder, s *schema, width int) bool {
 	ok := true
 	var walk func(prefix string, s *schema)
 	walk = func(prefix string, s *schema) {
-		for _, n := range s.memberNames() {
+		for _, n := range sortedNames(s.Properties) {
 			m := s.Properties[n]
 			if m == nil {
 				ok = false

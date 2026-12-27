@@ -99,11 +99,7 @@ func report(err error, asJSON bool, usage string, stdout, stderr io.Writer) int 
 	}
 	e := asCLIError(err)
 	if asJSON {
-		out := struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}{e.code, e.msg}
-		b, _ := json.Marshal(out)
+		b, _ := json.Marshal(apiError{e.code, e.msg})
 		fmt.Fprintf(stdout, "%s\n", b)
 		return e.exit
 	}
