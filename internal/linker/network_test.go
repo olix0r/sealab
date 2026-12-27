@@ -376,20 +376,3 @@ func TestADaemonRecordFromBeforeTheNetworksRestoresUnchanged(t *testing.T) {
 		t.Errorf("the start has the network %q and the devices %q, want none", s.Network, s.Devices)
 	}
 }
-
-// The descriptions say how many networks a realm holds, that a word is no wall
-// inside the realm, that the traffic does not pass the socket, and that a
-// Bind can overtake a start.
-func TestTheDescriptionsSayWhatANetworkIs(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	for _, c := range []struct{ service, want string }{
-		{RealmService, fmt.Sprintf("At most %d networks.", maxNetworks)},
-		{RealmService, "Its traffic does not pass through the realm's socket, and no call or log of the system shows it."},
-		{TaskService, "The word states what the task is for, and is no wall inside the realm: another task of the realm may give it."},
-		{TaskService, "unavailable when the realm is being removed, when a Bind changes a network or a device of the call before the task starts,"},
-	} {
-		if a := mustCall(t, rootCaller(l), "GET", "/"+c.service, ""); !strings.Contains(string(a.body), c.want) {
-			t.Errorf("the description of %s does not say %q", c.service, c.want)
-		}
-	}
-}

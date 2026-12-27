@@ -980,8 +980,6 @@ func newBelow(t *testing.T, c caller, body string) string {
 	return newWordsBelow(t, c, body, "img")
 }
 
-var belowName = regexp.MustCompile(`"name":"[^"]*/`)
-
 // newWords makes a realm that the host makes, with New, and returns its id. A
 // body with no images gets each word from the realm above, or from the root:
 // see rootRecord.

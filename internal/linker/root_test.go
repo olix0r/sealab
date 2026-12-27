@@ -402,16 +402,3 @@ func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 		}
 	}
 }
-
-func required(t *testing.T, d servicetest.Description, endpoint string) []string {
-	t.Helper()
-	for _, e := range d.Endpoints {
-		if e.Name == endpoint {
-			var s struct{ Required []string }
-			json.Unmarshal(e.InputSchema, &s)
-			return s.Required
-		}
-	}
-	t.Fatalf("no endpoint %s", endpoint)
-	return nil
-}

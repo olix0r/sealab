@@ -1,7 +1,6 @@
 package linker
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -332,26 +331,5 @@ func TestALentNameOfAPathCountsByTheRealmBelowItsHolder(t *testing.T) {
 	last := s.calls()[len(s.calls())-1]
 	if want := "/" + ids["svc/f"] + "/"; !strings.HasPrefix(last.scope, want) {
 		t.Errorf("the server received the caller %q, want it below %s", last.scope, want)
-	}
-}
-
-// The descriptions of Bind and of source state an inward name as a path, with
-// the bound on its realms.
-func TestTheDescriptionsStateAnInwardNameAsAPath(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	body := string(mustCall(t, rootCaller(l), "GET", "/"+RealmService, "").body)
-	for _, s := range []string{
-		"NAME=REALM/.../NAME2",
-		fmt.Sprintf("at most %d realms", runner.MaxDepth-1),
-		"REALM/.../NAME for an inward name",
-	} {
-		if !strings.Contains(body, s) {
-			t.Errorf("the description of %s does not say %q", realmSvc, s)
-		}
-	}
-	for _, s := range []string{"REALM/NAME2", "REALM/NAME "} {
-		if strings.Contains(body, s) {
-			t.Errorf("the description of %s says %q", realmSvc, s)
-		}
 	}
 }

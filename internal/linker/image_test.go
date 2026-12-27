@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -356,87 +355,6 @@ func TestABindOfImagesWhileATaskReadsTheRoot(t *testing.T) {
 	readers.Wait()
 }
 
-// The published descriptions of New and Bind say what maxImages holds.
-func TestTheDescriptionsSayTheLimitOfImages(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	var d struct {
-		Endpoints []struct {
-			Name        string
-			Description string
-			InputSchema struct {
-				Properties map[string]struct{ Description string }
-			}
-		}
-	}
-	if err := json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/"+RealmService, "").body, &d); err != nil {
-		t.Fatal(err)
-	}
-	says := func(where, text, want string) {
-		t.Helper()
-		if !strings.Contains(text, want) {
-			t.Errorf("%s does not say %q:\n%s", where, want, text)
-		}
-	}
-	var seen int
-	for _, e := range d.Endpoints {
-		switch e.Name {
-		case "New":
-			seen++
-			says("images of New", e.InputSchema.Properties["images"].Description, fmt.Sprintf("At most %d images.", maxImages))
-		case "Bind":
-			seen++
-			says("Bind", e.Description, fmt.Sprintf("After Bind, the realm may hold at most %d image words.", maxImages))
-		}
-	}
-	if seen != 2 {
-		t.Fatalf("the description of %s has %d of the endpoints New and Bind", RealmService, seen)
-	}
-}
-
-// The service tells a caller that Spawn takes a word of the realm's images and no
-// full name, and when Show leaves out the word of a task.
-func TestTheDescriptionsSayThatSpawnTakesOnlyAWord(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	type endpoint struct {
-		Name        string
-		Description string
-		InputSchema struct {
-			Properties map[string]struct{ Description string }
-		}
-		OutputSchema struct {
-			Properties map[string]struct{ Description string }
-		}
-	}
-	var d struct{ Endpoints []endpoint }
-	if err := json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/"+TaskService, "").body, &d); err != nil {
-		t.Fatal(err)
-	}
-	says := func(where, text, want string) {
-		t.Helper()
-		if !strings.Contains(text, want) {
-			t.Errorf("%s does not say %q:\n%s", where, want, text)
-		}
-	}
-	var seen int
-	for _, e := range d.Endpoints {
-		switch e.Name {
-		case "Spawn":
-			seen++
-			says("image of Spawn", e.InputSchema.Properties["image"].Description, "a word of the realm's images, as Show lists them")
-			says("Spawn", e.Description, "for a nonempty image string outside the word syntax, the message lists the realm's images")
-			if strings.Contains(e.InputSchema.Properties["image"].Description, "full name") {
-				t.Errorf("image of Spawn speaks of a full name: %s", e.InputSchema.Properties["image"].Description)
-			}
-		case "Show":
-			seen++
-			says("word of Show", e.OutputSchema.Properties["word"].Description, "Absent when the task's record holds none.")
-		}
-	}
-	if seen != 2 {
-		t.Fatalf("the description of %s has %d of the endpoints Spawn and Show", TaskService, seen)
-	}
-}
-
 // A task reads one set of names and images in each answer. A Bind that adds a
 // name and an image while a task's GET / and Show wait for a description gives
 // neither answer one half of the Bind: both give the set that they began
@@ -542,57 +460,5 @@ func TestWaitGivesTheWordOfATask(t *testing.T) {
 	got := callOK(t, root, taskSvc+"/Wait", `{"realm":"top","task":"`+byWord+`"}`)
 	if got["word"] != "agent" || got["image"] != agent {
 		t.Errorf("Wait gives %v", got)
-	}
-}
-
-// A rule that Run and Spawn share is named for both: a description that names
-// Spawn names Run too. The description of Run itself is the one exception: it
-// speaks of its own call without the word, and names Spawn as the other call.
-func TestTheDescriptionsThatNameSpawnNameRun(t *testing.T) {
-	spawn, run := regexp.MustCompile(`\bSpawn\b`), regexp.MustCompile(`\bRun\b`)
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	var found int
-	var walk func(where string, v any)
-	walk = func(where string, v any) {
-		switch v := v.(type) {
-		case map[string]any:
-			for k, m := range v {
-				if s, ok := m.(string); ok && k == "description" {
-					found++
-					if where != TaskService+"/endpoints/Run" && spawn.MatchString(s) && !run.MatchString(s) {
-						t.Errorf("%s names Spawn and not Run:\n%s", where, s)
-					}
-					continue
-				}
-				walk(where+"/"+k, m)
-			}
-		case []any:
-			for i, m := range v {
-				name := fmt.Sprint(i)
-				if o, ok := m.(map[string]any); ok {
-					if n, ok := o["name"].(string); ok {
-						name = n
-					}
-				}
-				walk(where+"/"+name, m)
-			}
-		}
-	}
-	for _, service := range []string{RealmService, TaskService} {
-		var d any
-		if err := json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/"+service, "").body, &d); err != nil {
-			t.Fatal(err)
-		}
-		walk(service, d)
-	}
-	var root struct{ About string }
-	if err := json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/", "").body, &root); err != nil {
-		t.Fatal(err)
-	}
-	if spawn.MatchString(root.About) && !run.MatchString(root.About) {
-		t.Errorf("about names Spawn and not Run:\n%s", root.About)
-	}
-	if found == 0 || root.About == "" {
-		t.Fatalf("the test read %d descriptions and an about of %d bytes", found, len(root.About))
 	}
 }

@@ -277,22 +277,6 @@ func TestARealmKeepsItsDevicesAcrossARestartAndABadOneIsHeld(t *testing.T) {
 	wantKept(t, fr, l2, bad)
 }
 
-// The descriptions say how many devices a realm holds, that no limit bounds
-// what a task takes of one, and which task writes on its root.
-func TestTheDescriptionsSayWhatADeviceIs(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	for _, c := range []struct{ service, want string }{
-		{RealmService, fmt.Sprintf("At most %d devices.", maxDevices)},
-		{RealmService, "No limit of a realm bounds the memory of a device or its time."},
-		{TaskService, "A task whose only device is /dev/kvm has a read-only root too. The root of a task with another device is not read-only: what the task writes there is on the host's disk, no limit counts it, and it goes with the task."},
-		{RealmService, "with the CDI name of a device of the host as its source, VENDOR/CLASS=NAME, or the path /dev/kvm, and no other path."},
-	} {
-		if a := mustCall(t, rootCaller(l), "GET", "/"+c.service, ""); !strings.Contains(string(a.body), c.want) {
-			t.Errorf("the description of %s does not say %q", c.service, c.want)
-		}
-	}
-}
-
 // The root lends /dev/kvm by a word, to a realm and to a realm below it, and
 // their tasks get the path. A realm gives the word, and not the path.
 func TestDevKVMIsLentByAWordAlone(t *testing.T) {

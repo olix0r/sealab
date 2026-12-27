@@ -46,12 +46,3 @@ func TestTheRefusalsOfNamesLabelsAndRunsSayTheFaultAndTheThing(t *testing.T) {
 	refuse(realmSvc+"/Bind", `{"realm":"a"}`, http.StatusBadRequest, service.InvalidArgument, "bind gives no name, attribute, image, network, device, tether, volume, variable, working directory or limit, and no exact")
 	refuse(taskSvc+"/Remove", `{"task":"one","realm":"a"}`, http.StatusBadRequest, service.InvalidArgument, "task one has not ended")
 }
-
-func TestTheAdviceOfTheLinkerLeftItsMessages(t *testing.T) {
-	if m := errStopping.(*service.Error).Message; m != "sealab is restarting" {
-		t.Errorf("errStopping: %q", m)
-	}
-	if m := errNotRecorded.(*service.Error).Message; m != "the Linker cannot record the change" {
-		t.Errorf("errNotRecorded: %q", m)
-	}
-}

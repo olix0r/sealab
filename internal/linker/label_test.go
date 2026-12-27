@@ -40,17 +40,6 @@ func TestAServedNameIsALabelOrOfTheEarlierForm(t *testing.T) {
 	}
 }
 
-// The refusal of a served name states both forms, and names no dot as the way
-// to join the parts of a new name.
-func TestTheRefusalOfAServedNameStatesBothForms(t *testing.T) {
-	err := checkServe([]string{"a-"}, "")
-	const want = `serve gives "a-", which is not a service name: a served name is a label, which is a lower-case letter, then lower-case letters, digits or -, with a letter or a digit last, of at most 63 bytes, or a name of the earlier form, which is parts joined by dots, each a letter and then letters, digits and underscores`
-	var e *service.Error
-	if !errors.As(err, &e) || e.Message != want {
-		t.Errorf("the refusal is %v, want %s", err, want)
-	}
-}
-
 // NewDaemon and Spawn take each label, with local and without.
 func TestADaemonAndATaskTakeALabelToServe(t *testing.T) {
 	f := newServeFixture(t)

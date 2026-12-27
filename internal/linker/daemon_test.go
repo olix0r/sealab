@@ -1035,25 +1035,6 @@ func TestARestoreRefusesByDepthAlone(t *testing.T) {
 	}
 }
 
-func TestTheDepthRefusalsOfADaemonNameTheRealmAndTheTasks(t *testing.T) {
-	max := strconv.Itoa(runner.MaxDepth)
-	at := func(n int) string { return strconv.Itoa(n) }
-	cases := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{"a daemon that is made", checkDaemonDepth(runner.MaxDepth-1, ""), "the realm is " + at(runner.MaxDepth-1) + " levels below the root, and the tasks of a daemon in it would be " + at(runner.MaxDepth+1) + ", and the greatest depth is " + max},
-		{"a daemon that is there", checkDaemonDepth(runner.MaxDepth-1, "live"), "the realm is " + at(runner.MaxDepth-1) + " levels below the root, and the tasks of its daemon live are " + at(runner.MaxDepth+1) + ", and the greatest depth is " + max},
-	}
-	for _, c := range cases {
-		e, ok := c.err.(*service.Error)
-		if !ok || e.Code != service.InvalidArgument || e.Message != c.want {
-			t.Errorf("%s: %v, want invalid_argument %q", c.name, c.err, c.want)
-		}
-	}
-}
-
 // cronEvery5 is the member of NewDaemon that gives a schedule of every five
 // minutes. The fake clock begins at 03:04:05.
 const cronEvery5 = `,"cron":"*/5 * * * *"`

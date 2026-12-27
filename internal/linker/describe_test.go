@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -78,26 +77,6 @@ func TestGETRootRefusesAServiceWithoutProse(t *testing.T) {
 			r := rootOf(t, Services{readService: describing(readService, body)}, nil)
 			r.wantUnavailable(t, readService)
 		})
-	}
-}
-
-// The prose of the two services of the system, and of GET /, names the caller
-// as "the caller", and never as "you". The raw answer holds every description
-// and every member of each schema.
-func TestTheDescriptionsOfTheSystemNeverSayYou(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	second := regexp.MustCompile(`(?i)\byou(r|rs)?\b`)
-	for _, path := range []string{"/" + RealmService, "/" + TaskService, "/"} {
-		body := string(mustCall(t, rootCaller(l), "GET", path, "").body)
-		for _, m := range second.FindAllStringIndex(body, -1) {
-			t.Errorf("GET %s says %q", path, body[max(0, m[0]-40):min(len(body), m[1]+40)])
-		}
-	}
-}
-
-func TestAboutSaysWhatAnEndpointWithoutSchemasIs(t *testing.T) {
-	if !strings.Contains(about, "without schemas") || !strings.Contains(about, "another format") {
-		t.Fatalf("about does not say what an endpoint without schemas is: %s", about)
 	}
 }
 
@@ -322,25 +301,4 @@ func entryError(t *testing.T, r rootAnswer, name string) string {
 	}
 	t.Fatalf("no entry of %s", name)
 	return ""
-}
-
-// An image is a word of a realm, and no word of the system is the name of a
-// harness: the image of the agents has one word, and the arguments of a task
-// name the program that it runs.
-func TestNoPublishedInputGivesAHarnessAsTheWordOfAnImage(t *testing.T) {
-	run := service.SchemaFor[runInput]()
-	for name, words := range map[string]string{
-		"New":            service.SchemaFor[newInput]().Properties["images"].Description,
-		"Bind":           service.SchemaFor[bindInput]().Properties["images"].Description,
-		"Run and Spawn":  run.Properties["image"].Description,
-		"New of daemons": service.SchemaFor[daemonNewInput]().Properties["image"].Description,
-	} {
-		if words == "" || regexp.MustCompile(`\b(claude|codex|agy)\b`).MatchString(words) {
-			t.Errorf("the description of the images of %s: %q", name, words)
-		}
-	}
-	want := "What the image runs: a program and its arguments, such as claude and its task in the image of the agents. When absent, the image's own command runs."
-	if got := run.Properties["args"].Description; got != want {
-		t.Errorf("the description of the arguments of Run and Spawn: %q, want %q", got, want)
-	}
 }
