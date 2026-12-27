@@ -567,9 +567,10 @@ impl Opener {
         }
     }
 
-    /// Asks the resolver for a name that `allowance` permits. It keeps a public
-    /// address, and another address when a prefix of the set holds it, and adds
-    /// them to the name map. It gives the code of the answer, its life, and the addresses.
+    /// Asks the resolver for a name that `allowance` permits. It keeps each
+    /// address that `keeps` passes, and adds them to the name map. A name that
+    /// does not exist has none, whatever records the answer holds. It gives the
+    /// code of the answer, its life, and the addresses.
     fn ask(&self, name: &Name, qtype: u16, allowance: usize) -> (u8, u32, Vec<IpAddr>) {
         let answer = self.lookup(name, qtype);
         let Some((rcode, ttl, given)) = answer else {
@@ -579,7 +580,8 @@ impl Opener {
         let addrs: Vec<IpAddr> = given
             .iter()
             .copied()
-            .filter(|a| a.is_ipv6() == v6 && keeps(&self.set, *a))
+            .filter(|a| rcode == dns::NOERROR && a.is_ipv6() == v6)
+            .filter(|a| keeps(&self.set, *a, &Live(self)))
             .collect();
         if maps_name(&self.set, name) && !addrs.is_empty() {
             lock(&self.names).add(name, &addrs);
@@ -2920,6 +2922,106 @@ pub mod tests {
         assert_eq!(bench.recv(), Down::Go { id: 2 });
         let open = bench.facts("open").pop().unwrap();
         assert_eq!(open["allowance"], "out tcp to 10.0.0.0/8:5432");
+    }
+
+    /// A nameserver that gives `rcode` and these addresses for each name, the
+    /// family of the question alone.
+    fn gives(rcode: u8, addrs: Vec<IpAddr>) -> SocketAddr {
+        use crate::dns::tests::{answer, record};
+        resolver::tests::nameserver(move |question, query| {
+            let records: Vec<Vec<u8>> = addrs
+                .iter()
+                .filter_map(|addr| match addr {
+                    IpAddr::V4(a) => Some((dns::A, a.octets().to_vec())),
+                    IpAddr::V6(a) => Some((dns::AAAA, a.octets().to_vec())),
+                })
+                .filter(|(kind, _)| *kind == question.qtype)
+                .map(|(kind, data)| record(&[0xc0, 12], kind, 60, &data))
+                .collect();
+            vec![answer(query, rcode, &records)]
+        })
+    }
+
+    fn addresses(texts: &[&str]) -> Vec<IpAddr> {
+        texts.iter().map(|text| text.parse().unwrap()).collect()
+    }
+
+    /// The addresses that the opener gives the task for `ok.test`.
+    fn given(bench: &Bench, id: u32, qtype: u16) -> Vec<IpAddr> {
+        bench.send(Up::Ask {
+            id,
+            qtype,
+            name: name("ok.test"),
+        });
+        match bench.recv() {
+            Down::Answer { addrs, .. } => addrs,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_answer_holds_no_address_that_each_connection_refuses() {
+        let mut all = addresses(&[
+            "93.184.216.34",
+            "127.0.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "10.255.255.1",
+            "10.0.0.7",
+            "::1",
+            "fd00:7261::1",
+            "::ffff:93.184.216.34",
+            "::ffff:10.0.0.7",
+        ]);
+        // An address of an interface of this host, which no prefix reaches.
+        match std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| socket.connect("192.0.2.1:9").and(socket.local_addr()))
+        {
+            Ok(own) => all.insert(1, own.ip()),
+            Err(_) => eprintln!("skip: this host routes no IPv4"),
+        }
+        let bench = bench_at(
+            "out tls to ok.test:443; out tcp to 0.0.0.0/0:80; out tcp to [::]/0:80",
+            "answer-refused",
+            gives(dns::NOERROR, all.clone()),
+        );
+        assert_eq!(
+            given(&bench, 1, dns::A),
+            addresses(&["93.184.216.34", "10.0.0.7"])
+        );
+        assert_eq!(given(&bench, 2, dns::AAAA), addresses(&[]));
+        // A prefix with port 53 alone opens nothing.
+        let bench = bench_at(
+            "out tls to ok.test:443; out tcp to 10.0.0.0/8:53",
+            "answer-53",
+            gives(dns::NOERROR, addresses(&["93.184.216.34", "10.0.0.7"])),
+        );
+        assert_eq!(given(&bench, 1, dns::A), addresses(&["93.184.216.34"]));
+    }
+
+    #[test]
+    fn no_address_of_a_name_that_does_not_exist_is_kept() {
+        let bench = bench_at(
+            "out tcp to ok.test:22",
+            "nxdomain",
+            gives(dns::NXDOMAIN, addresses(&["93.184.216.34"])),
+        );
+        assert_eq!(given(&bench, 1, dns::A), addresses(&[]));
+        let fact = bench.facts("resolve").pop().unwrap();
+        assert_eq!(fact["addrs"], Value::from(Vec::<String>::new()), "{fact}");
+        // The name map holds nothing for the name.
+        bench.send(Up::Tcp {
+            id: 2,
+            addr: "93.184.216.34".parse().unwrap(),
+            port: 22,
+        });
+        assert_eq!(
+            bench.recv(),
+            Down::Refuse {
+                id: 2,
+                alert: false
+            }
+        );
     }
 
     #[test]

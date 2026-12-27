@@ -96,7 +96,7 @@ A prefix and `host` permit none.
 - A task with no such allowance resolves nothing.
 - A lookup carries data to the nameserver of the name's zone. So `public` lets a task send data to any zone, and a `*.` name to that zone.
 - Port 53 is the gate's. A packet to port 53 of any address is a lookup under this rule, whatever an allowance says.
-- An answer keeps each address that the set can reach: a public one by the name, and another one when a prefix after `to` in the set holds it. So a private host is reached by name with two allowances: one for the name, one for its prefix.
+- An answer keeps each address that the set can reach: a public one by the name, and another one when a prefix after `to` in the set holds it. So a private host is reached by name with two allowances: one for the name, one for its prefix. The set reaches no loopback, unspecified, multicast or broadcast address, no address that the host holds, and no address in the form `::ffff:a.b.c.d`, so an answer keeps none of these. RFC 0002, "Names", says more.
 
 ## The list of ranges
 

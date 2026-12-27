@@ -118,7 +118,7 @@ pub const DNS_PORT: u16 = 53;
 
 /// True for an allowance out to port 53 and to no other port. `decide` refuses
 /// that port under each allowance, so such an allowance opens no connection.
-/// It still counts in `lookup` and in `keeps`, which read no port.
+/// It still counts in `lookup`, which reads no port.
 pub fn is_dns_alone(allowance: &Allowance) -> bool {
     matches!(allowance, Allowance::Out(out) if (out.ports.lo, out.ports.hi) == (DNS_PORT, DNS_PORT))
 }
@@ -324,14 +324,22 @@ pub fn lookup(set: &Set, name: &Name) -> Lookup {
     }
 }
 
-/// True when an answer keeps this address: a public one, and another one when
-/// a prefix of the set holds it with a port.
-pub fn keeps(set: &Set, addr: IpAddr) -> bool {
-    let addr = plain(addr);
+/// True when an answer keeps this address: one that `decide` can open, so a
+/// public one, or one that a prefix of the set holds with a port.
+///
+/// An address in the form `::ffff:a.b.c.d` is not kept: the connection to it
+/// is one to `a.b.c.d`, which the name map would not hold.
+pub fn keeps(set: &Set, addr: IpAddr, world: &dyn World) -> bool {
+    let stands_for_the_host = addr == IpAddr::V4(HOST_V4) || addr == IpAddr::V6(HOST_V6);
+    if addr != plain(addr) || stands_for_the_host || never(addr) || world.host_holds(addr, None) {
+        return false;
+    }
     is_public(addr)
-        || set
-            .outs()
-            .any(|(_, out)| matches!(&out.to, End::Place(Place::Prefix(p)) if p.contains(addr) && !holds_v4(addr)))
+        || set.0.iter().any(|allowance| {
+            matches!(allowance, Allowance::Out(out)
+                if matches!(&out.to, End::Place(Place::Prefix(p)) if p.contains(addr) && !holds_v4(addr)))
+                && !is_dns_alone(allowance)
+        })
 }
 
 /// True when an allowance states an end by name, so the name map has a reader.
@@ -686,7 +694,7 @@ pub mod tests {
                     matches!(got, Err(Why::NoAllowance | Why::NotPublic)),
                     "{wide} {addr}: {got:?}"
                 );
-                assert!(!keeps(&set(wide), ip(addr)), "{wide} keeps {addr}");
+                assert!(!keeps(&set(wide), ip(addr), &Model), "{wide} keeps {addr}");
             }
         }
         // The address beside the range still passes its prefix.
@@ -960,21 +968,21 @@ pub mod tests {
     #[test]
     fn an_answer_keeps_what_the_set_can_reach() {
         let names = set("out tls to a.ex.test:443");
-        assert!(keeps(&names, ip("1.1.1.1")));
-        assert!(keeps(&names, ip("2606:4700::1111")));
+        assert!(keeps(&names, ip("1.1.1.1"), &Model));
+        assert!(keeps(&names, ip("2606:4700::1111"), &Model));
         for addr in ["10.0.0.5", "192.168.1.9", "127.0.0.1", "fd00::1", "::1"] {
-            assert!(!keeps(&names, ip(addr)), "{addr}");
+            assert!(!keeps(&names, ip(addr), &Model), "{addr}");
         }
         let both = set("out tls to a.ex.test:443; out tcp to 10.0.0.0/8:5432");
-        assert!(keeps(&both, ip("10.0.0.5")));
-        assert!(keeps(&both, ip("::ffff:10.0.0.5")));
-        assert!(!keeps(&both, ip("192.168.1.9")));
+        assert!(keeps(&both, ip("10.0.0.5"), &Model));
+        assert!(!keeps(&both, ip("::ffff:10.0.0.5"), &Model));
+        assert!(!keeps(&both, ip("192.168.1.9"), &Model));
         // A prefix after `from` holds no port of an opening.
         let peer = set("out tls to a.ex.test:443; in tcp 80 from 10.0.0.0/8");
-        assert!(!keeps(&peer, ip("10.0.0.5")));
+        assert!(!keeps(&peer, ip("10.0.0.5"), &Model));
         // `host` permits no address by name.
         let host = set("out tls to a.ex.test:443; out tcp to host:5432");
-        assert!(!keeps(&host, ip("10.255.255.1")));
+        assert!(!keeps(&host, ip("10.255.255.1"), &Model));
     }
 
     #[test]
@@ -1123,7 +1131,7 @@ pub mod tests {
             }
             for addr in ADDRS {
                 assert!(
-                    !keeps(a, ip(addr)) || keeps(b, ip(addr)),
+                    !keeps(a, ip(addr), &Model) || keeps(b, ip(addr), &Model),
                     "{a} keeps {addr} in an answer, and {b} does not"
                 );
             }

@@ -91,7 +91,7 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 
 - The gate is the island's nameserver. The table sends a datagram for port 53 of any address to it. TCP to port 53 is refused, whatever the allowances say.
 - The resolver asks the host's nameserver. For each question the opener makes a new socket to the nameserver and passes it to the resolver, so each question leaves from a new port. The question allows an answer of 1,232 bytes, and an answer that does not fit is a failure: rasta has no DNS over TCP.
-- The opener permits a lookup by the rule of RFC 0003, "Lookups". It keeps an address that is public, and an address that a prefix of the set holds, and drops every other address.
+- The opener permits a lookup by the rule of RFC 0003, "Lookups". It keeps an address that is public, and an address that a prefix of the set holds with a port other than 53, and drops every other address. It drops each address that no connection can reach: loopback, the unspecified, multicast and broadcast addresses, an address that the host holds, the addresses that stand for the host, and the form `::ffff:a.b.c.d`. An answer that says the name does not exist has no address.
 - The task gets the true addresses. The opener adds them to the name map.
 - Types A and AAAA pass. Every other type gets an empty answer. That takes from an honest client the configuration of Encrypted Client Hello and the hint of HTTP/3 that DNS gives.
 - `tls` to a name: the server name of the ClientHello must match the allowance. The opener connects to an address that it resolved itself for that name, never to an address that only the task chose.
