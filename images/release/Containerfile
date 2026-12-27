@@ -14,20 +14,20 @@ FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d054
 
 # The packages are those of one moment of snapshot.debian.org, such as
 # 20261201T000000Z, and apt compares each with the sums of its signed index.
-ARG SNAPSHOT=FILL
-ARG GCC_VERSION=FILL
-ARG MUSL_VERSION=FILL
+ARG SNAPSHOT=20261226T000000Z
+ARG GCC_VERSION=4:14.2.0-1
+ARG MUSL_VERSION=1.2.5-3.1~deb13u1
 # Go is that of go.mod: the sum is that of go.dev/dl.
-ARG GO_VERSION=1.27.4
-ARG GO_SHA256=FILL
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 # Rust, for both packages: bridge/ needs 1.91 or later. The sums are those of
 # static.rust-lang.org.
-ARG RUST_VERSION=1.91.0
-ARG RUST_SHA256=FILL
-ARG RUST_STD_MUSL_SHA256=FILL
+ARG RUST_VERSION=1.98.0
+ARG RUST_SHA256=ed8ee2df70909c88cbaf87a6cfa3920dac00b537de12a6abe6906641e0f5952f
+ARG RUST_STD_MUSL_SHA256=1a76f782db2d540e1cd16ea47829b323f4a8f4dda64bca4b23be189109c510f8
 # The sum is that of the module golang.org/x/vuln, in the form of go.sum: h1:...
-ARG GOVULNCHECK_VERSION=v1.1.4
-ARG GOVULNCHECK_SUM=FILL
+ARG GOVULNCHECK_VERSION=v1.11.0
+ARG GOVULNCHECK_SUM=h1:iRXbH7VKDQgmgSut6EX60AYCaBK9i5DWWe7jpwj7QWw=
 
 RUN if env | grep '=FILL$'; then echo "fill in these values of images/release/Containerfile" >&2; exit 1; fi
 
