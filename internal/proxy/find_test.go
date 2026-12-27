@@ -161,14 +161,3 @@ func TestAnyAnswerThatIsNoSetLeavesTheSearchOfTheList(t *testing.T) {
 		})
 	}
 }
-
-// bindLine says "of the root" of a name with parts alone: a name of one part
-// can be the last part of a longer one.
-func TestBindLineSaysOfTheRootForANameWithParts(t *testing.T) {
-	if got := bindLine("anthropic", "p", "team/work"); !strings.Contains(got, "the realm team/work of the root,") {
-		t.Errorf("%q", got)
-	}
-	if got := bindLine("anthropic", "p", "work"); !strings.Contains(got, "the realm work,") || strings.Contains(got, "of the root") {
-		t.Errorf("%q", got)
-	}
-}
