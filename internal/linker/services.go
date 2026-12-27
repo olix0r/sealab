@@ -2129,7 +2129,7 @@ func (l *Linker) removeTask(ctx context.Context, caller *child, ref, realm strin
 	}
 	// The Runner's state decides, as it decides Wait: the watch can learn an
 	// end after Wait gives it. A stop that has not landed leaves the task running there.
-	live := false
+	//
 	// end is the end that the span of the task's life states, when the
 	// Linker has not seen the task end: the watch's event can come after
 	// this call, and then finds the task gone. Do not let the span say
@@ -2141,12 +2141,10 @@ func (l *Linker) removeTask(ctx context.Context, caller *child, ref, realm strin
 		// The Runner holds nothing of it, and the removal lands.
 	case err != nil:
 		return err
-	default:
-		live = !runner.Ended(run.State)
-		end = run
-	}
-	if live {
+	case !runner.Ended(run.State):
 		return service.Errorf(service.InvalidArgument, "task %s has not ended", ref)
+	default:
+		end = run
 	}
 	job, err := l.beginCloseWith(c, "removed by "+caller.name(), true, &end, nil)
 	if err != nil {
