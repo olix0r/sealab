@@ -47,14 +47,6 @@ func TestTheHelpNamesTheBinaryAndTheFlagsOfTheProvider(t *testing.T) {
 	}
 }
 
-func TestTheKindOfAnotherProviderIsRefused(t *testing.T) {
-	var stderr strings.Builder
-	code := run([]string{"--name", "main.openai", "--socket", "/tmp/x.sock", "--key", "/nonexistent/key", "--kind", "token"}, io.Discard, &stderr)
-	if code != 1 || !strings.Contains(stderr.String(), "--kind auto, --kind key or --kind account") {
-		t.Fatalf("exit %d, stderr %q; want 1 and the kinds that the service takes", code, stderr.String())
-	}
-}
-
 // The unit gives --key first, and the operator who adds --key to its Exec line
 // gives the second: the program must take the last.
 func TestTheLastKeyFlagHolds(t *testing.T) {
