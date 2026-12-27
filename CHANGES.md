@@ -78,6 +78,12 @@ A stop of a task or of a daemon could answer `done` true while the Linker still 
 That happened when a second stop of the same task was under way, such as the daemon's own.
 The next call that waits for the task, such as `sealab realm unbind` of the image that the task names, was then refused.
 It is taken now.
+## 2026-12-27: A change of a realm holds its rules below it, and a restart holds the limits of the record
+
+### New
+
+A change of a realm that would give a realm below it the volume service without the realm service gets `invalid_argument`.
+Before, `sealab realm unbind` or `sealab realm bind` of a realm above could do that.
 
 ## 2026-12-26: `/sys/version` says which build the Linker is
 

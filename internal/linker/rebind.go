@@ -744,8 +744,8 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if err != nil {
 		return change{}, service.Errorf(service.Internal, "a name of the realm cannot be resolved")
 	}
-	// A realm that a Bind above left with the one service and not the other
-	// takes any Bind that does not make it so.
+	// A realm that is left with the one service and not the other, as by an
+	// earlier Linker, takes any Bind that does not make it so.
 	if len(x.held.reached(VolumePath)) == 0 || len(x.held.reached(RealmPath)) > 0 {
 		if err := l.checkVolumeService(bound, x.id, x.held.up); err != nil {
 			return change{}, err
@@ -1007,7 +1007,8 @@ func (l *Linker) lostBelow(x *child, old, next map[string]paths.Bind) (string, b
 // right side. Then took is the left side of the bind of x that the path took
 // before the change. The root's names go all the same: see planOwn. A path that
 // led nowhere before the change, as below a set that gained a server, refuses no
-// change. b is the base of the caller. The caller holds l.mu.
+// change. It refuses too a change that gives a realm below the volume service
+// and not the realm service: see checkVolumeService. b is the base of the caller. The caller holds l.mu.
 func (l *Linker) checkSetsBelowLocked(x, b *child, next map[string]paths.Bind) (took string, err error) {
 	id, up := RootRealm, (*heldSet)(nil)
 	if x != nil {
@@ -1022,6 +1023,13 @@ func (l *Linker) checkSetsBelowLocked(x, b *child, next map[string]paths.Bind) (
 			continue
 		}
 		sets[d] = newHeldSet(d.held.load().bound, heldWords{}).of(d.id, source)
+		// A realm that is so already refuses no change.
+		if len(d.held.reached(VolumePath)) == 0 || len(d.held.reached(RealmPath)) > 0 {
+			var e *service.Error
+			if errors.As(l.checkVolumeService(d.held.load().bound, d.id, source), &e) {
+				return "", service.Errorf(e.Code, "the realm %s below: %s", d.nameFrom(b), e.Message)
+			}
+		}
 		for _, key := range d.held.load().names {
 			if above, made := l.makesServerAboveLocked(d.held, sets[d], key); made {
 				return "", wouldLose(d, b, fmt.Errorf("its bind of /%s is below /%s, which leads to a server", key, above))

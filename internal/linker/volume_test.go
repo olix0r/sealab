@@ -402,8 +402,8 @@ func TestTheHostListsTheVolumeServiceWithItsProtocolAndARealmBindsItWithTheRealm
 	}
 }
 
-// A record that holds the volume service and no realm service restores: a
-// Bind of a realm above can leave a realm so, and the realm keeps its record.
+// A record that holds the volume service and no realm service restores: an
+// earlier Linker can leave a realm so, and the realm keeps its record.
 func TestARecordWithTheVolumeServiceAndNoRealmServiceRestores(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
@@ -1381,4 +1381,28 @@ func TestTheHostReadsTheVolumesOfARealmWhileTheRunnerIsAway(t *testing.T) {
 	}
 	callOK(t, host, volumeSvc+"/Show", `{"realm":"dev","name":"src"}`)
 	wantCodeOf(t, mustCall(t, host, "POST", volumeSvc+"/List", `{}`), http.StatusServiceUnavailable, "unavailable")
+}
+
+// A realm below that holds the volume service and no realm service already
+// refuses no change of the realm above it.
+func TestARealmBelowThatHoldsTheVolumeServiceAloneRefusesNoChangeAbove(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"dev","bind":["sealab.realm","sealab.volume"]}`)
+	low := newNamed(t, root, `{"name":"dev/low","bind":["sealab.realm","sealab.volume"]}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := readRecordMap(t, l, low)
+	rec["services"] = map[string]any{"sealab.volume": "sealab.volume"}
+	raw, _ := json.Marshal(rec)
+	if err := os.WriteFile(recordFile(l, low), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l2 := relink(t, fr, l, nil)
+	if got := namesIn(callOK(t, rootCaller(l2), realmSvc+"/Show", `{"realm":"dev/low"}`), "services", "name"); !slices.Equal(got, []string{sysVolume}) {
+		t.Fatalf("dev/low holds %v", got)
+	}
+	callOK(t, rootCaller(l2), realmSvc+"/Bind", `{"realm":"dev","bind":["`+serviceA+`"]}`)
 }

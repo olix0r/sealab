@@ -298,7 +298,8 @@ The Linker refuses a set of binds that breaks one of these rules:
 2. Each left side is a path, and each right side that has a `/` is a path.
 3. A bind below a bind that leads to a server, or that goes on below one, is refused with `invalid_argument`.
 4. A set of binds that leads to the volume service of the root and not to the realm service of the root is refused with `invalid_argument`, by whatever paths it leads there ("The system's paths").
-   A `Bind` does not refuse a realm that a `Bind` of a realm above left so, unless the `Bind` itself makes it so.
+   A change of a realm that would leave a realm below so is refused too.
+   A `Bind` of a realm that is so already, as an earlier Linker could leave one, is not refused for it.
 
 A part that starts with `sealab` is a part like any other, on either side.
 `sealab.telemetry.facts` under its own name is no service name, and stands for an attribute ("A realm's attributes").
