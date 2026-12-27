@@ -1738,3 +1738,72 @@ fn up_closing_stdout_without_ready_fails_start_and_stops_up() {
     assert!(!f.path("argv").exists(), "runtime must not run when up never reached ready");
     assert_eq!(f.text("facts"), "half\n");
 }
+
+/// `seat::begin` must block signals before writing its PID to
+/// `--conmon-pidfile`. A caller that signals the PID as soon as it is
+/// published must not kill the seat by default SIGTERM disposition; the seat
+/// must survive start and deliver SIGTERM to the task.
+#[test]
+fn sigterm_immediately_on_conmon_pidfile_does_not_kill_seat() {
+    for attempt in 0..30 {
+        let f = Fixture::new(&format!("pidfile-sigterm-{attempt}"));
+        f.task("trap ': > stopped; exit 0' TERM; until [ -e go ] || [ ! -e task ]; do sleep 0.01; done");
+
+        let fifo = f.path("seat.pid");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+
+        // SAFETY: prctl takes integers alone.
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
+            0
+        );
+        let (start_r, mut start_w) = io::pipe().unwrap();
+        let (sync_r, sync_w) = io::pipe().unwrap();
+        let fds = [start_r.as_raw_fd(), sync_w.as_raw_fd()];
+        let mut cmd = f.command(&f.line());
+        cmd.env("_OCI_STARTPIPE", fds[0].to_string())
+            .env("_OCI_SYNCPIPE", fds[1].to_string());
+        // SAFETY: fcntl is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                for fd in fds {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        let mut first = cmd.spawn().unwrap();
+        drop((start_r, sync_w));
+        start_w.write_all(b"\0").unwrap();
+        drop(start_w);
+
+        // Read the PID the instant `seat` writes it to the FIFO and send SIGTERM immediately.
+        let mut reader = File::open(&fifo).unwrap();
+        let mut buf = [0u8; 32];
+        let n = reader.read(&mut buf).unwrap();
+        let pid: libc::pid_t = std::str::from_utf8(&buf[..n])
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        send_sig(pid, libc::SIGTERM);
+        drop(reader);
+
+        assert_eq!(first.wait().unwrap().code(), Some(0));
+        let mut sync_line = String::new();
+        let _ = BufReader::new(sync_r).read_line(&mut sync_line);
+        let end = wait_pid(pid, &f.dir.0);
+        assert!(
+            end.signal().is_none() && (end.code() == Some(0) || end.code() == Some(143)),
+            "attempt {attempt}: seat was killed by SIGTERM after publishing pidfile (status={end:?}, sync={sync_line:?}, journal={})",
+            f.text("journal")
+        );
+        assert!(
+            sync_line.contains("\"data\":") && !sync_line.contains("\"data\":-1"),
+            "attempt {attempt}: seat did not complete start after SIGTERM (sync={sync_line:?}, journal={})",
+            f.text("journal")
+        );
+    }
+}

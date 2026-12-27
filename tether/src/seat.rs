@@ -422,12 +422,14 @@ fn start_network(network: &Network, start: &mut Start, mask: sys::Mask) -> Resul
 
 /// Steps 3 to 8 of the start. An error is a failed start.
 fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, String> {
+    sys::adopt_orphans().map_err(step("adopt the task's processes"))?;
+    let (signals, mask) = sys::take_signals().map_err(step("take the signals"))?;
+    // The file gives the pid to a caller that can signal it at once, so the
+    // signals are held back before it.
     fs::write(&line.conmon_pidfile, std::process::id().to_string()).map_err(|error| {
         let name = line.conmon_pidfile.display();
         format!("cannot write the pidfile {name}: {error}")
     })?;
-    sys::adopt_orphans().map_err(step("adopt the task's processes"))?;
-    let (signals, mask) = sys::take_signals().map_err(step("take the signals"))?;
 
     let stderr_path = PathBuf::from(variable("SEALAB_TETHER_STDERR")?);
     let stderr = open(&stderr_path)?;

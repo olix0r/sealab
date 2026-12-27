@@ -72,7 +72,7 @@ So the words of the tether and of `up` stand in that file beside the task's byte
 The start:
 
 1. The tether reads one byte from the start pipe.
-2. It forks. The first process exits 0. The second stays, in a new session, as a child subreaper.
+2. It forks. The first process exits 0. The second stays, in a new session, as a child subreaper, and holds back its signals.
 3. It writes its pid into the file of `--conmon-pidfile`.
 4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. For an attached task it connects to the socket of the caller.
 5. With a network, it starts itself as `up --allow TEXT --facts /dev/stdout --at FILE`, with a pipe as standard output and its own standard error as standard error, and waits for the line `ready`. An `up` that ends, or closes its standard output, before that line fails the start.
