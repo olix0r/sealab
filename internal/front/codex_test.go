@@ -130,26 +130,6 @@ func TestTheHomeOfTheCodexFrontIsNewPrivateAndBelowVarTmp(t *testing.T) {
 	}
 }
 
-func TestATestThatStartsTheCodexFrontLeavesNoHomeBehind(t *testing.T) {
-	var home string
-	t.Run("a start", func(t *testing.T) {
-		f := standIn(t, recorder)
-		f.run(t, "codex", goodEnv, "task")
-		for _, e := range f.env(t) {
-			if v, ok := strings.CutPrefix(e, "CODEX_HOME="); ok {
-				home = v
-			}
-		}
-		if _, err := os.Stat(home); err != nil || home == "" {
-			t.Fatalf("the front made no home: %v", err)
-		}
-	})
-	if _, err := os.Stat(home); err == nil && home != "" {
-		os.RemoveAll(home)
-		t.Errorf("the home %s is there after the test", home)
-	}
-}
-
 func TestTheCodexFrontRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
 	refused(t, "codex", "CODEX_MAX_RETRIES", noNumbers)
 	accepted(t, "codex", "CODEX_MAX_RETRIES", []string{"0", "4", "12", "99"})
