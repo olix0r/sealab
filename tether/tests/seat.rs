@@ -1186,7 +1186,9 @@ fn gone(task: i32) {
 }
 
 /// Gives the task's standard output a pipe of 1 MiB, which holds what the
-/// connection does not take.
+/// connection does not take. The task writes into it with `dd`, not `cat`: the
+/// `cat` of GNU coreutils 9.12 sets its output pipe to 512 KiB, which is too
+/// small for the bytes.
 fn widen(task: i32) {
     let pipe = hold(task, 1);
     // SAFETY: the call takes integers alone.
@@ -1275,7 +1277,7 @@ fn a_receiver_that_reads_late_gets_each_byte_after_the_tasks_end() {
     let test = Test::new("late");
     let input = bytes(800_000, 15);
     fs::write(test.path("out"), &input).unwrap();
-    test.task(&format!("{GO}; cat out; exit 6"));
+    test.task(&format!("{GO}; dd if=out bs=64k status=none; exit 6"));
     let (seat, mut linker) = attached(&test);
     let task = seat.started(&test);
     widen(task);
@@ -1502,7 +1504,7 @@ fn a_lost_network_under_a_full_receiver_leaves_the_bytes_in_the_files() {
     let input = bytes(800_000, 19);
     fs::write(test.path("out"), &input).unwrap();
     test.task(&format!(
-        "until [ -e wide ]; do sleep 0.01; done; cat out; : > printed; {GO}"
+        "until [ -e wide ]; do sleep 0.01; done; dd if=out bs=64k status=none; : > printed; {GO}"
     ));
     let (seat, _linker) = attached_by(&test, test.network(&up()));
     widen(seat.started(&test));
