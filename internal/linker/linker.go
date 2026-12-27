@@ -296,6 +296,9 @@ type Config struct {
 	restored func(l *Linker, id string)
 	// drawID, when set, replaces newID, so that a test chooses the ids.
 	drawID func() string
+	// checked, when set, runs in New between the checks of a new realm and
+	// its start. A test acts there, with no lock held.
+	checked func()
 	// synced, when set, runs after each sync of a file or a directory in
 	// the state directory, with its path.
 	synced func(path string)
@@ -363,6 +366,8 @@ type Linker struct {
 	synced     func(path string)
 	// drawID draws a new id: newID, or Config.drawID.
 	drawID func() string
+	// checked is Config.checked.
+	checked func()
 	// clock is the time of a task's start and end, and of a daemon's waits.
 	clock clock
 
@@ -739,6 +744,7 @@ func New(cfg Config) (*Linker, error) {
 	l.storeFault = cfg.storeFault
 	l.restored = cfg.restored
 	l.synced = cfg.synced
+	l.checked = cfg.checked
 	l.drawID = newID
 	l.clock = systemClock{}
 	if cfg.clock != nil {

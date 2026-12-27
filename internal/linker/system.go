@@ -150,9 +150,7 @@ func (h *heldSet) reached(svc string) []string {
 	// first: a Bind between the two would put the answer of the version
 	// before under the version after, which still stands.
 	r := &reach{at: map[string][]string{}}
-	for s := h; s != nil; s = s.up {
-		r.versions = append(r.versions, s.load())
-	}
+	r.versions = h.versions()
 	t := h.tree()
 	for _, s := range systemPaths {
 		r.at[s.key] = t.leadingTo(s.key)
@@ -161,6 +159,15 @@ func (h *heldSet) reached(svc string) []string {
 		h.reach.Store(r)
 	}
 	return r.at[svc]
+}
+
+// versions returns the current version of h and of each held set above it.
+func (h *heldSet) versions() []*held {
+	var out []*held
+	for s := h; s != nil; s = s.up {
+		out = append(out, s.load())
+	}
+	return out
 }
 
 // stands reports whether each version that r read is the current one.

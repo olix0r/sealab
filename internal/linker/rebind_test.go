@@ -462,3 +462,31 @@ func TestARealmBeingMadeReachesTheNewSourceOfANameBoundAgain(t *testing.T) {
 		t.Fatalf("the service saw the path %s, want /test.B/Call", got)
 	}
 }
+
+// New reads where the paths of its source lead through each realm above, and
+// the root. A change of one of them before the new realm begins refuses New.
+func TestNewIsRefusedWhenARealmFartherAboveChangesDuringTheCall(t *testing.T) {
+	// The Bind of top makes /q/vol of mid lead to the volume service, and
+	// changes nothing of mid. leaf would hold it with no realm service.
+	var during func()
+	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
+		c.checked = func() {
+			if during != nil {
+				during()
+			}
+		}
+	})
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"team"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/team":"./team"}}`)
+	newNamed(t, root, `{"name":"top","bind":{"/r":"/sys/realm","/p":"/team"}}`)
+	newNamed(t, root, `{"name":"top/mid","bind":{"/q":"/p","/m":"/r"}}`)
+	during = func() {
+		during = nil
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"/p/vol":"/sys/volume"}}`)
+	}
+	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"top/mid/leaf","bind":{"/v":"/q/vol"}}`)
+	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
+	wantSays(t, messageOf(a), "changed during the call")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"top/mid/leaf"}`), http.StatusNotFound, service.NotFound)
+}

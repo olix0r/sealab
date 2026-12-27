@@ -330,7 +330,7 @@ func (l *Linker) realmService(self *child, realm *Realm) service.Service {
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "New",
-				Description: "Makes a realm and answers as Show does. Once the realm is made, the call answers with no error, and a protocol or a task that cannot be read then is not in the answer. The realm reaches only the services named by its bindings, and starts with no tasks. Each bind of tethers gives the tethers at its source or below it. A prefix also gives what is added below it later. Errors: invalid_argument for malformed input, including a repeated name in bind or a NUL byte in an environment value, a word of images, of networks or of devices that is no label, more than 64 images, more than 16 networks, more than 16 devices, a memory_max above 1 PiB, a cpu_max above 1000000, a source of an image, a network or a device that is no word, a part of a volume whose path is of no form that SOURCE/PATH takes, more than 7 parts of volumes, a key or a value of attrs that the system does not know, a local path of bind whose way lands on a bind, where no daemon, task or realm of the name is, a right side of bind below a service of the system, and a left side of bind that is below another left side that leads to a server or goes on below one, a side of tethers that is no path, and more than 64 rules of tethers; already_exists when the caller has a realm of that name; not_found when bind gives a right side that the source holds none of, when attrs gives an attribute that the source does not hold with that value, when a volume has a source that the source does not give, when an image, a network or a device has a source word that the realm above does not hold, when a bind of tethers gives no path, and when PARENT is no realm that the caller made; unavailable when the host's cap on live realms and tasks, or on starts in flight, is reached, and when the realm above changed during the call, and nothing is made; internal when the realm cannot be recorded.",
+				Description: "Makes a realm and answers as Show does. Once the realm is made, the call answers with no error, and a protocol or a task that cannot be read then is not in the answer. The realm reaches only the services named by its bindings, and starts with no tasks. Each bind of tethers gives the tethers at its source or below it. A prefix also gives what is added below it later. Errors: invalid_argument for malformed input, including a repeated name in bind or a NUL byte in an environment value, a word of images, of networks or of devices that is no label, more than 64 images, more than 16 networks, more than 16 devices, a memory_max above 1 PiB, a cpu_max above 1000000, a source of an image, a network or a device that is no word, a part of a volume whose path is of no form that SOURCE/PATH takes, more than 7 parts of volumes, a key or a value of attrs that the system does not know, a local path of bind whose way lands on a bind, where no daemon, task or realm of the name is, a right side of bind below a service of the system, and a left side of bind that is below another left side that leads to a server or goes on below one, a side of tethers that is no path, and more than 64 rules of tethers; already_exists when the caller has a realm of that name; not_found when bind gives a right side that the source holds none of, when attrs gives an attribute that the source does not hold with that value, when a volume has a source that the source does not give, when an image, a network or a device has a source word that the realm above does not hold, when a bind of tethers gives no path, and when PARENT is no realm that the caller made; unavailable when the host's cap on live realms and tasks, or on starts in flight, is reached, and when a realm above, or the root, changed during the call, and nothing is made; internal when the realm cannot be recorded.",
 				Examples: []service.Example{{
 					Input:  `{"name":"daftpunk","bind":{"/anthropic":"/team.anthropic","/sys/task":"/sys/task"},"images":{"client":"client","tools":"tools"}}`,
 					Output: `{"id":"h2n6c4vr","name":"daftpunk","services":[{"name":"/anthropic","protocol":"anthropic.com/messages/v1","to":"/team.anthropic","given":"/team.anthropic"},{"name":"/sys/task","protocol":"sealab.olix0r.net/task/v1","to":"/sys/task","given":"/sys/task"}],"memory_max":2147483648,"processes_max":512,"images":[{"image":"client","source":"localhost/client:dev","given":"client"},{"image":"tools","source":"localhost/tools:dev","given":"tools"}]}`,
@@ -719,6 +719,9 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 			return realmOutput{}, noRealm(strings.Join(parts[:len(parts)-1], "/"))
 		}
 	}
+	// The checks below read where paths lead through each realm above, and
+	// the root. This comes before the first of them: see the last check.
+	seen := l.heldSetOf(parent).versions()
 	binds := in.Bind
 	if binds == nil {
 		binds = boundNames{}
@@ -825,7 +828,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 	name := parts[len(parts)-1]
 	// The first check of the attributes read a held set that a Bind may have
 	// replaced since. This one reads above or a later set, and launch refuses a
-	// set later than above.
+	// set later than the one that New saw first.
 	if !lendsAttrs(heldOf(parent), attrs) {
 		return realmOutput{}, errAttrNotHeld
 	}
@@ -841,14 +844,19 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 		return realmOutput{}, err
 	}
 	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: parent, rec: rec, part: name, held: newHeldSet(bound, w, volumes...).withAttrs(attrs).of(id, l.heldSetOf(parent)), served: make(chan struct{})}
+	if l.checked != nil {
+		l.checked()
+	}
 	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
 		// A removal of a volume that the parent owns may have run since
 		// resolveVolumes. Now the realm is in l.launching, so a removal
 		// that comes later sees it as a holder.
 		l.mu.Lock()
-		// Each Bind stores a new held set, and above stays live, so the same
-		// pointer proves that the three resolves read above.
-		if l.wordSource(parent) != above {
+		// Each change of a realm stores a new held set, and seen keeps those
+		// of before live, so the same pointers prove that no check read a set
+		// that is gone. Do not compare the set of parent alone: a change
+		// farther above moves where its paths lead, and leaves its set.
+		if !slices.Equal(l.heldSetOf(parent).versions(), seen) {
 			l.mu.Unlock()
 			return service.Errorf(service.Unavailable, "the realm above changed during the call: call again")
 		}
