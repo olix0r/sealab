@@ -258,13 +258,30 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"Switch",
 		"the switch runs `sealab linker --check`",
 		"`systemctl --user is-active sealab-apply`",
+		"the older binary's list in FILE",
 		"old `flake.lock`",
 		"## By hand",
 		"`sealab skill changes > FILE`",
 		"`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`",
 		"`bin/sealab skill upgrade - < FILE`",
 		"`bin/sealab linker --check`",
+		"`command -v sealab`",
+		"a copy, and no link to `bin/sealab`",
+		"`git diff --stat OLD HEAD -- tether`",
+		"`cargo install --locked --path tether`",
+		"`bin/sealab realm show`",
+		"`grep -h ^Image= ~/.config/containers/systemd/*.container`",
+		"An image that you pulled is not yours to build",
+		"to a new file, and compare",
+		"`MemoryMax=`",
+		"podman ps -q --filter name=sealab-task-",
+		"`sealab task list`",
+		"and no other",
+		"serves others first",
+		"`sealab daemon stop NAME --realm REALM`",
+		"`--cron`",
 		"A step back",
+		"the older binary's list in FILE",
 	} {
 		i := strings.Index(text[at:], s)
 		if i < 0 {
@@ -274,5 +291,20 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 	}
 	for _, m := range regexp.MustCompile("`(sealab [^`]*)`").FindAllStringSubmatch(text, -1) {
 		wantACommand(t, m[1])
+	}
+}
+
+// The topic gives the build of sealab-tether with the command of the document
+// that it names.
+func TestTheUpgradeTopicBuildsTheTetherAsTheDocumentDoes(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/reference/install.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tethers, _ := strings.Cut(string(doc), "\n### Tethers\n")
+	tethers, _, _ = strings.Cut(tethers, "\n### ")
+	m := regexp.MustCompile("`(cargo [^`]*)`").FindStringSubmatch(upgradeSteps)
+	if m == nil || !strings.Contains(tethers, "\n"+m[1]+"\n") {
+		t.Errorf("the command %q is not in the part Tethers:\n%s", m, tethers)
 	}
 }

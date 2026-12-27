@@ -681,7 +681,7 @@ Keep FILE: before a step back, the same command of the newer binary gives the en
 Do each Do part at the step that it names, from the oldest to the newest.
 
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
-When `CHANGES.md` says so, build `sealab-tether` again with the command of "Tethers".
+When `git diff --stat OLD HEAD -- tether` prints a line, where OLD is the commit of the checkout before the update, build `sealab-tether` again with the command of "Tethers".
 Then ask the new binary whether its Linker can start, copy the units again and restart them:
 
 ```
@@ -703,7 +703,9 @@ bin/sealab service call /sys/version/Get
 
 The answer `not_found` means a Linker from before `/sys/version`.
 
-For each service of the host, print its unit again with `sealab host unit` into its file, as at its install, run `systemctl --user daemon-reload` again, and restart the service.
+For each service of the host, print its unit again with `sealab host unit`, as at its install, to a new file, and compare it with the one that is there.
+When the two differ, take the new one, put back what you had added, such as `MemoryMax=`, and run `systemctl --user daemon-reload` again.
+Restart each service with a new image or unit.
 
 - A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
 - A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").

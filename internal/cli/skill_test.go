@@ -505,7 +505,7 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 		text, _ := guideTopic(topic)
 		most := 450
 		if topic == "upgrade" {
-			most = 600
+			most = 820
 		}
 		if topic == "view" {
 			most = 320

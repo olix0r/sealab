@@ -19,6 +19,7 @@ It goes by the headings, and asks no Linker.
 When that list holds an entry that the new binary lacks, it says so: that is a step back, or another branch.
 A text that holds no heading of an entry is a misuse.
 Without `-`, the topic still picks entries by their order, and says before them that `-` is the exact way.
+The steps "By hand" say how to find the binary, the images, the units and the daemons that an upgrade changes.
 
 ### Do
 
