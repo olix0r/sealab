@@ -821,6 +821,8 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 - A call whose result differs from the realm only in added binds, added attributes, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
   A path is added when each path that the realm held keeps its text.
   A longer bind of a tether that takes a path from a shorter one adds no path, unless the text is the same.
+  So is a call that gives a bind another source by which its path ends at the same server, or the same set, of the same realm: each path below the bind then leads where it led.
+  A path that a longer bind of a realm above divides, below the old source or the new one, does not count as the same.
   So is a call that gives a word another source that leads to the same image, network or device of the host: it changes nothing for the realm, for a realm below it or for a task.
   So is a call that gives a path of a tether another source with the same text.
   A change of `live_max` is taken at any time too, alone or with such changes: it stops nothing.

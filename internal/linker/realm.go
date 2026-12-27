@@ -1,8 +1,8 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
 // each bound to a service; a `Bind` adds names, attributes, images, networks,
 // devices and tethers at any time, changes live_max at any time, and leads a
-// word to the same source, or a path of a tether to the same text, by another
-// way at any time. A name that is above or below one that the realm holds is an
+// bind to the same end, a word to the same source, or a path of a tether to the
+// same text, by another way at any time. A name that is above or below one that the realm holds is an
 // exception: it changes where a path leads, and waits for the tasks that reach
 // the path. Any other change is made only while no task runs or starts in the
 // realm or below it. The root holds the words of images, networks and devices of the host, and the

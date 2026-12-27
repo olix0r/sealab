@@ -745,7 +745,7 @@ A kind whose client sends no warm-up has none.
    - The name is there with the protocol: the proxy serves the kind's address.
    - The variable is set, and the name is absent or has another protocol or none: the proxy ends with status 1 before the command starts, with one line that says what the maker of the realm must run.
      For an absent name, the line gives `sealab realm bind REALM --bind NAME=SOURCE`.
-     A bind of a held name to another source is refused while a task runs, and the proxy runs in a task of the realm, so for a name that a service of another protocol holds, the line says that the name is held by a service of another protocol, and says that the maker binds a service of the kind's protocol under another name and sets the variable to it.
+     A bind of a held name to another server is refused while a task runs, and the proxy runs in a task of the realm, so for a name that a service of another protocol holds, the line says that the name is held by a service of another protocol, and says that the maker binds a service of the kind's protocol under another name and sets the variable to it.
      When the service of the name does not answer, its entry has no protocol, and the line says that it is unavailable now, with the Linker's reason, and gives no bind.
      A command line holds `REALM`, never the realm's name: `GET /` gives the name from the host's root or its last part, and a maker that is a task of the realm above knows its child by the last part.
      The line says the realm in words, and says "of the root" of a name with a `/` alone.

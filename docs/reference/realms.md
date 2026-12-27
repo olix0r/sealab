@@ -110,7 +110,7 @@ Neither ever gives the name of a service of the host that the caller does not ho
 `sealab realm show NAME --json` of a realm directly below your own gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices`, `tethers` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
 `docs/realm-contract.md`, "What the maker gave", says which entries have none.
 
-What a left side is bound to changes only at `realm bind`, which binds it to a new right side while no task runs in the realm or in a realm below it (see "A change of a realm").
+What a left side is bound to changes only at `realm bind`, which binds it to a new right side while no task runs in the realm or in a realm below it, or at any time when the path ends where it did (see "A change of a realm").
 What a path of the host leads to is decided at each call: a server when the root binds the name, and else the service of the host's directory.
 
 ## The words of the root
@@ -464,6 +464,9 @@ A realm below follows what a name leads to now, because a record holds the sourc
 A call that only adds binds, attributes, images, networks, devices and tethers that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 A bind above or below another bind of the realm is an exception: it changes where a path leads.
 It waits as any other change does, while a task runs in the realm, or in a realm below that reaches the path.
+A call that gives a bind another source by which its path ends at the same server, or the same set, of the same realm is taken at any time too.
+`realm bind team --bind /git=/git/team` moves `/git` from `/git.team` so, when both names of the root lead to one daemon.
+Such a call waits when a realm above holds a longer bind below the old source or the new one, because that bind leads some paths elsewhere.
 A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
 So is a call that gives a path of a tether another source with the same text.
 A change of `--live` is taken at any time too.

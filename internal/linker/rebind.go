@@ -22,11 +22,11 @@ type change struct {
 	// held is the new held set of the realm and of each realm below it.
 	held map[*child]*held
 	// adds says that the change only adds names, attributes, images, networks,
-	// devices and tethers that the realm does not hold, or leads a word that
-	// it holds to the same source of the host, or a path of a tether to the
-	// same text, by another way, or changes live_max. Such a change waits for
-	// no task, but for an added name above or below another. Any other change
-	// waits for the tasks: see hindered.
+	// devices and tethers that the realm does not hold, or leads a bind to the
+	// same end, a word that it holds to the same source of the host, or a path
+	// of a tether to the same text, by another way, or changes live_max. Such a
+	// change waits for no task, but for an added name above or below another.
+	// Any other change waits for the tasks: see hindered.
 	adds bool
 	// same says that the change is no change: the call leaves the record as
 	// it is.
@@ -768,9 +768,11 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	// Each word of a realm below is a word of x, so words of x that keep their
 	// sources change no realm below. A tether that is added to x can
 	// add one below, through a prefix: see resolveBelow.
-	ch.adds = addsOnly(x.rec, rec) && w.extends(x.held.load().heldWords)
+	was := x.rec
+	was.Services = l.movedLocked(x, bound, rec.Services)
+	ch.adds = addsOnly(was, rec) && w.extends(x.held.load().heldWords)
 	if ch.adds {
-		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Attrs) == len(x.rec.Attrs) && len(rec.Own) == len(x.rec.Own) && rec.LiveMax == x.rec.LiveMax && equalWords(rec, x.rec)
+		ch.same = maps.Equal(rec.Services, x.rec.Services) && len(rec.Attrs) == len(x.rec.Attrs) && len(rec.Own) == len(x.rec.Own) && rec.LiveMax == x.rec.LiveMax && equalWords(rec, x.rec)
 	}
 	if !ch.same {
 		if err := l.checkBelowLocked(x.id, x.held.up, bound, x.held.load().bound); err != nil {
@@ -810,7 +812,74 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 
 // waitingChange says in the refusal of hindered which changes of a realm do
 // not wait.
-const waitingChange = "only a change that adds names, attributes, images, networks, devices or tethers, that leads a word to the same source or a path of a tether to the same text, or that changes live_max,"
+const waitingChange = "only a change that adds names, attributes, images, networks, devices or tethers, that leads a bind or a word to the same source or a path of a tether to the same text, or that changes live_max,"
+
+// movedLocked returns the binds of the record of x, each with the source that
+// next gives it when its path then leads to the same end. bound holds what x is
+// to hold. The caller holds l.mu.
+func (l *Linker) movedLocked(x *child, bound map[string]paths.Bind, next boundNames) boundNames {
+	out := maps.Clone(x.rec.Services)
+	proposed := l.proposedSet(bound, x.id, x.held.up)
+	for name, to := range out {
+		if source, ok := next[name]; ok && source != to {
+			before, known := l.endLocked(x.held, name)
+			if after, _ := l.endLocked(proposed, name); known && after == before {
+				out[name] = source
+			}
+		}
+	}
+	return out
+}
+
+// endLocked returns where the path name of the realm of h ends: the service of
+// the host, or for a local path what a call of it reaches, which is the realm,
+// the served name and what follows it, or the realm of a set. That is the same
+// for a local path from any realm. It returns false for a path that ends
+// nowhere, and for one that has a longer bind of a realm above below it: that
+// bind leads a part of its paths elsewhere. The caller holds l.mu.
+func (l *Linker) endLocked(h *heldSet, name string) (string, bool) {
+	r := h.tree().route(name)
+	if _, _, _, hidden := l.hiddenLocked(r); hidden {
+		return "", false
+	}
+	for _, s := range r.steps {
+		if s.Path.Local() {
+			break
+		}
+		at := strings.Join(s.Path.Parts(), "/")
+		for left := range r.sets[len(s.Realm)-1].load().bound {
+			if left != at && under(left, at) {
+				return "", false
+			}
+		}
+	}
+	end := r.target()
+	if !isToken(end) {
+		return end, end != ""
+	}
+	id, parts, spelled, named, _ := splitToken(end)
+	x := l.realms[id]
+	if id != RootRealm && x == nil {
+		return "", false
+	}
+	// The counts say where a daemon takes the path before a realm of its
+	// name: the same parts can reach two servers.
+	at := l.leadLocked(x, parts, spelled, named, false)
+	if !at.whole() {
+		return "", false
+	}
+	// A stopped daemon gives no realm and no served name. The rest gives both:
+	// the name is the part before it.
+	n := len(parts)
+	if !at.set {
+		n -= len(at.rest) + 1
+	}
+	realm, _ := l.walkLocked(x, parts[:n])
+	if id = RootRealm; realm != nil {
+		id = realm.id
+	}
+	return token(id, strings.Join(parts[n:], "/")), true
+}
 
 // nestedIn returns the left sides of next that had does not hold and that are
 // above or below one that it holds.

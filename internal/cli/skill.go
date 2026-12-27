@@ -178,8 +178,8 @@ A top-level realm takes the root's: on the host, `+"`sealab realm bind --image W
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
-`+"`sealab realm bind REALM`"+` adds service names, attributes and words, keeps a word's source, or changes `+"`--live`"+`, at any time.
-Nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below.
+`+"`sealab realm bind REALM`"+` adds names, attributes, words, moves a bind or word to the same source, or changes `+"`--live`"+`, at any time.
+Other changes need no running or starting task and no unstopped daemon in REALM or below.
 `+"`--exact`"+` replaces.
 Without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+` adds, and `+"`--exact`"+` replaces.
 `+"`sealab realm unbind REALM --image WORD`"+` takes one thing away.

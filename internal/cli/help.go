@@ -270,8 +270,9 @@ The realm is one that "sealab realm list" lists. Several realms take the change
 in order: one keeps it when a later one fails. --exact takes one NAME. Each
 option sets what it names. A change that adds names, images, networks, devices,
 attributes and tethers is taken at any time, but for a name above or below
-another one of the realm. So is one that leads a word to the same thing of the
-host. So is a change of --live. Any other is refused while a task runs or a
+another one of the realm. So is one that leads a bind to the same server or
+set by another SOURCE, or a word to the same thing of the host. So is a change
+of --live. Any other is refused while a task runs or a
 daemon is not stopped, at or below the realm, or when a realm below loses what
 it holds. With no NAME, it adds a name to the task's realm, or to the root on
 the host: SOURCE is REALM/.../NAME2, a path down to a realm that serves NAME2.

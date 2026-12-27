@@ -115,7 +115,7 @@ func TestABindAddsANetworkAtAnyTimeAndChangesNoneWhileATaskRuns(t *testing.T) {
 	} {
 		a := mustCall(t, root, "POST", realmSvc+"/Bind", body)
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-		if !strings.Contains(messageOf(a), "only a change that adds names, attributes, images, networks, devices or tethers, that leads a word to the same source or a path of a tether to the same text, or that changes live_max, is taken while a task runs") {
+		if !strings.Contains(messageOf(a), "only a change that adds names, attributes, images, networks, devices or tethers, that leads a bind or a word to the same source or a path of a tether to the same text, or that changes live_max, is taken while a task runs") {
 			t.Errorf("the refusal of %s is %q", body, messageOf(a))
 		}
 	}

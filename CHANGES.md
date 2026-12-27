@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a bind moves to another path of the same server while tasks run
+
+### New
+
+`sealab realm bind REALM --bind PATH=SOURCE` is taken while a task runs or a daemon is not stopped, at or below the realm, when PATH then leads to the same server as before by another SOURCE.
+A daemon that waits for its time does not hinder it, and keeps its time.
+The realm's record holds the new SOURCE.
+A change that leads PATH to another server is refused while a task runs or a daemon is not stopped, as before.
+
+### Going back
+
+Install the older version, and restart the Linker.
+A bind that moved stays as it is, and the older Linker refuses the next move while a task runs or a daemon is not stopped.
+
 ## 2026-12-27: a task that prints often costs the Runner less
 
 ### New

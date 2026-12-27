@@ -506,3 +506,173 @@ func TestABindWithTwoVolumesOfOneNameIsRefused(t *testing.T) {
 		wantSays(t, messageOf(a), "two volumes named data")
 	}
 }
+
+// twoNames gives the root two names of the daemon that serves inbox and one of
+// the daemon that serves other, and makes the realm team, which holds the first
+// as /git, and team/low, which holds it through team. It returns the id of team.
+func twoNames(t *testing.T) (f *rootFixture, team string) {
+	t.Helper()
+	f = newRootFixture(t)
+	root := rootCaller(f.l)
+	f.bind(t, f.server, "inbox", answering("inbox"))
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/git.svc":"./svc/inbox","/git/svc":"./svc/inbox","/git/other":"./svc/other"}}`)
+	team = newNamed(t, root, `{"name":"team","bind":{"/git":"/git.svc"}}`)
+	newNamed(t, root, `{"name":"team/low","bind":{"/git":"/git"}}`)
+	return f, team
+}
+
+// wantRecorded compares the source of the bind of name in the record of id.
+func wantRecorded(t *testing.T, l *Linker, id, name, want string) {
+	t.Helper()
+	if got, _ := readRecordMap(t, l, id)["services"].(map[string]any); got[name] != want {
+		t.Errorf("the record of %s binds %s to %v, want %s", id, name, got[name], want)
+	}
+}
+
+// A bind moves to another path of the same server while a task runs in the realm
+// or below it. The record holds the new path, and the calls of the tasks reach
+// the server. A move to another server, or to a path below the server, is
+// refused.
+func TestABindMovesToAPathOfTheSameServerWhileATaskRuns(t *testing.T) {
+	for _, realm := range []string{"team", "team/low"} {
+		f, team := twoNames(t)
+		root := rootCaller(f.l)
+		task := f.taskIn(t, realm)
+		for _, to := range []string{"/git/other", "/git.svc/sub", "/absent"} {
+			a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"team","bind":{"/git":"`+to+`"}}`)
+			if a.status == http.StatusOK || to != "/absent" && !strings.Contains(messageOf(a), waitingChange+" is taken while a task runs") {
+				t.Errorf("the move to %s answers %d %s", to, a.status, a.body)
+			}
+		}
+		wantRecorded(t, f.l, team, "git", "git.svc")
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"team","bind":{"/git":"/git/svc"}}`)
+		wantRecorded(t, f.l, team, "git", "/git/svc")
+		if got := pathSeen(t, mustCall(t, task, "POST", "/git/Call", `{}`)); got != "/inbox/Call" {
+			t.Errorf("the task in %s: the server saw %s", realm, got)
+		}
+	}
+}
+
+// The same rule holds while a daemon waits for its time, and the daemon keeps
+// that time.
+func TestABindMovesToAPathOfTheSameServerWhileADaemonWaits(t *testing.T) {
+	f, team := twoNames(t)
+	root := rootCaller(f.l)
+	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"tick","realm":"team/low","image":"img"`+cronEvery5+`}`)
+	next := func() any {
+		t.Helper()
+		return callOK(t, root, taskSvc+"/ShowDaemon", `{"daemon":"tick","realm":"team/low"}`)["next_at"]
+	}
+	before := next()
+	if m := refused(t, root, `{"realm":"team","bind":{"/git":"/git/other"}}`); !strings.Contains(m, "the daemon tick runs in the realm team/low") {
+		t.Errorf("the refusal is %q", m)
+	}
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"team","bind":{"/git":"/git/svc"}}`)
+	wantRecorded(t, f.l, team, "git", "/git/svc")
+	if after := next(); before == nil || after != before {
+		t.Errorf("the daemon starts next at %v, and before the move at %v", after, before)
+	}
+}
+
+// A bind that is below a server leads nowhere, so a move to a path through it
+// is a move to another end.
+func TestABindDoesNotMoveToAPathThroughABindBelowAServer(t *testing.T) {
+	f := lentBelowFixture(t)
+	f.realms(t, "o", "o/r")
+	f.daemonIn(t, "o/r", "u", "u")
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"o","bind":{"/s":"./r"}}`)
+	newNamed(t, f.root, `{"name":"o/g","bind":{"/m":"/s/t","/m/x":"/s/u","/n":"/s/u"}}`)
+	h := newNamed(t, f.root, `{"name":"o/g/h","bind":{"/p":"/n"}}`)
+	// The daemon makes a server of /m, above the bind of /m/x.
+	f.daemonIn(t, "o/r", "t", "t")
+	spawnIn(t, f.root, `{"realm":"o/g/h","image":"img"}`)
+	refused(t, f.root, `{"realm":"o/g/h","bind":{"/p":"/m/x"}}`)
+	wantRecorded(t, f.l, h, "p", "n")
+}
+
+// The end of a path is the realm and the name of its server, whichever realm the
+// local path starts at.
+func TestABindMovesBetweenBindsOfTwoRealmsThatLeadToOneServer(t *testing.T) {
+	f := newRootFixture(t)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"team","bind":{}}`)
+	newNamed(t, root, `{"name":"team/srv"}`)
+	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"team/srv","image":"img","serve":["git"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/git.root":"./team/srv/git"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"team","bind":{"/mine":"./srv/git","/theirs":"/git.root"}}`)
+	low := newNamed(t, root, `{"name":"team/low","bind":{"/g":"/mine"}}`)
+	spawnIn(t, root, `{"realm":"team/low","image":"img"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"team/low","bind":{"/g":"/theirs"}}`)
+	wantRecorded(t, f.l, low, "g", "theirs")
+}
+
+// A set can move to another path of the same realm. A longer bind of the realm
+// above, below one of the two paths, leads a path of the set elsewhere, so such
+// a move waits, to that path and from it.
+func TestABindOfASetMovesWhenNoLongerBindAboveTakesAPathOfIt(t *testing.T) {
+	f := newRootFixture(t)
+	root := rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/one":"./svc","/two":"./svc","/one.other":"./svc/other"}}`)
+	newNamed(t, root, `{"name":"team","bind":{"/one":"/one","/two":"/two","/three":"/one","/three/inbox":"/one.other"}}`)
+	low := newNamed(t, root, `{"name":"team/low","bind":{"/s":"/one"}}`)
+	spawnIn(t, root, `{"realm":"team/low","image":"img"}`)
+	refused(t, root, `{"realm":"team/low","bind":{"/s":"/three"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"team/low","bind":{"/s":"/two"}}`)
+	wantRecorded(t, f.l, low, "s", "two")
+	other := newNamed(t, root, `{"name":"team/other","bind":{"/s":"/three"}}`)
+	spawnIn(t, root, `{"realm":"team/other","image":"img"}`)
+	refused(t, root, `{"realm":"team/other","bind":{"/s":"/one"}}`)
+	wantRecorded(t, f.l, other, "s", "three")
+}
+
+// A call takes a daemon before a realm of the same name from the last part that
+// a local path writes. A realm above that writes a shorter path reaches another
+// server than one that writes the whole path, so no bind moves between the two
+// while a task runs.
+func TestABindDoesNotMoveToAServerThatAnotherSpellingReaches(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	f.realms(t, "r", "r/q", "team")
+	f.daemonIn(t, "r", "q", "q")
+	f.daemonIn(t, "r/q", "s", "s")
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/set":"./r","/direct":"./r/q/s"}}`)
+	for _, c := range []struct{ realm, from, to, sees string }{
+		{"team", "/set/q/s", "/direct", "r /q/s/Call"},
+		{"other", "/direct", "/set/q/s", "r/q /s/Call"},
+	} {
+		if c.realm != "team" {
+			f.realms(t, c.realm)
+		}
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"`+c.realm+`","bind":{"/p":"`+c.from+`"}}`)
+		task := f.taskIn(t, c.realm)
+		sees := func() {
+			t.Helper()
+			if a := mustCall(t, task, "POST", "/p/Call", `{}`); string(a.body) != c.sees {
+				t.Errorf("from %s, the call answers %d %s, want %s", c.from, a.status, a.body, c.sees)
+			}
+		}
+		sees()
+		a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"`+c.realm+`","bind":{"/p":"`+c.to+`"}}`)
+		if a.status != http.StatusBadRequest || !strings.Contains(messageOf(a), waitingChange+" is taken while a task runs") {
+			t.Errorf("the move from %s to %s answers %d %s", c.from, c.to, a.status, a.body)
+		}
+		sees()
+	}
+}
+
+// A stopped daemon is still the server of its path, so a bind moves to another
+// path of it, and not to a path of another stopped daemon.
+func TestABindMovesToAPathOfTheSameStoppedDaemon(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	f.realms(t, "r", "team")
+	for _, name := range []string{"q", "s"} {
+		f.daemonIn(t, "r", name, name)
+		callOK(t, root, taskSvc+"/StopDaemon", `{"realm":"r","daemon":"`+name+`"}`)
+	}
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/q":"./r/q","/set":"./r"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"team","bind":{"/p":"/q"}}`)
+	f.taskIn(t, "team")
+	refused(t, root, `{"realm":"team","bind":{"/p":"/set/s"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"team","bind":{"/p":"/set/q"}}`)
+}
