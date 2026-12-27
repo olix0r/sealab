@@ -55,10 +55,13 @@ func (e *podmanEnv) linkImage(t *testing.T, links map[string]string) string {
 			t.Fatal(err)
 		}
 	}
+	// podman imports no archive that names a path twice.
+	made := map[string]bool{}
 	for link, target := range links {
 		name := strings.TrimPrefix(link, "/")
 		for i, c := range name {
-			if c == '/' {
+			if c == '/' && !made[name[:i+1]] {
+				made[name[:i+1]] = true
 				write(&tar.Header{Typeflag: tar.TypeDir, Name: name[:i+1], Mode: 0o755})
 			}
 		}
