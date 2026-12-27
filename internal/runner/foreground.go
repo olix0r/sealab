@@ -31,9 +31,9 @@ var aliveEvery = time.Minute
 // output, as for Start.
 //
 // The answer ends in order when every pipe reads EOF, and when the task has
-// ended and no pipe holds a byte. It does not wait for EOF alone: a failed unit
-// stays loaded until a Stop resets it, so systemd's copy of each pipe's end
-// stays open. The Runner stops the task when the answer ends before the task
+// ended and no pipe holds a byte. It does not wait for EOF alone: the network's
+// unit of a task with tethers writes the log's pipe too, and it stops after the
+// task's unit. The Runner stops the task when the answer ends before the task
 // does, unless the Runner is closing or the answer ends in order. The Linker
 // stops it too, unless the Linker itself is stopping, and the second stop finds
 // the task stopped. When the Runner closes, the Linker's stop after the cut
@@ -112,9 +112,9 @@ func (r *Runner) startForeground(w http.ResponseWriter, req *http.Request) {
 	// The copy of the input ends before the handler returns, and after the
 	// stop of letGoOfWrite below: a read that fails ends the request's
 	// context, and the last frames still need their write. A write that
-	// waits ends by a deadline in the past: systemd keeps a copy of the pipe's
-	// end of reading, so the write does not fail by itself. A read of the
-	// body that waits ends by a deadline too.
+	// waits ends by a deadline in the past: while the task's unit runs, systemd
+	// keeps a copy of the pipe's end of reading, so the write does not fail by
+	// itself. A read of the body that waits ends by a deadline too.
 	broke := make(chan struct{})
 	copied := make(chan struct{})
 	go func() {

@@ -180,8 +180,8 @@ func wantEnd(t *testing.T, resp *http.Response) {
 }
 
 // A byte that the unit writes reaches the answer as it comes, and the answer
-// ends in order when the unit has ended, also while systemd's copy of each
-// pipe stays open: a failed unit stays loaded.
+// ends in order when the unit has ended, also while a copy of each pipe's end of
+// writing stays open.
 func TestStartForegroundAnswersWhatTheUnitWritesAndEndsWithTheUnit(t *testing.T) {
 	for _, end := range []string{"inactive", "failed"} {
 		t.Run(end, func(t *testing.T) {

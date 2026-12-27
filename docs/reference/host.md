@@ -31,7 +31,6 @@ It appends each byte to the file, with mode 0600, and frees the blocks before th
 It runs while the Runner is down.
 A write that fails, as on a full disk, drops its bytes, and the task goes on.
 It ends by itself when the pipe has no writer left, also when the task's unit failed to start.
-systemd can keep the pipe of a task whose unit failed, and the logger of such a task then stays until a stop of its realm's slice, as at the task's removal.
 A stop of the slice ends the task first, and gives the logger 2 seconds to write what the pipe holds.
 What the logger itself says goes to the journal: `journalctl --user -u sealab-log-ID` shows it.
 The journal holds no log of a task and none of its standard output.

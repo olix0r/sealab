@@ -346,20 +346,19 @@ func TestAFollowOfStderrOfALogWithNoFileReadsItFromTheStart(t *testing.T) {
 	wantCleanEnd(t, m, resp, "")
 }
 
-// The logger of a task that failed can stay: systemd keeps the pipe of a failed
-// unit. The follow ends logGrace after it first finds the task ended.
-func TestAFollowOfStderrEndsWhenTheLoggerStaysAfterTheTask(t *testing.T) {
-	grace := logGrace
-	t.Cleanup(func() { logGrace = grace })
-	logGrace = 3 * followPoll
+// A follow of the log of a task that ended goes on while the logger's unit is
+// listed as active, and ends when the unit is gone.
+func TestAFollowOfStderrOfAnEndedTaskEndsWhenTheLoggerIsGone(t *testing.T) {
 	_, m, sock, out := logRunner(t, 0)
+	m.over.Store(true)
 	appendLog(t, out, "a.log", "one\n")
 	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
 	read("one\n")
-	m.over.Store(true)
-	if got, err := io.ReadAll(resp.Body); err != nil || len(got) != 0 {
-		t.Fatalf("the rest %q and %v, want a clean end", got, err)
-	}
+	// Some polls of the follow pass while the unit is listed.
+	time.Sleep(5 * followPoll)
+	appendLog(t, out, "a.log", "two\n")
+	read("two\n")
+	wantCleanEnd(t, m, resp, "")
 }
 
 // A free of blocks below a follow's position takes nothing from the follow.

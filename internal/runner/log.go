@@ -35,10 +35,6 @@ const (
 	factsSuffix = ".facts"
 )
 
-// logGrace bounds how long a follow waits for a logger's unit after its first
-// look that finds the task ended. It is a variable so that a test can lower it.
-var logGrace = 5 * time.Second
-
 // readLog reads a part of the file of a log. A test replaces it to free blocks
 // while the Runner reads.
 var readLog = (*os.File).ReadAt
@@ -96,10 +92,7 @@ func (o *outputs) logNames(id string) []string {
 }
 
 // startLogger starts the unit that appends input to one log of the task id, in
-// slice. systemd keeps the unit of a task that failed until the task's removal,
-// with its copy of the pipe, so the task's logger stays until then: one process,
-// and a second one for a task with tethers, which count in the bound on the
-// processes of the task's realm.
+// slice.
 func (r *Runner) startLogger(ctx context.Context, unit, slice, id, stream string, input *os.File) error {
 	path, _ := r.outputs().logPath(id, stream)
 	argv := []string{r.SealabTether, "log", "--keep", strconv.Itoa(LogKeep), path}
@@ -246,19 +239,13 @@ func lastLines(b []byte, n int64) []byte {
 
 // logGrows returns the one question that a follow of a log asks: whether the
 // log that the logger unit writes can still grow. It can until the task has
-// ended and the unit no longer runs. systemd can keep the pipe of a task whose
-// unit failed, and the logger then stays. So the log counts as whole also
-// logGrace after the first call that finds the task ended, which can be long
-// after the task's end.
+// ended and the unit no longer runs. The logger ends by itself, when its pipe
+// has no writer left, so the question has no time bound.
 func (r *Runner) logGrows(ctx context.Context, end *ending, unit string) func() (bool, error) {
-	var since time.Time
 	return func() (bool, error) {
 		ended, err := end.ended()
 		if err != nil || !ended {
 			return true, err
-		}
-		if since.IsZero() {
-			since = time.Now()
 		}
 		units, err := r.Manager.List(ctx, unit)
 		if err != nil {
@@ -266,7 +253,7 @@ func (r *Runner) logGrows(ctx context.Context, end *ending, unit string) func() 
 		}
 		for _, u := range units {
 			if u.Active != "inactive" && u.Active != "failed" {
-				return time.Since(since) < logGrace, nil
+				return true, nil
 			}
 		}
 		return false, nil

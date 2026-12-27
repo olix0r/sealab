@@ -68,7 +68,7 @@ type fakeManager struct {
 	loggerErr error
 	// stderrs holds a copy of the standard error that each unit got when
 	// keepStderr is set, so that a test writes where the task would. The
-	// copy stays open, as systemd's does.
+	// copy stays open, as systemd's does while the unit runs.
 	keepStderr bool
 	stderrs    map[string]*os.File
 	// usage answers Usage for the units that it holds; usageReads lists

@@ -240,8 +240,8 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 		{"TimeoutStopUSec", dbus.MakeVariant(uint64(stopStepTimeout / time.Microsecond))},
 	}
 	if cmd.Output != "" || cmd.Stdout != nil {
-		// systemd keeps each descriptor for the life of the unit and gives
-		// it to each command of the unit: the descriptor of Command.Output
+		// systemd keeps each descriptor until the unit ends and gives it
+		// to each command of the unit: the descriptor of Command.Output
 		// as standard output, or Command.Stdout when it is set. When
 		// Stderr is empty, both streams go to standard output. The file is
 		// open with O_APPEND, so every write lands at the end, in the order
