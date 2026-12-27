@@ -38,6 +38,7 @@ The change is the text after this file.
 - Before you end, run `gofmt -l .`, `go vet ./...` and `go test ./...`.
   Some tests skip in a realm, because they need systemd and podman.
   Say which packages your change touches that such tests cover.
+  When the change's text names an image word in which its checks run, run them in a task of that image: they take the place of the checks of Go in these rules.
 - You cannot fetch a Go module from the network.
   When your realm has the volume `gomod`, it holds the modules that the operator filled, and `go get MODULE@VERSION` adds one of them.
   For a module or a version that the volume lacks, `go` names a file that is not there below `/vol/gomod`: say which module and version you need, and stop.

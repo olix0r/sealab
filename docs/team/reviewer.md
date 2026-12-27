@@ -32,6 +32,7 @@ With the two ids in place of the two words:
    Where the change moves what the code takes and what it refuses, try the cases against the code before and after: the value absent, right, wrong, and malformed.
    Say what is now taken that was refused, and the reverse.
 4. Run `gofmt -l .`, `go vet ./...` and `go test ./...`.
+   When the change's text names an image word in which its checks run, run those checks in a task of that image, in place of these of Go.
 5. Do the documents say what is so after the change?
    Read each changed entry whole, and not its changed lines alone: `README.md`, the files of `docs/reference`, `docs/realm-contract.md`, and the help texts.
    A change that an operator must know, or can use, has its entry in `CHANGES.md` in the same commit: a missing or a false entry makes a REPAIR.

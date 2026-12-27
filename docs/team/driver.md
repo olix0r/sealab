@@ -78,6 +78,9 @@ Where this file gives a name, a path or a number, this file holds.
    - it has the variables `ANTHROPIC_MODEL=claude-opus-5-6` and `CLAUDE_CONFIG_DIR=/vol/trace`;
    - it starts its tasks in `/vol/src/ws/NAME-review`, a new jj workspace that stands on COMMIT: `jj workspace add --revision COMMIT /vol/src/ws/NAME-review`, run in the repository.
 
+   When the change's text names an image word in which its checks run, the realms `work` and `review` each get `/sys/task`, that image word, and each tether and variable that the text names for it.
+   This holds over the lists of the two realms.
+
    A reviewer can take up to 40 minutes.
    Its review is its last message.
    Its standard error holds its log: do not read it unless the task gave no review.
@@ -96,7 +99,7 @@ Where this file gives a name, a path or a number, this file holds.
    Its label is `reviewer2`.
    It keeps the realm's workspace and the realm's variables, as the repair keeps the worker's.
    Before you start it, run `jj new` with the new commit's id in `/vol/src/ws/NAME-review`, so that the workspace stands on the new commit.
-   Its brief is the reviewer's brief with the same BASE and the new commit, and then the findings of the review before it, to check each.
+   Its brief is the reviewer's brief with the same BASE and the new commit, then the repair's report, whole, after the line "The repair's report:", and then the findings of the review before it, to check each.
    One round of repair, and no more, and the repair is reviewed.
 
 5. **The branch BRANCH is at the remote,** at the last commit of the change that has a message.
@@ -114,6 +117,7 @@ Where this file gives a name, a path or a number, this file holds.
 ## Rules
 
 - Rewrite no commit of a worker while its task runs.
+- Fold no commit, also when the change's text asks for one commit: the one who merges folds the commits.
 - Do not run the tests yourself, and do not repair the change yourself.
 - Give a worker and a reviewer their brief whole.
   Add what this file names, and leave nothing out.
@@ -131,7 +135,7 @@ Your last message is the report, whole, and nothing else: the one who started yo
 
 - The first line: PASS; or OPEN FINDINGS, with the last review's findings; or NO BRANCH, and why.
   When findings are repaired and no further review is asked, the first line is `REPAIRED, no further review`, with the count of findings.
-- The branch and its commit, or why there is none.
+- The branch and each commit of the change, or why there is no branch.
 - Each agent that you started: its realm, its label, and how it ended.
 - What each reviewer found, and what the worker did about it.
 - What no agent could test in a realm.
