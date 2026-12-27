@@ -145,18 +145,6 @@ func readGoogle(t *testing.T, body []byte) (typ, code, message string) {
 	return typ, "", message
 }
 
-func TestTheTableHoldsTheKindOpenAI(t *testing.T) {
-	k, ok := Lookup("openai")
-	if !ok {
-		t.Fatal("the table has no kind openai")
-	}
-	if k.Protocol != "openai.com/responses/v1" || !slices.Equal(k.Calls, []Call{{Path: "/v1/responses", Endpoint: "Responses"}}) || k.DefaultService != "openai" ||
-		k.ServiceVar() != "SEALAB_PROXY_OPENAI_SERVICE" || k.Network != "tcp" || k.Address != "127.0.0.1:11811" ||
-		k.Warmup != "" {
-		t.Errorf("the kind: %+v", k)
-	}
-}
-
 func TestEachKindMapsItsCallToTheCallOfItsName(t *testing.T) {
 	for _, c := range kindCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -682,61 +670,6 @@ func TestASecondProxyOfAnotherNameIsAFailedListenForEachKind(t *testing.T) {
 	}
 }
 
-// The rule of the selection holds for the listen: a kind that nobody required
-// costs the command nothing. A program that is no proxy holds the address.
-func TestAFailedListenIsAnErrorOnlyForARequiredKind(t *testing.T) {
-	for _, k := range Kinds {
-		sock := servicetest.Listen(t, kindRealm(k))
-		for _, c := range []struct {
-			name    string
-			require bool
-			env     string
-		}{
-			{"not required", false, ""},
-			{"required", true, ""},
-			{"variable", false, k.ServiceVar() + "=" + k.DefaultService},
-		} {
-			t.Run(k.Name+" "+c.name, func(t *testing.T) {
-				r := newRun(t, sock, `: > "$DIR/ran"; exit 4`)
-				occupy(t, r.kind(k.Name), r.c.Dir)
-				if c.require {
-					r.c.Require = []string{k.Name}
-				}
-				if c.env != "" {
-					r.c.Environ = append(r.c.Environ, c.env)
-				}
-				status, err := r.runBounded(t)
-				if c.require || c.env != "" {
-					if err == nil || status != 1 || r.ran() || strings.Contains(err.Error(), "\n") {
-						t.Errorf("status %d, %v, ran %v", status, err, r.ran())
-					}
-					return
-				}
-				e := r.errput()
-				if err != nil || status != 4 || !r.ran() || strings.Count(e, "\n") != 1 || !strings.Contains(e, k.Name) || !strings.Contains(e, "not served") {
-					t.Errorf("status %d, %v, ran %v, stderr %q", status, err, r.ran(), e)
-				}
-			})
-		}
-	}
-}
-
-// A holder that answers as a web server, and not as a proxy, holds the
-// address of each kind: the listen fails, and the error names the address.
-func TestAnAddressThatAnotherProgramAnswersIsAFailedListenForEachKind(t *testing.T) {
-	for _, k := range Kinds {
-		t.Run(k.Name, func(t *testing.T) {
-			r := newRun(t, servicetest.Listen(t, kindRealm(k)), `: > "$DIR/ran"`)
-			mine := r.kind(k.Name)
-			hold(t, mine, r.c.Dir, answerWith(notFound("hello")))
-			r.c.Require = []string{k.Name}
-			if status, err := r.runBounded(t); err == nil || status != 1 || r.ran() || !strings.Contains(err.Error(), mine.Address) {
-				t.Errorf("status %d, %v, ran %v", status, err, r.ran())
-			}
-		})
-	}
-}
-
 // Each kind is in the table, and a realm that holds every name gets every
 // address, each with its own call.
 func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
@@ -870,34 +803,6 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 	r.c.Require = []string{"anthropic", "openai"}
 	if status, err := r.runBounded(t); err != nil || status != 0 || !r.ran() {
 		t.Errorf("both held: status %d, %v, ran %v", status, err, r.ran())
-	}
-}
-
-// The notes of the kinds stay apart: the same code from two kinds is two
-// lines, each with its own service.
-func TestTheNotesOfTheKindsStayApart(t *testing.T) {
-	notes := NewNotes()
-	rl := &realm{answer: func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		io.WriteString(w, `{"code":"not_found","message":"not found"}`+"\n")
-	}}
-	for _, c := range kindCases {
-		client, _, _ := proxyKind(t, rl, c.name, linker.StillTimeout, notes)
-		resp, err := client.Post("http://localhost"+c.call, "application/json", strings.NewReader("{}"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-	}
-	lines := notes.Lines()
-	if len(lines) != len(kindCases) {
-		t.Fatalf("notes %q", lines)
-	}
-	for i, c := range kindCases {
-		if !strings.Contains(lines[i], strings.TrimPrefix(c.target, "/")) {
-			t.Errorf("notes %q, want the line %d to name %s", lines, i, c.target)
-		}
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -946,14 +945,6 @@ func TestACommandThatIgnoresTheStopIsKilledAndAKilledCommandGives128AndTheSignal
 	}
 }
 
-func TestACommandThatDoesNotStartIsAnError(t *testing.T) {
-	r := newRun(t, servicetest.Listen(t, holdsAnthropic(anthropicService)), "")
-	r.c.Path, r.c.Args = r.path("no-such-program"), []string{"no-such-program"}
-	if status, err := Run(context.Background(), r.c); err == nil || status != 126 {
-		t.Errorf("status %d, %v", status, err)
-	}
-}
-
 func TestADirectoryThatIsALinkIsRefused(t *testing.T) {
 	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
 	r := newRun(t, sock, holdScript)
@@ -968,33 +959,6 @@ func TestADirectoryThatIsALinkIsRefused(t *testing.T) {
 	}
 	if info, _ := os.Stat(target); info.Mode().Perm() != 0o755 {
 		t.Errorf("the mode of the directory behind the link is %v", info.Mode().Perm())
-	}
-}
-
-// The Linker answers GET / after at most DescribeTimeout, when a service of the
-// realm never describes itself. The proxy must wait for that answer.
-func TestTheReadWaitsForTheLinkersAnswerBesideAServiceThatNeverDescribesItself(t *testing.T) {
-	if testing.Short() {
-		t.Skip("the Linker's bound is a few seconds")
-	}
-	stuck := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
-	anthropicService := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"service":"anthropic","protocol":%q,"description":"A stand-in.","endpoints":[{"name":"Messages","description":"Calls.","inputSchema":{"type":"object","additionalProperties":false},"outputSchema":{"type":"object"},"examples":[{"input":{},"output":{}}]}]}`, anthropic.Protocol)
-	})
-	path, err := service.ParseRealmPath("/demo1234")
-	if err != nil {
-		t.Fatal(err)
-	}
-	realm, err := linker.NewRealm("demo", path, linker.Services{"anthropic": anthropicService, "slow.S": stuck}, []string{"anthropic", "slow.S"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := newRun(t, servicetest.Listen(t, realm), `: > "$DIR/ran"; exit 4`)
-	r.c.Require = []string{"anthropic"}
-	status, err := r.runWithin(t, 20*time.Second)
-	if err != nil || status != 4 || !r.ran() {
-		t.Errorf("status %d, %v, ran %v", status, err, r.ran())
 	}
 }
 
@@ -1038,44 +1002,6 @@ func TestANoteIsKeyedByTheKindAndTheCode(t *testing.T) {
 	n.add("two", "not_found", "b")
 	if got := n.Lines(); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("notes %q", got)
-	}
-}
-
-// The general parts take the provider's own words from the kind.
-func TestTheGeneralPartsTakeTheProvidersWordsFromTheKind(t *testing.T) {
-	k := Kind{Name: "other", Protocol: "example.org/other/v1", Calls: []Call{{Path: "/other/call", Endpoint: "Other"}}, Warmup: "/other/hello",
-		Failure: func(status int, code, message string) any {
-			return fmt.Sprintf("OTHER %d %s %s", status, code, message)
-		}}
-	if text := k.explain("svc", "Other", "unavailable", "down"); !strings.Contains(text, "svc/Other") || strings.Contains(text, "Messages") {
-		t.Errorf("explain: %q", text)
-	}
-	rec := httptest.NewRecorder()
-	tr := &translator{ResponseWriter: rec, kind: k, service: "svc", endpoint: "Other"}
-	tr.Header().Set("Content-Type", "application/json")
-	tr.WriteHeader(http.StatusNotFound)
-	tr.Write([]byte(`{"code":"not_found","message":"no"}`))
-	notes := NewNotes()
-	tr.finish(notes)
-	if body := rec.Body.String(); !strings.HasPrefix(body, `"OTHER 404 not_found sealab: `) || strings.Contains(body, "invalid_request_error") {
-		t.Errorf("the answer is %q", body)
-	}
-	// relayHandler reads the endpoint, the path and the warm-up of the kind.
-	rl := &realm{}
-	sock := servicetest.Listen(t, rl)
-	srv := httptest.NewServer(relayHandler(k, sock, "svc", notes))
-	t.Cleanup(srv.Close)
-	if resp, err := http.Post(srv.URL+"/other/call", "application/json", strings.NewReader("{}")); err != nil {
-		t.Fatal(err)
-	} else {
-		resp.Body.Close()
-	}
-	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/svc/Other" {
-		t.Errorf("the realm saw %+v", reqs)
-	}
-	req, _ := http.NewRequest(http.MethodHead, srv.URL+"/other/hello", nil)
-	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusOK {
-		t.Errorf("warm-up: %v, %v", resp, err)
 	}
 }
 

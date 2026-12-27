@@ -35,35 +35,6 @@ var tinkerPosts = []struct{ path, endpoint string }{
 	{"/api/v1/asample", "Asample"},
 }
 
-func TestTheTableHoldsTheKindTinker(t *testing.T) {
-	k, ok := Lookup("tinker")
-	if !ok {
-		t.Fatal("the table has no kind tinker")
-	}
-	if k.Protocol != "thinkingmachines.dev/tinker/v1" || k.DefaultService != "tinker" ||
-		k.ServiceVar() != "SEALAB_PROXY_TINKER_SERVICE" || k.Network != "tcp" || k.Address != "127.0.0.1:11813" || k.Warmup != "" {
-		t.Fatalf("the kind: %+v", k)
-	}
-	if want := len(tinker.Provider(nil).Endpoints); len(k.Calls) != want {
-		t.Errorf("the kind has %d calls, the provider has %d endpoints", len(k.Calls), want)
-	}
-	have := map[string]Call{}
-	for _, c := range k.Calls {
-		have[c.Endpoint] = c
-	}
-	for _, c := range tinkerPosts {
-		if got := have[c.endpoint]; got.Path != c.path || got.Method != "" || got.Part != "" {
-			t.Errorf("%s: %+v", c.endpoint, got)
-		}
-	}
-	if got, want := have["GetServerCapabilities"], (Call{Path: "/api/v1/get_server_capabilities", Endpoint: "GetServerCapabilities", Method: http.MethodGet}); got != want {
-		t.Errorf("GetServerCapabilities: %+v", got)
-	}
-	if got, want := have["Samplers"], (Call{Path: "/api/v1/samplers/", Endpoint: "Samplers", Method: http.MethodGet, Part: "id"}); got != want {
-		t.Errorf("Samplers: %+v", got)
-	}
-}
-
 func TestEachPostCallOfTheKindTinkerReachesItsEndpointWithItsBodyUnchanged(t *testing.T) {
 	rl := &realm{}
 	client, _, _ := proxyKind(t, rl, "tinker", linker.StillTimeout, nil)

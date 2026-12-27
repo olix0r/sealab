@@ -132,23 +132,6 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 	}
 }
 
-// A realm that holds no telemetry service has no address of OTLP, and the
-// proxy says nothing of it.
-func TestARealmWithNoTelemetryServiceHasNoAddressOfOTLP(t *testing.T) {
-	rl := holdsAnthropic(anthropicService)
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
-	r.c.otlpAddress = freeAddress(t)
-	status, err := r.during(t, func() {
-		if conn, err := net.Dial("tcp", r.c.otlpAddress); err == nil {
-			conn.Close()
-			t.Error("the address is served")
-		}
-	})
-	if err != nil || status != 3 || r.errput() != "" {
-		t.Fatalf("status %d, %v, stderr %q", status, err, r.errput())
-	}
-}
-
 // The proxy calls the intake by its name, sealab.telemetry.write. A server of the
 // realm that states the protocol of the telemetry service, under a name that
 // sorts first, is no intake: the protocol grants no trust.

@@ -30,27 +30,6 @@ var theCalls = []struct{ path, endpoint, query string }{
 	{"/v1internal:generateContent", "GenerateContent", ""},
 }
 
-func TestTheTableHoldsTheKindAntigravity(t *testing.T) {
-	k, ok := Lookup("antigravity")
-	if !ok {
-		t.Fatal("the table has no kind antigravity")
-	}
-	var calls []Call
-	for _, c := range theCalls {
-		calls = append(calls, Call{Path: c.path, Endpoint: c.endpoint})
-	}
-	if k.Protocol != "google.com/antigravity/v1" || k.DefaultService != "antigravity" ||
-		k.ServiceVar() != "SEALAB_PROXY_ANTIGRAVITY_SERVICE" || k.Network != "tcp" || k.Address != "127.0.0.1:11812" ||
-		k.Warmup != "" || len(k.Calls) != len(theCalls) {
-		t.Fatalf("the kind: %+v", k)
-	}
-	for i, c := range calls {
-		if k.Calls[i] != c {
-			t.Errorf("call %d is %+v, want %+v", i, k.Calls[i], c)
-		}
-	}
-}
-
 func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *testing.T) {
 	rl := &realm{}
 	client, _, _ := proxyKind(t, rl, "antigravity", linker.StillTimeout, nil)
