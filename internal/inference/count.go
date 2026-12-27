@@ -324,20 +324,7 @@ func sum(parts ...count) count {
 func (c *countReader) Result() ([]service.Fact, string) {
 	k := c.counts
 	if c.form == CountMessages && k[kInput].ok {
-		sum := k[kInput].v
-		for _, extra := range []count{k[kCacheRead], k[kCacheWrite]} {
-			if extra.bad {
-				k[kInput].ok = false
-			}
-			if extra.ok {
-				if sum > 1<<63-1-extra.v {
-					k[kInput].ok = false
-					break
-				}
-				sum += extra.v
-			}
-		}
-		k[kInput].v = sum
+		k[kInput] = sum(k[kInput], k[kCacheRead], k[kCacheWrite])
 	}
 	if c.form == CountGemini {
 		// The cache read is a part of promptTokenCount already.
