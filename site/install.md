@@ -61,11 +61,15 @@ A task can then run any image, and the root has the word `sealab` for the image 
 ## With a Nix profile
 
 On a host with Nix and its features `nix-command` and `flakes`, a profile takes the place of the script, and `sealab host install` takes the images from it.
+A host of NixOS takes the module below.
 ```
-nix profile install git+https://tangled.org/olix0r.net/sealab
+nix profile add github:olix0r/sealab/stable
 loginctl enable-linger
 sealab host install
 ```
+
+`stable` is the branch of the newest release, and an upgrade follows it.
+A tag in its place, as in `github:olix0r/sealab/v0.1.0`, keeps the profile at that version.
 
 ## With the Nix module
 
@@ -73,7 +77,7 @@ The module of home-manager states sealab in your configuration, and a switch ins
 Set linger once, with `loginctl enable-linger`.
 Add the input and the module to the flake of your home-manager configuration:
 ```
-inputs.sealab.url = "git+https://tangled.org/olix0r.net/sealab";
+inputs.sealab.url = "github:olix0r/sealab/stable";
 
 modules = [ sealab.homeModules.default { services.sealab.enable = true; services.sealab.sealabImage = true; } ];
 ```
@@ -147,7 +151,7 @@ sealab task run --realm reef agent -- claude 'What can you reach from here?'
 An agent of the host can do it: give it the task "Upgrade sealab, as `sealab skill upgrade` says."
 
 By hand, keep your version, OLD, and the list of its changes, before you get the new one.
-With a Nix profile, run `nix profile upgrade --all` in place of the script.
+With a Nix profile, run `nix profile upgrade --refresh sealab` in place of the script.
 ```
 sealab version
 sealab skill changes > ~/sealab-changes
@@ -197,7 +201,7 @@ rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/outp
 
 Your secrets, your images in podman, your volumes and the state of each service, such as the telemetry store, stay: the state is in `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/services`.
 Remove by hand what you no longer need.
-With a Nix profile, `nix profile remove` takes the place of the two `rm` lines of `~/.local`.
+With a Nix profile, `nix profile remove sealab` takes the place of the two `rm` lines of `~/.local`.
 With the Nix module, remove each realm, and then switch to a configuration without the module, in place of `sealab host uninstall` and those two lines.
 What runs keeps running after that switch: boot again, or run `systemctl restart user@UID.service` as root with your user id, which ends all else that your user runs too.
 Do not stop the units before the switch, and at the end run the last `rm` line, and remove `${XDG_STATE_HOME:-$HOME/.local/state}/sealab-nix` too.

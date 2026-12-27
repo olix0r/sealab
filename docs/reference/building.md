@@ -175,7 +175,7 @@ nix run . -- help
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package `sealab` holds the binary and the link `git-remote-sealab`.
-The default package is a whole install, as an archive of a release holds it, for a profile (`docs/reference/install.md`, "With a profile"), so `nix run` of it builds all of that first.
+The default package is a whole install, with all that `sealab host install` needs, for a profile (`docs/reference/install.md`, "With a profile"), so `nix run` of it builds all of that first.
 It holds `bin/sealab`, `bin/sealab-tether`, `bin/sealab-bridge`, `bin/git-remote-sealab`, and `sealab.oci.tar` and `telemetry.oci.tar` in `share/sealab/VERSION`, where VERSION is what `sealab version` of that build prints.
 The two files are OCI archives of the images of the packages `sealab-image` and `svc-telemetry-image`, with the names `localhost/sealab:VERSION` and `localhost/sealab-svc-telemetry:VERSION`.
 The package `sealab-tether` holds the program that writes the log of each task and makes the network of a task with tethers, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Tethers").

@@ -542,7 +542,7 @@ in
     inherit sealab sealab-tether;
     rasta = lib.warn "sealab: the package `rasta` has the name `sealab-tether` now" sealab-tether;
     sealab-bridge = bridge;
-    # A whole install, as an archive of a release holds it: the programs, and
+    # A whole install, for `sealab host install`: the programs, and
     # the images that `sealab host install` loads, in share/sealab/VERSION.
     # The command finds that directory by the real path of its binary, so
     # `bin/sealab` is a file of this package and no link to another one.

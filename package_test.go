@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The default package of the flake holds what an archive of a release holds,
-// at the paths where "sealab host install" looks for it. The command finds the
+// The default package of the flake holds what "sealab host install" needs,
+// at the paths where that command looks for it. The command finds the
 // images by the real path of its binary, so the binary is a file of the
 // package and no link to another path of the store.
 func TestTheDefaultPackageOfNixHoldsAWholeInstall(t *testing.T) {
@@ -20,6 +20,7 @@ func TestTheDefaultPackageOfNixHoldsAWholeInstall(t *testing.T) {
 	}
 	nix := read("nix/packages.nix")
 	for _, s := range []string{
+		"    default = pkgs.runCommand \"sealab-install-",
 		"install -D -m 0755 ${sealab}/bin/sealab $out/bin/sealab\n",
 		"ln -s sealab $out/bin/git-remote-sealab\n",
 		"ln -s ${sealab-tether}/bin/sealab-tether $out/bin/sealab-tether\n",
@@ -34,7 +35,9 @@ func TestTheDefaultPackageOfNixHoldsAWholeInstall(t *testing.T) {
 			t.Errorf("nix/packages.nix lacks %q", s)
 		}
 	}
-	if flake := read("flake.nix"); strings.Contains(flake, "default = named;") {
-		t.Error("flake.nix gives the program alone as the default package on x86_64-linux")
+	for _, s := range []string{" default = named;", " default = packages.sealab;"} {
+		if strings.Contains(read("flake.nix"), s) {
+			t.Errorf("flake.nix has %q: the default package is the program alone", s)
+		}
 	}
 }

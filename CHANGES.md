@@ -10,6 +10,28 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: the flake's default package is a whole install
+
+### New
+
+The default package holds what `sealab host install` needs: `sealab`, `sealab-tether`, `sealab-bridge` and the images of sealab and the telemetry service.
+It also holds the link `git-remote-sealab`, as before.
+After `nix profile add github:olix0r/sealab/stable`, `sealab host install` sets sealab up.
+The Runner's unit then names `sealab-tether` by its path in the profile, which stays through an update.
+Before, the default package was the program alone, so `nix run` of it now builds the other programs and the two images first.
+The package `sealab` of the flake is the program alone.
+
+### Do
+
+Nothing, for an install by hand or with the module.
+Before an update with the module, ask the new version in your flake's directory with `sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`, which builds the program alone.
+With a profile, take the steps of `sealab skill upgrade`, "From a Nix profile".
+For the program alone in a profile, take the package `sealab`, as in `nix profile add github:olix0r/sealab/stable#sealab`.
+
+### Going back
+
+In an older version the default package is the program alone, and it has no `sealab host install`.
+
 ## 2026-12-27: `sealab host install` sets sealab up on a host, from the files of a release
 
 ### New
@@ -31,7 +53,6 @@ It refuses a unit file of one of its names that it did not write or that changed
 It refuses while a task of a realm runs, and names the realm.
 Wait for the task, or stop it with `sealab task stop`, and stop the daemon of a daemon's task with `sealab daemon stop`.
 `sealab skill upgrade` gives the steps of an update for such an install.
-The flake's default package holds the same files, so after `nix profile add github:olix0r/sealab/stable` the same command sets sealab up, and the Runner's unit names `sealab-tether` by its path in the profile, which stays through an update.
 
 ### Do
 
@@ -389,7 +410,7 @@ The steps "By hand" say how to find the binary, the images, the units and the da
 
 Before you build, keep the list of the installed binary: `sealab skill changes > FILE`.
 Then ask the new binary: `bin/sealab skill upgrade - < FILE`.
-With Nix, one line does both: `sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`.
+With Nix, one line does both: `sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`.
 
 ### Going back
 
