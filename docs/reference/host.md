@@ -94,7 +94,7 @@ With a `lines` above 0, it gives at most that many last lines, so that `task lis
 The Runner reads the file itself, from the first byte that `lseek` with `SEEK_DATA` gives.
 The host keeps the last 16 MiB of each log until the task is removed.
 A Runner with a larger limit than the one that freed a file keeps no byte of a hole: the kept prefix of `<id>` ends at its first hole.
-While a task that appends to its file prints fast, the file can pass the limit by a small part for a moment.
+While a task that appends to its file prints fast, the file can pass the limit for a moment, by about 40 MB when the task prints 1.4 GB a second.
 A Runner that is down loses no byte and stops no task, and such a file grows on the disk until it starts again.
 A task of `task run` without `--detach` is the exception: a stop of the Runner cuts its call, and the Linker then stops the task.
 Such a task that prints fast on standard output while the Runner is down can fill the disk: this is a known limit of the design.

@@ -9,6 +9,23 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a task that prints often costs the Runner less
+
+### New
+
+The Runner looks at the files of its output directory at most about 50 times a second while tasks print, where it looked up to about 1,000 times.
+On a host with 593 files there, a task that prints often costs the Runner a few hundredths of a processor, where it cost up to 0.4.
+An attached task, or a task that an older Runner started, can hold about 40 MB of its result on the disk past the limit for a moment, when it prints 1.4 GB a second.
+What the Runner keeps of a result is as before.
+
+### Do
+
+Restart the Runner after the install.
+
+### Going back
+
+Install the older version, and restart the Runner.
+
 ## 2026-12-27: a detached task is one unit, with `sealab-tether` as podman's monitor
 
 ### New

@@ -106,15 +106,18 @@ const (
 	// standard output, and the bound of an answer with the end of the log.
 	DefaultOutputLimit = 1 << 20
 
-	// A write to a file of the directory wakes a pass that frees the discarded
-	// bytes of each file, through inotify. freeCoalesce is the pause after each
-	// read of the watch and after each pass. The kernel merges an event into
-	// the last one that waits unread when both are the same, so the writes of
-	// a fast writer in one pause cost one read and one pass, not one for each
-	// write. While a task writes, a file then holds at most the limit, freeSlack, one block,
-	// and what the task writes in one pause and one pass. freePeriod is the
+	// A write to a result of the directory wakes a pass that frees the
+	// discarded bytes of each file, through inotify. freeCoalesce is the pause
+	// after each read of the watch and after each pass, so the Runner makes at
+	// most 50 passes a second. A pass looks at every file of the directory,
+	// and that cost is why the pause is not shorter. The kernel merges an event
+	// into the last one that waits unread when both are the same, so the writes
+	// of a fast writer in one pause cost one read and one pass, not one for
+	// each write. While a task that appends to its file writes, the file holds
+	// at most the limit, freeSlack, one block, and what the task writes in one
+	// pause and one pass: about 40 MB at 1.4 GB a second. freePeriod is the
 	// longest time between two passes, also when inotify is not there.
-	freeCoalesce = time.Millisecond
+	freeCoalesce = 20 * time.Millisecond
 	freePeriod   = 50 * time.Millisecond
 	// freeSlack is how far the allocated bytes of a file may pass the limit
 	// before a pass frees them, so that a slow writer costs one punch for
