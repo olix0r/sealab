@@ -117,10 +117,7 @@ type Call struct {
 
 // method returns the method of the call.
 func (c Call) method() string {
-	if c.Method == "" {
-		return http.MethodPost
-	}
-	return c.Method
+	return cmp.Or(c.Method, http.MethodPost)
 }
 
 // match reports whether the request is a call c, and returns the query that
@@ -259,10 +256,7 @@ const TinkerConnections = 512
 
 // bound returns the bound on the open connections to the address of the kind.
 func (k Kind) bound() int {
-	if k.Connections > 0 {
-		return k.Connections
-	}
-	return MaxConnections
+	return cmp.Or(k.Connections, MaxConnections)
 }
 
 // ErrServed is what Listen returns for an address that another sealab-proxy of
@@ -973,10 +967,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 	if sig != nil {
 		return signalStatus(sig), nil
 	}
-	dir := c.Dir
-	if dir == "" {
-		dir = DefaultDir
-	}
+	dir := cmp.Or(c.Dir, DefaultDir)
 	notes := NewNotes()
 	readErr := err
 	for i, k := range kinds {
@@ -1033,11 +1024,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 	if readErr != nil {
 		fmt.Fprintf(c.Stderr, "%s: no kind is served: %v\n", Name, readErr)
 	} else if name := held.Telemetry; name != "" {
-		addr := c.otlpAddress
-		if addr == "" {
-			addr = OTLPAddress
-		}
-		ln, err := net.Listen("tcp", addr)
+		ln, err := net.Listen("tcp", cmp.Or(c.otlpAddress, OTLPAddress))
 		switch {
 		case err == nil:
 			srv := serve(ln, Kind{Failure: otlpFailure}, otlpHandler(c.Socket, name), linker.StillTimeout)
@@ -1142,11 +1129,7 @@ func discover(ctx context.Context, c Config) (h realmHolds, sig os.Signal, err e
 	}
 	got := make(chan result, 1)
 	go func() {
-		timeout := c.ReadTimeout
-		if timeout == 0 {
-			timeout = ReadTimeout
-		}
-		h, err := holds(ctx, c.Socket, timeout)
+		h, err := holds(ctx, c.Socket, cmp.Or(c.ReadTimeout, ReadTimeout))
 		got <- result{h, err}
 	}()
 	select {
@@ -1189,9 +1172,6 @@ func supervise(cmd *exec.Cmd, signals <-chan os.Signal, killAfter time.Duration)
 	}
 	ended := make(chan int, 1)
 	go func() { ended <- wait(cmd) }()
-	if killAfter == 0 {
-		killAfter = DefaultKillAfter
-	}
 	var kill <-chan time.Time
 	for {
 		select {
@@ -1200,7 +1180,7 @@ func supervise(cmd *exec.Cmd, signals <-chan os.Signal, killAfter time.Duration)
 		case sig := <-signals:
 			cmd.Process.Signal(sig)
 			if kill == nil {
-				kill = time.After(killAfter)
+				kill = time.After(cmp.Or(killAfter, DefaultKillAfter))
 			}
 		case <-kill:
 			cmd.Process.Kill()
