@@ -533,3 +533,42 @@ func TestAnOutputThatEndsInAStopIsNoCallerThatLeft(t *testing.T) {
 		t.Error("with no stop, the record does not say that the caller left")
 	}
 }
+
+// lingering is a connection to a service that stays open for reads after the
+// Linker closes it, so that an answer that the service gives to a cut body
+// comes before the close of the connection.
+type lingering struct{ *net.UnixConn }
+
+func (lingering) Close() error { return nil }
+
+// A service can answer a body that the Linker cut because the caller left. That
+// answer begins after the caller left, so it is not the answer of the call.
+func TestAnAnswerToABodyThatTheCallerCutIsNoAnswerOfTheCall(t *testing.T) {
+	for _, proto := range []string{"HTTP/1.1", "HTTP/2"} {
+		t.Run(strings.ReplaceAll(proto, "/", " "), func(t *testing.T) {
+			h := newSilent()
+			socket := serveUnix(t, h)
+			g := newCallRig(t, UpstreamDial(func(ctx context.Context) (net.Conn, error) {
+				conn, err := net.Dial("unix", socket)
+				if err != nil {
+					return nil, err
+				}
+				t.Cleanup(func() { conn.Close() })
+				return lingering{conn.(*net.UnixConn)}, nil
+			}))
+			path := "/" + serviceA + "/Echo"
+			if proto == "HTTP/2" {
+				pr, pw := io.Pipe()
+				defer pw.Close()
+				go io.WriteString(pw, "a")
+				leaveH2(t, g.socket, path, pr, func() { await(t, h.arrived, "part of the body") })
+			} else {
+				conn := sendRaw(t, g.socket, rawPost(path, "a", 100))
+				await(t, h.arrived, "part of the body")
+				conn.Close()
+			}
+			await(t, h.closed, "close at the service")
+			wantLeft(t, g.log, g.spans, "Echo")
+		})
+	}
+}

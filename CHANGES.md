@@ -62,6 +62,14 @@ A start takes longer, because the Runner first reads the image.
 When a start names a link of an image of yours, build the image with a directory, or nothing, in place of the link.
 When it names a link on the path of the working directory, give the `WORKDIR` or the `--workdir` that the link leads to.
 When an image of yours names a `WORKDIR` in a volume that a task has read-only, make the directory in the volume first, or give the task a `--workdir`.
+## 2026-12-27: a call whose caller left is not recorded as answered
+
+### New
+
+A caller can leave while the body of its call goes to the service, and the service can answer the cut body.
+The line and the span of the call then held the status of that answer, and the span of an answer of 500 or above, or of one that was cut, was a failed call.
+The call now has the status 0 and the error `the client went away`, as each call whose caller left before an answer began.
+
 ## 2026-12-27: a task that a stop reports ended holds nothing back
 
 ### New

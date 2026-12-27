@@ -39,8 +39,9 @@ const relayBuffer = 32 << 10
 // trailer of the answer to a writer that takes it, through setTrailer: the
 // writer of a realm's call gives its caller the facts of that trailer (see
 // Realm.ServeHTTP), and the proxy's writers take none. When the caller left
-// before the service answered, Upstream tells a writer that takes it, through
-// CallerLeft, and writes the unavailable that it writes otherwise.
+// before the Linker has the service's answer, Upstream tells a writer that
+// takes it, through CallerLeft, and writes what it writes otherwise: the
+// answer, or unavailable when there is none.
 //
 // This is neither httputil.ReverseProxy nor http.Transport, on purpose. The
 // proxy relays 1xx answers and trailers, and adds "Te: trailers" for a
@@ -195,6 +196,9 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A caller can leave before this answer comes. The service sees a body
+	// that the Linker cut and can answer it before the close of conn.
+	noteLeft(w, r.Context())
 	named, ok := head.Connection(informational)
 	if !ok {
 		fail("the service cannot be reached")
