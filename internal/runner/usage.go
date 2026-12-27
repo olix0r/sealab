@@ -68,7 +68,7 @@ func (r *Runner) addUsage(ctx context.Context, tasks []Task, running []*realm) {
 // connection before it waits for a reply: systemd has no call that gives the
 // properties of many units, so n units cost 2n calls. On one host the reads
 // of 100 running units took 4 to 5 ms; the time grows with the count of
-// units (TestMeasureTheUsageOfAHundredUnits).
+// units.
 func (s *Systemd) Usage(ctx context.Context, units []Unit) map[string]Usage {
 	type read struct {
 		name       string
