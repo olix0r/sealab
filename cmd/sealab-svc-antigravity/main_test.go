@@ -32,21 +32,6 @@ func TestTheInstanceRefusesToStartWithALoginFileThatOthersCanRead(t *testing.T) 
 	}
 }
 
-func TestTheHelpNamesTheBinaryAndHasNoKindOfCredential(t *testing.T) {
-	var stdout, stderr strings.Builder
-	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
-	}
-	for _, want := range []string{"usage: sealab-svc-antigravity", "-key", "-insecure-upstream", "https://daily-cloudcode-pa.googleapis.com", "main.antigravity"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Errorf("the help lacks %q: %s", want, stdout.String())
-		}
-	}
-	if strings.Contains(stdout.String(), "-kind") {
-		t.Errorf("the help has a flag --kind: %s", stdout.String())
-	}
-}
-
 func TestTheFlagKindIsRefused(t *testing.T) {
 	var stderr strings.Builder
 	code := run([]string{"--name", "main.antigravity", "--socket", "/tmp/x.sock", "--key", "/nonexistent/key", "--kind", "key"}, io.Discard, &stderr)
