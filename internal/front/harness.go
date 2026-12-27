@@ -1,6 +1,7 @@
 package front
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -119,12 +120,8 @@ func startClaude(s *session) (args, env []string, cleanup func(), err error) {
 		}
 		settings = []string{"--settings", fmt.Sprintf(`{"env":{"CLAUDE_CODE_STOP_HOOK_BLOCK_CAP":"1000000000"},"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"%[1]s PostToolUse"}]}],"Stop":[{"hooks":[{"type":"command","command":"%[1]s Stop","timeout":%[2]d}]}]}}`, HookName, idle+60)}
 	}
-	model := s.value("ANTHROPIC_MODEL")
-	if model == "" {
-		model = "claude-sonnet-5-6"
-	}
 	args = []string{"-p",
-		"--model", model,
+		"--model", cmp.Or(s.value("ANTHROPIC_MODEL"), "claude-sonnet-5-6"),
 		"--append-system-prompt", system,
 		"--dangerously-skip-permissions",
 		"--disallowedTools", "AskUserQuestion,ScheduleWakeup,WebFetch,WebSearch",
@@ -168,10 +165,6 @@ func checkCodex(s *session) error {
 // the harness refuses the temporary directory for its helpers, and it goes with
 // the task's container: nothing runs after the harness.
 func startCodex(s *session) (args, env []string, cleanup func(), err error) {
-	model := s.value("CODEX_MODEL")
-	if model == "" {
-		model = "gpt-6.2-astra"
-	}
 	args = []string{"exec", "--dangerously-bypass-approvals-and-sandbox"}
 	home := s.value("CODEX_HOME")
 	if home != "" {
@@ -183,7 +176,7 @@ func startCodex(s *session) (args, env []string, cleanup func(), err error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	args = append(args, "--skip-git-repo-check", "--ignore-user-config", "-m", model)
+	args = append(args, "--skip-git-repo-check", "--ignore-user-config", "-m", cmp.Or(s.value("CODEX_MODEL"), "gpt-6.2-astra"))
 	const p = "model_providers.sealab."
 	settings := []string{
 		"check_for_update_on_startup=false",
