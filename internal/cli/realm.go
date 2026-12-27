@@ -591,6 +591,20 @@ func tetherTable(b *strings.Builder, columns int, tethers []tetherOut) {
 	table(b, columns, header, rows)
 }
 
+// listTable writes an empty line and the table of list, one row for each entry,
+// and nothing for an empty list.
+func listTable[E any](b *strings.Builder, columns int, header []string, list []E, row func(E) []string) {
+	if len(list) == 0 {
+		return
+	}
+	var rows [][]string
+	for _, e := range list {
+		rows = append(rows, row(e))
+	}
+	b.WriteString("\n")
+	table(b, columns, header, rows)
+}
+
 // printRealm prints a realm: its name, its limits, each name that it holds,
 // its images, its networks, its devices, its tethers and, for a realm that Show
 // gave, its tasks. own says that it is the realm that the caller is in: for the host, which
@@ -662,30 +676,9 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		rows = append(rows, row)
 	}
 	table(&b, columns, header, rows)
-	if len(r.Images) > 0 {
-		var rows [][]string
-		for _, i := range r.Images {
-			rows = append(rows, []string{i.Image, i.Source})
-		}
-		b.WriteString("\n")
-		table(&b, columns, []string{"IMAGE", "SOURCE"}, rows)
-	}
-	if len(r.Networks) > 0 {
-		var rows [][]string
-		for _, n := range r.Networks {
-			rows = append(rows, []string{n.Network, n.Source})
-		}
-		b.WriteString("\n")
-		table(&b, columns, []string{"NETWORK", "SOURCE"}, rows)
-	}
-	if len(r.Devices) > 0 {
-		var rows [][]string
-		for _, d := range r.Devices {
-			rows = append(rows, []string{d.Device, d.Source})
-		}
-		b.WriteString("\n")
-		table(&b, columns, []string{"DEVICE", "SOURCE"}, rows)
-	}
+	listTable(&b, columns, []string{"IMAGE", "SOURCE"}, r.Images, func(o imageOut) []string { return []string{o.Image, o.Source} })
+	listTable(&b, columns, []string{"NETWORK", "SOURCE"}, r.Networks, func(o networkOut) []string { return []string{o.Network, o.Source} })
+	listTable(&b, columns, []string{"DEVICE", "SOURCE"}, r.Devices, func(o deviceOut) []string { return []string{o.Device, o.Source} })
 	tetherTable(&b, columns, r.Tethers)
 	if len(r.Volumes) > 0 {
 		header := []string{"VOLUME", "PATH", "MODE"}
@@ -708,18 +701,9 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		b.WriteString("\n")
 		table(&b, columns, header, rows)
 	}
-	if len(r.Env) > 0 {
-		var rows [][]string
-		for _, k := range sortedNames(r.Env) {
-			rows = append(rows, []string{k, printable.Word(r.Env[k])})
-		}
-		b.WriteString("\n")
-		table(&b, columns, []string{"VARIABLE", "VALUE"}, rows)
-	}
-	if _, err := io.WriteString(w, b.String()); err != nil {
-		return err
-	}
-	return nil
+	listTable(&b, columns, []string{"VARIABLE", "VALUE"}, sortedNames(r.Env), func(k string) []string { return []string{k, printable.Word(r.Env[k])} })
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // printRealmTasks prints what Show gave below a realm: the realms below it
