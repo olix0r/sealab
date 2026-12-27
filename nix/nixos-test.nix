@@ -683,7 +683,7 @@ pkgs.testers.runNixOSTest {
         # which runs the program on the login. The login is within the
         # margin, and no address of Google answers here, so the renewal
         # fails, and the program says so and keeps the login.
-        system.wait_until_succeeds("journalctl --no-pager | grep -q 'sealab-agy-login: the login did not renew'", timeout=300)
+        system.wait_until_succeeds(sealab + "sealab task list --realm svc/antigravity-login | grep -q \"sealab-agy-login: the login did not renew\"'", timeout=300)
         system.succeed("grep -q ya29.made-up-for-the-test /var/lib/sealab/secrets/antigravity/antigravity-oauth-token")
         # A login that lasts, in place of the first by a rename, as the
         # program puts one. The service reads the file at each call.
