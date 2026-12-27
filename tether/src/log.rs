@@ -1,0 +1,349 @@
+//! `log`: the end of a stream, in one file of a bounded size.
+//!
+//! The file only grows, and its size is the count of the bytes that it took.
+//! The command frees the whole blocks before the last BYTES bytes, so those
+//! stand at their own places, and `SEEK_DATA` from 0 finds where they start. A
+//! reader needs no index. A log that renames or truncates its file has a moment
+//! in which it can lose the end of a stream, so this one does neither.
+//!
+//! The writer of the stream must not stop for its log: a write that fails drops
+//! its bytes, and the command reads on.
+//!
+//! No process here confines itself: the command also runs on a kernel that `up`
+//! refuses.
+
+#![forbid(unsafe_code)]
+
+use crate::{fail, sys};
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+
+/// The least and the most that `--keep` takes.
+const KEEP: std::ops::RangeInclusive<u64> = 4096..=1 << 30;
+
+/// The most bytes of one read, and so of one write.
+const CHUNK: usize = 64 * 1024;
+
+/// The least that one free gives back.
+const FREE: u64 = 64 * 1024;
+
+/// What frees blocks: `sys::punch_hole`, or what a test puts in its place.
+type Punch = fn(BorrowedFd<'_>, u64, u64) -> io::Result<()>;
+
+/// The file of one log.
+struct Log {
+    file: File,
+    keep: u64,
+    punch: Punch,
+    /// No data of the file lies below this place.
+    freed: u64,
+    /// The last free failed, so the file takes nothing more once it holds twice
+    /// `keep` bytes of data.
+    stuck: bool,
+}
+
+impl Log {
+    fn open(path: &Path, keep: u64, punch: Punch) -> io::Result<Log> {
+        let file = open(OpenOptions::new().create(true), path)?;
+        // A file of an earlier run has its hole already. A file that knows no
+        // `SEEK_DATA` counts as data from its start.
+        let freed = match sys::seek_data(file.as_fd(), 0) {
+            Ok(at) => at,
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => file.metadata()?.len(),
+            Err(_) => 0,
+        };
+        Ok(Log {
+            file,
+            keep,
+            punch,
+            freed,
+            stuck: false,
+        })
+    }
+
+    fn append(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        if self.stuck {
+            let data = self.file.metadata()?.len().saturating_sub(self.freed);
+            let room = (2 * self.keep).saturating_sub(data);
+            bytes = &bytes[..bytes.len().min(room as usize)];
+        }
+        self.file.write_all(bytes)
+    }
+
+    /// Frees the blocks before the last `keep` bytes, once they hold `FREE`
+    /// bytes or more.
+    fn trim(&mut self) -> io::Result<()> {
+        let meta = self.file.metadata()?;
+        let block = meta.blksize();
+        let end = meta.len().saturating_sub(self.keep) / block * block;
+        if end < self.freed + FREE {
+            return Ok(());
+        }
+        let punched = (self.punch)(self.file.as_fd(), self.freed, end - self.freed);
+        self.stuck = punched.is_err();
+        punched?;
+        self.freed = end;
+        Ok(())
+    }
+}
+
+/// Opens a file for appending, and makes it for its owner alone.
+fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    options.append(true).mode(0o600).open(path)
+}
+
+/// Says on standard error what failed, the first time alone.
+fn say(errors: &mut impl Write, said: &mut bool, what: &str, error: &io::Error) {
+    if !std::mem::replace(said, true) {
+        // A reader of the message that is gone is no error of the command.
+        let _ = writeln!(errors, "sealab-tether log: {what}: {error}");
+    }
+}
+
+/// Appends `input` to the file at `path` until its end.
+fn keep(
+    mut input: impl Read,
+    path: &Path,
+    keep: u64,
+    punch: Punch,
+    mut errors: impl Write,
+) -> io::Result<()> {
+    let (mut lost, mut held) = (false, false);
+    let write = format!("cannot write {}, and drops what it cannot", path.display());
+    let free = format!(
+        "cannot free blocks of {}, which takes nothing more once it holds {} bytes of data",
+        path.display(),
+        2 * keep
+    );
+    let open = |errors: &mut _, lost: &mut _, held: &mut _| {
+        let mut log = Log::open(path, keep, punch)
+            .map_err(|error| say(errors, lost, &write, &error))
+            .ok()?;
+        // Before the first append: a file of an earlier run can be full, and
+        // only a free that fails tells.
+        if let Err(error) = log.trim() {
+            say(errors, held, &free, &error);
+        }
+        Some(log)
+    };
+    let mut log = open(&mut errors, &mut lost, &mut held);
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        let length = match input.read(&mut chunk) {
+            Ok(0) => return Ok(()),
+            Ok(length) => length,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if log.is_none() {
+            log = open(&mut errors, &mut lost, &mut held);
+        }
+        let Some(log) = &mut log else { continue };
+        if let Err(error) = log.append(&chunk[..length]) {
+            say(&mut errors, &mut lost, &write, &error);
+        }
+        // A write that failed for a full disk leaves blocks to free.
+        if let Err(error) = log.trim() {
+            say(&mut errors, &mut held, &free, &error);
+        }
+    }
+}
+
+/// Makes a file in `dir`, does to it what `keep` does to a log, and removes it.
+/// An error names the step.
+fn check(dir: &Path, punch: Punch) -> Result<(), (String, io::Error)> {
+    let path = dir.join(format!(".sealab-tether-log-check-{}", std::process::id()));
+    let step = |name: &str| {
+        let name = format!("cannot {name} {}", dir.display());
+        move |error| (name, error)
+    };
+    let file = open(OpenOptions::new().create_new(true), &path).map_err(step("make a file in"))?;
+    let tried = try_file(&file, punch).map_err(|(name, error)| step(name)(error));
+    let removed = fs::remove_file(&path).map_err(step("remove the file in"));
+    tried.and(removed)
+}
+
+fn try_file(mut file: &File, punch: Punch) -> Result<(), (&'static str, io::Error)> {
+    let step = |name| move |error| (name, error);
+    let block = file.metadata().map_err(step("read a file in"))?.blksize();
+    // Two parts, of whole blocks each: one to free, and one to keep.
+    let part = block.max(FREE);
+    let bytes = vec![b'x'; 2 * part as usize];
+    file.write_all(&bytes)
+        .map_err(step("append to a file in"))?;
+    punch(file.as_fd(), 0, part).map_err(step("free blocks of a file in"))?;
+    let seek = step("find the first kept byte of a file in");
+    let first = sys::seek_data(file.as_fd(), 0).map_err(seek)?;
+    let size = file.metadata().map_err(seek)?.len();
+    if (first, size) != (part, 2 * part) {
+        let wrong = format!(
+            "the data starts at {first} of {size} bytes, not at {part} of {}",
+            2 * part
+        );
+        return Err(seek(io::Error::other(wrong)));
+    }
+    Ok(())
+}
+
+/// `sealab-tether log`.
+pub fn main(args: &[OsString]) -> i32 {
+    let words: Vec<Option<&str>> = args.iter().map(|arg| arg.to_str()).collect();
+    let ended = match words[..] {
+        [Some("--keep"), text, _] => {
+            let bytes = text
+                // `parse` alone takes a sign.
+                .filter(|text| text.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|text| text.parse().ok())
+                .filter(|bytes| KEEP.contains(bytes));
+            let Some(bytes) = bytes else {
+                fail(&format!(
+                    "\"sealab-tether log --keep\" takes a whole number of bytes from {} to {}, not \"{}\"",
+                    KEEP.start(),
+                    KEEP.end(),
+                    args[1].to_string_lossy()
+                ));
+            };
+            let input = io::stdin().lock();
+            keep(
+                input,
+                Path::new(&args[2]),
+                bytes,
+                sys::punch_hole,
+                io::stderr(),
+            )
+            .map_err(|error| ("cannot read standard input".into(), error))
+        }
+        [Some("--check"), _] => check(Path::new(&args[1]), sys::punch_hole),
+        _ => fail("\"sealab-tether log\" takes --keep BYTES FILE, or --check DIR"),
+    };
+    match ended {
+        Ok(()) => 0,
+        Err((what, error)) => {
+            let _ = writeln!(io::stderr(), "sealab-tether log: {what}: {error}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const BYTES: u64 = 4096;
+
+    /// A file system that frees no block.
+    fn refuses(_: BorrowedFd<'_>, _: u64, _: u64) -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP))
+    }
+
+    fn path(test: &str) -> PathBuf {
+        let name = format!("sealab-tether-log-unit-{}-{test}", std::process::id());
+        std::env::temp_dir().join(name)
+    }
+
+    /// Runs `keep` with no free of blocks, and gives what it says.
+    fn without_free(path: &Path, bytes: u64) -> String {
+        let input = vec![b'x'; 10 * CHUNK];
+        let mut errors = Vec::new();
+        keep(&input[..], path, bytes, refuses, &mut errors).unwrap();
+        String::from_utf8(errors).unwrap()
+    }
+
+    #[test]
+    fn with_no_free_of_blocks_the_file_stops_at_twice_the_bytes() {
+        let path = path("stops");
+        let size = || fs::metadata(&path).unwrap().len();
+        let said = without_free(&path, BYTES);
+        // The first free is due after two reads, which are more than the bound.
+        assert_eq!(size(), 2 * CHUNK as u64);
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(said.contains("cannot free blocks"), "{said}");
+        let stops = "which takes nothing more once it holds 8192 bytes of data";
+        assert!(said.contains(stops), "{said}");
+        // Here the bound falls within a read.
+        fs::remove_file(&path).unwrap();
+        without_free(&path, 100_000);
+        assert_eq!(size(), 200_000);
+        // A hole that an earlier run left is no data.
+        File::create(&path).unwrap().set_len(1 << 20).unwrap();
+        without_free(&path, BYTES);
+        assert_eq!(size(), (1 << 20) + 2 * CHUNK as u64);
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn with_no_free_of_blocks_a_later_run_appends_nothing_to_a_full_file() {
+        let path = path("later");
+        let size = || fs::metadata(&path).unwrap().len();
+        without_free(&path, BYTES);
+        let full = size();
+        let said = without_free(&path, BYTES);
+        assert_eq!(size(), full);
+        assert_eq!(said.lines().count(), 1, "{said}");
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_failed_free_is_tried_again_as_the_input_goes_on() {
+        static FAILED: AtomicBool = AtomicBool::new(false);
+        fn fails_once(file: BorrowedFd<'_>, at: u64, length: u64) -> io::Result<()> {
+            if FAILED.swap(true, Ordering::Relaxed) {
+                sys::punch_hole(file, at, length)
+            } else {
+                refuses(file, at, length)
+            }
+        }
+        // The first free is due before the file holds twice this, so a file
+        // whose free is not tried again stops there.
+        let keep_bytes = 100_000;
+        let path = path("retries");
+        // No two reads of this input are alike.
+        let input: Vec<u8> = (0..10 * CHUNK).map(|i| (i % 251) as u8).collect();
+        let mut errors = Vec::new();
+        keep(&input[..], &path, keep_bytes, fails_once, &mut errors).unwrap();
+        let said = String::from_utf8(errors).unwrap();
+        let text = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(text.len() as u64 > 2 * keep_bytes, "{}", text.len());
+        let end = keep_bytes as usize;
+        assert!(
+            text[text.len() - end..] == input[input.len() - end..],
+            "the last bytes differ"
+        );
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(said.contains("cannot free blocks"), "{said}");
+    }
+
+    /// What `check` with `punch` says of a directory, which it leaves empty.
+    fn refusal(test: &str, punch: Punch) -> (String, PathBuf) {
+        let dir = path(test);
+        fs::create_dir(&dir).unwrap();
+        let (step, _) = check(&dir, punch).unwrap_err();
+        // It removes an empty directory alone.
+        fs::remove_dir(&dir).unwrap();
+        (step, dir)
+    }
+
+    #[test]
+    fn check_refuses_a_file_system_that_fails_a_free() {
+        let (step, dir) = refusal("fails", refuses);
+        let expected = format!("cannot free blocks of a file in {}", dir.display());
+        assert_eq!(step, expected);
+    }
+
+    #[test]
+    fn check_refuses_a_file_system_whose_free_keeps_the_data() {
+        let (step, dir) = refusal("keeps", |_, _, _| Ok(()));
+        let expected = format!(
+            "cannot find the first kept byte of a file in {}",
+            dir.display()
+        );
+        assert_eq!(step, expected);
+    }
+}

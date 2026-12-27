@@ -14,6 +14,8 @@ It reads and compares the whole language.
 sealab-tether check [--allow A]...
 sealab-tether within [--set A]... [--of B]...
 sealab-tether ranges
+sealab-tether log --keep BYTES FILE
+sealab-tether log --check DIR
 sealab-tether up [--allow A]... [--facts FILE] --at PATH
 ```
 
@@ -21,7 +23,25 @@ sealab-tether up [--allow A]... [--facts FILE] --at PATH
 - `check` prints the normal text of the set on one line, with `; ` between the allowances. For each allowance out to port 53 alone it also gives a warning on standard error, and exits 0: no allowance opens that port. Such an allowance still counts for lookups: `out udp to public:53` permits each lookup, as every allowance to `public` does. `up` gives no such warning.
 - `within` exits 0 when set A is within set B. It exits 1 when not, and names the first allowance of A that is within none of B.
 - `ranges` prints the list of ranges that `public` leaves out.
+- `log` keeps the end of a stream in a file of a bounded size: see "What `log` does".
 - `up` makes an island and holds it. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of sealab-tether ends: see "What `up` does".
+
+## What `log` does
+
+`sealab-tether log --keep BYTES FILE` reads its standard input until the end, and appends each byte to FILE, in order.
+It does not read the bytes for a meaning, such as lines or text.
+It makes no island, and it confines itself with neither Landlock nor seccomp: it runs on a kernel before Linux 6.12.
+
+- It makes FILE with mode 0600 when FILE is not there. It never truncates FILE, and it writes at the end alone, so a later run goes on there.
+- The size of FILE is the count of the bytes that FILE took. FILE keeps the last BYTES of them. The command frees whole blocks before those, and keeps the size (`fallocate` with `FALLOC_FL_PUNCH_HOLE`), once it can free 64 KiB or more.
+- After each write and its free, the data of FILE takes at most BYTES, 64 KiB and one block of the file system. `lseek` with `SEEK_DATA` from 0 gives the first byte of data: it is at the start of a block, at or before the last BYTES bytes.
+- A write that fails, as on a full disk, drops its bytes. The command reads on, says so once on standard error with the error, and tries each later write again. A FILE that does not open counts so too.
+- When a free of blocks fails, the command says so once. It then appends nothing once FILE holds 2 times BYTES of data, and it tries the free again as the input goes on.
+- BYTES is a whole number from 4096 to 1073741824. A wrong argument exits 2. The end of the input exits 0, and an input that cannot be read exits 1.
+
+`sealab-tether log --check DIR` tries whether the file system of DIR can hold such a file.
+It makes a file in DIR, appends to it, frees blocks, finds the first kept byte with `SEEK_DATA`, and removes the file.
+It exits 0 when each step does what `log --keep` needs, and 1 with the step and the error on standard error when one does not.
 
 ## What `up` does
 

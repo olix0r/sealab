@@ -1,8 +1,8 @@
 //! sealab-tether: a default-deny network for a rootless container.
 //!
-//! One binary. `check`, `within`, `ranges` and `up` are its commands. `gate`,
-//! `opener`, `mover` and `resolver` are the processes that `up` starts, each
-//! as this binary again.
+//! One binary. `check`, `within`, `ranges`, `log` and `up` are its commands.
+//! `gate`, `opener`, `mover` and `resolver` are the processes that `up` starts,
+//! each as this binary again.
 //!
 //! `unsafe` stands in the module `sys` alone. Each other module forbids it. The
 //! build that misbehaves on purpose has one more module with `unsafe`,
@@ -21,6 +21,7 @@ mod gate;
 mod hello;
 mod island;
 mod join;
+mod log;
 #[cfg(feature = "misbehave")]
 mod misbehave;
 mod mover;
@@ -45,6 +46,8 @@ const USAGE: &str = "\
 sealab-tether check [--allow A]...
 sealab-tether within [--set A]... [--of B]...
 sealab-tether ranges
+sealab-tether log --keep BYTES FILE
+sealab-tether log --check DIR
 sealab-tether up [--allow A]... [--facts FILE] --at PATH";
 
 fn fail(message: &str) -> ! {
@@ -138,6 +141,7 @@ fn main() {
                 .collect();
             print(&lines.concat());
         }
+        "log" => exit(log::main(rest)),
         "up" => exit(up::main(rest)),
         "gate" | "opener" | "mover" | "resolver" => {
             let texts: Vec<String> = rest

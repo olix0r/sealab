@@ -7,7 +7,7 @@ Each allowance adds one thing, such as "TLS to `example.com` on port 443", and s
 An allowance is a firewall rule that can only permit, so the order of two does not matter, and one more never takes anything away.
 A program in the container needs no change and no proxy setting.
 
-sealab-tether does this one thing.
+Beside that, its command `log` keeps the end of a stream, such as the log of a container, in a file of a bounded size.
 It starts no container: you, or a supervisor, make the network with `sealab-tether up` and give it to a rootless container.
 sealab-tether lives in the repository of [sealab](https://tangled.org/olix0r.net/sealab), as `tether/`.
 sealab calls an allowance a rule, a named set of rules a tether, and an island the network of a task.
@@ -23,7 +23,7 @@ sealab-tether is a few days old.
 
 ## What the host needs
 
-- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, and needs its ABI 6.
+- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, and needs its ABI 6. `sealab-tether log` confines nothing, and needs no such kernel.
 - Rootless podman. `podman unshare` starts sealab-tether for a plain user, and sealab-tether refuses to run as root of the host.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
 - x86_64. For aarch64, see "Experimental".
@@ -141,6 +141,24 @@ sealab-tether: allowance 1: "out https to example.com": no protocol "https". Wri
 
 `sealab-tether within --set A --of B` exits 0 when each allowance of A is within B, and 1 when not.
 
+## The log of a container
+
+```
+sealab-tether log --keep BYTES FILE
+sealab-tether log --check DIR
+```
+
+`log --keep` appends its standard input to FILE, which it makes with mode 0600, and keeps the last BYTES of it, from 4096 to 1073741824.
+It reads the bytes for no meaning, and never truncates FILE: the size of FILE counts the bytes that it took, and the command frees the blocks before the kept ones.
+After each write, the data takes at most BYTES, 64 KiB and one block, and `lseek` with `SEEK_DATA` from 0 finds the first byte that is kept.
+The writer of the stream does not stop for the log: a write that fails drops its bytes, and the command says so once and reads on.
+When the file system frees no block, the command appends nothing once the file holds 2 times BYTES of data.
+With a small BYTES the file can hold more than that by then, but less than BYTES, 128 KiB and one block.
+
+`log --check DIR` exits 0 when the file system of DIR can do what `log --keep` needs, and 1 with the step that failed when not.
+
+`docs/reference.md`, "What `log` does", says it in full.
+
 ## What you must hold
 
 sealab-tether does not see your container, so it cannot refuse one that has a way around it.
@@ -161,7 +179,7 @@ In short: no second network, no capability over the network, namespaces of its o
 
 ## Read more
 
-- `docs/reference.md`: what `sealab-tether up` does, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
+- `docs/reference.md`: what `sealab-tether up` and `sealab-tether log` do, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
 - `rfcs/0001-a-default-deny-network.md`: the problem, the prior art, and what an answer must hold.
 - `rfcs/0002-the-island.md`: the mechanism.
 - `rfcs/0003-allowances.md`: the language of allowances.

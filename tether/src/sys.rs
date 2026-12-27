@@ -712,6 +712,30 @@ pub fn lock(file: BorrowedFd<'_>) -> io::Result<bool> {
     }
 }
 
+/// Frees the whole blocks of `length` bytes at `at`, and keeps the size of the
+/// file.
+pub fn punch_hole(file: BorrowedFd<'_>, at: u64, length: u64) -> io::Result<()> {
+    let mode = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
+    // SAFETY: the call takes no pointer.
+    check(unsafe {
+        libc::fallocate(
+            file.as_raw_fd(),
+            mode,
+            at as libc::off_t,
+            length as libc::off_t,
+        )
+    })
+    .map(drop)
+}
+
+/// The place of the first byte of data at `from` or after it. It moves the
+/// offset of the file there.
+pub fn seek_data(file: BorrowedFd<'_>, from: u64) -> io::Result<u64> {
+    // SAFETY: the call takes no pointer.
+    let at = unsafe { libc::lseek(file.as_raw_fd(), from as libc::off_t, libc::SEEK_DATA) };
+    u64::try_from(at).map_err(|_| io::Error::last_os_error())
+}
+
 fn signal_set(signals: &[c_int]) -> libc::sigset_t {
     // SAFETY: `sigset_t` is plain data, and the two calls write it whole.
     unsafe {
