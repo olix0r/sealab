@@ -1697,3 +1697,44 @@ fn duplicate_oci_start_and_sync_pipe_refused_with_exit_2() {
     assert!(!f.path("seat.pid").exists(), "seat forked despite duplicate pipe fd");
     assert!(!f.path("argv").exists(), "runtime ran despite duplicate pipe fd");
 }
+
+/// If `up` closes its standard output without printing `ready\n`
+/// while staying alive, `start_network` must fail the start promptly, write
+/// `{"data": -1, ...}` to the sync pipe, send SIGTERM to `up`, and exit 1
+/// rather than hanging forever.
+#[cfg(debug_assertions)]
+#[test]
+fn up_closing_stdout_without_ready_fails_start_and_stops_up() {
+    let f = Fixture::new("up-eof-no-ready");
+    f.task("true");
+    let up = "echo $$ > up.pid; trap ': > up_stopped; exit 0' TERM; echo 'half'; exec 1>&-; while [ -e task ]; do sleep 0.05; done";
+    let h = spawn_seat(f.network_command(up), true, false);
+    assert_eq!(h.first.code(), Some(0));
+
+    let msg = h.sync.recv_timeout(Duration::from_secs(2));
+    if msg.is_err() {
+        // Clean up the hung seat and `up` before failing the test.
+        for pidfile in ["seat.pid", "up.pid"] {
+            if let Ok(pid_s) = fs::read_to_string(f.path(pidfile)) {
+                if let Ok(pid) = pid_s.trim().parse::<libc::pid_t>() {
+                    // SAFETY: kill takes integers alone.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            }
+        }
+        panic!(
+            "seat hung waiting for ready after up closed stdout; journal={}",
+            f.text("journal")
+        );
+    }
+    let line = msg.unwrap();
+    let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["data"], -1, "expected failed start on sync pipe: {line}");
+    let end = f.wait_seat();
+    assert_eq!(end.code(), Some(1), "journal={}", f.text("journal"));
+    let own = f.own_lines();
+    assert_eq!(own.len(), 1, "{own:?}");
+    until(|| f.path("up_stopped").exists(), || "up did not receive SIGTERM on failed start".into());
+    assert!(!f.path("argv").exists(), "runtime must not run when up never reached ready");
+    assert_eq!(f.text("facts"), "half\n");
+}

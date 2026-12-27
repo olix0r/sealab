@@ -411,7 +411,8 @@ fn start_network(network: &Network, start: &mut Start, mask: sys::Mask) -> Resul
     // It holds the ends of writing that this process gave.
     drop(command);
     while !streams.facts.as_ref().is_some_and(|facts| facts.ready.seen) {
-        if reap_up(&mut start.up)? {
+        // An `up` with no pipe says no `ready`, however long it runs.
+        if reap_up(&mut start.up)? || streams.pipes[2].is_none() {
             return Err("the network ended before it was ready".to_string());
         }
         streams.pass(None)?;
