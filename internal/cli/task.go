@@ -762,7 +762,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 		src := &bodySource{r: bytes.NewReader(in), length: int64(len(in)), what: "the task"}
 		tasks, err := c.system(taskService)
 		if err == nil {
-			err = callStreamHead(c.ctx, sock, find.URL(tasks, "Output"), src, cw, head)
+			err = callStream(c.ctx, sock, find.URL(tasks, "Output"), src, cw, head)
 		}
 		var answered *apiError
 		var failed *cliError

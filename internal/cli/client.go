@@ -238,13 +238,9 @@ const maxErrorPeek = 64 << 10
 // holdsJSON finds it so. An answer other than 200 that is an error in the
 // shape of docs/realm-contract.md, "Errors", is an *apiError; any other is
 // copied too, and the call fails with its status.
-func callStream(ctx context.Context, socket, path string, src *bodySource, stdout io.Writer) error {
-	return callStreamHead(ctx, socket, path, src, stdout, nil)
-}
-
-// callStreamHead is callStream, and it calls head with an answer of 200 before
-// it copies the first byte, when head is not nil.
-func callStreamHead(ctx context.Context, socket, path string, src *bodySource, stdout io.Writer, head func(*http.Response)) error {
+// It calls head with an answer of 200 before it copies the first byte, when
+// head is not nil.
+func callStream(ctx context.Context, socket, path string, src *bodySource, stdout io.Writer, head func(*http.Response)) error {
 	body, length := io.Reader(http.NoBody), int64(0)
 	if src != nil {
 		body, length = src.r, src.length

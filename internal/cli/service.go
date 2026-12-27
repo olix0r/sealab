@@ -508,7 +508,7 @@ func serviceCall(c *client, a *args) error {
 			// A body on the command line is sent as given.
 			src = &bodySource{r: strings.NewReader(in.rest[0]), length: int64(len(in.rest[0])), what: "the argument"}
 		}
-		err := callStream(c.ctx, sock, path, src, c.stdout)
+		err := callStream(c.ctx, sock, path, src, c.stdout, nil)
 		if isBrokenPipe(err) {
 			return &exitError{code: 141}
 		}
