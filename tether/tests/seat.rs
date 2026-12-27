@@ -831,14 +831,17 @@ fn an_up_that_ends_while_the_runtime_runs_is_a_failed_start() {
     failed_start(&test, &seat, "the network of this task ended");
 }
 
+/// The task waits for `written`, because its end stops the network, which may
+/// not have written `more` yet.
 #[cfg(debug_assertions)]
 #[test]
 fn the_facts_keep_their_end() {
     let test = Test::new("facts-end");
     let input = bytes(10 * KEEP + 123, 6);
     fs::write(test.path("more"), &input).unwrap();
-    test.task("true");
-    let seat = seat(test.network("echo ready; cat more; exec sleep 30"));
+    test.task("while [ ! -e written ]; do sleep 0.01; done");
+    let script = "echo ready; cat more; : > written; exec sleep 30";
+    let seat = seat(test.network(script));
     seat.started(&test);
     exited(&test, 0);
     let all = [b"ready\n".as_slice(), &input].concat();
