@@ -386,3 +386,20 @@ func TestADetachedTaskWithTethersHasThePathOfTheNetworksUnit(t *testing.T) {
 		t.Errorf("the task's unit has %q, and the network's unit %q", got, want)
 	}
 }
+
+// The line of an attached task's unit alone is one of AttachedCommand, by
+// which "sealab host install" finds the tasks that a restart of the Runner
+// would end.
+func TestAttachedCommandTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
+	_, h, f, _ := runRunner(t, 0, "ab12", "cd34")
+	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, &struct{}{})
+	sock := listenAndWait(t, h)
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"cd34","image":"localhost/i"}`))
+	defer resp.Body.Close()
+	for unit, want := range map[string]bool{"sealab-realm-ab12.service": false, "sealab-realm-cd34.service": true} {
+		line := strings.Join(f.started[unit].Argv, " ")
+		if got := AttachedCommand("{ path=/usr/bin/podman ; argv[]=" + line + " ; }"); got != want {
+			t.Errorf("%s: AttachedCommand is %v for %q", unit, got, line)
+		}
+	}
+}

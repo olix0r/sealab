@@ -1,0 +1,223 @@
+package install
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	nextSealabDigest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	attached         = "{ path=/usr/bin/podman ; argv[]=/usr/bin/podman run --rm --sdnotify=conmon --env=TOKEN=hunter2 -- localhost/i ; }"
+	detached         = "{ path=/bin/sh ; argv[]=/usr/bin/podman --conmon /p/sealab-tether run --sdnotify=ignore --conmon-pidfile=/o/x.pid -- localhost/i ; }"
+)
+
+func init() { builds[nextSealabDigest] = "v0.2.0" }
+
+// installed is a host on which v0.1.0 is installed.
+func installed(t *testing.T) *fake {
+	t.Helper()
+	f := newFake(t)
+	f.must(Options{})
+	f.changes, f.steps = nil, nil
+	return f
+}
+
+// next gives f the files of v0.2.0, at the same prefix, with the same image of
+// the telemetry service.
+func (f *fake) next() {
+	f.release(strings.TrimSuffix(f.h.Exe, "/bin/sealab"), "v0.2.0", nextSealabDigest, telemetryDigest)
+}
+
+// A second run with nothing to do changes and restarts nothing.
+func TestASecondRunChangesNothing(t *testing.T) {
+	f := installed(t)
+	f.must(Options{})
+	if len(f.changes) != 0 || len(f.steps) != 0 {
+		t.Fatalf("a second run: changes %q, steps %q", f.changes, f.steps)
+	}
+}
+
+// Another version replaces the units and restarts what changed, and the same
+// command goes back.
+func TestAnotherVersionRestartsWhatChanged(t *testing.T) {
+	f := installed(t)
+	first := f.h.Build.Version
+	f.next()
+	f.must(Options{})
+	want := func(image, digest string) []string {
+		return []string{
+			"podman load -i " + strings.TrimSuffix(f.h.Exe, "bin/sealab") + image,
+			"systemctl --user daemon-reload",
+			"systemctl --user restart " + runnerService,
+			"systemctl --user restart " + linkerService,
+			"bind sealab=localhost/sealab@" + digest,
+		}
+	}
+	if w := want("share/sealab/v0.2.0/sealab.oci.tar", nextSealabDigest); !slices.Equal(f.changes, w) {
+		t.Fatalf("the update:\n%s", strings.Join(f.changes, "\n"))
+	}
+	f.changes = nil
+	f.release(strings.TrimSuffix(f.h.Exe, "/bin/sealab"), first, sealabDigest, telemetryDigest)
+	f.must(Options{})
+	// The image of the old version is still there.
+	if w := want("", sealabDigest)[1:]; !slices.Equal(f.changes, w) {
+		t.Fatalf("the way back:\n%s", strings.Join(f.changes, "\n"))
+	}
+}
+
+// A unit that does not run is started, and a Linker of another build is
+// started again, though its file is as it was.
+func TestAUnitThatDoesNotRunItsFileIsStarted(t *testing.T) {
+	f := installed(t)
+	f.active[runnerService] = false
+	f.must(Options{})
+	if want := []string{"systemctl --user restart " + runnerService}; !slices.Equal(f.changes, want) {
+		t.Errorf("a stopped Runner: %q", f.changes)
+	}
+
+	f = installed(t)
+	f.runs = build("v0.0.9")
+	f.must(Options{})
+	if !slices.Contains(f.changes, "systemctl --user restart "+linkerService) || !slices.Contains(f.changes, "systemctl --user restart "+runnerService) {
+		t.Errorf("a Linker of another build: %q", f.changes)
+	}
+
+	// An install that ended between its write and its reload.
+	f = installed(t)
+	f.stale[linkerService] = true
+	f.must(Options{})
+	if want := []string{"systemctl --user daemon-reload", "systemctl --user restart " + linkerService}; !slices.Equal(f.changes, want) {
+		t.Errorf("a unit that systemd did not read again: %q", f.changes)
+	}
+}
+
+// An install that ended before systemd read its new units goes on.
+func TestAnInstallThatEndedBeforeTheReloadGoesOn(t *testing.T) {
+	f := installed(t)
+	clear(f.active)
+	clear(f.loaded)
+	f.must(Options{})
+	if len(f.changes) == 0 || f.changes[0] != "systemctl --user daemon-reload" || !f.active[linkerService] {
+		t.Fatalf("%q", f.changes)
+	}
+}
+
+// --no-telemetry takes the service away from an install that has it.
+func TestNoTelemetryTakesTheServiceAway(t *testing.T) {
+	f := installed(t)
+	f.must(Options{NoTelemetry: true})
+	want := []string{"systemctl --user stop " + telemetryService, "systemctl --user daemon-reload"}
+	if !slices.Equal(f.changes, want) || f.read(telemetryName) != "" {
+		t.Fatalf("%q", f.changes)
+	}
+}
+
+// linker --check of the new version stops the command before any change.
+func TestTheLinkersCheckStopsAnUpdate(t *testing.T) {
+	f := installed(t)
+	f.next()
+	f.checked = errors.New("linker: the record abc does not restore")
+	if got := f.refused(Options{}); len(got) != 1 || !strings.Contains(got[0], "the record abc does not restore") {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A task run without --detach ends with a restart, so the command refuses and
+// names it, and prints nothing of its command line.
+func TestAnAttachedTaskStopsAnUpdate(t *testing.T) {
+	f := installed(t)
+	f.realms["a1"] = "team"
+	f.execs["sealab-realm-a1-t9.service"] = attached
+	f.execs["sealab-realm-a1-d2.service"] = detached
+	// Nothing restarts, so the task does not matter.
+	f.must(Options{})
+	f.next()
+	got := f.refused(Options{})
+	if len(got) != 1 || !strings.Contains(got[0], "task t9 in the realm team") || strings.Contains(got[0], "d2") || strings.Contains(got[0], "hunter2") {
+		t.Fatalf("%q", got)
+	}
+	delete(f.execs, "sealab-realm-a1-t9.service")
+	f.must(Options{})
+}
+
+// When the new version does not answer in time, the old units are back and
+// started, and the command says so and fails.
+func TestAVersionThatDoesNotAnswerIsTakenBack(t *testing.T) {
+	f := installed(t)
+	old := map[string]string{}
+	for _, name := range []string{"sealab-runner", "sealab-linker", telemetryName} {
+		old[name] = f.read(name)
+	}
+	f.next()
+	f.deaf = nextSealabDigest
+	err := f.h.Install(context.Background(), Options{})
+	if err == nil || !strings.Contains(err.Error(), "did not answer with version v0.2.0") || !strings.Contains(err.Error(), "the old units are back") {
+		t.Fatalf("%v", err)
+	}
+	for name, text := range old {
+		if f.read(name) != text {
+			t.Errorf("%s is not as before", name)
+		}
+	}
+	tail := []string{"systemctl --user daemon-reload", "systemctl --user restart " + runnerService, "systemctl --user restart " + linkerService}
+	if len(f.changes) < 3 || !slices.Equal(f.changes[len(f.changes)-3:], tail) || !slices.ContainsFunc(f.steps, func(s string) bool { return strings.Contains(s, "put the old units back") }) {
+		t.Errorf("changes %q, steps %q", f.changes, f.steps)
+	}
+	if f.words["sealab"] != "localhost/sealab@"+sealabDigest {
+		t.Errorf("the word leads to %s", f.words["sealab"])
+	}
+}
+
+// A unit that does not start is taken back too, and so is a removed one. A
+// first install has no old units, so it takes its own away.
+func TestAFailedStartIsTakenBack(t *testing.T) {
+	f := installed(t)
+	f.next()
+	before := f.read(telemetryName)
+	f.fail["systemctl --user restart "+runnerService] = errors.New("Job for sealab-runner.service failed")
+	err := f.h.Install(context.Background(), Options{NoTelemetry: true})
+	if err == nil || !strings.Contains(err.Error(), "Job for sealab-runner.service failed") {
+		t.Fatalf("%v", err)
+	}
+	if f.read(telemetryName) != before || !f.active[telemetryService] || !strings.Contains(f.read("sealab-runner"), sealabDigest) {
+		t.Errorf("changes %q", f.changes)
+	}
+	// The old Runner does not start either, and the command says so.
+	if !strings.Contains(err.Error(), "could not put all of them back") {
+		t.Errorf("%v", err)
+	}
+
+	f = newFake(t)
+	f.deaf = sealabDigest
+	err = f.h.Install(context.Background(), Options{})
+	if err == nil || f.read("sealab-linker") != "" || f.read("sealab-runner") != "" || f.read(telemetryName) != "" {
+		t.Fatalf("a first install left its units: %v", err)
+	}
+	for _, service := range []string{linkerService, runnerService, telemetryService} {
+		if f.active[service] {
+			t.Errorf("%s runs", service)
+		}
+	}
+	if _, err := os.Stat(f.unitPath("sealab-linker") + ".new"); err == nil {
+		t.Error("a file is left")
+	}
+}
+
+// The Linker refuses a new source of a word while a daemon runs with it: the
+// version stays, and the command says what is left.
+func TestARefusedWordKeepsTheUpdate(t *testing.T) {
+	f := installed(t)
+	f.next()
+	f.fail["bind"] = errors.New("failed_precondition: the daemon d of the realm team runs")
+	err := f.h.Install(context.Background(), Options{})
+	if err == nil || !strings.Contains(err.Error(), "the daemon d of the realm team runs") || !strings.Contains(err.Error(), "run this again") {
+		t.Fatalf("%v", err)
+	}
+	if !strings.Contains(f.read("sealab-linker"), nextSealabDigest) {
+		t.Error("the update was taken back")
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/internal/version"
 )
 
@@ -109,6 +110,10 @@ type plan struct {
 	// want is the text of each unit, and have that of its file now. A unit
 	// with no text is not there.
 	want, have map[string]string
+	// restart holds the units to start or start again, and reload says
+	// that systemd has to read its units though no file changes.
+	restart map[string]bool
+	reload  bool
 }
 
 type archived struct{ file, ref string }
@@ -124,7 +129,7 @@ func (h *Host) Install(ctx context.Context, o Options) error {
 
 // check makes every check, and changes nothing.
 func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
-	p := &plan{want: map[string]string{}, have: map[string]string{}}
+	p := &plan{want: map[string]string{}, have: map[string]string{}, restart: map[string]bool{}}
 	var problems []string
 	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 
@@ -192,7 +197,95 @@ func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
 			h.checkSource(ctx, unit, bad)
 		}
 	}
+	if err := h.Check(); err != nil {
+		bad("the Linker of this version cannot start with what the host holds: %v", err)
+	}
+	if manager {
+		h.checkRestarts(ctx, p, bad)
+	}
 	return p, problems
+}
+
+// checkRestarts fills in the units to start, and refuses a restart that ends a
+// task: one of "task run" without --detach ends with its call.
+func (h *Host) checkRestarts(ctx context.Context, p *plan, bad func(string, ...any)) {
+	for _, unit := range units {
+		if p.want[unit] == "" {
+			continue
+		}
+		state, _ := h.show(ctx, "ActiveState", unit+".service")
+		load, _ := h.show(ctx, "LoadState", unit+".service")
+		stale, _ := h.show(ctx, "NeedDaemonReload", unit+".service")
+		changed := p.want[unit] != p.have[unit]
+		if !changed && (load != "loaded" || stale == "yes") {
+			p.reload = true
+		}
+		if changed || state != "active" || load != "loaded" || stale == "yes" {
+			p.restart[unit] = true
+		}
+	}
+	// An install can end between a new unit file and its start.
+	if p.want[linkerUnit] != "" && !p.restart[linkerUnit] {
+		if b, err := h.Linker.Version(ctx); err != nil || !h.runs(b) {
+			p.restart[linkerUnit], p.restart[runnerUnit] = true, true
+		}
+	}
+	if !p.restart[linkerUnit] && !p.restart[runnerUnit] {
+		return
+	}
+	tasks, err := h.tasks(ctx)
+	if err != nil {
+		bad("cannot list the tasks that run: %v", err)
+		return
+	}
+	for _, t := range tasks {
+		line, err := h.show(ctx, "ExecStart", t.unit)
+		switch {
+		case err != nil:
+			bad("cannot read how the %s started: %v", t, err)
+		case runner.AttachedCommand(line):
+			bad("the %s runs, and \"sealab task run\" without --detach waits for it: a restart ends it. Wait for it, or stop it with \"sealab task stop %s\"", t, t.id)
+		}
+	}
+}
+
+// task is a task that runs, by the unit that holds it.
+type task struct{ unit, id, realm string }
+
+func (t task) String() string { return "task " + t.id + " in the realm " + t.realm }
+
+// tasks returns the tasks that run, by their units: the unit of the task t of
+// the realm /a is sealab-realm-a-t.service. Each realm is named by its name,
+// when the Linker gives it, and else by its id.
+func (h *Host) tasks(ctx context.Context) ([]task, error) {
+	out, err := h.systemctl(ctx, "list-units", "--type=service", "--state=activating,active,deactivating,reloading", "--plain", "--no-legend", "sealab-realm-*.service")
+	if err != nil {
+		return nil, err
+	}
+	// A Linker that does not answer names no realm.
+	names, _ := h.Linker.Realms(ctx)
+	var tasks []task
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		path, ok := strings.CutPrefix(strings.TrimSuffix(fields[0], ".service"), "sealab-realm-")
+		ids := strings.Split(path, "-")
+		if !ok || len(ids) < 2 {
+			continue
+		}
+		t := task{unit: fields[0], id: ids[len(ids)-1]}
+		// The nearest realm above that has a name.
+		for i := len(ids) - 2; i >= 0 && t.realm == ""; i-- {
+			t.realm = names[ids[i]]
+		}
+		if t.realm == "" {
+			t.realm = ids[len(ids)-2]
+		}
+		tasks = append(tasks, t)
+	}
+	return tasks, nil
 }
 
 // checkManager reports whether the user manager answers, and refuses a host
@@ -361,7 +454,8 @@ func (h *Host) unitText(unit, ref, tether string) (string, error) {
 	return firstLine + sumOf(text) + "\n" + text, nil
 }
 
-// apply takes the steps of p, or only says them in a dry run.
+// apply takes the steps of p, or only says them in a dry run. A step that
+// fails after the first change to a unit puts the old units back.
 func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 	step := func(say string, do func() error) error {
 		h.Step(say)
@@ -396,30 +490,109 @@ func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 			return fmt.Errorf("podman loaded %s and does not hold %s: %w", image.file, image.ref, err)
 		}
 	}
-	for _, unit := range units {
-		if p.want[unit] == "" {
-			continue
+
+	// touched are the units whose files changed, and tried those that were
+	// stopped or started.
+	touched, tried := map[string]bool{}, map[string]bool{}
+	change := func() error {
+		for _, unit := range units {
+			switch {
+			case p.want[unit] == p.have[unit]:
+				continue
+			case p.want[unit] == "":
+				tried[unit] = true
+				if err := run("systemctl", "--user", "stop", unit+".service"); err != nil {
+					return err
+				}
+				touched[unit] = true
+				if err := step("remove "+h.unitPath(unit), func() error { return os.Remove(h.unitPath(unit)) }); err != nil {
+					return err
+				}
+			default:
+				touched[unit] = true
+				if err := step("write "+h.unitPath(unit), func() error { return h.writeUnit(unit, p.want[unit]) }); err != nil {
+					return err
+				}
+			}
 		}
-		if err := step("write "+h.unitPath(unit), func() error { return h.writeUnit(unit, p.want[unit]) }); err != nil {
-			return err
+		if len(touched) > 0 || p.reload {
+			if err := run("systemctl", "--user", "daemon-reload"); err != nil {
+				return err
+			}
 		}
-	}
-	if err := run("systemctl", "--user", "daemon-reload"); err != nil {
-		return err
-	}
-	for _, unit := range units {
-		if p.want[unit] == "" {
-			continue
+		for _, unit := range units {
+			if !p.restart[unit] {
+				continue
+			}
+			tried[unit] = true
+			if err := run("systemctl", "--user", "restart", unit+".service"); err != nil {
+				return fmt.Errorf("%w: \"journalctl --user -u %s\" holds the cause", err, unit)
+			}
 		}
-		if err := run("systemctl", "--user", "restart", unit+".service"); err != nil {
-			return fmt.Errorf("%w: \"journalctl --user -u %s\" holds the cause", err, unit)
+		if len(p.restart) == 0 {
+			return nil
 		}
+		return step("wait until the Linker answers with version "+h.Build.Version, func() error { return h.await(ctx) })
 	}
-	if err := step("wait until the Linker answers with version "+h.Build.Version, func() error { return h.await(ctx) }); err != nil {
-		return err
+	if err := change(); err != nil {
+		return h.putBack(ctx, p, touched, tried, err)
 	}
+
 	ref := p.images[0].ref
-	return step("give the root the word "+word+" for "+ref, func() error { return h.Linker.Bind(ctx, word, ref) })
+	if source, err := h.Linker.Word(ctx, word); err == nil && source == ref {
+		return nil
+	}
+	if err := step("give the root the word "+word+" for "+ref, func() error { return h.Linker.Bind(ctx, word, ref) }); err != nil {
+		return fmt.Errorf("sealab %s runs, but the root's word %s does not lead to its image: %w. Do what the message asks, and run this again", h.Build.Version, word, err)
+	}
+	return nil
+}
+
+// backWait bounds the calls that put the old units back.
+const backWait = 3 * time.Minute
+
+// putBack puts the files of p.have back after cause, and starts again each of
+// them that was tried. It also runs after a signal ended ctx.
+func (h *Host) putBack(ctx context.Context, p *plan, touched, tried map[string]bool, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backWait)
+	defer cancel()
+	old := slices.ContainsFunc(units, func(u string) bool { return p.have[u] != "" })
+	if old {
+		h.Step("put the old units back")
+	} else {
+		h.Step("take the new units away")
+	}
+	var failed error
+	note := func(err error) { failed = errors.Join(failed, err) }
+	for _, unit := range units {
+		if p.have[unit] == "" && tried[unit] {
+			// A unit that did not load has nothing to stop.
+			h.systemctl(ctx, "stop", unit+".service")
+		}
+		if !touched[unit] {
+			continue
+		}
+		if p.have[unit] != "" {
+			note(h.writeUnit(unit, p.have[unit]))
+		} else if err := os.Remove(h.unitPath(unit)); !errors.Is(err, fs.ErrNotExist) {
+			note(err)
+		}
+	}
+	_, err := h.systemctl(ctx, "daemon-reload")
+	note(err)
+	for _, unit := range units {
+		if p.have[unit] != "" && tried[unit] {
+			_, err := h.systemctl(ctx, "restart", unit+".service")
+			note(err)
+		}
+	}
+	switch {
+	case failed != nil:
+		return fmt.Errorf("%w. The command could not put all of them back: %v", cause, failed)
+	case old:
+		return fmt.Errorf("%w. So the old units are back and started", cause)
+	}
+	return fmt.Errorf("%w. So the units of this command are gone again", cause)
 }
 
 // writeUnit puts text in the file of unit by a rename, so that no reader sees

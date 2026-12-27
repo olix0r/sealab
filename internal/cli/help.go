@@ -991,6 +991,17 @@ the rest. A file of one of these names that lacks that line, or changed since,
 stops the command, which shows the difference. So does a host where the module
 of Nix runs sealab. The command changes no realm, volume, key or daemon.
 
+The same command of another version updates the install, or takes it back. It
+changes the units that differ, and restarts only what changed: a run with
+nothing to do changes nothing. Before the first change, "sealab linker --check"
+and "sealab-tether log --check" of this version must pass. A restart of the
+Linker or the Runner ends each task of "sealab task run" without --detach, so
+the command refuses while one runs, and names it. When the Linker does not
+answer in time, or a unit does not start, the command puts the old units back,
+starts them and ends with an error. When a task or a daemon keeps the word
+"sealab" at the old image, the new version stays, and the command names it and
+ends with an error.
+
 Examples:
   sealab host install --dry-run
   sealab host install

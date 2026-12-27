@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -73,3 +74,8 @@ func (o *outputs) createRun(id string, more ...string) (string, error) {
 	}
 	return log, nil
 }
+
+// AttachedCommand reports whether line is the command line of the unit of an
+// attached task, which "task run" without --detach waits for. podman's own
+// monitor alone tells systemd of the start: see leavesPid for the other.
+func AttachedCommand(line string) bool { return strings.Contains(line, " --sdnotify=conmon ") }

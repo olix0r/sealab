@@ -30,6 +30,7 @@ type fake struct {
 	images  map[string]bool // by name@digest
 	active  map[string]bool // by service
 	stale   map[string]bool // NeedDaemonReload, by service
+	loaded  map[string]bool // by service
 	source  map[string]string
 	execs   map[string]string // ExecStart of a task's unit
 	words   map[string]string
@@ -100,7 +101,7 @@ func (f *fake) release(prefix, v, sealabImage, telemetry string) {
 func newFake(t *testing.T) *fake {
 	t.Helper()
 	dir := t.TempDir()
-	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, stale: map[string]bool{}, source: map[string]string{}, execs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{}}
+	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, execs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{}}
 	root := filepath.Join(dir, "root")
 	put(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.12.1-amd64\n", 0o644)
 	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
@@ -194,6 +195,9 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 				if f.nix && unit == "sealab-apply.service" {
 					return "loaded\n", nil
 				}
+				if f.loaded[unit] {
+					return "loaded\n", nil
+				}
 				return "not-found\n", nil
 			case "SourcePath":
 				return f.source[unit] + "\n", nil
@@ -219,10 +223,17 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 		case "daemon-reload":
 			change()
 			clear(f.stale)
+			clear(f.loaded)
+			for _, unit := range []string{linkerService, runnerService, telemetryService} {
+				f.loaded[unit] = f.read(strings.TrimSuffix(unit, ".service")) != ""
+			}
 			return "", nil
 		case "restart":
 			change()
 			for _, unit := range args[1:] {
+				if !f.loaded[unit] {
+					return "", errors.New("Unit " + unit + " not found")
+				}
 				f.active[unit] = true
 				if unit == "sealab-linker.service" {
 					digest := f.image(unit)

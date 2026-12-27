@@ -73,6 +73,7 @@ Without one, a task starts in its realm's working directory, when the realm's ma
 `sealab host install` sets sealab up for the user who runs it, from files that are already on the host: the binary, `sealab-tether` beside it, and the image archives of its version.
 `sealab host install --help` describes the files that it owns and what it refuses.
 `--dry-run` makes the same checks, prints each step and changes nothing.
+The same command of another version updates the install, or takes it back, and puts the old units back when the new version does not answer.
 It acts on the host, so it takes no `--realm`.
 
 ## A call of an endpoint
