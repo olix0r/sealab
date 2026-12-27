@@ -258,6 +258,7 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"Switch",
 		"the switch runs `sealab linker --check`",
 		"`systemctl --user is-active sealab-apply`",
+		`6. Do "The daemons"`,
 		"the older binary's list in FILE",
 		"old `flake.lock`",
 		"## By hand",
@@ -275,14 +276,16 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"An image that you pulled is not yours to build",
 		"to a new file, and compare",
 		"`MemoryMax=`",
+		`10. Do "The daemons"`,
+		"A step back",
+		"the older binary's list in FILE",
+		"## The daemons",
 		"podman ps -q --filter name=sealab-task-",
 		"`sealab task list`",
 		"and no other",
 		"serves others first",
 		"`sealab daemon stop NAME --realm REALM`",
 		"`--cron`",
-		"A step back",
-		"the older binary's list in FILE",
 	} {
 		i := strings.Index(text[at:], s)
 		if i < 0 {
@@ -292,6 +295,34 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 	}
 	for _, m := range regexp.MustCompile("`(sealab [^`]*)`").FindAllStringSubmatch(text, -1) {
 		wantACommand(t, m[1])
+	}
+}
+
+// A switch leaves the task of a daemon on its old image, as a restart by hand
+// does, so both ways and the step back of each lead to one step on the daemons,
+// which stands below both.
+func TestTheUpgradeTopicLeadsBothWaysToOneStepOnTheDaemons(t *testing.T) {
+	_, ways, _ := strings.Cut(upgradeSteps, "\n## With Nix\n")
+	nix, ways, _ := strings.Cut(ways, "\n## By hand\n")
+	hand, daemons, found := strings.Cut(ways, "\n## The daemons\n")
+	if !found {
+		t.Fatalf("no part on the daemons below the ways:\n%s", upgradeSteps)
+	}
+	nixForward, nixBack, _ := strings.Cut(nix, "\nA step back")
+	for name, part := range map[string]string{"with Nix": nixForward, "a step back with Nix": nixBack, "by hand": hand} {
+		if !strings.Contains(part, `"The daemons"`) {
+			t.Errorf("%s: nothing leads to the step on the daemons:\n%s", name, part)
+		}
+	}
+	// The switch does not wait for the images, and before they are loaded the
+	// step on the daemons finds none to start again.
+	if wait, _, found := strings.Cut(nixBack, `"The daemons"`); !found || !strings.Contains(wait, "do step 5") {
+		t.Errorf("a step back with Nix: it does not wait for the images before the step on the daemons:\n%s", nixBack)
+	}
+	for _, s := range []string{"podman ps -q --filter name=sealab-task-", "`sealab daemon stop ", "`sealab daemon start ", "`--cron`"} {
+		if !strings.Contains(daemons, s) || strings.Count(upgradeSteps, s) != 1 {
+			t.Errorf("%q does not stand once, in the part on the daemons", s)
+		}
 	}
 }
 

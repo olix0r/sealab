@@ -9,6 +9,13 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: `sealab skill upgrade` says with Nix too which daemons to start again
+
+### New
+
+A switch leaves the task of each daemon that runs on its old image.
+The topic now gives the step on the daemons once, for both ways: how to see which ones run an older image, the stop and the start, and when to leave a daemon with `--cron`.
+
 ## 2026-12-27: a tether to Go's module proxy gives a realm more modules
 
 ### New
