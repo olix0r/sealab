@@ -25,11 +25,13 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// What a task printed. A detached task with no tethers is one unit, whose main
-// process, "sealab-tether run", takes both streams from pipes and writes them to
-// <id>, the result, and <id>.log, the log, which the Runner made (run.go). For a
-// task with tethers, an attached task, and a task that an older Runner started,
-// the task appends to its result itself: the Runner opens <id> with O_APPEND,
+// What a task printed. A detached task is one unit, in which sealab-tether, in
+// the seat of podman's monitor, takes both streams from pipes and writes them to
+// <id>, the result, and <id>.log, the log, which the Runner made (seat.go). With
+// tethers it writes the facts to <id>.facts too. A task that an earlier Runner
+// started as "sealab-tether run" writes the same two files (run.go). For an
+// attached task, and each other task that an earlier Runner started, the task
+// appends to its result itself: the Runner opens <id> with O_APPEND,
 // systemd gives the descriptor to each command of the unit (see Systemd.Start),
 // and podman's log driver passthrough hands it to the container. For a task of
 // StartForeground the unit's standard output is a pipe, and the Runner appends
@@ -37,7 +39,7 @@ import (
 // holds what the caller has seen. The standard error of each of these goes
 // through a pipe to the task's logger, a second unit that runs "sealab-tether
 // log", which appends it to <id>.log and bounds that file; see log.go. The facts
-// of a task's tethers go the same way, through a logger of their own, to
+// of such a task's tethers go the same way, through a logger of their own, to
 // <id>.facts. The file's size counts the bytes printed on standard output. No
 // order between the two streams is kept.
 //
@@ -46,8 +48,8 @@ import (
 // the bytes as dropped, so that a result is whole or known to be cut. No byte
 // below the limit is ever freed, so no reader of <id> holds back a punch. The
 // size stays and the disk use does not grow. The same limit bounds the bytes
-// that the end of a log holds. "sealab-tether run" writes no byte of the result
-// past the bound that it got, the limit rounded up to a block, so its file has a
+// that the end of a log holds. sealab-tether writes no byte of the result of a
+// detached task past the bound that it got, the limit rounded up to a block, so its file has a
 // hole from there, and the Runner counts and sends its own limit of it.
 //
 // The Runner keeps nothing of this in memory that a restart would lose: the
@@ -86,7 +88,7 @@ import (
 // Where the task appends to its result itself, crun gives the file to the user
 // of the container, so the file of a task whose user is not root belongs to a
 // sub-uid of the host user, with mode 0600, and any task can change the mode of
-// its own file. The files of a task of one unit stay the host user's. The Runner reads, frees and
+// its own file. The files that sealab-tether writes stay the host user's. The Runner reads, frees and
 // removes the file as root of podman's user namespace, in its container, where
 // every sub-uid is mapped and the mode does not bind it. A Runner that runs as
 // the host user outside that namespace cannot read such a file, and Get and
@@ -127,8 +129,9 @@ const (
 	maxOutputBody = 4 << 10
 
 	stoppedSuffix = ".stopped"
-	// The files of a task of "sealab-tether run": the pid of the process that
-	// watches it, and the empty mark that its unit is of that form.
+	// The files of a task whose unit has sealab-tether as its main process: the
+	// file where the task's monitor leaves its pid, and the empty mark that
+	// says so.
 	pidSuffix = ".pid"
 	runSuffix = ".run"
 
@@ -1232,7 +1235,7 @@ func (a *answer) follow(ctx context.Context, w io.Writer, ended func() (bool, er
 			return errShrunk
 		}
 		seen = size
-		// A hole is no kept byte. "sealab-tether run" writes none past the
+		// A hole is no kept byte. sealab-tether writes none past the
 		// bound that it got, which is below the limit of a Runner that
 		// restarted with a larger one. It can make the hole at any time, so
 		// each look asks for it.

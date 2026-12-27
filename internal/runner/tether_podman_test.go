@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -30,7 +29,10 @@ const tetherProgram = "SEALAB_TEST_TETHER"
 // line that says that the end of the task's network ended the task.
 const (
 	quietTether = "out tcp to example.com:80"
-	tetherEnded = "sealab: the network of this task ended ("
+	// The line of the unit of the network of an attached task goes on with a
+	// result in parentheses, and the line of sealab-tether in the monitor's
+	// seat with a comma.
+	tetherEnded = "sealab: the network of this task ended"
 )
 
 // testProgram returns the program sealab-tether that SEALAB_TEST_TETHER names,
@@ -239,7 +241,7 @@ func TestTheContainerWithTethersIsWhatSealabTetherNeeds(t *testing.T) {
 	e.assertTetherGone(t, id, c)
 }
 
-// An end of the task itself ends the unit of its network, and no line says that the network
+// An end of the task itself ends its network, and no line says that the network
 // ended the task.
 func TestATaskWithTethersThatExitsLeavesNothing(t *testing.T) {
 	t.Parallel()
@@ -306,46 +308,91 @@ func TestARemoveOfARealmWithATaskWithTethersLeavesNothing(t *testing.T) {
 	e.assertNothingLeft(t, h, container{})
 }
 
-// sealab-tether killed while the task runs ends the task, and the log says so.
-func TestAKilledTethersUnitEndsItsTaskAndTheLogSaysSo(t *testing.T) {
+// A task with a tether has its own status, and its file of the facts holds the
+// line "ready" of the network, which is no part of the stream tether.
+func TestATaskWithATetherExitsWithItsStatus(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
 	e.takes(t, quietTether)
 	id := e.newRun(t)
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Tethers: []string{quietTether}})
-	e.waitState(t, id, StateRunning, 30*time.Second)
-	c := e.inspect(t, id)
-	killed := 0
-	procs, err := filepath.Glob("/proc/[0-9]*")
-	if err != nil {
-		t.Fatal(err)
+	from := e.cursor(t)
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "exit 3"}, Tethers: []string{quietTether}})
+	ev, _ := e.waitEnd(t, from, id)
+	if ev.State != StateFailed || ev.ExitCode == nil || *ev.ExitCode != 3 {
+		t.Errorf("the end is %s, want failed with status 3", showEvents([]Event{ev}))
 	}
-	for _, p := range procs {
-		comm, _ := os.ReadFile(p + "/comm")
-		cgroup, _ := os.ReadFile(p + "/cgroup")
-		// A wrapper of a package may give the program a longer name.
-		if !strings.Contains(string(comm), "sealab-tether") || !strings.Contains(string(cgroup), "/"+e.names.tether(id)) {
-			continue
-		}
-		pid, err := strconv.Atoi(filepath.Base(p))
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The end of one process ends the others of the unit, so one can be
-		// gone before its kill.
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Fatal(err)
-		} else if err == nil {
-			killed++
-		}
+	if got, err := os.ReadFile(filepath.Join(e.output, id+factsSuffix)); err != nil || !strings.HasPrefix(string(got), "ready\n") {
+		t.Errorf("the file of the facts holds %q (%v)", got, err)
 	}
-	if killed == 0 {
-		t.Fatalf("no process sealab-tether is in %s", e.names.tether(id))
+	if got := string(e.streamOf(t, id, StreamTether)); strings.HasPrefix(got, "ready\n") {
+		t.Errorf("the stream tether is %q", got)
 	}
-	wantStatus(t, e.waitState(t, id, StateFailed, 30*time.Second), StateFailed, 137)
-	e.logWith(t, id, tetherEnded)
 	e.stop(t, id)
-	e.assertTetherGone(t, id, c)
+	e.assertTetherGone(t, id, container{})
+}
+
+// A kill of sealab-tether in the seat, or of the network that it started, while
+// the task runs, fails the task for the reason tether, with no status. The
+// unit keeps no process, and podman no record. A network that ends says so in
+// the log.
+func TestAKillOfTheTetherOrOfItsNetworkEndsTheTask(t *testing.T) {
+	t.Parallel()
+	systemctl, err := exec.LookPath("systemctl")
+	if err != nil {
+		t.Skip("systemctl is missing")
+	}
+	for name, network := range map[string]bool{"the main process": false, "the network": true} {
+		t.Run(name, func(t *testing.T) {
+			e := testPodman(t)
+			e.takes(t, quietTether)
+			id := e.newRun(t)
+			from := e.cursor(t)
+			e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Tethers: []string{quietTether}})
+			e.waitState(t, id, StateRunning, 30*time.Second)
+			c := e.inspect(t, id)
+			out, err := exec.Command(systemctl, "--user", "show", "--value", "--property=MainPID", e.unitName(t, id)).Output()
+			if err != nil {
+				t.Fatalf("systemctl show: %v", err)
+			}
+			victim, err := strconv.Atoi(strings.TrimSpace(string(out)))
+			if err != nil || victim <= 0 {
+				t.Fatalf("the unit's main pid is %q", out)
+			}
+			if network {
+				// The children of the tether are the task's first process and
+				// "sealab-tether up".
+				main := victim
+				victim = 0
+				for pid := range e.processes(t, id) {
+					stat, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+					_, after, _ := strings.Cut(string(stat), ") ")
+					if f := strings.Fields(after); len(f) > 1 && f[1] == strconv.Itoa(main) && pid != c.PID {
+						victim = pid
+					}
+				}
+				if victim == 0 {
+					t.Fatalf("the tether %d has no child beside the task: %v", main, e.processes(t, id))
+				}
+			}
+			if err := syscall.Kill(victim, syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+			ev, _ := e.waitEnd(t, from, id)
+			run, _ := e.get(t, id)
+			if ev.State != StateFailed || ev.Reason != ReasonTether || ev.ExitCode != nil || run.Reason != ReasonTether || run.ExitCode != nil {
+				t.Errorf("the event %s, and Get gives %s for %q, want failed for %q with no status", showEvents([]Event{ev}), show(run), run.Reason, ReasonTether)
+			}
+			if network {
+				e.logWith(t, id, "sealab: the network of this task ended, so the task ends\n")
+			}
+			e.noProcessLeft(t, id)
+			if err := exec.Command(e.podman, "container", "exists", "--", e.container(id)).Run(); !isExit(err, 1) {
+				t.Errorf("podman keeps a record of the container: %v", err)
+			}
+			e.stop(t, id)
+			e.assertTetherGone(t, id, c)
+		})
+	}
 }
 
 // portInUse holds a TCP port of the host, and returns the tether that claims
@@ -361,8 +408,8 @@ func portInUse(t *testing.T) (tether, says string) {
 	return fmt.Sprintf("in tcp %d from host", port), fmt.Sprintf("sealab-tether: port %d of the host (tcp) is in use", port)
 }
 
-// A network that does not start gives a task that runs and fails, with the
-// reason of sealab-tether in its log.
+// A network that does not start fails the start of the task, with the reason of
+// sealab-tether in its log.
 func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
@@ -370,21 +417,12 @@ func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 	e.takes(t, port)
 	for name, c := range map[string]struct {
 		text, says string
-		// break, when set, makes the directory of the tethers one in
-		// which sealab-tether can make no file.
-		breaks bool
 	}{
-		"a port in use":         {text: port, says: inUse},
-		"a text of no tether":   {text: "out nonsense", says: "sealab-tether"},
-		"a path that cannot be": {text: quietTether, says: "sealab-tether", breaks: true},
+		"a port in use":       {text: port, says: inUse},
+		"a text of no tether": {text: "out nonsense", says: "sealab-tether"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := testPodman(t)
-			if c.breaks {
-				if err := os.Symlink("/proc/sys/kernel", e.r.tethersDir()); err != nil {
-					t.Fatal(err)
-				}
-			}
 			id := e.newRun(t)
 			e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"echo", "ran"}, Tethers: []string{c.text}})
 			task := e.waitState(t, id, StateFailed, 30*time.Second)
@@ -511,8 +549,8 @@ func TestATaskWithTwoRulesReachesBothPlacesAndNoThird(t *testing.T) {
 	e.assertTetherGone(t, id, container{})
 }
 
-// A Runner that starts while a task with tethers runs leaves the task and the
-// unit of its network as they are, and sees the task's end.
+// A Runner that starts while a task with tethers runs leaves the task and its
+// network as they are, and sees the task's end.
 func TestARunnerThatStartsLeavesATaskWithTethersAndSeesItsEnd(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)

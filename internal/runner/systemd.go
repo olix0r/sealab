@@ -244,6 +244,14 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 		{"KillMode", dbus.MakeVariant("mixed")},
 		{"TimeoutStopUSec", dbus.MakeVariant(uint64(stopStepTimeout / time.Microsecond))},
 	}
+	if len(cmd.Env) > 0 {
+		// systemd takes each value as it is: it reads no specifier and no
+		// variable in one.
+		props = append(props, property{"Environment", dbus.MakeVariant(cmd.Env)})
+	}
+	if cmd.Files > 0 {
+		props = append(props, openFiles(cmd.Files)...)
+	}
 	if cmd.NotifyMain {
 		props = append(props,
 			property{"StandardOutput", dbus.MakeVariant("journal")},
@@ -339,6 +347,11 @@ type exitStatuses struct {
 	Statuses, Signals []int32
 }
 
+// openFiles bounds the open descriptors of each process of a unit at n.
+func openFiles(n uint64) []property {
+	return []property{{"LimitNOFILE", dbus.MakeVariant(n)}, {"LimitNOFILESoft", dbus.MakeVariant(n)}}
+}
+
 // tetherProperties are the properties of the unit of the network i in slice.
 // The unit starts after the units after, and stops before them.
 func tetherProperties(slice string, i *TetherUnit, after []string) []property {
@@ -356,16 +369,14 @@ func tetherProperties(slice string, i *TetherUnit, after []string) []property {
 		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
 		// "podman unshare" ends with status 1 at a stop.
 		{"SuccessExitStatus", dbus.MakeVariant(exitStatuses{[]int32{1}, []int32{}})},
-		{"LimitNOFILE", dbus.MakeVariant(uint64(tetherFiles))},
-		{"LimitNOFILESoft", dbus.MakeVariant(uint64(tetherFiles))},
 		// A stop of the slice ends the task and then its network, both within
 		// stopTimeout.
 		{"TimeoutStopUSec", dbus.MakeVariant(uint64(tetherStepTimeout / time.Microsecond))},
 		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stdout.Fd()))},
 		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stderr.Fd()))},
 	}
-	// systemd takes each value as it is: it reads no specifier and no
-	// variable in one.
+	props = append(props, openFiles(tetherFiles)...)
+	// As the variables of a Command, each value is taken as it is.
 	if len(i.Env) > 0 {
 		props = append(props, property{"Environment", dbus.MakeVariant(i.Env)})
 	}

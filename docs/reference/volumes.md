@@ -151,7 +151,7 @@ Before each start, the Runner asks podman once, in its user namespace, for the t
 When a directory is gone, or a link is on its path, `Spawn` answers `unavailable`, names `/vol/NAME`, and starts no task.
 The check and the run are two steps, which is a known limit:
 
-- When `DIR` goes between them, the task fails at its start with status 126, and podman's error in its log names `DIR`.
+- When `DIR` goes between them, the task fails at its start with status 126. podman's error, which names `DIR`, is in the task's log.
 - When a link replaces an element of the path between them, podman follows it for a whole volume. A part is safe: the script of the start refuses it. So offer no directory that is below one that a task can write.
 
 No answer, no error and no log line of sealab gives `DIR` to a task.

@@ -24,7 +24,10 @@ import (
 // fakeManager stands in for systemd. It knows that a slice holds the units
 // whose names start with its stem.
 type fakeManager struct {
-	units map[string]Unit
+	// noSeat makes Ask answer that the host cannot run the program of the
+	// seat.
+	noSeat bool
+	units  map[string]Unit
 	// slices and started hold what StartSlice and Start were given.
 	slices  map[string]Slice
 	started map[string]Command
@@ -169,6 +172,16 @@ func (f *fakeManager) StartLogger(_ context.Context, unit, slice string, argv []
 // volumes and directories. With no imageAnswer, the answer to an ask of an image
 // is that of one with a layer, no WORKDIR and no link.
 func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
+	// The ask whether the host can run the program of the seat is not in asks:
+	// every start of a detached task makes it.
+	if isSeatAsk(argv) {
+		if f.noSeat {
+			return []byte("no\n"), nil
+		}
+		if f.answer == nil {
+			return []byte("yes\n"), nil
+		}
+	}
 	f.asks = append(f.asks, argv)
 	if f.answer != nil {
 		return f.answer(argv)
@@ -984,3 +997,6 @@ func TestListRefusesMoreTasksThanFitInAnAnswer(t *testing.T) {
 		t.Fatalf("List of %d tasks: %d with %d bytes", MaxListTasks, w.Code, w.Body.Len())
 	}
 }
+
+// isSeatAsk reports whether argv asks the host about the program of the seat.
+func isSeatAsk(argv []string) bool { return len(argv) > 2 && argv[2] == seatScript }

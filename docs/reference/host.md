@@ -21,26 +21,41 @@ On a tmpfs, such as `$XDG_RUNTIME_DIR`, the pages of a file count against the me
 Each task has one file for its standard output, `<id>`, with mode 0600.
 A stop of the task puts an empty file `<id>.stopped` beside it.
 
-## A task of one unit
+## A detached task
 
-A task that starts detached and has no tethers has one unit, `sealab-realm-...-ID.service`, and no logger.
-Its main process is `sealab-tether run`, which starts `podman run --detach` with two pipes as the task's standard output and standard error.
+A task that starts detached, with tethers or with none, has one unit, `sealab-realm-...-ID.service`, and no logger.
+The unit's first process is `podman --conmon PATH run --detach`, where PATH is `sealab-tether`: podman starts it in the place of `conmon`, its monitor, and ends.
+`sealab-tether` is the unit's main process, and no `conmon` runs.
+The unit has `Type=notify` and `NotifyAccess=all`: `sealab-tether` tells systemd its pid before the task can start, so a task that ends at once has its status too.
+It takes its options from the variables of the unit, `SEALAB_TETHER_*`, which do not reach the task.
+podman gives its monitor no `NOTIFY_SOCKET`, so a shell on the unit's line, before podman, gives the path of the unit's notify socket in `SEALAB_TETHER_NOTIFY`.
+`sealab-tether` leaves its pid in `<id>.pid`, which podman reads.
+The unit's `PATH` is that of the user manager, as for the unit of the network of an attached task.
 It writes the result into `<id>` and the log into `<id>.log`, which the Runner makes first, empty.
-It tells systemd that the task is ready, and ends with the task's status after the last byte of both streams.
+It ends with the task's status after the last byte of both streams.
 It writes the result up to the bound, rounded up to a block, and after that only counts it.
 It keeps the last 16 MiB of the log.
 Its work counts toward the limits of the task's realm.
-podman writes the pid of `conmon`, which `sealab-tether` watches, to `<id>.pid`.
-The empty file `<id>.run` says that the task is of this form, also to a Runner that starts later.
-What the task prints, and what podman says when it cannot start the task, is in the two files.
-What `sealab-tether` itself says goes to the journal: `journalctl --user -u UNIT` shows it, where UNIT is the task's unit.
+The empty file `<id>.run` says that a signal that ends the unit's main process is a failure of `sealab-tether`, also to a Runner that starts later.
+Before each start the Runner asks the host whether `sealab-tether` is a regular file that it can run, and refuses the start when it is not: podman takes `conmon`, with no word, for a path that is not there.
+The unit's standard error is `<id>.log`, open for appending.
+So the log also holds what podman says when it cannot start the task, as for an image that is not there, what `sealab-tether` says, and the lines of sealab about a part of a volume and about `/dev/kvm`.
 When `sealab-tether` is killed or fails, the task is `failed` with the reason `tether`, and has no exit status.
 
-## A task with tethers, and an attached task
+A task with tethers has its network in the same unit.
+`sealab-tether` starts `sealab-tether up` as its child, which makes the task's network in the file `tethers.d/ID`, in the directory of the kept output, and it writes the facts of the tethers into `<id>.facts`.
+The Runner makes both files first, empty.
+When the network ends while the task runs, the task's log says `sealab: the network of this task ended, so the task ends`, and the task is `failed` with the reason `tether`.
+A network that does not start fails the start of the task.
 
-A task with tethers, a task of `task run` without `--detach`, and a task that an older Runner started have `podman run` as the first process of their unit.
-The Runner opens the file with `O_APPEND` and hands the descriptor to the task's unit, and systemd gives it to each command of the unit as its standard output.
-The Runner does not hand it to an attached task: it reads the task's pipe and appends each part itself.
+A task that an earlier Runner started keeps the units that it has, and is read, stopped and removed as before.
+An earlier Runner started a detached task with no tethers as one unit of `sealab-tether run`, with `conmon` beside it.
+
+## An attached task
+
+A task of `task run` without `--detach`, and a task that an earlier Runner started with loggers, have `podman run` as the first process of their unit.
+The Runner does not hand the file to an attached task: it reads the task's pipe and appends each part itself.
+For a task that an earlier Runner started, the Runner opened the file with `O_APPEND` and handed the descriptor to the task's unit, and systemd gives it to each command of the unit as its standard output.
 podman's log driver `passthrough` hands it to the container, so the stream reaches its file in the order of its writes.
 
 The log of such a task is the work of a logger.
@@ -55,23 +70,24 @@ What the logger itself says goes to the journal: `journalctl --user -u sealab-lo
 The journal holds no log of a task and none of its standard output.
 sealab keeps no order between the two streams.
 Where the task appends to `<id>` itself, the file of a task whose user is not root belongs to a sub-uid of the host user.
-The files of a task of one unit belong to the host user.
+The files that `sealab-tether` writes belong to the host user.
 
 ## The files and units of a task's tethers
 
-A task that has tethers has a second unit, `sealab-tether-ID.service`, in its slice, which runs `sealab-tether`.
-A process list shows each of the four processes that `sealab-tether up` starts for that network as `sealab-tether TEXT:`, where TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
+An attached task that has tethers has a second unit, `sealab-tether-ID.service`, in its slice, which runs `sealab-tether`.
+A second logger, `sealab-tetherlog-ID.service`, in the same slice, writes the facts of its tethers to `<id>.facts` in the directory of the kept output, as the first writes the log.
+A detached task has neither unit.
+A process list shows each of the four processes that `sealab-tether up` starts for a task's network as `sealab-tether TEXT:`, where TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
 `sealab-tether` makes the task's network namespace at `tethers.d/ID`, in the directory of the kept output, with a second file `ID.lock` beside it.
-A second logger, `sealab-tetherlog-ID.service`, in the same slice, writes the facts of the tethers to `<id>.facts` in the directory of the kept output, as the first writes the log.
-`Output` of `tether` reads them as it reads the log.
-A removal of the task removes the two files, and the Runner removes each file of tethers whose task is gone, as it does for the kept output.
+`Output` of `tether` reads `<id>.facts` as it reads the log.
+A removal of the task removes the files, and the Runner removes each file of tethers whose task is gone, as it does for the kept output.
 
 ## The bounds of a result and of a log
 
 The size of `<id>` is the count of every byte that the task printed on standard output.
 One limit binds the file and the answer of the log, 1 MiB by default and at most 1 GiB: `sealab runner --output-limit BYTES` changes the figure.
 `<id>` is the task's result, and keeps its first bytes, and the bytes after them are dropped and counted, so that a result is whole or known to be cut.
-For a task of one unit, `sealab-tether` writes no byte past the bound that it got, at least 4096 bytes, and the Runner counts and sends its own limit of the file.
+For a detached task, `sealab-tether` writes no byte past the bound that it got, at least 4096 bytes, and the Runner counts and sends its own limit of the file.
 For each other task, the Runner frees whole blocks beyond the kept prefix with `FALLOC_FL_PUNCH_HOLE`.
 The log is the file `<id>.log`, and `Output` of `stderr` gives its end: its last bytes, at most the limit, from the first line that begins among them.
 With a `lines` above 0, it gives at most that many last lines, so that `task list` reads the last 64 lines of each log, enough to pass over blank ones, and not the whole end; a `lines` of 0 sets no bound on lines.
@@ -82,7 +98,7 @@ While a task that appends to its file prints fast, the file can pass the limit b
 A Runner that is down loses no byte and stops no task, and such a file grows on the disk until it starts again.
 A task of `task run` without `--detach` is the exception: a stop of the Runner cuts its call, and the Linker then stops the task.
 Such a task that prints fast on standard output while the Runner is down can fill the disk: this is a known limit of the design.
-A task of one unit cannot, because `sealab-tether` holds its bound.
+A detached task cannot, because `sealab-tether` holds its bound.
 
 ## The end of a file
 
@@ -90,7 +106,6 @@ The names of the task's files, its logs and `<id>.pid` among them, go when the t
 After its start, the Runner removes each file whose task is gone, once it has a listing of the tasks that no reload of systemd overlapped: during a reload, a task that runs is missing from a listing for a while.
 A file that the removal cannot remove is tried again at each pass, and until it is gone, `Start` refuses its id.
 A task's stop commands (`podman rm`) run under `systemd-cat`, so that their warning and the container's name go to the journal, as `sealab-stop`, and not into the task's output.
-A task of one unit has the journal as the unit's own standard output and standard error, so those lines reach no file of the task either way.
 `sealab runner --systemd-cat PATH` names it, and the default is `/usr/bin/systemd-cat`.
 
 ## The directories and the sockets of realms

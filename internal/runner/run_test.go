@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,63 +34,15 @@ func startDetached(t *testing.T, h http.Handler, id string) {
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"`+id+`","image":"localhost/i"}`, &struct{}{})
 }
 
-// A detached task with no tethers has one unit, whose main process is
-// "sealab-tether run" with podman's line as its arguments. The Runner makes the
-// files of both streams first, and no logger.
-func TestADetachedTaskWithNoTethersIsOneUnitOfSealabTetherRun(t *testing.T) {
-	r, h, f, out := runRunner(t, 0, "ab12")
-	startDetached(t, h, "ab12")
-	unit := "sealab-realm-ab12.service"
-	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12.slice", unit}; !slices.Equal(f.order, want) {
-		t.Fatalf("made %q, want %q", f.order, want)
-	}
-	pid := filepath.Join(out, "ab12.pid")
-	want := Command{
-		Argv: []string{
-			"/opt/sealab-tether", "run",
-			"--stdout", filepath.Join(out, "ab12"), "--stdout-keep", "1048576",
-			"--stderr", filepath.Join(out, "ab12.log"), "--stderr-keep", "16777216",
-			"--pidfile", pid, "--",
-			"/usr/bin/podman", "run", "--rm",
-			"--cgroups=split", "--detach", "--sdnotify=ignore", "--conmon-pidfile=" + pid, "--replace",
-			"--network=none", "--pull=never", "--log-driver=passthrough",
-			"--read-only", "--read-only-tmpfs=true", "--image-volume=ignore",
-			"--no-healthcheck",
-			"--systemd=false", "--passwd=false",
-			"--cap-drop=all", "--security-opt=no-new-privileges",
-			"--security-opt=seccomp=" + filepath.Join(out, "seccomp.json"),
-			"--label=io.containers.capabilities=",
-			"--name=sealab-task-ab12",
-			"--volume=" + r.Realms + "/ab12:/run/sealab:ro",
-			"--", "localhost/i",
-		},
-		Stop: []string{
-			"/usr/bin/podman", "rm", "--force", "--ignore", "--volumes", "--time=10",
-			"--", "sealab-task-ab12",
-		},
-		NotifyMain: true,
-	}
-	if got := f.started[unit]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("command\n got %+v\nwant %+v", got, want)
-	}
-	for _, name := range []string{"ab12", "ab12.log"} {
-		info, err := os.Stat(filepath.Join(out, name))
-		if err != nil || info.Size() != 0 || info.Mode().Perm() != 0o600 {
-			t.Errorf("the file %s is %+v (%v), want empty with mode 0600", name, info, err)
-		}
-	}
-}
-
 // The tether takes a bound from 4096 bytes to 1 GiB for each stream, and the
 // Runner keeps no more than 1 GiB of a result.
 func TestTheBoundThatTheTetherGetsIsTheLimitWithinItsRange(t *testing.T) {
 	for limit, want := range map[int64]int64{100: 4096, 8192: 8192, 5 << 30: 1 << 30} {
 		r, h, f, _ := runRunner(t, limit, "ab12")
 		startDetached(t, h, "ab12")
-		argv := f.started["sealab-realm-ab12.service"].Argv
-		i := slices.Index(argv, "--stdout-keep")
-		if i < 0 || argv[i+1] != strconv.FormatInt(want, 10) {
-			t.Errorf("with the limit %d the line is %q, want --stdout-keep %d", limit, argv, want)
+		env := f.started["sealab-realm-ab12.service"].Env
+		if keep := "SEALAB_TETHER_STDOUT_KEEP=" + strconv.FormatInt(want, 10); !slices.Contains(env, keep) {
+			t.Errorf("with the limit %d the variables are %q, want %s", limit, env, keep)
 		}
 		if got := r.outputs().limit; got > 1<<30 {
 			t.Errorf("with the limit %d the Runner keeps %d bytes", limit, got)
@@ -119,26 +70,7 @@ func TestTheRunnerKeepsItsLimitOfAResultThatTheTetherWroteToABlock(t *testing.T)
 	}
 }
 
-// A task with tethers and an attached task keep their loggers and their units,
-// whose first process is podman.
-func TestATaskWithTethersAndAnAttachedTaskKeepTheirLoggers(t *testing.T) {
-	r, h, f, _ := runRunner(t, 0, "ab12", "cd34")
-	call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i","tethers":["out tls to api.example.com:443"]}`, &struct{}{})
-	sock := servicetest.Listen(t, service.Handler(r.Services()...))
-	resp := servicetest.Post(t, sock, "/", "/sealab.runner.Write/StartForeground", strings.NewReader(`{"id":"cd34","image":"localhost/i"}`))
-	resp.Body.Close()
-	for _, id := range []string{"ab12", "cd34"} {
-		got := f.started["sealab-realm-"+id+".service"]
-		if got.NotifyMain || len(got.Argv) < 2 || got.Argv[0] != "/usr/bin/podman" || !slices.Contains(got.Argv, "--sdnotify=conmon") {
-			t.Errorf("the unit of %s is %+v, want podman's own", id, got)
-		}
-		if !slices.Contains(got.After, "sealab-log-"+id+".service") || f.loggers["sealab-log-"+id+".service"].argv == nil {
-			t.Errorf("the task %s has no logger: After %q", id, got.After)
-		}
-	}
-}
-
-// A task of "sealab-tether run" whose main process did not exit has no status of
+// A detached task whose main process did not exit has no status of
 // its own: the tether was killed or crashed. A stop that the Runner asked for
 // stays stopped, and a task of the earlier units ends by itself.
 func TestAMainProcessThatDidNotExitFailsTheTaskForTheReasonTether(t *testing.T) {

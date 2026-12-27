@@ -18,44 +18,34 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// A Start of a task with tethers starts the task's logger before the task's
-// unit, in the slice of the task's realm, and orders the task's unit after it, so that a stop of the slice
-// ends the task first. The logger runs sealab-tether on the task's log in the
-// output directory, and the task's standard error is the pipe that it reads: its
-// input reads what the task writes, and ends with EOF when the task's last copy
-// of the pipe closes.
-func TestStartStartsTheLoggerBeforeTheTaskWithThePipeAsItsStandardError(t *testing.T) {
-	f := newFake()
-	out := t.TempDir()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, SealabTether: "/opt/sealab-tether"}
-	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
-		t.Fatal(err)
+// A StartForeground of a task with tethers starts the task's loggers before the
+// task's unit, in the slice of the task's realm, and orders the task's unit
+// after them, so that a stop of the slice ends the task first. A logger runs
+// sealab-tether on the task's file in the output directory.
+func TestStartStartsTheLoggersBeforeTheTask(t *testing.T) {
+	r, m, sock := foregroundRunner(t)
+	r.SealabTether = "/opt/sealab-tether"
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/i","tethers":["out x"]}`))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("answer %d", resp.StatusCode)
 	}
-	h := service.Handler(r.Services()...)
-	f.keepStderr = true
-	call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i","tethers":["out tls to api.example.com:443"]}`, &struct{}{})
-	logger, facts, unit := "sealab-log-ab12.service", "sealab-tetherlog-ab12.service", "sealab-realm-ab12.service"
-	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12.slice", logger, facts, unit}; !slices.Equal(f.order, want) {
-		t.Fatalf("made %q, want %q", f.order, want)
+	logger, facts, unit := "sealab-log-a.service", "sealab-tetherlog-a.service", "sealab-realm-a.service"
+	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-a.slice", logger, facts, unit}; !slices.Equal(m.order, want) {
+		t.Fatalf("made %q, want %q", m.order, want)
 	}
-	lc := f.loggers[logger]
-	if want := []string{"/opt/sealab-tether", "log", "--keep", "16777216", filepath.Join(out, "ab12.log")}; lc.slice != "sealab-realm-ab12.slice" || !slices.Equal(lc.argv, want) {
-		t.Fatalf("the logger is in %q and runs %q, want sealab-realm-ab12.slice and %q", lc.slice, lc.argv, want)
+	lc := m.loggers[logger]
+	if want := []string{"/opt/sealab-tether", "log", "--keep", "16777216", filepath.Join(r.Output, "a.log")}; lc.slice != "sealab-realm-a.slice" || !slices.Equal(lc.argv, want) {
+		t.Fatalf("the logger is in %q and runs %q, want sealab-realm-a.slice and %q", lc.slice, lc.argv, want)
 	}
-	if got := f.started[unit].After; !slices.Equal(got, []string{logger, facts}) {
+	if got := m.started[unit].After; !slices.Equal(got, []string{logger, facts}) {
 		t.Fatalf("the task's unit starts after %q, want the loggers", got)
 	}
-	if f.started[unit].Stderr == nil {
+	if m.started[unit].Stderr == nil {
 		t.Fatal("the task's command has no Stderr")
 	}
-	if _, err := f.stderrs[unit].WriteString("a line\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.stderrs[unit].Close()
-	got, err := io.ReadAll(lc.input)
-	if err != nil || string(got) != "a line\n" {
-		t.Fatalf("the logger's input gave %q and %v, want what the task wrote and EOF: the Runner holds an end of writing", got, err)
-	}
+	m.end.Store("failed")
+	wantEnd(t, resp)
 }
 
 // A logger that cannot start takes the path of a task unit that cannot start:

@@ -65,19 +65,17 @@ func sequence(from, n int64) []byte {
 	return b
 }
 
-// The unit of a task with tethers, like that of an attached task, has podman
-// as its first process, and appends to the file of the result itself.
-func TestStartMakesAnEmptyOutputFileThatTheUnitAppendsToAndStopRunsUnderSystemdCat(t *testing.T) {
+// The unit of an attached task with tethers appends to no file: the Runner
+// writes the result. A detached one has its file from sealab-tether. Both have
+// the file first, empty, and run the stop commands under systemd-cat.
+func TestStartMakesAnEmptyOutputFileAndStopRunsUnderSystemdCat(t *testing.T) {
 	r, h, f, out := outputRunner(t, 0)
 	r.SystemdCat, r.SealabTether = "/usr/bin/systemd-cat", "/opt/sealab-tether"
 	h = service.Handler(r.Services()...)
 	os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700)
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i","tethers":["out tls to api.example.com:443"]}`, &struct{}{})
 	cmd := f.started["sealab-realm-ab12.service"]
-	if want := filepath.Join(out, "ab12"); cmd.Output != want {
-		t.Fatalf("the unit's output %q, want %q", cmd.Output, want)
-	}
-	info, err := os.Stat(cmd.Output)
+	info, err := os.Stat(filepath.Join(out, "ab12"))
 	if err != nil || info.Size() != 0 || info.Mode().Perm() != 0o600 {
 		t.Fatalf("the output file: %v, %v", info, err)
 	}

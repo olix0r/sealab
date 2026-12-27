@@ -141,14 +141,15 @@ func TestAStartWithDevKVMKeepsTheRootReadOnly(t *testing.T) {
 // The check of the device runs first, then the wait for a route, then the shell
 // that opens the parts of volumes, then podman.
 func TestAStartWithDevKVMChecksItFirst(t *testing.T) {
-	parts := []string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", partsScript}
+	parts := []string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", seatPartsScript, "sh", "/opt/sealab-tether", "/usr/bin/podman"}
 	wait := []string{"/bin/sh", "-c", RouteWait + `; exec "$@"`, "sh"}
+	notify := []string{"/bin/sh", "-c", notifyScript, "sh"}
 	for name, c := range map[string]struct {
 		members string
 		head    []string
 	}{
-		"a network": {`"network":"pasta"`, slices.Concat(checked, wait, parts)},
-		"tethers":   {`"tethers":["out tls to api.example.com:443"]`, slices.Concat(checked, parts)},
+		"a network": {`"network":"pasta"`, slices.Concat(checked, wait, notify, parts)},
+		"tethers":   {`"tethers":["out tls to api.example.com:443"]`, slices.Concat(checked, notify, parts)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake()
@@ -163,10 +164,6 @@ func TestAStartWithDevKVMChecksItFirst(t *testing.T) {
 			call(t, service.Handler(r.Services()...), "/sealab.runner.Write/Start",
 				`{"id":"cd34","image":"localhost/i","devices":["/dev/kvm"],"volumes":[{"name":"team.src","path":"/vol/a","part":"a"}],`+c.members+`}`, &struct{}{})
 			got := f.started["sealab-realm-cd34.service"].Argv
-			// The line of a task of one unit is after that of sealab-tether.
-			if len(got) > 1 && got[1] == "run" {
-				got = got[slices.Index(got, "--")+1:]
-			}
 			if len(got) < len(c.head) || !slices.Equal(got[:len(c.head)], c.head) || !slices.Contains(got, "--group-add=keep-groups") {
 				t.Fatalf("command\n got %q\nwant the start %q", got, c.head)
 			}

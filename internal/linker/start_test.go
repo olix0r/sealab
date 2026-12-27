@@ -276,6 +276,7 @@ func TestTheServicesGiveTheirNumbers(t *testing.T) {
 			want("Output", e.Description, fmt.Sprintf("An answer holds at most %d bytes", runner.DefaultOutputLimit), runner.OutputDroppedHeader, "stream, stdout, stderr or tether, stdout when absent", "the counts output_kept and output_dropped",
 				fmt.Sprintf("the host holds the last %d bytes of it", runner.LogKeep), "the answer starts at the first line that begins among them",
 				"For stderr, the end of the log, then each byte that the log gains",
+				"It also holds what podman says when it cannot start the task, and, for a task that started detached, what sealab-tether says.",
 				"lines, a count of lines of stderr", "lines is below 0 or above 0 for stdout")
 			for _, gone := range []string{"stderr_kept", "stderr_dropped", "last bytes are kept", "journal"} {
 				if strings.Contains(e.Description, gone) {

@@ -19,11 +19,13 @@ import (
 )
 
 // The log of a task, and the facts of its tethers, are each a file that
-// sealab-tether writes: "log", a logger's unit, appends to it, and "run" writes
-// the log of a task of one unit (run.go). The size of the file is the count of
-// the bytes that it took. Either frees whole blocks before the last LogKeep
-// bytes, so the kept bytes stand at their own places, and SEEK_DATA finds the
-// first of them. To read the bytes, the Runner needs the file alone: its path,
+// sealab-tether writes: "log", a logger's unit, appends to it, and the program
+// of a task of one unit writes it itself (seat.go, run.go). The log of a
+// detached task is also the standard error of its unit, so podman appends to it
+// too (seat.go). The size of the file is the count of the bytes that it took.
+// sealab-tether frees whole blocks before the last LogKeep bytes, so the kept
+// bytes stand at their own places, and SEEK_DATA finds the first of them. To
+// read the bytes, the Runner needs the file alone: its path,
 // its size and its first kept byte. A follow also asks systemd for the
 // logger's unit, to learn whether the log can still grow; a task of one unit
 // has none.

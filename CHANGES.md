@@ -9,6 +9,36 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a detached task is one unit, with `sealab-tether` as podman's monitor
+
+### New
+
+No `conmon` runs beside a detached task: podman starts `sealab-tether` in its place, and `sealab-tether` is the main process of the task's unit.
+A detached task with tethers has one unit of systemd, `sealab-realm-...-ID.service`, as a task with none has.
+It has no unit for its network and no logger, neither for its log nor for the facts of its tethers.
+`sealab task output --tether` reads the facts as before.
+A detached task whose network ends while it runs is `failed` with the reason `tether`, and has no exit status of its own.
+Before, it was `failed` with the status 137 and the reason `self`.
+Its log then holds the line `sealab: the network of this task ended, so the task ends`.
+A detached task whose network does not start is `failed` at its start, and its log says why.
+The task's log, which is its standard error, also holds what podman says when it cannot start a detached task, as for an image that is not there, and what `sealab-tether` itself says.
+The journal holds neither.
+The Runner starts no detached task when its `sealab-tether` is not a file that it can run, and the error says so.
+An attached task, which is `sealab task run` with no `--detach`, has the units that it had, and `conmon` runs beside it.
+A task that runs through the restart of the Runner keeps its units, and is read, stopped and removed as before.
+
+### Do
+
+Install the `sealab-tether` of this version before the Runner restarts: with an older one, each detached task fails at its start.
+By hand, run `cargo install --locked --path tether` in the checkout.
+With Nix, the switch brings both programs.
+
+### Going back
+
+Install the older version of both programs, and restart the Runner.
+A task that this version started runs on, and the older Runner reads, stops and removes it.
+A Runner from before the entry below does not know the reason `tether`, and leaves the files `ID.pid` and `ID.run` of such a task in the output directory.
+
 ## 2026-12-27: a detached task with no tethers is one unit, which `sealab-tether run` holds
 
 ### New

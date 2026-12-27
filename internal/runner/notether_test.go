@@ -20,6 +20,9 @@ type askedOf struct {
 }
 
 func (a askedOf) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
+	if isSeatAsk(argv) {
+		return []byte("yes\n"), nil
+	}
 	return a.answer(argv), nil
 }
 

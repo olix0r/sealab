@@ -24,7 +24,8 @@ const (
 	// tetherLock ends the name of the second file that sealab-tether leaves of a
 	// task's network.
 	tetherLock = ".lock"
-	// tetherFiles bounds the open descriptors of the network's unit. sealab-tether
+	// tetherFiles bounds the open descriptors of the unit that holds a task's
+	// network. sealab-tether
 	// holds more than one for each connection of the task, so the task's own
 	// bound is a quarter of it.
 	tetherFiles    = 524288
@@ -82,6 +83,16 @@ func served(text string) string {
 	return string(b)
 }
 
+// tetherForEnv is the variable that says what the network of in serves, or
+// nothing. It is a variable and no option: an older sealab-tether refuses an
+// option that it does not know, and ignores a variable.
+func tetherForEnv(in StartInput) []string {
+	if text := served(in.TetherFor); text != "" {
+		return []string{"SEALAB_TETHER_FOR=" + text}
+	}
+	return nil
+}
+
 // tetherUnit is the unit that holds the network of in, whose facts go to facts
 // and whose reasons go to log.
 func (r *Runner) tetherUnit(in StartInput, facts, log *os.File) *TetherUnit {
@@ -89,14 +100,8 @@ func (r *Runner) tetherUnit(in StartInput, facts, log *os.File) *TetherUnit {
 	for _, text := range in.Tethers {
 		argv = append(argv, "--allow", text)
 	}
-	// A variable and no option: an older sealab-tether refuses an option that
-	// it does not know, and ignores a variable.
-	var env []string
-	if text := served(in.TetherFor); text != "" {
-		env = []string{"SEALAB_TETHER_FOR=" + text}
-	}
 	return &TetherUnit{
-		Env:      env,
+		Env:      tetherForEnv(in),
 		Name:     r.names.tether(in.ID),
 		Argv:     append(argv, "--facts", "/dev/stdout", "--at", r.tetherPath(in.ID)),
 		StopPost: []string{"/bin/sh", "-c", tetherStopPost, "sh", r.Podman, r.names.container(in.ID)},

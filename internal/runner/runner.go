@@ -12,9 +12,10 @@
 // realm and every realm below it. The Runner alone turns a realm path into
 // names, and no answer shows one.
 //
-// A task that starts with tethers has a second unit beside its own, in its
-// slice, which runs sealab-tether and holds the task's network. The end of either
-// unit ends the other. A start of the Linker gives tethers when it names no
+// A detached task has one unit, in which sealab-tether is podman's monitor and,
+// with tethers, holds the task's network (seat.go). An attached task with
+// tethers has a second unit beside its own, in its slice, which runs
+// sealab-tether and holds the network. The end of either unit ends the other. A start of the Linker gives tethers when it names no
 // network and its realm holds them.
 package runner
 
@@ -176,9 +177,10 @@ type Command struct {
 	// takes: the caller may close Stdout after Start returns.
 	Stdout *os.File
 	// Stderr, when it is set, is the unit's standard error, and Stdin, when
-	// it is set, is the unit's standard input. Each is a pipe's end, and the
-	// manager takes a copy of it as it does of Stdout. When Stderr is empty,
-	// standard error goes where standard output goes.
+	// it is set, is the unit's standard input. Each is a pipe's end, or for
+	// Stderr a file that is open for appending, and the manager takes a copy
+	// of it as it does of Stdout. When Stderr is empty, standard error goes
+	// where standard output goes.
 	Stderr, Stdin *os.File
 	// Tethers, when it is set, is a second unit that the same call of the
 	// manager makes, in the same slice. The command's unit starts after it is
@@ -193,6 +195,11 @@ type Command struct {
 	// standard output and standard error are the journal: Output, Stdout,
 	// Stderr and After are then empty.
 	NotifyMain bool
+	// Env holds the variables of the unit, each as NAME=VALUE.
+	Env []string
+	// Files, when it is above 0, bounds the open descriptors of each process
+	// of the unit.
+	Files uint64
 }
 
 // TetherUnit is the unit that holds a task's network. It stops once no unit
@@ -304,11 +311,10 @@ type Runner struct {
 	// Podman is the absolute path of podman on the host.
 	Podman string
 	// SealabTether is the absolute path of sealab-tether on the host, which
-	// holds each detached task with no tethers ("run"), writes the logs of
-	// each other task, and makes the network of a task that has tethers. The
-	// command runner always has it. A Runner of a test may have
-	// none, with a Manager that runs no program; no task then starts with
-	// tethers.
+	// is the monitor of each detached task, writes the logs of each other
+	// task, and makes the network of a task that has tethers. The command
+	// runner always has it. A Runner of a test may have none, with a Manager
+	// that runs no program; no task then starts with tethers.
 	SealabTether string
 	// SealabImage is the full name of the image sealab, which each task then
 	// has at /run/sealab-bin, and whose proxy starts the program of the task's
@@ -336,8 +342,8 @@ type Runner struct {
 	// on standard output, Output/<id>, and the seccomp profile of the tasks,
 	// which podman reads on the host, so it is the same path there and here.
 	// The Runner makes each file. It hands
-	// the descriptor to the task's unit, or, for a task of one unit, gives
-	// the path to "sealab-tether run". It must be on a disk; see output.go.
+	// the descriptor to the task's unit, or, for a detached task, gives the
+	// path to sealab-tether. It must be on a disk; see output.go.
 	// When it is empty, a task's standard output goes to the journal, and
 	// Output of stdout answers no byte; the files of the logs are then in
 	// Realms.
@@ -349,8 +355,9 @@ type Runner struct {
 	// SystemdCat is the absolute path of systemd-cat on the host. A task's
 	// stop commands run under it, so that what they print goes to the
 	// journal and not into the task's output. When it is empty, the stop
-	// commands print into the task's output, but for a task of one unit,
-	// whose standard output and standard error are the journal.
+	// commands print into the task's output, but for a detached task: there
+	// their standard output goes to the journal, and their standard error
+	// into the task's log.
 	SystemdCat string
 
 	// names are the names of the Runner's slices, units and containers.
@@ -397,7 +404,7 @@ type Task struct {
 	Label         *string `json:"label,omitempty" jsonschema:"The label that the starter gave the task or the realm, a name for people. It is absent when the starter gave none. The Runner decides nothing by it."`
 	State         string  `json:"state" jsonschema:"One of six states. starting: the task's container is being made; a task is starting from the moment that Start accepts it. running: the container exists. exited: the container ended with status 0. failed: the container ended with another status, could not start, or lost the sealab-tether that carried it. stopped: a Stop or a Remove ended the task, of the task itself or of a task above it, while it was starting or running. A task that has ended stays, with what it printed, until Remove clears it. open: a realm with no task, which Make made: it has no container and no end of its own, the tasks whose parent it is run in it, and it stays until Remove clears it."`
 	ExitCode      *int    `json:"exit_code,omitempty" jsonschema:"The exit status of a task that has ended: 0 for exited; the container's own status for failed, such as 137 when the kernel killed the container's main process at the memory limit; and for stopped the status with which the container ended: a stop sends SIGTERM, and SIGKILL after the grace of the stop, so it is 143 or another status of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. It is absent while the task is starting or running, for a realm with no task, when a signal ended the task with no status, as for the reason tether, and for a task that a stop ended before its container ran."`
-	Reason        string  `json:"reason,omitempty" jsonschema:"Why a task that has ended ended, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, and the state is stopped. tether: the sealab-tether that carried the task was killed or failed, so the state is failed and the task has no exit status. The first of the event of the end and an answer of Get or List decides the state and the reason of the end, and neither changes after. It is absent while the task is starting or running."`
+	Reason        string  `json:"reason,omitempty" jsonschema:"Why a task that has ended ended, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, and the state is stopped. tether: the sealab-tether that carried the task was killed or failed, or the network of a task that started detached ended while the task ran, so the state is failed and the task has no exit status. The first of the event of the end and an answer of Get or List decides the state and the reason of the end, and neither changes after. It is absent while the task is starting or running."`
 	OutputKept    int64   `json:"output_kept" jsonschema:"The number of bytes of the task's standard output that the Runner keeps: the first bytes that the task printed on standard output, up to the Runner's limit. It is the count that the Runner keeps, and not the size of one answer of Output. For a task that still runs, the count of now."`
 	OutputDropped int64   `json:"output_dropped" jsonschema:"The number of bytes that the task printed on standard output after the kept bytes, which the Runner dropped. Above 0, the end of the output is missing, and the result is cut. The kept and the dropped bytes together are every byte that the task printed on standard output."`
 	MemoryBytes   *uint64 `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the task's unit now, in bytes: their own pages and the pages of files that they map, without the cache of files. A memory limit counts more: that cache, the files in /tmp and the kernel's own memory. The kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together. Present while the task is running and for a realm with no task, when the host gives it; absent otherwise, with no error."`
@@ -516,7 +523,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name: "Wait",
-					Description: fmt.Sprintf("Waits for a task in the scope of the call to change, and answers once. A change is an event: a task started running, a task ended, or a task was removed. Each event gives the task's id, its parent by the rule of List, its label, and its new state: running, exited, failed, stopped or removed. The event of an end gives the exit status when the task has one, and the reason: self when the task ended by itself, stopped when a Stop or a Remove ended it, and tether when the sealab-tether that carried it was killed or failed. A task makes at most one event of each kind, in that order; a task that started and ended between two looks of the Runner gives only its end. An event stays readable after its task is removed. "+
+					Description: fmt.Sprintf("Waits for a task in the scope of the call to change, and answers once. A change is an event: a task started running, a task ended, or a task was removed. Each event gives the task's id, its parent by the rule of List, its label, and its new state: running, exited, failed, stopped or removed. The event of an end gives the exit status when the task has one, and the reason: self when the task ended by itself, stopped when a Stop or a Remove ended it, and tether when the sealab-tether that carried it was killed or failed, or the network of a task that started detached ended while the task ran. A task makes at most one event of each kind, in that order; a task that started and ended between two looks of the Runner gives only its end. An event stays readable after its task is removed. "+
 						"Give the cursor of the last answer to read the events after it, or no cursor to start from now; the first call is then {} and answers at once with a cursor. "+
 						"The call answers at once when events after the cursor exist, or when dropped is above 0. Otherwise it holds the call for timeout_seconds, at most %[1]d, and then answers with no event, which is not an error: call again with the cursor of that answer. A client's own timeout must be longer than timeout_seconds. The call also ends when the client goes away. "+
 						"The Runner keeps the last %[2]d events of the whole host, and an answer holds at most %[3]d of them; the next call gives the rest. dropped counts the changes in the scope after the cursor that no event shows: events that the log no longer held, and changes that the Runner could not see, such as a task that someone outside sealab ended while the Runner was not watching. When dropped is above 0, read every task again with List. "+
@@ -538,7 +545,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name: "Output",
-					Description: fmt.Sprintf("Returns what a task in the scope of the call printed on one of its two streams, or the facts of its tethers. The two streams are the bytes that the task's processes wrote to standard output and to standard error, each in the order of the writes. The Runner keeps the two streams apart, and keeps no order between them. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers, and is empty for a task that had no tether. "+
+					Description: fmt.Sprintf("Returns what a task in the scope of the call printed on one of its two streams, or the facts of its tethers. The two streams are the bytes that the task's processes wrote to standard output and to standard error, each in the order of the writes. Standard error also holds what podman says when it cannot start the task, and, for a task that started detached, what sealab-tether says. The Runner keeps the two streams apart, and keeps no order between them. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers, and is empty for a task that had no tether. "+
 						"The body of the call is one JSON object with the member id, required; the member stream, stdout, stderr or tether, stdout when absent, and any other value, an empty string and null too, is invalid_argument; the member from, a count of bytes from the start of stdout, 0 when absent, and for stderr and tether it must be 0; the member lines, a count of lines of stderr or of tether, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and for stdout it must be 0; and the member follow, a boolean that is false when absent: {\"id\":\"p07dq4ze\"}. The answer is not JSON: on success with follow false it has status 200, Content-Type application/octet-stream and a Content-Length, and its body is the kept bytes. The kept bytes of stdout, from the byte that from names when it is given, are exactly as the task printed them: they need not be text, need not be UTF-8, and need not end with a newline. "+
 						"The Runner keeps at most %[1]d bytes of stdout, the first bytes, and drops and counts the bytes after them: a result is whole, or its count of dropped bytes is above 0 and it is cut. The log of a task is what it wrote to standard error, as it wrote it, and the host keeps the last %[3]d bytes of it. The answer of stderr is the end of the log: its last bytes, at most %[1]d. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. An answer of stdout has the header %[2]s: the position of the first byte of the answer, the from that the call gave, 0 when absent, and the dropped bytes lie after the answer. It and Content-Length come from one look at the file. An answer of stderr has no such header. Get and List give the bytes that the Runner keeps of stdout as output_kept and the bytes that it dropped as output_dropped, from a look of their own; none depends on from or on stream. "+
 						"With from, the answer of stdout starts at that byte, counted as the header %[2]s counts, with follow and without it. A from from the limit to the size gives an empty answer, and the header gives that from. A from beyond the size of stdout is the error invalid_argument, whose message says that the output is shorter than the caller's count; a caller that has seen more bytes than the stream now holds knows that the task truncated it. A from above 0 for stderr or tether is the error invalid_argument, whose message says that from counts the bytes of stdout alone. "+
@@ -574,7 +581,7 @@ func (r *Runner) Services() []service.Service {
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path but the certificates below. When the Runner mounts the image sealab, the task has it too, read-only, at /run/sealab-bin, and the proxy there starts the command of the task. A task with a network or with tethers has the host's bundle of certificate authorities, read-only, at %[6]s, unless the Runner gives none or the host has no such file at the start. The root file system of a task with no device, or with /dev/kvm alone, is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when it runs as root, in /run and /dev. A task with another device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. No health check of its image runs, and a start makes no directory in the realm directory or in a read-only volume for what its image holds; it does not check a WORKDIR of the image that passes a link in a volume that the task writes. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails with status 137 and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for an image with a link on the path of a mount of the task or of its working directory, and for an image of no layer; when the Runner mounts the image sealab, invalid_argument for a start with no args of an image that names no command, for an image that runs as root with a malformed label devcontainer.metadata, and for a task with no workdir whose image has a WORKDIR below /run/sealab-bin, and for an image that the host does not have, and unavailable when podman gives no config of the image; for a task with no workdir whose image has a WORKDIR that is no absolute, clean path of at most 1024 bytes without a control character, or one below its realm directory or a read-only volume that is no directory there; invalid_argument for a task that has the host's certificates and no workdir, whose image has a WORKDIR below /run/sealab-certs; internal when the host does not say whether it has its certificates; invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no sealab-tether; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there or what the image holds; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME. A start with /dev/kvm fails the task with status %[5]d and one line in its log when the host has no such device, or when the user manager of the account cannot read and write it.", MaxDepth, MinProcesses, MaxParts, MaxRules, deviceRefusedStatus, CAPath),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path but the certificates below. When the Runner mounts the image sealab, the task has it too, read-only, at /run/sealab-bin, and the proxy there starts the command of the task. A task with a network or with tethers has the host's bundle of certificate authorities, read-only, at %[6]s, unless the Runner gives none or the host has no such file at the start. The root file system of a task with no device, or with /dev/kvm alone, is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when it runs as root, in /run and /dev. A task with another device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. No health check of its image runs, and a start makes no directory in the realm directory or in a read-only volume for what its image holds; it does not check a WORKDIR of the image that passes a link in a volume that the task writes. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails for the reason tether, with no exit status, and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for an image with a link on the path of a mount of the task or of its working directory, and for an image of no layer; when the Runner mounts the image sealab, invalid_argument for a start with no args of an image that names no command, for an image that runs as root with a malformed label devcontainer.metadata, and for a task with no workdir whose image has a WORKDIR below /run/sealab-bin, and for an image that the host does not have, and unavailable when podman gives no config of the image; for a task with no workdir whose image has a WORKDIR that is no absolute, clean path of at most 1024 bytes without a control character, or one below its realm directory or a read-only volume that is no directory there; invalid_argument for a task that has the host's certificates and no workdir, whose image has a WORKDIR below /run/sealab-certs; internal when the host does not say whether it has its certificates; invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no sealab-tether; unavailable when the host has no sealab-tether that it can run, and internal when it does not say whether it has one; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there or what the image holds; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME. A start with /dev/kvm fails the task with status %[5]d and one line in its log when the host has no such device, or when the user manager of the account cannot read and write it.", MaxDepth, MinProcesses, MaxParts, MaxRules, deviceRefusedStatus, CAPath),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -586,7 +593,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name:        "StartForeground",
-					Description: fmt.Sprintf("Starts a task as Start does, and answers with frames of the task's standard output and standard error as the task writes them, while the body gives the task's standard input. Its body and its answer overlap, and the Linker alone calls it. The body is one JSON object on its first line, the input of Start, up to the first newline or the end of the body: {\"id\":\"p07dq4ze\",\"image\":\"localhost/client:dev\",\"args\":[\"tar\",\"c\",\"/vol/src\"]}. Each byte of the body after that line is sent to the task's standard input, with no bound, and the end of the body is the end of the input. A body that breaks cuts the answer. The task is the same as one that Start starts, with the same checks, and differs in its three standard streams, which are pipes. The answer is not JSON: on success it has status 200 and Content-Type application/octet-stream, no Content-Length, and it begins at once, before the task prints. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload; 1, output, the bytes that the task wrote to standard output; and 2, log, the bytes that the task wrote to standard error. The bytes of each kind are in the order that the task wrote them, and all frames have one order. The Runner writes an alive frame when it wrote no frame for one minute. The answer ends in order when the task has ended and every byte that it wrote is sent, with an empty output frame and an empty log frame, and no status: the caller reads the task's state with Get. The Runner keeps the output as for Start, so Get and List show output_kept and output_dropped for it. The log goes to its file too, as for Start: the Runner writes each part to the task's logger before it sends the part's frame. A caller that goes away ends the answer and closes the pipes, so the task's next write fails; the Runner stops the task when the answer ends before the task does, unless the Runner is closing or the task closed its standard output and its standard error. The answer is cut, with no last chunk, when the Runner stops or restarts, when it cannot send a byte, and when the body breaks. Errors, each a JSON object with a code and a message, and only before the answer begins: the errors of Start, and invalid_argument when the first line is not that object or when it has serve. Start's limits apply: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d.", MaxDepth, MinProcesses),
+					Description: fmt.Sprintf("Starts a task as Start does, and answers with frames of the task's standard output and standard error as the task writes them, while the body gives the task's standard input. Its body and its answer overlap, and the Linker alone calls it. The body is one JSON object on its first line, the input of Start, up to the first newline or the end of the body: {\"id\":\"p07dq4ze\",\"image\":\"localhost/client:dev\",\"args\":[\"tar\",\"c\",\"/vol/src\"]}. Each byte of the body after that line is sent to the task's standard input, with no bound, and the end of the body is the end of the input. A body that breaks cuts the answer. The task is the same as one that Start starts, with the same checks, and differs in its three standard streams, which are pipes, and in how the host holds it: when its network ends while it runs, it fails with status 137. The answer is not JSON: on success it has status 200 and Content-Type application/octet-stream, no Content-Length, and it begins at once, before the task prints. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload; 1, output, the bytes that the task wrote to standard output; and 2, log, the bytes that the task wrote to standard error. The bytes of each kind are in the order that the task wrote them, and all frames have one order. The Runner writes an alive frame when it wrote no frame for one minute. The answer ends in order when the task has ended and every byte that it wrote is sent, with an empty output frame and an empty log frame, and no status: the caller reads the task's state with Get. The Runner keeps the output as for Start, so Get and List show output_kept and output_dropped for it. The log goes to its file too: the Runner writes each part to the task's logger before it sends the part's frame. A caller that goes away ends the answer and closes the pipes, so the task's next write fails; the Runner stops the task when the answer ends before the task does, unless the Runner is closing or the task closed its standard output and its standard error. The answer is cut, with no last chunk, when the Runner stops or restarts, when it cannot send a byte, and when the body breaks. Errors, each a JSON object with a code and a message, and only before the answer begins: the errors of Start, and invalid_argument when the first line is not that object or when it has serve. Start's limits apply: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d.", MaxDepth, MinProcesses),
 					Call:        service.Duplex(http.HandlerFunc(r.startForeground)),
 				},
 				{
@@ -1154,9 +1161,9 @@ func (r *Runner) startTask(ctx context.Context, in StartInput) (startOutput, err
 	return out, err
 }
 
-// start starts the task in. A task with no stdin, stdout, stderr and tethers,
-// of a Runner with an output directory, is one unit, which writes both of its
-// files (run.go). Every other task has a logger, which start starts before it:
+// start starts the task in. A task with no stdin, stdout and stderr, of a
+// Runner with an output directory, is one unit, whose monitor writes both of its
+// files (seat.go). Every other task has a logger, which start starts before it:
 // the unit that writes the task's standard error to its log. A stdin, a stdout or a stderr that is
 // not nil is the unit's end of a pipe, which is the task's standard stream in
 // place of its file; the caller closes it after start returns. The unit then
@@ -1185,10 +1192,10 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	if err != nil {
 		return startOutput{}, nil, nil, err
 	}
-	// A detached task with no tethers is one unit, which "sealab-tether run"
-	// holds, and it has a pidfile; see run.go.
+	// A detached task is one unit, with sealab-tether as podman's monitor, and
+	// it has a pidfile; see seat.go.
 	pidfile := ""
-	if p, ok := r.outputs().path(in.ID); ok && stdin == nil && stdout == nil && stderr == nil && len(in.Tethers) == 0 {
+	if p, ok := r.outputs().path(in.ID); ok && stdin == nil && stdout == nil && stderr == nil {
 		pidfile = p + pidSuffix
 	}
 	// No task starts without the profile.
@@ -1220,6 +1227,11 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	if err != nil {
 		return startOutput{}, nil, nil, err
 	}
+	if pidfile != "" {
+		if err := r.checkSeat(ctx); err != nil {
+			return startOutput{}, nil, nil, err
+		}
+	}
 	if r.SealabImage != "" {
 		if argv, err = r.withSealab(in, image); err != nil {
 			return startOutput{}, nil, nil, err
@@ -1229,9 +1241,19 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 		argv = leavesPid(argv, pidfile)
 	}
 	argv = slices.Insert(argv, slices.Index(argv, "--"), mounts...)
-	if len(parts) > 0 {
+	switch {
+	case len(parts) > 0:
 		// argv is podman's path, "run" and the arguments of the run.
-		argv = slices.Concat([]string{r.Podman, "unshare", "/bin/sh", "-c", partsScript, "sh", r.Podman, strconv.Itoa(len(parts) / 2)}, parts, argv[2:])
+		script := []string{r.Podman, "unshare", "/bin/sh", "-c", partsScript, "sh"}
+		if pidfile != "" {
+			script = []string{r.Podman, "unshare", "/bin/sh", "-c", seatPartsScript, "sh", r.SealabTether}
+		}
+		argv = slices.Concat(script, []string{r.Podman, strconv.Itoa(len(parts) / 2)}, parts, argv[2:])
+	case pidfile != "":
+		argv = slices.Insert(argv, 1, "--conmon", r.SealabTether)
+	}
+	if pidfile != "" {
+		argv = giveNotifySocket(argv)
 	}
 	if in.Network != "" {
 		argv = waitForRoute(argv)
@@ -1317,9 +1339,26 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	var logW *os.File
 	if pidfile != "" {
 		var log string
-		if log, err = o.createRun(in.ID); err == nil {
-			cmd := Command{Argv: r.runArgs(argv, output, log, pidfile), Stop: r.podmanStopArgs(in.ID), NotifyMain: true}
-			err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
+		// The files of a task with tethers: its facts, and the file of the
+		// network, which podman refuses when it is not there.
+		var more []string
+		if len(in.Tethers) > 0 {
+			facts, _ := o.logPath(in.ID, StreamTether)
+			more = []string{facts, r.tetherPath(in.ID)}
+		}
+		if log, err = o.createRun(in.ID, more...); err == nil {
+			// The unit's standard error, and not the program's alone: what
+			// podman says at a start that fails is in the task's log.
+			var said *os.File
+			if said, err = os.OpenFile(log, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0); err == nil {
+				// The manager takes its own copy.
+				defer said.Close()
+				cmd := Command{Argv: argv, Stop: r.podmanStopArgs(in.ID), Stderr: said, Env: r.seatEnv(in, output, log)}
+				if len(in.Tethers) > 0 {
+					cmd.Files = tetherFiles
+				}
+				err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
+			}
 		}
 	} else {
 		// The logger starts before the task, in the task's slice, and ends by
@@ -2039,9 +2078,10 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		// podman returns once the container runs. conmon then tells
 		// systemd that the task is ready and that conmon is the unit's main
 		// process. conmon exits with the container's status, so the unit's
-		// exit status is the container's own. A task of one unit differs:
-		// sealab-tether is the main process, and ends with conmon's status
-		// (leavesPid).
+		// exit status is the container's own. A detached task differs:
+		// sealab-tether is the monitor, podman gives it no notify socket, and
+		// it tells systemd itself that it is the unit's main process
+		// (leavesPid, seat.go).
 		"--detach", "--sdnotify=conmon",
 		// A container of this name with no unit is left over from a unit
 		// that is gone. systemd refuses a second unit of a name, and Start
@@ -2052,9 +2092,10 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		// Without this, podman on the host, which has a network, would fetch an image that a client names.
 		"--pull=never",
 		// The container's processes write straight to the standard output
-		// and standard error that podman got: a task file and the pipe of
-		// the task's logger, or the two pipes of "sealab-tether run". conmon
-		// then copies no byte, and no log of podman's holds or limits them.
+		// and standard error that the monitor got: a task file and the pipe
+		// of the task's logger, or the two pipes of sealab-tether in the
+		// monitor's seat. conmon then copies no byte, and no log of podman's
+		// holds or limits them.
 		"--log-driver=passthrough",
 	}
 	argv = append(argv, root...)
@@ -2172,10 +2213,11 @@ func decimalFraction(thousandths uint64) string {
 // it, and a container that systemd kills leaves its record in podman.
 //
 // systemd gives the stop commands the unit's standard output and standard
-// error, which are backed by the task's two files, but for a task of one unit,
-// whose both are the journal. podman rm prints the container's name, and a
-// warning when it has to kill. Under systemd-cat, both go to the journal, as
-// stopIdentifier, and the task's files hold what the task printed.
+// error, which are backed by the task's two files, or, for a detached task, by
+// the journal and the file of the task's standard error. podman rm prints the
+// container's name, and a warning when it has to kill. Under systemd-cat, both
+// go to the journal, as stopIdentifier, and the task's files hold what the task
+// printed.
 func (r *Runner) podmanStopArgs(id string) []string {
 	argv := []string{
 		r.Podman, "rm", "--force", "--ignore", "--volumes",

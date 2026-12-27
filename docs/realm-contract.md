@@ -714,7 +714,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - A removal of a realm leaves each volume that the realm holds: the operator's, and each that the realm got from above.
 - A `Spawn` in a realm whose volume the host no longer has answers `unavailable`, with a message that names its path, and starts no task.
   So does a `Spawn` in a realm whose volume is of a directory of the host that is gone, that has a link on its path, or that the user of the Runner does not reach. The message names `/vol/NAME`, and not the directory.
-  The check and the mount are two steps: when the directory goes between them, the task fails at its start, and podman's error in the task's log names the directory. When a link replaces an element of its path between them, podman follows the link for a volume that the task has whole.
+  The check and the mount are two steps: when the directory goes between them, the task fails at its start. podman's error, which names the directory, is in the task's log. When a link replaces an element of its path between them, podman follows the link for a volume that the task has whole.
 - A `Spawn` in a realm whose part of a volume is missing, names a file, or has a link on its path answers `invalid_argument`, with a message that names the path `/vol/NAME`, and starts no task. Nothing makes the directory of a part, and `New` does not look into the volume.
 - A link in the path of a part names nothing. A part that stops being a directory of its volume between that check and the mount fails the task at its start with status 3 and one line in its log that names `/vol/NAME`, and no container is made.
 - podman does not know that a task uses the volume of a part. An operator who removes a volume with podman removes it under a running task.
@@ -1078,20 +1078,23 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. With the image `sealab`, the program gets the image's `STOPSIGNAL` in place of SIGTERM (`docs/reference/images.md`, "What runs").
   A task that a stop ended before it ran, and a task that a signal ended with no status, have none.
 - The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, `tether` when the program that carried the task's streams failed, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
-- A task that starts detached and has no tethers is one unit, whose main process is `sealab-tether run`: it starts the container, carries both streams, and ends with the task's status after the last byte.
+- A task that starts detached, with tethers or with none, is one unit, whose main process is `sealab-tether` in the place of podman's monitor: it carries both streams, holds the task's network when the task has tethers, and ends with the task's status after the last byte.
   So the task has ended only when both of its files hold all that the host keeps of them.
+  Its standard error, the task's log, also holds what podman says when it cannot start the task, and what `sealab-tether` says.
   When that program is killed or fails, the task is `failed` with the reason `tether`, has no exit status, and can lack the last bytes of each stream.
+  The same holds when the network of such a task ends while the task runs, and the task's log then says so.
+  A network that does not start fails the start of the task, with the reason `self`.
 - A realm holds at most 64 ended tasks. When one more of its tasks ends, the ended task of that realm that ended first is removed. A task's own scope counts as a realm here: it holds the tasks that the task ran with no realm named.
 - The host holds at most 512 ended tasks in all. When one more task ends, the ended task of the host that ended first is removed, in whatever realm it is. A `Spawn` is not refused for this bound.
 - An ended task that stays does not count toward the cap on live realms and tasks. Its removal counts toward the cap from the moment that it begins until the Runner confirms it.
-- A detached task with no tethers prints into two pipes of its `sealab-tether`, which does not wait for the Runner and keeps each bound while the Runner is down.
+- A detached task prints into two pipes of its `sealab-tether`, which does not wait for the Runner and keeps each bound while the Runner is down.
 - What any other task prints on `stdout` while the Runner is down is kept whole, with no bound, until the Runner starts again: such a task that prints fast then can fill the host's disk.
   This is a known limit.
   What it prints on `stderr` goes to the task's logger, which does not wait for the Runner and keeps the last 16 MiB.
-- The logger of a task that has one ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
+- An attached task has a logger, and the Runner writes the log to it itself: that logger ends when the answer of the call ends.
+  An attached task with tethers has a network's unit too: the logger of the facts of its tethers ends when that unit ends.
+- A task that an earlier Runner started can have a logger, which ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
   This is seen on systemd 259.
-  A task with tethers has a network's unit too: the logger of the facts of the tethers ends when that unit ends, and the task's logger ends when both units have ended.
-  For a task of a foreground start, the Runner writes the log to the task's logger itself, and that logger ends when the answer of the call ends.
 
 ### What a caller reads after a task's end
 
@@ -1136,7 +1139,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
   `List` of `/sys/realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.
   A realm's `cpu_usec` keeps the processor time of its tasks that ended, and its `memory_bytes` is that of the processes that run now, so it is near 0 for a realm with no running task.
-  The program that makes the network of a task with tethers runs in a unit of its own, so the task's two members leave it out, and a realm's count it.
+  The program that makes the network of a detached task with tethers runs in the task's unit, so the task's two members count it.
+  That of an attached task runs in a unit of its own, so the task's two members leave it out, and a realm's count it.
   `Show` of `/sys/realm` gives its tasks neither, and without `realm` it ignores `usage`.
   Each is absent for a task that does not run, and when the host does not give it, with no error: a host whose user manager has no memory controller gives no `memory_bytes`.
   A running task can lack either in any one answer, as when a read is late or the task's unit failed between the list and the read, so a reader that makes a rate expects a gap.

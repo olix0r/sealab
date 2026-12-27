@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -250,14 +252,44 @@ var tetherInput = StartInput{
 	Volumes: []Volume{{Name: "team.src", Path: "/vol/src", Part: "d"}},
 }
 
-// One call makes the task's unit and the unit that holds its network, and the
+// listenAndWait is servicetest.Listen, with a wait for each handler at the end
+// of the test. The handler of a StartForeground stops the task when the answer
+// is cut, and writes in the directories of the test.
+func listenAndWait(t *testing.T, h http.Handler) string {
+	t.Helper()
+	var handlers sync.WaitGroup
+	t.Cleanup(handlers.Wait)
+	return servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		handlers.Add(1)
+		defer handlers.Done()
+		h.ServeHTTP(w, req)
+	}))
+}
+
+// startAttached is StartForeground of in. The answer stays open until the test
+// ends.
+func startAttached(t *testing.T, r *Runner, in StartInput) {
+	t.Helper()
+	body, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := listenAndWait(t, service.Handler(r.Services()...))
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(string(body)+"\n"))
+	t.Cleanup(func() { resp.Body.Close() })
+	if resp.StatusCode != http.StatusOK {
+		said, _ := io.ReadAll(resp.Body)
+		t.Fatalf("StartForeground answered %d %s", resp.StatusCode, said)
+	}
+}
+
+// For an attached task, one call makes the task's unit and the unit that holds
+// its network, and the
 // two are tied so that a network that does not start still gives a task that
 // runs and fails.
 func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
 	bus, r := tetherStart(t)
-	if w := startWithTethers(t, r, tetherInput); w.Code != http.StatusOK {
-		t.Fatalf("Start answered %d %s", w.Code, w.Body)
-	}
+	startAttached(t, r, tetherInput)
 	task := bus.callOf(t, "sealab-realm-ab12.service")
 	loggers := []string{"sealab-log-ab12.service", "sealab-tetherlog-ab12.service"}
 	for name, want := range map[string][]string{
@@ -343,12 +375,14 @@ func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
 	// logger of their own.
 	logger := bus.callOf(t, "sealab-log-ab12.service")
 	facts := bus.callOf(t, "sealab-tetherlog-ab12.service")
-	log := fileOf(t, logger.props, "StandardInputFileDescriptor")
-	if got := fileOf(t, task.props, "StandardErrorFileDescriptor"); got != log {
-		t.Errorf("the task's standard error is %s, and its logger reads %s", got, log)
+	// The log of an attached task comes to the Runner, which writes it to the
+	// logger.
+	log := fileOf(t, task.props, "StandardErrorFileDescriptor")
+	if got := fileOf(t, logger.props, "StandardInputFileDescriptor"); got == log {
+		t.Errorf("the task's standard error is the logger's own pipe %s", got)
 	}
 	if got := fileOf(t, tether, "StandardErrorFileDescriptor"); got != log {
-		t.Errorf("the network unit's standard error is %s, and the task's logger reads %s", got, log)
+		t.Errorf("the network unit's standard error is %s, and the task's %s", got, log)
 	}
 	out := fileOf(t, tether, "StandardOutputFileDescriptor")
 	if got := fileOf(t, facts.props, "StandardInputFileDescriptor"); got != out || out == log {
@@ -419,9 +453,7 @@ func TestTheNetworkUnitHasTheTextOfWhatItServes(t *testing.T) {
 			bus, r := tetherStart(t)
 			in := tetherInput
 			in.TetherFor = c.given
-			if w := startWithTethers(t, r, in); w.Code != http.StatusOK {
-				t.Fatalf("Start answered %d %s", w.Code, w.Body)
-			}
+			startAttached(t, r, in)
 			task := bus.callOf(t, "sealab-realm-ab12.service")
 			var want any
 			if c.want != "" {
@@ -632,9 +664,11 @@ func TestAStartWithTethersThatFailsClosesTheLoggersPipesBeforeTheStop(t *testing
 	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	w := startWithTethers(t, r, StartInput{ID: "ab12", Image: "localhost/i", Tethers: []string{"out tls to api.example.com:443"}})
-	if w.Code == http.StatusOK || len(m.stops) != 1 || len(m.loggers) != 2 {
-		t.Fatalf("Start answered %d %s, with the stops %q and %d loggers", w.Code, w.Body, m.stops, len(m.loggers))
+	sock := listenAndWait(t, service.Handler(r.Services()...))
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"ab12","image":"localhost/i","tethers":["out x"]}`))
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK || len(m.stops) != 1 || len(m.loggers) != 2 {
+		t.Fatalf("StartForeground answered %d, with the stops %q and %d loggers", resp.StatusCode, m.stops, len(m.loggers))
 	}
 	if len(m.open) != 0 {
 		t.Errorf("at the Stop, the Runner held an end of writing of the pipes of %q", m.open)
