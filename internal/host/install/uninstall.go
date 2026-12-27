@@ -45,7 +45,7 @@ func (h *Host) Uninstall(ctx context.Context, dry bool) ([]string, error) {
 			bad("cannot list the tasks that run: %v", err)
 		}
 		for _, t := range tasks {
-			bad("the %s runs, and an uninstall leaves it with no Runner: wait for it, or remove the realm with \"sealab realm remove %s\", which stops its tasks and daemons", t, t.realm)
+			bad("the %s runs, and an uninstall leaves it with no Runner: wait for it, or stop it with \"sealab task stop %s\". When a daemon runs it, stop the daemon with \"sealab daemon stop NAME --realm %s\"", t, t.id, t.realm)
 		}
 	}
 	if len(problems) > 0 {

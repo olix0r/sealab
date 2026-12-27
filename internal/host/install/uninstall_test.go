@@ -78,7 +78,7 @@ func TestUninstallRefuses(t *testing.T) {
 		break_ func(*fake)
 		want   []string
 	}{
-		"a detached task":                       {func(f *fake) { f.realms["a1"] = "team"; f.execs["sealab-realm-a1-d2.service"] = detached }, []string{"task d2 in the realm team", "sealab realm remove team"}},
+		"a detached task":                       {func(f *fake) { f.realms["a1"] = "team"; f.execs["sealab-realm-a1-d2.service"] = detached }, []string{`the task d2 in the realm team runs, and an uninstall leaves it with no Runner: wait for it, or stop it with "sealab task stop d2". When a daemon runs it, stop the daemon with "sealab daemon stop NAME --realm team"`}},
 		"a realm that the Linker does not name": {func(f *fake) { f.execs["sealab-realm-a1-b2-c3.service"] = detached }, []string{"task c3 in the realm b2"}},
 		"a changed unit":                        {func(f *fake) { put(f.t, f.unitPath("sealab-runner"), f.read("sealab-runner")+"MemoryMax=1G\n", 0o644) }, []string{"\n-MemoryMax=1G"}},
 		"a unit by hand":                        {func(f *fake) { put(f.t, f.unitPath("sealab-linker"), f.h.LinkerUnit, 0o644) }, []string{"did not write it", "\n+" + firstLine}},

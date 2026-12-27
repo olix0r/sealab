@@ -30,6 +30,7 @@ It refuses to restart the Linker or the Runner while a `sealab task run` without
 It refuses a unit file of one of its names that it did not write or that changed since, and a host where the Nix module runs sealab.
 `sealab host uninstall` stops and removes the units that `sealab host install` wrote, and prints what it leaves.
 It refuses while a task of a realm runs, and names the realm.
+Wait for the task, or stop it with `sealab task stop`, and stop the daemon of a daemon's task with `sealab daemon stop`.
 `sealab skill upgrade` gives the steps of an update for such an install.
 
 ### Do

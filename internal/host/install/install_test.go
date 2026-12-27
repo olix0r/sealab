@@ -229,3 +229,44 @@ func TestAnInstallWaitsForTheLinker(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A user who may not turn linger on gets the command that root runs, before
+// any change to the host.
+func TestARefusedLingerStopsTheInstall(t *testing.T) {
+	f := newFake(t)
+	f.fail["loginctl enable-linger"] = errors.New("Access denied")
+	err := f.install(Options{})
+	if err == nil || !strings.Contains(err.Error(), "Access denied") || !strings.Contains(err.Error(), `"sudo loginctl enable-linger me"`) {
+		t.Fatalf("%v", err)
+	}
+	if len(f.changes) != 0 || f.read("sealab-linker") != "" {
+		t.Errorf("changes %q", f.changes)
+	}
+}
+
+// A load that fails, or after which podman lacks the image, stops the command
+// before any unit file changes. It is the last load, so that no later step
+// needs the image and stops the command in its place.
+func TestALoadThatLeavesNoImageStopsTheInstall(t *testing.T) {
+	for name, c := range map[string]struct {
+		break_ func(f *fake, archive string)
+		want   string
+	}{
+		"a failed load": {func(f *fake, archive string) {
+			f.fail["podman load -i "+archive] = errors.New("no space left on device")
+		}, "no space left on device"},
+		"a lost image": {func(f *fake, archive string) { f.lost = filepath.Base(archive) }, "does not hold localhost/sealab-svc-telemetry@" + telemetryDigest},
+	} {
+		f := newFake(t)
+		c.break_(f, filepath.Join(filepath.Dir(f.h.Exe), "../share/sealab/v0.1.0/telemetry.oci.tar"))
+		err := f.install(Options{})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, unit := range []string{"sealab-linker", "sealab-runner", telemetryName} {
+			if f.read(unit) != "" {
+				t.Errorf("%s: %s is written", name, unit)
+			}
+		}
+	}
+}

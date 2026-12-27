@@ -41,7 +41,9 @@ type fake struct {
 	// fail gives the error of a call that starts with the key.
 	fail map[string]error
 	// deaf says that the Linker of this image does not answer.
-	deaf    string
+	deaf string
+	// lost is the archive whose load succeeds and leaves no image.
+	lost    string
 	checked error
 }
 
@@ -199,6 +201,9 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 			return "", nil
 		case args[0] == "load":
 			change()
+			if filepath.Base(args[2]) == f.lost {
+				return "", nil
+			}
 			for suffix, ref := range map[string]string{"sealab.oci.tar": "localhost/sealab", "telemetry.oci.tar": "localhost/sealab-svc-telemetry"} {
 				if filepath.Base(args[2]) == suffix {
 					digest, err := archiveDigest(args[2])

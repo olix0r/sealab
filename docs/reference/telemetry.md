@@ -11,7 +11,8 @@ A realm's maker binds each name apart, so a realm that sends does not read unles
 `docs/notes/observability.md` gives the reasons for its form.
 `views.md` says what a person at a terminal sees of what the service holds, in `sealab top` and `sealab view`.
 
-The operator installs it by hand: "The image and the unit" gives the commands.
+`sealab host install` installs it, and `--no-telemetry` leaves it out.
+For an install by hand, "The image and the unit" gives the commands.
 An install with Nix has it by default, from the same unit (`docs/reference/install.md`, "Install with Nix").
 A program in a task reaches the intake through the proxy, which serves the address of OTLP over HTTP in a realm that holds the service (see `docs/reference/agents.md`, "The proxy").
 
