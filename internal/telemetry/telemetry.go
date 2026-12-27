@@ -20,6 +20,7 @@ package telemetry
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,21 +159,15 @@ func New(cfg Config) (*Service, error) {
 	if cfg.ReadName == cfg.Name {
 		return nil, errors.New("the read service needs another name than the service that takes the exports")
 	}
-	if cfg.MaxBytes == 0 {
-		cfg.MaxBytes = DefaultMaxBytes
-	}
+	cfg.MaxBytes = cmp.Or(cfg.MaxBytes, DefaultMaxBytes)
 	if cfg.MaxBytes < 1 {
 		return nil, errors.New("the bound of the exports is at least 1 byte")
 	}
-	if cfg.MaxRowsBytes == 0 {
-		cfg.MaxRowsBytes = DefaultMaxRowsBytes
-	}
+	cfg.MaxRowsBytes = cmp.Or(cfg.MaxRowsBytes, DefaultMaxRowsBytes)
 	if cfg.MaxRowsBytes < 1 {
 		return nil, errors.New("the bound of the rows is at least 1 byte")
 	}
-	if cfg.Log == nil {
-		cfg.Log = slog.New(slog.DiscardHandler)
-	}
+	cfg.Log = cmp.Or(cfg.Log, slog.New(slog.DiscardHandler))
 	st, err := openStore(cfg.Dir, cfg.MaxBytes, cfg.MaxRowsBytes)
 	if err != nil {
 		return nil, fmt.Errorf("the store of the exports: %w", err)
