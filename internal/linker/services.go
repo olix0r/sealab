@@ -1347,25 +1347,21 @@ func (l *Linker) selfOf(c *child) selfInfo {
 		s.Owned = r.rec.Owned // setOwnedLocked replaces the slice and never changes it.
 	}
 	s.CPUMax = cpuBound(c)
-	for d := c; d != nil; d = d.parent {
-		// A task has no limit of its own: the realms above it hold them.
-		memory := d.rec.MemoryMax
-		if memory > 0 && (s.MemoryMax == 0 || memory < s.MemoryMax) {
-			s.MemoryMax = memory
-		}
-		if p := d.rec.ProcessesMax; p > 0 && (s.ProcessesMax == 0 || p < s.ProcessesMax) {
-			s.ProcessesMax = p
-		}
-	}
+	// A task has no limit of its own: the realms above it hold them.
+	s.MemoryMax = leastOf(c, func(r *record) uint64 { return r.MemoryMax })
+	s.ProcessesMax = leastOf(c, func(r *record) uint64 { return r.ProcessesMax })
 	return s
 }
 
-// cpuBound returns the bound on CPU that binds c: the least nonzero CPUMax of
-// c and the realms above it, or 0 when none has one. The caller holds mu.
-func cpuBound(c *child) uint64 {
+// cpuBound returns the bound on CPU that binds c. The caller holds mu.
+func cpuBound(c *child) uint64 { return leastOf(c, func(r *record) uint64 { return r.CPUMax }) }
+
+// leastOf returns the limit that binds c: the least nonzero limit of c and the
+// realms above it, or 0 when none has one. The caller holds mu.
+func leastOf(c *child, limit func(*record) uint64) uint64 {
 	var least uint64
 	for d := c; d != nil; d = d.parent {
-		if n := d.rec.CPUMax; n > 0 && (least == 0 || n < least) {
+		if n := limit(&d.rec); n > 0 && (least == 0 || n < least) {
 			least = n
 		}
 	}
