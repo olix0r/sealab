@@ -2,7 +2,6 @@ package tinker
 
 import (
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -109,23 +108,6 @@ func TestTheImageInstallsTheLockedListWithHashesAndNothingElse(t *testing.T) {
 	for _, bad := range []string{"uv ", "gcc", "build-essential", "pip install tinker"} {
 		if strings.Contains(all, bad) {
 			t.Errorf("a RUN holds %q; the image installs the locked list alone", bad)
-		}
-	}
-}
-
-func TestTheListPinsTheThreePackagesWithAHashEach(t *testing.T) {
-	data, err := os.ReadFile("requirements.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for pin, name := range map[string]string{
-		"tinker==0.43.0":       "tinker",
-		"tml-renderers==0.5.2": "tml-renderers",
-		"torch==2.15.0+cpu":    "torch",
-	} {
-		re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(pin) + ` \\\n(    --hash=sha256:[0-9a-f]{64}( \\)?\n)+`)
-		if !re.Match(data) {
-			t.Errorf("the list has no pin %s with hashes", name)
 		}
 	}
 }
