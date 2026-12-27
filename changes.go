@@ -5,8 +5,8 @@ package sealab
 
 import _ "embed"
 
-// Changes is CHANGES.md, which "sealab skill changes" prints. changes_test.go
-// holds its form.
+// Changes is CHANGES.md, which "sealab skill changes" prints, and "sealab
+// skill upgrade" in part. changes_test.go holds its form.
 //
 //go:embed CHANGES.md
 var Changes string

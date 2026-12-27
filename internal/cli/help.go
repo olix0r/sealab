@@ -61,6 +61,7 @@ func topHelp() string {
 	fmt.Fprintf(&b, "  %-18s%s\n", "version", firstLine(versionHelp))
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "  %-18s%s\n", "skill", "Print the guide to work in a realm, for an agent.")
+	fmt.Fprintf(&b, "  %-18s%s\n", "skill upgrade", "Print the steps of an upgrade of sealab, for an agent.")
 	fmt.Fprintf(&b, "  %-18s%s\n", "skill changes", "Print what an update of sealab asks of the operator.")
 	fmt.Fprintf(&b, "  %-18s%s\n", "skill setup", "Write the skill of the guide for Claude Code and Codex.")
 	fmt.Fprintf(&b, "  %-18s%s\n", "skill remove", "Remove the skill of the guide for Claude Code and Codex.")

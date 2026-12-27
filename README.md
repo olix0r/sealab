@@ -118,7 +118,7 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 ## Read more
 
 - [The reference](docs/README.md): how to install, run and extend sealab.
-- [The changes](CHANGES.md): what an update asks of the operator, and what is new. `sealab skill changes` prints it.
+- [The changes](CHANGES.md): what an update asks of the operator, and what is new. `sealab skill changes` prints it, and `sealab skill upgrade` gives the steps of an upgrade.
 - [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.
 - [A bridge](docs/reference/bridge.md): how to join a realm of one host to a realm of another. Its program is in `bridge/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#the-bridge).
 - [sealab-tether](tether/README.md): the program that makes the network of a task with tethers. It is in `tether/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#sealab-tether).

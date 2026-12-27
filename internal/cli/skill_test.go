@@ -331,7 +331,7 @@ func TestSkillRefusesWhatItCannotDo(t *testing.T) {
 		}
 	}
 	code, out, errb := run("skill", "show")
-	wantRefusal(t, "skill show", code, out, errb, 2, `invalid_argument: skill has no topic or verb "show"; its topics are task, realm, agent, team, view, changes, and its verbs setup, remove`, "")
+	wantRefusal(t, "skill show", code, out, errb, 2, `invalid_argument: skill has no topic or verb "show"; its topics are task, realm, agent, team, view, upgrade, changes, and its verbs setup, remove`, "")
 	if code, _, errb := run("skill", "task", "extra"); code != 2 || !strings.Contains(errb, "skill task takes no argument") {
 		t.Errorf("skill task extra: exit %d, %q", code, errb)
 	}
@@ -468,11 +468,11 @@ func TestEachCommandOfChangesIsACommand(t *testing.T) {
 
 // An agent of the host learns of the topic from the help of skill and from the
 // skill that setup writes.
-func TestTheHelpOfSkillAndTheSkillNameChanges(t *testing.T) {
+func TestTheHelpOfSkillNamesChangesAndTheSkillNamesUpgrade(t *testing.T) {
 	if _, help, _ := run("skill", "--help"); !strings.Contains(help, "The topic changes prints what an update asks of the operator, from CHANGES.md.") {
 		t.Errorf("the help of skill:\n%s", help)
 	}
-	if !strings.Contains(skillText, "Before an update of sealab, read what the new binary prints for `sealab skill changes`.") {
+	if !strings.Contains(skillText, "Before an upgrade of sealab, read what the new binary prints for `sealab skill upgrade`.") {
 		t.Errorf("the skill:\n%s", skillText)
 	}
 }
@@ -499,9 +499,14 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 	if n := len(withRex); n > 2600 {
 		t.Errorf("the core with Rex has %d bytes, and 2600 is the most", n)
 	}
-	for _, topic := range []string{"task", "realm", "agent", "team", "view"} {
-		_, text, _ := run("skill", topic)
+	for _, topic := range []string{"task", "realm", "agent", "team", "view", "upgrade"} {
+		// The entries that follow the steps of upgrade have the bound of
+		// CHANGES.md.
+		text, _ := guideTopic(topic)
 		most := 450
+		if topic == "upgrade" {
+			most = 540
+		}
 		if topic == "view" {
 			most = 320
 		}
@@ -736,7 +741,7 @@ func TestNoGuideTextRepeatsTenWordsOfAHelp(t *testing.T) {
 		helps[name] = h
 	}
 	texts := map[string]string{"the core": guide(false), "the core with Rex": guide(true)}
-	for _, topic := range []string{"task", "realm", "agent", "team", "view"} {
+	for _, topic := range []string{"task", "realm", "agent", "team", "view", "upgrade"} {
 		texts["the topic "+topic], _ = guideTopic(topic)
 	}
 	for name, text := range texts {
@@ -1253,7 +1258,7 @@ func TestTheHelpOfSkillNamesTheViewTopic(t *testing.T) {
 			t.Errorf("the help of skill:\n%s", help)
 		}
 	}
-	if code, _, errb := run("skill", "nothing"); code != 2 || !strings.Contains(errb, "task, realm, agent, team, view, changes,") {
+	if code, _, errb := run("skill", "nothing"); code != 2 || !strings.Contains(errb, "task, realm, agent, team, view, upgrade, changes,") {
 		t.Errorf("skill nothing: exit %d, stderr %q", code, errb)
 	}
 }

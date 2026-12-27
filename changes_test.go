@@ -180,21 +180,16 @@ func TestTheFormOfChangesRefusesEachFault(t *testing.T) {
 	}
 }
 
-// The head of the file gives a reader the two commands, and what to do with a
-// binary that has no such topic.
-func TestTheHeadOfChangesSaysWhereToBegin(t *testing.T) {
+// The head of the file gives a reader the form of a version's heading and the
+// topic that has the steps of an update. The steps are in the topic alone.
+func TestTheHeadOfChangesNamesTheTopicOfAnUpgrade(t *testing.T) {
 	head, _, _ := strings.Cut(Changes, "\n## ")
-	for _, s := range []string{
-		"sealab skill changes | grep -m1 '^## '",
-		"bin/sealab skill changes",
-		"nix run --inputs-from . sealab -- skill changes",
-		"Ask the installed binary before the build",
-		"read every entry",
-		"## vMAJOR.MINOR.PATCH, DATE",
-		"An update without Nix has these steps",
-	} {
+	for _, s := range []string{"`sealab skill upgrade`", "## vMAJOR.MINOR.PATCH, DATE"} {
 		if !strings.Contains(head, s) {
 			t.Errorf("the head lacks %q", s)
 		}
+	}
+	if strings.Contains(head, "systemctl") || strings.Contains(head, "```") {
+		t.Errorf("the head holds steps:\n%s", head)
 	}
 }

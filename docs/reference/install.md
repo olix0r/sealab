@@ -605,9 +605,9 @@ On a machine with no network, each start of the Linker and the Runner waits abou
 `sealab realm apply` does the same work for the inside of one realm from a text, and it also compares and narrows (`docs/reference/realms.md`, "A realm's inside as a text").
 The module cannot use it, because the host has no text for its root.
 
-An update is `nix flake update sealab` and a switch.
-Ask the new binary what the update asks of you before the switch, as the head of `CHANGES.md` says.
-A step back has its own steps: `sealab skill changes` of the version that you leave gives them.
+`sealab skill upgrade` gives the steps of an update, which is `nix flake update sealab` and a switch.
+Ask the new binary before the switch: `nix run --inputs-from . sealab -- skill upgrade`.
+A step back has its own steps: the topic gives them, and `sealab skill changes` of the version that you leave gives the Going back parts.
 
 - A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
 - The telemetry service starts again when its image or its unit file changed. Its store is on the disk, in the state directory, and stays.
@@ -665,9 +665,11 @@ Not tried: home-manager on a system that is not NixOS; a stop of the units by th
 
 ## Update an install
 
-`sealab skill changes` prints what an update asks of you, and what to undo before a step back.
+`sealab skill upgrade` gives the steps of an update, and then the entries of `CHANGES.md` that are newer than the version that runs.
+You can give an agent of the host this task: "Upgrade sealab, as `sealab skill upgrade` says."
 Before the build, run `sealab skill changes | grep -m1 '^## '`, which prints where your reading ends.
-After the build, run `bin/sealab skill changes`, and read down to that heading.
+After the build, run `bin/sealab skill upgrade`.
+`sealab skill changes` prints all of `CHANGES.md`, with what to undo before a step back.
 Do each Do part at the step that it names, from the oldest to the newest.
 
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.

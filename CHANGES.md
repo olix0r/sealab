@@ -6,43 +6,22 @@ A heading `## vMAJOR.MINOR.PATCH, DATE` names a version: the entries below it, d
 An entry has at most four parts: New, Do, Stop using and Going back.
 An entry that is on `main` does not change: a later change has an entry of its own.
 
-The binary carries this file, so ask the new binary what it needs before you install it.
-Ask the installed binary before the build: the build replaces a `bin/sealab` that your `PATH` links to.
+The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
-```
-sealab skill changes | grep -m1 '^## '    # the installed binary: where your reading ends
-bin/sealab skill changes                  # the new binary, after the build
-```
+## 2026-12-27: an agent drives an upgrade, and a switch refuses a version that cannot start
 
-The word `nix` in the line `built by` of `sealab version`, or in the member `built_by` of the answer of `/sys/version/Get`, means the steps with Nix, and `go` means the steps without.
+### New
 
-With Nix, ask both before the switch, from the directory of your flake:
+`sealab skill upgrade` gives the steps of an upgrade, with Nix and by hand, and then the entries of this file that are newer than the version that runs.
+Give an agent of the host this task: "Upgrade sealab, as `sealab skill upgrade` says."
+Ask the new binary, before you install it: an installed binary does not know the changes of a newer one.
+When the topic cannot know which entries are newer, it says so, and leaves none out.
+Between two headings of a version it cannot know, unless the build that runs is its own.
+`sealab skill changes` still prints the whole file.
 
-```
-sealab skill changes | grep -m1 '^## '
-nix flake update sealab
-nix run --inputs-from . sealab -- skill changes
-```
+### Going back
 
-Read down to the heading that the first command printed, and do each Do part from the oldest to the newest.
-If the installed binary has no `sealab skill changes`, the first command prints no heading: read every entry, and do them from the oldest.
-
-An update without Nix has these steps, in the directory of the checkout.
-`docs/reference/install.md` there has the commands of each build, "Install" and "The images", and says more in "Update an install".
-
-1. Run the first command above, and write down the commit of the checkout and what `sealab realm show` prints: they are the way back.
-2. Get the new code with `git pull`, and build the binary: `CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`.
-3. Run `bin/sealab skill changes`, and do what a Do part asks for before the restart.
-4. Build the images again: `localhost/sealab:dev`, which the two units run, `localhost/sealab-base:dev`, and each other that `podman images` lists and you built.
-5. Copy `units/sealab-runner.container` and `units/sealab-linker.container` to `~/.config/containers/systemd/`, and put back what you had added to them, such as `--sealab-tether PATH`.
-6. Print the unit of each service of the host again with `bin/sealab host unit` and the options of its install, and keep the old unit until the new one runs: it shows the image, the secret and the network.
-7. Run `systemctl --user daemon-reload`, then `systemctl --user restart sealab-runner sealab-linker`, and restart each service of the host.
-   The restart ends each `sealab task run` without `--detach`: wait for those first, or tell who runs them.
-   A daemon's task runs on with the old image: `sealab daemon stop NAME --realm REALM`, then `sealab daemon start NAME --realm REALM`, start it on the new one.
-   Then compare `bin/sealab version` with `bin/sealab service call /sys/version/Get`: the two give the same build.
-8. Do what is left of the Do parts, and see that `sealab realm list` and `sealab daemon list` show what they showed before, but for what a Do part changes.
-
-A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
+An older `sealab` has no topic `upgrade`: read the Going back parts with the newer binary before you leave it.
 
 ## 2026-12-27: `agy` can call for an image through sealab
 
@@ -164,7 +143,7 @@ A realm that holds the set `/sys` gets `/sys/version` with it, also a realm from
 
 Before the restart, look at what `sealab realm show` prints for the root.
 If it lists a bind at `/sys/version` or below it, run `sealab realm unbind --bind /sys/version` with the path that it lists: the new Linker does not start while the record of the root holds it.
-If the new Linker does not start for that reason, take the steps of "A step back" at the head of this file, run that unbind with the older sealab, and update again.
+If the new Linker does not start for that reason, take the step back that `sealab skill upgrade` of the new binary gives, run that unbind with the older sealab, and update again.
 A realm that holds that name from the root, such as by `/v=/sys/version`, keeps its bind, which leads to the version service after the update: take it away with `sealab realm unbind REALM --bind /v` before the restart, from the deepest realm that holds it up, while no task runs in the realm.
 With Nix, take such a bind out of the description too.
 A realm below the root that binds something of its own there keeps it.

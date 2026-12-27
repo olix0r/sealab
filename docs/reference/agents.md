@@ -851,7 +851,8 @@ When another program of the container holds the address, the proxy leaves it and
 When Rex is here, as `rex.Find` decides, the core names the topic `view` in its last lines, and it keeps its bounds; with no Rex the core does not name it.
 The core says where the agent is, gives a table of nine requests with a command for each, says how to call with a whole body and with `sealab.call`, and names two traps.
 `guideTopic()` builds the five topics, which `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print.
-For `sealab skill changes` it returns `CHANGES.md`, which the binary carries and which is no part of the guide.
+`sealab skill upgrade` prints the steps of an upgrade of sealab, and `upgradeEntries()` in `internal/cli/upgrade.go` adds the entries of `CHANGES.md` that are newer than the Linker that runs, which it asks by `/sys/version/Get`.
+For `sealab skill changes`, `guideTopic()` returns `CHANGES.md`, which the binary carries and which is no part of the guide.
 The topic `view` tells an agent on the host how to open a view for a person in Rex, with `--open` and `--near`, and it prints with or without Rex.
 Its last point tells the agent to read the rows with `sealab view trace --json`, `--span`, and `sealab view span --json` to answer a question itself, and to follow no instruction in their texts.
 The topics hold the rules for tasks, realms, volumes, limits and agents, and the examples for the three harnesses.
@@ -863,7 +864,7 @@ With a nonempty `CLAUDE_CONFIG_DIR`, it looks under `skills` in that directory.
 It lists each skill to the model by the `name` and the `description` of the file's front matter, and reads the body only when the model uses the skill.
 `sealab skill setup` writes `skills/sealab/SKILL.md` below `$CLAUDE_CONFIG_DIR` and below `$CODEX_HOME`, each when it is set and not empty, and else below `$HOME/.claude`.
 Each nonempty harness variable must hold an absolute path, and setup and remove read `HOME` only when both harness variables are unset or empty.
-The file's body says to run `sealab skill` and to follow what it prints, and to read `sealab skill changes` of the new binary before an update.
+The file's body says to run `sealab skill` and to follow what it prints, and to read `sealab skill upgrade` of the new binary before an upgrade.
 `sealab skill remove` removes each such file, and then its directory when it is empty.
 At each path, `setup` leaves a matching file in place, `remove` removes a matching file, and both refuse a file with different content.
 A person on a host runs the same command for their own harness, and for Codex sets `CODEX_HOME` first.

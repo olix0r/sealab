@@ -1,0 +1,148 @@
+package cli
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"tangled.org/olix0r.net/sealab/internal/version"
+)
+
+// A text in the form of CHANGES.md, with one version between its entries.
+const upgradeChanges = "# Changes\n\nThe head.\n\n" +
+	"## 2026-12-03: c\n\n### Do\n\nDo c.\n\n" +
+	"## 2026-12-02: b\n\n### New\n\nB.\n\n" +
+	"## v0.2.0, 2026-12-02\n\n" +
+	"## 2026-12-01: a\n\n### New\n\nA.\n"
+
+var ownBuild = version.Build{Version: "v0.2.1-0.20261203000000-aaaaaaaaaaaa", Commit: "aaaa"}
+
+func TestTheUpgradeTopicGivesTheEntriesNewerThanAReleaseThatRuns(t *testing.T) {
+	got := upgradeEntries(&version.Build{Version: "v0.2.0", Commit: "bbbb"}, nil, ownBuild, upgradeChanges)
+	for _, s := range []string{"v0.2.0", "## 2026-12-03: c", "## 2026-12-02: b"} {
+		if !strings.Contains(got, s) {
+			t.Errorf("the entries lack %q:\n%s", s, got)
+		}
+	}
+	for _, s := range []string{"The head.", "## 2026-12-01: a", "cannot know"} {
+		if strings.Contains(got, s) {
+			t.Errorf("the entries hold %q:\n%s", s, got)
+		}
+	}
+}
+
+func TestTheUpgradeTopicLeavesOutNoEntryWhenItCannotKnow(t *testing.T) {
+	for name, c := range map[string]struct {
+		run *version.Build
+		err error
+	}{
+		"between two commits":     {run: &version.Build{Version: "v0.2.1-0.20261202000000-bbbbbbbbbbbb", Commit: "bbbb"}},
+		"a build of Nix":          {run: &version.Build{Version: "v0.2.0-unstable-2026-12-02", Commit: "bbbb"}},
+		"a version with no entry": {run: &version.Build{Version: "v0.3.0", Commit: "bbbb"}},
+		"the same commit changed": {run: &version.Build{Commit: "aaaa", Modified: true}},
+		"no build":                {run: &version.Build{}},
+		"no Linker":               {err: errors.New("cannot reach the socket")},
+	} {
+		got := upgradeEntries(c.run, c.err, ownBuild, upgradeChanges)
+		for _, s := range []string{"cannot know", "sealab skill changes | grep -m1 '^## '", "## 2026-12-03: c", "## 2026-12-02: b", "## v0.2.0, 2026-12-02", "## 2026-12-01: a"} {
+			if !strings.Contains(got, s) {
+				t.Errorf("%s: the entries lack %q:\n%s", name, s, got)
+			}
+		}
+		if c.err != nil && !strings.Contains(got, c.err.Error()) {
+			t.Errorf("%s: the entries do not say why:\n%s", name, got)
+		}
+		commit := "COMMIT"
+		if c.run != nil && c.run.Commit != "" {
+			commit = c.run.Commit
+		}
+		if !strings.Contains(got, "git show "+commit+":CHANGES.md") {
+			t.Errorf("%s: the entries do not say how to read the file of the commit:\n%s", name, got)
+		}
+	}
+}
+
+func TestTheUpgradeTopicSaysWhenItsOwnBuildRuns(t *testing.T) {
+	run := ownBuild
+	got := upgradeEntries(&run, nil, ownBuild, upgradeChanges)
+	if !strings.Contains(got, "no entry is newer") || strings.Contains(got, "## 2026-12-0") {
+		t.Errorf("the entries:\n%s", got)
+	}
+}
+
+// The topic asks the Linker that runs, at its socket.
+func TestSkillUpgradeAsksTheLinkerWhichVersionRuns(t *testing.T) {
+	h := newTestHost(t)
+	changes, err := os.ReadFile("../../CHANGES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := h.sealab("skill", "upgrade")
+	_, newest, _ := strings.Cut(string(changes), "\n## ")
+	newest, _, _ = strings.Cut(newest, "\n")
+	if code != 0 || errb != "" || !strings.Contains(out, "The Linker that runs is version ") || !strings.Contains(out, "## "+newest) {
+		t.Errorf("exit %d, stderr %q:\n%s", code, errb, out)
+	}
+	// With no Linker, the topic still gives its steps and every entry.
+	code, out, errb = sealabAt("/nowhere/sealab.sock", "skill", "upgrade")
+	if code != 0 || errb != "" || !strings.Contains(out, "## With Nix") || !strings.Contains(out, "cannot reach the socket") || !strings.Contains(out, "## "+newest) {
+		t.Errorf("with no Linker: exit %d, stderr %q:\n%s", code, errb, out)
+	}
+}
+
+// A Linker with no /sys/version answers not_found, which says nothing to a
+// reader of the topic.
+func TestSkillUpgradeSaysThatTheLinkerHasNoVersion(t *testing.T) {
+	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(404)
+		io.WriteString(w, `{"code":"not_found","message":"not found"}`+"\n")
+	}))
+	code, out, errb := sealabAt(sock, "skill", "upgrade")
+	for _, s := range []string{"cannot know which entries are newer", "has no /sys/version", "older than /sys/version"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("exit %d, stderr %q: the topic lacks %q:\n%s", code, errb, s, out)
+		}
+	}
+	if strings.Contains(out, "not_found: not found") {
+		t.Errorf("the topic holds the answer of the Linker:\n%s", out)
+	}
+}
+
+// The steps hold what an agent must not miss, and each command that they give
+// is a command.
+func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
+	text, ok := guideTopic("upgrade")
+	if !ok {
+		t.Fatal("no topic upgrade")
+	}
+	at := 0
+	for _, s := range []string{
+		"get the new one, and ask that one",
+		"ask your user before you change",
+		"`sealab task list`",
+		"## With Nix",
+		"`nix flake update sealab`",
+		"`nix run --inputs-from . sealab -- skill upgrade`",
+		"Do the Do parts",
+		"Switch",
+		"old `flake.lock`",
+		"## By hand",
+		"the first heading of `sealab skill changes`",
+		"`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`",
+		"`bin/sealab skill upgrade`",
+		"A step back",
+	} {
+		i := strings.Index(text[at:], s)
+		if i < 0 {
+			t.Fatalf("the steps lack %q after byte %d:\n%s", s, at, text)
+		}
+		at += i
+	}
+	for _, m := range regexp.MustCompile("`(sealab [^`]*)`").FindAllStringSubmatch(text, -1) {
+		wantACommand(t, m[1])
+	}
+}

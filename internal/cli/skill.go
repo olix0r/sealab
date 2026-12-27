@@ -20,7 +20,7 @@ import (
 // The guide is what an agent reads to work in a realm, and "sealab skill"
 // prints it from the binary that runs. It has a core of at most 420 words, 40
 // lines and 2,400 bytes, which holds where the agent is, the first command, a
-// table of requests and two traps, and five topics: "sealab skill task", "sealab skill realm", "sealab skill agent", "sealab skill team" and "sealab skill view", each with a bound of words.
+// table of requests and two traps, and six topics: "sealab skill task", "sealab skill realm", "sealab skill agent", "sealab skill team", "sealab skill view" and "sealab skill upgrade", each with a bound of words. The core does not name upgrade, which is work of the host. The topic upgrade ends with entries of CHANGES.md, which are outside its bound (upgrade.go).
 // With Rex here, the core names the topic view, and keeps its bounds.
 // TestTheGuideKeepsItsSizes holds the sizes.
 // The help of a command says what that command does and describes its output,
@@ -48,7 +48,7 @@ import (
 // stopOutput.Done in services.go of internal/linker), and the owner of a realm
 // that a task makes.
 // The TestTheGuide content tests of skill_test.go read wholeGuide, the core and
-// the five topics together, so a held sentence may be in any text; so does
+// the topics of work in a realm together, so a held sentence may be in any of those texts; so does
 // TestTheHelpLeavesTheRulesOfTheSystemToTheGuide. Two read one text:
 // TestTheGuideSaysWhatRealmShowPrintsInATask reads the core, and
 // TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm reads the agent topic.
@@ -115,6 +115,8 @@ func guideTopic(name string) (string, bool) {
 	switch name {
 	case "changes":
 		return sealab.Changes, true
+	case "upgrade":
+		return upgradeSteps, true
 	case "task":
 		return fmt.Sprintf(`# Tasks
 
@@ -316,7 +318,7 @@ description: How to work in a sealab realm, a container with no network by defau
 Run ` + "`sealab skill`" + ` and follow the guide that it prints.
 The guide comes from the installed sealab binary.
 If the command fails, run ` + "`sealab --help`" + `.
-Before an update of sealab, read what the new binary prints for ` + "`sealab skill changes`" + `.
+Before an upgrade of sealab, read what the new binary prints for ` + "`sealab skill upgrade`" + `.
 `
 
 const skillHelp = `usage: sealab skill [TOPIC]
@@ -326,6 +328,8 @@ const skillHelp = `usage: sealab skill [TOPIC]
 Prints the guide to work in a realm, for an agent, from this binary. With no
 TOPIC, it prints the core. The topics are task, realm, agent, team and view:
 each prints one part of the guide in full.
+The topic upgrade gives the steps of an upgrade of sealab, and then the entries
+of CHANGES.md that are newer than the Linker that runs.
 The topic changes prints what an update asks of the operator, from CHANGES.md.
 
 setup    writes the harness's skill. Setup writes skills/sealab/SKILL.md below
@@ -391,7 +395,7 @@ func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 	topic, isTopic := guideTopic(args[0])
 	do, isVerb := skillVerbs[args[0]]
 	if !isTopic && !isVerb {
-		return report(usagef("skill has no topic or verb %q; its topics are task, realm, agent, team, view, changes, and its verbs setup, remove", args[0]), false, "", stdout, stderr)
+		return report(usagef("skill has no topic or verb %q; its topics are task, realm, agent, team, view, upgrade, changes, and its verbs setup, remove", args[0]), false, "", stdout, stderr)
 	}
 	if isVerb && len(args) > 1 && isHelp(args[1]) {
 		fmt.Fprint(stdout, skillHelp)
@@ -405,6 +409,10 @@ func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 		return report(usagef("skill %s takes no argument", args[0]), false, "", stdout, stderr)
 	}
 	if isTopic {
+		// The entries depend on the version that runs, so the topic asks.
+		if args[0] == "upgrade" {
+			topic = upgradeTopic(getenv)
+		}
 		fmt.Fprint(stdout, topic)
 		return 0
 	}
