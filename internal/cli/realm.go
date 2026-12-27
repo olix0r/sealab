@@ -250,22 +250,23 @@ func (c *client) printRealms(names []string, sep string, call realmCall) error {
 	return lost
 }
 
-// binds reads the values of --bind or --tether, which flag names: NAME=SOURCE,
-// or NAME for NAME=NAME.
-func binds(flag string, values []string) (map[string]string, error) {
+// binds reads the values of flag, each LEFT=SOURCE, or LEFT for LEFT=LEFT. noun
+// is what a left side is: a name, for --bind and --tether, or a word, for
+// --image, --network and --device.
+func binds(flag, noun string, values []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, v := range values {
-		name, source, ok := strings.Cut(v, "=")
+		left, source, ok := strings.Cut(v, "=")
 		if !ok {
-			source = name
+			source = left
 		}
-		if name == "" || source == "" {
-			return nil, usagef("--%s %q is not NAME or NAME=SOURCE", flag, v)
+		if left == "" || source == "" {
+			return nil, usagef("--%s %q is not %[3]s or %[3]s=SOURCE", flag, v, strings.ToUpper(noun))
 		}
-		if _, dup := out[name]; dup {
-			return nil, usagef("--%s gives the name %s twice", flag, name)
+		if _, dup := out[left]; dup {
+			return nil, usagef("--%s gives the %s %s twice", flag, noun, left)
 		}
-		out[name] = source
+		out[left] = source
 	}
 	return out, nil
 }
@@ -282,26 +283,6 @@ func attrs(values []string) (map[string]string, error) {
 			return nil, usagef("--attr gives the key %s twice", key)
 		}
 		out[key] = value
-	}
-	return out, nil
-}
-
-// words reads the values of --image, --network or --device, which flag
-// names: WORD=SOURCE, or WORD for WORD=WORD.
-func words(flag string, values []string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, v := range values {
-		word, source, ok := strings.Cut(v, "=")
-		if !ok {
-			source = word
-		}
-		if word == "" || source == "" {
-			return nil, usagef("--%s %q is not WORD or WORD=SOURCE", flag, v)
-		}
-		if _, dup := out[word]; dup {
-			return nil, usagef("--%s gives the word %s twice", flag, word)
-		}
-		out[word] = source
 	}
 	return out, nil
 }
@@ -424,22 +405,22 @@ func (m members) empty() bool {
 func parseMembers(a *args) (members, error) {
 	var m members
 	var err error
-	if m.Bind, err = binds("bind", a.multi["bind"]); err != nil {
+	if m.Bind, err = binds("bind", "name", a.multi["bind"]); err != nil {
 		return m, err
 	}
 	if m.Attrs, err = attrs(a.multi["attr"]); err != nil {
 		return m, err
 	}
-	if m.Images, err = words("image", a.multi["image"]); err != nil {
+	if m.Images, err = binds("image", "word", a.multi["image"]); err != nil {
 		return m, err
 	}
-	if m.Networks, err = words("network", a.multi["network"]); err != nil {
+	if m.Networks, err = binds("network", "word", a.multi["network"]); err != nil {
 		return m, err
 	}
-	if m.Devices, err = words("device", a.multi["device"]); err != nil {
+	if m.Devices, err = binds("device", "word", a.multi["device"]); err != nil {
 		return m, err
 	}
-	if m.Tethers, err = binds("tether", a.multi["tether"]); err != nil {
+	if m.Tethers, err = binds("tether", "name", a.multi["tether"]); err != nil {
 		return m, err
 	}
 	if m.Env, err = envs(a.multi["env"]); err != nil {
