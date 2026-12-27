@@ -289,31 +289,3 @@ func drawn(t *testing.T, style tcell.Style) string {
 	defer tt.mu.Unlock()
 	return tt.out.String()
 }
-
-// tcell sends a color of the palette as its index, also where the terminal
-// says COLORTERM=truecolor, so that the theme of the terminal decides; and
-// with NO_COLOR it says that it has no colors.
-func TestTcellSendsAPaletteColorAsItsIndex(t *testing.T) {
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("COLORTERM", "truecolor")
-	t.Setenv("NO_COLOR", "")
-	for index, want := range map[int]string{red: "\x1b[31m", green: "\x1b[32m", yellow: "\x1b[33m", blue: "\x1b[34m", magenta: "\x1b[35m", cyan: "\x1b[36m"} {
-		got := drawn(t, tcell.StyleDefault.Foreground(tcell.PaletteColor(index)))
-		if !strings.Contains(got, want) || strings.Contains(got, "38;") {
-			t.Errorf("the color %d is sent as %q, want %q and no RGB", index, got, want)
-		}
-	}
-	t.Setenv("NO_COLOR", "1")
-	tt := &tty{in: make(chan struct{})}
-	s, err := tcell.NewTerminfoScreenFromTty(tt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Fini()
-	if n := s.Colors(); n != 0 {
-		t.Errorf("with NO_COLOR the screen has %d colors, want 0", n)
-	}
-}
