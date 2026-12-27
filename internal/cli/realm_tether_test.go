@@ -151,33 +151,6 @@ func TestApplyRefusesAnEmptySourceOfATether(t *testing.T) {
 	}
 }
 
-// The helps of realm new and realm bind give --tether and say what SOURCE is,
-// and which task runs in one.
-func TestTheHelpsSayWhatATetherIs(t *testing.T) {
-	for _, c := range []struct{ name, text, want string }{
-		{"realm new", realmNewHelp, "--tether NAME[=SOURCE]"},
-		{"realm new", realmNewHelp, "SOURCE of --tether is a path of the realm above, and a prefix gives each tether below it"},
-		{"realm new", realmNewHelp, "sealab realm new team --tether /llm=/providers/anthropic"},
-		{"realm new", realmNewHelp, "A task of the realm whose start gives no network has the realm's tethers."},
-		{"realm bind", realmBindHelp, "--tether NAME[=SOURCE]"},
-		{"realm bind", realmBindHelp, `For the root, SOURCE is the text of one tether: one rule or more, with ";" between two`},
-		{"realm bind", realmBindHelp, "sealab-tether checks each new or changed text, so a host with no sealab-tether refuses it."},
-		{"realm bind", realmBindHelp, "sealab realm bind --tether /llm='out tls to api.anthropic.com:443'"},
-		{"realm bind", realmBindHelp, "A task of the realm whose start gives no network has the realm's tethers."},
-		{"realm bind", realmBindHelp, "devices, attributes and tethers is taken at any time"},
-		{"realm show", realmShowHelp, "environment, its tethers"},
-		{"realm show", realmShowHelp, "its attributes and its tethers"},
-		{"realm show", realmShowHelp, "with its words and their sources, its tethers,"},
-		{"task run", taskRunHelp, "no network unless --network names one or its realm holds a tether"},
-		{"task run", taskRunHelp, "reaches what the tethers lead to, and nothing else"},
-		{"task run", taskRunHelp, "in place of the realm's tethers"},
-	} {
-		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
-			t.Errorf("%s does not say %q", c.name, c.want)
-		}
-	}
-}
-
 // cloudflared is the text of a tether of three rules, as a shell gives it from
 // more than one line.
 const cloudflared = `

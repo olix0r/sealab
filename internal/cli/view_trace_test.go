@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -10,9 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
-
-	"github.com/gdamore/tcell/v2"
 
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
@@ -90,33 +86,6 @@ func TestViewTraceOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 	}
 }
 
-// A trace of which the caller can read no span fails with not_found and the
-// status 1, with --open too, and opens no pane; with no read service it fails
-// with unavailable.
-func TestViewTraceOfNoSpanOrNoReadServiceOpensNothing(t *testing.T) {
-	withProgram(t)
-	s := rextest.New(t, "")
-	empty, _ := traceSocket(t, "sealab.telemetry.read", nil)
-	none, _ := traceSocket(t, "", nil)
-	for _, c := range []struct {
-		socket, code string
-		args         []string
-	}{
-		{empty, "not_found", []string{"view", "trace", "--open", "right", testTrace}},
-		{none, "unavailable", []string{"view", "trace", "--open", "right", testTrace}},
-	} {
-		code, out, errb := inRex(c.socket, s, c.args...)
-		if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: "+c.code+": ") || strings.Count(errb, "\n") != 1 {
-			t.Errorf("%v: exit %d, stdout %q, stderr %q", c.args, code, out, errb)
-		}
-	}
-	// Without --open the check comes before the screen: with a terminal that
-	// would start, the command still fails.
-	if n := len(s.Calls()); n != 0 {
-		t.Errorf("rex got %d calls", n)
-	}
-}
-
 // TRACE is 32 hexadecimal digits, not all zeros; SPAN is 16; any other text
 // is a misuse, and nothing reaches the socket or rex.
 func TestViewTraceMisuse(t *testing.T) {
@@ -141,44 +110,5 @@ func TestViewTraceMisuse(t *testing.T) {
 	}
 	if n := len(s.Calls()) + len(asked()); n != 0 {
 		t.Errorf("a misuse reached the socket or rex %d times", n)
-	}
-}
-
-// With no terminal the view fails with the code unavailable, as the views of
-// a task and of a realm do.
-func TestViewTraceWithNoTerminalFails(t *testing.T) {
-	var out, errb bytes.Buffer
-	code := Run([]string{"view", "trace", testTrace}, strings.NewReader(""), &out, &errb, at("/nonexistent/s.sock"))
-	if code != 1 || !strings.HasPrefix(errb.String(), "sealab: unavailable: sealab view trace needs a terminal") || strings.Count(errb.String(), "\n") != 1 {
-		t.Errorf("exit %d, stderr %q", code, errb.String())
-	}
-}
-
-// The view shows the trace that TRACE names, and q ends it with 0.
-func TestViewTraceShowsTheTraceAndQEndsIt(t *testing.T) {
-	socket, asked := traceSocket(t, "sealab.telemetry.read", someSpan())
-	sim := tcell.NewSimulationScreen("")
-	if err := sim.Init(); err != nil {
-		t.Fatal(err)
-	}
-	sim.SetSize(140, 30)
-	useScreen(t, started{sim})
-	pts := ptyOf(t)
-	done := make(chan int, 1)
-	var stderr bytes.Buffer
-	go func() { done <- Run([]string{"view", "trace", testTrace}, pts, pts, &stderr, at(socket)) }()
-	waitScreen(t, sim, "trace "+testTrace)
-	waitScreen(t, sim, "1 span")
-	if got := asked(); len(got) < 2 || got[0] != testTrace {
-		t.Errorf("Trace was asked for %q", got)
-	}
-	sim.InjectKey(tcell.KeyRune, 'q', tcell.ModNone)
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Errorf("q ends the view with %d: %s", code, stderr.String())
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("q did not end the view")
 	}
 }

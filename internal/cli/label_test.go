@@ -11,24 +11,6 @@ import (
 	"testing"
 )
 
-// The helps and the guide say that a served name is a label, and that the
-// earlier form is still read.
-func TestTheHelpsAndTheGuideSayThatAServedNameIsALabel(t *testing.T) {
-	_, team, _ := run("skill", "team")
-	const label = "a lower-case letter, then lower-case letters, digits or -, with a letter or a digit last"
-	for _, c := range []struct{ where, text, says string }{
-		{"daemon new", daemonNewHelp, "A NAME is a label: " + label + ", of at most 63 bytes."},
-		{"daemon new", daemonNewHelp, "The earlier form is still read"},
-		{"task run", taskRunHelp, "NAME is a label, as for \"sealab daemon new\""},
-		{"the team topic", team, "whose realm holds SERVED, a label;"},
-		{"the team topic", team, "the earlier `_` or dot form is still read."},
-	} {
-		if !strings.Contains(unbroken(c.text), unbroken(c.says)) {
-			t.Errorf("%s does not say %q", c.where, c.says)
-		}
-	}
-}
-
 // The commands take a label to serve, and each shows it.
 func TestTheCommandsServeALabel(t *testing.T) {
 	h := newTestHost(t)

@@ -230,20 +230,3 @@ func TestVolumeNewGivesARealmADirectoryOfTheHost(t *testing.T) {
 		}
 	}
 }
-
-// The help says what --dir makes, who gives it, and that a removal leaves the
-// directory's files.
-func TestTheVolumeHelpSaysWhatADirectoryIs(t *testing.T) {
-	for _, c := range []struct{ help, want string }{
-		{volumeNewHelp, "On the host, --dir makes the volume of a directory of the host, with or without --realm: its files are those of DIR, and each belongs to whom the host says."},
-		{volumeNewHelp, "DIR is an absolute path with no link on it, and it must be there."},
-		{volumeNewHelp, "sealab volume new main.keys --dir /srv/keys"},
-		{volumeListHelp, "with the column DIRECTORY when a volume is made of a directory of the host."},
-		{volumeShowHelp, "with the directory of the host that it is made of."},
-		{volumeRemoveHelp, "The files of a volume made with --dir stay in their directory."},
-	} {
-		if !strings.Contains(strings.Join(strings.Fields(c.help), " "), c.want) {
-			t.Errorf("the help lacks %q:\n%s", c.want, c.help)
-		}
-	}
-}

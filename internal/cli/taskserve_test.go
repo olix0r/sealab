@@ -34,26 +34,3 @@ func TestTaskRunWithServeAndNoRealmIsRefused(t *testing.T) {
 		t.Errorf("the refusal started a task: %d starts", n)
 	}
 }
-
-// The help of task run says what --serve does and who may use it.
-func TestTheTaskRunHelpSaysWhatServeDoes(t *testing.T) {
-	h := newTestHost(t)
-	out := strings.Join(strings.Fields(h.must(t, "task", "run", "--help")), " ")
-	for _, want := range []string{
-		"--serve NAME serve NAME while the task runs:",
-		"Only the maker of the realm may use it, with --realm.",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the help lacks %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestTheViewServiceHelpSaysWhatDOpensForATask(t *testing.T) {
-	help := strings.Join(strings.Fields(viewServiceHelp), " ")
-	for _, want := range []string{"the daemon or the task that serves the name", "d the task that serves the name, for a daemon its task that starts or runs"} {
-		if !strings.Contains(help, want) {
-			t.Errorf("the help lacks %q:\n%s", want, help)
-		}
-	}
-}

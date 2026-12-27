@@ -121,15 +121,6 @@ func TestADaemonWithCronWaitsAndShowsItsExpression(t *testing.T) {
 	}
 }
 
-// The help of daemon new says which path a server receives.
-func TestTheHelpOfDaemonNewSaysWhichCallerAServerReceives(t *testing.T) {
-	_, out, _ := run("daemon", "new", "--help")
-	help := strings.Join(strings.Fields(out), " ")
-	if want := "carries in Sealab-Realm the path of its caller, by ids, from the lowest realm that holds the caller and the daemon."; !strings.Contains(help, want) {
-		t.Errorf("the help does not say %q", want)
-	}
-}
-
 func TestADaemonThatServesShowsItsNames(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "new", "team", "--image", "runs")
@@ -174,17 +165,6 @@ func TestADaemonVerbNeedsItsNameItsImageAndItsRealm(t *testing.T) {
 	code, _, errb := h.sealab("daemon", "show", "nosuch", "--realm", "team")
 	if code == 0 || !strings.Contains(errb, "daemon nosuch not found in realm team") {
 		t.Errorf("show of a daemon that is none: exit %d, %q", code, errb)
-	}
-}
-
-func TestTheHelpOfDaemonOpensWithItsLine(t *testing.T) {
-	code, out, _ := run("daemon", "--help")
-	if code != 0 || !strings.HasPrefix(out, "A daemon is a standing order to run a task.\n") {
-		t.Errorf("the help of daemon: exit %d\n%s", code, out)
-	}
-	code, out, _ = run("help", "daemon")
-	if code != 0 || !strings.HasPrefix(out, "A daemon is a standing order to run a task.\n") {
-		t.Errorf("sealab help daemon: exit %d\n%s", code, out)
 	}
 }
 

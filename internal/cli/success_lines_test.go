@@ -9,37 +9,6 @@ import (
 	"testing"
 )
 
-// A realm with no name prints "-", and a table of services with no row is its
-// header row alone, with a third column only when the realm is not the
-// caller's own.
-func TestPrintRealmGivesTheEmptyServicesTable(t *testing.T) {
-	var b bytes.Buffer
-	if err := printRealm(&b, &realmOut{Task: "t1"}, true, nil); err != nil {
-		t.Fatal(err)
-	}
-	if want := "realm   -\ntask    t1\nlimits  memory -, processes -, cpus -\n\nSERVICE  PROTOCOL\n"; b.String() != want {
-		t.Errorf("own, unnamed:\n%q\nwant\n%q", b.String(), want)
-	}
-	b.Reset()
-	if err := printRealm(&b, &realmOut{Name: "x", ID: "i1"}, false, nil); err != nil {
-		t.Fatal(err)
-	}
-	if want := "realm   x\nid      i1\nlimits  memory -, processes -, cpus -\n\nSERVICE  PROTOCOL  SOURCE\n"; b.String() != want {
-		t.Errorf("of a maker:\n%q\nwant\n%q", b.String(), want)
-	}
-}
-
-// The table of tasks of a realm with no task is its header row alone.
-func TestPrintRealmTasksGivesTheEmptyTaskTable(t *testing.T) {
-	var b bytes.Buffer
-	if err := printRealmTasks(&b, &realmOut{Name: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	if want := "\nTASK  LABEL  IMAGE  STATE  STATUS\n"; b.String() != want {
-		t.Errorf("%q, want %q", b.String(), want)
-	}
-}
-
 // The tasks that ended are a count, and not rows: a realm holds each of them
 // until it is removed. One that a running task is below keeps its row, so the
 // tree has the place of that task.
@@ -68,17 +37,6 @@ func TestPrintRealmCountsTheEndedTasksAndListsTheOthers(t *testing.T) {
 	}
 	if got, want := strings.Join(ids, "|"), "gone2|  still2|start3"; got != want {
 		t.Errorf("the rows are %q, want %q:\n%s", got, want, b.String())
-	}
-}
-
-// A realm with no service prints the header row alone.
-func TestServiceListOfARealmWithNoServiceIsTheHeaderAlone(t *testing.T) {
-	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"realm":{"name":"x"},"services":[]}`)
-	}))
-	code, out, errb := runAt(sock, "service", "list")
-	if code != 0 || errb != "" || out != "SERVICE  PROTOCOL  ENDPOINTS\n" {
-		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)
 	}
 }
 

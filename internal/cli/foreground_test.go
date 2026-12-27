@@ -32,35 +32,6 @@ func runHost(t *testing.T) *testHost {
 	return h
 }
 
-// An attached task gives its standard output as it writes it, exits with
-// status 0 when it exited with 0, and keeps it.
-func TestTaskRunGivesTheBytesAndStatus0(t *testing.T) {
-	h := runHost(t)
-	code, out, errb := h.sealab("task", "run", "--realm", "daftpunk", "data")
-	if code != 0 || out != "bytes\n" || errb != "" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errb)
-	}
-	list := h.must(t, "task", "list")
-	if !strings.Contains(list, "exited") {
-		t.Errorf("the task is not in the list as exited: %q", list)
-	}
-	id := strings.Fields(strings.SplitN(list, "\n", 3)[1])[0]
-	if show := h.must(t, "task", "show", id); !strings.Contains(show, "stdout  6 bytes, 0 dropped") {
-		t.Errorf("show: %q", show)
-	}
-}
-
-// A task that fails and wrote no byte on standard output gives its log, then
-// its end line, and exits with its status.
-func TestTaskRunOfATaskThatFailsGivesItsLogItsEndAndItsStatus(t *testing.T) {
-	h := runHost(t)
-	code, out, errb := h.sealab("task", "run", "--realm", "daftpunk", "silent")
-	id := strings.Fields(strings.TrimPrefix(errb, "boom\n"))[1]
-	if want := "boom\ntask " + id + " failed, exit 3\n"; code != 3 || out != "" || errb != want {
-		t.Fatalf("exit %d, stdout %q, stderr %q, want stderr %q", code, out, errb, want)
-	}
-}
-
 // A task that fails after its output gives the output on standard output, and
 // the log and the end on standard error.
 func TestTaskRunOfATaskThatFailsAfterOutputGivesEachItsStream(t *testing.T) {

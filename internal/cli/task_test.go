@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,10 +12,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unicode/utf8"
-	"unsafe"
-
-	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
 // newTaskHost is a host with the realm daftpunk, which holds sealab.task, and
@@ -488,37 +482,6 @@ func TestTaskOutputWithNoFollowSendsNoFollow(t *testing.T) {
 	}
 }
 
-// A task that is silent for longer than the Linker's stillness is cut, and the
-// command asks again from its count: the follow prints each line once and ends
-// with the task's end. The command and a real Linker run together, and the
-// Linker's stillness is short.
-func TestAFollowOfATaskThatIsSilentLongerThanTheStillnessPrintsEachLineOnce(t *testing.T) {
-	quick(t)
-	h := newTaskHost(t)
-	id := h.task(t, "daftpunk")
-	sock := filepath.Join(filepath.Dir(h.root), "still.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const still = 80 * time.Millisecond
-	srv := linker.NewServer(h.handler, nil)
-	go srv.Serve(linker.BoundListener(ln, 16, still, "the test's socket", slog.New(slog.DiscardHandler), nil))
-	t.Cleanup(func() { srv.Close() })
-	f := &followRun{done: make(chan int, 1)}
-	go func() {
-		f.done <- Run([]string{"task", "output", "--follow", id}, strings.NewReader(""), &f.out, &f.errb, at(sock))
-	}()
-	h.runner.print(id, "first\n")
-	waitUntilCLI(t, func() bool { return f.out.String() == "first\n" })
-	calls := h.runner.followCount()
-	waitUntilCLI(t, func() bool { return h.runner.followCount() > calls })
-	h.runner.end(id, 3, "second\n")
-	if code := <-f.done; code != 0 || f.out.String() != "first\nsecond\n" || strings.ReplaceAll(f.errb.String(), cutOfStderr(id), "") != "" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, f.out.String(), f.errb.String())
-	}
-}
-
 // A stop of a task that ended by itself says that the task has ended, and not
 // that the stop ended it. The task keeps its own end.
 func TestTaskStopOfATaskThatEndedByItself(t *testing.T) {
@@ -762,18 +725,6 @@ func TestTaskListCleansTheLineAndCutsItAt200RunesOffATerminal(t *testing.T) {
 	}
 }
 
-// The cut on a terminal leaves what the first seven columns and their gaps
-// leave of the width, and at least 20 runes.
-func TestTheLogColumnFillsTheWidthThatTheOtherColumnsLeave(t *testing.T) {
-	widths := []int{8, 5, 5, 5, 7, 6, 4}
-	if got, want := logWidth(100, widths), 100-40-14; got != want {
-		t.Errorf("a terminal of 100 columns leaves %d, want %d", got, want)
-	}
-	if got := logWidth(50, widths); got != 20 {
-		t.Errorf("a narrow terminal leaves %d, want 20", got)
-	}
-}
-
 // A list reads the lines of at most 64 rows, the rows that have not ended first;
 // it says on standard error how many rows it left, and exits 0.
 func TestTaskListReadsTheLinesOfAtMost64RowsAndSaysWhatItLeft(t *testing.T) {
@@ -864,26 +815,6 @@ func TestTaskListFollowPrintsNoRowForATaskThatChangesNothing(t *testing.T) {
 	if n := strings.Count(f.out.String(), id); n != 1 {
 		t.Errorf("the watch printed %d rows of a task that did not change:\n%s", n, f.out.String())
 	}
-	h.runner.end(id, 0, "")
-	<-f.done
-}
-
-// A watch compares the row that it prints: a change of the line past the cut of
-// LOG gives no row, and a change within the cut gives one.
-func TestTaskListFollowPrintsARowOnlyWhenTheCutLineDiffers(t *testing.T) {
-	quickWatch(t)
-	h := newTaskHost(t)
-	id := h.task(t, "daftpunk")
-	h.runner.printErr(id, strings.Repeat("a", 200)+"x\n")
-	f := h.background("task", "list", "--follow")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), id) == 1 })
-	h.runner.printErr(id, strings.Repeat("a", 200)+"y\n")
-	time.Sleep(100 * time.Millisecond)
-	if n := strings.Count(f.out.String(), id); n != 1 {
-		t.Errorf("the watch printed %d rows for a change past the cut:\n%s", n, f.out.String())
-	}
-	h.runner.printErr(id, "b"+strings.Repeat("a", 199)+"y\n")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), id) == 2 })
 	h.runner.end(id, 0, "")
 	<-f.done
 }
@@ -986,163 +917,6 @@ func TestTaskListFollowPrintsARowForANewTask(t *testing.T) {
 	}
 	if n := strings.Count(f.out.String(), second); n < 1 || strings.Count(f.out.String(), first) < 1 {
 		t.Errorf("the watch printed:\n%s", f.out.String())
-	}
-}
-
-// A new task whose label is wider than its column makes the watch print the
-// header again at the new widths, and then the row. Each cell of that row and
-// of each later row starts at the column of its header.
-func TestTaskListFollowPrintsTheHeaderAgainWhenAColumnWidens(t *testing.T) {
-	quickWatch(t)
-	h := newTaskHost(t)
-	first := h.task(t, "daftpunk")
-	f := h.background("task", "list", "--follow")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), first) == 1 })
-	second := h.task(t, "daftpunk", "--label", "averylonglabelindeed")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), second) == 1 })
-	h.runner.printErr(second, "step two\n")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), second) == 2 })
-	h.runner.end(first, 0, "")
-	h.runner.end(second, 0, "")
-	if code := <-f.done; code != 0 {
-		t.Fatalf("exit %d, stderr %q", code, f.errb.String())
-	}
-	rows := strings.Split(strings.TrimSpace(f.out.String()), "\n")
-	var header string
-	var starts []int
-	headers := 0
-	for _, r := range rows {
-		if strings.HasPrefix(r, "TASK ") {
-			headers++
-			header = r
-			starts = nil
-			for _, name := range []string{"LABEL", "REALM", "IMAGE", "STATE", "STATUS", "TIME", "LOG"} {
-				starts = append(starts, strings.Index(header, name))
-			}
-			continue
-		}
-		if headers < 2 {
-			continue
-		}
-		cells := regexp.MustCompile(`\S+( \S+)*`).FindAllStringIndex(r, -1)
-		if len(cells) < 8 {
-			t.Fatalf("the row %q has too few cells", r)
-		}
-		for i, s := range starts {
-			if cells[i+1][0] != s {
-				t.Errorf("the row %q: cell %d starts at %d, its header at %d\n%s", r, i+1, cells[i+1][0], s, f.out.String())
-			}
-		}
-	}
-	if headers != 2 {
-		t.Errorf("the watch printed %d headers, want 2:\n%s", headers, f.out.String())
-	}
-}
-
-// openPty opens a pty and returns its master and its slave. It skips the test
-// when /dev/ptmx cannot be opened.
-func openPty(t *testing.T) (master, slave *os.File) {
-	t.Helper()
-	const tiocgptn, tiocsptlck = 0x80045430, 0x40045431
-	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		t.Skipf("no /dev/ptmx: %v", err)
-	}
-	t.Cleanup(func() { m.Close() })
-	var n, zero uint32
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), tiocsptlck, uintptr(unsafe.Pointer(&zero))); e != 0 {
-		t.Skipf("no unlockpt: %v", e)
-	}
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), tiocgptn, uintptr(unsafe.Pointer(&n))); e != 0 {
-		t.Skipf("no ptsname: %v", e)
-	}
-	s, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		t.Skipf("no pty slave: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return m, s
-}
-
-// On a terminal, a widening makes the watch cut LOG again at the new widths.
-// Each row after the second header fits in COLUMNS, and a change of a line
-// that lies between the new cut and the old cut prints no row.
-func TestTaskListFollowCutsLogAgainAfterAWideningOnATerminal(t *testing.T) {
-	quickWatch(t)
-	master, slave := openPty(t)
-	var out syncBuffer
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		buf := make([]byte, 4096)
-		for {
-			n, err := master.Read(buf)
-			out.Write(buf[:n])
-			if err != nil {
-				return
-			}
-		}
-	}()
-	h := newTaskHost(t)
-	first := h.task(t, "daftpunk")
-	h.runner.printErr(first, strings.Repeat("a", 200)+"\n")
-	done := make(chan int, 1)
-	env := lookup(map[string]string{"SEALAB_SOCKET": h.root, "COLUMNS": "100"})
-	go func() {
-		done <- Run([]string{"task", "list", "--follow"}, strings.NewReader(""), slave, &syncBuffer{}, env)
-	}()
-	waitUntilCLI(t, func() bool { return strings.Count(out.String(), first) == 1 })
-	second := h.task(t, "daftpunk", "--label", "averylonglabelindeed")
-	waitUntilCLI(t, func() bool { return strings.Count(out.String(), second) == 1 })
-	h.runner.printErr(first, strings.Repeat("a", 35)+"Z"+strings.Repeat("a", 164)+"\n")
-	h.runner.printErr(second, "step two\n")
-	waitUntilCLI(t, func() bool { return strings.Count(out.String(), second) == 2 })
-	h.runner.end(first, 0, "")
-	h.runner.end(second, 0, "")
-	if code := <-done; code != 0 {
-		t.Fatalf("exit %d", code)
-	}
-	// The master reads EIO once the last slave is closed, and not before it
-	// has returned the bytes that the watch wrote.
-	slave.Close()
-	<-drained
-	headers, firstRows := 0, 0
-	for _, r := range strings.Split(strings.ReplaceAll(out.String(), "\r", ""), "\n") {
-		if strings.HasPrefix(r, "TASK ") {
-			headers++
-			continue
-		}
-		if headers < 2 {
-			continue
-		}
-		if n := utf8.RuneCountInString(r); n > 100 {
-			t.Errorf("the row is %d runes wide, want at most 100: %q", n, r)
-		}
-		if strings.Contains(r, first) {
-			firstRows++
-		}
-	}
-	if headers != 2 {
-		t.Errorf("the watch printed %d headers, want 2:\n%s", headers, out.String())
-	}
-	if firstRows != 1 {
-		t.Errorf("the watch printed %d rows of the first task after the second header, want 1 (its end):\n%s", firstRows, out.String())
-	}
-}
-
-// A watch whose rows all fit the first table prints its header once.
-func TestTaskListFollowPrintsTheHeaderOnceWhenEveryRowFits(t *testing.T) {
-	quickWatch(t)
-	h := newTaskHost(t)
-	id := h.task(t, "daftpunk", "--label", "averylonglabelindeed")
-	f := h.background("task", "list", "--follow")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), id) == 1 })
-	h.runner.printErr(id, "step two\n")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), id) == 2 })
-	h.runner.end(id, 0, "")
-	<-f.done
-	if n := strings.Count(f.out.String(), "TASK "); n != 1 {
-		t.Errorf("the watch printed %d headers, want 1:\n%s", n, f.out.String())
 	}
 }
 

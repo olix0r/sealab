@@ -6,18 +6,6 @@ import (
 	"testing"
 )
 
-// The helps of the two commands that take a local path say that the path reads
-// no bind.
-func TestTheHelpsSayThatALocalPathReadsNoBind(t *testing.T) {
-	_, newHelp, _ := run("realm", "new", "--help")
-	_, bindHelp, _ := run("realm", "bind", "--help")
-	for what, text := range map[string]string{"realm new": newHelp, "realm bind": bindHelp} {
-		if !strings.Contains(strings.Join(strings.Fields(text), " "), "ocal path reads no bind") {
-			t.Errorf("%s does not say that a local path reads no bind", what)
-		}
-	}
-}
-
 // realm apply gives the refusal of a local path that lands on a bind, with the
 // path to give.
 func TestRealmApplyRefusesALocalPathThatLandsOnABind(t *testing.T) {

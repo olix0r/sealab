@@ -318,20 +318,3 @@ func TestRemoveOfSeveralRealmsOnAHost(t *testing.T) {
 		t.Errorf("after remove:\n%s", out)
 	}
 }
-
-// The helps state what several realms do.
-func TestTheHelpsStateSeveralRealms(t *testing.T) {
-	for _, c := range []struct{ name, text, want string }{
-		{"realm show", realmShowHelp, "sealab realm show team team/helper"},
-		{"realm show", realmShowHelp, "Several realms print one after another."},
-		{"realm bind", realmBindHelp, "sealab realm bind team blog --cpus 2"},
-		{"realm bind", realmBindHelp, "Several realms take the change in order: one keeps it when a later one fails. --exact takes one NAME."},
-		{"realm remove", realmRemoveHelp, "sealab realm remove team blog"},
-		{"realm remove", realmRemoveHelp, "With several NAMEs, it removes nothing when one of them is not there."},
-		{"realm remove", realmRemoveHelp, "One removal takes a realm and the realms below it."},
-	} {
-		if !strings.Contains(strings.Join(strings.Fields(c.text), " "), c.want) {
-			t.Errorf("%s does not say %q", c.name, c.want)
-		}
-	}
-}

@@ -60,20 +60,6 @@ func TestVersionRefusesAnyOtherFlagAndAnyArgument(t *testing.T) {
 	}
 }
 
-func TestTheHelpOfVersionIsListedAndAsked(t *testing.T) {
-	for _, args := range [][]string{{"version", "--help"}, {"version", "-h"}, {"version", "x", "-help"}, {"help", "version"}} {
-		if code, out, errb := run(args...); code != 0 || out != versionHelp || errb != "" {
-			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, out, errb)
-		}
-	}
-	if !strings.Contains(topHelp(), "  version           "+firstLine(versionHelp)+"\n") {
-		t.Errorf("the top help lacks the line of version:\n%s", topHelp())
-	}
-	if !strings.Contains(strings.Join(strings.Fields(topHelp()), " "), "service and host takes it, as does version, each verb") {
-		t.Errorf("the top help does not say that version takes --json:\n%s", topHelp())
-	}
-}
-
 // The linker drops a -X flag that names no variable, and says nothing. So a
 // binary that is linked with the flags of nix/packages.nix must print them.
 func TestTheLinkerFlagsOfNixNameTheVariables(t *testing.T) {

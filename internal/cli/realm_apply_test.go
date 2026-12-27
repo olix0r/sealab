@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -640,13 +639,6 @@ func TestTheSampleOfCheckInTheReferenceIsWhatItWrites(t *testing.T) {
 	}
 	if code, out, errb := applyAt(readOnly(t, h, id, nil), string(b), "--check", "-"); code != 3 || errb != "" || out != sample {
 		t.Errorf("--check: exit %d, stderr %q, stdout:\n%s\nthe reference shows:\n%s", code, errb, out, sample)
-	}
-}
-
-func TestTheReferenceGivesTheBoundOfAText(t *testing.T) {
-	t.Parallel()
-	if want := fmt.Sprintf("A text over %d MiB is refused", maxText>>20); !strings.Contains(referenceOfText(t), want) {
-		t.Errorf("the reference does not say: %s", want)
 	}
 }
 

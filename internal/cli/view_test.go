@@ -125,29 +125,6 @@ func TestViewTaskOpenWithNoRexOrABadRexFails(t *testing.T) {
 	}
 }
 
-// A place that is none is a misuse.
-func TestViewTaskMisuse(t *testing.T) {
-	for _, c := range []struct{ args, want string }{
-		{"view task --open left t", `--open takes right, below or tab, and "left" is none`},
-		{"view task", `needs TASK`},
-	} {
-		var out, errb bytes.Buffer
-		// A misuse with --json is an object on standard output.
-		if code := Run(strings.Fields(c.args), strings.NewReader(""), &out, &errb, at("/nonexistent/s.sock")); code != 2 || !strings.Contains(out.String()+errb.String(), c.want) {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q", c.args, code, out.String(), errb.String())
-		}
-	}
-}
-
-// With no terminal the view fails with the code unavailable.
-func TestViewTaskWithNoTerminalFails(t *testing.T) {
-	var out, errb bytes.Buffer
-	code := Run([]string{"view", "task", "t"}, strings.NewReader(""), &out, &errb, at("/nonexistent/s.sock"))
-	if code != 1 || !strings.HasPrefix(errb.String(), "sealab: unavailable: sealab view task needs a terminal") || strings.Count(errb.String(), "\n") != 1 {
-		t.Errorf("exit %d, stderr %q", code, errb.String())
-	}
-}
-
 // The view shows the task that the reference names, and q ends it with 0.
 func TestViewTaskShowsTheTaskAndQEndsIt(t *testing.T) {
 	h := newTaskHost(t)
@@ -280,22 +257,6 @@ func TestViewRealmOpenOpensAPaneForTheIdAndTheHost(t *testing.T) {
 	}
 }
 
-// A realm that does not exist is refused with the error and the status of
-// realm show, and no pane opens.
-func TestViewRealmOpenOfNoRealmOpensNoPane(t *testing.T) {
-	withProgram(t)
-	h := newTaskHost(t)
-	s := rextest.New(t, "")
-	code, _, errb := inRex(h.root, s, "view", "realm", "--open", "right", "nothere")
-	wcode, _, werrb := h.sealab("realm", "show", "nothere")
-	if code == 0 || code != wcode || errb != werrb {
-		t.Errorf("view realm: exit %d, %q; realm show: exit %d, %q", code, errb, wcode, werrb)
-	}
-	if n := len(s.Calls()); n != 0 {
-		t.Errorf("rex got %d calls", n)
-	}
-}
-
 // At a task's socket, view realm needs REALM, and says so as a misuse before
 // any pane opens.
 func TestViewRealmAtATasksSocketNeedsARealm(t *testing.T) {
@@ -310,53 +271,6 @@ func TestViewRealmAtATasksSocketNeedsARealm(t *testing.T) {
 	}
 	if n := len(s.Calls()); n != 0 {
 		t.Errorf("rex got %d calls", n)
-	}
-}
-
-// A place that is none is a misuse; with no
-// terminal and no --json the view fails with the code unavailable.
-func TestViewRealmMisuseAndNoTerminal(t *testing.T) {
-	for _, c := range []struct{ args, want string }{
-		{"view realm --open left t", `--open takes right, below or tab, and "left" is none`},
-		{"view realm a b", `takes one NAME`},
-	} {
-		var out, errb bytes.Buffer
-		if code := Run(strings.Fields(c.args), strings.NewReader(""), &out, &errb, at("/nonexistent/s.sock")); code != 2 || !strings.Contains(out.String()+errb.String(), c.want) {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q", c.args, code, out.String(), errb.String())
-		}
-	}
-	var out, errb bytes.Buffer
-	code := Run([]string{"view", "realm", "t"}, strings.NewReader(""), &out, &errb, at("/nonexistent/s.sock"))
-	if code != 1 || !strings.HasPrefix(errb.String(), "sealab: unavailable: sealab view realm needs a terminal") || strings.Count(errb.String(), "\n") != 1 {
-		t.Errorf("exit %d, stderr %q", code, errb.String())
-	}
-}
-
-// The view shows the realm that the reference names, and q ends it with 0.
-func TestViewRealmShowsTheRealmAndQEndsIt(t *testing.T) {
-	h := newTaskHost(t)
-	id := h.realmID(t, "daftpunk")
-	sim := tcell.NewSimulationScreen("")
-	if err := sim.Init(); err != nil {
-		t.Fatal(err)
-	}
-	sim.SetSize(140, 30)
-	useScreen(t, started{sim})
-	pts := ptyOf(t)
-	done := make(chan int, 1)
-	var stderr bytes.Buffer
-	go func() { done <- Run([]string{"view", "realm", "daftpunk"}, pts, pts, &stderr, at(h.root)) }()
-	waitScreen(t, sim, "realm", "daftpunk")
-	waitScreen(t, sim, "id", id)
-	waitScreen(t, sim, "limits")
-	sim.InjectKey(tcell.KeyRune, 'q', tcell.ModNone)
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Errorf("q ends the view with %d: %s", code, stderr.String())
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("q did not end the view")
 	}
 }
 

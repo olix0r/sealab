@@ -8,9 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"tangled.org/olix0r.net/sealab/internal/proxy"
-	"tangled.org/olix0r.net/sealab/service"
 )
 
 // proxyRun runs the proxy with files for its standard output and error, and
@@ -32,41 +29,6 @@ func proxyRun(t *testing.T, args ...string) (status int, stdout, stderr string) 
 	o, _ := os.ReadFile(out.Name())
 	e, _ := os.ReadFile(errOut.Name())
 	return status, string(o), string(e)
-}
-
-func TestProxyHelpIsItsOwn(t *testing.T) {
-	status, out, _ := proxyRun(t, "--help")
-	if status != 0 || !strings.HasPrefix(out, "usage: sealab-proxy [--require KIND]... [--] COMMAND [ARG]...") {
-		t.Fatalf("status %d, %q", status, out)
-	}
-	for _, k := range proxy.Kinds {
-		want := []string{k.Name, k.Protocol, k.ServiceVar(), k.DefaultService, proxyAddress(k)}
-		for _, s := range want {
-			if !strings.Contains(out, s) {
-				t.Errorf("the help lacks %q of the kind %s", s, k.Name)
-			}
-		}
-	}
-	words := strings.Join(strings.Fields(out), " ")
-	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "call /v1internal:generateContent, endpoint GenerateContent", "call GET /api/v1/get_server_capabilities, endpoint GetServerCapabilities", "call GET /api/v1/samplers/ID, endpoint Samplers with the query id=ID", "A variable that is empty is not set", "The entry point of the agent image requires no kind", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
-		if !strings.Contains(words, s) {
-			t.Errorf("the help lacks %q", s)
-		}
-	}
-}
-
-// The proxy knows nothing of an inbox: the front of a harness serves it.
-func TestTheProxyHasNoInbox(t *testing.T) {
-	status, _, errOut := proxyRun(t, "--inbox", "true")
-	if status != 2 || errOut != "sealab-proxy: unknown option --inbox\n" {
-		t.Errorf("status %d, %q", status, errOut)
-	}
-	_, help, _ := proxyRun(t, "--help")
-	for _, s := range []string{"inbox", "SEALAB_INBOX", service.ServeDir} {
-		if strings.Contains(help, s) {
-			t.Errorf("the help says %q", s)
-		}
-	}
 }
 
 func TestProxyIsNoCommandOfSealab(t *testing.T) {

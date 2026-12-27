@@ -40,15 +40,13 @@ func Main(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 // where a noun alone prints its help. The command version says which build the
 // binary is, and is no noun either. The core has at most 400 words, 40 lines
 // and 2,400 bytes, and each topic a bound of words (TestTheGuideKeepsItsSizes).
-// No guide text repeats ten words of a help
-// (TestNoGuideTextRepeatsTenWordsOfAHelp). The TestTheGuide content tests
-// and TestTheHelpLeavesTheRulesOfTheSystemToTheGuide read the core and the
-// topics together, through wholeGuide, except that
-// TestTheGuideSaysWhatRealmShowPrintsInATask reads the core and
+// No guide text states a rule that a help states: the help of a command is the
+// home of its rules.
+// TestTheGuideNamesEachCommandThatAnAgentUses reads the core and the topics
+// together, through wholeGuide.
+// TestTheGuideSaysWhatRealmShowPrintsInATask reads the core, and
 // TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm reads the agent topic.
-// TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers reads the core and the help
-// of skill, and TestTheGuideKeepsItsSizes reads each text separately: see the
-// comment of guide in skill.go.
+// See the comment of guide in skill.go.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv) int {
 	if len(args) == 0 {
 		fmt.Fprint(stdout, topHelp())

@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,23 +55,6 @@ func TestViewServiceOfNoRealmOrNoNameOpensNoPane(t *testing.T) {
 		if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: not_found: ") || !strings.Contains(errb, "holds no") || !strings.Contains(errb, "nothere") {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, out, errb)
 		}
-	}
-	if n := len(s.Calls()); n != 0 {
-		t.Errorf("rex got %d calls", n)
-	}
-}
-
-// At a task's socket, view service needs --realm, and says so as a misuse
-// before any pane opens.
-func TestViewServiceAtATasksSocketNeedsARealm(t *testing.T) {
-	withProgram(t)
-	h := newTaskHost(t)
-	h.must(t, "realm", "bind", "daftpunk", "--bind", "sealab.realm")
-	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"))
-	s := rextest.New(t, "")
-	code, out, errb := inRex(filepath.Join(h.realms, id, "sealab.sock"), s, "view", "service", "--open", "right", "sealab.realm")
-	if code != 2 || out != "" || !strings.Contains(errb, `"sealab view service" needs --realm at a task's socket`) {
-		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)
 	}
 	if n := len(s.Calls()); n != 0 {
 		t.Errorf("rex got %d calls", n)

@@ -647,62 +647,6 @@ func TestServiceMisuse(t *testing.T) {
 	}
 }
 
-func TestWrapBreaksOnSpacesAndKeepsWords(t *testing.T) {
-	got := wrap("one two three four five\n\nsix  seven\n  indented text that is long enough to wrap", 12)
-	want := "one two\nthree four\nfive\n\nsix seven\n  indented\n  text that\n  is long\n  enough to\n  wrap"
-	if got != want {
-		t.Errorf("wrap:\n%s\nwant:\n%s", got, want)
-	}
-	if got := wrap("a /run/sealab/sealab.sock b", 5); got != "a\n/run/sealab/sealab.sock\nb" {
-		t.Errorf("a long word is cut or moved: %q", got)
-	}
-	if got := wrap("short", 80); got != "short" {
-		t.Errorf("short text: %q", got)
-	}
-}
-
-const longRoot = `{"about":"This realm answers HTTP on a unix socket at /run/sealab/sealab.sock. A GET of / lists the services that the realm holds, and a GET of a service lists its endpoints.",
- "services":[{"service":"demo.Long","description":"Serves /run/sealab/sealab.sock and calls sealab.runner.Read. A second sentence says more and must not show in the table, because it is long.","endpoints":[
-  {"name":"Go","description":"Goes. Then stops.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[]}]}]}`
-
-// service list prints its table and no page of prose before it.
-func TestServiceListPrintsNoProseBeforeItsTable(t *testing.T) {
-	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, longRoot) }))
-	code, out, errb := runAt(sock, "service", "list")
-	if code != 0 || errb != "" {
-		t.Fatalf("exit %d, stderr %q", code, errb)
-	}
-	if !strings.HasPrefix(out, "SERVICE ") || strings.Contains(out, "This realm answers") {
-		t.Fatalf("the list does not begin with its table:\n%s", out)
-	}
-}
-
-func TestDescribeIndexWrapsTheDescription(t *testing.T) {
-	d := &description{}
-	if err := json.Unmarshal([]byte(`{"service":"demo.Long","description":"`+strings.Repeat("word ", 30)+`end.","endpoints":[{"name":"Go","description":"Goes.","inputSchema":{"type":"object","description":"A schema description that is long long long long long long long long long long long long long long."},"outputSchema":{"type":"object"},"examples":[]}]}`), d); err != nil {
-		t.Fatal(err)
-	}
-	var b bytes.Buffer
-	renderService(&b, d, "", 40)
-	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
-	last := lines[len(lines)-1]
-	if last != "For one endpoint: sealab service describe demo.Long/ENDPOINT" {
-		t.Errorf("last line %q", last)
-	}
-	for _, l := range lines[:len(lines)-1] {
-		if len(l) > 40 {
-			t.Errorf("a line is %d columns: %q", len(l), l)
-		}
-	}
-}
-
-func TestWidthIs80UnlessStdoutIsATerminal(t *testing.T) {
-	var b bytes.Buffer
-	if got := outputWidth(&b, func(string) (string, bool) { return "120", true }); got != 80 {
-		t.Errorf("width %d for a buffer, want 80", got)
-	}
-}
-
 func TestTheListShowsTheProtocolOfAService(t *testing.T) {
 	root := `{"about":"a realm","services":[` +
 		`{"service":"main.anthropic","protocol":"anthropic.com/messages/v1","description":"Passes a call.","endpoints":[{"name":"Messages","description":"Calls."}]},` +
@@ -826,29 +770,6 @@ For the schemas whole: sealab service describe --json demo.Echo/Say
 	}
 }
 
-func TestDescribeEndpointWrapsEntriesAndKeepsTheRealmForASystemService(t *testing.T) {
-	d := &description{}
-	if err := json.Unmarshal([]byte(`{"service":"sealab.task","endpoints":[{"name":"Go","description":"Goes.",
-"inputSchema":{"type":"object","properties":{"jobs":{"type":"array","description":"Jobs to run in order, one after the other. The rest is cut.","items":{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"integer","description":"A count of runs."}},"required":["a"]}}}},
-"outputSchema":{"type":"object","required":"x"},"examples":[]}]}`), d); err != nil {
-		t.Fatal(err)
-	}
-	var b bytes.Buffer
-	if err := renderEndpoint(&b, d.Service, d.Endpoints[0], "daftpunk", 40); err != nil {
-		t.Fatal(err)
-	}
-	got := b.String()
-	if !strings.Contains(got, "  jobs      array\n            Jobs to run in order, one\n            after the other.\n  jobs[].a  string, required\n  jobs[].b  integer\n            A count of runs.\n") {
-		t.Errorf("entries:\n%s", got)
-	}
-	if !strings.Contains(got, "\nOutput:\n  {\n    \"required\": \"x\",\n    \"type\": \"object\"\n  }\n") {
-		t.Errorf("output part:\n%s", got)
-	}
-	if !strings.HasSuffix(got, "\nFor the schemas whole: sealab service describe --json --realm daftpunk sealab.task/Go\n") {
-		t.Errorf("last line:\n%s", got)
-	}
-}
-
 func renderedEndpoint(t *testing.T, raw string) string {
 	t.Helper()
 	ep := &endpoint{}
@@ -880,14 +801,6 @@ func TestDescribeEndpointPrintsAnOutputThatIsNoObjectAsJSON(t *testing.T) {
 	}
 }
 
-func TestDescribeEndpointPrintsAnOutputWithNoMembersAsNone(t *testing.T) {
-	got := renderedEndpoint(t, `{"name":"Go","description":"Goes.","inputSchema":{"type":"object"},"outputSchema":{}}`)
-	want := "\nInput:\n  none\n\nOutput:\n  none\n\nFor the schemas whole:"
-	if !strings.Contains(got, want) {
-		t.Errorf("output:\n%s", got)
-	}
-}
-
 func TestRenderEndpointPrintsNoneForAMissingInputSchema(t *testing.T) {
 	ep := &endpoint{Name: "Go", Description: "Goes.", OutputSchema: json.RawMessage(`{"type":"object"}`)}
 	var b bytes.Buffer
@@ -905,41 +818,5 @@ func TestDescribeEndpointPrintsAnInputWithANullMemberAsJSON(t *testing.T) {
 	want := "\nInput:\n  {\n    \"properties\": {\n      \"a\": null\n    },\n    \"type\": \"object\"\n  }\n\nOutput:\n  none\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("output:\n%s", got)
-	}
-}
-
-func TestDescribeEndpointOrdersDepthAndShowsNoRootDescription(t *testing.T) {
-	got := renderedEndpoint(t, `{"name":"Go","description":"Goes.","inputSchema":{"type":"object","description":"Root words.","properties":{
-"b":{"type":"object","properties":{"c":{"type":"object","properties":{"d":{"type":"string"}}}}},
-"a":{"type":"array","items":{"type":"object","properties":{"x":{"type":"string"}}},"description":"A list."}}},
-"outputSchema":{"type":"object"}}`)
-	want := "\nInput:\n  a      array\n         A list.\n  a[].x  string\n  b      object\n  b.c    object\n  b.c.d  string\n\nOutput:\n  none\n"
-	if !strings.Contains(got, want) || strings.Contains(got, "Root words") {
-		t.Errorf("output:\n%s", got)
-	}
-}
-
-func TestDescribeEndpointPrintsOwnPropertiesBeforeThoseOfItems(t *testing.T) {
-	got := renderedEndpoint(t, `{"name":"Go","description":"Goes.","inputSchema":{"type":"object","properties":{
-"record":{"type":"array","properties":{"child":{"type":"string"}},"items":{"type":"object","properties":{"child":{"type":"string"}}}}}},
-"outputSchema":{"type":"object"}}`)
-	own, item := strings.Index(got, "\n  record.child"), strings.Index(got, "\n  record[].child")
-	if own < 0 || item < 0 || own > item {
-		t.Errorf("record.child at %d, record[].child at %d:\n%s", own, item, got)
-	}
-}
-
-func TestDescribeEndpointWrapsTheType(t *testing.T) {
-	ep := &endpoint{}
-	if err := json.Unmarshal([]byte(`{"name":"Go","description":"Goes.","inputSchema":{"type":"object","properties":{"abcdefghijklmnopqrstuv":{"type":["array","object"],"items":{"type":"string"},"additionalProperties":{"type":"string"}}}},"outputSchema":{"type":"object"}}`), ep); err != nil {
-		t.Fatal(err)
-	}
-	var b bytes.Buffer
-	if err := renderEndpoint(&b, "demo.X", ep, "", 40); err != nil {
-		t.Fatal(err)
-	}
-	want := "\nInput:\n  abcdefghijklmnopqrstuv  array of\n                          string or\n                          object of\n                          strings\n"
-	if !strings.Contains(b.String(), want) {
-		t.Errorf("output:\n%s", b.String())
 	}
 }

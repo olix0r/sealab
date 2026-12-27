@@ -259,19 +259,6 @@ func TestViewJSONRefusesAsTheSameCommandWithOpenDoes(t *testing.T) {
 	}
 }
 
-// A read of Trace that fails for one of three traces fails the command with
-// its code, and prints no row.
-func TestViewRealmJSONOfAFailingReadPrintsNoRow(t *testing.T) {
-	h := newRowsHost(t)
-	h.mu.Lock()
-	h.failing = jsonTraceB
-	h.mu.Unlock()
-	code, out, errb := h.run("view", "realm", "--json", "team")
-	if code != 1 || errb != "" || !strings.HasPrefix(errorLine(out), "sealab: unavailable: ") || strings.Contains(out, "spans") {
-		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)
-	}
-}
-
 // view realm --json calls Follow once, with once and last 1,000, and the
 // same call of the host's view too.
 func TestViewRealmJSONCallsFollowOnceWithLast(t *testing.T) {

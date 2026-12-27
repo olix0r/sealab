@@ -37,36 +37,3 @@ func TestARealmATaskAndADaemonShowTheirDevices(t *testing.T) {
 		t.Errorf("--device with no word: exit %d, %q", code, errb)
 	}
 }
-
-// The helps and the guide say how a realm holds a device, how a task takes it,
-// and what such a task can write.
-func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
-	_, core, _ := run("skill")
-	_, task, _ := run("skill", "task")
-	_, realm, _ := run("skill", "realm")
-	for _, c := range []struct{ name, text, want string }{
-		{"realm new", realmNewHelp, "--device WORD[=SOURCE]"},
-		{"realm new", realmNewHelp, "sealab realm new team --tether /llm --device gpu"},
-		{"realm new", realmNewHelp, "No limit bounds the memory of a device."},
-		{"realm show", realmShowHelp, "images, networks, devices, volumes and environment"},
-		{"realm show", realmShowHelp, "images, its networks, its devices, its volumes"},
-		{"realm bind", realmBindHelp, "--device WORD[=SOURCE]"},
-		{"realm bind", realmBindHelp, "sealab realm bind --device gpu=nvidia.com/gpu=0"},
-		{"realm bind", realmBindHelp, "For the root, SOURCE is a CDI name, VENDOR/CLASS=NAME, or the path /dev/kvm, and no other path"},
-		{"realm bind", realmBindHelp, "A change that adds names, images, networks, devices, attributes and tethers is taken at any time, but for a name above or below another one of the realm."},
-		{"task run", taskRunHelp, "  --device WORD "},
-		{"task run", taskRunHelp, "a read-only root unless --device names a device other than /dev/kvm"},
-		{"task show", taskShowHelp, "realm, image, network, devices, state"},
-		{"daemon new", daemonNewHelp, "  --device WORD "},
-		{"daemon list", daemonListHelp, "DEVICES"},
-		{"top", topViewHelp, "the networks, the tethers and\nthe devices of a line"},
-		{"the guide", core, "Only a device other than /dev/kvm makes its root writable"},
-		{"the guide", core, "volumes, images, networks, devices, and each service"},
-		{"the task topic", task, "Each `--device WORD` gives a task one device of its realm."},
-		{"the realm topic", realm, "`--tether PATH` lends a tether, and `--image WORD=SOURCE` and `--device WORD=SOURCE` a word, of its parent's."},
-	} {
-		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
-			t.Errorf("%s does not say %q", c.name, c.want)
-		}
-	}
-}

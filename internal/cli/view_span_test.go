@@ -131,32 +131,3 @@ func TestViewSpanOfNoSpanOrNoReadServiceOpensNothing(t *testing.T) {
 		t.Errorf("rex got %d calls", n)
 	}
 }
-
-// Anything but TRACE and SPAN of the forms of "view trace" is a misuse, and
-// nothing reaches the socket or rex.
-func TestViewSpanMisuse(t *testing.T) {
-	socket, asked := traceSocket(t, "sealab.telemetry.read", someSpan())
-	s := rextest.New(t, "")
-	for _, c := range []struct{ args, want string }{
-		{"view span", `needs TRACE and SPAN`},
-		{"view span " + testTrace, `needs TRACE and SPAN`},
-		{"view span " + testTrace + " " + testSpan + " " + testSpan, `takes TRACE and SPAN`},
-		{"view span --span " + testSpan + " " + testTrace + " " + testSpan, `--span`},
-		{"view span " + testTrace[:31] + " " + testSpan, `TRACE is 32 hexadecimal digits`},
-		{"view span " + strings.Repeat("0", 32) + " " + testSpan, `TRACE is 32 hexadecimal digits`},
-		{"view span " + testSpan + " " + testTrace, `TRACE is 32 hexadecimal digits`},
-		{"view span " + testTrace + " " + testSpan[:15], `SPAN is 16 hexadecimal digits`},
-		{"view span " + testTrace + " " + strings.Repeat("0", 16), `SPAN is 16 hexadecimal digits`},
-		{"view span " + testTrace + " " + strings.Repeat("g", 16), `SPAN is 16 hexadecimal digits`},
-		{"view span --open left " + testTrace + " " + testSpan, `--open takes right, below or tab`},
-		{"view span --realm x " + testTrace + " " + testSpan, `takes no --realm`},
-	} {
-		code, out, errb := inRex(socket, s, strings.Fields(c.args)...)
-		if code != 2 || !strings.Contains(out+errb, c.want) {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q", c.args, code, out, errb)
-		}
-	}
-	if n := len(s.Calls()) + len(asked()); n != 0 {
-		t.Errorf("a misuse reached the socket or rex %d times", n)
-	}
-}

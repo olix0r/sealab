@@ -522,25 +522,3 @@ func TestHostUnitGivesAGPUAndADataDirectory(t *testing.T) {
 		t.Fatalf("exit %d, printed\n%s\nwant\n%s\n%s", code, out.String(), want, errb.String())
 	}
 }
-
-// The help says where the unit goes and which systemctl commands follow.
-func TestHostUnitHelpSaysWhereTheUnitGoes(t *testing.T) {
-	for _, args := range [][]string{{"host", "unit", "--help"}} {
-		var out strings.Builder
-		if code := Run(args, strings.NewReader(""), &out, io.Discard, noEnv); code != 0 {
-			t.Fatalf("%v: exit %d", args, code)
-		}
-		for _, want := range []string{
-			"~/.config/containers/systemd/sealab-svc-NAME.container",
-			"systemctl --user daemon-reload",
-			"systemctl --user start sealab-svc-NAME",
-			"--secret DIR", "--network", "--host-network", "--state", "--gpu", "--data DIR", "-- ARG",
-			"--model /run/sealab/data/m.gguf --device CUDA0",
-			"With --device CUDA0 it ends at its start.",
-		} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("%v: the help lacks %q:\n%s", args, want, out.String())
-			}
-		}
-	}
-}

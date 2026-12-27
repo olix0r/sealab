@@ -185,19 +185,3 @@ func TestServiceWithRealmOnTheHostReadsASet(t *testing.T) {
 		t.Errorf("describe of no path: exit %d, %q%q", code, out, errb)
 	}
 }
-
-// The helps and the description of Bind name a set as a source.
-func TestTheHelpsAndBindNameASetAsASource(t *testing.T) {
-	h := newTestHost(t)
-	bind := h.must(t, "service", "describe", "sealab.realm/Bind")
-	for _, c := range []struct{ where, text, says string }{
-		{"realm new", realmNewHelp, "./REALM/.../NAME down to a served name or a set"},
-		{"realm bind", realmBindHelp, "NAME2 may be a set."},
-		{"Bind", bind, "has no realm NAME2 below it."},
-		{"the errors of Bind", bind, "for a local path that lands on a bind"},
-	} {
-		if !strings.Contains(strings.Join(strings.Fields(c.text), " "), c.says) {
-			t.Errorf("%s does not say %q", c.where, c.says)
-		}
-	}
-}

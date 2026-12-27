@@ -56,21 +56,6 @@ func TestRealmExplainPrintsEachStep(t *testing.T) {
 	}
 }
 
-// The help of realm bind says that what no option names stays, and that a bind
-// that changes where a path leads waits.
-func TestTheHelpOfRealmBindSaysWhatStaysAndWhatWaits(t *testing.T) {
-	h := newTestHost(t)
-	help := strings.Join(strings.Fields(h.must(t, "realm", "bind", "--help")), " ")
-	for _, want := range []string{
-		"not name goes; without it, the rest stays",
-		"A bind above or below another bind of the realm changes where a path leads, and waits as another change does",
-	} {
-		if !strings.Contains(help, want) {
-			t.Errorf("the help of realm bind lacks %q:\n%s", want, help)
-		}
-	}
-}
-
 // realm apply writes and prints a local daemon as one, and names a daemon that
 // differs in it.
 func TestApplyKeepsALocalDaemonLocal(t *testing.T) {

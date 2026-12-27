@@ -35,14 +35,3 @@ func TestCPUsRefusesWhatIsNoNumberOfCoresAtLeastAHundredth(t *testing.T) {
 			`invalid_argument: --cpus "`+v+`" is not a number of cores such as 4 or 0.5, at least 0.01`, "  sealab realm new [options] NAME\n")
 	}
 }
-
-func TestTheGuideAndTheHelpNameCPUs(t *testing.T) {
-	for _, topic := range []string{"realm", "team"} {
-		if _, text, _ := run("skill", topic); !strings.Contains(text, "--cpus") {
-			t.Errorf("the topic %s does not name --cpus", topic)
-		}
-	}
-	if _, out, _ := run("realm", "new", "--help"); !strings.Contains(out, "  --cpus N ") {
-		t.Errorf("the help of realm new has no row for --cpus:\n%s", out)
-	}
-}

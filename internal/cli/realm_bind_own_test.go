@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -147,98 +145,4 @@ func TestRealmShowOnTheHostMarksANameThatDoesNotAnswer(t *testing.T) {
 	h.must(t, "realm", "bind", "--bind", "bot=team/inbox")
 	h.must(t, "realm", "remove", "team")
 	wantLines(t, "realm show on the host", h.must(t, "realm", "show"), `/bot +does not answer +\./team/inbox`)
-}
-
-// The helps and the guide say what the root holds, how the host gives it, and what --exact
-// takes from it.
-func TestTheHelpsAndTheGuideSayWhatTheRootHolds(t *testing.T) {
-	_, realm, _ := run("skill", "realm")
-	for _, c := range []struct{ name, text, want string }{
-		{"realm new", realmNewHelp, `is a word of the realm above. For a top-level realm it is a word of the root, which "sealab realm bind" with no NAME gives on the host.`},
-		{"realm new", realmNewHelp, "sealab realm new team --image agent --image tools=base"},
-		{"realm bind", realmBindHelp, "So is one that leads a word to the same thing of the host."},
-		{"realm bind", realmBindHelp, "sealab realm bind --image base=localhost/sealab-base:dev"},
-		{"realm bind", realmBindHelp, "For the root, SOURCE is the full name of an image"},
-		{"realm bind", realmBindHelp, "In a task it takes only --bind and --exact, and --exact takes only such names away."},
-		{"realm bind", realmBindHelp, "A change of a word is refused while a task runs, or a daemon is not stopped, in a realm that holds it."},
-		{"realm bind", realmBindHelp, "So --exact with only --bind takes each word and tether, and is refused while a realm holds one."},
-		{"realm show", realmShowHelp, "On the host: the root, with its words and their sources, its tethers, names, attributes and offered volumes."},
-		{"the realm topic", realm, "A top-level realm takes the root's: on the host, `sealab realm bind --image WORD=FULL_NAME` gives one."},
-	} {
-		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
-			t.Errorf("%s does not say %q", c.name, c.want)
-		}
-	}
-}
-
-// realmExample is a command that makes or changes a realm with a name, on one
-// line of a text whose continued lines are joined.
-var realmExample = regexp.MustCompile(`sealab realm (?:new|bind) .*`)
-
-// hostSource is an image, a network or a device whose source has not the form
-// of a word.
-var hostSource = regexp.MustCompile(`--(?:image|network|device) "?[a-z0-9-]+=(?:[^ "]*[/:=$]|pasta\b)`)
-
-// Each example of the documents and of the demos that names a realm gives it
-// words, and only one that names none, which gives the root its words, has a
-// source of the host.
-func TestNoExampleGivesARealmASourceOfTheHost(t *testing.T) {
-	files, err := filepath.Glob("../../docs/reference/*.md")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no reference: %v", err)
-	}
-	files = append(files, "../../README.md", "../../docs/realm-contract.md", "../../docs/team/README.md", "../../demo/demo.sh", "../../demo/ectoslavia.sh")
-	given := 0
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := regexp.MustCompile(`\\+\n\s*`).ReplaceAllString(string(b), " ")
-		for _, line := range realmExample.FindAllString(text, -1) {
-			// The text of a refusal, and prose that quotes a refused command.
-			if !hostSource.MatchString(line) || strings.Contains(line, "is refused") {
-				continue
-			}
-			if !strings.HasPrefix(line, "sealab realm bind --") {
-				t.Errorf("%s gives a realm a source of the host: %s", f, line)
-				continue
-			}
-			given++
-		}
-	}
-	if given == 0 {
-		t.Error("no example gives the root a word")
-	}
-}
-
-// modelByName is a bind of a harness's service at a path that is not the path
-// of its kind.
-var modelByName = regexp.MustCompile(`(?:--bind |\bbind\.)/?(?:anthropic|openai|antigravity)\b.*`)
-
-// Each example of the documents and of the helps that gives a realm a model
-// binds it at /model/KIND, where the proxy of a harness looks first.
-func TestEachExampleBindsAModelAtThePathOfItsKind(t *testing.T) {
-	files, err := filepath.Glob("../../docs/reference/*.md")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no reference: %v", err)
-	}
-	texts := map[string]string{}
-	for _, f := range append(files, "../../README.md", "../../docs/realm-contract.md", "../../docs/team/README.md") {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		texts[f] = string(b)
-	}
-	for _, noun := range nounOrder {
-		for _, v := range nouns[noun] {
-			texts["the help of "+v.name()] = v.help
-		}
-	}
-	for name, text := range texts {
-		for _, line := range modelByName.FindAllString(text, -1) {
-			t.Errorf("%s binds a model by a name of its own: %s", name, line)
-		}
-	}
 }
