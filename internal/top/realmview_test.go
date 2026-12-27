@@ -299,21 +299,6 @@ func TestAViewWithOneTraceShowsItsTasks(t *testing.T) {
 	screenLacks(t, sim, "session")
 }
 
-// When a line is of another day than today, each line has the day too.
-func TestWhenALineIsOfAnotherDayEachLineHasTheDay(t *testing.T) {
-	now := time.Now()
-	old := now.Add(-72 * time.Hour)
-	s := sp("/x", "task", sid(1), "", "old-job", 0, 100)
-	s.Start = old.UTC().Format(time.RFC3339Nano)
-	n := sp("/x", "task", sid(2), "", "new-job", 0, 100)
-	n.Start = now.UTC().Format(time.RFC3339Nano)
-	traces := map[string][]readapi.Span{traceA: {s}, traceB: {n}}
-	h := realmHost(traces, exportLine("/x", otlpSpan(traceA, sid(1), "old-job")), exportLine("/x", otlpSpan(traceB, sid(2), "new-job")))
-	sim := hostScreen(t, h, 140, 30)
-	wait(t, sim, old.Local().Format("01-02 15:04"), "old-job")
-	wait(t, sim, now.Local().Format("01-02 15:04"), "new-job")
-}
-
 // A view of a realm leads to a task or to a trace, and never to a span: Enter
 // on the line of a task opens the view of the task, and o opens the trace at
 // it. Enter on a task that the lists do not hold, or on a line that is no

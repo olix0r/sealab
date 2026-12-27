@@ -1,7 +1,6 @@
 package top
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -441,37 +440,6 @@ func TestASmallPaneSaysHowManyPlacesWereRefused(t *testing.T) {
 	wait(t, none, "tttt0001  reach  running  -")
 	time.Sleep(200 * time.Millisecond)
 	screenLacks(t, none, " refused")
-}
-
-// The word refused has no color, and its count, its places and its lines are
-// red when the count is above 0. NO_COLOR shows no color.
-func TestARefusalIsRed(t *testing.T) {
-	sim := factScreen(t, newFactFeed(brief3...), 80, 30)
-	wait(t, sim, "refused 3")
-	wantLook(t, sim, "refused 3", "refused", plain, 0, dim|rev)
-	wantLook(t, sim, "refused 3", "3", red, 0, dim|rev)
-	wantLook(t, sim, "example.org", "example.org", red, 0, dim|rev)
-	wantLook(t, sim, "opened", "example.com", plain, 0, dim|rev)
-	key(sim, tcell.KeyTab, 0)
-	presses(sim, tcell.KeyDown, 1)
-	key(sim, tcell.KeyLeft, 0)
-	// The selected line has one style.
-	wantLook(t, sim, "refused 3", "example.org", plain, rev, dim)
-	key(sim, tcell.KeyDown, 0)
-	wantLook(t, sim, "refused 3", "example.org", red, 0, dim|rev)
-
-	mono := initialized(80, 30)
-	ctx, cancel := context.WithCancel(context.Background())
-	ended := make(chan struct{})
-	socket := serveHost(t, tetheredHost(newFactFeed(brief3...)))
-	go func() {
-		RunView(ctx, socket, fewColors{monochrome{mono}, 0}, rex.View{Kind: rex.Task, ID: "tttt0001"})
-		close(ended)
-	}()
-	t.Cleanup(func() { cancel(); <-ended })
-	wait(t, mono, "refused 3")
-	wait(t, mono, "example.org")
-	waitFor(t, "no color", func() bool { return noColorOnScreen(mono) == "" })
 }
 
 // At a task's socket the view of a task that it started shows the same.

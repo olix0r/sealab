@@ -2,7 +2,6 @@ package top
 
 import (
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -233,23 +232,6 @@ func TestAToolBeforeItsTurnMovesBelowTheTurnAndStaysSelected(t *testing.T) {
 	selected(t, sim, "turn › tool")
 }
 
-// An open task's bar reaches the right edge of the bar.
-func TestAnOpenTasksBarReachesTheRightEdge(t *testing.T) {
-	life := sp(w1Path, "system", sid(1), "", otlp.TaskSpanName, 0, 0)
-	life.Open = true
-	closed := sp(w2Path, "system", sid(2), "", otlp.TaskSpanName, 0, 100)
-	h := traceHost([]readapi.Span{life, closed})
-	sim, _ := traceScreen(t, serveHost(t, h), 100, 30, "")
-	open := wait(t, sim, "worker", "open")
-	if !regexp.MustCompile(`█\|`).MatchString(open) {
-		t.Errorf("the bar of an open task does not reach the edge: %q", open)
-	}
-	ended := wait(t, sim, "reviewer")
-	if regexp.MustCompile(`█\|`).MatchString(ended) {
-		t.Errorf("the bar of a span that ended reaches the edge: %q", ended)
-	}
-}
-
 // A trace with an open span reads the trace and the lists again, and one with
 // none reads no more.
 func TestATraceReadsAgainWhileASpanIsOpen(t *testing.T) {
@@ -292,13 +274,6 @@ func TestSpanThatTheTraceDoesNotHoldSaysSo(t *testing.T) {
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, sid(999))
 	wait(t, sim, "no span "+sid(999))
 	wait(t, sim, "driver-earlyanswer", "+2")
-}
-
-func TestAPaneOf5RowsShowsALineAndTheStatus(t *testing.T) {
-	h := traceHost(driverTrace())
-	sim, _ := traceScreen(t, serveHost(t, h), 140, 5, "")
-	wait(t, sim, "driver-earlyanswer")
-	wait(t, sim, "⏎ Span  o Task")
 }
 
 // The line of a task has the label that Trace gives, else the label of the

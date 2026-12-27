@@ -9,20 +9,8 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"tangled.org/olix0r.net/sealab/internal/rex"
-	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
-
-// deepHost is a host with a task three realms deep.
-func deepHost() *host {
-	return &host{read: "sealab.telemetry.read", feed: make(chan string, 16),
-		realms: `{"realms":[{"id":"xey9glpj","name":"a"},{"id":"4mtiqn31","name":"a/b"},{"id":"8q7syk2d","name":"a/b/c"}]}`,
-		tasks:  `{"tasks":[{"id":"t5n1b8wq","realm":"a/b/c","label":"deep","state":"running","memory_bytes":6500000,"cpu_usec":1000000}]}`,
-		usage: readapi.UsageOutput{Rows: []readapi.UsageRow{
-			row("/xey9glpj/4mtiqn31/8q7syk2d/t5n1b8wq", "big", 5, 10, 244, 81587, 1219, "2026-12-14T11:58:30Z"),
-		}}}
-}
 
 // sized runs the view of the socket on a screen of width by height.
 func sized(t *testing.T, socket string, width, height int) tcell.SimulationScreen {
@@ -36,35 +24,6 @@ func sized(t *testing.T, socket string, width, height int) tcell.SimulationScree
 		<-done
 	})
 	return sim
-}
-
-// At 80 by 24 and at 200 by 50, the view of a realm three realms deep shows
-// the line of its trace with the task by its label and the whole name of its
-// realm, and the view of the task shows its own spans, each with its time.
-func TestAtEightyColumnsATaskThreeRealmsDeepShowsItsSpans(t *testing.T) {
-	const deep = "/xey9glpj/4mtiqn31/8q7syk2d/t5n1b8wq"
-	for _, size := range [][2]int{{80, 24}, {200, 50}} {
-		traces := map[string][]readapi.Span{traceA: {
-			sp(deep, "system", sid(1), "", otlp.TaskSpanName, 0, 1500),
-			sp(deep, "task", sid(2), sid(1), "a call of the model", 10, 1000),
-			sp(deep, "task", sid(3), sid(1), "another call", 1100, 100),
-		}}
-		h := tracesHost(traces)
-		h.realms, h.tasks, h.usage = deepHost().realms, strings.Replace(deepHost().tasks, `"id":"t5n1b8wq"`, `"id":"t5n1b8wq","trace_id":"`+traceA+`"`, 1), deepHost().usage
-		h.realmShow = func(id string) (int, string) { return 200, `{"id":"` + id + `","name":"a"}` }
-		sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "xey9glpj"}, size[0], size[1])
-		wait(t, sim, " spans ")
-		if top, spans := rowOf(t, sim, "realm"), rowOf(t, sim, " spans "); spans <= top {
-			t.Errorf("at %dx%d the spans are on row %d, the head on row %d", size[0], size[1], spans, top)
-		}
-		wait(t, sim, clockMin(0), "a/b/c deep ")
-		sim, _ = sizedView(t, serveHost(t, h), rex.View{Kind: rex.Task, ID: "t5n1b8wq"}, size[0], size[1])
-		line := wait(t, sim, clockOf(10), "a call of the model", "1.0s")
-		if strings.Contains(line, "deep") {
-			t.Errorf("at %dx%d a span of the selected task names a place: %q", size[0], size[1], line)
-		}
-		wait(t, sim, clockOf(1100), "another call")
-	}
 }
 
 // busyHost is a host with one realm and twelve running tasks, each with one

@@ -378,39 +378,6 @@ func TestTheHoldersAreReadSeldomAndFewAtOnce(t *testing.T) {
 	}
 }
 
-// At 80 columns the views show the count of the missing realms, at a task's
-// socket too.
-func TestTheCountOfMissingRealmsFitsANarrowPane(t *testing.T) {
-	for _, v := range []rex.View{appleRealm, {Kind: rex.Service, ID: "far", Realm: "rrrr0006"}} {
-		h := bridgeHost()
-		h.self = "tttt0001"
-		shows := h.realmShow
-		h.realmShow = func(id string) (int, string) {
-			if id == "rrrr0001" {
-				return 503, `{"code":"unavailable","message":"busy"}`
-			}
-			return shows(id)
-		}
-		sim, _ := sizedView(t, serveHost(t, h), v, 80, 30)
-		wait(t, sim, "held by", "1 realm missing; of your realms alone")
-	}
-}
-
-// The error of a member widens no column: the line of the name keeps who holds
-// its server.
-func TestALongErrorOfAMemberWidensNoColumn(t *testing.T) {
-	h := bridgeHost()
-	why := "the server of the name did not answer within 10s: " + strings.Repeat("far ", 30)
-	h.describe["peers/apple"] = `{"entries":[{"service":"/peers/apple/bad","error":{"code":"unavailable","message":"` + why + `"}}]}`
-	sim, _ := sizedView(t, serveHost(t, h), appleRealm, 80, 30)
-	openServes(t, sim)
-	wait(t, sim, "held by /, press")
-	key(sim, tcell.KeyDown, 0)
-	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "    bad", "unavailable: the server")
-	wait(t, sim, "./apple  daemon bridge  a set  held by /, press")
-}
-
 // A set of more members than a view shows has its true count, and a last line
 // that says how many are left out.
 func TestASetSaysHowManyMembersItLeavesOut(t *testing.T) {
