@@ -9,6 +9,8 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## v0.1.0, 2026-12-27
+
 ## 2026-12-27: `sealab skill upgrade` gives a step back by hand as steps of its own
 
 ### New
