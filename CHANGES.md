@@ -9,6 +9,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: the proxy passes more signals, and only a stop starts its wait
+
+### New
+
+The proxy passes INT, QUIT, HUP, USR1, USR2, WINCH and the real-time signals from SIGRTMIN+1 on to the program of a task.
+TERM, INT and QUIT start the wait of 8 seconds before the kill.
+The others start no wait, so a program can reload on HUP and run on; until now a HUP started the wait.
+Before the program starts, TERM, INT and QUIT end the task, and the proxy drops the other signals.
+`sealab-proxy --stop-signal NAME` sends the signal NAME to the program on TERM.
+
+### Do
+
+Build the images of tasks again.
+
 ## 2026-12-27: a front finds its harness, brings its settings and keeps the PATH of a login shell
 
 ### New

@@ -684,7 +684,7 @@ For a module or a version that the volume lacks, `go` names a file that is not t
 
 ## The proxy
 
-`sealab-proxy [--require KIND]... [--] COMMAND [ARG]...` is a second name of the binary `sealab`, as `git-remote-sealab` is.
+`sealab-proxy [--require KIND]... [--stop-signal NAME] [--] COMMAND [ARG]...` is a second name of the binary `sealab`, as `git-remote-sealab` is.
 It is no command of `sealab`, and neither `sealab --help` nor the guide of `sealab skill` names it.
 `sealab-proxy --help` prints its own help.
 It is a wrapper for the entry point of a container, for the programs that need the address of a provider: its code knows no program, and names no flag, variable or path of a harness.
@@ -733,7 +733,8 @@ A kind whose client sends no warm-up has none.
    It waits at most 7 seconds for each answer: the Linker's own bound for `GET /`, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
    The Linker answers `GET /` after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
    With a set `/model`, the realm's name of a kind is `/model/` and the name that step 2 chooses, and the entries of the set alone say what the realm holds.
-   A stop that arrives while it reads, or after the read and before the start, ends the proxy at once, with 128 and the signal's number, and the command does not start.
+   A stop, TERM, INT or QUIT, that arrives while it reads, or after the read and before the start, ends the proxy at once, with 128 and the signal's number, and the command does not start.
+   The proxy drops every other signal that arrives before the start: the command reads its files at its start.
 2. It chooses the realm's name of each kind: the value of the variable `SEALAB_PROXY_KIND_SERVICE`, with the kind's name in capitals, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, or the default name when the variable is not set or is empty.
    The value of the variable is a name, or a path of the realm with its `/`, such as `/llm/claude`.
    For a path, the proxy reads `GET` of that path alone, and looks in no set.
@@ -782,7 +783,13 @@ A kind whose client sends no warm-up has none.
    The address keeps the rules of a realm socket, with the Linker's own code: at most 32 open connections, and 512 for `tinker`, whose SDK runs up to 400 calls at once and holds a connection for each, a 503 above them in the provider's error format, `api_error` for `anthropic`, `server_error` with the code `unavailable` for `openai`, the status `UNAVAILABLE` for `antigravity` and `{"detail":…}` for `tinker`, and the close of a connection on which no byte moves for 15 minutes.
 5. It runs the command as a child, with the task's standard input, output and error, and with its own environment as it is: it sets no variable and removes none.
    In the code, the configuration of a run holds the environment, and the command gets exactly that.
-6. It passes `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT` on to the command, kills the command 8 seconds after the first, and exits with the command's status, or 128 and the signal's number.
+6. It passes `SIGTERM`, `SIGINT`, `SIGQUIT`, `SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGWINCH` and the real-time signals from `SIGRTMIN+1` on to the command, and exits with the command's status, or 128 and the signal's number.
+   Go keeps `SIGRTMIN` for itself, so the proxy cannot pass it on.
+   `SIGTERM`, `SIGINT` and `SIGQUIT` are stops: the proxy kills the command 8 seconds after the first.
+   The other signals start no wait, because they can ask for a reload, and the command runs on.
+   With `--stop-signal NAME`, the command gets the signal NAME on `SIGTERM`, in the place of `SIGTERM`.
+   NAME is a number, or a name with or without `SIG`, such as `SIGWINCH` or `SIGRTMIN+3`.
+   A name that the proxy does not know ends it with status 2 before the command starts.
    When it ends before the command starts, its own status comes first: 1 for an error, 2 for a misuse, 126 for a command that is found and cannot be started, 127 for a command that is not found, and 128 and the signal's number for a stop.
    A file with no execute bit, a directory, and a script whose interpreter is missing give 126.
    The proxy looks up the command before it reads the realm, so a command with a wrong name ends with 127 and says nothing of a missing kind.

@@ -17,7 +17,7 @@ import (
 
 // proxyUsage is the help of sealab-proxy. The binary answers to that name as
 // it does to git-remote-sealab, and the command line of sealab names neither.
-var proxyUsage = `usage: ` + proxy.Name + ` [--require KIND]... [--] COMMAND [ARG]...
+var proxyUsage = `usage: ` + proxy.Name + ` [--require KIND]... [--stop-signal NAME] [--] COMMAND [ARG]...
 
 Runs COMMAND in a task, with the addresses of the providers that the realm
 holds. This is the entry point of an image that runs a program which needs
@@ -25,9 +25,12 @@ a provider's address: the image's own ENV lines, or a front, give the program th
 
 The proxy stays the container's first process. It runs COMMAND as a child with
 the standard input, output and error of the task and the proxy's own
-environment, as it is. It passes each stop on to COMMAND, and kills COMMAND 8
-seconds after the first. While COMMAND runs, the proxy reaps every process that
-COMMAND leaves. It ends when COMMAND ends. When COMMAND fails, the lines about
+environment, as it is. It passes TERM, INT, QUIT, HUP, USR1, USR2, WINCH and
+the real-time signals from SIGRTMIN+1 on to COMMAND. TERM, INT and QUIT are
+stops: the proxy kills COMMAND 8 seconds after the first. The others start no
+wait, because they can ask for a reload. Before COMMAND starts, a stop ends the
+proxy, and the proxy drops the others. While COMMAND runs, the proxy reaps every
+process that COMMAND leaves. It ends when COMMAND ends. When COMMAND fails, the lines about
 calls that failed go to standard error. Each such line is for one code of
 sealab's own that the realm socket answered, and it comes once for each kind
 and code.
@@ -77,6 +80,10 @@ came before COMMAND started.
 Options:
   --require KIND   a kind that must be served: when it is not, the proxy ends
                    with the same line, before COMMAND starts
+  --stop-signal NAME
+                   the signal that COMMAND gets on TERM, in the place of TERM:
+                   a number, or a name with or without SIG, such as SIGWINCH
+                   or SIGRTMIN+3. An unknown name ends the proxy with 2
   --               what follows is COMMAND
 `
 
@@ -115,6 +122,12 @@ func proxyAddress(k proxy.Kind) string {
 // that is not found, and 1 for an error of the proxy's own.
 func ProxyMain(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv) int {
 	var require []string
+	var stopSignal syscall.Signal
+	setStopSignal := func(name string) bool {
+		sig, ok := proxy.ParseSignal(name)
+		stopSignal = sig
+		return ok
+	}
 	rest := args
 parse:
 	for len(rest) > 0 {
@@ -134,6 +147,19 @@ parse:
 			rest = rest[2:]
 		case strings.HasPrefix(a, "--require="):
 			require = append(require, strings.TrimPrefix(a, "--require="))
+			rest = rest[1:]
+		case a == "--stop-signal":
+			if len(rest) < 2 {
+				return proxyUsageError(stderr, "--stop-signal needs a signal")
+			}
+			if !setStopSignal(rest[1]) {
+				return proxyUsageError(stderr, fmt.Sprintf("--stop-signal: unknown signal %q", rest[1]))
+			}
+			rest = rest[2:]
+		case strings.HasPrefix(a, "--stop-signal="):
+			if name := strings.TrimPrefix(a, "--stop-signal="); !setStopSignal(name) {
+				return proxyUsageError(stderr, fmt.Sprintf("--stop-signal: unknown signal %q", name))
+			}
 			rest = rest[1:]
 		case strings.HasPrefix(a, "-"):
 			return proxyUsageError(stderr, "unknown option "+a)
@@ -178,19 +204,20 @@ parse:
 	if err != nil {
 		sock = containerSocket
 	}
-	signals := make(chan os.Signal, 4)
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
+	signals := make(chan os.Signal, 64)
+	signal.Notify(signals, proxy.Signals()...)
 	defer signal.Stop(signals)
 	status, err := proxy.Run(context.Background(), proxy.Config{
-		Socket:  sock,
-		Require: require,
-		Path:    path,
-		Args:    rest,
-		Environ: os.Environ(),
-		Stdin:   in,
-		Stdout:  out,
-		Stderr:  errOut,
-		Signals: signals,
+		Socket:     sock,
+		Require:    require,
+		Path:       path,
+		Args:       rest,
+		Environ:    os.Environ(),
+		Stdin:      in,
+		Stdout:     out,
+		Stderr:     errOut,
+		Signals:    signals,
+		StopSignal: stopSignal,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %s\n", proxy.Name, oneLine(err.Error()))

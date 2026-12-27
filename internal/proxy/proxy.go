@@ -907,13 +907,17 @@ type Config struct {
 	// reads and writes them with no copy between. Stderr is also the
 	// proxy's. A nil Stdin is /dev/null.
 	Stdin, Stdout, Stderr *os.File
-	// Signals are the signals that the proxy passes on to the command.
+	// Signals are the signals that the proxy passes on to the command (see
+	// Signals).
 	Signals <-chan os.Signal
 	// ReadTimeout bounds each read of the realm socket; the package
 	// constant ReadTimeout when 0.
 	ReadTimeout time.Duration
-	// KillAfter is the wait after a signal before the command is killed;
-	// DefaultKillAfter when 0.
+	// StopSignal is the signal that the command gets in the place of TERM;
+	// TERM itself when 0.
+	StopSignal syscall.Signal
+	// KillAfter is the wait after a stop, TERM, INT or QUIT, before the command
+	// is killed; DefaultKillAfter when 0.
 	KillAfter time.Duration
 	// kinds is a test's own table, with addresses of its own: nil gives
 	// Kinds.
@@ -936,9 +940,9 @@ type Config struct {
 // that is required and not served is an error, and the command does not
 // start. Any other kind that is not served costs the command nothing: the
 // proxy says why on Stderr, except when the realm holds no name of the kind's
-// default. A signal that arrives before the command starts ends Run at once,
-// with 128 and its number. When the command fails, Run writes the notes of
-// failed calls to Stderr after its end.
+// default. A stop that arrives before the command starts ends Run at once,
+// with 128 and its number, and Run drops any other signal. When the command
+// fails, Run writes the notes of failed calls to Stderr after its end.
 func Run(ctx context.Context, c Config) (int, error) {
 	kinds := Kinds
 	if c.kinds != nil {
@@ -1048,7 +1052,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 	if c.beforeStart != nil {
 		c.beforeStart()
 	}
-	status, err := supervise(cmd, c.Signals, c.KillAfter)
+	status, err := supervise(cmd, c.Signals, c.StopSignal, c.KillAfter)
 	if err != nil {
 		// The program was found, and the system cannot start it.
 		// The argument may be the text of a task, so the line holds its
@@ -1113,7 +1117,7 @@ func otlpFailure(_ int, code, message string) any {
 }
 
 // discover reads what the realm holds, as holds does, and ends at once when a
-// signal arrives first: it then returns the signal. Each request waits at most
+// stop arrives first: it then returns the signal. Each request waits at most
 // ReadTimeout, and a stop of the task must not wait for it, because the
 // Runner kills the container 10 seconds after its stop. A read that failed
 // gives the error and no names.
@@ -1129,19 +1133,22 @@ func discover(ctx context.Context, c Config) (h realmHolds, sig os.Signal, err e
 		h, err := holds(ctx, c.Socket, cmp.Or(c.ReadTimeout, ReadTimeout))
 		got <- result{h, err}
 	}()
-	select {
-	case r := <-got:
-		// A signal that came with the answer still stops the start.
+	for {
 		select {
+		case r := <-got:
+			// A stop that came with the answer still stops the start.
+			if sig := pendingStop(c.Signals); sig != nil {
+				return realmHolds{}, sig, nil
+			}
+			return r.h, nil, r.err
 		case sig := <-c.Signals:
+			if !stops(sig) {
+				continue
+			}
+			cancel()
+			<-got
 			return realmHolds{}, sig, nil
-		default:
 		}
-		return r.h, nil, r.err
-	case sig := <-c.Signals:
-		cancel()
-		<-got
-		return realmHolds{}, sig, nil
 	}
 }
 
@@ -1154,15 +1161,13 @@ func signalStatus(sig os.Signal) int {
 	return 128 + int(syscall.SIGTERM)
 }
 
-// supervise starts cmd, unless a stop waits, passes each signal on to it, kills it killAfter
-// after the first signal (DefaultKillAfter when 0), and returns its exit
-// status.
-func supervise(cmd *exec.Cmd, signals <-chan os.Signal, killAfter time.Duration) (int, error) {
+// supervise starts cmd, unless a stop waits, passes each signal on to it, with
+// stopSignal in the place of TERM when it is not 0, kills it killAfter after the
+// first stop (DefaultKillAfter when 0), and returns its exit status.
+func supervise(cmd *exec.Cmd, signals <-chan os.Signal, stopSignal syscall.Signal, killAfter time.Duration) (int, error) {
 	// A stop that waits here arrived after the read: it starts nothing.
-	select {
-	case sig := <-signals:
+	if sig := pendingStop(signals); sig != nil {
 		return signalStatus(sig), nil
-	default:
 	}
 	if err := cmd.Start(); err != nil {
 		return 0, err
@@ -1175,8 +1180,12 @@ func supervise(cmd *exec.Cmd, signals <-chan os.Signal, killAfter time.Duration)
 		case status := <-ended:
 			return status, nil
 		case sig := <-signals:
-			cmd.Process.Signal(sig)
-			if kill == nil {
+			if sig == syscall.SIGTERM && stopSignal != 0 {
+				cmd.Process.Signal(stopSignal)
+			} else {
+				cmd.Process.Signal(sig)
+			}
+			if stops(sig) && kill == nil {
 				kill = time.After(cmp.Or(killAfter, DefaultKillAfter))
 			}
 		case <-kill:
