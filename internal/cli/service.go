@@ -153,11 +153,8 @@ func (c *client) describe(svc string) (*description, error) {
 }
 
 func serviceList(c *client, a *args) error {
-	if err := c.cmd.noRest(a); err != nil {
+	if err := c.cmd.noArgs(a, ""); err != nil {
 		return err
-	}
-	if len(a.pos) > 0 {
-		return usagef("\"sealab service list\" takes no argument")
 	}
 	held, _, err := c.heldBy(a.realm)
 	if err != nil {

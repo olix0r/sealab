@@ -561,11 +561,7 @@ func viewUsage(c *client, a *args) error {
 	v := rex.View{Kind: rex.Usage, Window: window}
 	switch {
 	case hasTask:
-		body := map[string]string{"task": task}
-		if a.realm != "" {
-			body["realm"] = a.realm
-		}
-		if v.ID, err = taskID(c, body); err != nil {
+		if v.ID, err = taskID(c, a.body("task", task)); err != nil {
 			return err
 		}
 		v.Kind = rex.UsageTask
@@ -607,14 +603,8 @@ func viewRealm(c *client, a *args) error {
 // of Rex. With --realm it is the view of a name that the realm holds, and with
 // no --realm on the host's socket the view of a service of the host.
 func viewService(c *client, a *args) error {
-	if err := c.cmd.noRest(a); err != nil {
+	if err := c.cmd.oneArg(a, "NAME"); err != nil {
 		return err
-	}
-	switch {
-	case len(a.pos) == 0:
-		return usagef("\"sealab %s\" needs NAME", c.cmd.name())
-	case len(a.pos) > 1:
-		return usagef("\"sealab %s\" takes one NAME, and %q is a second", c.cmd.name(), a.pos[1])
 	}
 	if _, err := paths.Parse(find.URL(a.pos[0])); err != nil {
 		return usagef("NAME is a path, such as /model/anthropic, and %q is not", a.pos[0])
@@ -676,14 +666,10 @@ func realmID(c *client, name string) (string, error) {
 // viewTrace shows the view of a trace, or with --open opens it in a pane of
 // Rex.
 func viewTrace(c *client, a *args) error {
-	if err := c.cmd.noRest(a); err != nil {
+	if err := c.cmd.oneArg(a, "TRACE"); err != nil {
 		return err
 	}
 	switch {
-	case len(a.pos) == 0:
-		return usagef("\"sealab %s\" needs TRACE", c.cmd.name())
-	case len(a.pos) > 1:
-		return usagef("\"sealab %s\" takes one TRACE, and %q is a second", c.cmd.name(), a.pos[1])
 	case a.realm != "":
 		return usagef("\"sealab %s\" takes no --realm: a trace has no realm", c.cmd.name())
 	case !rex.IsTraceID(a.pos[0]):

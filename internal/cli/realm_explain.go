@@ -29,12 +29,8 @@ func realmExplain(c *client, a *args) error {
 	if len(a.pos) != 1 {
 		return usagef("\"sealab realm explain\" takes one PATH")
 	}
-	in := map[string]string{"path": a.pos[0]}
-	if a.realm != "" {
-		in["realm"] = a.realm
-	}
 	var out explainOut
-	answer, err := c.call(realmService, "Explain", in, &out)
+	answer, err := c.call(realmService, "Explain", a.body("path", a.pos[0]), &out)
 	if err != nil {
 		return err
 	}

@@ -151,3 +151,42 @@ func (c *command) noRest(a *args) error {
 	}
 	return nil
 }
+
+// noArgs refuses each argument. more follows the refusal.
+func (c *command) noArgs(a *args, more string) error {
+	if err := c.noRest(a); err != nil {
+		return err
+	}
+	if len(a.pos) > 0 {
+		return usagef("\"sealab %s\" takes no argument%s", c.name(), more)
+	}
+	return nil
+}
+
+// oneArg refuses any arguments but one, which the usage calls what.
+func (c *command) oneArg(a *args, what string) error {
+	if err := c.noRest(a); err != nil {
+		return err
+	}
+	switch len(a.pos) {
+	case 0:
+		return usagef("\"sealab %s\" needs %s", c.name(), what)
+	case 1:
+		return nil
+	}
+	return usagef("\"sealab %s\" takes one %s, and %q is a second", c.name(), what, a.pos[1])
+}
+
+func (a *args) body(name, value string) map[string]string {
+	body := a.ofRealm()
+	body[name] = value
+	return body
+}
+
+// ofRealm returns the member realm when --realm is given.
+func (a *args) ofRealm() map[string]string {
+	if a.realm == "" {
+		return map[string]string{}
+	}
+	return map[string]string{"realm": a.realm}
+}

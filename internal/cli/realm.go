@@ -799,12 +799,8 @@ type realmEntry struct {
 }
 
 func realmList(c *client, a *args) error {
-	cmd := c.cmd
-	if err := cmd.noRest(a); err != nil {
+	if err := c.cmd.noArgs(a, ""); err != nil {
 		return err
-	}
-	if len(a.pos) > 0 {
-		return usagef("\"sealab realm list\" takes no argument")
 	}
 	var out struct {
 		Realms []realmEntry `json:"realms"`

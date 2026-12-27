@@ -49,10 +49,7 @@ func volumeName(c *client, a *args) (string, error) {
 // realm when --realm gave one, and directory when --dir did, also an empty one:
 // that is a mistake for the service to refuse, and no wish for a fresh volume.
 func volumeBody(a *args, name string) map[string]string {
-	body := map[string]string{"name": name}
-	if a.realm != "" {
-		body["realm"] = a.realm
-	}
+	body := a.body("name", name)
 	if dir, ok := a.vals["dir"]; ok {
 		body["directory"] = dir
 	}
@@ -96,16 +93,10 @@ func volumeNew(c *client, a *args) error  { return volumeCall(c, a, "New") }
 func volumeShow(c *client, a *args) error { return volumeCall(c, a, "Show") }
 
 func volumeList(c *client, a *args) error {
-	if err := c.cmd.noRest(a); err != nil {
+	if err := c.cmd.noArgs(a, ""); err != nil {
 		return err
 	}
-	if len(a.pos) > 0 {
-		return usagef("\"sealab volume list\" takes no argument")
-	}
-	body := map[string]string{}
-	if a.realm != "" {
-		body["realm"] = a.realm
-	}
+	body := a.ofRealm()
 	var out struct {
 		Volumes []heldVolume `json:"volumes"`
 	}

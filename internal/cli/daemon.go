@@ -174,15 +174,10 @@ func treeOf(tasks []taskOut, daemons []daemonOut) []taskOut {
 // explains a not_found: the daemon is not in the realm, or the caller made no
 // such realm.
 func callDaemon(c *client, a *args, endpoint string, in map[string]any, out any) (name string, answer []byte, err error) {
-	if err := c.cmd.noRest(a); err != nil {
+	if err := c.cmd.oneArg(a, "NAME"); err != nil {
 		return "", nil, err
 	}
-	switch {
-	case len(a.pos) == 0:
-		return "", nil, usagef("\"sealab %s\" needs NAME", c.cmd.name())
-	case len(a.pos) > 1:
-		return "", nil, usagef("\"sealab %s\" takes one NAME, and %q is a second", c.cmd.name(), a.pos[1])
-	case a.realm == "":
+	if a.realm == "" {
 		return "", nil, usagef("\"sealab %s\" needs --realm: a daemon is in a realm", c.cmd.name())
 	}
 	name = a.pos[0]
@@ -229,17 +224,10 @@ func daemonNew(c *client, a *args) error {
 }
 
 func daemonList(c *client, a *args) error {
-	cmd := c.cmd
-	if err := cmd.noRest(a); err != nil {
+	if err := c.cmd.noArgs(a, "; one daemon is \"sealab daemon show NAME --realm REALM\""); err != nil {
 		return err
 	}
-	if len(a.pos) > 0 {
-		return usagef("\"sealab daemon list\" takes no argument; one daemon is \"sealab daemon show NAME --realm REALM\"")
-	}
-	in := map[string]string{}
-	if a.realm != "" {
-		in["realm"] = a.realm
-	}
+	in := a.ofRealm()
 	var out struct {
 		Daemons []daemonOut `json:"daemons"`
 	}

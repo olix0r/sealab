@@ -159,21 +159,10 @@ func (t *taskOut) cutLine() string {
 // taskRef returns the one argument TASK of a verb, and the body that names
 // it: the member task, and the member realm from --realm.
 func taskRef(cmd *command, a *args) (string, map[string]string, error) {
-	if err := cmd.noRest(a); err != nil {
+	if err := cmd.oneArg(a, "TASK"); err != nil {
 		return "", nil, err
 	}
-	switch len(a.pos) {
-	case 0:
-		return "", nil, usagef("\"sealab %s\" needs TASK", cmd.name())
-	case 1:
-	default:
-		return "", nil, usagef("\"sealab %s\" takes one TASK, and %q is a second", cmd.name(), a.pos[1])
-	}
-	body := map[string]string{"task": a.pos[0]}
-	if a.realm != "" {
-		body["realm"] = a.realm
-	}
-	return a.pos[0], body, nil
+	return a.pos[0], a.body("task", a.pos[0]), nil
 }
 
 // taskIn returns the task that body names, as a message names it: the TASK,
@@ -1031,21 +1020,14 @@ func (l *taskRows) table(lines map[string]string, now time.Time) ([]int, int, er
 }
 
 func taskList(c *client, a *args) error {
-	cmd := c.cmd
-	if err := cmd.noRest(a); err != nil {
+	if err := c.cmd.noArgs(a, "; one task is \"sealab task show TASK\""); err != nil {
 		return err
-	}
-	if len(a.pos) > 0 {
-		return usagef("\"sealab task list\" takes no argument; one task is \"sealab task show TASK\"")
 	}
 	follow := a.bools["follow"]
 	if follow && c.json {
 		return usagef("\"sealab task list --follow\" prints a table, and takes no --json")
 	}
-	in := map[string]string{}
-	if a.realm != "" {
-		in["realm"] = a.realm
-	}
+	in := a.ofRealm()
 	l, answer, err := c.list(in)
 	if err != nil {
 		return err
