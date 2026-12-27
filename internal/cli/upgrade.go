@@ -24,55 +24,63 @@ const askVersionWait = 10 * time.Second
 const upgradeSteps = `# Upgrade sealab
 
 An installed binary does not know the changes of a newer one: get the new one, and ask that one.
-Do these steps on the host, as the user of sealab.
+On the host, as the user of sealab, do these steps.
 The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + ` for the steps with Nix, and ` + "`go`" + ` for those by hand.
 
 Before you change anything:
 
-- Write down what ` + "`sealab realm show`" + ` prints, and keep the list of the installed binary: ` + "`sealab skill changes > FILE`" + `.
-- For each Do part, look at what it touches here: scripts, units, the description, realms and daemons. Then ask your user before you change one of them.
-- Look with ` + "`sealab task list`" + ` for a ` + "`sealab task run`" + ` that somebody waits for: the restart ends it. Wait for it, or tell who runs it.
+- Write down what ` + "`sealab realm show`" + ` prints, and keep the list of the installed binary: ` + "`sealab skill changes > FILE`" + `. A step back keeps the older FILE.
+- For each Do part, look at what it touches here: scripts, units, the description, realms and daemons, and ask your user before you change one.
+- Look with ` + "`sealab task list`" + ` for a ` + "`sealab task run`" + ` that somebody waits for: the restart ends it. Wait, or tell its owner.
 
 ## With Nix
 
 In your flake's directory:
 
 1. Keep a copy of ` + "`flake.lock`" + `, and run ` + "`nix flake update sealab`" + `.
-2. Run ` + "`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`" + `. It changes nothing on the host. Go on with what it prints.
+2. Run ` + "`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`" + `. It changes nothing. Go on with what it prints.
 3. Do the Do parts, from the oldest to the newest.
 4. Switch, with home-manager or NixOS. First the switch runs ` + "`sealab linker --check`" + ` of the new version, and stops when the new Linker cannot start: then take the way out that the line gives, and switch again. NixOS with no ` + "`system.preSwitchChecks`" + ` has no check, so run it first, as the account of sealab.
 5. As that account, see that ` + "`systemctl --user is-active sealab-apply`" + ` prints ` + "`active`" + `: it can print ` + "`activating`" + ` for a while. The unit fails when the Linker that runs has another build than it loaded.
 6. Do "The daemons", below.
 
-A step back: with the older binary's list in FILE, do the Going back parts of the entries that the newer binary's ` + "`sealab skill upgrade - < FILE`" + ` prints, from the newest to the oldest, put back the old ` + "`flake.lock`" + `, switch, do step 5, and do "The daemons".
+A step back: with the older binary's list in FILE, do the Going back parts that the newer binary's ` + "`sealab skill upgrade - < FILE`" + ` prints, from the newest to the oldest, put back the old ` + "`flake.lock`" + `, switch, do step 5, and do "The daemons".
 
 ## By hand
 
 In the checkout.
 
-1. Write down the commit of the checkout, OLD, and keep the list: ` + "`sealab skill changes > FILE`" + `. The build replaces a ` + "`bin/sealab`" + ` that ` + "`PATH`" + ` links to.
-2. Get the new code with ` + "`git pull`" + `, and build the binary: ` + "`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`" + `.
-3. Run ` + "`bin/sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart. Then run ` + "`bin/sealab linker --check`" + `: at an error, do not restart, and take the way out that its line gives, with the Linker that runs.
-4. ` + "`command -v sealab`" + ` says which file runs. When it is a copy, and no link to ` + "`bin/sealab`" + `, copy the new one there.
-5. When ` + "`git diff --stat OLD HEAD -- tether`" + ` prints a line, build ` + "`sealab-tether`" + ` again: ` + "`cargo install --locked --path tether`" + ` (` + "`docs/reference/install.md`" + `, "Tethers").
-6. Build again each image that you built, in the order of that file's "The images". ` + "`bin/sealab realm show`" + ` prints the images of the root's words, and ` + "`grep -h ^Image= ~/.config/containers/systemd/*.container`" + ` those of the units. An image that you pulled is not yours to build.
-7. Copy ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, and put back what you had added to them, such as ` + "`--sealab-tether PATH`" + `.
-8. For each service of the host, print its unit with ` + "`bin/sealab host unit`" + ` and the options of its install to a new file, and compare it with the old one, which shows those options. When the two are the same, keep the old one: a new image needs the restart alone. Else take the new one, and put back what you had added, such as ` + "`MemoryMax=`" + `.
-9. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-runner sealab-linker`" + `, and restart each service of the host with a new image or unit. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
-10. Do "The daemons", below.
-11. Do what is left of the Do parts. See that ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` show what they showed before, but for what a Do part changes.
+1. Write down the checkout's commit, OLD, and keep the list: ` + "`sealab skill changes > FILE`" + `.
+2. Run ` + "`git fetch --tags`" + `, and then ` + "`git checkout VERSION`" + `, where VERSION is a tag such as ` + "`v0.1.0`" + `, a commit, or ` + "`origin/main`" + ` for the newest.
+3. Build the binary: ` + "`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`" + `.
+4. Run ` + "`bin/sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart. Then run ` + "`bin/sealab linker --check`" + `: at an error, do not restart, and take the way out that it gives, with the Linker that runs.
+5. When the file that ` + "`command -v sealab`" + ` names is a copy, and no link to ` + "`bin/sealab`" + `, copy the new one there.
+6. When ` + "`git diff --stat OLD HEAD -- tether`" + ` prints a line, build ` + "`sealab-tether`" + ` again: ` + "`cargo install --locked --path tether`" + ` (` + "`docs/reference/install.md`" + `, "Tethers").
+7. Build again each image that you built, in the order of ` + "`install.md`" + `, "The images", with all its commands there or in a document that it names, ` + "`go build`" + ` and ` + "`cp`" + ` too, or it gets old files. ` + "`bin/sealab realm show`" + ` prints the images of the root's words, and ` + "`grep -h ^Image= ~/.config/containers/systemd/*.container`" + ` those of the units. An image that you pulled is not yours to build.
+8. Copy ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, with what you had added, such as ` + "`--sealab-tether PATH`" + `.
+9. For each service of the host, print its unit with ` + "`bin/sealab host unit`" + `, with the options that its file shows, to a new file, and compare the two. When they are the same, keep the file: a new image needs the restart alone. Else take the new one, with what you added, such as ` + "`MemoryMax=`" + `.
+10. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-runner sealab-linker`" + `, and restart each service of the host with a new image or unit. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
+11. Do "The daemons", below.
+12. Do what is left of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` show what they showed before, but for what a Do part changes.
 
-A step back is the same steps with the older commit. First, with the older binary's list in FILE, do the Going back parts of the entries that the newer binary's ` + "`bin/sealab skill upgrade - < FILE`" + ` prints.
+### A step back
+
+1. Before any build, with the older binary's list in FILE, run the newer ` + "`sealab skill upgrade - < FILE`" + ` (` + "`bin/sealab`" + ` if ` + "`sealab`" + ` is an older copy). Do its Going back parts, from the newest to the oldest. Without FILE, ` + "`git show OLD:CHANGES.md > FILE`" + ` writes it.
+2. Write down the checkout's commit, NEW, and run ` + "`git checkout OLD`" + `.
+3. Do steps 3 to 12 of "By hand", which differ here:
+   - Step 4: run ` + "`bin/sealab linker --check`" + ` alone, not ` + "`skill upgrade -`" + `.
+   - Step 6: run ` + "`git diff --stat OLD NEW -- tether`" + `.
+   - Step 12: do what is left of the Going back parts, not of the Do parts.
 
 ## The daemons
 
-A task keeps its old image. This prints the ids of those tasks:
+A task keeps its old image. This prints those tasks' ids:
 
 ` + "```" + `
 podman ps -q --filter name=sealab-task- | xargs -r podman container inspect --format '{{.Name}} {{.Image}} {{.ImageName}}' | while read -r name id image; do [ "$(podman image inspect --format '{{.Id}}' "$image")" = "$id" ] || echo "${name#sealab-task-}"; done
 ` + "```" + `
 
-In ` + "`sealab task list`" + `, a daemon's task stands below the daemon. Restart each daemon of such a task, and no other, one that serves others first: ` + "`sealab daemon stop NAME --realm REALM`" + `, then ` + "`sealab daemon start NAME --realm REALM`" + `. Leave a ` + "`--cron`" + ` daemon that waits: its next task takes the new image, and a stop and a start run it at once, out of its time.
+` + "`sealab task list`" + ` shows a daemon's task below it. Restart each daemon of such a task, and no other, one that serves others first: ` + "`sealab daemon stop NAME --realm REALM`" + `, then ` + "`sealab daemon start NAME --realm REALM`" + `. Leave a ` + "`--cron`" + ` daemon that waits: its next task takes the new image, and a restart runs it out of its time.
 `
 
 // askVersion asks the Linker that runs for its build.

@@ -263,6 +263,8 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"old `flake.lock`",
 		"## By hand",
 		"`sealab skill changes > FILE`",
+		"`git fetch --tags`",
+		"`git checkout VERSION`",
 		"`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`",
 		"`bin/sealab skill upgrade - < FILE`",
 		"`bin/sealab linker --check`",
@@ -271,13 +273,14 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"a copy, and no link to `bin/sealab`",
 		"`git diff --stat OLD HEAD -- tether`",
 		"`cargo install --locked --path tether`",
+		"`go build` and `cp` too",
 		"`bin/sealab realm show`",
 		"`grep -h ^Image= ~/.config/containers/systemd/*.container`",
 		"An image that you pulled is not yours to build",
 		"to a new file, and compare",
 		"`MemoryMax=`",
-		`10. Do "The daemons"`,
-		"A step back",
+		`11. Do "The daemons"`,
+		"### A step back",
 		"the older binary's list in FILE",
 		"## The daemons",
 		"podman ps -q --filter name=sealab-task-",
@@ -338,5 +341,92 @@ func TestTheUpgradeTopicBuildsTheTetherAsTheDocumentDoes(t *testing.T) {
 	m := regexp.MustCompile("`(cargo [^`]*)`").FindStringSubmatch(upgradeSteps)
 	if m == nil || !strings.Contains(tethers, "\n"+m[1]+"\n") {
 		t.Errorf("the command %q is not in the part Tethers:\n%s", m, tethers)
+	}
+}
+
+// The topic sends a reader to "The images" for all the commands of each image.
+// bridge.md holds none of those of the bridge image, so that part names the
+// Containerfile whose head holds them.
+func TestTheImagesLeadToTheCommandsOfTheBridgeImage(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/reference/install.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, images, _ := strings.Cut(string(doc), "\n### The images\n")
+	images, _, _ = strings.Cut(images, "\n### ")
+	const file = "images/bridge/Containerfile"
+	if !strings.Contains(images, "the comment at the head of `"+file+"` gives its commands") {
+		t.Errorf("the part The images does not lead to %s:\n%s", file, images)
+	}
+	containerfile, err := os.ReadFile("../../" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(string(containerfile), "\nFROM ")
+	for _, s := range []string{"cargo build ", "\n#   cp ", "\n#   podman build "} {
+		if !strings.Contains(head, s) {
+			t.Errorf("the head of %s lacks %q:\n%s", file, s, head)
+		}
+	}
+}
+
+// "git pull" fails in a checkout of a tag or a commit, and cannot go to an older
+// commit.
+func TestAnUpdateTakesAVersionWithNoGitPull(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/reference/install.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, update, _ := strings.Cut(string(doc), "\n## Update an install\n")
+	update, _, _ = strings.Cut(update, "\n## ")
+	for name, text := range map[string]string{"the topic": upgradeSteps, "Update an install": update} {
+		if strings.Contains(text, "git pull") {
+			t.Errorf("%s gives git pull:\n%s", name, text)
+		}
+		for _, s := range []string{"git fetch --tags", "git checkout VERSION"} {
+			if !strings.Contains(text, s) {
+				t.Errorf("%s lacks %q:\n%s", name, s, text)
+			}
+		}
+	}
+}
+
+// The newer binary alone knows what to undo, and the build of the older one
+// replaces it. So a step back asks before it takes the older commit, and only
+// then does the steps by hand, from the build to the last one.
+func TestAStepBackByHandAsksTheNewerBinaryBeforeTheBuild(t *testing.T) {
+	_, hand, _ := strings.Cut(upgradeSteps, "\n## By hand\n")
+	hand, _, _ = strings.Cut(hand, "\n## The daemons\n")
+	forward, back, found := strings.Cut(hand, "\n### A step back\n")
+	if !found {
+		t.Fatalf("no part for a step back by hand:\n%s", hand)
+	}
+	steps := regexp.MustCompile(`(?m)^(\d+)\. .*`).FindAllStringSubmatch(forward, -1)
+	number := func(command string) string {
+		for _, m := range steps {
+			if strings.Contains(m[0], command) {
+				return m[1]
+			}
+		}
+		t.Fatalf("no step gives %q:\n%s", command, forward)
+		return ""
+	}
+	build := number("go build -o bin/sealab ")
+	at := 0
+	for _, s := range []string{
+		"1. Before any build",
+		"`sealab skill upgrade - < FILE`",
+		"from the newest to the oldest",
+		"`git show OLD:CHANGES.md > FILE`",
+		"`git checkout OLD`",
+		"steps " + build + " to " + steps[len(steps)-1][1] + ` of "By hand"`,
+		"Step " + number("linker --check") + ": run `bin/sealab linker --check`",
+		"Step " + number("git diff --stat") + ": run `git diff --stat OLD NEW -- tether`",
+	} {
+		i := strings.Index(back[at:], s)
+		if i < 0 {
+			t.Fatalf("a step back lacks %q after byte %d:\n%s", s, at, back)
+		}
+		at += i
 	}
 }
