@@ -9,6 +9,16 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## v0.1.0, 2026-12-27
+
+## 2026-12-27: `sealab skill upgrade` gives a step back by hand as steps of its own
+
+### New
+
+"A step back" of the steps "By hand" stands in the order in which you do it.
+Its first step asks the newer binary for the Going back parts, before the build of the older one replaces that binary.
+The steps by hand take a version with `git fetch --tags` and `git checkout VERSION`, in place of `git pull`, which fails in a checkout of a tag or a commit and cannot go to an older one.
+
 ## 2026-12-27: `sealab skill upgrade` says with Nix too which daemons to start again
 
 ### New

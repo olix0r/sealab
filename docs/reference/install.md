@@ -17,6 +17,10 @@ sealab runs on a host with systemd 259 and podman 5.7, and older versions are no
 
 ## Install
 
+A release is a tag `vMAJOR.MINOR.PATCH` of the repository.
+`git tag` lists the tags, and `git checkout TAG` takes one.
+A repository with no such tag has no release: stay on the commit that you cloned.
+
 Run every command from the repository root.
 `loginctl enable-linger` needs no root on a host with systemd's own policy.
 Without it, the user manager ends at the last logout, with every task, and no unit starts at a boot before a login.
@@ -114,6 +118,8 @@ bin/sealab realm remove web
 bin/sealab realm unbind --tether /web
 ```
 
+For HTTPS, the rule of the tether is `out tls to example.com:443`, and the task needs an image that holds certificate authorities, as the base image of `images/base/Containerfile` does.
+
 On a host without `sealab-tether`, such as one with a kernel before Linux 6.12, `docs/reference/realms.md`, "Networks of the host", gives the network that a task can name.
 
 ### An agent with a model
@@ -122,6 +128,7 @@ An agent needs an inference service on the host and an image that holds its harn
 These commands stand on the core's, and the build of the agent image fetches the harnesses from the network.
 The build needs the sha256 of the Codex package, whichever harness you run.
 It is in the asset list of the release `rust-v0.172.0` of `openai/codex` on GitHub, for the asset `codex-package-x86_64-unknown-linux-musl.tar.zst`: put it in place of `SHA256` below (see "The images" for arm64).
+The build warns that the sha256 argument of the other architecture, `CODEX_SHA256_ARM64` on amd64, has no value: the warning is expected.
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab-svc-anthropic ./cmd/sealab-svc-anthropic
@@ -131,7 +138,8 @@ podman build -t localhost/sealab-agent:dev \
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
 ```
 
-Run the next two commands alone: the second waits for the key. Paste the key, then press Enter.
+If you placed the key already, leave out the next two commands.
+Else run them alone: the second waits for the key. Paste the key, then press Enter.
 
 ```
 install -d -m 700 ~/.config/sealab/secrets/anthropic
@@ -203,6 +211,18 @@ Set `s` to the service that you want, and run the commands once for each.
 The telemetry service builds in another way, with cgo and a static C library: `docs/reference/telemetry.md`, "The build" and "The image and the unit" give its commands.
 
 ### The images
+
+An image can stand on another, or hold the binary of another, so build in this order:
+
+1. `localhost/sealab:dev`, the image `sealab` of the two units: "Install".
+2. `localhost/sealab-base-lower:dev`, the stage `lower` of the base image, and then `localhost/sealab-base:dev`, the base image: "Install".
+3. `localhost/sealab-svc-NAME:dev`, the services: "An agent with a model" and "The other services".
+4. `localhost/sealab-agent:dev`, the agent image: "An agent with a model".
+5. `localhost/sealab-work-lower:dev` and then `localhost/sealab-work:dev`, the image for the work: below.
+6. `localhost/sealab-work-agent:dev`, the agent image on the image for the work: below.
+
+The Tinker image, `localhost/sealab-tinker:dev`, needs step 2 (`docs/reference/inference.md`, "The Tinker service").
+The bridge image, `localhost/sealab-bridge:dev`, stands on no other image, and the comment at the head of `images/bridge/Containerfile` gives its commands: the `cargo build`, the `cp` and the `podman build`.
 
 The base image is a build from the same binary (see `docs/reference/agents.md`, "The images").
 Its stage `lower` is the base image without the binary, and the agent image, the image for the work and the Tinker image stand on it, as `localhost/sealab-base-lower:dev`.
@@ -675,49 +695,45 @@ Not tried: home-manager on a system that is not NixOS; a stop of the units by th
 
 ## Update an install
 
-`sealab skill upgrade -` reads what `sealab skill changes` of the installed binary printed, and gives the steps of an update and then each entry of `CHANGES.md` that this text lacks.
+`sealab skill upgrade` gives the steps of an update and of a step back, with Nix and by hand.
+The new binary has the newest steps, so ask that one.
 You can give an agent of the host this task: "Upgrade sealab, as `sealab skill upgrade` says."
-Before the build, run `sealab skill changes > FILE`.
-After the build, run `bin/sealab skill upgrade - < FILE`.
-Keep FILE: before a step back, the same command of the newer binary gives the entries with what to undo.
-Do each Do part at the step that it names, from the oldest to the newest.
 
-Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
-When `git diff --stat OLD HEAD -- tether` prints a line, where OLD is the commit of the checkout before the update, build `sealab-tether` again with the command of "Tethers".
-Then ask the new binary whether its Linker can start:
+By hand, these commands of the checkout get the new binary and ask it:
+
+```
+sealab skill changes > FILE
+git rev-parse HEAD
+git fetch --tags
+git checkout VERSION
+CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab
+bin/sealab skill upgrade - < FILE
+```
+
+The second command prints the commit before the update, OLD: write it down.
+VERSION is a tag such as `v0.1.0`, a commit, or `origin/main` for the newest code.
+The last command prints the steps, and then each entry of `CHANGES.md` that FILE lacks.
+Go on with the steps "By hand" that it prints, after their build.
+They have you do what a Do part asks for before the restart, and then ask the new binary whether its Linker can start:
 
 ```
 bin/sealab linker --check
 ```
 
-At an error of this command, run none of the commands below, and take the way out that its line gives, with the Linker that runs.
-Else copy the units again and restart them:
-
-```
-cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
-systemctl --user daemon-reload
-systemctl --user restart sealab-runner sealab-linker
-```
-
-The copy drops a `--sealab-tether PATH` that you added to `sealab-runner.container` ("Tethers"): add it again before the reload.
-
-Then compare the build of your command with the build of the Linker that runs:
-
-```
-bin/sealab version
-bin/sealab service call /sys/version/Get
-```
-
-The answer `not_found` means a Linker from before `/sys/version`.
-
-For each service of the host, print its unit again with `sealab host unit`, as at its install, to a new file, and compare it with the one that is there.
-When the two differ, take the new one, put back what you had added, such as `MemoryMax=`, and run `systemctl --user daemon-reload` again.
-Restart each service with a new image or unit.
+At an error of this command, do not restart, and take the way out that its line gives, with the Linker that runs.
+Keep FILE and OLD: "A step back" of the topic starts with them, before any build.
 
 - A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
 - A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
-- A daemon's task that runs is such a task: `sealab daemon stop NAME --realm REALM` and then `sealab daemon start NAME --realm REALM` start it on the new image.
+- A daemon's task that runs is such a task. "The daemons" of the topic says which daemons to start again, and how. It leaves a daemon with `--cron` that waits: a stop and a start run it at once, out of its time.
+
+After a restart of both units, the Linker can log the warning `the Runner did not list the tasks`.
+A Linker that has realms asks the Runner for its tasks when it starts, and the Runner may not serve yet.
+The Linker then asks again, for up to 30 seconds.
+It is no fault when the Linker then starts.
+It is a fault when `journalctl --user -u sealab-linker` then has the error `the Runner did not list the tasks within 30s`: the Linker does not start, keeps each record, and systemd starts it again.
+`journalctl --user -u sealab-runner` then says why the Runner does not answer.
 
 ## Stop and uninstall
 
