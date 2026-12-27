@@ -665,10 +665,7 @@ type names struct {
 const installedBase = "sealab"
 
 func (n names) baseName() string {
-	if n.base == "" {
-		return installedBase
-	}
-	return n.base
+	return cmp.Or(n.base, installedBase)
 }
 
 // top returns the slice above every realm. Its child is realmsSlice, by
