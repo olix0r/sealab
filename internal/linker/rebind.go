@@ -659,14 +659,11 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 		maps.Copy(rec.Services, in.Bind)
 		rec.Attrs = merged(x.rec.Attrs, in.Attrs)
-		rec.Volumes = slices.Clone(x.rec.Volumes)
-		for _, v := range vols {
-			if i := slices.IndexFunc(rec.Volumes, func(o volume) bool { return o.Name == v.Name }); i >= 0 {
-				rec.Volumes[i] = v
-			} else {
-				rec.Volumes = append(rec.Volumes, v)
-			}
-		}
+		// Each volume of the call stays, so that resolveVolumesIn refuses two
+		// of one name.
+		rec.Volumes = append(slices.DeleteFunc(slices.Clone(x.rec.Volumes), func(o volume) bool {
+			return slices.ContainsFunc(vols, func(v volume) bool { return v.Name == o.Name })
+		}), vols...)
 		rec.Env = maps.Clone(x.rec.Env)
 		if len(in.Env) > 0 && rec.Env == nil {
 			rec.Env = map[string]string{}

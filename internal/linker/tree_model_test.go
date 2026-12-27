@@ -435,14 +435,10 @@ func (m *pmodel) bind(key string, a pargs) (*prealm, string) {
 	} else {
 		rec.services = mergeMaps(old.services, a.bind)
 		rec.images = mergeMaps(old.images, a.images)
-		rec.volumes = slices.Clone(old.volumes)
-		for _, v := range vols {
-			if i := slices.IndexFunc(rec.volumes, func(o pvolSpec) bool { return o.name == v.name }); i >= 0 {
-				rec.volumes[i] = v
-			} else {
-				rec.volumes = append(rec.volumes, v)
-			}
-		}
+		// Each volume of the call stays, after those that it does not name.
+		rec.volumes = append(slices.DeleteFunc(slices.Clone(old.volumes), func(o pvolSpec) bool {
+			return slices.ContainsFunc(vols, func(v pvolSpec) bool { return v.name == o.name })
+		}), vols...)
 		rec.env = mergeMaps(old.env, a.env)
 		if a.workdir != "" {
 			rec.workdir = a.workdir

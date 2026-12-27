@@ -88,6 +88,7 @@ A realm that is made while a realm above it, or the root, changes is held to the
 A `sealab realm new` that such a change overtakes answers `unavailable`: run it again.
 After a restart of the Linker, the Runner applies the limits that `sealab realm show REALM` prints, also when the Linker ended in the middle of a change of them.
 A limit that the Runner does not take then does not stop the restart: the log of the Linker names the realm.
+A `sealab realm bind` that gives two volumes with one name in one call gets `invalid_argument`: before, the last one won.
 
 ## 2026-12-26: `/sys/version` says which build the Linker is
 

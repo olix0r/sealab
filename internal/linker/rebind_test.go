@@ -490,3 +490,19 @@ func TestNewIsRefusedWhenARealmFartherAboveChangesDuringTheCall(t *testing.T) {
 	wantSays(t, messageOf(a), "changed during the call")
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"top/mid/leaf"}`), http.StatusNotFound, service.NotFound)
 }
+
+// A call that gives two volumes with one name is refused, whether or not the
+// realm holds a volume of the name.
+func TestABindWithTwoVolumesOfOneNameIsRefused(t *testing.T) {
+	fr := newFakeRunner()
+	fr.volumes = []string{"v1", "v2"}
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"new"}`)
+	newNamed(t, root, `{"name":"held","volumes":["v1:data"]}`)
+	for _, ref := range []string{"new", "held"} {
+		a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"`+ref+`","volumes":["v1:data:rw","v2:data:ro"]}`)
+		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+		wantSays(t, messageOf(a), "two volumes named data")
+	}
+}
