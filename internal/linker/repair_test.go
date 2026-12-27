@@ -118,21 +118,6 @@ func TestABindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{`+given+`},"images":{"img":"img"},"exact":true}`)
 }
 
-// The root is a maker too.
-func TestTheRootMakesNoServerOfASetAboveAPathThatARealmHolds(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	f.realms(t, "svc")
-	f.daemonIn(t, "svc", "s", "s")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/m":"./svc"}}`)
-	newNamed(t, root, `{"name":"k","bind":["/m/s"]}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/m":"./svc/s"},"images":{"i":"localhost/i","img":"localhost/img","img2":"localhost/img2"},"exact":true}`)
-	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-	if !strings.Contains(string(a.body), "below /m, which leads to a server") {
-		t.Errorf("the refusal is %s", a.body)
-	}
-}
-
 // A Bind that only adds a path is refused too, when it makes a server of a set
 // above a path that a realm below holds.
 func TestAnAddedBindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {

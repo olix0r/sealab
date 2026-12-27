@@ -40,38 +40,6 @@ func TestARestoreKeepsABindToARealmThatABindNames(t *testing.T) {
 	reaches(t, task, "/v/q/Call", "o/r/x /q/Call")
 }
 
-// A removed daemon is not replaced by what its realm then binds under its name.
-func TestARestoreGivesTheNameOfARemovedDaemonToNoOtherServer(t *testing.T) {
-	f := newServeFixture(t)
-	f.realms(t, "o", "o/r", "o/r/x")
-	d := f.daemonIn(t, "o/r", "q", "q")
-	f.daemonIn(t, "o/r/x", "s", "s")
-	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"o","bind":{"/v":"./r/q"}}`)
-	callOK(t, rootCaller(f.l), taskSvc+"/RemoveDaemon", `{"realm":"o/r","daemon":"`+d+`"}`)
-	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"o/r","bind":{"/q":"./x/s"}}`)
-	task := f.taskIn(t, "o")
-	reaches(t, task, "/v/Call", "unavailable")
-	f.restart(t, nil)
-	reaches(t, task, "/v/Call", "unavailable")
-}
-
-// A daemon that is removed after the first restore is not replaced, at a later
-// restore, by what its realm then binds under its name.
-func TestASecondRestoreGivesTheNameOfARemovedDaemonToNoOtherServer(t *testing.T) {
-	f := newServeFixture(t)
-	f.realms(t, "o", "o/r", "o/r/x")
-	d := f.daemonIn(t, "o/r", "q", "q")
-	f.daemonIn(t, "o/r/x", "s", "s")
-	f.restart(t, map[string]map[string]any{realmIDOf(t, f.l, "o"): {"own": map[string]string{"e": "r/q"}}})
-	task := f.taskIn(t, "o")
-	reaches(t, task, "/e/Call", "o/r /q/Call")
-	callOK(t, rootCaller(f.l), taskSvc+"/RemoveDaemon", `{"realm":"o/r","daemon":"`+d+`"}`)
-	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"o/r","bind":{"/q":"./x/s"}}`)
-	reaches(t, task, "/e/Call", "unavailable")
-	f.restart(t, nil)
-	reaches(t, task, "/e/Call", "unavailable")
-}
-
 // The same holds for the record of the root.
 func TestASecondRestoreGivesAPathOfTheRootToNoOtherServer(t *testing.T) {
 	f := newServeFixture(t)

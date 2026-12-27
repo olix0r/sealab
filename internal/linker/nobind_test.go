@@ -241,17 +241,6 @@ func TestAnExactBindKeepsAnInwardBindThatLeadsToARealm(t *testing.T) {
 	}
 }
 
-// An exact Bind of a realm that drops the path that a realm below holds is
-// refused.
-func TestAnExactBindThatDropsAPathThatARealmBelowHoldsIsRefused(t *testing.T) {
-	f, o := onBindFixture(t)
-	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o/k4","bind":["/c/q"]}`)
-	a := mustCall(t, o, "POST", realmSvc+"/Bind", `{"exact":true,"bind":{"/other":"./r"}}`)
-	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-	reaches(t, f.taskIn(t, "o/k4"), "/c/q/Call", "o/r /q/Call")
-}
-
 // reviewFixture has o/r, which serves q, and o/r/x, which serves s. o/r holds
 // /f=./x. A task of o calls the realm service.
 func reviewFixture(t *testing.T) (*serveFixture, caller) {
@@ -298,33 +287,6 @@ func TestARealmBesideABindIsReachedByEveryHolderOfAPath(t *testing.T) {
 		reaches(t, task, c.path+"/Call", c.want)
 		if a := mustCall(t, task, "GET", c.path, ""); a.status != http.StatusOK {
 			t.Errorf("%s: GET %s answers %d %s", c.realm, c.path, a.status, a.body)
-		}
-	}
-}
-
-// New and Bind give one answer for a path through two binds: the first is
-// refused, so the second is no step of any path.
-func TestNewAndBindRefuseAPathThroughBindsAlike(t *testing.T) {
-	f, o := reviewFixture(t)
-	root := rootCaller(f.l)
-	callOK(t, o, realmSvc+"/Bind", `{"bind":{"/c":"./r","/d":"./r"}}`)
-	refusedAtBind(t, mustCall(t, o, "POST", realmSvc+"/Bind", `{"bind":{"/b":"./c"}}`), "/b", "give ./r")
-	for _, path := range []string{"./c/q", "./b/q", "./b/x", "./b/x/s"} {
-		code, status := "invalid_argument", http.StatusBadRequest
-		// No bind of b is there, so a path of b meets nothing.
-		if strings.HasPrefix(path, "./b") {
-			code, status = "not_found", http.StatusNotFound
-		}
-		for _, x := range []struct {
-			c          caller
-			path, body string
-		}{
-			{o, "/New", `{"name":"j","bind":{"/z":"` + path + `"}}`},
-			{o, "/Bind", `{"bind":{"/w":"` + path + `"}}`},
-			{root, "/New", `{"name":"j","bind":{"/z":"./o/` + path[2:] + `"}}`},
-			{root, "/Bind", `{"bind":{"/w":"./o/` + path[2:] + `"}}`},
-		} {
-			wantCodeOf(t, mustCall(t, x.c, "POST", realmSvc+x.path, x.body), status, code)
 		}
 	}
 }

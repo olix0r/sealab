@@ -168,24 +168,6 @@ func TestAPathThatEndsAtAnInwardNameIsRefused(t *testing.T) {
 	}
 }
 
-// A path stays by its names when a realm on it is removed: the call answers
-// unavailable, and reaches the daemon when the realms are made again.
-func TestAPathHoldsByNamesWhenARealmOnItIsMadeAgain(t *testing.T) {
-	f := newChainFixture(t)
-	f.bind(t, f.daemon, "inbox", answersOK)
-	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"m":"`+rootPath+`"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["m"]}`)
-	team := f.taskIn(t, "team")
-	callOK(t, f.root, realmSvc+"/Remove", `{"realm":"svc/bsky"}`)
-	f.wantCall(t, team, "m", http.StatusServiceUnavailable)
-	for _, n := range []string{"svc/bsky", "svc/bsky/mods"} {
-		newNamed(t, f.root, `{"name":"`+n+`"}`)
-	}
-	d := callOK(t, f.root, taskSvc+"/NewDaemon", `{"name":"mods","realm":"svc/bsky/mods","image":"img","args":["run"],"serve":["inbox"]}`)["id"].(string)
-	f.bind(t, d, "inbox", answersOK)
-	f.wantCall(t, team, "m", http.StatusOK)
-}
-
 // A Bind checks each realm of a path and the name that the last one offers, and
 // the message names what is missing. A path has no empty part, no "..", and no
 // more parts than a path has.

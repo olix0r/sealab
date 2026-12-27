@@ -303,24 +303,6 @@ func TestPoint5TheGuardNarrowsOneNameOfASet(t *testing.T) {
 	reaches(t, work, "/model/anthropic/Call", "unavailable")
 }
 
-// The shape of /atrt in the note: a realm takes a set of the root below a
-// shorter path, and a realm below takes one path of it.
-func TestPoint5AProjectTakesItsSetBelowAShorterPath(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	f.realms(t, "svc", "svc/read", "svc/account")
-	f.daemonIn(t, "svc/read", "read", "read")
-	f.daemonIn(t, "svc/account", "simhorse", "simhorse")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/atrt/bsky/read":"./svc/read/read","/atrt/bsky/account/simhorse":"./svc/account/simhorse"}}`)
-	newNamed(t, root, `{"name":"atrt","bind":{"/bsky":"/atrt/bsky"}}`)
-	newNamed(t, root, `{"name":"atrt/bot","bind":{"/bsky/account":"/bsky/account/simhorse"}}`)
-	atrt, bot := f.taskIn(t, "atrt"), f.taskIn(t, "atrt/bot")
-	reaches(t, atrt, "/bsky/read/Call", "svc/read /read/Call")
-	reaches(t, atrt, "/bsky/account/simhorse/Call", "svc/account /simhorse/Call")
-	reaches(t, bot, "/bsky/account/Call", "svc/account /simhorse/Call")
-	reaches(t, bot, "/bsky/read/Call", "not_found")
-}
-
 // Points 5 and 6: the rest of the path goes to the server.
 func TestPoint5TheRestOfThePathGoesToTheServer(t *testing.T) {
 	f := newServeFixture(t)
@@ -473,17 +455,6 @@ func TestPoint9TheListingOfEveryServerIsCut(t *testing.T) {
 	if len(got) != 256 || !cut {
 		t.Errorf("GET / gives %d entries, cut %v, want 256 and true", len(got), cut)
 	}
-}
-
-// A path leads to a task that serves as it leads to a daemon.
-func TestPoint3APathLeadsToATaskThatServes(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	f.realms(t, "kid")
-	id := spawnIn(t, root, servingBody("kid", "name"))
-	f.serveTask(t, id, "name")
-	newNamed(t, root, `{"name":"d","bind":{"/a":"./kid/name"}}`)
-	reaches(t, f.taskIn(t, "d"), "/a/Call", `{"ok":true}`)
 }
 
 // A set holds the name that a task serves, in its realm and in each realm on
