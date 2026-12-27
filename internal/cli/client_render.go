@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -418,10 +419,7 @@ func wordOf(s string) string {
 
 // dash is s, or "-" for an empty cell.
 func dash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
+	return cmp.Or(s, "-")
 }
 
 // isBrokenPipe reports whether err is a write to a closed pipe.
