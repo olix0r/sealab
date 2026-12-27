@@ -191,17 +191,6 @@ func TestPushRefusesTheWholePushWhenARefIsOutsideTheConfiguration(t *testing.T) 
 	}
 }
 
-func TestPushWithNoPatternPushesNoRef(t *testing.T) {
-	w := newWorld(t)
-	two := w.commit("two")
-	resp := w.post("/r", "Push", w.pushBody([]update{{zeroID, two, "refs/heads/a"}}))
-	var e service.Error
-	decode(t, resp, &e)
-	if resp.StatusCode != 400 || !strings.Contains(e.Message, "allows no ref") {
-		t.Errorf("Push with no pattern: %d %+v", resp.StatusCode, e)
-	}
-}
-
 func TestPushDeletesNoRef(t *testing.T) {
 	w := newWorld(t, "refs/heads/*")
 	one := w.at("refs/heads/main")

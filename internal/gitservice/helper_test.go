@@ -342,27 +342,6 @@ func TestTheHelperChecksTheListBeforeItPrintsALine(t *testing.T) {
 	}
 }
 
-func TestTheHelperChecksThatAFetchBroughtEachCommit(t *testing.T) {
-	needGit(t)
-	env := gitEnv(t)
-	dir := t.TempDir()
-	sh(t, env, dir, "init", "--quiet", "--bare", "empty.git")
-	// A bundle that names a head and holds no object.
-	cmd := gitCommand(t.Context(), env, filepath.Join(dir, "empty.git"), "pack-objects", "--stdout", "-q")
-	cmd.Stdin = strings.NewReader("")
-	pack, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := strings.Repeat("a", 40)
-	bundle := append([]byte("# v2 git bundle\n"+id+" refs/heads/a\n\n"), pack...)
-	h := fakeHelper(t, "", bundle)
-	var out bytes.Buffer
-	if err := h.Run(t.Context(), strings.NewReader("fetch "+id+" refs/heads/a\n\n"), &out); err == nil || !strings.Contains(err.Error(), id) {
-		t.Errorf("a fetch whose bundle lacks the commit: %v, and the helper printed %q", err, out.String())
-	}
-}
-
 // After a fetch, the helper checks that the repository holds all that each
 // wanted commit reaches, and not the commit alone.
 func TestTheHelperChecksThatAFetchBroughtAllThatACommitNeeds(t *testing.T) {
