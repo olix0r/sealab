@@ -1,0 +1,60 @@
+# A release
+
+Two commands make and check the files of a release for `linux/amd64`.
+
+## The build image
+
+`images/release/Containerfile` holds the toolchains, and the modules and crates of the lock files.
+Fill in each value that is `FILL`; the build fails while one is left.
+Its build is the one step of a release build that needs a network:
+
+```
+podman build -t localhost/sealab-release:dev -f images/release/Containerfile .
+```
+
+## Build
+
+`release/build OUT` takes a clean checkout of git, which can be read-only, and an `OUT` that is empty or not there.
+
+```
+podman run --rm --network none -v "$PWD:/src:ro" -v "$OUT:/out" localhost/sealab-release:dev /src/release/build /out
+```
+
+It works in the directory of temporary files, `TMPDIR`, which holds the caches of Go and Cargo for the run.
+VERSION is what `sealab version` prints: the tag of the commit, and with no tag a pseudo-version of Go.
+Two runs of one commit, in one build of the image, are meant to give the same `SHA256SUMS`.
+
+| File | Holds |
+|---|---|
+| `sealab-VERSION-linux-amd64.tar.gz` | `bin/sealab`, `bin/sealab-tether`, `bin/sealab-bridge`, `share/sealab/VERSION/sealab.oci.tar`, `share/sealab/VERSION/telemetry.oci.tar`, and the licenses in `share/doc/sealab/` |
+| `sealab-svc-anthropic-VERSION-linux-amd64.oci.tar`, `sealab-svc-openai-VERSION-linux-amd64.oci.tar`, `sealab-svc-antigravity-VERSION-linux-amd64.oci.tar`, `sealab-svc-items-VERSION-linux-amd64.oci.tar`, `sealab-bridge-VERSION-linux-amd64.oci.tar` | one image each |
+| `sealab-svc-git-VERSION-linux-amd64.tar.gz` | `sealab-svc-git` and its licenses |
+| `modules.txt` | each binary with its modules or crates, their versions and sums |
+| `install.sh` | the copy of `site/install.sh` |
+| `SHA256SUMS` | the sum of each file above |
+
+An image is from scratch and holds its program alone, and that of `sealab` has the files of `images/sealab/Containerfile`.
+No image holds a file of certificate authorities, so a service that calls a provider needs the host's bundle in its container; the program `sealab-bridge` holds its own authorities.
+`podman load -i FILE` gives the name `localhost/NAME:VERSION`.
+
+The git service needs git and the client of SSH, so it has no image: an image of your own holds it, such as this one, which nobody has tried.
+
+```
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client
+COPY sealab-svc-git /usr/local/bin/sealab-svc-git
+ENTRYPOINT ["/usr/local/bin/sealab-svc-git"]
+```
+
+## Check
+
+Run `release/check OUT` in the same image with a network, in the checkout of the release.
+Its answer changes with the day, so it is no file of the release:
+
+```
+podman run --rm -v "$PWD:/src:ro" -v "$OUT:/out:ro" localhost/sealab-release:dev /src/release/check /out
+```
+
+It runs `govulncheck` on each Go binary, and asks `api.osv.dev` for the advisories of RustSec on `bridge/Cargo.lock` and `tether/Cargo.lock`.
+It fails for a Go vulnerability that a binary calls, and for each vulnerability of a crate that a binary holds.
+It says whether SQLite in the telemetry service is the newest release, and does not fail for that.

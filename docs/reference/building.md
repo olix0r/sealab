@@ -31,6 +31,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `images/`: one directory for each image, with its Containerfile. `images/sealab` also holds the module `sealab` for Python and the program that renews the login of `agy`.
 - `brand/`: the mark and its generator (`brand/README.md`).
 - `demo/`: the demos (`docs/reference/demo.md`), and `demo/provider`, a stand-in for a provider.
+- `release/`: the commands `release/build` and `release/check`, and their Go programs (`docs/reference/releasing.md`).
 - `gomod/`: fills a Go module proxy for a realm (`docs/reference/agents.md`, "Go modules for a realm").
 - `units/`: the Quadlet units of the Runner and the Linker, examples of a volume, and the units that renew the login of `agy`.
 - `flake.nix`, `flake.lock`, `default.nix` and `nix/`: the packages, the modules and the test for Nix (see "A build with Nix").

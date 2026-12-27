@@ -22,6 +22,7 @@
 | Agents: the images, the proxy, the guide and the skill | [reference/agents.md](reference/agents.md) |
 | A task of an image of your own, with sealab mounted | [reference/images.md](reference/images.md) |
 | The demo | [reference/demo.md](reference/demo.md) |
+| The files of a release, and how to build and check them | [reference/releasing.md](reference/releasing.md) |
 | The contract between the Linker, a service and a client | [realm-contract.md](realm-contract.md) |
 
 ## Words

@@ -379,3 +379,30 @@ func TestTheVersionIsThatOfTheCommit(t *testing.T) {
 		}
 	}
 }
+
+// The page of the releases names each file that the packing writes.
+func TestThePageNamesEachFile(t *testing.T) {
+	out := t.TempDir()
+	if err := pack(madeUp(t, t.TempDir()), out); err != nil {
+		t.Fatal(err)
+	}
+	page := string(read(t, "../../docs/reference/releasing.md"))
+	files, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := entries(t, read(t, filepath.Join(out, "sealab-v0.1.0-linux-amd64.tar.gz")))
+	want := names(main)
+	for _, f := range files {
+		want = append(want, f.Name())
+	}
+	for _, name := range want {
+		// The licenses are one directory there.
+		if strings.HasPrefix(name, "share/doc/") {
+			name = "share/doc/sealab/"
+		}
+		if name = strings.ReplaceAll(name, "v0.1.0", "VERSION"); !strings.Contains(page, "`"+name+"`") {
+			t.Errorf("the page does not name %s", name)
+		}
+	}
+}
