@@ -114,9 +114,7 @@ Options:
                     this one; PANE is an id as --open prints it, and a PANE
                     that is gone fails with the code not_found
   --json            with --open, print {"pane":"ID"}; it needs --open
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + helpOption
 
 // topCommand is "sealab top": a command with no verb, which takes the options
 // of the verbs of view that place a view.

@@ -35,6 +35,14 @@ func viewVerbs() []*verb {
 	}
 }
 
+// paneOptions are the options of a view that Rex opens in a pane.
+const paneOptions = `  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
+`
+
 const viewTaskHelp = `Watch one task in a terminal.
 
 The command fills the terminal with the task's id, label, realm, image, state,
@@ -63,19 +71,12 @@ Usage:
 
 Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
-  --open WHERE      open the view in a new pane at the right of this pane
-                    (right), below it (below), or in a new tab (tab)
-  --near PANE       with --open right or below, split the pane PANE and not
-                    this one; PANE is an id as --open prints it, and a PANE
-                    that is gone fails with the code not_found
-  --json            print the rows of the view as {"spans":[...]}, with no
+` + paneOptions + `  --json            print the rows of the view as {"spans":[...]}, with no
                     terminal and no Rex, as the trace view says; with
                     --open, print {"pane":"ID"}
   --last N          with --json, print the newest N rows and the rows above
                     them, and not the newest 200
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + helpOption
 
 const viewRealmHelp = `Watch one realm, or the root, in a terminal.
 
@@ -106,19 +107,12 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm to show; the same as REALM
-  --open WHERE      open the view in a new pane at the right of this pane
-                    (right), below it (below), or in a new tab (tab)
-  --near PANE       with --open right or below, split the pane PANE and not
-                    this one; PANE is an id as --open prints it, and a PANE
-                    that is gone fails with the code not_found
-  --json            print one row for each trace, the newest 200 at most,
+` + paneOptions + `  --json            print one row for each trace, the newest 200 at most,
                     as {"spans":[...]}, with no terminal and no Rex, as
                     the trace view says; with --open, print {"pane":"ID"}
   --last N          with --json, print the newest N rows and the rows above
                     them, and not the newest 200
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + helpOption
 
 const viewServiceHelp = `Watch the calls into one service, in a terminal.
 
@@ -147,12 +141,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm that holds NAME, by name or id
-  --open WHERE      open the view in a new pane at the right of this pane
-                    (right), below it (below), or in a new tab (tab)
-  --near PANE       with --open right or below, split the pane PANE and not
-                    this one; PANE is an id as --open prints it, and a PANE
-                    that is gone fails with the code not_found
-  --json            print the calls, the newest 200 at most, as
+` + paneOptions + `  --json            print the calls, the newest 200 at most, as
                     {"service":NAME,"calls":[...]}, with no terminal and no
                     Rex; a call has "start", "caller", "duration_ns",
                     "trace_id" and "span_id" and each of "task", "endpoint",
@@ -162,9 +151,7 @@ Options:
                     are data of others
   --last N          with --json, print the newest N calls, and not the newest
                     200
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + helpOption
 
 const viewTraceHelp = `Watch one trace in a terminal, as a tree of its spans.
 
@@ -196,12 +183,7 @@ Options:
   --span SPAN       start with the first span of this id selected: 16
                     hexadecimal digits
   -r, --realm NAME  a misuse: a trace has no realm
-  --open WHERE      open the view in a new pane at the right of this pane
-                    (right), below it (below), or in a new tab (tab)
-  --near PANE       with --open right or below, split the pane PANE and not
-                    this one; PANE is an id as --open prints it, and a PANE
-                    that is gone fails with the code not_found
-  --json            print the rows that the view shows when it opens as
+` + paneOptions + `  --json            print the rows that the view shows when it opens as
                     {"spans":[...]}, with no terminal and no Rex; a row has
                     "depth" and each of these that is not empty, false or 0:
                     "trace_id", "span_id", "name", "start", "duration_ns",
@@ -215,9 +197,7 @@ Options:
                     data of others
   --last N          with --json, print the newest N rows and the rows above
                     them, and not the newest 200
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + helpOption
 
 const viewSpanHelp = `Watch one span in a terminal, with its detail.
 
@@ -242,12 +222,7 @@ Usage:
 
 Options:
   -r, --realm NAME  a misuse: a span has no realm
-  --open WHERE      open the view in a new pane at the right of this pane
-                    (right), below it (below), or in a new tab (tab)
-  --near PANE       with --open right or below, split the pane PANE and not
-                    this one; PANE is an id as --open prints it, and a PANE
-                    that is gone fails with the code not_found
-  --json            print the detail of the span as {"span":{...}}, with no
+` + paneOptions + `  --json            print the detail of the span as {"span":{...}}, with no
                     terminal and no Rex: the members of a row of the trace
                     view but "depth", "hidden" and "hidden_error", and
                     "path", "speaker", "parent_span_id", "kind", "status",
@@ -256,9 +231,7 @@ Options:
                     view cuts them;
                     "attributes_gone":true when the store no longer holds
                     the export; with --open, print {"pane":"ID"}
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + helpOption
 
 const viewOutputHelp = `Watch what one task prints, in a terminal.
 
@@ -282,15 +255,8 @@ Usage:
 
 Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
-  --open WHERE      open the view in a new pane at the right of this pane
-                    (right), below it (below), or in a new tab (tab)
-  --near PANE       with --open right or below, split the pane PANE and not
-                    this one; PANE is an id as --open prints it, and a PANE
-                    that is gone fails with the code not_found
-  --json            with --open, print {"pane":"ID"}; a misuse without it
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + paneOptions + `  --json            with --open, print {"pane":"ID"}; a misuse without it
+` + helpOption
 
 const viewUsageHelp = `Watch what the model calls spent, by model and by time.
 
@@ -321,12 +287,7 @@ Options:
   --task TASK       count a task and all below it, in place of a realm; a
                     misuse with REALM
   --window WINDOW   where the view starts: 1h, 24h or all; when absent, 24h
-  --open WHERE      open the view in a new pane at the right of this pane
-                    (right), below it (below), or in a new tab (tab)
-  --near PANE       with --open right or below, split the pane PANE and not
-                    this one; PANE is an id as --open prints it, and a PANE
-                    that is gone fails with the code not_found
-  --json            print the first picture as one object,
+` + paneOptions + `  --json            print the first picture as one object,
                     {"usage":{"path":...,"since":...,"until":...,"rows":[...],
                     "bars":[...]}}, with no terminal and no Rex: a row has
                     "model" and the counts of Usage by their names, summed
@@ -335,9 +296,7 @@ Options:
                     all, and "rows_after" is there when the store dropped
                     rows; with --open, print {"pane":"ID"}; the model names
                     are data of others
-  -h, --help        print this help
-
-` + guideLine + "\n"
+` + helpOption
 
 // executable is the path of this program; a test gives another.
 var executable = os.Executable

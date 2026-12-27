@@ -16,6 +16,29 @@ import (
 // guideLine is the last line of the top help, each noun help and each verb help.
 const guideLine = "The guide to work in a realm: sealab skill"
 
+// helpOption ends the help of a verb, and jsonOptions that of one whose --json
+// has no text of its own.
+const (
+	helpOption  = "  -h, --help        print this help\n\n" + guideLine + "\n"
+	jsonOptions = "  --json            print the result as JSON\n" + helpOption
+)
+
+// realmOptions ends the help of realm new and of realm bind.
+const realmOptions = `  --env KEY=VALUE                   an environment variable of each task of the
+                                    realm
+  --workdir PATH                    where a task of the realm starts when it
+                                    gives no --workdir
+  --memory SIZE                     a memory limit for all tasks in the realm
+                                    together (512M, 2G)
+  --processes N                     a limit on processes and threads for all
+                                    tasks together
+  --cpus N                          a bound on CPU for all tasks together, in
+                                    cores (4, 0.5)
+  --json                            print the result as JSON
+  -h, --help                        print this help
+
+` + guideLine + "\n"
+
 // nounLines are the lines of the help of each noun.
 var nounLines = map[string]string{
 	"realm":   "Make, show and remove realms: closed sets of services.",
@@ -142,21 +165,7 @@ Options:
                                     the realm holds, if it holds one; a link on
                                     the path keeps the task from starting; a
                                     task has at most 7 parts
-  --env KEY=VALUE                   an environment variable of each task of the
-                                    realm
-  --workdir PATH                    where a task of the realm starts when it
-                                    gives no --workdir
-  --memory SIZE                     a memory limit for all tasks in the realm
-                                    together (512M, 2G)
-  --processes N                     a limit on processes and threads for all
-                                    tasks together
-  --cpus N                          a bound on CPU for all tasks together, in
-                                    cores (4, 0.5)
-  --json                            print the result as JSON
-  -h, --help                        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + realmOptions
 
 	realmListHelp = `List realms.
 
@@ -178,11 +187,7 @@ Usage:
 Options:
   -r, --realm NAME  a realm name selects that realm and its descendants; a realm
                     ID selects that realm alone
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	realmApplyHelp = `Apply a text of a realm's inside, print one, or compare one.
 
@@ -255,11 +260,7 @@ Usage:
 Options:
   -r, --realm NAME  supply one realm as NAME or with --realm; when both are
                     given, their values must match exactly
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	realmBindHelp = `Change realms in place.
 
@@ -346,21 +347,7 @@ Options:
                                     refuses it.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
-  --env KEY=VALUE                   an environment variable of each task of the
-                                    realm
-  --workdir PATH                    where a task of the realm starts when it
-                                    gives no --workdir
-  --memory SIZE                     a memory limit for all tasks in the realm
-                                    together (512M, 2G)
-  --processes N                     a limit on processes and threads for all
-                                    tasks together
-  --cpus N                          a bound on CPU for all tasks together, in
-                                    cores (4, 0.5)
-  --json                            print the result as JSON
-  -h, --help                        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + realmOptions
 
 	realmUnbindHelp = `Take away what a realm holds.
 
@@ -421,11 +408,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm whose path it is
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	realmRemoveHelp = `Remove realms, with their tasks.
 
@@ -451,10 +434,7 @@ Options:
                     given, their values must match exactly
   --json            print how many tasks it stopped and removed, and how many
                     realms
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	taskRunHelp = `Start a task in a realm.
 
@@ -510,10 +490,7 @@ Options:
                     the realm gets no bind of it; a name that the realm still
                     holds with nothing that serves it reaches the task
   --json            with --detach, print {"id":"..."}; not without it
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	daemonNewHelp = `Make a daemon: a standing order to run a task.
 
@@ -574,11 +551,7 @@ Options:
                     a secret
   --workdir PATH    the directory where each task starts, in place of its
                     realm's
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	daemonListHelp = `List daemons.
 
@@ -600,11 +573,7 @@ Usage:
 
 Options:
   -r, --realm NAME  list the daemons in NAME and below it
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	daemonShowHelp = `Show one daemon.
 
@@ -622,11 +591,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm of the daemon; required
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	daemonStopHelp = `Stop a daemon, and end its task.
 
@@ -645,11 +610,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm of the daemon; required
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	daemonStartHelp = `Start a daemon that is stopped.
 
@@ -665,11 +626,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm of the daemon; required
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	daemonRemoveHelp = `Remove a daemon, with its tasks.
 
@@ -688,11 +645,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm of the daemon; required
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	taskListHelp = `List tasks.
 
@@ -719,11 +672,7 @@ Usage:
 Options:
   -r, --realm NAME  list tasks in NAME and below it
   -f, --follow      print each change of a row, until no task runs
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	taskShowHelp = `Show one task.
 
@@ -747,11 +696,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	taskWaitHelp = `Wait for a task to end.
 
@@ -778,11 +723,7 @@ Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
   --for DURATION    stop asking after DURATION, unless the task has ended
   --output          after the end, print what the task printed; no --json
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	taskOutputHelp = `Print what a task printed.
 
@@ -816,10 +757,7 @@ Options:
   --json            copy each task stream to its own destination; if the final
                     Show fails, write the JSON error on standard output after
                     any bytes already copied
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	taskStopHelp = `Stop a task.
 
@@ -837,11 +775,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	taskRemoveHelp = `Remove a task that has ended.
 
@@ -856,11 +790,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	serviceListHelp = `List the services that a realm holds.
 
@@ -883,11 +813,7 @@ Usage:
 Options:
   -r, --realm NAME  select a realm that "sealab realm list" lists; without it,
                     use the names available to the caller
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	serviceDescribeHelp = `List a service's endpoints or show how to call one.
 
@@ -915,11 +841,7 @@ Usage:
 Options:
   -r, --realm NAME  select a realm that "sealab realm list" lists; without it,
                     use the names available to the caller
-  --json            print the result as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + jsonOptions
 
 	serviceCallHelp = `Call an endpoint of a service.
 
@@ -947,10 +869,7 @@ Options:
                     final newline if it has none. For an endpoint without
                     schemas, copy the response bytes unchanged. Such an endpoint
                     takes a whole body.
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	volumeNewHelp = `Make a volume.
 
@@ -979,10 +898,7 @@ Options:
   -r, --realm NAME  make a volume of a realm that "sealab realm list" lists
   --dir DIR         on the host, make the volume of the directory DIR
   --json            print the volume as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	volumeListHelp = `List volumes.
 
@@ -1005,10 +921,7 @@ Usage:
 Options:
   -r, --realm NAME  list the volumes of a realm that "sealab realm list" lists
   --json            print the volumes as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	volumeShowHelp = `Show one volume.
 
@@ -1028,10 +941,7 @@ Usage:
 Options:
   -r, --realm NAME  show a volume of a realm that "sealab realm list" lists
   --json            print the volume as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	volumeRemoveHelp = `Remove a volume, with its files.
 
@@ -1050,10 +960,7 @@ Usage:
 Options:
   -r, --realm NAME  remove a volume of a realm that "sealab realm list" lists
   --json            print the answer as JSON
-  -h, --help        print this help
-
-The guide to work in a realm: sealab skill
-`
+` + helpOption
 
 	hostUnitHelp = `Print a systemd (Quadlet) unit for a service of the host.
 
