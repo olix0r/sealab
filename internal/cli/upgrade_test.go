@@ -256,7 +256,7 @@ func TestTheUpgradeTopicGivesTheExactWayBeforeItsEntries(t *testing.T) {
 		}
 		got := upgradeEntries(c.run, c.err, ownBuild, changes)
 		before, _, _ := strings.Cut(got, "\n## 2026-")
-		for _, s := range []string{"The exact way is `-`", "`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`", "`bin/sealab skill upgrade - < FILE`", "`sealab skill changes > FILE`"} {
+		for _, s := range []string{"The exact way is `-`", "`sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`", "`bin/sealab skill upgrade - < FILE`", "`sealab skill changes > FILE`"} {
 			if !strings.Contains(before, s) {
 				t.Errorf("%s: before the entries, the topic lacks %q:\n%s", name, s, got)
 			}
@@ -279,7 +279,7 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"`sealab task list`",
 		"## With Nix",
 		"`nix flake update sealab`",
-		"`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`",
+		"`sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`",
 		"Do the Do parts",
 		"Switch",
 		"the switch runs `sealab linker --check`",
@@ -495,7 +495,7 @@ func TestTheStepsAndTheHelpSayWhereTheWordSealabLeads(t *testing.T) {
 // The exact way has a command for each of the three ways to install.
 func TestTheExactWayNamesEachWayToInstall(t *testing.T) {
 	for _, s := range []string{
-		"`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -` with Nix",
+		"`sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -` with Nix",
 		"`sealab skill upgrade - < FILE` from the files of a release",
 		"by hand `bin/sealab skill upgrade - < FILE`",
 		"before the new binary took the place of the old one",

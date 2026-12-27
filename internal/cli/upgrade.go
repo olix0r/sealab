@@ -40,7 +40,7 @@ Before you change anything:
 In your flake's directory:
 
 1. Keep a copy of ` + "`flake.lock`" + `, and run ` + "`nix flake update sealab`" + `.
-2. Run ` + "`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`" + `. It changes nothing. Follow what it prints.
+2. Run ` + "`sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`" + `. It changes nothing. Follow what it prints.
 3. Do the Do parts, from the oldest to the newest.
 4. Switch, with home-manager or NixOS. First the switch runs ` + "`sealab linker --check`" + ` of the new version, and stops when the new Linker cannot start: then take the way out that the line gives, and switch again. NixOS with no ` + "`system.preSwitchChecks`" + ` has no check, so run it first, as the account of sealab.
 5. As that account, see that ` + "`systemctl --user is-active sealab-apply`" + ` prints ` + "`active`" + `: it can print ` + "`activating`" + ` first. The unit fails when the Linker that runs has another build than it loaded.
@@ -155,7 +155,7 @@ func upgradeEntries(run *version.Build, err error, own version.Build, changes st
 // exactWay stands before the entries that upgradeEntries picks by their order:
 // a merge can put a newer entry below the heading of an older one.
 const exactWay = "The exact way is `-`, with the list of the installed binary: " +
-	"`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -` with Nix, " +
+	"`sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -` with Nix, " +
 	"`sealab skill upgrade - < FILE` from the files of a release and from a Nix profile, and by hand `bin/sealab skill upgrade - < FILE`, " +
 	"with the FILE that `sealab skill changes > FILE` wrote before the new binary took the place of the old one.\n"
 

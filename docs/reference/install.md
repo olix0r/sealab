@@ -632,7 +632,7 @@ A user of NixOS who has home-manager can take the module of home-manager in plac
 ### What a switch does, and what it leaves
 
 To update sealab, take the steps of `sealab skill upgrade`.
-An update is `nix flake update sealab` and a switch, and the new binary gives its steps before the switch: `sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`.
+An update is `nix flake update sealab` and a switch, and the new binary gives its steps before the switch: `sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`.
 A step back has its own steps: the topic gives them, and `sealab skill upgrade -` of the version that you leave, with the list of the older one, gives the Going back parts.
 
 Before a switch changes anything, it asks the new binary whether its Linker can start with the records and the services of the host, with `sealab linker --check` (`docs/reference/host.md`, "The records of the Linker").

@@ -1,6 +1,7 @@
 # The packages of the flake: the binaries, and the images as programs that
 # write themselves to standard output (`dockerTools.streamLayeredImage`), so
-# that no copy of an image is in the store.
+# that no copy of an image is in the store. The package `default` alone holds
+# the archives of two images, for a host with no module.
 {
   pkgs,
   lib,

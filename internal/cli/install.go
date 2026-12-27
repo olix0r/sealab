@@ -86,8 +86,8 @@ func theHost(getenv Getenv, step func(string)) (*install.Host, error) {
 	if err != nil {
 		return nil, failf("unavailable", "cannot find the file of this binary: %v", err)
 	}
-	// A path that the shell's lookup refuses, as one of a relative directory
-	// of PATH, says nothing.
+	// LookPath refuses a program that a relative directory of PATH gives, and
+	// the path that it was called by is then unknown.
 	called, err := exec.LookPath(os.Args[0])
 	if err == nil {
 		called, err = filepath.Abs(called)

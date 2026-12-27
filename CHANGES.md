@@ -389,7 +389,7 @@ The steps "By hand" say how to find the binary, the images, the units and the da
 
 Before you build, keep the list of the installed binary: `sealab skill changes > FILE`.
 Then ask the new binary: `bin/sealab skill upgrade - < FILE`.
-With Nix, one line does both: `sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`.
+With Nix, one line does both: `sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`.
 
 ### Going back
 
