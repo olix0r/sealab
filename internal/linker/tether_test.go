@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -163,7 +164,7 @@ func TestTheRootRefusesAMalformedTether(t *testing.T) {
 	for i := range maxRules {
 		many[fmt.Sprintf("/w%d", i)] = "out w"
 	}
-	long := "out " + strings.Repeat("a", maxRuleText-4)
+	long := "out " + strings.Repeat("a", runner.MaxRuleText-4)
 	giveTethers(t, root, map[string]string{"/long": long, "/in": "in x from host", "/eq": "out a=b"})
 	for _, c := range []struct{ tethers, want string }{
 		{`{"a":"out a"}`, `"a" is no path of a tether`},

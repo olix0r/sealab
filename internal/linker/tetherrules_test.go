@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -79,7 +80,7 @@ func TestOtherWhiteSpaceIsNoChangeOfATether(t *testing.T) {
 // checks of a rule. A refusal of a rule names the path and that rule.
 func TestTheRootRefusesATextThatIsNoListOfRules(t *testing.T) {
 	_, root := newTetherLinker(t, newFakeRunner(), nil, map[string]string{"/kept": "out kept"})
-	long := "out " + strings.Repeat("a", maxRuleText-4)
+	long := "out " + strings.Repeat("a", runner.MaxRuleText-4)
 	giveTethers(t, root, map[string]string{"/long": long + "; " + "out b" + "; " + long + ";"})
 	for _, c := range []struct{ text, want string }{
 		{"", "holds no rule"},

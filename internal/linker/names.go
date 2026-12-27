@@ -12,7 +12,6 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"tangled.org/olix0r.net/sealab/internal/paths"
-	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -498,11 +497,6 @@ func ownedCount(own map[string]string, served []string) int {
 	}
 	return n
 }
-
-// maxPathRealms bounds the realms of the target of an inward name: the realms
-// that can lie one below another. The tasks of a realm are one level below it,
-// so no realm is at the greatest depth.
-const maxPathRealms = runner.MaxDepth - 1
 
 // splitTarget returns the parts before the last and the last part of the target
 // of an inward name, which has the form of a path: REALM/.../NAME, the names of

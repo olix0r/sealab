@@ -342,7 +342,7 @@ func TestTheDescriptionsStateAnInwardNameAsAPath(t *testing.T) {
 	body := string(mustCall(t, rootCaller(l), "GET", "/"+RealmService, "").body)
 	for _, s := range []string{
 		"NAME=REALM/.../NAME2",
-		fmt.Sprintf("at most %d realms", maxPathRealms),
+		fmt.Sprintf("at most %d realms", runner.MaxDepth-1),
 		"REALM/.../NAME for an inward name",
 	} {
 		if !strings.Contains(body, s) {

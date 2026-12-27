@@ -19,12 +19,8 @@ import (
 // does not judge the language of a rule: a Bind of the root has the Runner
 // check the rules of each text that it adds or changes (checkNew).
 
-// maxRules bounds the rules of the tethers of a realm, and maxRuleText the
-// bytes of one rule.
-const (
-	maxRules    = runner.MaxRules
-	maxRuleText = runner.MaxRuleText
-)
+// maxRules bounds the rules of the tethers of a realm.
+const maxRules = runner.MaxRules
 
 // tetherEntry is a tether in GET / and in Show.
 type tetherEntry struct {
