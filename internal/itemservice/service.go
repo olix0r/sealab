@@ -4,6 +4,7 @@
 package itemservice
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -298,10 +299,7 @@ func replace(path string, data []byte) error {
 	if err == nil {
 		err = f.Sync()
 	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err := cmp.Or(err, f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(next, path)
@@ -312,9 +310,5 @@ func syncDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	err = d.Sync()
-	if cerr := d.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return cmp.Or(d.Sync(), d.Close())
 }
