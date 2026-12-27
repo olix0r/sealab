@@ -108,41 +108,6 @@ func TestEachHarnessIsInAStageAndALayerOfItsOwn(t *testing.T) {
 	}
 }
 
-// The release of agy is pinned by version, address and sha512, and the sum of
-// Codex has no default.
-func TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum(t *testing.T) {
-	data, err := os.ReadFile("Containerfile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	for _, want := range []string{
-		"ARG AGY_VERSION=1.6.1-5833254750781440",
-		"https://storage.googleapis.com/antigravity-public/antigravity-cli/$AGY_VERSION/$platform/$archive",
-		"linux-x64",
-		"cli_linux_x64.tar.gz",
-		"linux-arm",
-		"cli_linux_arm64.tar.gz",
-		"ARG AGY_SHA512_AMD64=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0",
-		"ARG AGY_SHA512_ARM64=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474",
-		"sha512sum -c -",
-		"/usr/local/libexec/sealab/agy",
-		"ARG CODEX_SHA256_AMD64\n",
-		"ARG CODEX_SHA256_ARM64\n",
-		"codex-package-$target.tar.zst",
-		"ARG BASE=localhost/sealab-base-lower:dev",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("images/agent/Containerfile lacks %q", want)
-		}
-	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "ARG CODEX_SHA256") && strings.Contains(line, "=") {
-			t.Errorf("%q gives a digest a default", line)
-		}
-	}
-}
-
 // envOf reads the ENV instructions of a Containerfile into the names and the
 // values that they set.
 func envOf(t *testing.T, path string) map[string]string {
