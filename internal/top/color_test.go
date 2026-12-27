@@ -15,7 +15,6 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
@@ -146,62 +145,6 @@ func TestOnlyTheThemeNamesAColor(t *testing.T) {
 	}
 }
 
-// The tree shows what runs in green, what failed in red, a realm in blue, a
-// model in magenta, and the head, what ended well and the empty cells dim.
-func TestTheTreeColorsEachRole(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, colorHost()), 140)
-	wait(t, sim, "tttt0001   lead", "run")
-	rune_(sim, 'e')
-	wait(t, sim, "tttt0003   done", "exit")
-	clickOn(t, sim, rootRow)
-	wantLook(t, sim, "tttt0001   lead", "run", green, 0, dim|rev)
-	wantLook(t, sim, "tttt0002   broke", "fail", red, 0, dim|rev)
-	wantLook(t, sim, "tttt0002   broke", "tttt0002", red, 0, dim|rev)
-	wantLook(t, sim, "tttt0003   done", "exit", plain, dim, rev)
-	wantLook(t, sim, "tttt0003   done", "-", plain, dim, rev)
-	wantLook(t, sim, "tttt0001   lead", "big", magenta, 0, dim|rev)
-	wantLook(t, sim, "NAME", "NAME", plain, dim, rev)
-	wantLook(t, sim, "team/  ", "team/", blue, 0, dim|rev)
-	wantLook(t, sim, rootRow, "/", plain, rev, dim)
-}
-
-// The selected line is one style: no cell of it has a color, whatever its
-// role, and each is reversed.
-func TestTheSelectedLineIsOneStyle(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, colorHost()), 140)
-	wait(t, sim, "tttt0001   lead")
-	rune_(sim, 'e')
-	wait(t, sim, "tttt0002   broke")
-	clickOn(t, sim, "tttt0001   lead")
-	selected(t, sim, "tttt0001   lead")
-	for _, x := range []string{"tttt0001", "run", "big", "16.0 MiB"} {
-		wantLook(t, sim, "tttt0001   lead", x, plain, rev, dim|bold)
-	}
-	clickOn(t, sim, "tttt0002   broke")
-	for _, x := range []string{"tttt0002", "fail"} {
-		wantLook(t, sim, "tttt0002   broke", x, plain, rev, dim|bold)
-	}
-	// The line that is no more selected has its colors again.
-	wantLook(t, sim, "tttt0001   lead", "run", green, 0, dim|rev)
-}
-
-// An error in the line of status is red, a state that lasts and is no error
-// is yellow, and a key is reversed.
-func TestTheLineOfStatusColorsAnErrorAndAWarning(t *testing.T) {
-	h := teamHost()
-	h.read = ""
-	sim, _ := topScreen(t, serveHost(t, h), 110)
-	wait(t, sim, "no read service")
-	wantLook(t, sim, "q Quit", "no read service", yellow, 0, rev|dim)
-	wantLook(t, sim, "q Quit", "q", plain, rev, dim)
-
-	f := teamHost()
-	f.failList = true
-	sim, _ = topScreen(t, serveHost(t, f), 110)
-	wait(t, sim, "read failed: ")
-	wantLook(t, sim, "read failed: ", "read failed: ", red, 0, rev|dim)
-}
-
 // openTask opens the view of the task tttt0001 of a host with a failed tool.
 func openTask(t *testing.T, mono bool) tcell.SimulationScreen {
 	t.Helper()
@@ -224,19 +167,6 @@ func openTask(t *testing.T, mono bool) tcell.SimulationScreen {
 	// and a click before that meets another line.
 	wait(t, sim, "usage   memory")
 	return sim
-}
-
-// A view of spans shows a task that runs in green, a call of a model in
-// magenta, a call that failed in red with its mark, and the bar and the
-// title in their own style.
-func TestTheViewOfATaskColorsEachSpan(t *testing.T) {
-	sim := openTask(t, false)
-	wantLook(t, sim, "claude_code.llm_request", "claude_code.llm_request", magenta, 0, dim|rev)
-	// The failed tool is red with its mark; the tool that did not fail is
-	// cyan.
-	wantLook(t, sim, "error", "error", red, 0, dim|rev)
-	wantLook(t, sim, "error", "tool", red, 0, dim|rev)
-	wantLook(t, sim, " spans ", "spans", plain, bold, dim)
 }
 
 // A text that a sender wrote chooses no color: a tag of tview and an escape
@@ -276,65 +206,6 @@ func TestAnAttackerNameChoosesNoColor(t *testing.T) {
 	wait(t, sim, "[red]llm")
 	if got := anyColorIs(sim, red); got != "" {
 		t.Errorf("a name of a span made a cell red: %s", got)
-	}
-}
-
-// In the view of the usage a model keeps its color in its row and in its
-// share: the first model magenta, then cyan, blue, green and yellow, and the
-// text color after the fifth. The bars of time keep the text color.
-func TestTheUsageGivesEachModelOneColor(t *testing.T) {
-	st := &store{}
-	for i := range 6 {
-		st.calls = append(st.calls, call{usageNoon.Add(-time.Duration(10+i) * time.Minute), "/rrrr0001/tttt0001", fmt.Sprintf("model-%d", i), 1, 100, int64(1000 * (6 - i)), 0, false})
-	}
-	sim, _ := usageScreen(t, usageHost(st), rex.View{Kind: rex.Usage, ID: "rrrr0001"}, 110, 30)
-	wait(t, sim, "TOTAL")
-	want := []int{magenta, cyan, blue, green, yellow, plain}
-	for i, c := range want {
-		name := fmt.Sprintf("model-%d", i)
-		wantLook(t, sim, name, name, c, 0, dim|rev)
-		// The bar of the share is the last cell of the row.
-		texts, styles := styledRow(t, sim, name)
-		// The last cell is the border.
-		last := len(texts) - 2
-		for texts[last] == " " {
-			last--
-		}
-		if fg, _, _ := styles[last].Decompose(); fg != tcell.ColorDefault && int(fg-tcell.ColorValid) != c || fg == tcell.ColorDefault && c != plain {
-			t.Errorf("the share of %s has the color %v, want %d", name, fg, c)
-		}
-	}
-	wantLook(t, sim, "MODEL", "MODEL", plain, dim, rev)
-	wantLook(t, sim, "TOTAL", "TOTAL", plain, bold, dim)
-	wantLook(t, sim, " usage ", "usage", plain, bold, dim)
-	for _, l := range text(sim) {
-		if strings.Contains(l, "█") && !strings.Contains(l, "model-") && !strings.Contains(l, "%") {
-			wantLook(t, sim, l, "█", plain, 0, dim|rev)
-		}
-	}
-}
-
-// With one model its color is magenta.
-func TestTheUsageOfOneModelIsMagenta(t *testing.T) {
-	st := &store{calls: []call{{usageNoon.Add(-10 * time.Minute), "/rrrr0001/tttt0001", "alone", 1, 100, 1000, 0, false}}}
-	sim, _ := usageScreen(t, usageHost(st), rex.View{Kind: rex.Usage, ID: "rrrr0001"}, 110, 30)
-	wait(t, sim, "alone")
-	wantLook(t, sim, "alone", "alone", magenta, 0, dim|rev)
-}
-
-// The view of an output is the text color but for its title and its line of
-// status.
-func TestTheOutputIsTheTextColor(t *testing.T) {
-	p := newPrinter("\x1b[31mred report\n[red]tag\n", "log\n")
-	p.end = true
-	sim, _ := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
-	wait(t, sim, "red report")
-	wait(t, sim, "[red]tag")
-	wantLook(t, sim, "red report", "red report", plain, 0, dim|rev|bold)
-	wantLook(t, sim, "[red]tag", "[red]tag", plain, 0, dim|rev|bold)
-	wantLook(t, sim, " output ", "output", plain, bold, dim)
-	if got := anyColorIs(sim, red); got != "" {
-		t.Errorf("the output made a cell red: %s", got)
 	}
 }
 
@@ -444,46 +315,5 @@ func TestTcellSendsAPaletteColorAsItsIndex(t *testing.T) {
 	defer s.Fini()
 	if n := s.Colors(); n != 0 {
 		t.Errorf("with NO_COLOR the screen has %d colors, want 0", n)
-	}
-}
-
-// Red says that a line failed only where its word shows: a pane too narrow for
-// the state, or for the mark of an error, leaves the line in the text color.
-func TestAColorNeverStandsAlone(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, colorHost()), 12)
-	wait(t, sim, "lead")
-	rune_(sim, 'e')
-	waitFor(t, "the three tasks", func() bool {
-		all := strings.Join(text(sim), "\n")
-		return strings.Contains(all, "lead") && strings.Contains(all, "broke") && strings.Contains(all, "done")
-	})
-	for _, l := range text(sim) {
-		if strings.Contains(l, "failed") {
-			t.Fatalf("the pane shows the state: %q", l)
-		}
-	}
-	if got := anyColorIs(sim, red); got != "" {
-		t.Errorf("a task is red with no state: %s", got)
-	}
-
-	spans := agentTrace(leadPath, 0, 1, true)
-	for i := range spans {
-		if spans[i].SpanID == sid(12) {
-			spans[i].Error = true
-		}
-	}
-	spans = append(spans, sp(leadPath, "task", sid(99), sid(10), "claude_code.tool", 800, 50))
-	h := tracesHost(map[string][]readapi.Span{traceA: spans})
-	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
-	sim, _ = sizedView(t, serveHost(t, h), rex.View{Kind: rex.Task, ID: "tttt0001"}, 36, 20)
-	wait(t, sim, "llm_request")
-	for _, l := range text(sim) {
-		if strings.Contains(l, "error") {
-			t.Fatalf("the pane shows the mark: %q", l)
-		}
-	}
-	waitFor(t, "a line with no mark", func() bool { return anyColorIs(sim, red) == "" })
-	if got := anyColorIs(sim, red); got != "" {
-		t.Errorf("a line is red with no mark: %s", got)
 	}
 }

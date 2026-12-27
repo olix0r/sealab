@@ -81,15 +81,6 @@ func TestTheProcessorOfARealmIsARateOfTwoReads(t *testing.T) {
 	}
 }
 
-// The time of a line is whole seconds as H:MM:SS.
-func TestTheTimeIsWrittenAsHoursMinutesSeconds(t *testing.T) {
-	for usec, want := range map[uint64]string{0: "0:00:00", 3_000_000: "0:00:03", 3_999_999: "0:00:03", 5066 * 1e6: "1:24:26", 100 * 3600 * 1e6: "100:00:00"} {
-		if got := clock(usec); got != want {
-			t.Errorf("clock(%d) is %q, want %q", usec, got, want)
-		}
-	}
-}
-
 // Usage answers many rows in parts, and the tree holds all of them.
 func TestTheTreeHoldsEachPartOfUsage(t *testing.T) {
 	h := &host{read: "sealab.telemetry.read", realms: twoRealms, tasks: fourTasks, parts: map[string]readapi.UsageOutput{

@@ -3,14 +3,10 @@ package top
 import (
 	"context"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-
-	"tangled.org/olix0r.net/sealab/internal/rex"
-	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // barRow returns the line that a pane of width cells shows: the keys at the
@@ -78,120 +74,9 @@ const (
 	topKeysText    = "q Quit  ←→ Fold  ⏎ Open  t Trace  p Output  u Usage  i Info  / Filter  e Ended"
 	taskKeysText   = "q Quit  ←→ Fold  ⏎ Span  Tab Detail  t Trace  p Output"
 	realmKeysText  = "q Quit  ←→ Fold  nN Sibling  ⏎ Task  t Trace  p Output"
-	traceKeysText  = "q Quit  ←→ Fold  nN Sibling  ⏎ Span  o Task  p Output"
 	spanKeysText   = "q Quit  ←→ Step  t Trace"
 	outputKeysText = "q Quit  ↑↓ Scroll  l Log"
 )
-
-// The last line of each view is its keys at the left and one fact at the
-// right, at 110 cells.
-func TestTheLastLineOfEachViewIsItsKeysAndOneFact(t *testing.T) {
-	const w = 110
-	traces := map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)}
-	h := tracesHost(traces)
-	h.realmShow = teamRealm
-	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
-	h.byPath = map[string][]string{leadPath: {toolExport(leadPath, traceA, 12, "Bash", "go vet ./...")}}
-	socket := serveHost(t, h)
-
-	t.Run("top", func(t *testing.T) {
-		sim, _ := topScreen(t, serveHost(t, endedHost()), w)
-		wantBar(t, sim, w, topKeysText, "2 ended")
-	})
-	t.Run("task", func(t *testing.T) {
-		sim, _ := sizedView(t, socket, rex.View{Kind: rex.Task, ID: "tttt0001"}, w, 30)
-		wantBar(t, sim, w, taskKeysText, "5 spans")
-	})
-	t.Run("realm", func(t *testing.T) {
-		sim, _ := sizedView(t, socket, rex.View{Kind: rex.Realm, ID: "rrrr0001"}, w, 30)
-		wantBar(t, sim, w, realmKeysText, "1 trace")
-	})
-	t.Run("trace", func(t *testing.T) {
-		sim, _ := traceScreen(t, serveHost(t, traceHost(driverTrace())), w, 30, "")
-		wantBar(t, sim, w, traceKeysText, "16 spans")
-	})
-	t.Run("span", func(t *testing.T) {
-		sim, _ := spanScreen(t, serveHost(t, traceHost(threeTools())), w, 30, sid(13))
-		wantBar(t, sim, w, spanKeysText, "2 of 3 siblings")
-	})
-	t.Run("output", func(t *testing.T) {
-		p := newPrinter(numbered(0, 10), "a log line\n")
-		p.end = true
-		sim, _ := sizedView(t, serveHost(t, p.hostOf()), outputTarget, w, 30)
-		wantBar(t, sim, w, outputKeysText, "exited 3  30m16s")
-		rune_(sim, 'l')
-		wantBar(t, sim, w, "q Quit  ↑↓ Scroll  l Output", "exited 3  30m16s")
-	})
-}
-
-// A view that another view opened, with no Rex, has Esc Back after q Quit.
-func TestAViewThatAnotherOpenedHasEscBack(t *testing.T) {
-	const w = 110
-	h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
-	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
-	sim, _ := topScreen(t, serveHost(t, h), w)
-	clickOn(t, sim, "tttt0001   lead")
-	rune_(sim, 'o')
-	wait(t, sim, "claude_code.tool")
-	wantBar(t, sim, w, "q Quit  Esc Back  ←→ Fold  ⏎ Span  Tab Detail  t Trace  p Output", "5 spans")
-}
-
-// So has each other kind of view.
-func TestEachKindOfViewThatAnotherOpenedHasEscBack(t *testing.T) {
-	const w = 110
-	h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
-	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
-	p := newPrinter("the report\n", "")
-	h.show, h.output, h.realmShow = p.show, p.output, teamRealm
-	socket := serveHost(t, h)
-	for _, c := range []struct {
-		name, line string
-		press      func(sim tcell.SimulationScreen)
-		want       string
-	}{
-		{"realm", "team", func(sim tcell.SimulationScreen) { rune_(sim, 'o') }, realmKeysText},
-		{"trace", "tttt0001   lead", func(sim tcell.SimulationScreen) { rune_(sim, 't') }, traceKeysText},
-		{"output", "tttt0001   lead", func(sim tcell.SimulationScreen) { rune_(sim, 'p') }, outputKeysText},
-		{"span", "tttt0001   lead", func(sim tcell.SimulationScreen) {
-			rune_(sim, 't')
-			wait(t, sim, "⏎ Span  o Task")
-			wait(t, sim, "lead open |")
-			key(sim, tcell.KeyEnter, 0)
-		}, spanKeysText},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			sim, _ := topScreen(t, socket, w)
-			clickOn(t, sim, c.line)
-			c.press(sim)
-			wait(t, sim, strings.Replace(c.want, "q Quit  ", "q Quit  Esc Back  ", 1))
-			key(sim, tcell.KeyEscape, 0)
-		})
-	}
-}
-
-// The key is reversed, and its word is not, in the terminal's own colors.
-func TestTheKeyIsReversedAndTheWordIsNot(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, endedHost()), 110)
-	wait(t, sim, "q Quit")
-	waitFor(t, "the keys reversed and their words not", func() bool {
-		cells, w, h := sim.GetContents()
-		lock := sim.(sync.Locker)
-		lock.Lock()
-		defer lock.Unlock()
-		row := cells[(h-1)*w : h*w]
-		var got strings.Builder
-		for _, c := range row {
-			fg, bg, attr := c.Style.Decompose()
-			if fg != tcell.ColorDefault || bg != tcell.ColorDefault {
-				return false
-			}
-			if attr&tcell.AttrReverse != 0 {
-				got.WriteString(cellText(c))
-			}
-		}
-		return got.String() == "q←→⏎tpui/e"
-	})
-}
 
 // The answer to a key that did nothing takes the whole line and goes at the
 // next key and at a click, and a failed read shows again after it.

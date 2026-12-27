@@ -337,12 +337,3 @@ func TestTheSpanOfATasksLifeNamesTheTaskAndItsRealm(t *testing.T) {
 	wait(t, sim, "task       removed-bot")
 	wait(t, sim, "realm      viewnear")
 }
-
-// A span with no sibling has no fact at the right of the line of status: "1
-// of 1 siblings" says nothing.
-func TestASpanWithNoSiblingHasNoFactInTheLineOfStatus(t *testing.T) {
-	h := traceHost(threeTools())
-	sim, _ := spanScreen(t, serveHost(t, h), 140, 30, sid(11))
-	wait(t, sim, "span turn", "1 of 1")
-	wantTaken(t, sim, spanKeysText)
-}

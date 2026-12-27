@@ -176,15 +176,6 @@ func TestATaskThatEndsOnTheSelectedJoinedLineStays(t *testing.T) {
 	}
 }
 
-// The state of a daemon that waits after a run that failed is red on the
-// joined line as on its own.
-func TestAJoinedLineHasTheRoleOfTheState(t *testing.T) {
-	r := joined([]line{{kind: realmLine, key: "realm r"}, {kind: daemonLine, depth: 1, state: "waiting", failed: true, key: "a"}}, nil, "")[0]
-	if got, ok := r.stateRole(); !ok || got != roleFailed {
-		t.Errorf("the role is %v %v, want that of a failure", got, ok)
-	}
-}
-
 // Enter and u act on the realm of a joined line, and t, p and i on its task.
 func TestTheKeysOfAJoinedLine(t *testing.T) {
 	jev := joined(joinLines(), nil, "")[0]

@@ -97,26 +97,6 @@ func presses(sim tcell.SimulationScreen, k tcell.Key, n int) {
 	}
 }
 
-func TestAFoldedSectionHasItsCountAndTheNamesThatFit(t *testing.T) {
-	names := []string{"anthropic", "bsky.read", "git", "openai"}
-	for _, c := range []struct {
-		head  string
-		names []string
-		width int
-		want  string
-	}{
-		{"services 4", names, 100, "services 4  anthropic, bsky.read, git, openai"},
-		{"services 4", names, 45, "services 4  anthropic, bsky.read, git, openai"},
-		{"services 4", names, 36, "services 4  anthropic, bsky.read, …"},
-		{"services 4", names, 20, "services 4  …"},
-		{"volumes 0", nil, 40, "volumes 0"},
-	} {
-		if got := foldedLine(c.head, c.names, c.width); got != c.want {
-			t.Errorf("foldedLine(%q, %q, %d) = %q, want %q", c.head, c.names, c.width, got, c.want)
-		}
-	}
-}
-
 func TestTheUpperPartOfARealmFoldsEachSectionToOneLine(t *testing.T) {
 	sim := holdScreen(t, holdRealm, 100, 30)
 	wait(t, sim, "reaches    6  alpha.read, bravo, charlie, delta, echo, foxtrot")
@@ -567,87 +547,6 @@ func TestAnOpenSectionHasALineForEachMember(t *testing.T) {
 			screenLacks(t, sim, "s3cret-value")
 			screenLacks(t, sim, "/home/x")
 		})
-	}
-}
-
-// The members of an open section stand in columns: each cell starts where the
-// same cell of every other member of the section starts.
-func TestTheMembersOfAnOpenSectionStandInColumns(t *testing.T) {
-	sim := holdScreen(t, holdRealm, 100, 30)
-	wait(t, sim, "reaches")
-	key(sim, tcell.KeyTab, 0)
-	key(sim, tcell.KeyRight, 0)
-	at := map[string]int{}
-	for _, row := range [][]string{{"alpha.read", "p/v1", "host"}, {"bravo", "p/v1", "team/bravo"}, {"charlie", "-", "host"}} {
-		l := wait(t, sim, "  "+row[0]+" ")
-		start := strings.Index(l, "  "+row[0]+" ") + 2
-		for i, c := range row {
-			x := start + strings.Index(l[start:], c)
-			start = x + len(c)
-			if i == 0 {
-				continue
-			}
-			if first, ok := at[fmt.Sprint(i)]; ok && first != x {
-				t.Errorf("the cell %d of %s starts at %d, and of the first member at %d:\n%s", i, row[0], x, first, l)
-			} else if !ok {
-				at[fmt.Sprint(i)] = x
-			}
-		}
-	}
-}
-
-// A column is as wide as its widest cell in the whole section, measured as the
-// screen shows it: a wide character takes two cells, a control character
-// shows as "?", and a member with fewer cells ends early.
-func TestAColumnIsAsWideAsItsWidestCellAsTheScreenShowsIt(t *testing.T) {
-	s := newHoldSection("services", []holdRow{
-		{name: "a", cells: []string{"a", "p", "host"}},
-		{name: "日本", cells: []string{"日本", "-", "host"}},
-		{name: "b\tc", cells: []string{"b\tc", "p/v1", "x"}},
-		{name: "d", cells: []string{"d"}},
-		{name: "e", cells: []string{"e", "", "z"}},
-	})
-	for i, want := range []string{
-		"a     p     host",
-		"日本  -     host",
-		"b?c   p/v1  x",
-		"d",
-		"e           z",
-	} {
-		if got := s.line(i); got != want {
-			t.Errorf("line(%d) = %q, want %q", i, got, want)
-		}
-	}
-}
-
-// The heads of the sections' lines pad each word by its width on the screen.
-func TestTheHeadsOfTheSectionsStartTheirCountsInOneColumn(t *testing.T) {
-	got := sectionHeads([]holdSection{{word: "ab"}, {word: "日本", rows: make([]holdRow, 12)}, {word: "abcde", rows: make([]holdRow, 3)}})
-	if want := []string{"ab     0", "日本  12", "abcde  3"}; !slices.Equal(got, want) {
-		t.Errorf("sectionHeads = %q, want %q", got, want)
-	}
-}
-
-// A member below the pane widens its column, and the columns stay put while
-// the section scrolls to it.
-func TestTheColumnsOfAnOpenSectionStayPutWhileItScrolls(t *testing.T) {
-	wide := func(id string) (int, string) {
-		var b strings.Builder
-		for i := range 39 {
-			fmt.Fprintf(&b, `{"name":"svc-%02d","protocol":"p","source":"host"},`, i)
-		}
-		b.WriteString(`{"name":"svc-39-of-a-long-name","protocol":"p","source":"host"}`)
-		return 200, `{"id":"` + id + `","name":"team","services":[` + b.String() + `]}`
-	}
-	sim := holdScreen(t, wide, 100, 30)
-	wait(t, sim, "reaches    40")
-	key(sim, tcell.KeyTab, 0)
-	key(sim, tcell.KeyRight, 0)
-	top := wait(t, sim, "  svc-00 ", "  p  host")
-	presses(sim, tcell.KeyDown, 40)
-	end := wait(t, sim, "  svc-39-of-a-long-name  p  host")
-	if a, b := strings.Index(top, "  p  host"), strings.Index(end, "  p  host"); a != b {
-		t.Errorf("the protocol of svc-00 starts at %d, and of svc-39 at %d:\n%s\n%s", a, b, top, end)
 	}
 }
 

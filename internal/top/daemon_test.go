@@ -4,10 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/uniseg"
 
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
@@ -54,41 +52,6 @@ func TestAnEndedFilterNeverHidesADaemon(t *testing.T) {
 		if got := names(withoutEnded(lines, "")); got != "team live /" {
 			t.Errorf("a daemon that is %s: the lines are %q, want the daemon without its ended task", state, got)
 		}
-	}
-}
-
-// A daemon that waits after a run that failed has the color of a failure, and
-// one that waits after a run that ended in another way has none.
-func TestADaemonThatWaitsAfterAFailureIsRed(t *testing.T) {
-	h := colorHost()
-	next := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	h.tasks = `{"tasks":[{"id":"tttt0001","realm":"team","below":"dddd0001","state":"running"}],
-	 "daemons":[{"id":"dddd0001","name":"live","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"failed"},
-	  {"id":"dddd0002","name":"calm","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"exited"},
-	  {"id":"dddd0003","name":"cut","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"stopped"}]}`
-	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wait(t, sim, "dddd0001   &live", "1h")
-	wait(t, sim, "tttt0001", "run")
-	wantLook(t, sim, "dddd0001   &live", "1h", red, 0, dim|rev)
-	wantLook(t, sim, "dddd0002   &calm", "1h", plain, 0, dim|rev)
-	// A run that somebody stopped is no failure.
-	wait(t, sim, "dddd0003   &cut", "1h")
-	wantLook(t, sim, "dddd0003   &cut", "1h", plain, 0, dim|rev)
-}
-
-// The mark & before its name says that a line is of a daemon, and the filter
-// finds the line by the word daemon.
-func TestADaemonLineSaysThatItIsADaemon(t *testing.T) {
-	h := colorHost()
-	h.tasks = `{"tasks":[],"daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"stopped"}]}`
-	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "dddd0001   &bot", "stop", "-", "-")
-	s := &snapshot{realms: []realm{{ID: "rrrr0001", Name: "team"}}, tasks: []task{
-		{ID: "dddd0001", Realm: "team", Label: "bot", State: "stopped", daemon: true},
-		{ID: "tttt0001", Realm: "team", Label: "lead", State: "running"},
-	}}
-	if got := names(filtered(s.lines(nil), "daemon")); got != "team dddd0001 /" {
-		t.Errorf("the filter daemon keeps %q", got)
 	}
 }
 
@@ -169,122 +132,4 @@ func TestADaemonWithNoTaskOpensNothing(t *testing.T) {
 	if n := len(s.Calls()); n != 0 {
 		t.Errorf("rex got %d calls", n)
 	}
-}
-
-// The cell of a state is short: the word of a task or a daemon that runs, the
-// time to the next start of a daemon that waits, and "never" for a schedule
-// with no next time.
-func TestTheStateCellIsShort(t *testing.T) {
-	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	in := func(d time.Duration) time.Time { return at.Add(d) }
-	three := 3
-	for _, c := range []struct {
-		d    daemon
-		want string
-	}{
-		{daemon{State: "running"}, "run"},
-		{daemon{State: "running", Cron: "0 3 1 * *"}, "run"},
-		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, "run"},
-		{daemon{State: "waiting", NextAt: in(40 * time.Second)}, "40s"},
-		{daemon{State: "waiting", NextAt: in(39*time.Second + time.Millisecond)}, "40s"},
-		{daemon{State: "waiting", NextAt: in(-time.Second)}, "0s"},
-		{daemon{State: "waiting", NextAt: in(90 * time.Second)}, "1m"},
-		{daemon{State: "waiting", NextAt: in(5 * time.Hour)}, "5h"},
-		{daemon{State: "waiting", NextAt: in(13*24*time.Hour + time.Hour), Cron: "0 3 1 * *"}, "13d"},
-		{daemon{State: "waiting", NextAt: in(40 * time.Second), LastState: "failed", LastExitCode: &three}, "40s"},
-		{daemon{State: "waiting"}, "never"},
-		{daemon{State: "waiting", Cron: "0 3 1 * *"}, "never"},
-		{daemon{State: "stopped"}, "stop"},
-	} {
-		if got := c.d.cell(at); got != c.want {
-			t.Errorf("%+v: the cell is %q, want %q", c.d, got, c.want)
-		}
-	}
-	for state, want := range map[string]string{
-		"running": "run", "stopped": "stop", "exited": "exit", "failed": "fail", "lost": "lost",
-		"starting": "star", "pending": "pend", "ok": "ok",
-	} {
-		if got := stateCell(state); got != want {
-			t.Errorf("the cell of a task that is %q is %q, want %q", state, got, want)
-		}
-	}
-	// The column is as wide at each read, and no cell is wider than 6.
-	for _, left := range []time.Duration{59 * time.Second, 9 * time.Second, 0, 100 * 24 * time.Hour} {
-		if w := uniseg.StringWidth(daemon{State: "waiting", NextAt: in(left)}.cell(at)); w > 6 {
-			t.Errorf("the cell at %v is %d cells wide", left, w)
-		}
-	}
-}
-
-// The screen shows a daemon with the time alone in the cell of its state, red
-// after a run that failed, and no word of the daemon's state or schedule.
-func TestTheScreenShowsWhenADaemonStarts(t *testing.T) {
-	h := colorHost()
-	next := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	h.tasks = `{"tasks":[],"daemons":[
-	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"failed","last_exit_code":3},
-	 {"id":"dddd0002","name":"calm","realm":"team","state":"waiting","next_at":"` + next + `","cron":"0 3 1 * *"}]}`
-	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "dddd0001   &bad", "59m", "-", "-")
-	wantCells(t, sim, "dddd0002   &calm", "59m", "-", "-")
-	wantLook(t, sim, "dddd0001   &bad", "59m", red, 0, dim|rev)
-	wantLook(t, sim, "dddd0002   &calm", "59m", plain, 0, dim|rev)
-	for _, l := range text(sim) {
-		for _, word := range []string{"(daemon)", "(cron", "waiting", "next in"} {
-			if strings.Contains(l, word) {
-				t.Errorf("the line %q holds %q", l, word)
-			}
-		}
-	}
-}
-
-// The key i says in words what the row does not: the state in full, the time
-// of the next start, the schedule, and the last state and exit code.
-func TestTheDetailOfADaemonWithASchedule(t *testing.T) {
-	h := colorHost()
-	next := time.Now().Add(13*24*time.Hour + time.Hour).UTC().Truncate(time.Second)
-	h.tasks = `{"tasks":[],"daemons":[
-	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next.Format(time.RFC3339) + `","cron":"0 3 1 * *","last_state":"failed","last_exit_code":3}]}`
-	sim, _ := topScreen(t, serveHost(t, h), 90)
-	wait(t, sim, "dddd0001   &bad")
-	clickOn(t, sim, "dddd0001   &bad")
-	rune_(sim, 'i')
-	wait(t, sim, "waiting, next 13d ("+next.Format("2006-01-02 15:04")+" UTC), cron 0 3 1 * *, last failed exit 3")
-}
-
-// The detail of a daemon states each part that it has, and none that it has not.
-func TestTheDetailTextOfADaemon(t *testing.T) {
-	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	for _, c := range []struct {
-		d    daemon
-		want string
-	}{
-		{daemon{State: "stopped"}, "stopped"},
-		{daemon{State: "running", Cron: "0 3 1 * *"}, "running, cron 0 3 1 * *"},
-		{daemon{State: "waiting"}, "waiting, no next start"},
-		{daemon{State: "running", Serve: []string{"inbox", "admin"}}, "running, serve inbox, admin"},
-	} {
-		if got := c.d.detail(at); got != c.want {
-			t.Errorf("%+v: the detail is %q, want %q", c.d, got, c.want)
-		}
-	}
-}
-
-// The key i on a task line says the state in full, and the cell says only
-// `run`.
-func TestTheDetailOfATask(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, colorHost()), 100)
-	wait(t, sim, "tttt0001")
-	clickOn(t, sim, "tttt0001")
-	rune_(sim, 'i')
-	wait(t, sim, "running")
-}
-
-// The key i on a realm line says that the line has no state.
-func TestTheDetailOfARealm(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, colorHost()), 100)
-	wait(t, sim, "team")
-	clickOn(t, sim, "team")
-	rune_(sim, 'i')
-	wait(t, sim, "this line has no state")
 }

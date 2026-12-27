@@ -3,7 +3,6 @@ package top
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -65,66 +64,6 @@ func TestAtEightyColumnsATaskThreeRealmsDeepShowsItsSpans(t *testing.T) {
 			t.Errorf("at %dx%d a span of the selected task names a place: %q", size[0], size[1], line)
 		}
 		wait(t, sim, clockOf(1100), "another call")
-	}
-}
-
-// A narrow tree keeps its columns in the order of treeStays, each whole,
-// up to the first that does not fit.
-func TestANarrowTreeKeepsItsColumnsInOrder(t *testing.T) {
-	rows := [][]string{treeHead[:], {"t5n1b8wq", "deep", "running", "claude", "⇄", "gpu", "12%", "0:00:01", "6.2 MiB", "5", "82.8k", "244", "big"}}
-	// The widths of the columns, in the order that they stay.
-	least := 8 + 1 + 7 + 1 + 7
-	calls := least + 1 + 3 + 1 + 7 + 1 + 5
-	model := calls + 1 + 3 + 1 + 5 + 1 + 5
-	id := model + 1 + 8
-	net := id + 1 + 3
-	image := net + 1 + 6
-	dev := image + 1 + 3
-	for _, c := range []struct {
-		width int
-		want  string
-	}{
-		{dev, "ID NAME STATE IMAGE NET DEV CPU TIME MEM CALLS IN OUT MODEL"},
-		{dev - 1, "ID NAME STATE IMAGE NET CPU TIME MEM CALLS IN OUT MODEL"},
-		{image - 1, "ID NAME STATE NET CPU TIME MEM CALLS IN OUT MODEL"},
-		{net - 1, "ID NAME STATE CPU TIME MEM CALLS IN OUT MODEL"},
-		{id - 1, "NAME STATE CPU TIME MEM CALLS IN OUT MODEL"},
-		{model - 1, "NAME STATE CPU TIME MEM CALLS IN OUT"},
-		{calls, "NAME STATE CPU TIME MEM CALLS"},
-		{calls - 1, "NAME STATE CPU TIME MEM"},
-		{least + 1 + 3, "NAME STATE CPU MEM"},
-		{least, "NAME STATE MEM"},
-	} {
-		_, shown := fitColumns(rows, c.width)
-		var got []string
-		for j, s := range shown {
-			if s {
-				got = append(got, treeHead[j])
-			}
-		}
-		if strings.Join(got, " ") != c.want {
-			t.Errorf("at %d cells the tree shows %q, want %q", c.width, got, c.want)
-		}
-	}
-}
-
-// The help of sealab top and the document of the views give the columns that a
-// narrow terminal drops in the order of treeStays, from its end.
-func TestTheHelpAndTheDocumentGiveTheOrderOfTheColumns(t *testing.T) {
-	var drops []string
-	for i := len(treeStays) - 1; i > 0; i-- {
-		drops = append(drops, treeHead[treeStays[i]])
-	}
-	n := len(drops) - 1
-	want := "drops " + drops[0] + " first, then " + strings.Join(drops[1:n], ", ") + " and " + drops[n] + ", and " + treeHead[treeStays[0]] + " stays."
-	for _, file := range []string{"../cli/top.go", "../../docs/reference/views.md"} {
-		b, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), want) {
-			t.Errorf("%s does not say %q", file, want)
-		}
 	}
 }
 

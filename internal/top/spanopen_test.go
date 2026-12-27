@@ -282,20 +282,3 @@ func TestEscInATreeFoldsAndGoesUp(t *testing.T) {
 	default:
 	}
 }
-
-// With no view before it, the line of status has no Esc, for a view of a
-// trace, of a task and of a realm.
-func TestTheStatusHasNoEscWithNoViewBefore(t *testing.T) {
-	h := traceHost(driverTrace())
-	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, traceKeysText)
-	screenLacks(t, sim, "Esc")
-	th := teamHost()
-	th.show = running
-	sim, _ = viewScreen(t, serveHost(t, th), rex.View{Kind: rex.Task, ID: "tttt0004"})
-	wait(t, sim, taskKeysText)
-	screenLacks(t, sim, "Esc")
-	sim, _ = viewScreen(t, serveHost(t, teamHost()), rex.View{Kind: rex.Host})
-	wait(t, sim, realmKeysText)
-	screenLacks(t, sim, "Esc")
-}

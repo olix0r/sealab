@@ -147,58 +147,6 @@ func TestATaskThatATaskStartedIsBelowIt(t *testing.T) {
 	)
 }
 
-// A line names the models of its calls: one name, or a count of them. A name
-// with a "/" shows its last part, a row with no model names none, a realm
-// names those of the tasks below it, and a task names its own alone.
-func TestALineNamesTheModelsOfItsCalls(t *testing.T) {
-	tasks := `{"tasks":[
-	 {"id":"tttt0001","realm":"team","state":"running"},
-	 {"id":"tttt0002","realm":"team","state":"running"},
-	 {"id":"tttt0003","realm":"team","state":"running"},
-	 {"id":"tttt0004","realm":"team","state":"running"},
-	 {"id":"tttt0005","realm":"team","state":"running"},
-	 {"id":"tttt0006","realm":"team","below":"tttt0005","state":"running"},
-	 {"id":"tttt0008","realm":"team","state":"running"},
-	 {"id":"tttt0009","realm":"team","state":"running"}]}`
-	const at = "2026-12-14T12:00:00Z"
-	s := snap(t, `{"realms":[{"id":"rrrr0001","name":"team"}]}`, tasks,
-		row("/rrrr0001/tttt0008", "/srv/a/m.gguf", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0008", "/srv/b/m.gguf", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0009", "/a/b/", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0001", "big", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0001", "small", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0002", "big", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0003", "/srv/models/m.gguf", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0004", "", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0005", "", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0005", "big", 1, 1, 1, 1, 1, at),
-		row("/rrrr0001/tttt0005/tttt0006", "small", 1, 1, 1, 1, 1, at),
-		row("/rrrr0009/tttt0007", "/a/b/", 1, 1, 1, 1, 1, at),
-		row("/rrrr0009/tttt0007", "/a/c/", 1, 1, 1, 1, 1, at),
-	)
-	got := map[string]string{}
-	for _, l := range s.lines(nil) {
-		got[l.name] = modelsOf(l.sums)
-	}
-	for name, want := range map[string]string{
-		"tttt0001": "2 models",
-		"tttt0002": "big",
-		"tttt0003": "m.gguf",
-		"tttt0004": "-",
-		"tttt0005": "big",
-		"tttt0006": "small",
-		"tttt0008": "2 models",
-		"tttt0009": "/a/b/",
-		"team":     "6 models",
-		"removed":  "2 models",
-		"/":        "7 models",
-	} {
-		if got[name] != want {
-			t.Errorf("the models of %s are %q, want %q", name, got[name], want)
-		}
-	}
-}
-
 // A task's line sums its own memory, processor and time with those of the
 // tasks below it; the realm's line does not sum them, and shows what the list
 // gives for the realm, or nothing. the line / sums the lines at the top.

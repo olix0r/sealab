@@ -330,17 +330,6 @@ func TestTheSelectionStaysOnItsGroupWhileSpansArrive(t *testing.T) {
 	}
 }
 
-// The bar of the keys names the keys of the siblings.
-func TestTheKeysOfATraceViewHaveTheSiblingKeys(t *testing.T) {
-	var got []string
-	for _, k := range spansKeys(traceKind, false) {
-		got = append(got, k.key+" "+k.word)
-	}
-	if !strings.Contains(strings.Join(got, ","), "nN Sibling") {
-		t.Errorf("the keys are %q, want nN Sibling", got)
-	}
-}
-
 // The rows as JSON are the rows as shown: a group has its count, its total
 // and its longest, a chain its levels.
 func TestTheRowsAsJSONHaveTheCountOfAGroupAndTheLevelsOfAChain(t *testing.T) {

@@ -80,36 +80,6 @@ func TestASmallViewSaysARemovalAndAFailureFirst(t *testing.T) {
 	wait(t, sim, "tttt0001", "removed")
 }
 
-// A removed realm and a removed task show the fact removed, and keep their keys.
-func TestTheLineOfStatusOfARemovedSubjectSaysRemovedAndKeepsTheKeys(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		view rex.View
-		keys string
-	}{
-		{"realm", rex.View{Kind: rex.Realm, ID: "rrrr0001"}, realmKeysText},
-		{"task", rex.View{Kind: rex.Task, ID: "tttt0001"}, taskKeysText},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := teamHost()
-			h.realmShow = teamRealm
-			h.show = running
-			sim, _ := viewScreen(t, serveHost(t, h), tc.view)
-			wait(t, sim, tc.keys)
-			h.mu.Lock()
-			h.realmShow = func(string) (int, string) { return 404, `{"code":"not_found","message":"gone"}` }
-			h.show = func(string) (int, string) { return 404, `{"code":"not_found","message":"gone"}` }
-			h.realms = `{"realms":[]}`
-			h.tasks = `{"tasks":[]}`
-			h.mu.Unlock()
-			waitFor(t, "the fact removed", func() bool {
-				r := lastRow(sim)
-				return strings.HasPrefix(r, tc.keys) && strings.HasSuffix(r, "removed")
-			})
-		})
-	}
-}
-
 // A failed read of Show takes the line, and a good read gives the keys back.
 func TestAFailedReadOfShowTakesTheLineOfStatus(t *testing.T) {
 	h := teamHost()

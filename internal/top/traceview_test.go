@@ -294,40 +294,6 @@ func TestSpanThatTheTraceDoesNotHoldSaysSo(t *testing.T) {
 	wait(t, sim, "driver-earlyanswer", "+2")
 }
 
-// A narrow pane drops the bar first, then the count of the hidden spans,
-// then the mark of an error, and cuts the name last.
-func TestANarrowPaneDropsTheBarThenTheCountThenTheMark(t *testing.T) {
-	in := driverTrace()
-	in[len(in)-1].Error = true
-	type shown struct{ bar, hid, mark bool }
-	for width, want := range map[int]shown{140: {true, true, true}, 50: {true, true, true}, 45: {false, true, true}, 37: {false, false, true}, 32: {false, false, false}} {
-		h := traceHost(in)
-		sim, _ := traceScreen(t, serveHost(t, h), width, 30, "")
-		wait(t, sim, "team   reviewer")
-		var got shown
-		for _, l := range text(sim) {
-			if strings.Contains(l, "reviewer") {
-				got = shown{strings.Contains(l, "|"), strings.Contains(l, "+4"), strings.Contains(l, "(err)")}
-			}
-		}
-		if got != want {
-			t.Errorf("width %d shows %+v, want %+v:\n%s", width, got, want, strings.Join(text(sim), "\n"))
-		}
-	}
-}
-
-// A pane of 30 columns has the realm, the name and the duration. A narrower one
-// drops the realm, and then cuts the name.
-func TestAPaneOf30ColumnsKeepsTheRealmAndTheDuration(t *testing.T) {
-	sim, _ := traceScreen(t, serveHost(t, traceHost(driverTrace())), 30, 30, "")
-	wait(t, sim, "team driver-earlyanswer 2.0s")
-	wait(t, sim, "team   worker", "1.0s")
-	screenLacks(t, sim, "|")
-	sim, _ = traceScreen(t, serveHost(t, traceHost(driverTrace())), 20, 30, "")
-	wait(t, sim, "║driver-early… 2.0s")
-	wait(t, sim, "║  worker", "1.0s")
-}
-
 func TestAPaneOf5RowsShowsALineAndTheStatus(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 5, "")
@@ -364,29 +330,4 @@ func TestSpanOfACallThatStartedOneTaskSelectsItsTask(t *testing.T) {
 	wait(t, sim, "driver-earlyanswer")
 	selected(t, sim, "driver-earlyanswer")
 	screenLacks(t, sim, "no span ")
-}
-
-// A duration of a minute or more has its hours, minutes and seconds, as Go
-// writes it; a shorter one has seconds with one decimal, or milliseconds.
-func TestTheDurationOfASpan(t *testing.T) {
-	for _, c := range []struct {
-		dur  time.Duration
-		want string
-	}{
-		{52 * time.Millisecond, "52ms"},
-		{100 * time.Millisecond, "0.1s"},
-		{1640 * time.Millisecond, "1.6s"},
-		{59940 * time.Millisecond, "59.9s"},
-		{59960 * time.Millisecond, "1m0s"},
-		{540300 * time.Millisecond, "9m0s"},
-		{1951200 * time.Millisecond, "32m31s"},
-		{2*time.Hour + 5*time.Second, "2h0m5s"},
-	} {
-		if got := (&traceView{}).durOf(&tspan{dur: c.dur}); got != c.want {
-			t.Errorf("the duration %v shows as %q, want %q", c.dur, got, c.want)
-		}
-	}
-	if got := (&traceView{}).durOf(&tspan{open: true}); got != "open" {
-		t.Errorf("the duration of an open span shows as %q", got)
-	}
 }

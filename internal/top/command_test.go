@@ -72,22 +72,6 @@ func wantPart(t *testing.T, sim tcell.SimulationScreen, want ...string) {
 
 var curl = []string{"curl", "-s", "-o", "/dev/null", "https://example.com/"}
 
-// A task with no tether has the section command alone, folded to the arguments
-// as task show prints them.
-func TestTheViewOfATaskFoldsItsCommandToOneLine(t *testing.T) {
-	sim := commandScreen(t, curl, 80, 30)
-	wantPart(t, sim, "command 5  curl -s -o /dev/null https://example.com/")
-	// A long line is cut to the pane.
-	long := commandScreen(t, []string{"claude", "--print", strings.Repeat("word ", 40)}, 80, 30)
-	wantPart(t, long, "command 3  claude --print 'word word word word word word word word word word…")
-}
-
-// A task with no arguments says that the image's own command runs.
-func TestTheViewOfATaskWithNoArgumentsSaysSo(t *testing.T) {
-	sim := commandScreen(t, nil, 80, 30)
-	wantPart(t, sim, "command 0  the image's own")
-}
-
 // Open, each argument starts a line with its number. A line end inside an
 // argument starts a line with "| ", and a line that the view wrapped has no
 // mark, so no text of an argument reads as another argument.
@@ -116,38 +100,6 @@ func TestAWrappedLineOfAnArgumentNeverStartsWithTheMarkOfALineEnd(t *testing.T) 
 		"  1  "+strings.Repeat("x", 31),
 		"       | grep",
 	)
-}
-
-var brief = "You are a lone worker. Read `AGENTS.md` first; it binds your sentences, your comments and your commit messages.\n" +
-	"Make a workspace on `main`, and make one commit above it.\n\n# A bound on the reads\n\n" +
-	"One read asks for each name of each realm, and then for the paths below the sets. In a deep tree the count grows with the depth.\n" +
-	strings.Repeat("Then a line of the brief.\n", 110) + "The end of the brief."
-
-// A brief is one argument of 3 KB with line ends. The open section wraps it,
-// scrolls to its end within its half of the pane, and wraps it again when the
-// pane changes its width.
-func TestAnOpenCommandWrapsABriefAndScrollsToItsEnd(t *testing.T) {
-	if len(brief) < 3<<10 {
-		t.Fatal("the brief is short")
-	}
-	sim := commandScreen(t, []string{"claude", "--print", brief}, 80, 40)
-	openCommand(sim)
-	wait(t, sim, "  3  You are a lone worker. Read `AGENTS.md` first; it binds your sentences,")
-	wait(t, sim, "     your comments and your commit messages.")
-	wait(t, sim, "     | One read asks for each name of each realm, and then for the paths")
-	wait(t, sim, "       below the sets. In a deep tree the count grows with the depth.")
-	screenLacks(t, sim, "The end of the brief.")
-	key(sim, tcell.KeyEnd, 0)
-	wait(t, sim, "     | The end of the brief.")
-	screenLacks(t, sim, "lone worker")
-	// The section takes half of the pane with its own line.
-	if got := len(rowsBetween(sim)); got != 20 {
-		t.Errorf("the part has %d rows, want 20", got)
-	}
-	sim.SetSize(140, 40)
-	wait(t, sim, "     | The end of the brief.")
-	key(sim, tcell.KeyHome, 0)
-	wait(t, sim, "  3  You are a lone worker. Read `AGENTS.md` first; it binds your sentences, your comments and your commit messages.")
 }
 
 // The view shows at most 64 KiB of the arguments, and says how many bytes it

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/tview"
 
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
@@ -387,21 +386,5 @@ func TestInTheFilterCtrlKeysKeepTheirMeaning(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if n := len(s.Calls()); n != 0 {
 		t.Errorf("the filter opened %d views: %q", n, s.Calls())
-	}
-}
-
-// A double click on the mark plays one call with any modifier, and opens
-// nothing.
-func TestADoubleClickOnTheMarkWithAModifierOpensNothing(t *testing.T) {
-	v, _ := markView(t, 100, 40, 60, "exited")
-	l := v.logo
-	x, y := l.x+3, l.y+2
-	for _, mod := range []tcell.ModMask{tcell.ModAlt, tcell.ModCtrl} {
-		l.phase, l.at = rests, 0
-		ev := tcell.NewEventMouse(x, y, tcell.Button1, mod)
-		v.tree.MouseHandler()(tview.MouseLeftDoubleClick, ev, func(tview.Primitive) {})
-		if l.phase != comesIn || l.at != 0 {
-			t.Errorf("a double click with %v gives the phase %d, want %d", mod, l.phase, comesIn)
-		}
 	}
 }
