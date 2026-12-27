@@ -44,6 +44,21 @@ An update without Nix has these steps, in the directory of the checkout.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
 
+## 2026-12-27: `agy` can call for an image through sealab
+
+### New
+
+The service `sealab-svc-antigravity` and the kind `antigravity` of the proxy pass one more call, `/v1internal:generateContent`, at the endpoint `GenerateContent`.
+`agy` makes that call for its tool `generate_image`, which got a 404 of the proxy until now.
+A realm that holds the service can then make images on your account.
+The agent `sealab` of the task image does not have the tool: a task that wants an image brings an agent definition that names `generate_image`.
+Nobody has yet seen Google answer this call for a login that the service holds.
+
+### Do
+
+Build and install both images again, that of the service and that of the tasks: the proxy is in the task image.
+With one of the two alone, the call still gets a 404.
+
 ## 2026-12-27: a task gets no account and no mount that its image did not ask for
 
 ### New

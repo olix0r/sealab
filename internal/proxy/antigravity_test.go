@@ -20,13 +20,14 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The five calls of agy, written out and not taken from the table.
-var theFiveCalls = []struct{ path, endpoint, query string }{
+// The calls of agy that the proxy serves, written out and not taken from the table.
+var theCalls = []struct{ path, endpoint, query string }{
 	{"/v1internal:loadCodeAssist", "LoadCodeAssist", ""},
 	{"/v1internal:fetchAvailableModels", "FetchAvailableModels", ""},
 	{"/v1internal:fetchAdminControls", "FetchAdminControls", ""},
 	{"/v1internal:fetchUserInfo", "FetchUserInfo", ""},
 	{"/v1internal:streamGenerateContent", "StreamGenerateContent", "?alt=sse"},
+	{"/v1internal:generateContent", "GenerateContent", ""},
 }
 
 func TestTheTableHoldsTheKindAntigravity(t *testing.T) {
@@ -35,12 +36,12 @@ func TestTheTableHoldsTheKindAntigravity(t *testing.T) {
 		t.Fatal("the table has no kind antigravity")
 	}
 	var calls []Call
-	for _, c := range theFiveCalls {
+	for _, c := range theCalls {
 		calls = append(calls, Call{Path: c.path, Endpoint: c.endpoint})
 	}
 	if k.Protocol != "google.com/antigravity/v1" || k.DefaultService != "antigravity" ||
 		k.ServiceVar() != "SEALAB_PROXY_ANTIGRAVITY_SERVICE" || k.Network != "tcp" || k.Address != "127.0.0.1:11812" ||
-		k.Warmup != "" || len(k.Calls) != 5 {
+		k.Warmup != "" || len(k.Calls) != len(theCalls) {
 		t.Fatalf("the kind: %+v", k)
 	}
 	for i, c := range calls {
@@ -53,7 +54,7 @@ func TestTheTableHoldsTheKindAntigravity(t *testing.T) {
 func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *testing.T) {
 	rl := &realm{}
 	client, _, _ := proxyKind(t, rl, "antigravity", linker.StillTimeout, nil)
-	for _, c := range theFiveCalls {
+	for _, c := range theCalls {
 		resp, err := client.Post("http://localhost"+c.path+c.query, "application/json", strings.NewReader(`{"model":"m"}`))
 		if err != nil {
 			t.Fatal(err)
@@ -65,10 +66,10 @@ func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *tes
 		}
 	}
 	seen := rl.seen()
-	if len(seen) != 5 {
-		t.Fatalf("the realm saw %d requests, want 5", len(seen))
+	if len(seen) != len(theCalls) {
+		t.Fatalf("the realm saw %d requests, want %d", len(seen), len(theCalls))
 	}
-	for i, c := range theFiveCalls {
+	for i, c := range theCalls {
 		if want := "/antigravity/" + c.endpoint + c.query; seen[i].method != http.MethodPost || seen[i].uri != want {
 			t.Errorf("the realm saw %s %s, want POST %s", seen[i].method, seen[i].uri, want)
 		}
@@ -77,7 +78,7 @@ func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *tes
 		{http.MethodGet, "/v1internal:loadCodeAssist"},
 		{http.MethodPost, "/v1internal:loadCodeAssist/"},
 		{http.MethodPost, "/v1internal:LoadCodeAssist"},
-		{http.MethodPost, "/v1internal:generateContent"},
+		{http.MethodPost, "/v1internal:countTokens"},
 		{http.MethodPost, "/v1internal:listExperiments"},
 		{http.MethodPost, "/v1internal"},
 		{http.MethodPost, "/v1internal%3AloadCodeAssist"},
@@ -93,20 +94,20 @@ func TestEachCallOfTheKindAntigravityReachesItsEndpointAndNothingElseDoes(t *tes
 		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("%s %s: %d", r.method, r.path, resp.StatusCode)
 		} else if r.method != http.MethodHead {
-			if typ, _, message := readGoogle(t, body); typ != "NOT_FOUND" || !strings.Contains(message, "POST /v1internal:loadCodeAssist, /v1internal:fetchAvailableModels, /v1internal:fetchAdminControls, /v1internal:fetchUserInfo, /v1internal:streamGenerateContent") {
+			if typ, _, message := readGoogle(t, body); typ != "NOT_FOUND" || !strings.Contains(message, "POST /v1internal:loadCodeAssist, /v1internal:fetchAvailableModels, /v1internal:fetchAdminControls, /v1internal:fetchUserInfo, /v1internal:streamGenerateContent, /v1internal:generateContent") {
 				t.Errorf("%s %s: %q", r.method, r.path, body)
 			}
 		}
 	}
-	if n := len(rl.seen()); n != 5 {
-		t.Errorf("the realm socket got %d requests, want 5", n)
+	if n := len(rl.seen()); n != len(theCalls) {
+		t.Errorf("the realm socket got %d requests, want %d", n, len(theCalls))
 	}
 }
 
-// The five calls go through the address of the proxy, a stand-in of the realm
+// The calls go through the address of the proxy, a stand-in of the realm
 // socket that hands each call to the service, and the service, to a stand-in
 // of the provider, which records what arrives.
-func TestTheFiveCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) {
+func TestTheCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) {
 	var mu sync.Mutex
 	type arrived struct {
 		method, uri, body string
@@ -119,7 +120,7 @@ func TestTheFiveCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) 
 		mu.Lock()
 		got = append(got, arrived{r.Method, r.RequestURI, string(b), r.Header.Clone()})
 		mu.Unlock()
-		if strings.Contains(r.URL.Path, "stream") {
+		if strings.Contains(r.URL.Path, ":stream") {
 			w.Header().Set("Content-Type", "text/event-stream")
 			io.WriteString(w, event)
 			return
@@ -154,7 +155,7 @@ func TestTheFiveCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) 
 	})}
 	client, _, _ := proxyKind(t, rl, "antigravity", linker.StillTimeout, nil)
 
-	for _, c := range theFiveCalls {
+	for _, c := range theCalls {
 		req, _ := http.NewRequest(http.MethodPost, "http://localhost"+c.path+c.query, strings.NewReader(`{"call":"`+c.endpoint+`"}`))
 		req.Header.Set("Authorization", "Bearer "+placeholder)
 		req.Header.Set("X-Goog-Api-Key", "caller-key")
@@ -177,10 +178,10 @@ func TestTheFiveCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) 
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != 5 {
-		t.Fatalf("the provider got %d requests, want 5", len(got))
+	if len(got) != len(theCalls) {
+		t.Fatalf("the provider got %d requests, want %d", len(got), len(theCalls))
 	}
-	for i, c := range theFiveCalls {
+	for i, c := range theCalls {
 		r := got[i]
 		if r.method != "POST" || r.uri != c.path+c.query || r.body != `{"call":"`+c.endpoint+`"}` {
 			t.Errorf("the provider got %s %s %q", r.method, r.uri, r.body)
@@ -212,7 +213,7 @@ func TestTheFiveCallsReachTheProviderThroughTheProxyAndTheService(t *testing.T) 
 	if typ, _, message := readGoogle(t, b); resp.StatusCode != 401 || typ != "UNAUTHENTICATED" || !strings.Contains(message, "stale") || len(notes.Lines()) != 0 {
 		t.Errorf("the client got %d %q, notes %q", resp.StatusCode, b, notes.Lines())
 	}
-	if len(got) != 5 {
+	if len(got) != len(theCalls) {
 		t.Errorf("a stale login reached the provider: %d requests", len(got))
 	}
 }

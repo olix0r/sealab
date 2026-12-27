@@ -136,7 +136,7 @@ func startProvider(t *testing.T, upstream string, maxCalls int, provider inferen
 	return &instance{key: key, socket: servicetest.Listen(t, service.Handler(s.Services()...)), log: log, svc: s}
 }
 
-// the five endpoints, with the path that the provider has for each, and the
+// the six endpoints, with the path that the provider has for each, and the
 // query that its call has.
 var endpoints = []struct{ name, path, query string }{
 	{"LoadCodeAssist", "/v1internal:loadCodeAssist", ""},
@@ -144,6 +144,7 @@ var endpoints = []struct{ name, path, query string }{
 	{"FetchAdminControls", "/v1internal:fetchAdminControls", ""},
 	{"FetchUserInfo", "/v1internal:fetchUserInfo", ""},
 	{"StreamGenerateContent", "/v1internal:streamGenerateContent", "?alt=sse"},
+	{"GenerateContent", "/v1internal:generateContent", ""},
 }
 
 func (in *instance) callURL(t *testing.T, ctx context.Context, url string, header http.Header, body string) *http.Response {
@@ -303,10 +304,13 @@ func TestOnlyTheStreamTakesAQueryAndOnlyAltSse(t *testing.T) {
 		{"FetchAvailableModels", "?access_token=t", false},
 		{"FetchAdminControls", "?x=1", false},
 		{"FetchUserInfo", "?x=1", false},
+		{"GenerateContent", "?alt=sse", false},
+		{"GenerateContent", "?key=k", false},
 		{"LoadCodeAssist", "", true},
 		{"FetchAvailableModels", "", true},
 		{"FetchAdminControls", "", true},
 		{"FetchUserInfo", "", true},
+		{"GenerateContent", "", true},
 	} {
 		before := len(got())
 		resp := in.callURL(t, context.Background(), "http://sealab/main.antigravity/"+c.endpoint+c.query, agyHeaders(), "{}")
@@ -696,6 +700,36 @@ func TestTheStreamStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
 	}
 }
 
+// The answer of generateContent is one object, and the reader takes it at its
+// end, with no event before it.
+func TestAPlainAnswerStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
+	const body = `{"response":{"candidates":[],"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":30,"cachedContentTokenCount":40,"candidatesTokenCount":9,"thoughtsTokenCount":5},"modelVersion":"gemini-3.8-flash"}}`
+	in := start(t, answerWith(t, "application/json", body).URL, loginFile(testToken, time.Hour))
+	resp := in.call(t, "GenerateContent", agyHeaders(), "{}")
+	b, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || string(b) != body {
+		t.Fatalf("status %d, the body is %q, %v", resp.StatusCode, b, err)
+	}
+	facts, err := service.ReadFacts(resp.Trailer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parts []string
+	for _, f := range facts {
+		parts = append(parts, f.Key+"="+f.Value)
+	}
+	if got := strings.Join(parts, ","); got != wantFacts {
+		t.Errorf("the trailer is %q, want %q", got, wantFacts)
+	}
+	log := waitLog(t, in)
+	for _, part := range strings.Split(wantFacts, ",") {
+		if !strings.Contains(log, part) {
+			t.Errorf("the line lacks %s: %s", part, log)
+		}
+	}
+}
+
 func TestTheOtherFourCallsStateNoCountAndTheLineSaysWhy(t *testing.T) {
 	// The answers hold a usage, which is no count of a model call.
 	srv := answerWith(t, "application/json", `{"response":{"usageMetadata":{"promptTokenCount":1},"modelVersion":"m"}}`)
@@ -779,10 +813,10 @@ func TestAnErrorOfTheProviderPassesWithItsStatusAndItsBody(t *testing.T) {
 	}
 }
 
-func TestTheDescriptionStatesTheProtocolAndTheFiveEndpoints(t *testing.T) {
+func TestTheDescriptionStatesTheProtocolAndTheSixEndpoints(t *testing.T) {
 	in := start(t, "http://127.0.0.1:1", loginFile(testToken, time.Hour))
 	d := servicetest.Check(t, service.Handler(in.svc.Services()...), "main.antigravity")
-	if d.Protocol != "google.com/antigravity/v1" || len(d.Endpoints) != 5 {
+	if d.Protocol != "google.com/antigravity/v1" || len(d.Endpoints) != 6 {
 		t.Fatalf("the description is %+v", d)
 	}
 	var names []string
@@ -806,6 +840,19 @@ func TestTheDescriptionStatesTheProtocolAndTheFiveEndpoints(t *testing.T) {
 				t.Errorf("the description of FetchUserInfo lacks %q", want)
 			}
 		}
+	}
+	for _, e := range d.Endpoints {
+		if e.Name != "GenerateContent" {
+			continue
+		}
+		for _, want := range []string{"generate_image", "one JSON object and no stream", "response.usageMetadata", "response.modelVersion"} {
+			if !strings.Contains(e.Description, want) {
+				t.Errorf("the description of GenerateContent lacks %q", want)
+			}
+		}
+	}
+	if want := "from the answers of StreamGenerateContent and GenerateContent"; !strings.Contains(d.Description, want) {
+		t.Errorf("the description of the service lacks %q", want)
 	}
 	// Who calls by hand reads why the provider refuses.
 	for _, want := range []string{"403", "agy did not make", "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT"} {
@@ -842,7 +889,7 @@ func TestTheProviderIsTheOneOriginAndHasTheLoginAsItsOnlyCredential(t *testing.T
 	for _, e := range p.Endpoints {
 		paths = append(paths, e.Path)
 	}
-	want := []string{"/v1internal:loadCodeAssist", "/v1internal:fetchAvailableModels", "/v1internal:fetchAdminControls", "/v1internal:fetchUserInfo", "/v1internal:streamGenerateContent"}
+	want := []string{"/v1internal:loadCodeAssist", "/v1internal:fetchAvailableModels", "/v1internal:fetchAdminControls", "/v1internal:fetchUserInfo", "/v1internal:streamGenerateContent", "/v1internal:generateContent"}
 	if !slices.Equal(paths, want) {
 		t.Errorf("the paths are %v, want %v", paths, want)
 	}

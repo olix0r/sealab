@@ -123,14 +123,14 @@ The service gives the reader the bytes of each part after it wrote them to the c
 The reader does no I/O, holds no body and no event, and keeps only the values at its paths, each up to 4 KiB.
 A larger value gives no count, and so does a panic of the reader.
 The answer is a stream when its `Content-Type` has the media type `text/event-stream`.
-The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic and the Jev service and for `Messages` of the llama service, none for `Decide` of the llama service and for the Tinker service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
+The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic and the Jev service and for `Messages` of the llama service, none for `Decide` of the llama service and for the Tinker service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` and `GenerateContent` of the Antigravity service.
 The reader takes `usage` and `model` at these places, and nothing else:
 
 - Messages, a plain answer: the top of the answer. A stream: `message.usage` and `message.model` of `message_start`, then `usage` of each `message_delta`.
   For each kind of token the last value that is not null replaces the one before it, and nothing is added up.
   The output of `message_start` is no fact.
 - Responses, a plain answer: the top of the answer. A stream: `response.usage` and `response.model` of `response.completed` alone.
-- Gemini, a stream: `response.usageMetadata` and `response.modelVersion` of each event.
+- Gemini, a plain answer: `response.usageMetadata` and `response.modelVersion` of the answer. A stream: the same members of each event.
   Each event can state the usage so far: the last value of a member holds, and nothing is added up over events.
   Google leaves out a member that is 0, so a sum is stated when one of its members is.
   The input is `promptTokenCount` plus `toolUsePromptTokenCount`, the cache read is `cachedContentTokenCount`, which `promptTokenCount` holds already, and the output is `candidatesTokenCount` plus `thoughtsTokenCount`.
@@ -372,7 +372,7 @@ The steps of a login, the unit that renews it and its timer are at the end of th
 - The command is `sealab-svc-antigravity --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
   `--key` names the login file that `agy` writes.
-- The service states `google.com/antigravity/v1`, and has the five endpoints of the kind `antigravity` in the table of `docs/reference/agents.md`, "The proxy".
+- The service states `google.com/antigravity/v1`, and has the six endpoints of the kind `antigravity` in the table of `docs/reference/agents.md`, "The proxy".
   Each goes to the path of that table at `https://daily-cloudcode-pa.googleapis.com`, the one origin of the service.
   `StreamGenerateContent` takes exactly the query `alt=sse`, and each other endpoint takes none.
   The body and the answer are the provider's, and the service reads no body.
@@ -407,15 +407,17 @@ The steps of a login, the unit that renews it and its timer are at the end of th
   | 504 | `DEADLINE_EXCEEDED` |
 
   The proxy's own errors have the same form, with `NOT_FOUND` for its 404.
-- The service reads the count of tokens in the Gemini form, for `StreamGenerateContent` alone (see "The count of tokens").
+- The service reads the count of tokens in the Gemini form, for `StreamGenerateContent` and `GenerateContent` (see "The count of tokens").
   The other four calls state no count, and their line says so with the fixed text of an unknown form.
 - The record is as for an account login: the line names `credential=account`, takes no request id from the provider, and holds no token, no part of one, no address of a person and no member of the login.
+- `GenerateContent` is the call that `agy` makes for its tool `generate_image`.
+  `agy` 1.6.1, seen against a stand-in, sends it with no query, and saves the image of an answer that is one JSON object.
 - `FetchUserInfo` is the call that `agy` makes for a check of the account, with the body `{"project":"NAME"}`.
   The service serves it, because a refusal of it ended the turn of `agy` with "Eligibility check failed".
   A task can read the answer of the provider, which may hold facts of the account.
 - The service reads no body, so it does not stop a tool of the provider's own that a body asks for, such as a search of the web.
 
-The kind `antigravity` of the proxy serves the five paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
+The kind `antigravity` of the proxy serves the six paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
 
 ##### The steps of a login of the service's own
 

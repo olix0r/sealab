@@ -20,10 +20,11 @@ const (
 	// CountResponses is the form of the OpenAI Responses API. The input
 	// holds the cached tokens already.
 	CountResponses
-	// CountGemini is the form of Google's streamGenerateContent with the
-	// query alt=sse, and of the Antigravity CLI's call. Each event states the
-	// usage so far in response.usageMetadata. Google leaves out a member that
-	// is 0.
+	// CountGemini is the form of the Antigravity CLI's calls of Google's
+	// streamGenerateContent with the query alt=sse, and of generateContent.
+	// Each event of the stream states the usage so far in
+	// response.usageMetadata, and the one object of a plain answer states it
+	// at the same place. Google leaves out a member that is 0.
 	CountGemini
 )
 

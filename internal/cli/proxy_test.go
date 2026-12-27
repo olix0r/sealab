@@ -48,7 +48,7 @@ func TestProxyHelpIsItsOwn(t *testing.T) {
 		}
 	}
 	words := strings.Join(strings.Fields(out), " ")
-	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "call GET /api/v1/get_server_capabilities, endpoint GetServerCapabilities", "call GET /api/v1/samplers/ID, endpoint Samplers with the query id=ID", "A variable that is empty is not set", "The entry point of the agent image requires no kind", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
+	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "call /v1internal:generateContent, endpoint GenerateContent", "call GET /api/v1/get_server_capabilities, endpoint GetServerCapabilities", "call GET /api/v1/samplers/ID, endpoint Samplers with the query id=ID", "A variable that is empty is not set", "The entry point of the agent image requires no kind", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
 		if !strings.Contains(words, s) {
 			t.Errorf("the help lacks %q", s)
 		}

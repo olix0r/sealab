@@ -1,5 +1,5 @@
 // Package antigravity is the Antigravity CLI's backend as a provider of the
-// inference service: the five calls that agy makes of Google's Cloud Code
+// inference service: six of the calls that agy makes of Google's Cloud Code
 // endpoint, with the access token of a login of a consumer account. Package
 // inference holds the rest of the service, and the command
 // sealab-svc-antigravity serves it.
@@ -31,6 +31,7 @@ const (
 	FetchAdminControls    = "FetchAdminControls"
 	FetchUserInfo         = "FetchUserInfo"
 	StreamGenerateContent = "StreamGenerateContent"
+	GenerateContent       = "GenerateContent"
 )
 
 // Protocol is the reference of the protocol that a service speaks to its
@@ -56,12 +57,12 @@ const (
 	stillness   = 11 * time.Minute
 )
 
-const serviceProse = "The inference service passes each call of the Antigravity CLI, agy, to the Cloud Code endpoint of Google, a model provider, " +
+const serviceProse = "The inference service passes six of the calls of the Antigravity CLI, agy, to the Cloud Code endpoint of Google, a model provider, " +
 	"with the access token of the login that this service holds. A call carries no credential: the service removes every credential that a call carries, and sets its own. " +
 	"Each service has a login of its own, so that a realm draws on the account of the service that it holds. " +
 	"Google was seen to answer 403 to a call that agy did not make, such as a call by hand of FetchAvailableModels, and an answer of LoadCodeAssist named the reason GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT. " +
 	"The service writes one line for each call, with the caller's realm path, to a log that only the operator reads. " +
-	"It reads the count of tokens from the answer of the call of the model and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
+	"It reads the count of tokens from the answers of StreamGenerateContent and GenerateContent and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
 
 // common is the text that every endpoint states.
 const common = "The body and the answer are those of the provider, which publishes no definition of them, and in no format of sealab's. " +
@@ -96,6 +97,10 @@ const (
 		"The call has exactly the query alt=sse: a call with another query, or none, gets 400. " +
 		"The answer is a stream of server-sent events that passes as the provider sends it, and each event states the usage so far. " + common +
 		"The service states the count of tokens from the last value of each member of response.usageMetadata, and the model from response.modelVersion."
+	generateContentProse = "Passes one call of the provider's generateContent, which agy makes for its tool generate_image. " +
+		"The answer is one JSON object and no stream. " +
+		noQueryProse + common +
+		"The service states the count of tokens from response.usageMetadata, and the model from response.modelVersion."
 )
 
 // Provider returns the Antigravity backend as the provider of a service, with
@@ -130,6 +135,7 @@ func Provider(now func() time.Time) inference.Provider {
 			call(FetchUserInfo, "/v1internal:fetchUserInfo", fetchUserInfoProse, inference.NoQuery, 0),
 			call(StreamGenerateContent, "/v1internal:streamGenerateContent", streamGenerateContentProse,
 				func(raw string) bool { return raw == "alt=sse" }, inference.CountGemini),
+			call(GenerateContent, "/v1internal:generateContent", generateContentProse, inference.NoQuery, inference.CountGemini),
 		},
 		RequestID:   "X-Goog-Request-Id",
 		HeadTimeout: headTimeout,
