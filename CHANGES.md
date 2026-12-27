@@ -9,6 +9,15 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: the Linker bounds the calls that a realm makes in a second
+
+### New
+
+The tasks of one realm together make 10,000 calls at once, and 1,000 a second after that.
+A call above that waits until its turn, and is not refused.
+The bound of 256 open calls of a socket, which counts the calls that wait, can still refuse a call.
+The bound holds against a careless program, and not against one that tries: it does not slow those refusals, and a client that keeps 256 calls open draws them at any rate.
+
 ## 2026-12-27: a realm takes a bound on the live realms and tasks below it
 
 ### New

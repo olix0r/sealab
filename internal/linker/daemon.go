@@ -48,8 +48,8 @@ const (
 	daemonStopped  = "stopped"
 )
 
-// clock is the time of a task's start and end and of a daemon's waits. A test
-// replaces it to move time.
+// clock is the time of a task's start and end, of a daemon's waits and of the
+// bound on calls. A test replaces it to move time.
 type clock interface {
 	Now() time.Time
 	// After returns a channel that receives when d has passed, and the

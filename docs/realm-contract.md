@@ -105,6 +105,7 @@ The format of a body, the format of an answer and a service's errors are that se
   A connection above the bound that speaks HTTP/2 gets the refusal in frames.
 - The Linker bounds the open calls of one socket, on all its connections together, to 256. A call above the bound gets `unavailable`.
   One HTTP/2 connection carries at most 100 calls at once.
+  A call that waits for its turn under the bound on the rate of calls ("The caps") is an open call.
 
 ## Names
 
@@ -946,6 +947,17 @@ A removal asks the Runner nothing.
   By default the caps are 128 live realms and tasks and 8 starts in flight, and `sealab linker` takes `--max-realms` and `--max-starts` for other values.
   A realm with no bound on its path can use them all, so a refusal tells a caller about load outside its scope.
 - An ended task that stays counts toward its own bound ("A task's end").
+- The Linker bounds the rate of the calls of the tasks of one realm together, with a token bucket that holds 10,000 turns, is full at first, and gains 1,000 turns a second.
+  Each call on the socket of a task takes one turn: a call of a service, a call of the system, `GET /`, and a call that the Linker then refuses.
+  A call above the bound waits until its turn, and is not refused.
+  A call that waits is an open call of its socket ("The socket").
+  A call above the bound of open calls of a socket is refused at once and waits for no turn, so the bound on the rate does not slow these refusals.
+  Such a call takes a turn when one is there for it.
+  A call whose client goes away while it waits ends with no answer and takes no turn, and the Linker writes no line "call" for it.
+  Go's server does not see that a client of HTTP/1.1 went away while the call's body is unread.
+  Such a call behind other waiting calls ends only when it is next to take a turn.
+  A realm below has a bucket of its own, and its calls take no turn of a realm above.
+  A call on the host's socket takes no turn.
 
 ## What a realm can learn about names
 
@@ -1711,7 +1723,7 @@ A line has `parent_span_id` when the call has a parent: the client's span, when 
 A line has no `parent_span_id` when the call starts a trace: the caller sent no valid `traceparent`, and it is the root or a task with no trace.
 A line has `trace_by`, which says who chose the trace that the call is in: `client`, `maker` or `linker` ("What the Linker does").
 It is absent from a call of a task whose record holds a trace and no word of it.
-Every line has `duration`, the time from the request's head to the end of the call, `bytes_up`, the bytes of the request's body that the Linker read, and `bytes_down`, the bytes of the answer's body that it wrote.
+Every line has `duration`, the time from the request's head, or from the turn of a call that waited for one ("The caps"), to the end of the call, `bytes_up`, the bytes of the request's body that the Linker read, and `bytes_down`, the bytes of the answer's body that it wrote.
 A line has `aborted`, `true`, when the call ended before the end of the answer.
 When the caller of an endpoint of a service of the host, of an endpoint of a served name, or of `/sys/task/Output` leaves before an answer begins, the line has the status 0, `aborted`, `bytes_down` 0 and, after the others, `error`, `the client went away`.
 The log is the operator's and no realm can read it.
@@ -1871,7 +1883,7 @@ A service may hold a call open until something changes or a time passes, and the
 
 - The description of such an endpoint says so, and gives the longest time that the service holds a call. A client's own timeout must be longer.
 - An answer that comes when the time passed is not an error. The client calls again.
-- The Linker holds nothing: each call that waits is one request and one answer.
+- The Linker holds nothing for such a call: each call that waits is one request and one answer.
 
 These endpoints wait:
 

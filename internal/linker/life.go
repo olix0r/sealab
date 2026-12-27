@@ -58,7 +58,7 @@ func (l *Linker) launch(ctx context.Context, caller, c *child, h http.Handler, b
 	// The Linker opens the directory and writes the first record while it
 	// holds l.mu.
 	l.mu.Lock()
-	if err := c.open(h, l.bound(c.id), l.log); err != nil {
+	if err := c.open(h, l.bound(c.id, l.turnsOfLocked(c)), l.log); err != nil {
 		l.mu.Unlock()
 		l.log.Error("a realm directory cannot open", slog.String("realm", c.id), slog.Any("error", err))
 		return nil, err

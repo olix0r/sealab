@@ -284,6 +284,10 @@ type Config struct {
 	watchPause time.Duration
 	// maxOwned replaces maxOwnedVolumes when it is not zero.
 	maxOwned int
+	// callBurst and callEvery replace the constants of those names when
+	// they are not zero.
+	callBurst int
+	callEvery time.Duration
 	// storeFault, when set, is asked before each write and each removal of
 	// a record, with op "write" or "remove". An error that it returns is
 	// the error of that write or removal, as a full state directory gives.
@@ -301,7 +305,8 @@ type Config struct {
 	// the state directory, with its path.
 	synced func(path string)
 	// clock, when set, replaces the system clock for the start and the end
-	// of a task and for the waits of a daemon, so that a test moves time.
+	// of a task, for the waits of a daemon and for the bound on calls, so
+	// that a test moves time.
 	clock clock
 }
 
@@ -353,6 +358,10 @@ type Linker struct {
 	// maxOwned bounds the volumes that realms own, on the whole host:
 	// maxOwnedVolumes, or Config.maxOwned.
 	maxOwned int
+	// callBurst and callEvery are the figures of each bucket of calls:
+	// the constants of those names, or those of Config.
+	callBurst int
+	callEvery time.Duration
 	// waitHold is the hold of each Wait of the watch, in seconds, and
 	// watchPause the first pause after the Runner did not answer.
 	waitHold   int
@@ -369,7 +378,8 @@ type Linker struct {
 	drawID func() string
 	// checked is Config.checked.
 	checked func()
-	// clock is the time of a task's start and end, and of a daemon's waits.
+	// clock is the time of a task's start and end, of a daemon's waits and
+	// of the bound on calls.
 	clock clock
 
 	// cascade holds a context, which Close cancels, and counts the
@@ -515,6 +525,10 @@ type child struct {
 	// keeps it when the daemon or the task goes. It is nil for anything but a
 	// realm, and guarded by Linker.mu.
 	heldHolds []string
+	// turns is the bucket of the calls of the tasks that are in a realm. It
+	// is made with the first of their sockets, and guarded by Linker.mu. It is
+	// nil for anything but a realm: see turnsOfLocked.
+	turns *turns
 
 	stopOnce  sync.Once
 	closeOnce sync.Once
@@ -710,6 +724,8 @@ func New(cfg Config) (*Linker, error) {
 	if cfg.clock != nil {
 		l.clock = cfg.clock
 	}
+	l.callBurst = above0(cfg.callBurst, callBurst)
+	l.callEvery = above0(cfg.callEvery, callEvery)
 	if cfg.drawID != nil {
 		l.drawID = cfg.drawID
 	}
@@ -872,16 +888,20 @@ func (t *realmTable) lookup(name string) http.Handler {
 // docs/realm-contract.md, "The socket" and "What the Linker does", for the
 // root realm's socket. Every other realm's socket has its own, from the same
 // figures. The root's socket is bound as any other: an operator's script
-// that opens connections in a loop is held as a realm's is.
+// that opens connections in a loop is held as a realm's is. Its calls have no
+// bound on their rate.
 func (l *Linker) Listener(ln net.Listener) net.Listener {
-	return l.bound(RootRealm)(ln)
+	return l.bound(RootRealm, nil)(ln)
 }
 
 // bound returns the function that adds the bound on connections and the
-// stillness to the listener of the realm called name.
-func (l *Linker) bound(name string) func(net.Listener) net.Listener {
+// stillness to the listener of the realm called name, and the bound on the
+// rate of calls when t is not nil.
+func (l *Linker) bound(name string, t *turns) func(net.Listener) net.Listener {
 	return func(ln net.Listener) net.Listener {
-		return newBoundListener(ln, l.maxConns, l.still, name, l.log)
+		b := newBoundListener(ln, l.maxConns, l.still, name, l.log)
+		b.turns = t
+		return b
 	}
 }
 

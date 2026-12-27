@@ -1153,7 +1153,7 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 			job = &stopJob{c: c, pending: []*child{c}}
 			c.stopPending = true
 		}
-	} else if err = c.reopen(realm, l.bound(r.ID), l.log); err == nil {
+	} else if err = c.reopen(realm, l.bound(r.ID, l.turnsOfLocked(c)), l.log); err == nil {
 		l.realms[r.ID] = c
 	}
 	l.mu.Unlock()

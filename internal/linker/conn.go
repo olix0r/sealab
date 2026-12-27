@@ -49,15 +49,19 @@ const (
 )
 
 // boundListener counts the open connections and the open calls of one realm
-// socket, refuses each connection above max and each call above maxCalls, and
-// closes a connection on which nothing moves for still.
+// socket, refuses each connection above max and each call above maxCalls,
+// holds each call until it has a turn of turns, and closes a connection on
+// which nothing moves for still.
 type boundListener struct {
 	net.Listener
 	max int
 	// maxCalls is maxCalls, and lower in a test.
 	maxCalls int
-	still    time.Duration
-	realm    string
+	// turns bounds the rate of the calls, with the other sockets of the
+	// realm. It is nil for a socket with no such bound, as the root's.
+	turns *turns
+	still time.Duration
+	realm string
 	// what describes the listener in the refusal: "this realm's socket" for a
 	// realm's, and the description that BoundListener is given for any other.
 	what string
@@ -432,8 +436,9 @@ func (e *earlyWriter) settle() {
 
 // counted returns a handler that counts each call of a connection from
 // boundListener on that listener, from its start to the return of h, and
-// refuses a call above the bound with unavailable. A call on any other
-// connection goes to h alone.
+// refuses a call above the bound with unavailable. A call under the bound
+// takes a turn of the listener's turns before it goes to h, and waits for one
+// when it must. A call on any other connection goes to h alone.
 func counted(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s, ok := r.Context().Value(stillConnKey{}).(*stillConn)
@@ -443,6 +448,11 @@ func counted(h http.Handler) http.Handler {
 		}
 		l := s.l
 		if !l.enter() {
+			// A refused call takes a turn that is there, and waits for
+			// none: a wait would hold it open above the bound.
+			if l.turns != nil {
+				l.turns.take()
+			}
 			message := fmt.Sprintf("%s has %d open calls, its bound; end one", l.what, l.maxCalls)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -450,6 +460,12 @@ func counted(h http.Handler) http.Handler {
 			return
 		}
 		defer l.leave()
+		if l.turns != nil && !l.turns.wait(r.Context(), s) {
+			// A return here makes the server answer 200 with no body,
+			// which a client that shut its writes alone reads. The
+			// abort cuts the call with no answer.
+			panic(http.ErrAbortHandler)
+		}
 		if r.ProtoMajor >= 2 {
 			// A connection of HTTP/1.1 carries one call, and stillConn
 			// holds it still. A call of HTTP/2 shares its connection.

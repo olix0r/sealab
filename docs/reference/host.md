@@ -121,6 +121,8 @@ The Linker writes one line "connections refused" each time a socket reaches its 
 The Linker also bounds the open calls of a socket, on all its connections, at 256, and one HTTP/2 connection carries at most 100 calls at once.
 A call above the bound gets `unavailable`.
 The Linker writes one line "calls refused" each time a socket reaches that bound.
+The Linker also bounds the rate of the calls of the tasks of one realm together: 10,000 calls at once, and 1,000 a second after that.
+A call above that waits until its turn (`docs/realm-contract.md`, "The caps").
 The unit passes none of the three flags, so the defaults hold.
 
 ## The Runner's socket
