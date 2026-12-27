@@ -35,11 +35,7 @@ type tetherEntry struct {
 
 // shownTethers returns the entries of tethers, sorted by path.
 func shownTethers(tethers map[string]string) []tetherEntry {
-	var out []tetherEntry
-	for _, path := range slices.Sorted(maps.Keys(tethers)) {
-		out = append(out, tetherEntry{Name: path, Text: tethers[path]})
-	}
-	return out
+	return entriesByKey(tethers, func(path, text string) tetherEntry { return tetherEntry{Name: path, Text: text} })
 }
 
 // isTetherPath reports whether s is a path with a leading "/".

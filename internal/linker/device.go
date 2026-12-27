@@ -1,10 +1,5 @@
 package linker
 
-import (
-	"maps"
-	"slices"
-)
-
 // maxDevices bounds the devices of a realm.
 const maxDevices = 16
 
@@ -17,9 +12,5 @@ type deviceEntry struct {
 
 // shownDevices returns the devices of h, sorted by word.
 func shownDevices(h *held) []deviceEntry {
-	var out []deviceEntry
-	for _, word := range slices.Sorted(maps.Keys(h.devices)) {
-		out = append(out, deviceEntry{Device: word, Source: h.devices[word]})
-	}
-	return out
+	return entriesByKey(h.devices, func(word, source string) deviceEntry { return deviceEntry{Device: word, Source: source} })
 }

@@ -1,10 +1,5 @@
 package linker
 
-import (
-	"maps"
-	"slices"
-)
-
 // maxImages bounds the images of a realm.
 const maxImages = 64
 
@@ -17,9 +12,5 @@ type imageEntry struct {
 
 // shownImages returns the images of h, sorted by word.
 func shownImages(h *held) []imageEntry {
-	var out []imageEntry
-	for _, word := range slices.Sorted(maps.Keys(h.images)) {
-		out = append(out, imageEntry{Image: word, Source: h.images[word]})
-	}
-	return out
+	return entriesByKey(h.images, func(word, source string) imageEntry { return imageEntry{Image: word, Source: source} })
 }

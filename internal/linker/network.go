@@ -1,10 +1,5 @@
 package linker
 
-import (
-	"maps"
-	"slices"
-)
-
 // maxNetworks bounds the networks of a realm.
 const maxNetworks = 16
 
@@ -17,9 +12,5 @@ type networkEntry struct {
 
 // shownNetworks returns the networks of h, sorted by word.
 func shownNetworks(h *held) []networkEntry {
-	var out []networkEntry
-	for _, word := range slices.Sorted(maps.Keys(h.networks)) {
-		out = append(out, networkEntry{Network: word, Source: h.networks[word]})
-	}
-	return out
+	return entriesByKey(h.networks, func(word, source string) networkEntry { return networkEntry{Network: word, Source: source} })
 }

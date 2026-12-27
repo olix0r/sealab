@@ -38,6 +38,15 @@ var (
 // it leads to, and its tethers, which have paths and no words. They are no names.
 type heldWords struct{ images, networks, devices, tethers map[string]string }
 
+// entriesByKey returns the entry of each pair of m, sorted by key.
+func entriesByKey[E any](m map[string]string, entry func(key, value string) E) []E {
+	var out []E
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		out = append(out, entry(key, m[key]))
+	}
+	return out
+}
+
 // wordSource returns the held set from which a realm directly below c takes its
 // words: that of c, or that of the root for a nil c. A realm takes its names and
 // its volumes through heldOf, which gives none for the root.
