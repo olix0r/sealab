@@ -221,15 +221,20 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if len(cmd.Argv) == 0 {
 		return errors.New("empty argument list")
 	}
+	access := "all"
+	if cmd.NotifyMain {
+		access = "main"
+	}
 	props := []property{
 		{"Description", dbus.MakeVariant(description)},
 		{"Slice", dbus.MakeVariant(slice)},
 		{"ExecStartEx", dbus.MakeVariant(newExecCommand(cmd.Argv, false))},
 		// The unit is activating until a process of the unit reports that
 		// it is ready. "all" accepts that report from a process other than
-		// the one that ExecStart started.
+		// the one that ExecStart started, and "main" from the main process
+		// alone.
 		{"Type", dbus.MakeVariant("notify")},
-		{"NotifyAccess", dbus.MakeVariant("all")},
+		{"NotifyAccess", dbus.MakeVariant(access)},
 		// systemd leaves the sub-cgroups that ExecStart makes to it, and
 		// still kills every process in them when the unit ends.
 		{"Delegate", dbus.MakeVariant(true)},
@@ -238,6 +243,12 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 		// the unit's cgroup.
 		{"KillMode", dbus.MakeVariant("mixed")},
 		{"TimeoutStopUSec", dbus.MakeVariant(uint64(stopStepTimeout / time.Microsecond))},
+	}
+	if cmd.NotifyMain {
+		props = append(props,
+			property{"StandardOutput", dbus.MakeVariant("journal")},
+			property{"StandardError", dbus.MakeVariant("journal")},
+		)
 	}
 	if cmd.Output != "" || cmd.Stdout != nil {
 		// systemd keeps each descriptor until the unit ends and gives it
@@ -547,8 +558,8 @@ func (s *Systemd) serviceInt32(ctx context.Context, path dbus.ObjectPath, name s
 // systemd runs them at once: a stop of three tasks at three depths takes as
 // long as a stop of one. The units leave their active states later, and
 // systemd may record an end as a failure, which leaves a failed unit loaded:
-// a process that exits with status 143 on SIGTERM, or conmon, which exits with
-// status 137 when podman kills its container. A failed unit also keeps its
+// a process that exits with status 143 on SIGTERM, or a task's main process,
+// which ends with status 137 when podman kills its container. A failed unit also keeps its
 // slices loaded. Stop therefore waits until no unit of the subtree is
 // activating, active, reloading or deactivating, or has a job, and only then
 // resets each failed one. A reset before that point would not catch a failure

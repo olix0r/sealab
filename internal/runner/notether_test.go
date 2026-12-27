@@ -29,7 +29,7 @@ func (a askedOf) Read(context.Context, string, []string) (io.ReadCloser, error) 
 }
 
 // The whole call to systemd of a start that names no tether: each property of
-// the task's unit, its logger and its slices, and no auxiliary unit. The
+// the task's unit and its slices, no logger and no auxiliary unit. The
 // expected text in testdata is what a Start with no member tethers makes, so a
 // change to it is a change of every task that has no tether.
 func TestAStartWithNoTetherMakesTheUnitsOfATaskWithNone(t *testing.T) {

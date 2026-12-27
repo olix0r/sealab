@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,26 +25,30 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// What a task printed. The unit of each task appends its standard output to
-// one file, <id> in the output directory, in the order of its writes: the
-// Runner opens the file with O_APPEND, systemd gives the descriptor to each
-// command of the unit (see Systemd.Start), and podman's log driver passthrough
-// hands it to the container. For a task of StartForeground the unit's standard
-// output is a pipe, and the Runner appends each chunk of it to the file before
-// it sends the chunk's frame, so the file holds what the caller has seen. The
-// file's size counts the bytes printed on
-// standard output. The task's standard error goes through a pipe to the task's
-// logger, a second unit that runs "sealab-tether log", which appends it to the
-// file <id>.log and bounds that file; see log.go. No order between the two
-// streams is kept. The facts of a task's tethers go the same way, through a
-// logger of their own, to <id>.facts.
+// What a task printed. A detached task with no tethers is one unit, whose main
+// process, "sealab-tether run", takes both streams from pipes and writes them to
+// <id>, the result, and <id>.log, the log, which the Runner made (run.go). For a
+// task with tethers, an attached task, and a task that an older Runner started,
+// the task appends to its result itself: the Runner opens <id> with O_APPEND,
+// systemd gives the descriptor to each command of the unit (see Systemd.Start),
+// and podman's log driver passthrough hands it to the container. For a task of
+// StartForeground the unit's standard output is a pipe, and the Runner appends
+// each chunk of it to the file before it sends the chunk's frame, so the file
+// holds what the caller has seen. The standard error of each of these goes
+// through a pipe to the task's logger, a second unit that runs "sealab-tether
+// log", which appends it to <id>.log and bounds that file; see log.go. The facts
+// of a task's tethers go the same way, through a logger of their own, to
+// <id>.facts. The file's size counts the bytes printed on standard output. No
+// order between the two streams is kept.
 //
 // The limit binds <id>, the result: it keeps its first limit bytes. The Runner
 // frees whole blocks from the limit on with FALLOC_FL_PUNCH_HOLE, and counts
 // the bytes as dropped, so that a result is whole or known to be cut. No byte
 // below the limit is ever freed, so no reader of <id> holds back a punch. The
 // size stays and the disk use does not grow. The same limit bounds the bytes
-// that the end of a log holds.
+// that the end of a log holds. "sealab-tether run" writes no byte of the result
+// past the bound that it got, the limit rounded up to a block, so its file has a
+// hole from there, and the Runner counts and sends its own limit of it.
 //
 // The Runner keeps nothing of this in memory that a restart would lose: the
 // size, the kept bytes and the dropped count all come from the file. A task
@@ -78,9 +83,10 @@ import (
 // unique on the host, so this matters only if an id came back; then no pass,
 // answer or count of an earlier task reaches the file of a later one.
 //
-// crun gives the file to the user of the container, so the file of a task whose
-// user is not root belongs to a sub-uid of the host user, with mode 0600, and
-// any task can change the mode of its own file. The Runner reads, frees and
+// Where the task appends to its result itself, crun gives the file to the user
+// of the container, so the file of a task whose user is not root belongs to a
+// sub-uid of the host user, with mode 0600, and any task can change the mode of
+// its own file. The files of a task of one unit stay the host user's. The Runner reads, frees and
 // removes the file as root of podman's user namespace, in its container, where
 // every sub-uid is mapped and the mode does not bind it. A Runner that runs as
 // the host user outside that namespace cannot read such a file, and Get and
@@ -88,7 +94,7 @@ import (
 //
 // The directory belongs to the Runner's user and has mode 0700; see
 // CheckOutput. No task mounts it: a task holds only the open file of its own
-// output, and the pipes of its loggers. Whoever can write into the directory as the host user can already
+// output, or the pipes of its loggers or of sealab-tether. Whoever can write into the directory as the host user can already
 // do all that the Runner can, so the Runner checks the directory once, at its
 // start, and trusts it after that.
 
@@ -121,6 +127,10 @@ const (
 	maxOutputBody = 4 << 10
 
 	stoppedSuffix = ".stopped"
+	// The files of a task of "sealab-tether run": the pid of the process that
+	// watches it, and the empty mark that its unit is of that form.
+	pidSuffix = ".pid"
+	runSuffix = ".run"
 
 	// The values of the member stream of Output.
 	StreamStdout = "stdout"
@@ -142,6 +152,7 @@ const (
 	// The values of the member reason.
 	ReasonSelf    = "self"
 	ReasonStopped = "stopped"
+	ReasonTether  = "tether"
 )
 
 // outputs is the output directory. A zero dir is no directory: the Runner then
@@ -191,6 +202,7 @@ func (r *Runner) outputs() *outputs {
 		if limit <= 0 {
 			limit = DefaultOutputLimit
 		}
+		limit = min(limit, maxKeep)
 		var logs string
 		if r.Output != "" || r.Realms != "" {
 			logs = filepath.Dir(r.seccompPath())
@@ -249,7 +261,7 @@ func (o *outputs) create(id string) (string, error) {
 	// A removal of the files of a task's tethers or logs that failed is tried
 	// again, and must not reach those of a later task. A logger also appends
 	// to the file that it finds.
-	for _, name := range append(o.tetherNames(id), o.logNames(id)...) {
+	for _, name := range slices.Concat(o.tetherNames(id), o.logNames(id), o.runNames(id)) {
 		if _, err := os.Lstat(name); err == nil {
 			return "", errLeftOver
 		}
@@ -291,7 +303,7 @@ func (o *outputs) remove(id string) error {
 func (o *outputs) removeNow(id string) error {
 	// The result goes last: while it is there, no later task of the id has
 	// files, which openLog relies on.
-	names := append(o.tetherNames(id), o.logNames(id)...)
+	names := slices.Concat(o.tetherNames(id), o.logNames(id), o.runNames(id))
 	if p, ok := o.path(id); ok {
 		names = append(names, p, p+stoppedSuffix)
 	}
@@ -450,14 +462,18 @@ func (o *outputs) keptCode(id string) *int {
 	return &n
 }
 
-// reason returns the reason of the end of the task id, which has ended.
-func (o *outputs) reason(id string) string {
+// reason returns the reason of the end of the task id, which has ended. killed
+// says that the main process of its unit did not exit.
+func (o *outputs) reason(id string, killed bool) string {
 	p, ok := o.path(id)
 	if !ok {
 		return ReasonSelf
 	}
 	if _, err := os.Lstat(p + stoppedSuffix); err == nil {
 		return ReasonStopped
+	}
+	if _, err := os.Lstat(p + runSuffix); killed && err == nil {
+		return ReasonTether
 	}
 	return ReasonSelf
 }
@@ -630,7 +646,7 @@ func (r *Runner) FreeOutput(ctx context.Context) {
 }
 
 // watch sends on wrote, without waiting, after each write to a result of the
-// directory, until ctx ends. A write to a log wakes no pass: its logger bounds
+// directory, until ctx ends. A write to a log wakes no pass: its writer bounds
 // it, and a task that floods its log costs at most one read of the watch for
 // each pause. inotify reports a write on the file's inode, so it sees the
 // writes of the task's processes, which are outside this process's namespaces.
@@ -736,7 +752,9 @@ func (r *Runner) sweepOutputLocked(units []Unit) (int, error) {
 	errs := []error{tethersErr}
 	for _, e := range entries {
 		id, mark := strings.CutSuffix(e.Name(), stoppedSuffix)
-		id = strings.TrimSuffix(strings.TrimSuffix(id, logSuffix), factsSuffix)
+		for _, suffix := range []string{logSuffix, factsSuffix, pidSuffix, runSuffix} {
+			id = strings.TrimSuffix(id, suffix)
+		}
 		if !service.ValidID(id) {
 			continue
 		}
@@ -1214,6 +1232,15 @@ func (a *answer) follow(ctx context.Context, w io.Writer, ended func() (bool, er
 			return errShrunk
 		}
 		seen = size
+		// A hole is no kept byte. "sealab-tether run" writes none past the
+		// bound that it got, which is below the limit of a Runner that
+		// restarted with a larger one. It can make the hole at any time, so
+		// each look asks for it.
+		if a.f != nil && a.off < size {
+			if hole, err := syscall.Seek(int(a.f.Fd()), a.off, seekHole); err == nil && hole < size {
+				a.stop = min(a.stop, hole)
+			}
+		}
 		if a.off < min(size, a.stop) {
 			if err := a.sendChunk(w, buf, min(size, a.stop)); err != nil {
 				return err

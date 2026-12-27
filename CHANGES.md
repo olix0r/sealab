@@ -9,6 +9,33 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a detached task with no tethers is one unit, which `sealab-tether run` holds
+
+### New
+
+A task that starts detached and has no tethers has one unit of systemd, and no unit `sealab-log-ID`.
+The main process of that unit is `sealab-tether run`: it starts podman, writes the task's result and its log into the files of the output directory, and ends with the task's status after the last byte.
+A read at the task's end gets every byte that the Runner keeps of both streams.
+What the task prints, and what podman says when it cannot start the task, is in the task's files, and `sealab task output` shows it.
+What `sealab-tether` itself says goes to the journal: `journalctl --user -u UNIT` shows it, where UNIT is the task's unit, `sealab-realm-...-ID.service`.
+A task whose `sealab-tether` is killed or fails is `failed` with the new reason `tether`, and has no exit status of its own.
+A task keeps at most 1 GiB of its result, also where `--output-limit` of the Runner is higher.
+A task with tethers and an attached task, which is `sealab task run` with no `--detach`, have the units that they had.
+A task that runs through the restart of the Runner keeps its units, and is read, stopped and removed as before.
+
+### Do
+
+Install the `sealab-tether` of this version before the Runner restarts: with an older one, no detached task without tethers starts.
+By hand, run `cargo install --locked --path tether` in the checkout, and then `~/.cargo/bin/sealab-tether run 2>&1 | wc -l`.
+Go on when it prints `1`: a program that has `run` refuses the empty line in one line, and an older one prints its usage, which has more.
+With Nix, the switch brings both programs.
+
+### Going back
+
+Install the older version, and restart the Runner.
+A task that this version started runs on, and the older Runner reads, stops and removes it, but does not know the reason `tether`.
+The older Runner does not remove the files `ID.pid` and `ID.run` of those tasks, which stay in the output directory.
+
 ## 2026-12-27: a task's log is in a file that `sealab-tether log` writes, and not in the journal
 
 ### New

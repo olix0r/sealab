@@ -295,7 +295,8 @@ func TestSystemdAppendsBothStreamsOfEveryCommandToTheOutputFile(t *testing.T) {
 	}
 }
 
-// A task owns its output file: crun gives a container's standard streams to
+// A task whose unit appends to its output file, as an attached task and a task
+// with tethers, owns that file: crun gives a container's standard streams to
 // the container's user. So a task can set any mode on the file. The unit's
 // stop commands still write to it, and a clean exit stays clean, because
 // systemd hands every command of the unit the descriptor that Start opened

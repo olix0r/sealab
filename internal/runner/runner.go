@@ -187,6 +187,12 @@ type Command struct {
 	// After names the units that start before the unit and stop after it:
 	// the task's loggers.
 	After []string
+	// NotifyMain says that the first process of Argv stays as the unit's main
+	// process, reports that the service is ready by itself, and writes the
+	// task's files. The unit takes the report from that process alone, and its
+	// standard output and standard error are the journal: Output, Stdout,
+	// Stderr and After are then empty.
+	NotifyMain bool
 }
 
 // TetherUnit is the unit that holds a task's network. It stops once no unit
@@ -298,8 +304,9 @@ type Runner struct {
 	// Podman is the absolute path of podman on the host.
 	Podman string
 	// SealabTether is the absolute path of sealab-tether on the host, which
-	// writes each task's logs and makes the network of a task that has
-	// tethers. The command runner always has it. A Runner of a test may have
+	// holds each detached task with no tethers ("run"), writes the logs of
+	// each other task, and makes the network of a task that has tethers. The
+	// command runner always has it. A Runner of a test may have
 	// none, with a Manager that runs no program; no task then starts with
 	// tethers.
 	SealabTether string
@@ -328,20 +335,22 @@ type Runner struct {
 	// Output is the directory of the files that hold what each task printed
 	// on standard output, Output/<id>, and the seccomp profile of the tasks,
 	// which podman reads on the host, so it is the same path there and here.
-	// The Runner opens each file and hands
-	// the descriptor to the task's unit. It must be on a disk; see output.go.
+	// The Runner makes each file. It hands
+	// the descriptor to the task's unit, or, for a task of one unit, gives
+	// the path to "sealab-tether run". It must be on a disk; see output.go.
 	// When it is empty, a task's standard output goes to the journal, and
 	// Output of stdout answers no byte; the files of the logs are then in
 	// Realms.
 	Output string
 	// OutputLimit is the number of bytes of a task's standard output that the
 	// Runner keeps, the first ones, and the bound of an answer with the end of
-	// a log. Zero is DefaultOutputLimit.
+	// a log. Zero is DefaultOutputLimit, and a value above 1 GiB is 1 GiB.
 	OutputLimit int64
 	// SystemdCat is the absolute path of systemd-cat on the host. A task's
 	// stop commands run under it, so that what they print goes to the
 	// journal and not into the task's output. When it is empty, the stop
-	// commands print into the task's output.
+	// commands print into the task's output, but for a task of one unit,
+	// whose standard output and standard error are the journal.
 	SystemdCat string
 
 	// names are the names of the Runner's slices, units and containers.
@@ -386,9 +395,9 @@ type Task struct {
 	ID            string  `json:"id" jsonschema:"The task's id: 1 to 32 lower-case letters and digits. It is also the id of the task's realm."`
 	Parent        string  `json:"parent,omitempty" jsonschema:"The id of the task or of the realm with no task that the task is directly below. It is absent when that one is outside the scope of the call, and for a task that the root started."`
 	Label         *string `json:"label,omitempty" jsonschema:"The label that the starter gave the task or the realm, a name for people. It is absent when the starter gave none. The Runner decides nothing by it."`
-	State         string  `json:"state" jsonschema:"One of six states. starting: the task's container is being made; a task is starting from the moment that Start accepts it. running: the container exists. exited: the container ended with status 0. failed: the container ended with another status, or could not start. stopped: a Stop or a Remove ended the task, of the task itself or of a task above it, while it was starting or running. A task that has ended stays, with what it printed, until Remove clears it. open: a realm with no task, which Make made: it has no container and no end of its own, the tasks whose parent it is run in it, and it stays until Remove clears it."`
-	ExitCode      *int    `json:"exit_code,omitempty" jsonschema:"The exit status of a task that has ended: 0 for exited; the container's own status for failed, such as 137 when the kernel killed the container's main process at the memory limit; and for stopped the status with which the container ended: a stop sends SIGTERM, and SIGKILL after the grace of the stop, so it is 143 or another status of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. It is absent while the task is starting or running, for a realm with no task, when a signal ended the task with no status, and for a task that a stop ended before its container ran."`
-	Reason        string  `json:"reason,omitempty" jsonschema:"Why a task that has ended ended, one of two values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, and the state is stopped. The first of the event of the end and an answer of Get or List decides the state and the reason of the end, and neither changes after. It is absent while the task is starting or running."`
+	State         string  `json:"state" jsonschema:"One of six states. starting: the task's container is being made; a task is starting from the moment that Start accepts it. running: the container exists. exited: the container ended with status 0. failed: the container ended with another status, could not start, or lost the sealab-tether that carried it. stopped: a Stop or a Remove ended the task, of the task itself or of a task above it, while it was starting or running. A task that has ended stays, with what it printed, until Remove clears it. open: a realm with no task, which Make made: it has no container and no end of its own, the tasks whose parent it is run in it, and it stays until Remove clears it."`
+	ExitCode      *int    `json:"exit_code,omitempty" jsonschema:"The exit status of a task that has ended: 0 for exited; the container's own status for failed, such as 137 when the kernel killed the container's main process at the memory limit; and for stopped the status with which the container ended: a stop sends SIGTERM, and SIGKILL after the grace of the stop, so it is 143 or another status of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. It is absent while the task is starting or running, for a realm with no task, when a signal ended the task with no status, as for the reason tether, and for a task that a stop ended before its container ran."`
+	Reason        string  `json:"reason,omitempty" jsonschema:"Why a task that has ended ended, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, and the state is stopped. tether: the sealab-tether that carried the task was killed or failed, so the state is failed and the task has no exit status. The first of the event of the end and an answer of Get or List decides the state and the reason of the end, and neither changes after. It is absent while the task is starting or running."`
 	OutputKept    int64   `json:"output_kept" jsonschema:"The number of bytes of the task's standard output that the Runner keeps: the first bytes that the task printed on standard output, up to the Runner's limit. It is the count that the Runner keeps, and not the size of one answer of Output. For a task that still runs, the count of now."`
 	OutputDropped int64   `json:"output_dropped" jsonschema:"The number of bytes that the task printed on standard output after the kept bytes, which the Runner dropped. Above 0, the end of the output is missing, and the result is cut. The kept and the dropped bytes together are every byte that the task printed on standard output."`
 	MemoryBytes   *uint64 `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the task's unit now, in bytes: their own pages and the pages of files that they map, without the cache of files. A memory limit counts more: that cache, the files in /tmp and the kernel's own memory. The kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together. Present while the task is running and for a realm with no task, when the host gives it; absent otherwise, with no error."`
@@ -507,7 +516,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name: "Wait",
-					Description: fmt.Sprintf("Waits for a task in the scope of the call to change, and answers once. A change is an event: a task started running, a task ended, or a task was removed. Each event gives the task's id, its parent by the rule of List, its label, and its new state: running, exited, failed, stopped or removed. The event of an end gives the exit status when the task has one, and the reason: self when the task ended by itself, stopped when a Stop or a Remove ended it. A task makes at most one event of each kind, in that order; a task that started and ended between two looks of the Runner gives only its end. An event stays readable after its task is removed. "+
+					Description: fmt.Sprintf("Waits for a task in the scope of the call to change, and answers once. A change is an event: a task started running, a task ended, or a task was removed. Each event gives the task's id, its parent by the rule of List, its label, and its new state: running, exited, failed, stopped or removed. The event of an end gives the exit status when the task has one, and the reason: self when the task ended by itself, stopped when a Stop or a Remove ended it, and tether when the sealab-tether that carried it was killed or failed. A task makes at most one event of each kind, in that order; a task that started and ended between two looks of the Runner gives only its end. An event stays readable after its task is removed. "+
 						"Give the cursor of the last answer to read the events after it, or no cursor to start from now; the first call is then {} and answers at once with a cursor. "+
 						"The call answers at once when events after the cursor exist, or when dropped is above 0. Otherwise it holds the call for timeout_seconds, at most %[1]d, and then answers with no event, which is not an error: call again with the cursor of that answer. A client's own timeout must be longer than timeout_seconds. The call also ends when the client goes away. "+
 						"The Runner keeps the last %[2]d events of the whole host, and an answer holds at most %[3]d of them; the next call gives the rest. dropped counts the changes in the scope after the cursor that no event shows: events that the log no longer held, and changes that the Runner could not see, such as a task that someone outside sealab ended while the Runner was not watching. When dropped is above 0, read every task again with List. "+
@@ -662,7 +671,7 @@ func (r *Runner) Services() []service.Service {
 //	sealab-realm-a-b.slice       the slice of the realm /a/b
 //	sealab-realm-a-b.service     the unit of the task of /a/b
 //	sealab-task-b                the container of the task b
-//	sealab-log-b.service         the logger of the task b
+//	sealab-log-b.service         the logger of the task b, when it has one
 //	sealab-tether-b.service      the unit of the network of the task b
 //	sealab-tetherlog-b.service   the logger of that network's facts
 //
@@ -1145,8 +1154,10 @@ func (r *Runner) startTask(ctx context.Context, in StartInput) (startOutput, err
 	return out, err
 }
 
-// start starts the task in, and its logger before it: the unit that writes the
-// task's standard error to its log. A stdin, a stdout or a stderr that is
+// start starts the task in. A task with no stdin, stdout, stderr and tethers,
+// of a Runner with an output directory, is one unit, which writes both of its
+// files (run.go). Every other task has a logger, which start starts before it:
+// the unit that writes the task's standard error to its log. A stdin, a stdout or a stderr that is
 // not nil is the unit's end of a pipe, which is the task's standard stream in
 // place of its file; the caller closes it after start returns. The unit then
 // writes nothing to the file of the standard output. A stdout makes start
@@ -1173,6 +1184,12 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	argv, err := r.podmanArgs(in)
 	if err != nil {
 		return startOutput{}, nil, nil, err
+	}
+	// A detached task with no tethers is one unit, which "sealab-tether run"
+	// holds, and it has a pidfile; see run.go.
+	pidfile := ""
+	if p, ok := r.outputs().path(in.ID); ok && stdin == nil && stdout == nil && stderr == nil && len(in.Tethers) == 0 {
+		pidfile = p + pidSuffix
 	}
 	// No task starts without the profile.
 	if err := r.writeSeccomp(); err != nil {
@@ -1207,6 +1224,9 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 		if argv, err = r.withSealab(in, image); err != nil {
 			return startOutput{}, nil, nil, err
 		}
+	}
+	if pidfile != "" {
+		argv = leavesPid(argv, pidfile)
 	}
 	argv = slices.Insert(argv, slices.Index(argv, "--"), mounts...)
 	if len(parts) > 0 {
@@ -1293,42 +1313,55 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	// The signals of the task's unit carry no label, so the log learns it
 	// here, before the unit exists.
 	e.expect(p, in.Label)
-	// The logger starts before the task, in the task's slice, and ends by
-	// itself when the pipe has no end of writing left. The Runner closes its
-	// ends, or, with a stderr, the caller closes the one that start returns.
-	// systemd closes its copy when the task's unit ends, also when it fails.
-	logger := r.names.logger(in.ID)
-	logR, logW, err := os.Pipe()
-	if err == nil {
-		err = r.startLogger(ctx, logger, slice, in.ID, StreamStderr, logR)
-		logR.Close()
-	}
-	if err == nil {
-		errFile := stderr
-		if errFile == nil {
-			errFile = logW
+	unit := r.names.stem(p) + serviceSuffix
+	var logW *os.File
+	if pidfile != "" {
+		var log string
+		if log, err = o.createRun(in.ID); err == nil {
+			cmd := Command{Argv: r.runArgs(argv, output, log, pidfile), Stop: r.podmanStopArgs(in.ID), NotifyMain: true}
+			err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
 		}
-		cmd := Command{Argv: argv, Stop: r.podmanStopArgs(in.ID), Output: output, Stdin: stdin, Stdout: stdout, Stderr: errFile, After: []string{logger}}
-		// The network's unit writes its reason where the task's log goes, and
-		// its facts to a logger of their own, which ends as the task's does.
-		var factsW *os.File
-		if len(in.Tethers) > 0 {
-			if factsW, err = r.startFactsLogger(ctx, in.ID, slice); err == nil {
-				cmd.After = append(cmd.After, r.names.tetherLogger(in.ID))
-				cmd.Tethers = r.tetherUnit(in, factsW, errFile)
-			}
+	} else {
+		// The logger starts before the task, in the task's slice, and ends by
+		// itself when the pipe has no end of writing left. The Runner closes
+		// its ends, or, with a stderr, the caller closes the one that start
+		// returns. systemd closes its copy when the task's unit ends, also
+		// when it fails.
+		logger := r.names.logger(in.ID)
+		var logR *os.File
+		logR, logW, err = os.Pipe()
+		if err == nil {
+			err = r.startLogger(ctx, logger, slice, in.ID, StreamStderr, logR)
+			logR.Close()
 		}
 		if err == nil {
-			err = r.Manager.Start(ctx, r.names.stem(p)+serviceSuffix, slice, description(in.Label), cmd)
-		}
-		// The manager has its copy of each end that a unit writes. A logger
-		// ends only when every end of writing of its pipe is closed, and the
-		// Stop below waits for each logger.
-		if factsW != nil {
-			factsW.Close()
+			errFile := stderr
+			if errFile == nil {
+				errFile = logW
+			}
+			cmd := Command{Argv: argv, Stop: r.podmanStopArgs(in.ID), Output: output, Stdin: stdin, Stdout: stdout, Stderr: errFile, After: []string{logger}}
+			// The network's unit writes its reason where the task's log goes,
+			// and its facts to a logger of their own, which ends as the task's
+			// does.
+			var factsW *os.File
+			if len(in.Tethers) > 0 {
+				if factsW, err = r.startFactsLogger(ctx, in.ID, slice); err == nil {
+					cmd.After = append(cmd.After, r.names.tetherLogger(in.ID))
+					cmd.Tethers = r.tetherUnit(in, factsW, errFile)
+				}
+			}
+			if err == nil {
+				err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
+			}
+			// The manager has its copy of each end that a unit writes. A logger
+			// ends only when every end of writing of its pipe is closed, and
+			// the Stop below waits for each logger.
+			if factsW != nil {
+				factsW.Close()
+			}
 		}
 	}
-	if err != nil || stderr == nil {
+	if logW != nil && (err != nil || stderr == nil) {
 		logW.Close()
 		logW = nil
 	}
@@ -1753,8 +1786,8 @@ func (r *Runner) remove(ctx context.Context, in idInput) (struct{}, error) {
 // The check of the log and the mark are one step under the log's lock, and the
 // log decides the end under the same lock, once, when it applies an end or
 // when Get or List shows one; see events.endLocked. A task that ends by itself
-// while a stop begins is therefore self or stopped, and the event, Get and
-// List all give the same one. The mark wins over an end that systemd saw
+// while a stop begins is therefore stopped or keeps its own reason, and the
+// event, Get and List all give the same one. The mark wins over an end that systemd saw
 // before the stop but that neither the log nor an answer had yet seen.
 func (r *Runner) markStopped(realms []*realm) []service.RealmPath {
 	o := r.outputs()
@@ -2006,7 +2039,9 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		// podman returns once the container runs. conmon then tells
 		// systemd that the task is ready and that conmon is the unit's main
 		// process. conmon exits with the container's status, so the unit's
-		// exit status is the container's own.
+		// exit status is the container's own. A task of one unit differs:
+		// sealab-tether is the main process, and ends with conmon's status
+		// (leavesPid).
 		"--detach", "--sdnotify=conmon",
 		// A container of this name with no unit is left over from a unit
 		// that is gone. systemd refuses a second unit of a name, and Start
@@ -2016,10 +2051,10 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		"--network=" + network,
 		// Without this, podman on the host, which has a network, would fetch an image that a client names.
 		"--pull=never",
-		// The container's processes write straight to the unit's standard
-		// output, a task file, and standard error, the pipe of the task's
-		// logger. conmon then copies no byte, and no log of podman's holds
-		// or limits them.
+		// The container's processes write straight to the standard output
+		// and standard error that podman got: a task file and the pipe of
+		// the task's logger, or the two pipes of "sealab-tether run". conmon
+		// then copies no byte, and no log of podman's holds or limits them.
 		"--log-driver=passthrough",
 	}
 	argv = append(argv, root...)
@@ -2137,10 +2172,10 @@ func decimalFraction(thousandths uint64) string {
 // it, and a container that systemd kills leaves its record in podman.
 //
 // systemd gives the stop commands the unit's standard output and standard
-// error, which are backed by the task's two files. podman rm prints the container's
-// name, and a warning when it has to kill. Under systemd-cat, both go to the
-// journal, as stopIdentifier, and the task's files hold what the task
-// printed.
+// error, which are backed by the task's two files, but for a task of one unit,
+// whose both are the journal. podman rm prints the container's name, and a
+// warning when it has to kill. Under systemd-cat, both go to the journal, as
+// stopIdentifier, and the task's files hold what the task printed.
 func (r *Runner) podmanStopArgs(id string) []string {
 	argv := []string{
 		r.Podman, "rm", "--force", "--ignore", "--volumes",

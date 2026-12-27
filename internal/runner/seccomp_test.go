@@ -106,7 +106,7 @@ func startedProfile(t *testing.T, r *Runner, f *fakeManager, id string) string {
 	}
 	call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", `{"id":"`+id+`","image":"localhost/i"}`, &struct{}{})
 	argv := f.started["sealab-realm-"+id+".service"].Argv
-	for _, a := range argv[:slices.Index(argv, "--")] {
+	for _, a := range argv {
 		if path, ok := strings.CutPrefix(a, "--security-opt=seccomp="); ok {
 			return path
 		}

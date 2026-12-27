@@ -19,15 +19,17 @@ import (
 )
 
 // The log of a task, and the facts of its tethers, are each a file that
-// "sealab-tether log" appends to. The size of the file is the count of the
-// bytes that it took. The command frees whole blocks before the last LogKeep
+// sealab-tether writes: "log", a logger's unit, appends to it, and "run" writes
+// the log of a task of one unit (run.go). The size of the file is the count of
+// the bytes that it took. Either frees whole blocks before the last LogKeep
 // bytes, so the kept bytes stand at their own places, and SEEK_DATA finds the
 // first of them. To read the bytes, the Runner needs the file alone: its path,
 // its size and its first kept byte. A follow also asks systemd for the
-// logger's unit, to learn whether the log can still grow.
+// logger's unit, to learn whether the log can still grow; a task of one unit
+// has none.
 
 const (
-	// LogKeep is the number of bytes of each log that its logger keeps.
+	// LogKeep is the number of bytes of each log that the host keeps.
 	LogKeep = 16 << 20
 	// The suffixes of the files of the logs beside the result <id>. Each has a
 	// ".", which no id has, so no pass takes such a file for a result.
@@ -240,7 +242,9 @@ func lastLines(b []byte, n int64) []byte {
 // logGrows returns the one question that a follow of a log asks: whether the
 // log that the logger unit writes can still grow. It can until the task has
 // ended and the unit no longer runs. The logger ends by itself, when its pipe
-// has no writer left, so the question has no time bound.
+// has no writer left, so the question has no time bound. A task of one unit has
+// no logger: no unit of the name is listed, and its log is whole when its own
+// unit has ended.
 func (r *Runner) logGrows(ctx context.Context, end *ending, unit string) func() (bool, error) {
 	return func() (bool, error) {
 		ended, err := end.ended()

@@ -92,9 +92,9 @@ type Event struct {
 	ID       string  `json:"id" jsonschema:"The task's id: 1 to 32 lower-case letters and digits."`
 	Parent   string  `json:"parent,omitempty" jsonschema:"The id of the task or of the realm with no task that the task is directly below. It is absent when that one is outside the scope of the call, and for a task that the root started."`
 	Label    *string `json:"label,omitempty" jsonschema:"The label that the starter gave the task, a name for people. It is absent when the starter gave none."`
-	State    string  `json:"state" jsonschema:"One of five values. running: the container runs. exited: the container ended with status 0. failed: the container ended with another status, was killed, or could not start. stopped: a Stop or a Remove ended the task. removed: the task is gone, with what it printed: Remove cleared it."`
+	State    string  `json:"state" jsonschema:"One of five values. running: the container runs. exited: the container ended with status 0. failed: the container ended with another status, was killed, could not start, or lost the sealab-tether that carried it. stopped: a Stop or a Remove ended the task. removed: the task is gone, with what it printed: Remove cleared it."`
 	ExitCode *int    `json:"exit_code,omitempty" jsonschema:"The exit status of the task's end: 0 for exited, and the container's own status for failed or stopped, such as 137 when it was killed with SIGKILL, as at a stop or at the memory limit. It is absent for running and removed; when a signal ended the task's own process, so that it has no status; and for a task that a stop ended before its container ran."`
-	Reason   string  `json:"reason,omitempty" jsonschema:"Why the task ended, in an event of an end, one of two values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, of the task itself or of a task above it, while it was starting or running; the state is then stopped. It is absent for running and removed."`
+	Reason   string  `json:"reason,omitempty" jsonschema:"Why the task ended, in an event of an end, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, of the task itself or of a task above it, while it was starting or running; the state is then stopped. tether: the sealab-tether that carried the task was killed or failed; the state is then failed, with no exit status. It is absent for running and removed."`
 }
 
 // WaitInput is the body of Wait.
@@ -201,7 +201,7 @@ type events struct {
 	// reasonOf returns the reason of the end of the task of an id from the
 	// file of its mark. The log calls it under mu, when it decides a reason,
 	// and Runner.markStopped makes the mark under mu too.
-	reasonOf func(id string) string
+	reasonOf func(id string, killed bool) string
 	// keepCode writes the exit status of a stopped task's end into the
 	// file of its mark, and codeOf reads it back; the log calls both under
 	// mu, when it decides an end.
@@ -310,14 +310,17 @@ func (e *events) appendLocked(p service.RealmPath, label *string, state string, 
 // ended, once: the first of the event of the end and an answer of Get or List
 // decides, and each later one gives the same. A task that is not tracked has
 // only the file of its mark.
-func (e *events) reasonLocked(p service.RealmPath) string {
+func (e *events) reasonLocked(p service.RealmPath, killed bool) string {
 	t := e.realms[p]
 	if t != nil && t.reason != "" {
 		return t.reason
 	}
 	reason := ReasonSelf
-	if t != nil && t.marked || e.reasonOf != nil && e.reasonOf(p.Last()) == ReasonStopped {
+	switch {
+	case t != nil && t.marked:
 		reason = ReasonStopped
+	case e.reasonOf != nil:
+		reason = e.reasonOf(p.Last(), killed)
 	}
 	if t != nil {
 		t.reason = reason
@@ -336,17 +339,25 @@ func (e *events) reasonLocked(p service.RealmPath) string {
 // the status of a clean end; a unit that ended clean is unloaded at once, and
 // a task that a stop ended before its container ran has none. The status of a
 // clean end goes into the file of the mark when the end is decided, so that a
-// Runner that starts later gives it too. A task that ended clean by itself is
-// exited, with status 0: systemd unloads only a unit that it counts as clean,
-// and conmon, the unit's main process, gets no signal but at a stop.
+// Runner that starts later gives it too.
+//
+// A task with the reason tether is failed, with no status. Any other task that
+// ended clean by itself is exited, with status 0: systemd unloads only a unit
+// that it counts as clean, and the unit's main process, conmon or
+// "sealab-tether run", gets no signal but at a stop or from outside.
 func (e *events) endLocked(p service.RealmPath, observed string, code *int) (string, *int, string) {
 	t := e.realms[p]
 	if t != nil && t.endState != "" {
 		return t.endState, t.endCode, t.reason
 	}
-	reason := e.reasonLocked(p)
+	// The main process did not exit: a signal ended it, which systemd counts
+	// as clean for some signals, or it never ran.
+	killed := observed == StateFailed && code == nil || t != nil && t.execCode != 0 && t.execCode != cldExited
+	reason := e.reasonLocked(p, killed)
 	state := observed
-	if reason == ReasonStopped {
+	if reason == ReasonTether {
+		state, code = StateFailed, nil
+	} else if reason == ReasonStopped {
 		state = StateStopped
 		if observed == StateExited {
 			code = nil

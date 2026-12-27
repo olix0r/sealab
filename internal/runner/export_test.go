@@ -25,9 +25,9 @@ import (
 // package, so a test that joins the two cannot be in package runner.
 //
 // The Runner runs as root of podman's user namespace, as the installed Runner
-// does in its container: crun gives the files of a task's output to the user
-// of the container, and only there can the Runner read the files of a task
-// whose user is not root (output.go). The Runner of a test is therefore this
+// does in its container: crun gives the file of the result of an attached task,
+// or of a task with tethers, to the user of the container, and only there can
+// the Runner read it for a task whose user is not root (output.go). The Runner of a test is therefore this
 // test binary again, under "podman unshare", which serves a Runner in place of
 // the tests when helperEnv is set: see TestMain.
 
@@ -42,7 +42,7 @@ type helperConfig struct {
 	Realms     string `json:"realms"`
 	Output     string `json:"output"`
 	SystemdCat string `json:"systemd_cat"`
-	// SealabTether is the program of the loggers.
+	// SealabTether is the path of sealab-tether.
 	SealabTether string `json:"sealab_tether"`
 }
 

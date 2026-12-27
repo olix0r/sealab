@@ -102,6 +102,7 @@ When the Linker closes a connection before its headers, `task wait` and `task ou
 After `unavailable`, as while the Linker rebuilds its realms, `task wait` asks again until the task has ended or the time of `--for` has passed.
 A plain `task output` asks again for about ten seconds after `unavailable`, and it ends with an error when a stream breaks after its first byte.
 The reason of an end is `self` when the task ended by itself, also when the kernel killed it at the memory limit, and `stopped` when a stop ended it.
+It is `tether` when the `sealab-tether` of a detached task with no tethers was killed or failed: the task is then `failed` with no exit status (`docs/reference/host.md`, "A task of one unit").
 In text, `task show` prints `by itself` for `self`.
 It is decided once, and every later answer gives the same, until the Runner loses the task: then the task is `stopped`, for the reason `lost` (see "A reboot").
 

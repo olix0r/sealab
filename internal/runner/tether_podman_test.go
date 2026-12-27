@@ -34,7 +34,7 @@ const (
 )
 
 // testProgram returns the program sealab-tether that SEALAB_TEST_TETHER names,
-// which each task of a test on the host needs for its logger, and skips without
+// which each task of a test on the host needs, for its unit or for its logger, and skips without
 // one.
 func testProgram(t *testing.T) string {
 	t.Helper()

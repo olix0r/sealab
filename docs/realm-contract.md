@@ -1061,7 +1061,7 @@ A task is in one of five states.
 | `starting` | The task's container is being made. A task is starting from the moment that `Run` or `Spawn` accepts it. |
 | `running` | The container exists. |
 | `exited` | The task ended with status 0. |
-| `failed` | The task ended with another status, or could not start. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, and a `/dev/kvm` that is not there or that the account cannot open with status 4. |
+| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, and a `/dev/kvm` that is not there or that the account cannot open with status 4. |
 | `stopped` | A stop ended the task while it was starting or running: a `Stop` of the task itself or of a task above it, or the removal of its realm. A task that the host lost, as at a reboot, is `stopped` too. |
 
 The states name nothing of the backend that runs a task.
@@ -1077,14 +1077,18 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - A realm that it made, and a task that it ran in a named realm, stay: each belongs to its realm, and not to the task.
 - The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. With the image `sealab`, the program gets the image's `STOPSIGNAL` in place of SIGTERM (`docs/reference/images.md`, "What runs").
   A task that a stop ended before it ran, and a task that a signal ended with no status, have none.
-- The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
+- The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, `tether` when the program that carried the task's streams failed, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
+- A task that starts detached and has no tethers is one unit, whose main process is `sealab-tether run`: it starts the container, carries both streams, and ends with the task's status after the last byte.
+  So the task has ended only when both of its files hold all that the host keeps of them.
+  When that program is killed or fails, the task is `failed` with the reason `tether`, has no exit status, and can lack the last bytes of each stream.
 - A realm holds at most 64 ended tasks. When one more of its tasks ends, the ended task of that realm that ended first is removed. A task's own scope counts as a realm here: it holds the tasks that the task ran with no realm named.
 - The host holds at most 512 ended tasks in all. When one more task ends, the ended task of the host that ended first is removed, in whatever realm it is. A `Spawn` is not refused for this bound.
 - An ended task that stays does not count toward the cap on live realms and tasks. Its removal counts toward the cap from the moment that it begins until the Runner confirms it.
-- What a task prints on `stdout` while the Runner is down is kept whole, with no bound, until the Runner starts again: a task that prints fast then can fill the host's disk.
+- A detached task with no tethers prints into two pipes of its `sealab-tether`, which does not wait for the Runner and keeps each bound while the Runner is down.
+- What any other task prints on `stdout` while the Runner is down is kept whole, with no bound, until the Runner starts again: such a task that prints fast then can fill the host's disk.
   This is a known limit.
   What it prints on `stderr` goes to the task's logger, which does not wait for the Runner and keeps the last 16 MiB.
-- The logger of a task ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
+- The logger of a task that has one ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
   This is seen on systemd 259.
   A task with tethers has a network's unit too: the logger of the facts of the tethers ends when that unit ends, and the task's logger ends when both units have ended.
   For a task of a foreground start, the Runner writes the log to the task's logger itself, and that logger ends when the answer of the call ends.
@@ -1113,8 +1117,9 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Show` gives in `tethers` what the task started with ("A realm's tethers").
 - The Runner keeps at most 1 MiB of `stdout` by default, and an answer of `stderr` without `follow` holds at most as much; the host can set another limit with `sealab runner --output-limit BYTES`.
   `stdout` is the task's result: the Runner keeps its first bytes, and drops and counts the bytes after them, so that a result is whole or known to be cut.
-  `stderr` is the task's log: a logger of the task's own writes it to a file of the host, and the file keeps the last 16 MiB.
-  The logger runs in the slice of the task's realm, so its work counts toward the limits of the realm.
+  `stderr` is the task's log: the task's `sealab-tether`, or a logger of the task's own, writes it to a file of the host, and the file keeps the last 16 MiB.
+  Either runs in the slice of the task's realm, so its work counts toward the limits of the realm.
+  The host keeps at most 1 GiB of `stdout`, whatever limit it sets.
   `Output` of `stderr` gives the end of the log: its last bytes, as the task wrote them, at most the limit.
   When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than the limit shows its end.
   Nothing tells a caller how many bytes of a log the host no longer keeps.
@@ -1141,7 +1146,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   For `stderr`, it sends the end of the log, and then each byte that the log gains until the task has ended and the log is whole.
   A follow of `stderr` that falls behind what the file keeps jumps to the first byte that is kept.
   A follow of `stdout` ends after the task ends and the caller receives the remaining kept bytes.
-  The log is whole when its logger has ended.
+  The log is whole when what writes it has ended: the task's unit, and its logger where it has one.
   It does not give the exit status: a client asks `Show` or `Wait` after the stream's end.
 - `Output` of `stdout` takes `from`, a count of bytes from the start of the stream, counted as the header `Output-Dropped` counts, with `follow` and without it.
   The answer starts at that byte.

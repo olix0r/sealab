@@ -9,30 +9,17 @@ StartTransientUnit sealab-realm-ab12.slice fail
   MemoryMax t 2147483648
   MemorySwapMax t 0
   auxiliary units: 0
-StartTransientUnit sealab-log-ab12.service fail
-  Description s "sealab logs a task"
-  Slice s "sealab-realm-ab12.slice"
-  ExecStartEx a(sasas) [["/opt/sealab-tether",["/opt/sealab-tether","log","--keep","16777216","$OUTPUT/ab12.log"],["no-env-expand"]]]
-  Type s "exec"
-  CollectMode s "inactive-or-failed"
-  StandardInputFileDescriptor h pipe 1
-  StandardOutput s "journal"
-  StandardError s "journal"
-  KillSignal i 18
-  TimeoutStopUSec t 2000000
-  auxiliary units: 0
 StartTransientUnit sealab-realm-ab12.service fail
   Description s "sealab task"
   Slice s "sealab-realm-ab12.slice"
-  ExecStartEx a(sasas) [["/usr/bin/podman",["/usr/bin/podman","run","--rm","--cgroups=split","--detach","--sdnotify=conmon","--replace","--network=none","--pull=never","--log-driver=passthrough","--read-only","--read-only-tmpfs=true","--image-volume=ignore","--no-healthcheck","--systemd=false","--passwd=false","--cap-drop=all","--security-opt=no-new-privileges","--security-opt=seccomp=$OUTPUT/seccomp.json","--label=io.containers.capabilities=","--name=sealab-task-ab12","--volume=$REALMS/ab12:/run/sealab:ro","--","localhost/client:dev"],["no-env-expand"]]]
+  ExecStartEx a(sasas) [["/opt/sealab-tether",["/opt/sealab-tether","run","--stdout","$OUTPUT/ab12","--stdout-keep","1048576","--stderr","$OUTPUT/ab12.log","--stderr-keep","16777216","--pidfile","$OUTPUT/ab12.pid","--","/usr/bin/podman","run","--rm","--cgroups=split","--detach","--sdnotify=ignore","--conmon-pidfile=$OUTPUT/ab12.pid","--replace","--network=none","--pull=never","--log-driver=passthrough","--read-only","--read-only-tmpfs=true","--image-volume=ignore","--no-healthcheck","--systemd=false","--passwd=false","--cap-drop=all","--security-opt=no-new-privileges","--security-opt=seccomp=$OUTPUT/seccomp.json","--label=io.containers.capabilities=","--name=sealab-task-ab12","--volume=$REALMS/ab12:/run/sealab:ro","--","localhost/client:dev"],["no-env-expand"]]]
   Type s "notify"
-  NotifyAccess s "all"
+  NotifyAccess s "main"
   Delegate b true
   KillMode s "mixed"
   TimeoutStopUSec t 15000000
-  StandardOutputFileDescriptor h $OUTPUT/ab12
-  StandardErrorFileDescriptor h pipe 1
+  StandardOutput s "journal"
+  StandardError s "journal"
   ExecStopEx a(sasas) [["/usr/bin/systemd-cat",["/usr/bin/systemd-cat","--identifier=sealab-stop","--","/usr/bin/podman","rm","--force","--ignore","--volumes","--time=10","--","sealab-task-ab12"],["no-env-expand"]]]
   ExecStopPostEx a(sasas) [["/usr/bin/systemd-cat",["/usr/bin/systemd-cat","--identifier=sealab-stop","--","/usr/bin/podman","rm","--force","--ignore","--volumes","--time=10","--","sealab-task-ab12"],["no-env-expand","ignore-failure"]]]
-  After as ["sealab-log-ab12.service"]
   auxiliary units: 0

@@ -199,25 +199,6 @@ func TestAnOrdinaryImageStartsInItsWorkingDirectory(t *testing.T) {
 	}
 }
 
-// runAsAnotherUser is runForOutput for a task whose user is not root. crun
-// gives the file of the standard output to the user of the container. The
-// Runner of a test runs on the host and not in its container, so it cannot open
-// that file until the test takes it back in podman's user namespace.
-func (e *podmanEnv) runAsAnotherUser(t *testing.T, in StartInput) (Event, string) {
-	t.Helper()
-	in.ProcessesMax = MinProcesses
-	cursor := e.cursor(t)
-	in.ID = e.newRun(t)
-	e.start(t, in)
-	ev, _ := e.waitEnd(t, cursor, in.ID)
-	if err := exec.Command(e.podman, "unshare", "chown", "0:0", filepath.Join(e.output, in.ID)).Run(); err != nil {
-		t.Fatal(err)
-	}
-	out := string(e.outputOf(t, in.ID))
-	e.stop(t, in.ID)
-	return ev, out
-}
-
 // With real podman: podman mounts in a task nothing but what the check of the
 // image looks at, also for a program that is an init and a user that the image
 // does not know. A new podman with one more mount fails here.
@@ -227,7 +208,7 @@ func TestPodmanMountsNoMoreThanTheCheckLooksAt(t *testing.T) {
 	image := e.buildImage(t,
 		`RUN printf '#!/bin/sh\nexec cat /proc/self/mountinfo\n' >/sbin/init && chmod 755 /sbin/init`,
 		"USER 4242", `ENTRYPOINT ["/sbin/init"]`)
-	ev, out := e.runAsAnotherUser(t, StartInput{Image: image, Volumes: []Volume{{Name: src, Path: "/vol/src"}}})
+	ev, out := e.runForOutput(t, StartInput{Image: image, Volumes: []Volume{{Name: src, Path: "/vol/src"}}})
 	if ev.ExitCode == nil || *ev.ExitCode != 0 || !strings.Contains(out, " /proc ") {
 		t.Fatalf("the task ended %+v and printed %q", ev, out)
 	}
@@ -295,7 +276,7 @@ func TestAnImageWithoutSealabRunsWithTheMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	image := e.buildImage(t, `LABEL devcontainer.metadata='[{"remoteUser":"ubuntu"}]'`, "ENV PATH=/usr/bin:/bin", "STOPSIGNAL SIGWINCH", "WORKDIR /srv")
-	ev, out := e.runAsAnotherUser(t, StartInput{Image: image, Args: []string{"sh", "-c", `id -un; echo "$HOME $PATH $PYTHONPATH"; pwd; command -v sealab`}})
+	ev, out := e.runForOutput(t, StartInput{Image: image, Args: []string{"sh", "-c", `id -un; echo "$HOME $PATH $PYTHONPATH"; pwd; command -v sealab`}})
 	want := "ubuntu\n/home/ubuntu /run/sealab-bin:/usr/bin:/bin /run/sealab-bin/python\n/srv\n/run/sealab-bin/sealab\n"
 	if ev.ExitCode == nil || *ev.ExitCode != 0 || out != want {
 		t.Errorf("the task ended %+v and printed %q, want %q", ev, out, want)
@@ -312,7 +293,7 @@ func TestATaskWithANetworkHasTheHostsCertificates(t *testing.T) {
 if [ -e $f ]; then cat $f; (echo x >>$f) 2>/dev/null || echo read-only; else echo none; fi
 echo "${SSL_CERT_FILE-unset}"`
 	for network, want := range map[string]string{"pasta": "a bundle\nread-only\nunset\n", "": "none\nunset\n"} {
-		ev, out := e.runAsAnotherUser(t, StartInput{Image: testImage, Network: network, Args: []string{"sh", "-c", script}})
+		ev, out := e.runForOutput(t, StartInput{Image: testImage, Network: network, Args: []string{"sh", "-c", script}})
 		if ev.ExitCode == nil || *ev.ExitCode != 0 || out != want {
 			t.Errorf("with the network %q the task ended %+v and printed %q, want %q", network, ev, out, want)
 		}
@@ -332,7 +313,7 @@ func TestTheProxyOfTheMountPointsAProgramAtTheHostsCertificates(t *testing.T) {
 	if err := e.r.FindSealabImage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	ev, out := e.runAsAnotherUser(t, StartInput{Image: testImage, Network: "pasta", Args: []string{"sh", "-c", `cat "$SSL_CERT_FILE" "$GIT_SSL_CAINFO"`}})
+	ev, out := e.runForOutput(t, StartInput{Image: testImage, Network: "pasta", Args: []string{"sh", "-c", `cat "$SSL_CERT_FILE" "$GIT_SSL_CAINFO"`}})
 	if want := "a bundle\na bundle\n"; ev.ExitCode == nil || *ev.ExitCode != 0 || out != want {
 		t.Errorf("the task ended %+v and printed %q, want %q", ev, out, want)
 	}

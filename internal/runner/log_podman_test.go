@@ -8,14 +8,15 @@ import (
 	"time"
 )
 
-// The logger of a task that failed ends when the task's unit ends: systemd
-// closes its copy of the pipe then. The logger first writes what the pipe held,
+// The logger of a task with tethers that failed ends when the task's unit ends:
+// systemd closes its copy of the pipe then. The logger first writes what the pipe held,
 // here a line with no newline at its end. No look of the Runner takes part.
 func TestTheLoggerOfATaskThatFailsEndsWithItsUnit(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
+	e.takes(t, quietTether)
 	id := e.newRun(t)
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", `sleep 2; printf last >&2; exit 3`}})
+	e.start(t, StartInput{ID: id, Image: testImage, Tethers: []string{quietTether}, Args: []string{"sh", "-c", `sleep 2; printf last >&2; exit 3`}})
 	e.stopWatch()
 	// active reports whether a unit of the name is loaded and has not ended,
 	// and whether it failed.

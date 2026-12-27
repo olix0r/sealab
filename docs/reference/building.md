@@ -26,7 +26,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/rex`: the calls of the program `rex`. `rextest` below it is a stand-in for `rex`.
 - `service`: what every service shares (`docs/reference/services.md`, "A service in Go"). `servicetest` below it checks a service.
 - `bridge/`: the program `sealab-bridge`, a Rust package that the Go commands do not see (see "The bridge").
-- `tether/`: the program `sealab-tether`, which writes the log of each task and makes the network of a task with tethers, a Rust package that the Go commands do not see (see "sealab-tether").
+- `tether/`: the program `sealab-tether`, which carries the streams of a detached task with no tethers, writes the log of each other task and makes the network of a task with tethers, a Rust package that the Go commands do not see (see "sealab-tether").
 - `images/`: one directory for each image, with its Containerfile. `images/sealab` also holds the module `sealab` for Python and the program that renews the login of `agy`.
 - `brand/`: the mark and its generator (`brand/README.md`).
 - `demo/`: the demos (`docs/reference/demo.md`), and `demo/provider`, a stand-in for a provider.
@@ -127,7 +127,7 @@ A change says which tests it needs:
 - A change of Go alone does not run them.
 - A change of the way that the Runner calls `sealab-tether`, or of the way that it starts a task or reads a log, runs the Go tests with `SEALAB_TEST_TETHER` set to the built binary.
 
-Each task runs `sealab-tether`, which writes its logs, so the tests of `internal/runner` that start real tasks need the program.
+Each task runs `sealab-tether`, which carries its streams or writes its logs, so the tests of `internal/runner` that start real tasks need the program.
 When `SEALAB_TEST_TETHER` names it, by an absolute path, they run.
 Without it, they skip.
 One of them reaches `example.com` and `example.org`.

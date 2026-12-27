@@ -537,7 +537,7 @@ func (e *podmanEnv) streamOf(t *testing.T, id, stream string) []byte {
 
 // What a task printed on standard output is that stream's output, byte for byte
 // and in the order of the writes, and the journal holds none of it. Its log is
-// the file that its logger wrote.
+// the file <id>.log.
 func TestTheOutputOfARunIsWhatItPrintedAndTheJournalHasNone(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
@@ -1036,10 +1036,11 @@ const unsharedEnv = "SEALAB_TEST_UNSHARED"
 // unshared reports whether the test runs as root of podman's user namespace,
 // as the installed Runner does in its container. When it does not, it runs
 // the test again there, in a child process, and reports the child's outcome.
-// crun gives both output files of a task whose user is not root to that user,
-// which is a sub-uid of the host user, with mode 0600. The host user cannot
-// open them, and the Runner reads it only as root of the user namespace, where
-// the sub-uid is mapped.
+// crun gives the file of the result of a task with tethers, or of an attached
+// task or of an older Runner, to the task's user, when that user is not root: a
+// sub-uid of the host user, with mode 0600. The host user cannot open it, and
+// the Runner reads it only as root of the user namespace, where the sub-uid is
+// mapped.
 func unshared(t *testing.T) bool {
 	t.Helper()
 	if os.Geteuid() == 0 {
@@ -1066,8 +1067,8 @@ func unshared(t *testing.T) bool {
 // exit is exited with status 0, a stop of a task that ignores SIGTERM takes
 // stopGrace and ends as stopped, the output is what the task
 // printed, and nothing of the task stays, in podman or in the output
-// directory. The unit's stop commands must reach the output, which crun has
-// given to the container's user.
+// directory. The file of its result stays the host user's, which is root here:
+// the task writes to a pipe of its tether.
 func TestARunWhoseUserIsNotRootEndsAndStopsAsARunOfRootDoes(t *testing.T) {
 	t.Parallel()
 	if !unshared(t) {
@@ -1079,8 +1080,7 @@ func TestARunWhoseUserIsNotRootEndsAndStopsAsARunOfRootDoes(t *testing.T) {
 	}
 	for _, c := range []struct {
 		image string
-		uid   string
-	}{{nonRootImage, "1000"}, {testImage, "0"}} {
+	}{{nonRootImage}, {testImage}} {
 		// A clean exit.
 		id := e.newRun(t)
 		e.start(t, StartInput{ID: id, Image: c.image, Args: []string{"sh", "-c", `printf "out-$0\n"; printf "err-$0\n" >&2`, id}})
@@ -1092,8 +1092,8 @@ func TestARunWhoseUserIsNotRootEndsAndStopsAsARunOfRootDoes(t *testing.T) {
 		for _, name := range []string{file} {
 			if info, err := os.Stat(name); err != nil {
 				t.Fatal(err)
-			} else if uid := strconv.Itoa(int(info.Sys().(*syscall.Stat_t).Uid)); uid != c.uid {
-				t.Errorf("%s: the file %s belongs to uid %s, want %s", c.image, filepath.Base(name), uid, c.uid)
+			} else if uid := info.Sys().(*syscall.Stat_t).Uid; uid != 0 {
+				t.Errorf("%s: the file %s belongs to uid %d, want 0", c.image, filepath.Base(name), uid)
 			}
 		}
 		if got, want := e.outputOf(t, id), "out-"+id+"\n"; string(got) != want {
@@ -1522,14 +1522,9 @@ print "fork ", $?, "\n";`
 }
 
 // A C library that gets ENOSYS from clone3 makes a thread with clone. perl of
-// testImage has no threads, so this test takes the base image, with python3. Its
-// user is not root, and crun gives the output to that user, so the test reads it
-// as root of podman's user namespace.
+// testImage has no threads, so this test takes the base image, with python3.
 func TestAProgramWithThreadsRunsInATask(t *testing.T) {
 	t.Parallel()
-	if !unshared(t) {
-		return
-	}
 	e := testPodman(t)
 	const image = "localhost/sealab-base:dev"
 	if exec.Command(e.podman, "image", "exists", image).Run() != nil {

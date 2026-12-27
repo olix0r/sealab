@@ -163,6 +163,10 @@ func TestAStartWithDevKVMChecksItFirst(t *testing.T) {
 			call(t, service.Handler(r.Services()...), "/sealab.runner.Write/Start",
 				`{"id":"cd34","image":"localhost/i","devices":["/dev/kvm"],"volumes":[{"name":"team.src","path":"/vol/a","part":"a"}],`+c.members+`}`, &struct{}{})
 			got := f.started["sealab-realm-cd34.service"].Argv
+			// The line of a task of one unit is after that of sealab-tether.
+			if len(got) > 1 && got[1] == "run" {
+				got = got[slices.Index(got, "--")+1:]
+			}
 			if len(got) < len(c.head) || !slices.Equal(got[:len(c.head)], c.head) || !slices.Contains(got, "--group-add=keep-groups") {
 				t.Fatalf("command\n got %q\nwant the start %q", got, c.head)
 			}
