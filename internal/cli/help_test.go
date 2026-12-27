@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -305,6 +306,35 @@ func TestEachCommandThatTheHelpShowsParses(t *testing.T) {
 	}
 	if found == 0 {
 		t.Fatal("the help shows no command")
+	}
+}
+
+// Each command of sealab that the public install page shows, on a line of a
+// block or in back quotes, parses as the command line reads it.
+func TestEachCommandOfTheInstallPageParses(t *testing.T) {
+	page, err := os.ReadFile("../../site/install.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A line of a block can end with a comment of the shell.
+	line := regexp.MustCompile(`(?m)^sealab [^#\n]+`)
+	quoted := regexp.MustCompile("`(sealab [^`]+)`")
+	var commands []string
+	// The parts at odd places are the blocks.
+	for i, part := range strings.Split(string(page), "```") {
+		if i%2 == 1 {
+			commands = append(commands, line.FindAllString(strings.ReplaceAll(part, "\\\n", ""), -1)...)
+			continue
+		}
+		for _, m := range quoted.FindAllStringSubmatch(part, -1) {
+			commands = append(commands, m[1])
+		}
+	}
+	if len(commands) == 0 {
+		t.Fatal("the page shows no command")
+	}
+	for _, c := range commands {
+		wantACommand(t, strings.TrimSpace(c))
 	}
 }
 

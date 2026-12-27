@@ -29,7 +29,7 @@ The file is a path of your home and no part of your flake: every user of the hos
 Add the input, and name `sealab` among the arguments of `outputs`, as you name `home-manager`:
 
 ```
-inputs.sealab.url = "git+https://tangled.org/olix0r.net/sealab";
+inputs.sealab.url = "github:olix0r/sealab/stable";
 ```
 
 Add three modules to your configuration of home-manager:
