@@ -9,7 +9,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,13 +20,30 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// wireBus stands in for the user manager's bus. It answers what a Start asks
-// of systemd, and keeps each StartTransientUnit as it came over the socket, so
-// that a test holds the whole call: every property and every descriptor.
+// wireBus stands in for the user manager's bus. It answers what a Start and a
+// stop ask of systemd, and keeps each StartTransientUnit as it came over the
+// socket, so that a test holds the whole call: every property and every
+// descriptor. A test sets the units that a listing gives, and sends their
+// signals.
 type wireBus struct {
 	mu    sync.Mutex
 	calls []wireCall
 	files []*os.File
+	sock  string
+	units []listedUnit
+	// lists counts the listings of units, and stops names each StopUnit.
+	lists int
+	stops []string
+	// subscribed holds the connections that called Subscribe, which get
+	// the signals. wmu keeps each message whole on its connection.
+	subscribed []*net.UnixConn
+	// closed counts the connections that have ended.
+	closed int
+	// before, when set, runs before the reply of each call, with its
+	// member. A listing is then made, and the counts of seen hold the call.
+	before func(member string)
+	conns  []*net.UnixConn
+	wmu    sync.Mutex
 }
 
 // wireCall is one StartTransientUnit.
@@ -52,17 +71,34 @@ func newWireBus(t *testing.T) (*wireBus, *Systemd) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &wireBus{}
+	b := &wireBus{sock: sock}
 	done := make(chan struct{})
+	var served sync.WaitGroup
 	go func() {
 		defer close(done)
-		conn, err := l.AcceptUnix()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		if err := b.serve(conn); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
-			t.Errorf("the stand-in bus: %v", err)
+		defer served.Wait()
+		for {
+			conn, err := l.AcceptUnix()
+			if err != nil {
+				return
+			}
+			b.mu.Lock()
+			b.conns = append(b.conns, conn)
+			b.mu.Unlock()
+			served.Add(1)
+			go func() {
+				defer served.Done()
+				defer conn.Close()
+				defer func() {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					b.closed++
+				}()
+				err := b.serve(conn)
+				if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, net.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
+					t.Errorf("the stand-in bus: %v", err)
+				}
+			}()
 		}
 	}()
 	conn, err := dbus.Connect("unix:path=" + sock)
@@ -73,6 +109,11 @@ func newWireBus(t *testing.T) (*wireBus, *Systemd) {
 	t.Cleanup(func() {
 		conn.Close()
 		l.Close()
+		b.mu.Lock()
+		for _, c := range b.conns {
+			c.Close()
+		}
+		b.mu.Unlock()
 		<-done
 		for _, f := range b.files {
 			f.Close()
@@ -172,13 +213,36 @@ func (b *wireBus) serve(conn *net.UnixConn) error {
 
 func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 	var body []any
-	switch member := msg.Headers[dbus.FieldMember].Value(); member {
+	member, _ := msg.Headers[dbus.FieldMember].Value().(string)
+	switch member {
 	case "Hello":
 		body = []any{":1.1"}
 	case "ListUnitsByPatterns":
-		body = []any{[]listedUnit{}}
+		b.mu.Lock()
+		b.lists++
+		listed := []listedUnit{}
+		for _, u := range b.units {
+			for _, p := range msg.Body[1].([]string) {
+				if ok, _ := path.Match(p, u.Name); ok {
+					listed = append(listed, u)
+					break
+				}
+			}
+		}
+		b.mu.Unlock()
+		body = []any{listed}
 	case "StopUnit":
+		b.mu.Lock()
+		b.stops = append(b.stops, msg.Body[0].(string))
+		b.mu.Unlock()
 		body = []any{dbus.ObjectPath("/job/2")}
+	case "AddMatch", "ResetFailedUnit":
+	case "Subscribe":
+		b.mu.Lock()
+		b.subscribed = append(b.subscribed, conn)
+		b.mu.Unlock()
+	case "Get":
+		body = []any{dbus.MakeVariant("259")}
 	case "StartTransientUnit":
 		b.mu.Lock()
 		b.calls = append(b.calls, wireCall{msg.Body[0].(string), msg.Body[1].(string), msg.Body[2].([][]any), msg.Body[3].([][]any)})
@@ -187,23 +251,81 @@ func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 	default:
 		return fmt.Errorf("a call of %v", member)
 	}
+	b.mu.Lock()
+	before := b.before
+	b.mu.Unlock()
+	if before != nil {
+		before(member)
+	}
 	reply := &dbus.Message{
-		Type: dbus.TypeMethodReply,
+		Type:    dbus.TypeMethodReply,
+		Headers: map[dbus.HeaderField]dbus.Variant{dbus.FieldReplySerial: dbus.MakeVariant(msg.Serial())},
+		Body:    body,
+	}
+	if len(body) > 0 {
+		reply.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(body...))
+	}
+	return b.send(conn, reply)
+}
+
+func (b *wireBus) send(conn *net.UnixConn, msg *dbus.Message) error {
+	var out bytes.Buffer
+	if err := msg.EncodeTo(&out, binary.LittleEndian); err != nil {
+		return err
+	}
+	// The serial of a message is at the byte 8, and each message has one.
+	raw := out.Bytes()
+	binary.LittleEndian.PutUint32(raw[8:], 1)
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
+	_, err := conn.Write(raw)
+	return err
+}
+
+// changes sets the units that a listing gives, and then sends the signal of a
+// change of unit to each subscriber.
+func (b *wireBus) changes(unit string, units ...listedUnit) {
+	var name strings.Builder
+	for _, c := range []byte(unit) {
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			name.WriteByte(c)
+		} else {
+			fmt.Fprintf(&name, "_%02x", c)
+		}
+	}
+	body := []any{"org.freedesktop.systemd1.Unit", map[string]dbus.Variant{"ActiveState": dbus.MakeVariant("inactive")}, []string{}}
+	msg := &dbus.Message{
+		Type: dbus.TypeSignal,
 		Headers: map[dbus.HeaderField]dbus.Variant{
-			dbus.FieldReplySerial: dbus.MakeVariant(msg.Serial()),
-			dbus.FieldSignature:   dbus.MakeVariant(dbus.SignatureOf(body...)),
+			dbus.FieldPath:      dbus.MakeVariant(dbus.ObjectPath(unitPathPrefix + name.String())),
+			dbus.FieldInterface: dbus.MakeVariant(propertiesInterface),
+			dbus.FieldMember:    dbus.MakeVariant("PropertiesChanged"),
+			dbus.FieldSignature: dbus.MakeVariant(dbus.SignatureOf(body...)),
 		},
 		Body: body,
 	}
-	var out bytes.Buffer
-	if err := reply.EncodeTo(&out, binary.LittleEndian); err != nil {
-		return err
+	b.set(units...)
+	b.mu.Lock()
+	to := slices.Clone(b.subscribed)
+	b.mu.Unlock()
+	for _, conn := range to {
+		// A connection that has closed gets no signal.
+		b.send(conn, msg)
 	}
-	// The serial of a message is at the byte 8, and a reply has one too.
-	raw := out.Bytes()
-	binary.LittleEndian.PutUint32(raw[8:], 1)
-	_, err := conn.Write(raw)
-	return err
+}
+
+// set sets the units that a listing gives.
+func (b *wireBus) set(units ...listedUnit) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.units = units
+}
+
+// seen returns the counts of the listings, the StopUnits and the subscribers.
+func (b *wireBus) seen() (lists, stops, subscribed int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lists, len(b.stops), len(b.subscribed)
 }
 
 // render writes the calls as text, one line for each property. A descriptor is

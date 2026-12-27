@@ -16,7 +16,7 @@ import (
 
 // The Runner learns of a task's start, its end and its removal from systemd's
 // signals, keeps the changes in a bounded log in memory, and answers Wait from
-// that log.
+// that log. A follow of a task's output learns of the task's end from it too.
 //
 // A signal has no sequence number, so the Runner lists the realm units after
 // each subscription and reconciles what it knew with what it finds. A clean
@@ -211,7 +211,11 @@ type events struct {
 	names names
 	// ready is false until the first reconcile of a Runner that watches.
 	ready bool
-	// changed closes at each change of the log, and is then replaced.
+	// lost is true from a failure of the watch, at the end of a subscription
+	// or of a listing, to the next reconcile: the log may then miss an end.
+	lost bool
+	// changed closes at each change of the log, at each task that the log
+	// forgets and at each failure of the watch, and is then replaced.
 	changed chan struct{}
 	// done closes when the Runner closes.
 	done chan struct{}
@@ -271,6 +275,31 @@ func (r *Runner) Close() {
 	}
 }
 
+// wakeLocked closes changed, and replaces it.
+func (e *events) wakeLocked() {
+	close(e.changed)
+	e.changed = make(chan struct{})
+}
+
+// lose tells the log that the watch failed.
+func (e *events) lose() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.lost = true
+	e.wakeLocked()
+}
+
+// over reports whether the task at p has ended or is gone, as the log knows
+// it, and returns the channel that closes at the next change. known is false
+// while the log cannot tell: before the first reconcile of a Runner that
+// watches, and while the watch is lost.
+func (e *events) over(p service.RealmPath) (over, known bool, changed <-chan struct{}) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.realms[p]
+	return t == nil || !t.live(), e.ready && !e.lost, e.changed
+}
+
 // ancestors returns p and every realm above it, the root included.
 func ancestors(p service.RealmPath) []service.RealmPath {
 	out := []service.RealmPath{p}
@@ -302,8 +331,7 @@ func (e *events) appendLocked(p service.RealmPath, label *string, state string, 
 		e.counts[q]++
 		e.inRing[q]++
 	}
-	close(e.changed)
-	e.changed = make(chan struct{})
+	e.wakeLocked()
 }
 
 // reasonLocked decides the reason of the end of the task at p, which has
@@ -441,6 +469,7 @@ func (e *events) forget(p service.RealmPath) {
 	if t, ok := e.realms[p]; ok && (t.state == "" || t.state == StateStarting) {
 		delete(e.realms, p)
 		e.pruneLocked(p)
+		e.wakeLocked()
 	}
 }
 
@@ -558,6 +587,7 @@ func (e *events) goneLocked(p service.RealmPath, t *tracked) {
 	}
 	delete(e.realms, p)
 	e.pruneLocked(p)
+	e.wakeLocked()
 }
 
 // moveLocked moves the task of t to state and appends the event, if the move
@@ -646,10 +676,10 @@ func (e *events) reconcileSince(units []Unit, first bool, since uint64) {
 		e.realms[p] = t
 		e.settleLocked(p, t, task, first)
 	}
+	e.lost = false
 	if first && !e.ready {
 		e.ready = true
-		close(e.changed)
-		e.changed = make(chan struct{})
+		e.wakeLocked()
 	}
 }
 
@@ -708,6 +738,7 @@ func (r *Runner) Watch(ctx context.Context) {
 		sub, err := r.Watcher.Watch(subCtx, r.names.owns)
 		if err != nil {
 			cancel()
+			w.e.lose()
 			log.Warn("the Runner cannot subscribe to systemd's signals; it tries again", slog.Any("error", err))
 			if !w.sleep(ctx) {
 				return
@@ -716,6 +747,7 @@ func (r *Runner) Watch(ctx context.Context) {
 		}
 		w.follow(subCtx, sub)
 		cancel()
+		w.e.lose()
 		if ctx.Err() == nil {
 			log.Warn("the subscription to systemd's signals ended; the Runner subscribes again")
 		}
@@ -825,6 +857,7 @@ func (w *watch) reconcile(ctx context.Context, sub Subscription, after string, r
 		if err != nil {
 			w.e.leave()
 			unlock()
+			w.e.lose()
 			w.log.Warn("the Runner cannot list the tasks after "+after+"; it tries again", slog.Any("error", err))
 			if !w.sleep(ctx) {
 				return false, false

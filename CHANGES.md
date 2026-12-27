@@ -10,6 +10,23 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a stop and a follow of a task wait for systemd's signals
+
+### New
+
+The Runner lists the units of a stop when systemd signals a change of one of them, where it listed them every 50 ms until the stop ended.
+A follow of a task's output or log, as `sealab task output --follow` makes, learns of the task's end from the same signals, where the Runner listed the units every 100 ms for each task that a caller followed.
+A follow still looks at its file every 100 ms, so new output shows as soon as before.
+While the Runner cannot subscribe to systemd's signals, it tries again after 1 s, then after twice as long, up to 30 s; a follow can then learn of a task's end up to 30 s late.
+
+### Do
+
+Restart the Runner after the install.
+
+### Going back
+
+Install the older version, and restart the Runner.
+
 ## 2026-12-27: a process list shows a short row for each process of a task's `sealab-tether`
 
 ### New

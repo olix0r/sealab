@@ -691,6 +691,27 @@ func TestSystemdStopServicesThatEndsBeforeTheServiceLeavesTheStopToGoOn(t *testi
 	waitFor(t, ctx, m, name, "failed")
 }
 
+// A stop waits for the signal of the end, and returns soon after it.
+func TestSystemdStopServicesReturnsSoonAfterAUnitThatTakes300ms(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("/bin/sh is missing")
+	}
+	m, ctx := testManager(t), testContext(t)
+	name := newTestUnit(t, m)
+	if err := start(ctx, m, name, notifying("/bin/sh", "-c", `trap "/usr/bin/sleep 0.3; exit 3" TERM; /usr/bin/sleep 30 & wait; wait`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, ctx, m, name, "active")
+	time.Sleep(200 * time.Millisecond) // let the shell install its trap
+	t0 := time.Now()
+	if err := m.StopServices(ctx, stemOf(name)); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(t0); took >= 400*time.Millisecond {
+		t.Errorf("StopServices took %v, want less than 400 ms", took)
+	}
+}
+
 // collect reads the changes of unit from ch until stop reports true for one,
 // and returns them in order.
 func collect(t *testing.T, ctx context.Context, ch <-chan Change, unit string, stop func(Change) bool) []Change {

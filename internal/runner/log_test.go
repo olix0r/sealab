@@ -63,6 +63,8 @@ func logRunner(t *testing.T, limit int64) (r *Runner, m *logged, sock, out strin
 	out = t.TempDir()
 	r = &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
 	m.add("/a", "sealab task", "active")
+	m.r = r
+	runs(r, "/a")
 	printed(t, out, "a", nil)
 	return r, m, servicetest.Listen(t, service.Handler(r.Services()...)), out
 }
@@ -131,7 +133,7 @@ func follow(t *testing.T, sock, body string) (*http.Response, func(want string))
 // wantCleanEnd ends the task and its logger, and wants a clean end after rest.
 func wantCleanEnd(t *testing.T, m *logged, resp *http.Response, rest string) {
 	t.Helper()
-	m.over.Store(true)
+	m.end()
 	m.gone.Store(true)
 	if got, err := io.ReadAll(resp.Body); err != nil || string(got) != rest {
 		t.Fatalf("the rest %q and %v, want %q and a clean end", got, err, rest)
@@ -255,7 +257,7 @@ func TestAFollowOfStderrReadsAsTheFileGrows(t *testing.T) {
 	appendLog(t, out, "a.log", "three\n")
 	read("three\n")
 	// The task has ended, and the logger still writes what the pipe held.
-	m.over.Store(true)
+	m.end()
 	time.Sleep(5 * followPoll)
 	appendLog(t, out, "a.log", "four\n")
 	read("four\n")
@@ -277,7 +279,7 @@ func TestAFollowOfStderrOfALogWithNoFileReadsItFromTheStart(t *testing.T) {
 // listed as active, and ends when the unit is gone.
 func TestAFollowOfStderrOfAnEndedTaskEndsWhenTheLoggerIsGone(t *testing.T) {
 	_, m, sock, out := logRunner(t, 0)
-	m.over.Store(true)
+	m.end()
 	appendLog(t, out, "a.log", "one\n")
 	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
 	read("one\n")
@@ -357,7 +359,7 @@ func TestTheFollowersOfBothStreamsOfATaskShareOneCheckOfItsEnd(t *testing.T) {
 // result.
 func TestARemovalTakesTheLogsOfATask(t *testing.T) {
 	r, m, _, out := logRunner(t, 0)
-	m.over.Store(true)
+	m.end()
 	appendLog(t, out, "a.log", "one\n")
 	appendLog(t, out, "a.facts", "ready\n")
 	call(t, service.Handler(r.Services()...), "/"+WriteService+"/Remove", `{"id":"a"}`, &struct{}{})

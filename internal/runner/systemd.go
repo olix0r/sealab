@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,10 +24,9 @@ const (
 	systemdServiceInterface = "org.freedesktop.systemd1.Service"
 	systemdSliceInterface   = "org.freedesktop.systemd1.Slice"
 
-	errUnitExists  = "org.freedesktop.systemd1.UnitExists"
-	errNoSuchUnit  = "org.freedesktop.systemd1.NoSuchUnit"
-	errUnknownObj  = "org.freedesktop.DBus.Error.UnknownObject"
-	stopPollPeriod = 50 * time.Millisecond
+	errUnitExists = "org.freedesktop.systemd1.UnitExists"
+	errNoSuchUnit = "org.freedesktop.systemd1.NoSuchUnit"
+	errUnknownObj = "org.freedesktop.DBus.Error.UnknownObject"
 
 	// stopStepTimeout bounds each step of a stop: the Stop command, SIGTERM,
 	// SIGKILL, the Stop command once more, and SIGTERM and SIGKILL to the
@@ -70,6 +70,15 @@ type Systemd struct {
 	// it. The Runner's container has a tree of its own at /sys/fs/cgroup, so
 	// its unit mounts the host's at another path.
 	Cgroup string
+
+	// mu guards heard and waits.
+	mu sync.Mutex
+	// heard holds, for the connection of each live subscription of Watch,
+	// the owns that Watch was given.
+	heard map[*dbus.Conn]func(unit string) bool
+	// waits holds the stem of each stop that waits, by the channel that
+	// await gave it.
+	waits map[chan struct{}]string
 }
 
 // DefaultCgroup is the cgroup tree of a process that is in no container.
@@ -575,7 +584,8 @@ func (s *Systemd) serviceInt32(ctx context.Context, path dbus.ObjectPath, name s
 // activating, active, reloading or deactivating, or has a job, and only then
 // resets each failed one. A reset before that point would not catch a failure
 // that comes after it. Stop then waits until systemd has unloaded every unit
-// of the subtree.
+// of the subtree. Between two listings, it sleeps until await's channel says
+// that one is due.
 //
 // A unit of the subtree that is active with no job started after the
 // StopUnit. Stop asks for the stop of the slice again, so that no task below a
@@ -592,7 +602,7 @@ func (s *Systemd) Stop(ctx context.Context, stem string) error {
 	// systemd can make any slice by its name, so StopUnit of a slice that
 	// is not loaded succeeds. Only a listing tells that it is absent.
 	if listed, err := s.listed(ctx, slice); err != nil {
-		return fmt.Errorf("%w: %w", ErrNotStopped, err)
+		return fmt.Errorf("%w: %w", ErrNotStopped, atEnd(ctx, stem, err))
 	} else if len(listed) == 0 {
 		return ErrNoUnit
 	}
@@ -607,12 +617,17 @@ func (s *Systemd) Stop(ctx context.Context, stem string) error {
 		if errors.As(err, &de) {
 			return fmt.Errorf("%w: %w", ErrNotStopped, err)
 		}
-		return err
+		return atEnd(ctx, stem, err)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 	defer cancel()
 	subtree := []string{slice, stem + serviceSuffix, stem + "-*"}
+	woken, done := s.await(stem)
+	defer done()
 	for {
+		if err := s.hear(ctx, stem); err != nil {
+			return fmt.Errorf("%s did not stop and unload: %w", slice, err)
+		}
 		listed, err := s.listed(ctx, subtree...)
 		if err != nil {
 			return err
@@ -647,13 +662,14 @@ func (s *Systemd) Stop(ctx context.Context, stem string) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("%s did not stop and unload: %w", slice, ctx.Err())
-		case <-time.After(stopPollPeriod):
+		case <-woken:
 		}
 	}
 }
 
 // StopServices stops each service of the subtree of stem that is starting
-// or running, and waits until none is, within ctx. The subtree's services are
+// or running, and waits until none is, within ctx. Between two listings, it
+// sleeps until await's channel says that one is due. The subtree's services are
 // stem.service and every service named stem-*: every unit of a task below a
 // realm's slice is named by its realm path. A logger ends with the writers of
 // its pipe, and StopServices does not ask for its stop. It leaves the slices, and every service
@@ -670,14 +686,14 @@ func (s *Systemd) Stop(ctx context.Context, stem string) error {
 // such as the end of ctx, leaves the stops that systemd took to go on.
 func (s *Systemd) StopServices(ctx context.Context, stem string) error {
 	if listed, err := s.listed(ctx, stem+sliceSuffix); err != nil {
-		return fmt.Errorf("%w: %w", ErrNotStopped, err)
+		return fmt.Errorf("%w: %w", ErrNotStopped, atEnd(ctx, stem, err))
 	} else if len(listed) == 0 {
 		return ErrNoUnit
 	}
 	subtree := []string{stem + serviceSuffix, stem + "-*" + serviceSuffix}
 	listed, err := s.listed(ctx, subtree...)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNotStopped, err)
+		return fmt.Errorf("%w: %w", ErrNotStopped, atEnd(ctx, stem, err))
 	}
 	taken := 0
 	var refused error
@@ -696,16 +712,28 @@ func (s *Systemd) StopServices(ctx context.Context, stem string) error {
 		default:
 			// A context that ended or a broken connection can follow a
 			// stop that systemd took.
-			return err
+			return atEnd(ctx, stem, err)
 		}
 	}
 	if taken == 0 && refused != nil {
 		return fmt.Errorf("%w: %w", ErrNotStopped, refused)
 	}
+	// A stop with nothing to wait for subscribes to nothing.
+	if !slices.ContainsFunc(listed, startingOrRunning) {
+		return nil
+	}
+	// The end of ctx ends a subscription that hear makes.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	woken, done := s.await(stem)
+	defer done()
 	for {
+		if err := s.hear(ctx, stem); err != nil {
+			return servicesNotStopped(stem, err)
+		}
 		listed, err := s.listed(ctx, subtree...)
 		if err != nil {
-			return err
+			return atEnd(ctx, stem, err)
 		}
 		busy := false
 		for _, l := range listed {
@@ -715,7 +743,7 @@ func (s *Systemd) StopServices(ctx context.Context, stem string) error {
 			case startingOrRunning(l):
 				busy = true
 				if err := s.call(ctx, "StopUnit", l.Name, "replace").Err; err != nil && !isDBusError(err, errNoSuchUnit) {
-					return err
+					return atEnd(ctx, stem, err)
 				}
 			}
 		}
@@ -724,10 +752,91 @@ func (s *Systemd) StopServices(ctx context.Context, stem string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the services of %s did not stop: %w", stem+sliceSuffix, ctx.Err())
-		case <-time.After(stopPollPeriod):
+			return servicesNotStopped(stem, ctx.Err())
+		case <-woken:
 		}
 	}
+}
+
+// servicesNotStopped names the stop of the subtree of stem in err.
+func servicesNotStopped(stem string, err error) error {
+	return fmt.Errorf("the services of %s did not stop: %w", stem+sliceSuffix, err)
+}
+
+// atEnd is the error of a call of a stop that depends on ctx: when err is the
+// end of ctx, it names the stop. A caller cannot tell from a bare context
+// error which stop failed.
+func atEnd(ctx context.Context, stem string, err error) error {
+	if errors.Is(err, ctx.Err()) {
+		return servicesNotStopped(stem, err)
+	}
+	return err
+}
+
+// await registers a stop of the subtree of stem, until done is called. woken
+// holds a value once a subscription of Watch has read a change of a unit of
+// the subtree or a signal Reloading, or has ended, since the last receive. A
+// caller registers before it lists, so that a change that the listing does not
+// show is held: a signal says only that a listing is due, and can come before
+// the reply of the call that caused it.
+func (s *Systemd) await(stem string) (woken <-chan struct{}, done func()) {
+	c := make(chan struct{}, 1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.waits == nil {
+		s.waits = map[chan struct{}]string{}
+	}
+	s.waits[c] = stem
+	return c, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.waits, c)
+	}
+}
+
+// wake tells each stop whose subtree holds unit that a listing is due, and
+// every stop when unit is "".
+func (s *Systemd) wake(unit string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c, stem := range s.waits {
+		if unit == "" || inSubtree(stem, unit) {
+			select {
+			case c <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// inSubtree reports whether unit is stem.slice, stem.service or a unit named
+// stem-*.
+func inSubtree(stem, unit string) bool {
+	return unit == stem+sliceSuffix || unit == stem+serviceSuffix || strings.HasPrefix(unit, stem+"-")
+}
+
+// hear sees that a subscription of Watch reports the units of stem. The
+// Runner's does when it watches. When none does, hear makes one, which lasts
+// until ctx ends.
+func (s *Systemd) hear(ctx context.Context, stem string) error {
+	s.mu.Lock()
+	heard := false
+	for _, owns := range s.heard {
+		heard = heard || owns(stem+serviceSuffix)
+	}
+	s.mu.Unlock()
+	if heard {
+		return nil
+	}
+	sub, err := s.Watch(ctx, func(unit string) bool { return inSubtree(stem, unit) })
+	if err != nil {
+		return err
+	}
+	go func() {
+		for range sub.Changes {
+		}
+	}()
+	return nil
 }
 
 // startingOrRunning reports whether a listed service has not ended: it is in
@@ -740,8 +849,8 @@ const (
 	unitPathPrefix      = "/org/freedesktop/systemd1/unit/"
 	propertiesInterface = "org.freedesktop.DBus.Properties"
 	// changeBuffer is the room between the reader of the signals and the
-	// Runner's log. The handler of the bus connection queues without bound
-	// behind it, so a full buffer never stops the connection's reader.
+	// Runner's log. The reader queues without bound behind it, so a full
+	// buffer stops neither the connection's reader nor the wakes of a stop.
 	changeBuffer = 1024
 )
 
@@ -811,6 +920,12 @@ func (s *Systemd) Watch(ctx context.Context, owns func(unit string) bool) (Subsc
 	if err := conn.Object(systemdName, systemdPath).CallWithContext(ctx, systemdManager+".Subscribe", 0).Err; err != nil {
 		return fail(err)
 	}
+	s.mu.Lock()
+	if s.heard == nil {
+		s.heard = map[*dbus.Conn]func(string) bool{}
+	}
+	s.heard[conn] = owns
+	s.mu.Unlock()
 	out := make(chan Change, changeBuffer)
 	read := make(chan struct{})
 	go func() {
@@ -823,13 +938,42 @@ func (s *Systemd) Watch(ctx context.Context, owns func(unit string) bool) (Subsc
 	go func() {
 		defer close(out)
 		defer close(read)
-		for sig := range signals {
-			c, ok := changeOf(sig, owns)
-			if !ok {
-				continue
+		ended := func() {
+			s.mu.Lock()
+			delete(s.heard, conn)
+			s.mu.Unlock()
+			s.wake("")
+		}
+		defer ended()
+		// queue holds what out has no room for. The stops get their
+		// wakes while the reader of Changes is behind.
+		var queue []Change
+		for in := signals; in != nil || len(queue) > 0; {
+			var send chan<- Change
+			var first Change
+			if len(queue) > 0 {
+				send, first = out, queue[0]
 			}
 			select {
-			case out <- c:
+			case sig, open := <-in:
+				if !open {
+					in = nil
+					ended()
+					continue
+				}
+				c, ok := changeOf(sig, owns)
+				if !ok {
+					continue
+				}
+				switch {
+				case c.Reloading != nil:
+					s.wake("")
+				case !c.Synced:
+					s.wake(c.Unit)
+				}
+				queue = append(queue, c)
+			case send <- first:
+				queue = queue[1:]
 			case <-ctx.Done():
 				return
 			}

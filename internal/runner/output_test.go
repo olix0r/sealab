@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -437,6 +439,20 @@ func TestAFollowEndsWhenItsContextEnds(t *testing.T) {
 type endable struct {
 	*fakeManager
 	over atomic.Bool
+	// r is the Runner whose log end tells of the end.
+	r *Runner
+}
+
+// end fails every task, and tells the log of each.
+func (e *endable) end() {
+	e.over.Store(true)
+	log := e.r.ev()
+	log.mu.Lock()
+	paths := slices.Collect(maps.Keys(log.realms))
+	log.mu.Unlock()
+	for _, p := range paths {
+		ends(e.r, p.String(), cldExited, 1, "failed")
+	}
 }
 
 func (e *endable) List(ctx context.Context, patterns ...string) ([]Unit, error) {
@@ -456,6 +472,8 @@ func TestOutputWithFollowStreamsAsTheTaskPrintsAndEndsWithTheTask(t *testing.T) 
 	out := t.TempDir()
 	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
 	m.add("/a", "sealab task", "active")
+	m.r = r
+	runs(r, "/a")
 	printed(t, out, "a", []byte("one\n"))
 	sock := servicetest.Listen(t, service.Handler(r.Services()...))
 	post := func(body string) *http.Response {
@@ -480,7 +498,7 @@ func TestOutputWithFollowStreamsAsTheTaskPrintsAndEndsWithTheTask(t *testing.T) 
 		t.Fatalf("new bytes %q", got)
 	}
 	printed(t, out, "a", []byte("last\n"))
-	m.over.Store(true)
+	m.end()
 	rest, err := io.ReadAll(resp.Body)
 	if err != nil || string(rest) != "last\n" {
 		t.Fatalf("the rest of the answer: %q, %v; want the last bytes and a clean end", rest, err)
@@ -497,6 +515,8 @@ func TestOutputWithFollowStreamsAsTheTaskPrintsAndEndsWithTheTask(t *testing.T) 
 	// A caller that goes away leaves no check of the task's end and no
 	// descriptor.
 	m.over.Store(false)
+	unloads(r, "/a")
+	runs(r, "/a")
 	gone := post(`{"id":"a","follow":true}`)
 	read = func(n int) string {
 		b := make([]byte, n)
@@ -542,39 +562,87 @@ func TestAFollowSendsTheBytesThatComeWithTheEnd(t *testing.T) {
 	}
 }
 
+// The followers of one task share one check of its end, which asks systemd
+// nothing while the task runs, and learns of the end from the change that ends
+// the task.
+func TestAFollowOfARunningTaskAsksSystemdNothingAndEndsWithItsChange(t *testing.T) {
+	m := &listCounter{fakeManager: newFake()}
+	out := t.TempDir()
+	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
+	m.add("/a", "sealab task", "active")
+	runs(r, "/a")
+	printed(t, out, "a", []byte("x"))
+	sock := servicetest.Listen(t, service.Handler(r.Services()...))
+	var last *http.Response
+	for range 8 {
+		last = servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","follow":true}`))
+		defer last.Body.Close()
+		if _, err := io.ReadFull(last.Body, make([]byte, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := r.outputs()
+	var end *ending
+	eventually(t, "the one check of eight followers", func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		for _, g := range o.ends {
+			end = g
+		}
+		return len(o.ends) == 1 && end.refs == 8
+	})
+	before := m.lists.Load()
+	time.Sleep(500 * time.Millisecond)
+	if got := m.lists.Load() - before; got != 0 {
+		t.Fatalf("the followers of a running task listed the units %d times, want none", got)
+	}
+	start := time.Now()
+	ends(r, "/a", cldExited, 0, "inactive")
+	for over, _ := end.ended(); !over; over, _ = end.ended() {
+		if time.Since(start) > 50*time.Millisecond {
+			t.Fatal("the check does not know of the end 50 ms after its change")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if rest, err := io.ReadAll(last.Body); err != nil || len(rest) != 0 {
+		t.Fatalf("the rest %q, %v; want a clean end", rest, err)
+	}
+}
+
 // listCounter counts the listings that the manager gives.
 type listCounter struct {
-	*endable
+	*fakeManager
 	lists atomic.Int64
 }
 
 func (c *listCounter) List(ctx context.Context, patterns ...string) ([]Unit, error) {
 	c.lists.Add(1)
-	return c.endable.List(ctx, patterns...)
+	return c.fakeManager.List(ctx, patterns...)
 }
 
-// The followers of one task that have read to its end share one check of the
-// task's end: no follower asks systemd by itself. Eight silent followers ask
-// about as often as one.
-func TestTheFollowersOfOneTaskShareOneCheckOfItsEnd(t *testing.T) {
-	m := &listCounter{endable: &endable{fakeManager: newFake()}}
-	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
-	m.add("/a", "sealab task", "active")
-	printed(t, out, "a", []byte("x"))
-	sock := servicetest.Listen(t, service.Handler(r.Services()...))
-	for range 8 {
-		resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","follow":true}`))
-		defer resp.Body.Close()
-		if _, err := io.ReadFull(resp.Body, make([]byte, 1)); err != nil {
-			t.Fatal(err)
-		}
+// A Start that fails takes its task from the log with no event. A check of its
+// end learns of that too.
+func TestTheCheckOfTheEndOfATaskThatDidNotStartEnds(t *testing.T) {
+	r, _, _, _ := outputRunner(t, 0)
+	p := mustRealmPath(t, "/a")
+	r.ev().expect(p, nil)
+	end := r.watchEnd(p, &answer{id: "a"})
+	defer end.release()
+	time.Sleep(20 * time.Millisecond)
+	if over, err := end.ended(); over || err != nil {
+		t.Fatalf("a task that Start makes: %v, %v", over, err)
 	}
-	before := m.lists.Load()
-	time.Sleep(6 * followPoll)
-	if got := m.lists.Load() - before; got > 12 {
-		t.Fatalf("eight silent followers listed the units %d times in 6 pauses of a follow, want about 6", got)
-	}
+	r.ev().forget(p)
+	eventually(t, "the end", func() bool { over, _ := end.ended(); return over })
+
+	// So does a task that goes with its slice before a signal showed it.
+	q := mustRealmPath(t, "/b")
+	r.ev().expect(q, nil)
+	gone := r.watchEnd(q, &answer{id: "b"})
+	defer gone.release()
+	time.Sleep(20 * time.Millisecond)
+	r.ev().apply(Change{Unit: sliceUnitOf("/b"), Removed: true})
+	eventually(t, "the end of the removed task", func() bool { over, _ := gone.ended(); return over })
 }
 
 // A task that truncates its file below the end that the answer promised, or
@@ -631,6 +699,7 @@ func TestACloseOfTheRunnerCutsEachFollowAndANewRunnerServesTheKeptBytes(t *testi
 	out := t.TempDir()
 	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
 	m.add("/a", "sealab task", "active")
+	runs(r, "/a")
 	printed(t, out, "a", []byte("one\n"))
 	sock := servicetest.Listen(t, service.Handler(r.Services()...))
 	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","follow":true}`))
@@ -749,6 +818,8 @@ func TestAnIdThatComesBackWhileAnOldFollowerHoldsOnHasACheckOfItsOwn(t *testing.
 	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
 	o := r.outputs()
 	m.add("/a", "sealab task", "active")
+	m.r = r
+	runs(r, "/a")
 	printed(t, out, "a", []byte("old\n"))
 	pathOf := func() service.RealmPath {
 		byID, err := r.realms(t.Context(), service.RootPath())
@@ -765,10 +836,12 @@ func TestAnIdThatComesBackWhileAnOldFollowerHoldsOnHasACheckOfItsOwn(t *testing.
 	oldEnd := r.watchEnd(pathOf(), old)
 	defer oldEnd.release()
 	// The task ends, and its follower holds on.
-	m.over.Store(true)
+	m.end()
 	eventually(t, "the old check's end", func() bool { over, _ := oldEnd.ended(); return over })
 	os.Remove(filepath.Join(out, "a"))
 	m.over.Store(false)
+	unloads(r, "/a")
+	runs(r, "/a")
 	printed(t, out, "a", []byte("new\n"))
 	fresh, err := o.open("a")
 	if err != nil {
@@ -833,6 +906,7 @@ func TestACloseOfTheRunnerLetsGoOfAFollowerThatReadsNothing(t *testing.T) {
 	out := t.TempDir()
 	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
 	m.add("/a", "sealab task", "active")
+	runs(r, "/a")
 	printed(t, out, "a", sequence(0, DefaultOutputLimit))
 	sock := servicetest.Listen(t, service.Handler(r.Services()...))
 	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","follow":true}`))
@@ -875,25 +949,149 @@ func (f *failable) List(ctx context.Context, patterns ...string) ([]Unit, error)
 	return f.fakeManager.List(ctx, patterns...)
 }
 
+// While the Runner cannot learn of a task's end from its watch, a follow asks
+// systemd once, and waits for the watch. It ends cleanly once the Runner has
+// listed the task and its end.
+func TestAFollowWithNoWatchAsksOnceAndEndsWhenTheRunnerListsTheEnd(t *testing.T) {
+	for _, name := range []string{"it has not listed yet", "its subscription ends", "it cannot subscribe again"} {
+		t.Run(name, func(t *testing.T) {
+			m := &listCounter{fakeManager: newFake()}
+			lm := &lockedList{listCounter: m}
+			w := newFakeWatcher()
+			out := t.TempDir()
+			r := &Runner{Manager: lm, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
+			r.Watcher = w
+			var refuse *refusing
+			if name == "it cannot subscribe again" {
+				refuse = &refusing{fakeWatcher: w}
+				r.Watcher = refuse
+			}
+			m.add("/a", "sealab task", "active")
+			printed(t, out, "a", []byte("one\n"))
+			sock := servicetest.Listen(t, service.Handler(r.Services()...))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			p := mustRealmPath(t, "/a")
+			known := func() bool { _, known, _ := r.ev().over(p); return known }
+			var ch chan Change
+			gate := make(chan struct{})
+			if name != "it has not listed yet" {
+				go r.Watch(ctx)
+				ch = w.next(t)
+				waitUntil(t, known)
+			}
+			resp, read := follow(t, sock, `{"id":"a","follow":true}`)
+			read("one\n")
+			before := m.lists.Load()
+			switch name {
+			case "its subscription ends":
+				// The next subscription waits.
+				w.mu.Lock()
+				w.gate = gate
+				w.mu.Unlock()
+				close(ch)
+			case "it cannot subscribe again":
+				refuse.on.Store(true)
+				close(ch)
+			}
+			time.Sleep(300 * time.Millisecond)
+			// The follow asked once, or twice where a try to subscribe
+			// failed at once after the subscription ended.
+			most := int64(1)
+			if refuse != nil {
+				most = 2
+			}
+			if got := m.lists.Load() - before; got > most {
+				t.Fatalf("the follow listed the units %d times in 300 ms with no watch, want at most %d", got, most)
+			}
+			lm.fail("/a")
+			switch name {
+			case "it has not listed yet":
+				go r.Watch(ctx)
+			case "its subscription ends":
+				close(gate)
+			case "it cannot subscribe again":
+				// The next try to subscribe fails too, and the
+				// follow asks again.
+			}
+			got := make(chan error, 1)
+			go func() {
+				rest, err := io.ReadAll(resp.Body)
+				if err == nil && len(rest) != 0 {
+					err = fmt.Errorf("more bytes: %q", rest)
+				}
+				got <- err
+			}()
+			select {
+			case err := <-got:
+				if err != nil {
+					t.Fatalf("%v; want a clean end", err)
+				}
+			case <-time.After(5 * time.Second):
+				cancel()
+				r.Close()
+				t.Fatal("the follow stays open after its task ended")
+			}
+		})
+	}
+}
+
+// refusing is a Watcher that refuses each subscription once on is set.
+type refusing struct {
+	*fakeWatcher
+	on atomic.Bool
+}
+
+func (w *refusing) Watch(ctx context.Context, owns func(unit string) bool) (Subscription, error) {
+	if w.on.Load() {
+		return Subscription{}, errors.New("the bus refuses")
+	}
+	return w.fakeWatcher.Watch(ctx, owns)
+}
+
+// lockedList is a listCounter whose task can fail while the Runner lists.
+type lockedList struct {
+	*listCounter
+	mu sync.Mutex
+}
+
+func (m *lockedList) List(ctx context.Context, patterns ...string) ([]Unit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.listCounter.List(ctx, patterns...)
+}
+
+func (m *lockedList) fail(p string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.add(p, "sealab task", "failed")
+}
+
 // A follow whose check of the task's end fails after the first bytes does not
 // end cleanly: a clean end says that the task ended and that every byte was
 // sent, and the check cannot say it. The client sees a cut and asks again.
 func TestAFollowWhoseCheckOfTheEndFailsAfterItsFirstBytesIsCut(t *testing.T) {
 	m := &failable{fakeManager: newFake()}
+	w := newFakeWatcher()
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
+	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10, Watcher: w}
 	m.add("/a", "sealab task", "active")
 	printed(t, out, "a", []byte("one\n"))
 	sock := servicetest.Listen(t, service.Handler(r.Services()...))
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","follow":true}`))
-	defer resp.Body.Close()
-	first := make([]byte, 4)
-	if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "one\n" {
-		t.Fatalf("kept bytes %q, %v", first, err)
-	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go r.Watch(ctx)
+	ch := w.next(t)
+	p := mustRealmPath(t, "/a")
+	waitUntil(t, func() bool { _, known, _ := r.ev().over(p); return known })
+	resp, read := follow(t, sock, `{"id":"a","follow":true}`)
+	read("one\n")
+	// The listing after a reload fails, and so does the question.
 	m.broken.Store(true)
-	rest, err := io.ReadAll(resp.Body)
-	if err == nil {
+	yes, no := true, false
+	ch <- Change{Reloading: &yes}
+	ch <- Change{Reloading: &no}
+	if rest, err := io.ReadAll(resp.Body); err == nil {
 		t.Fatalf("a follow whose check of the end failed ended as a clean stream, after %q", rest)
 	}
 }
@@ -1075,7 +1273,9 @@ func TestAFollowOfATaskThatARemoveEndsAndRemovesHasEveryByteOfItsFile(t *testing
 		t.Fatal(err)
 	}
 	call(t, h, "/sealab.runner.Write/Stop", `{"id":"a"}`, &struct{}{})
+	ends(r, "/a", cldExited, 137, "failed")
 	call(t, h, "/sealab.runner.Write/Remove", `{"id":"a"}`, &struct{}{})
+	unloads(r, "/a")
 	if _, err := os.Lstat(filepath.Join(out, "a")); !os.IsNotExist(err) {
 		t.Fatalf("the Remove left the file: %v", err)
 	}

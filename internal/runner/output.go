@@ -102,7 +102,8 @@ const (
 	// outputChunk is the part of a file that Output reads and sends at once.
 	outputChunk = 32 << 10
 	// followPoll is the pause of a follow that has sent every byte of its
-	// file: after it, the follow looks at the file again, and at the task.
+	// file: after it, the follow looks at the file again, and at the check of
+	// the task's end.
 	followPoll = 100 * time.Millisecond
 	// maxOutputBody bounds the body of a call of Output.
 	maxOutputBody = 4 << 10
@@ -811,7 +812,7 @@ type endKey struct {
 }
 
 // ending is the one check of a task's end that the followers of the task
-// share, so that no follower asks systemd by itself.
+// share.
 type ending struct {
 	o    *outputs
 	key  endKey
@@ -824,7 +825,9 @@ type ending struct {
 
 // watchEnd returns the check of the end of the task id at path, which it starts
 // for the first follower and stops after the last release. The check ends with
-// the Runner too.
+// the Runner too. It sleeps until the Runner's log changes or its watch fails,
+// and then reads the log. Only while the log cannot tell of an end does it ask
+// systemd, once each time that it wakes.
 func (r *Runner) watchEnd(path service.RealmPath, a *answer) *ending {
 	o := r.outputs()
 	o.mu.Lock()
@@ -838,10 +841,13 @@ func (r *Runner) watchEnd(path service.RealmPath, a *answer) *ending {
 		o.ends[key] = g
 		go func() {
 			for {
-				over, err := r.taskEnded(ctx, path, id)
-				if err != nil {
-					g.failed.Store(true)
-					return
+				over, known, changed := r.ev().over(path)
+				if !known {
+					var err error
+					if over, err = r.taskEnded(ctx, path, id); err != nil {
+						g.failed.Store(true)
+						return
+					}
 				}
 				if over {
 					g.over.Store(true)
@@ -850,7 +856,7 @@ func (r *Runner) watchEnd(path service.RealmPath, a *answer) *ending {
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(followPoll):
+				case <-changed:
 				}
 			}
 		}()
