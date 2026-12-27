@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // frontReplace is front for an apply with --replace, which may remove a daemon.
@@ -148,6 +149,8 @@ func TestReplaceRemovesNothingWhereOtherWorkBlocks(t *testing.T) {
 	h.must(t, "daemon", "new", "d", "--realm", "blog/lowdaemon/low", "base")
 	h.must(t, "realm", "new", "blog/lowtask/low", "--image", "base")
 	low := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "blog/lowtask/low", "base"))
+	h.eventually(t, `task .*`, "daemon", "show", "other", "--realm", "blog/unstated")
+	h.eventually(t, `task .*`, "daemon", "show", "d", "--realm", "blog/lowdaemon/low")
 	errb := w.wantReplace(t, "blocked realms", text("2"), 3, `realm free: changed
 daemon free/d: replaced
 env hand A: differs
@@ -343,7 +346,7 @@ func TestReplaceRemovesNothingForARefusalThatIsNoWork(t *testing.T) {
 // own new daemon makes. Two applies with --replace finish it.
 func TestReplaceFinishesInTwoRunsWhatPlainApplyCannot(t *testing.T) {
 	t.Parallel()
-	_, _, w := made(t, oneRealm(`"bind":{"find":"posts.read"},"images":{"base":"base"}`, ``))
+	h, _, w := made(t, oneRealm(`"bind":{"find":"posts.read"},"images":{"base":"base"}`, ``))
 	text := `{` + protocolOf + `,"bind":{"api":"r/own"},"realms":{"r":{"bind":{"find":"api"},"images":{"base":"base"},"daemons":{"d":{"image":"base","serve":["own"]}}}}}`
 	for range 2 {
 		if code, _, errb := w.apply(text); code != 3 {
@@ -351,6 +354,22 @@ func TestReplaceFinishesInTwoRunsWhatPlainApplyCannot(t *testing.T) {
 		}
 	}
 	w.writes()
+	// The daemon blocks the last Bind once it has a task: the Bind waits for
+	// that.
+	w.mu.Lock()
+	w.before = func(call string) {
+		if !strings.HasPrefix(call, "/sys/realm/Bind ") {
+			return
+		}
+		for range 500 {
+			code, out, _ := h.sealab("daemon", "show", "d", "--realm", "blog/r")
+			if code != 0 || strings.Contains(out, "\ntask ") {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	w.mu.Unlock()
 	w.wantReplace(t, "the first run", text, 3, "daemon r/d: made\ninward /api: made\nbind r /find: differs: text \"/api\", realm \"/posts.read\"\n",
 		"sealab: realm r: invalid_argument: ", "sealab: realm r: the daemon d is not stopped\n")
 	if got := w.kinds(); slices.Contains(got, "RemoveDaemon") {
@@ -375,8 +394,9 @@ func TestReplaceKeepsAScheduleAndStartsNothing(t *testing.T) {
 	}
 }
 
-// A daemon with a schedule comes back with it after a Bind that stays refused,
-// and that starts no task, also when a task of the daemon ran before.
+// A daemon that waits blocks no Bind, so apply leaves it where the Bind stays
+// refused. One whose task runs is removed, and comes back with its schedule and
+// starts no task.
 func TestReplaceBringsAScheduleBackAfterARefusedBind(t *testing.T) {
 	t.Parallel()
 	const images, daemon = `"images":{"base":"base"}`, `"d":{"image":"base","cron":"0 0 1 1 *"}`
@@ -385,18 +405,22 @@ func TestReplaceBringsAScheduleBackAfterARefusedBind(t *testing.T) {
 		before := daemonShown(t, h, "blog/r", "d")
 		if runs {
 			h.must(t, "daemon", "stop", "d", "--realm", "blog/r")
-			h.must(t, "daemon", "start", "d", "--realm", "blog/r")
+			h.must(t, "daemon", "start", "d", "--now", "--realm", "blog/r")
 			h.eventually(t, `task .*`, "daemon", "show", "d", "--realm", "blog/r")
 		}
-		w.wantReplace(t, "a wrong limit", oneRealm(images+`,"processes_max":1`, daemon), 3, "processes_max r: missing: text 1, realm -\n",
-			"sealab: realm r: invalid_argument: ", "sealab: daemon r/d: came back by its old definition\n")
-		if got, want := w.kinds(), []string{"Bind", "RemoveDaemon", "Bind", "NewDaemon"}; !slices.Equal(got, want) {
+		said, want := []string{"sealab: realm r: invalid_argument: "}, []string{"Bind"}
+		if runs {
+			said = append(said, "sealab: daemon r/d: came back by its old definition\n")
+			want = []string{"Bind", "RemoveDaemon", "Bind", "NewDaemon"}
+		}
+		w.wantReplace(t, "a wrong limit", oneRealm(images+`,"processes_max":1`, daemon), 3, "processes_max r: missing: text 1, realm -\n", said...)
+		if got := w.kinds(); !slices.Equal(got, want) {
 			t.Errorf("runs %v: apply wrote %v, want %v", runs, got, want)
 		}
 		// A daemon that is to start with no wait shows the present time as its
 		// next one, so next_at also tells of a start that is yet to come.
 		after := daemonShown(t, h, "blog/r", "d")
-		if after.ID == before.ID || after.Cron != "0 0 1 1 *" || !after.NextAt.Equal(before.NextAt) || after.Starts != 0 || after.State != "waiting" {
+		if (after.ID == before.ID) == runs || after.Cron != "0 0 1 1 *" || !after.NextAt.Equal(before.NextAt) || after.Starts != 0 || after.State != "waiting" {
 			t.Errorf("runs %v: the daemon was %+v, and is %+v", runs, before, after)
 		}
 		var r realmOut
@@ -407,6 +431,18 @@ func TestReplaceBringsAScheduleBackAfterARefusedBind(t *testing.T) {
 			t.Errorf("runs %v: the realm has the tasks %+v", runs, r.Tasks)
 		}
 	}
+}
+
+// A daemon that waits and differs is replaced with the daemons that apply takes
+// down for a Bind.
+func TestReplaceReplacesAWaitingDaemonThatDiffersInATakenDownRealm(t *testing.T) {
+	t.Parallel()
+	text := func(env, arg string) string {
+		return oneRealm(`"images":{"base":"base"},"env":{"A":"`+env+`"}`, `"d":{"image":"base"},"e":{"image":"base","args":["`+arg+`"],"cron":"0 0 1 1 *"}`)
+	}
+	h, _, w := made(t, text("1", "a"))
+	h.eventually(t, `task .*`, "daemon", "show", "d", "--realm", "blog/r")
+	w.wantReplace(t, "another env and argument", text("2", "b"), 0, "realm r: changed\ndaemon r/d: replaced\ndaemon r/e: replaced\n")
 }
 
 // The names that the daemon serves, the inward names that lead to them and the

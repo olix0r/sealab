@@ -232,11 +232,12 @@ func (m *nm) hasTask(r *nmRealm) bool {
 	return false
 }
 
-// running reports whether a daemon in r or below it is not stopped.
+// running reports whether a task of a daemon in r or below it runs: of each
+// daemon that is made and not stopped, as a step settles before its call.
 func (m *nm) running(r *nmRealm) bool {
 	for _, c := range m.subtree(r) {
 		for _, d := range c.daemons {
-			if !d.stopped {
+			if !d.stopped && !d.starting {
 				return true
 			}
 		}

@@ -236,6 +236,7 @@ bin/sealab daemon list --realm team
 bin/sealab daemon show live --realm team
 bin/sealab daemon stop live --realm team
 bin/sealab daemon start live --realm team
+bin/sealab daemon start refresh --realm team --now
 bin/sealab daemon remove live --realm team
 bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m app.refresh
 bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- python3 -m app.inbox
@@ -270,10 +271,12 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   A time that comes while a task runs starts no second task: when the task ends, the daemon starts one task at once, however many times passed during the run.
   The end of a task, a failure included, moves no time, and no wait of 1 to 60 seconds follows it.
   A start that fails, as with an image that is gone, runs no task and serves no time: the daemon tries again after the wait of 1 to 60 seconds, until a start passes.
-  `daemon start` of a stopped daemon ends the stop and starts a task now, and the daemon then waits for the next matching time; `daemon start` of a daemon that is not stopped changes nothing.
+  `daemon start` of a stopped daemon ends the stop and starts no task: the daemon waits for the next matching time, and the command prints it.
+  `daemon start --now` starts a task at once, and the daemon then waits for the next matching time.
+  `daemon start` of a daemon that is not stopped changes nothing, also with `--now`.
   After a restart of the Linker or a reboot, a daemon that is not stopped and missed a time starts one task at once, and one that missed none waits for its next time.
   A daemon with `--cron` does not start a task at once after a reboot, as a daemon without it does.
-  A daemon that is stopped misses no time: `daemon start` ends the stop, and times that passed during the stop give no start.
+  A daemon that is stopped misses no time: times that passed during the stop give no start.
 - `--serve NAME` makes the daemon a server, and may be given more than once.
   The daemon's realm binds `/NAME` to `./NAME`, and can lend it to the realms below it.
   Each task of the daemon binds a unix socket at `/run/sealab/serve/NAME.sock`, with mode 0666, for each name.
@@ -305,11 +308,14 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 - `daemon stop` is final until `daemon start`.
   It records the stop first, ends the task that runs, and stops a daemon that waits.
   A task that runs below a stopped daemon, as after a crash between the record and the stop, is stopped by the Linker, which tries again until the stop has landed.
-  `daemon start` starts a task with no wait.
+  `daemon start` ends the stop.
+  A daemon with no schedule then starts a task with no wait, and one with `--cron` waits for its next time, unless the command has `--now`.
   A stop of a daemon that is stopped and a start of a daemon that is not change nothing, and they are no error.
 - `daemon remove` stops the task of the daemon and removes it with its ended tasks.
   `realm remove` removes the daemons of the realm too.
-  A change of a realm with `realm bind` that is refused while a task runs is refused while a daemon in it, or in a realm below it, is not stopped, and the message names the daemon; `realm unbind` has rules of its own (see `docs/reference/realms.md`, "One thing taken away").
+  A change of a realm with `realm bind` that is refused while a task runs is refused while the task of a daemon in it, or in a realm below it, starts or runs, and the message names the daemon.
+  A daemon that waits has no task and refuses no such change: its next task starts with the realm as it is then.
+  `realm unbind` has rules of its own (see `docs/reference/realms.md`, "One thing taken away").
 - A realm holds at most 64 ended tasks of each daemon, apart from the tasks of every other daemon and of the realm itself.
 - `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it; in `top` a daemon whose task starts or runs has one row, with the use of that task, and the tasks that the task ran under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.

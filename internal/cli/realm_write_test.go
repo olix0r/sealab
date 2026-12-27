@@ -303,22 +303,23 @@ func TestApplyNamesTheWorkThatBlocksAChangeAndGoesOn(t *testing.T) {
 	}
 	task := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "blog/search", "--label", "hold", "base"))
 	h.eventually(t, `task .*`, "daemon", "show", "server", "--realm", "blog/search")
-	// Neither a task that ended nor a stopped daemon blocks a change.
+	// A task that ended, a stopped daemon and one that waits block no change.
 	ended := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "blog/search", "--label", "past", "base"))
 	h.must(t, "task", "stop", ended)
 	h.must(t, "daemon", "new", "idle", "--realm", "blog/search", "base")
 	h.must(t, "daemon", "stop", "idle", "--realm", "blog/search")
+	h.must(t, "daemon", "new", "weekly", "--realm", "blog/search", "--cron", "0 0 1 1 *", "base")
 	if shown := h.must(t, "realm", "show", "--json", "blog/search"); !strings.Contains(shown, ended) || !strings.Contains(shown, `"idle"`) {
 		t.Fatalf("Show does not give the ended task and the stopped daemon:\n%s", shown)
 	}
 	w.writes()
 	errb := w.wantApply(t, "a blocked change", two("/vol/other", `"extra": {"image": "base"}, `, `"processes_max": 128`), 3,
-		"realm other: changed\nenv search DATA_DIR: differs\ndaemon search/extra: missing\ndaemon search/idle: not stated\n",
+		"realm other: changed\nenv search DATA_DIR: differs\ndaemon search/extra: missing\ndaemon search/idle: not stated\ndaemon search/weekly: not stated\n",
 		"sealab: realm search: invalid_argument: the daemon server runs in the realm search",
 		"sealab: realm search: the daemon server is not stopped\n",
 		"sealab: realm search: the task "+task+" (label hold) runs\n",
 		"sealab: realm search: apply makes no new daemon there, because the change of the realm was refused\n")
-	if strings.Contains(errb, ended) || strings.Contains(errb, "idle") {
+	if strings.Contains(errb, ended) || strings.Contains(errb, "idle") || strings.Contains(errb, "weekly") {
 		t.Errorf("stderr names work that blocks nothing:\n%s", errb)
 	}
 	if strings.Contains(errb, "secret") {
@@ -709,8 +710,10 @@ func TestApplyMakesNoDaemonThatWouldBlockALaterBind(t *testing.T) {
 	h, id := emptyBlog(t)
 	w := front(t, h, id, "")
 	w.wantApply(t, "the first apply", took, 0, "realm c: made\n")
-	text := takes(`,"daemons":{"n":{"image":"base"}}`)
-	w.wantApply(t, "the new source", text, 3, "realm s: made\ndaemon s/d: made\ninward /api: made\nbind c /find: changed\ndaemon c/n: missing\n",
+	// A daemon with a schedule waits, so it blocks no change, and apply makes
+	// it, also after one that it leaves out.
+	text := takes(`,"daemons":{"n":{"image":"base"},"z":{"image":"base","cron":"0 0 1 1 *"}}`)
+	w.wantApply(t, "the new source", text, 3, "realm s: made\ndaemon c/z: made\ndaemon s/d: made\ninward /api: made\nbind c /find: changed\ndaemon c/n: missing\n",
 		"sealab: realm c: apply makes no new daemon there, because it would block the change of the name /find to the source /api\n")
 	w.wantApply(t, "the apply after it", text, 0, "daemon c/n: made\n")
 	w.again(t, text)

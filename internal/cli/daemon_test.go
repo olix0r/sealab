@@ -121,6 +121,21 @@ func TestADaemonWithCronWaitsAndShowsItsExpression(t *testing.T) {
 	}
 }
 
+func TestDaemonStartKeepsTheScheduleAndNowStartsAtOnce(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "team", "--image", "runs")
+	h.must(t, "daemon", "new", "refresh", "--realm", "team", "--cron", "0 3 1 * *", "runs")
+	h.must(t, "daemon", "stop", "refresh", "--realm", "team")
+	out := h.must(t, "daemon", "start", "refresh", "--realm", "team")
+	wantLines(t, "daemon start", out, `daemon refresh waiting until [0-9T:-]+Z`)
+	wantLines(t, "daemon show", h.must(t, "daemon", "show", "refresh", "--realm", "team"), `starts  0`)
+	h.must(t, "daemon", "stop", "refresh", "--realm", "team")
+	if out = h.must(t, "daemon", "start", "refresh", "--now", "--realm", "team"); out != "daemon refresh starting\n" {
+		t.Errorf("daemon start --now printed %q", out)
+	}
+	h.eventually(t, `starts  1`, "daemon", "show", "refresh", "--realm", "team")
+}
+
 func TestADaemonThatServesShowsItsNames(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "new", "team", "--image", "runs")

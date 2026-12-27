@@ -199,7 +199,7 @@ text states, removes no realm or volume, and without --replace removes no daemon
 and stops no task, writes each change and difference left, and names on standard
 error what the Linker refuses. A stated realm is exact: an omitted member goes.
 --replace ends each stated daemon that is not stopped and that differs or blocks
-a change, with its tasks and output, and makes it again. --print writes the
+a change (one that waits blocks none), with its tasks and output, and makes it again. --print writes the
 inside as a JSON text. What has no form that "sealab realm new" takes is left
 out and named on standard error, with status 1. A stopped daemon is written and
 named there. An inward name with the empty target that nothing serves is left
@@ -272,17 +272,17 @@ option sets what it names. A change that adds names, images, networks, devices,
 attributes and tethers is taken at any time, but for a name above or below
 another one of the realm. So is one that leads a bind to the same server or
 set by another SOURCE, or a word to the same thing of the host. So is a change
-of --live. Any other is refused while a task runs or a
-daemon is not stopped, at or below the realm, or when a realm below loses what
-it holds. With no NAME, it adds a name to the task's realm, or to the root on
+of --live. Any other is refused while a task runs, at or below the realm, or
+when a realm below loses what it holds. A daemon that waits refuses no change.
+With no NAME, it adds a name to the task's realm, or to the root on
 the host: SOURCE is REALM/.../NAME2, a path down to a realm that serves NAME2.
 NAME2 may be a set. A local path reads no bind. In a task it takes only --bind
 and --exact, and --exact takes only such names away. With NAME, the path starts
 below NAME.
 
 On the host, it also gives the root words, each with a SOURCE of the host, and
-tethers. A change of a word is refused while a task runs, or a daemon is not
-stopped, in a realm that holds it. --exact drops the rest. So --exact with only
+tethers. A change of a word is refused while a task runs in a realm that holds
+it. --exact drops the rest. So --exact with only
 --bind takes each word and tether, and is refused while a realm holds one.
 
 Examples:
@@ -619,18 +619,23 @@ Options:
 
 	daemonStartHelp = `Start a daemon that is stopped.
 
-The command ends the stop and starts a task with no wait, also for a daemon with
-a schedule, which then waits for its next time. A start of a daemon that is not
-stopped changes nothing and is no error.
+The command ends the stop. A daemon with no schedule starts a task with no wait,
+and the command prints "daemon NAME starting". A daemon with a schedule starts no
+task: it waits for its next time, and the command prints "daemon NAME waiting
+until TIME", in UTC. With --now, it starts a task with no wait too, and then
+waits for its next time. A start of a daemon that is not stopped changes nothing,
+also with --now, is no error, and prints the state of the daemon.
 
 Examples:
   sealab daemon start live --realm team
+  sealab daemon start refresh --realm team --now
 
 Usage:
   sealab daemon start [options] NAME
 
 Options:
   -r, --realm NAME  the realm of the daemon; required
+  --now             start a task at once, also for a daemon with a schedule
 ` + jsonOptions
 
 	daemonRemoveHelp = `Remove a daemon, with its tasks.

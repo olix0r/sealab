@@ -320,8 +320,8 @@ func (a *applier) changeRealm(name string, r statedRealm, live members, held rea
 	return false, false, a.blockers(d, name)
 }
 
-// blockers names each daemon that is not stopped and each task that runs in the
-// realm name, after a change of it that was refused: the Linker names one.
+// blockers names each daemon whose task starts or runs and each task that runs
+// in the realm name, after a change of it that was refused: the Linker names one.
 func (a *applier) blockers(d difference, name string) error {
 	var out realmOut
 	if ok, err := a.call(d, realmService, "Show", map[string]string{"realm": name}, &out); !ok {
@@ -333,8 +333,8 @@ func (a *applier) blockers(d difference, name string) error {
 	return nil
 }
 
-// work names each daemon of out that is not stopped and each task of out that
-// runs. It passes over the daemons of ends and what they started. where follows
+// work names each daemon of out whose task starts or runs and each task of out
+// that runs. It passes over the daemons of ends and what they started. where follows
 // each name, for another realm than that of the line.
 func work(where string, out *realmOut, ends []daemonOut) []string {
 	var named []string
@@ -342,7 +342,7 @@ func work(where string, out *realmOut, ends []daemonOut) []string {
 		return slices.ContainsFunc(ends, func(e daemonOut) bool { return e.Name == name })
 	}
 	for _, daemon := range out.Daemons {
-		if daemon.State != "stopped" && !ending(daemon.Name) {
+		if daemon.busy() && !ending(daemon.Name) {
 			named = append(named, fmt.Sprintf("the daemon %s%s is not stopped", daemon.Name, where))
 		}
 	}
@@ -432,6 +432,7 @@ func (a *applier) writeText(held reach, text, live *realmText) error {
 	for _, realm := range sortedNames(text.Realms) {
 		daemons := text.Realms[realm].Daemons
 		changes, source, waiting := waits(text.Realms[realm].Bind, held, live.Realms[realm].Bind)
+		left := false
 		for _, name := range sortedNames(daemons) {
 			if _, ok := live.Realms[realm].Daemons[name]; ok {
 				continue
@@ -445,12 +446,12 @@ func (a *applier) writeText(held reach, text, live *realmText) error {
 				a.report(difference{Kind: "realm", Realm: realm}, "apply makes no new daemon there, because the change of the realm was refused")
 				break
 			}
-			// A daemon would block the last Bind of this apply. With replace,
-			// the next apply takes it down for that Bind, and the source may
-			// need it.
-			if waiting && !a.replace {
-				a.report(difference{Kind: "realm", Realm: realm}, "apply makes no new daemon there, because it would block the change of the name %s to the source %s", changes, source)
-				break
+			// A daemon with no schedule would block the last Bind of this
+			// apply. With replace, the next apply takes it down for that Bind,
+			// and the source may need it.
+			if waiting && !a.replace && daemons[name].Cron == "" {
+				left = true
+				continue
 			}
 			d := difference{Kind: "daemon", Realm: realm, Daemon: name, Status: "made"}
 			made, err := a.newDaemon(d, daemons[name])
@@ -460,6 +461,9 @@ func (a *applier) writeText(held reach, text, live *realmText) error {
 			if made {
 				a.done = append(a.done, d)
 			}
+		}
+		if left {
+			a.report(difference{Kind: "realm", Realm: realm}, "apply makes no new daemon there, because it would block the change of the name %s to the source %s", changes, source)
 		}
 	}
 

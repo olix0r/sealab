@@ -38,10 +38,10 @@ Before you change anything:
 In your flake's directory:
 
 1. Keep a copy of ` + "`flake.lock`" + `, and run ` + "`nix flake update sealab`" + `.
-2. Run ` + "`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`" + `. It changes nothing. Go on with what it prints.
+2. Run ` + "`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`" + `. It changes nothing. Follow what it prints.
 3. Do the Do parts, from the oldest to the newest.
 4. Switch, with home-manager or NixOS. First the switch runs ` + "`sealab linker --check`" + ` of the new version, and stops when the new Linker cannot start: then take the way out that the line gives, and switch again. NixOS with no ` + "`system.preSwitchChecks`" + ` has no check, so run it first, as the account of sealab.
-5. As that account, see that ` + "`systemctl --user is-active sealab-apply`" + ` prints ` + "`active`" + `: it can print ` + "`activating`" + ` for a while. The unit fails when the Linker that runs has another build than it loaded.
+5. As that account, see that ` + "`systemctl --user is-active sealab-apply`" + ` prints ` + "`active`" + `: it can print ` + "`activating`" + ` first. The unit fails when the Linker that runs has another build than it loaded.
 6. Do "The daemons", below.
 
 A step back: with the older binary's list in FILE, do the Going back parts that the newer binary's ` + "`sealab skill upgrade - < FILE`" + ` prints, from the newest to the oldest, put back the old ` + "`flake.lock`" + `, switch, do step 5, and do "The daemons".
@@ -61,7 +61,7 @@ In the checkout.
 9. For each service of the host, print its unit with ` + "`bin/sealab host unit`" + `, with the options that its file shows, to a new file, and compare the two. When they are the same, keep the file: a new image needs the restart alone. Else take the new one, with what you added, such as ` + "`MemoryMax=`" + `.
 10. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-runner sealab-linker`" + `, and restart each service of the host with a new image or unit. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
 11. Do "The daemons", below.
-12. Do what is left of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` show what they showed before, but for what a Do part changes.
+12. Do the rest of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` show what they showed before, but for what a Do part changes.
 
 ### A step back
 
@@ -80,7 +80,7 @@ A task keeps its old image. This prints those tasks' ids:
 podman ps -q --filter name=sealab-task- | xargs -r podman container inspect --format '{{.Name}} {{.Image}} {{.ImageName}}' | while read -r name id image; do [ "$(podman image inspect --format '{{.Id}}' "$image")" = "$id" ] || echo "${name#sealab-task-}"; done
 ` + "```" + `
 
-` + "`sealab task list`" + ` shows a daemon's task below it. Restart each daemon of such a task, and no other, one that serves others first: ` + "`sealab daemon stop NAME --realm REALM`" + `, then ` + "`sealab daemon start NAME --realm REALM`" + `. Leave a ` + "`--cron`" + ` daemon that waits: its next task takes the new image, and a restart runs it out of its time.
+` + "`sealab task list`" + ` shows a daemon's task below it. Restart each daemon of such a task, and no other, one that serves others first: ` + "`sealab daemon stop NAME --realm REALM`" + `, then ` + "`sealab daemon start NAME --realm REALM`" + `. Leave a ` + "`--cron`" + ` daemon that waits: its next task takes the new image. To run such a daemon at once, stop it first, then start it with ` + "`--now`" + `.
 `
 
 // askVersion asks the Linker that runs for its build.

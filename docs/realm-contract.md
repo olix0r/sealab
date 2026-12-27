@@ -447,7 +447,7 @@ The same `Bind` gives the root its tethers, in the member `tethers`, and the rul
   The message gives the command that the operator runs on the host first, or the word of the root that leads to the source already.
 - A word of the root is added at any time.
 - A `Bind` that gives a word another source changes what each realm that holds the word has, at any depth, and each task that starts after it has the new source.
-  It is refused with `invalid_argument` when a task runs or starts, or a daemon is not stopped, in a realm that holds what the word leads to through this word.
+  It is refused with `invalid_argument` when a task runs or starts in a realm that holds what the word leads to through this word.
   The message names one such task or daemon and its realm. A task of another realm does not hinder the call.
 - With `exact`, each word of the root that the call does not give goes, of every kind, and so does each path of its tethers and each inward name that it does not give.
   A call that would take a word that a realm holds is refused with `invalid_argument`, the message names the realm, and nothing changes.
@@ -643,8 +643,8 @@ A change of a realm's tethers takes the rule of a word of the root, so a realm b
 
 - An added tether is taken at any time, and each realm below that takes a prefix above it gains it.
   One case differs: while a task still runs in a realm whose removal has not landed, and the realm's tethers do not resolve, each change of the root's tethers is refused.
-- Without `unbind`, a changed text, such as one with an added rule, and a path that goes, is refused with `invalid_argument` while a task runs or starts, or a daemon is not stopped, in a realm, at any depth, that holds the path.
-  A `Bind` that names a realm follows "A change of a realm": without `unbind`, it changes the tethers of that realm only while no task runs or starts in the realm or below it, and no daemon there is not stopped, unless it only adds.
+- Without `unbind`, a changed text, such as one with an added rule, and a path that goes, is refused with `invalid_argument` while a task runs or starts in a realm, at any depth, that holds the path.
+  A `Bind` that names a realm follows "A change of a realm": without `unbind`, it changes the tethers of that realm only while no task runs or starts in the realm or below it, unless it only adds.
   With `unbind`, a path goes by the rules of "A removal from a realm".
 - A change after which a bind of a realm below gives no path, or a realm below holds more than 64 rules, is refused, and the message names that realm.
   A removal below a prefix that keeps another tether is taken, and each realm below then holds less.
@@ -828,14 +828,14 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A change of `live_max` is taken at any time too, alone or with such changes: it stops nothing.
   A call that changes nothing is no error.
 - A bind whose left side is above or below another left side of the realm changes where a path leads.
-  A call that adds one is refused while a task runs or starts, or a daemon is not stopped, in the realm, or in a realm below that reaches the path.
+  A call that adds one is refused while a task runs or starts in the realm, or in a realm below that reaches the path.
   A realm below reaches the path by a bind of a path at, above or below it, through the binds of each realm between.
   In each of these realms a longer bind takes its paths from a shorter one, so a realm behind such a longer bind does not reach them.
   The refusal and its message are those of the next point.
-- Any other call without `unbind` is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it, and when a daemon there is not stopped.
+- Any other call without `unbind` is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it.
   A task runs when it has not ended, or when it has ended in the Linker and the Runner's stop has not landed. A task starts while its `Run` or `Spawn` is in flight.
-  The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that is not stopped by its name. Nothing changes.
-  A daemon that is stopped does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
+  The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that it is a task of by its name. Nothing changes.
+  A daemon with no task, as one that waits, does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
 - A realm below follows. The Linker resolves the binds, the images, the networks, the devices, the tethers and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
   A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 rules of tethers, or an attribute that its source does not hold, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
   The record of a realm below holds its binds, the words of images, networks and devices, the paths of the tethers and the volume names of its source, and is not written.
@@ -936,7 +936,7 @@ The call is refused with `invalid_argument` while something uses what it takes a
   A start with no network that has not read its tethers has each tether of its realm.
   A daemon hinders the call only through a task.
   The answer names each daemon, running or not, whose start names no network and whose next task has fewer tethers, or a tether with another text.
-- With `realm`, a bind is used while a task runs or starts, or a daemon is not stopped, in the realm or in a realm below that reaches the path.
+- With `realm`, a bind is used while a task runs or starts in the realm or in a realm below that reaches the path.
   With no `realm`, a name does not wait, as for `exact`.
 
 A removal can add to a realm: a longer bind that goes uncovers a shorter one, which can give a path another text, or more rules.
@@ -1265,7 +1265,9 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
   It records the stop first, then ends the daemon's task, and it also stops a daemon that waits.
   A task that runs below a stopped daemon, as after a crash between the record and the stop, is stopped by the Linker, which tries again until the stop has landed.
   A start that began before the record lands first, and the stop ends its task.
-  `StartDaemon` ends the stop and starts a task with no wait.
+  `StartDaemon` ends the stop.
+  A daemon with no `cron` then starts a task with no wait, and the answer has the state `starting`.
+  A daemon with `cron` starts no task and waits for the first matching time after the call, unless the call gives `now`: it then starts a task with no wait.
   A stop of a daemon that is stopped, and a start of a daemon that is not, change nothing and are no error.
 - A daemon serves the names of the member `serve` of `NewDaemon`.
   Each is a served name ("Names"), and a name that starts with `sealab` is a name like any other.
@@ -1302,7 +1304,7 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
   A time that comes while a task of the daemon runs starts no second task: one task starts at once when the last has ended, however many times passed.
   The end of a task, a failure included, moves no time.
   A start that fails serves no time: the daemon tries again after the wait of 1 to 60 seconds, until a start passes.
-  `StartDaemon` ends a stop and starts a task now.
+  `StartDaemon` ends a stop and starts no task: the daemon waits for the first matching time after the call, and with `now` it starts a task with no wait.
   The record holds the expression and the time from which the next matching time counts, and a daemon that is not stopped and missed a time after a restart of the Linker or a reboot starts one task at once.
 - A daemon covers no program that hangs: a task that runs and does nothing is a running task.
   It sends no message to a person when its tasks fail.

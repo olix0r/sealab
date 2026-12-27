@@ -10,6 +10,30 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a daemon that waits blocks no change of its realm, and `sealab daemon start` keeps the schedule
+
+### New
+
+A daemon in the state `waiting` has no task and blocks no change of its realm or of a realm above it.
+A bind to another server, an unbind, or a change that takes a word away needs no stop of such a daemon, and its next task starts with the realm as it is then.
+`sealab realm unbind` still refuses a word that a daemon names, in any state, until the daemon is removed.
+A daemon in the state `starting` or `running` blocks such a change as before.
+`sealab daemon start` of a stopped daemon with a schedule (`--cron`) starts no task: the daemon waits for its next time, and the command prints that time.
+`sealab daemon start --now` starts a task at once, and the daemon then waits for its next time.
+A stopped daemon with no schedule starts a task at once, with `--now` and without it.
+`sealab realm apply` makes a daemon with `cron` also in a realm where a name is still to change.
+`sealab realm apply --replace` leaves a daemon that waits and agrees with the text, also when the Linker refuses the change of its realm.
+
+### Do
+
+Add `--now` to each `sealab daemon start` that must run a daemon with a schedule at once.
+A program that calls the endpoint `StartDaemon` itself gives `"now": true` for that.
+
+### Going back
+
+Remove `--now` from each `sealab daemon start` and `now` from each call of `StartDaemon`, install the older version, and restart the Linker.
+A start of a stopped daemon with a schedule then starts a task at once again, and a daemon that waits blocks those changes until it is stopped.
+
 ## 2026-12-27: a bind moves to another path of the same server while tasks run
 
 ### New

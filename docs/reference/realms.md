@@ -134,7 +134,8 @@ A name that the root binds has the source `./REALM/.../NAME`, and a name of the 
 - A word is added at any time.
 - The same command gives the root its tethers, with `--tether PATH=TEXT` (see "A realm's tethers").
 - A word gets a new source with the same command, and each realm that holds the word has the new source.
-  The command is refused while a task runs, or a daemon is not stopped, in a realm at any depth that holds what the word leads to through it, and the message names one.
+  The command is refused while a task runs in a realm at any depth that holds what the word leads to through it, and the message names one.
+  A daemon that waits refuses nothing.
 - `--exact` with no realm named acts on all that the root holds: each name, each word and each path of the tethers that the command does not give goes.
   So `realm bind --exact --bind /PATH=./REALM/.../NAME2` also takes every word and every tether.
   The command is refused, and nothing changes, when a realm holds a word that it does not give, or when a bind of a realm's tethers would give nothing.
@@ -470,7 +471,7 @@ Such a call waits when a realm above holds a longer bind below the old source or
 A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
 So is a call that gives a path of a tether another source with the same text.
 A change of `--live` is taken at any time too.
-Any other call of `realm bind` is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
+Any other call of `realm bind` is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and the message names one such task, or the daemon that it is a task of (see `docs/reference/tasks.md`, "A daemon").
 A realm below follows: the Linker resolves its binds, images, networks, devices, tethers and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, with a bind of its tethers that gives no path or more than 64 rules of tethers, or with an attribute that the realm above does not hold.
 The message names that realm.
 `docs/realm-contract.md`, "A change of a realm", gives the whole rule.
@@ -621,10 +622,12 @@ It then makes these calls, once each, in this order (with `--replace`, see below
 5. `Bind` for each stated realm that takes a name that step 4 made.
 
 So two realms can serve names to each other: step 2 makes each without the name, and step 5 adds it.
-Without `--replace`, apply makes no new daemon in a realm that holds a name whose source step 5 is to change, because the daemon would block that change; it says so, and the next apply makes the daemon.
+Without `--replace`, apply makes no new daemon without `cron` in a realm that holds a name whose source step 5 is to change, because its task would block that change; it says so, and the next apply makes the daemon.
+A daemon with `cron` waits, so apply makes it.
 While that change does not pass, apply does not make the daemon.
 So plain apply never makes a source that needs that daemon.
-`--replace` makes the daemon: step 5 of the first run is then refused, and a second run takes the daemon down, changes the source and makes the daemon again.
+`--replace` makes the daemon.
+Step 5 of the first run is refused when the task of the daemon has started by then, and a second run takes the daemon down, changes the source and makes the daemon again.
 
 A stated realm is exact: a bind, an attribute, a word, a volume, a variable, the working directory or a limit that the text omits goes.
 The `Bind` then has `exact`, and gives back each inward name of that realm with its path.
@@ -644,7 +647,7 @@ After a refused change of a stated realm, apply makes no new daemon there.
 A `Bind` reads a local path from the realm that it changes, and a text reads it from the realm of the text.
 So apply gives a stated realm a new local path only in the `New` that makes the realm.
 For a realm that exists, apply names the path, makes no `Bind` of that realm, and says to remove the realm and to apply the text again.
-Without `--replace`, it also names each daemon that is not stopped and each task that runs in that realm; for `--replace`, see "Replacing daemons".
+Without `--replace`, it also names each daemon whose task starts or runs and each task that runs in that realm; for `--replace`, see "Replacing daemons".
 A path that leads nowhere yet refuses its own `Bind` alone; apply that text again after the text below makes the name.
 A call that gets no answer ends the apply with status 1, and the message names what was made before it.
 Without `--replace`, apply does not change a daemon: it says so for a stated daemon that differs, and names `--replace` for one that is not stopped.
@@ -658,7 +661,9 @@ No line of apply holds the value of a variable.
 
 - When a stated daemon differs from the text, apply removes it and makes it from the text.
   Other work in the realm or below it does not hinder this.
-- When the Linker refuses the `Bind` of a stated realm in step 2 as `invalid_argument`, apply removes each stated daemon of that realm that is not stopped, makes the same `Bind` again, and makes the daemons from the text.
+- When the Linker refuses the `Bind` of a stated realm in step 2 as `invalid_argument`, apply removes each stated daemon of that realm whose task starts or runs, and each that waits and differs from the text.
+  It then makes the same `Bind` again, and makes the daemons from the text.
+  A daemon that waits and agrees with the text blocks nothing, and apply leaves it.
 
 In a realm whose `New` or `Bind` stays refused, apply replaces no daemon, also none that differs.
 So a name that a stated daemon serves without `local`, and that the text now lends to its realm, is refused as `already_exists`: remove the daemon first.
@@ -671,11 +676,11 @@ A daemon with `cron` keeps its schedule, and its replacement starts no task; a t
 
 Apply removes nothing for a refused `Bind` in these cases, and names what hinders:
 
-- A task runs in the realm that no stated daemon of the realm started, a daemon there is not stopped and the text does not state it, or a realm below holds such work.
+- A task runs in the realm that no stated daemon of the realm started, the task of a daemon that the text does not state starts or runs there, or a realm below holds such work.
 - `Show` gives no word for the image of a daemon that apply would remove.
 
 Apply cannot tell a `Bind` that work blocks from one that is wrong in another way, such as a `processes_max` below 64, because the Linker refuses both as `invalid_argument`.
-In a realm that has a stated daemon that is not stopped and no other work, such a `Bind` takes the daemons down, is refused again, and each daemon comes back.
+In a realm where the task of a stated daemon starts or runs, and no other work does, such a `Bind` takes daemons down, is refused again, and each comes back.
 
 When the `Bind` or the `NewDaemon` of the text is refused after a removal, apply makes the daemon again by the definition that `Show` gave right before the removal, names it on standard error, and counts no change.
 When that is refused too, apply says that the daemon is gone, and the next apply makes it when the Linker takes its definition in the text.

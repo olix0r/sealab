@@ -10,16 +10,18 @@ import "slices"
 
 // takeDown follows a refused Bind in of the realm name, which has the stated
 // daemons. When no other work blocks the Bind, it removes each stated daemon
-// there that is not stopped, makes the same Bind again and makes the daemons
-// again. It returns what changeRealm returns.
+// there whose task starts or runs, and each that waits and differs from the
+// text, makes the same Bind again and makes the daemons again. A daemon that
+// waits and agrees blocks nothing, and it keeps its ended tasks. It returns what
+// changeRealm returns.
 func (a *applier) takeDown(d difference, name string, daemons map[string]daemonMembers, in bindBody, refused *apiError) (ok, took bool, err error) {
 	var out realmOut
 	if ok, err := a.call(d, realmService, "Show", map[string]string{"realm": name}, &out); !ok {
 		return false, false, err
 	}
 	old := slices.DeleteFunc(slices.Clone(out.Daemons), func(x daemonOut) bool {
-		_, stated := daemons[x.Name]
-		return !stated || x.State == "stopped"
+		m, stated := daemons[x.Name]
+		return !stated || x.State == "stopped" || !x.busy() && len(daemonDifferences(m, x.members())) == 0
 	})
 	blockers := work("", &out, old)
 	for _, r := range out.Realms {

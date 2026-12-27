@@ -440,6 +440,12 @@ type daemonInput struct {
 	Realm  string `json:"realm" jsonschema:"The realm that the daemon is in: its name as the caller writes it, or its id."`
 }
 
+type daemonStartInput struct {
+	Daemon string `json:"daemon" jsonschema:"The daemon: its name in its realm, or its id."`
+	Realm  string `json:"realm" jsonschema:"The realm that the daemon is in: its name as the caller writes it, or its id."`
+	Now    bool   `json:"now,omitempty" jsonschema:"true starts a task of a daemon with cron at once. When absent or false, such a daemon waits for its next time. A daemon with no cron starts a task at once either way. It changes nothing for a daemon that is not stopped."`
+}
+
 type daemonShowInput struct {
 	Daemon string `json:"daemon" jsonschema:"The daemon: its name in its realm, or its id."`
 	Realm  string `json:"realm" jsonschema:"The realm that the daemon is in: its name as the caller writes it, or its id."`
@@ -820,9 +826,11 @@ func (l *Linker) stopDaemonTasks(ctx context.Context, d *child, scope func(*chil
 	return done, nil
 }
 
-// startDaemon ends the stop of the daemon and starts a task with no wait. It
-// changes nothing for a daemon that is not stopped.
-func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonInput) (daemonOutput, error) {
+// startDaemon ends the stop of the daemon. A daemon with no schedule, or a call
+// with now, starts a task with no wait, and the answer says starting. A daemon
+// with a schedule else waits for the next time after now. It changes nothing for
+// a daemon that is not stopped.
+func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonStartInput) (daemonOutput, error) {
 	d, err := l.daemonNamed(caller, in.Daemon, in.Realm, true)
 	if err != nil {
 		return daemonOutput{}, err
@@ -834,6 +842,7 @@ func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonInput)
 	if d.closing {
 		return daemonOutput{}, noDaemon(in.Daemon)
 	}
+	starts := false
 	if d.rec.Stopped {
 		rec := d.rec
 		rec.Stopped = false
@@ -845,10 +854,18 @@ func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonInput)
 			return daemonOutput{}, errNotRecorded
 		}
 		d.rec.Stopped, d.rec.CronSince = false, rec.CronSince
-		d.run.now = true
+		// The try after a failed start ends too: it would start a task before
+		// the next time.
+		starts = d.run.sched == nil || in.Now
+		d.run.now, d.run.retry = starts, false
 		l.kickLocked(d)
 	}
-	return l.daemonAnswer(caller, d, runs), nil
+	out := l.daemonAnswer(caller, d, runs)
+	// The loop has yet to make the start, so no task shows it.
+	if starts && out.State == daemonWaiting {
+		out.State, out.NextAt = daemonStarting, time.Time{}
+	}
+	return out, nil
 }
 
 // removeDaemon removes the daemon and its tasks, as removeRealm removes a

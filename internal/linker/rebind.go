@@ -503,7 +503,7 @@ func (l *Linker) offers(x *child, target string, starting bool) bool {
 // planRoot sets in rec, a copy of the record of the root, the words and the
 // tethers that the Bind in of the root gives, and returns the new held set of
 // each realm below, or the refusal. A change of a word or of the text of a
-// tether, or its removal, waits for the daemons and the tasks of each realm
+// tether, or its removal, waits for the tasks of each realm
 // that holds what it leads to through it. A word that a realm below holds does
 // not go, and nor does the last tether of a bind of a realm below. The caller
 // holds l.mu.
@@ -1172,13 +1172,13 @@ func (l *Linker) keptOwn(x *child) map[string]string {
 }
 
 // hindered returns the refusal of a change of the realm x, or of the root for a
-// nil x, while a daemon that is not stopped, or a task that runs or starts, is in
-// a realm at or below x that in takes, or nil. The refusal names one of them: the
+// nil x, while a task that runs or starts is in a realm at or below x that in
+// takes, or nil. The refusal names one of them: the
 // daemon with the least id, or the first of liveTasksLocked. b is the base of the
 // caller, and taken says which change does not wait. The caller holds l.mu.
 func (l *Linker) hindered(x, b *child, in func(realm *child) bool, taken string) error {
 	if d := l.daemonBelow(x, in); d != nil {
-		return service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: %s is taken while a daemon is not stopped; stop it with daemon stop", d.part, d.inRealm().nameFrom(b), taken)
+		return service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: %s is taken while a task runs; stop the daemon with daemon stop", d.part, d.inRealm().nameFrom(b), taken)
 	}
 	for _, d := range l.liveTasksLocked(x) {
 		if !in(d.inRealm()) {
@@ -1194,12 +1194,13 @@ func (l *Linker) hindered(x, b *child, in func(realm *child) bool, taken string)
 }
 
 // daemonBelow returns a daemon in the realm x, or in a realm below it, that is
-// not stopped and whose realm in takes, the one with the least id, or nil. The
-// caller holds l.mu.
+// not stopped, has a task that runs or starts, and whose realm in takes, the one
+// with the least id, or nil. A daemon that waits does not count: its next task
+// starts with the realm as it is then. The caller holds l.mu.
 func (l *Linker) daemonBelow(x *child, in func(realm *child) bool) *child {
 	var found *child
 	for _, d := range l.allLocked() {
-		if d.isDaemon() && !d.closing && !d.rec.Stopped && x.realmPath().Contains(d.path) && in(d.parent) && (found == nil || d.id < found.id) {
+		if d.isDaemon() && !d.closing && !d.rec.Stopped && x.realmPath().Contains(d.path) && in(d.parent) && (found == nil || d.id < found.id) && len(l.liveTasksLocked(d)) > 0 {
 			found = d
 		}
 	}

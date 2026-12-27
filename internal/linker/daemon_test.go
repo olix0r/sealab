@@ -643,7 +643,7 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-func TestAChangeOfTheRealmIsRefusedWhileADaemonIsNotStopped(t *testing.T) {
+func TestAChangeOfTheRealmIsRefusedWhileTheTaskOfADaemonRuns(t *testing.T) {
 	d := newDaemonTest(t)
 	newNamed(t, d.root, `{"name":"a/b"}`)
 	body := `{"name":"live","realm":"a/b","image":"img"}`
@@ -1239,9 +1239,9 @@ func TestAStoppedCronDaemonMissesNoTime(t *testing.T) {
 	if n := len(d.fr.started()); n != 0 {
 		t.Fatalf("a stopped daemon started %d tasks", n)
 	}
-	// A start begins a task now, and the times that passed during the stop
-	// give no second one.
-	d.call("StartDaemon", "live")
+	// A start with now begins a task, and the times that passed during the
+	// stop give no second one.
+	callOK(t, d.root, taskSvc+"/StartDaemon", `{"daemon":"live","realm":"a","now":true}`)
 	id := d.starts(1)[0]
 	d.end(id, runner.StateExited, ptr(0))
 	d.clk.waitWaits(t, 1)

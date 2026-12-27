@@ -340,6 +340,10 @@ func TestAChangeOfAWordOfTheRootWaitsForTheTasksThatHoldIt(t *testing.T) {
 	giveRoot(t, rootCaller(l), `"images":{"more":"localhost/more","x":"localhost/x"}`)
 	callOK(t, root, taskSvc+"/Stop", `{"realm":"top/mid/low","task":"`+low+`"}`)
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"live","realm":"top/mid","image":"m"}`)
+	// The daemon refuses the change once it has a task.
+	waitFor(t, func() bool {
+		return callOK(t, root, taskSvc+"/ShowDaemon", `{"daemon":"live","realm":"top/mid"}`)["state"] == daemonRunning
+	})
 	if m := refused(t, root, `{"images":{"x":"localhost/y"}}`); !strings.Contains(m, "live") || !strings.Contains(m, "the realm top/mid") {
 		t.Errorf("the refusal is %q", m)
 	}

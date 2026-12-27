@@ -322,8 +322,8 @@ func TestABindThatChangesATetherWaitsForTheTasks(t *testing.T) {
 	}
 }
 
-// A changed text and a removal wait for each task and daemon of a realm that
-// holds the path, at any depth, and for no other.
+// A changed text and a removal wait for each task, also of a daemon, of a realm
+// that holds the path, at any depth, and for no other.
 func TestAChangeOfATetherOfTheRootWaitsForTheTasksThatHoldIt(t *testing.T) {
 	fr := newFakeRunner()
 	_, root := tetherTree(t, fr, nil)
@@ -340,6 +340,10 @@ func TestAChangeOfATetherOfTheRootWaitsForTheTasksThatHoldIt(t *testing.T) {
 	}
 	callOK(t, root, taskSvc+"/Stop", `{"realm":"top/mid/low","task":"`+low+`"}`)
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"live","realm":"top/mid","image":"img"}`)
+	// The daemon refuses the change once it has a task.
+	waitFor(t, func() bool {
+		return callOK(t, root, taskSvc+"/ShowDaemon", `{"daemon":"live","realm":"top/mid"}`)["state"] == daemonRunning
+	})
 	if m := refused(t, root, `{"tethers":{"/providers/b":"out b3"}}`); !strings.Contains(m, "the daemon live") {
 		t.Errorf("the refusal is %q", m)
 	}

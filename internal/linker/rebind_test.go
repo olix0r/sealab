@@ -553,8 +553,8 @@ func TestABindMovesToAPathOfTheSameServerWhileATaskRuns(t *testing.T) {
 	}
 }
 
-// The same rule holds while a daemon waits for its time, and the daemon keeps
-// that time.
+// A daemon that waits for its time blocks no change, so the move is taken, and
+// the daemon keeps that time.
 func TestABindMovesToAPathOfTheSameServerWhileADaemonWaits(t *testing.T) {
 	f, team := twoNames(t)
 	root := rootCaller(f.l)
@@ -564,9 +564,6 @@ func TestABindMovesToAPathOfTheSameServerWhileADaemonWaits(t *testing.T) {
 		return callOK(t, root, taskSvc+"/ShowDaemon", `{"daemon":"tick","realm":"team/low"}`)["next_at"]
 	}
 	before := next()
-	if m := refused(t, root, `{"realm":"team","bind":{"/git":"/git/other"}}`); !strings.Contains(m, "the daemon tick runs in the realm team/low") {
-		t.Errorf("the refusal is %q", m)
-	}
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"team","bind":{"/git":"/git/svc"}}`)
 	wantRecorded(t, f.l, team, "git", "/git/svc")
 	if after := next(); before == nil || after != before {

@@ -627,7 +627,7 @@ On a machine with no network, each start of the Linker and the Runner waits abou
 
 - A daemon that the switch makes waits until its realm has each stated service, because its first task reads the names of the realm at its start. So a stated realm can bind a service that the same description makes, and a new daemon of that realm has it.
 - Two realms can each serve a name that the other takes. Then one daemon starts with a name missing, and it has the name from its next task on.
-- A daemon that is there stays as it is. When a switch adds a service to its realm, its task that runs lacks the name: `sealab daemon stop` and `sealab daemon start` give it a new task.
+- A daemon that is there stays as it is. When a switch adds a service to its realm, its task that runs lacks the name: `sealab daemon stop` and `sealab daemon start` give it a new task, and a daemon with `--cron` needs `--now` at the start for that.
 - A call that still waits after ten seconds with no other call done ends the unit with an error, and its journal holds the Linker's refusal of each call that is left. A service with a path that leads nowhere ends so.
 
 - A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
@@ -728,7 +728,7 @@ Keep FILE and OLD: "A step back" of the topic starts with them, before any build
 - A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
 - A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
-- A daemon's task that runs is such a task. "The daemons" of the topic says which daemons to start again, and how. It leaves a daemon with `--cron` that waits: a stop and a start run it at once, out of its time.
+- A daemon's task that runs is such a task. "The daemons" of the topic says which daemons to start again, and how. It leaves a daemon with `--cron` that waits: its next task takes the new image.
 
 After a restart of both units, the Linker can log the warning `the Runner did not list the tasks`.
 A Linker that has realms asks the Runner for its tasks when it starts, and the Runner may not serve yet.

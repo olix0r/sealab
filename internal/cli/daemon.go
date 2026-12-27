@@ -25,7 +25,7 @@ func daemonVerbs() []*verb {
 		{command{noun: "daemon", verb: "list"}, daemonListHelp, daemonList},
 		{command{noun: "daemon", verb: "show"}, daemonShowHelp, daemonShow},
 		{command{noun: "daemon", verb: "stop"}, daemonStopHelp, daemonStop},
-		{command{noun: "daemon", verb: "start"}, daemonStartHelp, daemonStart},
+		{command{noun: "daemon", verb: "start", flags: map[string]kind{"now": boolFlag}}, daemonStartHelp, daemonStart},
 		{command{noun: "daemon", verb: "remove"}, daemonRemoveHelp, daemonRemove},
 	}
 }
@@ -77,6 +77,10 @@ func (d *daemonOut) stateCell() string {
 	}
 	return d.State
 }
+
+// busy reports whether a task of the daemon starts or runs, so that the daemon
+// refuses a change of its realm.
+func (d *daemonOut) busy() bool { return d.State == "starting" || d.State == "running" }
 
 // served are the names that a daemon or a task serves as show writes them: a
 // local name as ./NAME.
@@ -291,12 +295,16 @@ func daemonStop(c *client, a *args) error {
 
 func daemonStart(c *client, a *args) error {
 	var out daemonOut
-	name, answer, err := callDaemon(c, a, "StartDaemon", map[string]any{}, &out)
+	in := map[string]any{}
+	if a.bools["now"] {
+		in["now"] = true
+	}
+	name, answer, err := callDaemon(c, a, "StartDaemon", in, &out)
 	if err != nil {
 		return err
 	}
 	return c.print(answer, func(w io.Writer) error {
-		_, err := fmt.Fprintf(w, "daemon %s %s\n", name, out.State)
+		_, err := fmt.Fprintf(w, "daemon %s %s\n", name, out.stateCell())
 		return err
 	})
 }
