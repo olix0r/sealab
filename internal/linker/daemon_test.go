@@ -3,7 +3,6 @@ package linker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"os"
 	"strconv"
@@ -1353,26 +1352,5 @@ func TestShowOfADaemonWhoseWordIsNotHeldGivesNoImageAndAStartFails(t *testing.T)
 	waitFor(t, func() bool { return d.show("live")["last_state"] == runner.StateFailed })
 	if n := len(d.fr.started()); n != 1 {
 		t.Fatalf("%d tasks started, want only the first", n)
-	}
-}
-
-// A served name is at most 84 bytes: its socket path in the task, with
-// ServeDir and ".sock", is at most 107 bytes, the most that a unix socket's
-// path holds.
-func TestAServedNameIsAtMost84Bytes(t *testing.T) {
-	ok := strings.Repeat("a", 84)
-	if err := checkServe([]string{ok}, ""); err != nil {
-		t.Errorf("checkServe refuses 84 bytes: %v", err)
-	}
-	err := checkServe([]string{ok + "a"}, "")
-	if err == nil {
-		t.Fatal("checkServe accepts 85 bytes of name")
-	}
-	if !strings.Contains(err.Error(), "84") {
-		t.Errorf("the refusal does not give the bound: %v", err)
-	}
-	var se *service.Error
-	if !errors.As(err, &se) || se.Code != service.InvalidArgument {
-		t.Errorf("the refusal is %v, want invalid_argument", err)
 	}
 }

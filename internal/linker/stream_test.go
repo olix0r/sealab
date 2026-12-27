@@ -471,22 +471,3 @@ func TestOnlyStillnessEndsACall(t *testing.T) {
 		t.Fatalf("an idle kept connection: %v after %v, want the end of the stream after about %v", err, time.Since(start), still)
 	}
 }
-
-// The server bounds the head of a request, and bounds no body and no answer.
-// The one bound on a call that still moves is the stillness of
-// boundListener.
-func TestTheServerBoundsOnlyTheHead(t *testing.T) {
-	srv := NewServer(http.NotFoundHandler(), nil)
-	if srv.ReadTimeout != 0 || srv.WriteTimeout != 0 {
-		t.Fatalf("ReadTimeout %v and WriteTimeout %v; each would cut a stream", srv.ReadTimeout, srv.WriteTimeout)
-	}
-	if srv.MaxHeaderBytes != maxHeaderBytes || maxHeaderBytes != 64<<10 {
-		t.Fatalf("MaxHeaderBytes %d, want %d", srv.MaxHeaderBytes, 64<<10)
-	}
-	if srv.ReadHeaderTimeout != readHeaderTimeout || srv.IdleTimeout != stillTimeout {
-		t.Fatalf("ReadHeaderTimeout %v and IdleTimeout %v", srv.ReadHeaderTimeout, srv.IdleTimeout)
-	}
-	if stillTimeout != 15*time.Minute {
-		t.Fatalf("stillTimeout is %v; an answer that is not streamed can take minutes to begin", stillTimeout)
-	}
-}

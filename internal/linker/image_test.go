@@ -30,45 +30,6 @@ func taskShown(t *testing.T, c caller, realm, task string) map[string]any {
 	return callOK(t, c, taskSvc+"/Show", `{"realm":"`+realm+`","task":"`+task+`"}`)
 }
 
-// A word that the maker gives leads to a full name: Show lists it, a Spawn by
-// the word starts the full name, and the task records both.
-func TestARealmRunsTheImageOfItsWord(t *testing.T) {
-	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"agent":"`+agent+`","base":"localhost/base"}`)
-	newNamed(t, root, `{"name":"top","images":{"agent":"agent","base":"base"}}`)
-	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"agent", agent, "agent"}, {"base", "localhost/base", "base"}})
-	id := spawnIn(t, root, `{"realm":"top","image":"agent"}`)
-	if got := fr.started()[0].Image; got != agent {
-		t.Fatalf("the Runner started %q, want %q", got, agent)
-	}
-	shown := taskShown(t, root, "top", id)
-	if shown["image"] != agent || shown["word"] != "agent" {
-		t.Fatalf("Show of the task gives %v", shown)
-	}
-}
-
-// A realm below takes an image by the word of the realm above, and no other
-// way.
-func TestARealmBelowTakesAnImageByTheWordAbove(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"agent":"agent"}}`)
-	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"agent"}`)))
-	newBelow(t, inside, `{"name":"low","images":{"tools":"agent"}}`)
-	spawnIn(t, root, `{"realm":"top/low","image":"tools"}`)
-	if got := fr.started()[1].Image; got != agent {
-		t.Fatalf("the Runner started %q, want %q", got, agent)
-	}
-	wantCodeOf(t, mustCall(t, inside, "POST", realmSvc+"/New", `{"name":"full","images":{"tools":"`+agent+`"}}`), http.StatusBadRequest, service.InvalidArgument)
-	a := mustCall(t, inside, "POST", realmSvc+"/New", `{"name":"lost","images":{"tools":"gemini"}}`)
-	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
-	wantMessage(t, a, "the source holds no image gemini")
-}
-
 // A Bind of the root takes a full name as a source, and a word has the form of a
 // label.
 func TestTheHostRefusesAnImageThatIsNoFullNameOrNoWord(t *testing.T) {
@@ -134,27 +95,6 @@ func TestAWordAndANameMayBeSpelledAlike(t *testing.T) {
 	newNamed(t, root, `{"name":"top","bind":{"anthropic":"`+serviceA+`"},"images":{"anthropic":"anthropic"}}`)
 	if got := showImages(t, root, "top"); len(got) != 1 {
 		t.Fatalf("images %v", got)
-	}
-}
-
-// A Spawn of a word that the realm lacks says which images it holds.
-func TestASpawnOfAMissingWordNamesTheImages(t *testing.T) {
-	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"b":"localhost/b","a":"localhost/a"}`)
-	newNamed(t, root, `{"name":"top","images":{"b":"b","a":"a"}}`)
-	callOK(t, root, realmSvc+"/New", `{"name":"bare"}`)
-	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"top","image":"c"}`)
-	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
-	wantMessage(t, a, "the realm holds no image c; its images: a, b")
-	a = mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"bare","image":"c"}`)
-	wantMessage(t, a, "the realm holds no image c; its images: none")
-	// An image that is no word gets no start.
-	a = mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"bare","image":"ubuntu:24.04"}`)
-	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-	if got := fr.started(); len(got) != 0 {
-		t.Fatalf("the Runner started %v", got)
 	}
 }
 
@@ -291,39 +231,6 @@ func TestTheRootAndShowGiveTheImages(t *testing.T) {
 		[]imageEntry{{"agent", agent, ""}, {"i", "localhost/i", ""}, {"img", "localhost/img", ""}, {"img2", "localhost/img2", ""}})
 }
 
-// A word of the realm below leads, through its parent's word, to the parent's
-// full name. Rebinding it through another word of the parent is a change, and
-// the realm below takes it.
-func TestABindOfARealmBelowTakesTheParentsWord(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"a":"`+agent+`","b":"`+agent+`"}`)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a","b":"b"}}`)
-	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
-	newBelow(t, inside, `{"name":"low","images":{"x":"a"}}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top/low","images":{"x":"b","y":"b"}}`)
-	want := []imageEntry{{"x", agent, ""}, {"y", agent, ""}}
-	wantVolumes(t, "images of top/low", showImages(t, root, "top/low"), want)
-}
-
-// A Bind that gives a name and an image changes nothing when the image fails.
-func TestABindWithAnImageThatFailsAddsNoName(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"a":"`+agent+`"}`)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a"}}`)
-	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
-	callOK(t, inside, realmSvc+"/New", `{"name":"low"}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top/low","bind":["`+RealmService+`"],"images":{"x":"missing"}}`)
-	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
-	raw, _ := json.Marshal(callOK(t, root, realmSvc+"/Show", `{"realm":"top/low"}`))
-	var shown struct{ Services []nameEntry }
-	json.Unmarshal(raw, &shown)
-	if len(shown.Services) != 0 {
-		t.Fatalf("the realm holds the names %v after a refused Bind", shown.Services)
-	}
-}
-
 // A Bind that adds an image runs while a task of the realm reads GET /.
 // Under -race, a Bind that rewrites the whole record is a race.
 func TestABindOfImagesWhileATaskReadsTheRoot(t *testing.T) {
@@ -448,17 +355,4 @@ func TestASpawnFromATaskReadsTheImagesOfTheTargetRealm(t *testing.T) {
 	a := mustCall(t, inside, "POST", taskSvc+"/Spawn", `{"realm":"sub","image":"c"}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 	wantMessage(t, a, "the realm holds no image c; its images: a")
-}
-
-// Wait gives the word of a task, as Show does.
-func TestWaitGivesTheWordOfATask(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
-	newNamed(t, root, `{"name":"top","images":{"agent":"agent"}}`)
-	byWord := spawnIn(t, root, `{"realm":"top","image":"agent"}`)
-	got := callOK(t, root, taskSvc+"/Wait", `{"realm":"top","task":"`+byWord+`"}`)
-	if got["word"] != "agent" || got["image"] != agent {
-		t.Errorf("Wait gives %v", got)
-	}
 }

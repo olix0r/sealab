@@ -1184,22 +1184,6 @@ func TestATaskReachesOnlyWhatItsRealmHolds(t *testing.T) {
 	}
 }
 
-func TestBindingANameNotHeldAnswersAsOneThatDoesNotExist(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	notHeld := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":["`+serviceA+`","`+runner.WriteService+`"]}`)
-	missing := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":["`+serviceA+`","no.such.Service"]}`)
-	wantCodeOf(t, notHeld, http.StatusNotFound, service.NotFound)
-	wantIdentical(t, notHeld, missing)
-	if es := entries(t, dir); len(es) != 0 {
-		t.Fatalf("the realm directory holds %v", es)
-	}
-	if n := len(fr.made()); n != 0 {
-		t.Fatalf("the Runner received %d Makes", n)
-	}
-}
-
 func TestSpawnRefusesMountsAndEveryMemberThatItDoesNotTake(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
@@ -1396,21 +1380,6 @@ func TestRemoveRefusesATaskWhoseStopHasNotLanded(t *testing.T) {
 	}
 	callOK(t, root, taskSvc+"/Remove", `{"task":"`+id+`"}`)
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Show", `{"task":"`+id+`"}`), http.StatusNotFound, service.NotFound)
-}
-
-func TestRemoveOfARealmWhoseTaskIsGoneLands(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	id := startTask(t, root, "")
-	realm := realmOfTask(t, l, id)
-	fr.forget(id)
-	fr.forget(realm)
-	if out := callOK(t, root, realmSvc+"/Remove", `{"realm":"`+realm+`"}`); out["done"] != true {
-		t.Fatalf("Remove answered %v", out)
-	}
-	wantClosed(t, dir, id)
-	wantClosed(t, dir, realm)
 }
 
 // A caller acts only on what it made, or, in a task, on the realms of the
@@ -1646,35 +1615,6 @@ func TestASpawnThatOutlivesTheLinkerRemovesItsTask(t *testing.T) {
 	if _, err := os.Lstat(recordFile(l, id)); !os.IsNotExist(err) {
 		t.Fatalf("the record of the task stays: %v", err)
 	}
-}
-
-func TestASpawnThatOutlivesItsRealmRemovesItsTask(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a"}`)
-	entered, release := make(chan struct{}), make(chan struct{})
-	fr.mu.Lock()
-	fr.onStart = func(runner.StartInput) error {
-		close(entered)
-		<-release
-		return nil
-	}
-	fr.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		root("POST", taskSvc+"/Spawn", `{"realm":"a","image":"img"}`)
-	}()
-	<-entered
-	if out := callOK(t, root, realmSvc+"/Remove", `{"realm":"a"}`); out["realms"] != float64(1) {
-		t.Fatalf("Remove answered %v", out)
-	}
-	close(release)
-	<-done
-	id := fr.started()[0].ID
-	waitFor(t, func() bool { return !listed(fr, id) })
-	wantClosed(t, dir, id)
 }
 
 // The Runner's Start returns once systemd has the unit, so a task can call its

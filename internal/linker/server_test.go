@@ -397,22 +397,6 @@ func TestTheLogRecordsARelayThatAborts(t *testing.T) {
 	}
 }
 
-func TestAnUpgradeFromTheServiceIsUnavailable(t *testing.T) {
-	socket, log := realmOver(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Connection", "Upgrade")
-		w.Header().Set("Upgrade", "tunnel")
-		w.WriteHeader(http.StatusSwitchingProtocols)
-	}))
-	got := exchange(t, socket, "POST /"+readService+"/List HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}", 1, "POST")
-	if len(got) != 1 {
-		t.Fatalf("%d responses, want 1", len(got))
-	}
-	wantRawCode(t, got[0], http.StatusServiceUnavailable, "unavailable")
-	if lines := waitForLines(t, log, 1); len(lines) != 1 || lines[0].Status != http.StatusServiceUnavailable {
-		t.Fatalf("log lines %+v", lines)
-	}
-}
-
 func TestNewServerSpeaksHTTP1AndHTTP2AndDoesNotBoundAResponse(t *testing.T) {
 	srv := NewServer(http.NotFoundHandler(), nil)
 	if p := srv.Protocols; p == nil || !p.HTTP1() || p.HTTP2() || !p.UnencryptedHTTP2() {

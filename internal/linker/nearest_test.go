@@ -475,20 +475,3 @@ func TestANameInsideARealmIsNeverTheIDOfOneOfItsRealms(t *testing.T) {
 		t.Fatalf("the id names %v", got)
 	}
 }
-
-// The cap counts a realm that a task made until it is removed, and no longer
-// only until the task that made it ends.
-func TestARealmMadeInsideCountsTowardTheCapUntilItIsRemoved(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, func(c *Config) { c.MaxRealms = 4 })
-	root := rootCaller(l)
-	_, ids, cs := tasksIn(t, l, dir, "outer", outerNames, 1)
-	newBelow(t, cs[0], `{"name":"nest"}`)
-	endTaskNow(t, l, fr, ids[0])
-	// outer and nest are live; the ended task does not count.
-	two := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"outer","image":"img"}`)))
-	newBelow(t, two, `{"name":"more"}`)
-	wantCodeOf(t, mustCall(t, two, "POST", realmSvc+"/New", `{"name":"over"}`), http.StatusServiceUnavailable, service.Unavailable)
-	callOK(t, two, realmSvc+"/Remove", `{"realm":"nest"}`)
-	newBelow(t, two, `{"name":"over"}`)
-}

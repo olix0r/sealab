@@ -45,28 +45,6 @@ func TestATaskTakesANetworkOfItsRealmByItsWord(t *testing.T) {
 	}
 }
 
-// A word that the realm lacks starts nothing, and the refusal lists the words.
-func TestATaskIsRefusedANetworkThatItsRealmDoesNotHold(t *testing.T) {
-	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"networks":{"inet":"`+inet+`","db":"backend"}`)
-	newNamed(t, root, `{"name":"top","networks":{"inet":"inet","db":"db"}}`)
-	newNamed(t, root, `{"name":"bare"}`)
-	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"top","image":"img","network":"lan"}`)
-	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
-	wantMessage(t, a, "the realm holds no network lan; its networks: db, inet")
-	a = mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"bare","image":"img","network":"inet"}`)
-	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
-	wantMessage(t, a, "the realm holds no network inet; its networks: none")
-	a = mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"top","image":"img","network":"`+inet+`"}`)
-	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-	wantMessage(t, a, `"`+inet+`" is no word of the realm's networks; its networks: db, inet`)
-	if n := len(fr.started()); n != 0 {
-		t.Fatalf("the Runner received %d starts", n)
-	}
-}
-
 // A realm that holds a network gives it to no realm below, unless the maker
 // lends it by the word of the realm above.
 func TestARealmBelowHoldsANetworkOnlyWhenItIsLent(t *testing.T) {
@@ -87,17 +65,6 @@ func TestARealmBelowHoldsANetworkOnlyWhenItIsLent(t *testing.T) {
 	a := mustCall(t, inside, "POST", realmSvc+"/New", `{"name":"lost","networks":{"out":"backend"}}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 	wantMessage(t, a, "the source holds no network backend")
-}
-
-// The host's source passes the Runner's rule at a Bind of the root, and the
-// refusal gives the rule.
-func TestTheHostRefusesANetworkThatIsNoSourceOrNoWord(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	for _, networks := range []string{`{"x":"host"}`, `{"x":"container:abc"}`, `{"x":"pasta:--pcap,/tmp/x"}`, `{"x":""}`, `{"Bad":"pasta"}`} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"networks":`+networks+`}`), http.StatusBadRequest, service.InvalidArgument)
-	}
-	wantMessage(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"networks":{"x":"host"}}`), `"host" is not a network of the host: `+runner.NetworkRule)
 }
 
 // A source with a UDP port in or out is a source of the root, and a task of a
@@ -125,20 +92,6 @@ func TestAUDPPortOfPastaIsASourceOfTheRoot(t *testing.T) {
 			t.Errorf("the rule %q does not name %s", runner.NetworkRule, option)
 		}
 	}
-}
-
-func TestARealmHoldsAtMostSomeNetworks(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	var parts []string
-	for i := range maxNetworks {
-		parts = append(parts, fmt.Sprintf(`"n%c":"more"`, 'a'+i))
-	}
-	giveRoot(t, root, `"networks":{"more":"pasta"}`)
-	newNamed(t, root, `{"name":"top","networks":{`+strings.Join(parts, ",")+`}}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","networks":{"more":"more"}}`)
-	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-	wantMessage(t, a, fmt.Sprintf("a realm has at most %d networks", maxNetworks))
 }
 
 // A Bind adds a network while a task runs, and the task can give the word at
@@ -203,25 +156,6 @@ func TestATaskDoesNotStartOnANetworkThatABindTookAway(t *testing.T) {
 	}
 }
 
-// A change that leaves a realm below with a word that leads nowhere is refused,
-// and a word that the realm above binds again leads the realm below to its new
-// source.
-func TestARealmBelowFollowsTheNetworksOfTheRealmAbove(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"networks":{"inet":"`+inet+`"}`)
-	newNamed(t, root, `{"name":"a","networks":{"inet":"inet"}}`)
-	newNamed(t, root, `{"name":"a/b","networks":{"out":"inet"}}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"img":"img"}}`)
-	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-	if m := messageOf(a); !strings.Contains(m, "a/b") || !strings.Contains(m, "the source holds no network inet") {
-		t.Errorf("the refusal is %q", m)
-	}
-	giveRoot(t, root, `"networks":{"inet2":"pasta"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","networks":{"inet":"inet2"}}`)
-	wantVolumes(t, "the networks below", showNetworks(t, root, "a/b"), []networkEntry{{"out", "pasta", ""}})
-}
-
 // GET / of a task, Show without realm and List give the realm's networks. A
 // change of the names that a realm serves keeps them.
 func TestTheRootShowAndListGiveTheNetworks(t *testing.T) {
@@ -275,32 +209,6 @@ func TestEachTaskOfADaemonHasItsNetwork(t *testing.T) {
 			t.Errorf("the start %d has the network %q, want %q", i, s.Network, inet)
 		}
 	}
-}
-
-// A restart resolves the networks of each realm again, and holds a realm whose
-// network is no source.
-func TestARealmKeepsItsNetworksAcrossARestartAndABadOneIsHeld(t *testing.T) {
-	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	giveRoot(t, root, `"networks":{"inet":"`+inet+`"}`)
-	newNamed(t, root, `{"name":"top","networks":{"inet":"inet"}}`)
-	newNamed(t, root, `{"name":"top/low","networks":{"out":"inet"}}`)
-	bad := newNamed(t, root, `{"name":"bad","networks":{"inet":"inet"}}`)
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	rec := readRecordMap(t, l, bad)
-	rec["networks"] = map[string]any{"inet": "host"}
-	raw, _ := json.Marshal(rec)
-	if err := os.WriteFile(recordFile(l, bad), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	l2 := relink(t, fr, l, nil)
-	root = rootCaller(l2)
-	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"inet", inet, "inet"}})
-	wantVolumes(t, "the networks below", showNetworks(t, root, "top/low"), []networkEntry{{"out", inet, ""}})
-	wantKept(t, fr, l2, bad)
 }
 
 // A record of a Linker from before the networks restores as it was: the

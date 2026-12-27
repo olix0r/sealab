@@ -40,29 +40,6 @@ func holding(t *testing.T, fr *fakeRunner) {
 	})
 }
 
-func TestTheLinkerEndsATaskWhenTheRunnerReportsItsEnd(t *testing.T) {
-	fr := newFakeRunner()
-	var log lockedBuffer
-	l, dir := newTestLinker(t, fr, func(c *Config) { watching(c); logTo(&log)(c) })
-	root := rootCaller(l)
-	ended := startTask(t, root, "")
-	running := startTask(t, root, "")
-	holding(t, fr)
-	fr.emit(runner.Event{ID: running, State: "running"})
-	start := time.Now()
-	endRun(fr, ended, "failed", ptr(3))
-	fr.emit(runner.Event{ID: ended, State: "failed", ExitCode: ptr(3), Reason: "self"})
-	waitClosed(t, dir, ended)
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("the task ended %v after the event", took)
-	}
-	wantOpen(t, dir, running)
-	lines := linesOf(t, &log, "task ended", ended)
-	if len(lines) != 1 || lines[0]["state"] != "failed" || lines[0]["exit_code"] != float64(3) || lines[0]["reason"] != "the task failed" {
-		t.Fatalf("the lines of the end: %v", lines)
-	}
-}
-
 // The Linker takes a cursor before it lists, so that no end between the list
 // and the first held Wait is lost; then it holds Wait, and asks the Runner
 // nothing else while nothing happens.

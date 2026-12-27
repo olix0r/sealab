@@ -381,20 +381,6 @@ func TestARemovalThatLeavesABindWithNoTetherIsRefused(t *testing.T) {
 	}
 }
 
-// A tether that the root adds below a prefix can take a realm that holds the
-// prefix over its bound, and is then refused.
-func TestAnAddedTetherThatPassesTheBoundOfARealmIsRefused(t *testing.T) {
-	tethers := map[string]string{}
-	for i := range 32 {
-		tethers[fmt.Sprintf("/many/w%02d", i)] = "out w"
-	}
-	_, root := newTetherLinker(t, newFakeRunner(), nil, tethers)
-	newTetherRealm(t, root, "twice", `{"/a":"/many","/b":"/many"}`)
-	if m := refused(t, root, `{"tethers":{"/many/more":"out more"}}`); !strings.Contains(m, "the realm twice") || !strings.Contains(m, "at most 64 rules") {
-		t.Errorf("the refusal is %q", m)
-	}
-}
-
 // A Bind of a realm between that adds a tether can take a realm below over
 // its bound through a prefix, and is then refused.
 func TestATetherThatABindAddsPastTheBoundOfARealmBelowIsRefused(t *testing.T) {

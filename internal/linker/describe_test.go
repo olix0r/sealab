@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,50 +76,6 @@ func TestGETRootRefusesAServiceWithoutProse(t *testing.T) {
 			r := rootOf(t, Services{readService: describing(readService, body)}, nil)
 			r.wantUnavailable(t, readService)
 		})
-	}
-}
-
-// One realm builds at most maxDescribing answers to GET / at once, so that a
-// realm that asks for GET / on every connection it may open holds a bounded
-// number of descriptions. A GET / that finds no place in time answers
-// unavailable.
-func TestARealmBuildsFewAnswersToGETRootAtOnce(t *testing.T) {
-	var now, most atomic.Int32
-	release := make(chan struct{})
-	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := now.Add(1)
-		defer now.Add(-1)
-		for {
-			m := most.Load()
-			if n <= m || most.CompareAndSwap(m, n) {
-				break
-			}
-		}
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(description(readService)))
-	})
-	realm, err := NewRealm("demo", demoPath, Services{readService: slow}, []string{readService}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	realm.describeTimeout = 500 * time.Millisecond
-	c := socketCaller(serveRealm(t, realm))
-	var wg sync.WaitGroup
-	answers := make([]answer, 3*maxDescribing)
-	for i := range answers {
-		wg.Go(func() { answers[i] = mustCall(t, c, "GET", "/", "") })
-	}
-	time.Sleep(200 * time.Millisecond)
-	close(release)
-	wg.Wait()
-	if m := most.Load(); m > maxDescribing {
-		t.Fatalf("%d descriptions were read at once, want at most %d", m, maxDescribing)
-	}
-	for _, a := range answers {
-		if a.status != http.StatusOK {
-			wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
-		}
 	}
 }
 

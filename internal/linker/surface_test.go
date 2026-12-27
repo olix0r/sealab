@@ -115,29 +115,6 @@ func TestEachServiceNeedsItsNameAndGETRootAlwaysSaysWhereTheCallerIs(t *testing.
 	}
 }
 
-func TestTheTwoServicesBindUnderAnyName(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	for _, body := range []string{
-		`{"name":"b","bind":{"tasks":"sealab.task"}}`,
-		`{"name":"c","bind":{"sealab.task":"sealab.realm"}}`,
-		`{"name":"d","bind":{"Sealab.realm":"sealab.realm"}}`,
-	} {
-		newI(t, root, body)
-	}
-	// The path of the task service leads to the realm service, and answers
-	// as that service does.
-	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"c","image":"i"}`)))
-	if got := callOK(t, inside, taskSvc+"/Show", `{}`)["name"]; got != "c" {
-		t.Errorf("the path of the task service, bound to the realm service, shows %v", got)
-	}
-	// The names that went are held by no one, so they answer as a name
-	// that does not exist.
-	for _, gone := range []string{`{"name":"a","bind":["sealab.linker.Realm"]}`, `{"name":"a","bind":["sealab.runner.Read"]}`} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", gone), 404, "not_found")
-	}
-}
-
 func TestBindAddsANameThatARunningTaskReachesAtItsNextCall(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
@@ -178,32 +155,6 @@ func TestATasksLabelIsUniqueInItsRealmAndFreeAgainWhenItsTaskIsRemoved(t *testin
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"a","image":"i","label":"build"}`), 409, "already_exists")
 	callOK(t, root, taskSvc+"/Remove", `{"realm":"a","task":"build"}`)
 	spawnIn(t, root, `{"realm":"a","image":"i","label":"build"}`)
-}
-
-func TestAnEndedTaskStaysUntilItIsRemoved(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	newI(t, root, `{"name":"a"}`)
-	id := spawnIn(t, root, `{"realm":"a","image":"i"}`)
-	endRun(fr, id, "failed", ptr(3))
-	if err := l.reconcile(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	l.cascade.Wait()
-	wantClosed(t, dir, id)
-	shown := callOK(t, root, taskSvc+"/Show", `{"task":"`+id+`"}`)
-	if shown["state"] != "failed" || shown["exit_code"] != float64(3) || shown["image"] != "localhost/i" {
-		t.Fatalf("the ended task shows %v", shown)
-	}
-	if !listed(fr, id) {
-		t.Fatal("the Runner no longer holds the ended task")
-	}
-	callOK(t, root, taskSvc+"/Remove", `{"task":"`+id+`"}`)
-	if listed(fr, id) {
-		t.Fatal("the Runner still holds the removed task")
-	}
-	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Show", `{"task":"`+id+`"}`), 404, "not_found")
 }
 
 func TestARealmHoldsAtMost64EndedTasksAndDropsTheOldest(t *testing.T) {

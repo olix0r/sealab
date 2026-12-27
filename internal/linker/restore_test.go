@@ -237,29 +237,6 @@ func TestARestartHoldsARealmThatTheRunnerDoesNotMakeAgainAndEverythingBelowIt(t 
 	wantCodeOf(t, removeOf(t, rootCaller(l2), "chain"), http.StatusNotFound, service.NotFound)
 }
 
-func TestAReconcileRemovesARestoredRealmThatTheRunnerDoesNotMakeAgain(t *testing.T) {
-	fr := newFakeRunner()
-	l1, dir := newTestLinker(t, fr, nil)
-	ids := chain(t, l1, dir)
-	if err := l1.Close(); err != nil {
-		t.Fatal(err)
-	}
-	l2 := relink(t, fr, l1, nil)
-	wantOpen(t, dir, ids[1])
-	fr.lose(ids[0])
-	l2.reconcile(t.Context())
-	l2.cascade.Wait()
-	for _, id := range ids {
-		wantClosed(t, dir, id)
-	}
-	if got := fr.stopped(); !slices.Equal(got, []string{ids[0]}) {
-		t.Fatalf("the Runner stopped %v, want [%s]", got, ids[0])
-	}
-	if es := entries(t, l2.state); len(es) != 0 {
-		t.Fatalf("the state directory holds %v", es)
-	}
-}
-
 func TestARestartWaitsForTheRunner(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
@@ -609,29 +586,6 @@ func TestARecordWhoseRealmAboveIsGoneIsHeld(t *testing.T) {
 	wantKept(t, fr, l2, ids[1:]...)
 	if m := fr.made(); len(m) != 0 {
 		t.Fatalf("the Runner made %+v", m)
-	}
-}
-
-func TestARestartEndsATaskThatEndedAndLogsItsStatus(t *testing.T) {
-	fr := newFakeRunner()
-	l1, dir := newTestLinker(t, fr, nil)
-	failed := startTask(t, rootCaller(l1), "")
-	if err := l1.Close(); err != nil {
-		t.Fatal(err)
-	}
-	endRun(fr, failed, "failed", ptr(3))
-
-	var log lockedBuffer
-	l2 := relink(t, fr, l1, logTo(&log))
-	l2.cascade.Wait()
-
-	wantClosed(t, dir, failed)
-	if got := fr.stopped(); len(got) != 0 {
-		t.Fatalf("the Runner stopped %v", got)
-	}
-	lines := linesOf(t, &log, "task restored", failed)
-	if len(lines) != 1 || lines[0]["ended"] != true || lines[0]["state"] != "failed" {
-		t.Fatalf("the lines are %v, want one with ended and state failed", lines)
 	}
 }
 

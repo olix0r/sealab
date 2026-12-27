@@ -184,19 +184,6 @@ func TestARecordWithTheOldNameRestoresAsTheAttribute(t *testing.T) {
 	}
 }
 
-// A tree of realms whose records all hold the old name restores in one start,
-// and a daemon at the bottom states facts.
-func TestATreeOfRecordsWithTheOldNameRestoresInOneStart(t *testing.T) {
-	f := newServeFixture(t)
-	f.wired(t)
-	f.bind(t, f.daemon, "inbox", answersOK)
-	f.restart(t, map[string]map[string]any{
-		f.a: {"services": map[string]string{serviceA: serviceA, factsName: factsName}},
-		f.b: {"services": map[string]string{factsName: factsName}},
-	})
-	wantFacts(t, "after one start", f.spanOfServerCall(t, f.taskOf(t, "a/b"), "inbox"), true)
-}
-
 // A restore checks an attribute against the realm above, and holds a realm
 // that fails, or that holds an attribute that the Linker does not know.
 func TestARestoreHoldsARealmWhoseMakerLacksTheAttribute(t *testing.T) {

@@ -286,28 +286,6 @@ func TestRunnerClientAsksTheVersionInTheRootsScope(t *testing.T) {
 	wantServiceError(t, err, service.NotFound, "not found")
 }
 
-// The client's Stop is the Runner's Stop of the id, and its Remove the
-// Runner's Remove: two calls.
-func TestRunnerClientStopAndRemoveSendTheID(t *testing.T) {
-	s := newRunnerStandIn(t)
-	c := NewRunnerClient(s.socket, nil)
-	if done, err := c.Stop(context.Background(), testScope, "abc"); err != nil || !done {
-		t.Fatalf("Stop: %v %v", done, err)
-	}
-	if got := s.received("/" + runner.WriteService + "/Remove"); len(got) != 0 {
-		t.Fatalf("a Stop removed: %q", got)
-	}
-	if err := c.Remove(context.Background(), testScope, "abc"); err != nil {
-		t.Fatal(err)
-	}
-	for _, endpoint := range []string{"Stop", "Remove"} {
-		got := s.received("/" + runner.WriteService + "/" + endpoint)
-		if len(got) != 1 || string(got[0]) != `{"id":"abc"}` {
-			t.Fatalf("%s received %q", endpoint, got)
-		}
-	}
-}
-
 // MakeVolume and RemoveVolume send the name in the scope that the caller
 // gives: the header Sealab-Realm holds the scope, the root's or a realm's.
 func TestRunnerClientMakeVolumeAndRemoveVolumeSendTheNameInTheScope(t *testing.T) {

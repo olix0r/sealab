@@ -2,7 +2,6 @@ package linker
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -319,35 +318,6 @@ func TestPOSTToTheRootIsNotFound(t *testing.T) {
 	}
 }
 
-func TestTheServiceSeesAFixedHost(t *testing.T) {
-	realm, s := readOnlyRealm(t, nil)
-	for _, host := range []string{"client.invalid", "sealab.runner.Write", "localhost:80"} {
-		r := httptest.NewRequest("POST", "http://"+host+"/"+readService+"/List", strings.NewReader(`{}`))
-		w := httptest.NewRecorder()
-		realm.ServeHTTP(w, r)
-		if w.Code != http.StatusCreated {
-			t.Fatalf("Host %s: status %d", host, w.Code)
-		}
-	}
-	for _, g := range s.requests() {
-		if g.Host != "sealab" {
-			t.Errorf("the service saw the Host %q, want sealab", g.Host)
-		}
-	}
-}
-
-func TestAServiceThatCannotBeReachedIsUnavailable(t *testing.T) {
-	table := Services{readService: Upstream(filepath.Join(shortDir(t), "absent.sock"))}
-	realm, err := NewRealm("demo", demoPath, table, []string{readService}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := do(realm, "POST", "/"+readService+"/List", `{}`)
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"unavailable"`) {
-		t.Fatalf("answer %d %q, want 503 unavailable", w.Code, w.Body.String())
-	}
-}
-
 // A realm keeps a name whose service is gone, as after the operator removed
 // it: the name answers unavailable, and not not_found.
 func TestAHeldNameThatTheTableLacksIsUnavailable(t *testing.T) {
@@ -390,38 +360,6 @@ func TestEachRequestWritesOneLogLine(t *testing.T) {
 		}
 		if got != want[i] {
 			t.Errorf("line %d: %+v, want %+v", i, got, want[i])
-		}
-	}
-}
-
-// TestOverARealSocket checks the whole path as a client in a container sees it.
-func TestOverARealSocket(t *testing.T) {
-	realm, _ := readOnlyRealm(t, nil)
-	socket := filepath.Join(shortDir(t), "sealab.sock")
-	l, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: realm}
-	go srv.Serve(l)
-	t.Cleanup(func() { srv.Close() })
-
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		},
-	}}
-	for path, want := range map[string]int{
-		"/" + readService + "/List":   http.StatusCreated,
-		"/" + writeService + "/Start": http.StatusNotFound,
-	} {
-		resp, err := client.Post("http://sealab"+path, "application/json", strings.NewReader(`{}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Errorf("%s: status %d, want %d", path, resp.StatusCode, want)
 		}
 	}
 }

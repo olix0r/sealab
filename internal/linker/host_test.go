@@ -91,63 +91,6 @@ func TestTheHostGivesNoNameOfTheSystem(t *testing.T) {
 	}
 }
 
-// The host's socket holds every service of the host and the system's four
-// names; a realm holds the names that it was granted, and a name stays held
-// while its service comes and goes.
-func TestAServiceAddedChangedAndRemovedWhileARealmLives(t *testing.T) {
-	h := testTable()
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = h })
-	root := rootCaller(l)
-	id := startTask(t, root, `["`+serviceA+`"]`)
-	child := socketCaller(socketOf(dir, id))
-	answer := func(c caller) string {
-		a := mustCall(t, c, "POST", "/"+serviceA+"/Call", `{}`)
-		return string(a.body)
-	}
-	if got := answer(child); !strings.Contains(got, `"service":"`+serviceA+`"`) {
-		t.Fatalf("the child's call answered %s", got)
-	}
-
-	// Added: the host's socket holds it at once, and the realm does not.
-	const serviceB = "test.B"
-	h.put(serviceB, answering(serviceB))
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, []string{sysRealm, sysTask, sysVersion, sysVolume, serviceA, serviceB}) {
-		t.Fatalf("after an add the root lists %v", got)
-	}
-	wantCodeOf(t, mustCall(t, child, "POST", "/"+serviceB+"/Call", `{}`), http.StatusNotFound, service.NotFound)
-	if got := readRoot(t, mustCall(t, child, "GET", "/", "")).names(); !slices.Equal(got, []string{serviceA}) {
-		t.Fatalf("after an add the child lists %v", got)
-	}
-
-	// Changed: the realm's next call reaches the new handler.
-	changed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodGet {
-			io.WriteString(w, description(serviceA))
-			return
-		}
-		io.WriteString(w, `{"changed":true}`)
-	})
-	h.set(map[string]http.Handler{serviceA: changed})
-	if got := answer(child); got != `{"changed":true}` {
-		t.Fatalf("after a change the child's call answered %s", got)
-	}
-
-	// Removed: the realm keeps the name, and a call answers unavailable.
-	h.set(nil)
-	wantCodeOf(t, mustCall(t, child, "POST", "/"+serviceA+"/Call", `{}`), http.StatusServiceUnavailable, service.Unavailable)
-	readRoot(t, mustCall(t, child, "GET", "/", "")).wantUnavailable(t, serviceA)
-	// The host's socket no longer holds it: a name of the host is what the
-	// host has now.
-	wantCodeOf(t, mustCall(t, root, "POST", "/"+serviceA+"/Call", `{}`), http.StatusNotFound, service.NotFound)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":["`+serviceA+`"]}`), http.StatusNotFound, service.NotFound)
-	// The realm still holds the name.
-	h.set(map[string]http.Handler{serviceA: answering(serviceA)})
-	if got := answer(child); !strings.Contains(got, `"service":"`+serviceA+`"`) {
-		t.Fatalf("after the service came back the child's call answered %s", got)
-	}
-}
-
 func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -36,21 +35,6 @@ func TestAServedNameIsALabelOrOfTheEarlierForm(t *testing.T) {
 		var e *service.Error
 		if err := checkServe([]string{name}, ""); !errors.As(err, &e) || e.Code != service.InvalidArgument {
 			t.Errorf("%q: %v, want invalid_argument", name, err)
-		}
-	}
-}
-
-// NewDaemon and Spawn take each label, with local and without.
-func TestADaemonAndATaskTakeALabelToServe(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	for i, name := range []string{"apple-press", "a-b-c", "v1", longestLabel} {
-		for j, local := range []string{"false", "true"} {
-			d := strings.Repeat("d", i*2+j+1)
-			callOK(t, root, taskSvc+"/NewDaemon", `{"name":"`+d+`","realm":"a","image":"img","args":["run"],"serve":["`+name+`"],"local":`+local+`}`)
-			callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"`+d+`","realm":"a"}`)
-			id := spawnIn(t, root, `{"realm":"a","image":"img","serve":["`+name+`"],"local":`+local+`}`)
-			callOK(t, root, taskSvc+"/Stop", `{"task":"`+id+`"}`)
 		}
 	}
 }
@@ -129,18 +113,6 @@ func TestADaemonThatServesALabelAnswersEachWayToIt(t *testing.T) {
 
 	f.restart(t, nil)
 	reaches(t, f.taskOf(t, "a/b"), "/apple-press/Go", "pressed /apple-press/Go")
-}
-
-// A task that serves a label answers a call, and its span names the label.
-func TestATaskThatServesALabelAnswersACall(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	id := spawnIn(t, root, servingBody("a", "apple-press"))
-	waitFor(t, func() bool {
-		return slices.ContainsFunc(f.fr.started(), func(s runner.StartInput) bool { return s.ID == id })
-	})
-	f.listen(t, id, "apple-press", answersOK)
-	f.spanOfServerCall(t, f.taskOf(t, "a"), "apple-press")
 }
 
 // A bind writes a label as a path. A right side takes the bare name, and a

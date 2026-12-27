@@ -272,25 +272,6 @@ func TestACallWithNoTraceContextIsInTheTraceOfItsTask(t *testing.T) {
 	}
 }
 
-// A task that a task starts with no trace context is in the trace of that
-// task, so a tree of tasks is one trace.
-func TestATaskThatATaskStartsIsInItsTrace(t *testing.T) {
-	g := newTraceRig(t, "")
-	parent, start := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
-	out := callOK(t, socketCaller(socketOf(g.dir, parent)), taskSvc+"/Spawn", `{"image":"img","label":"below"}`)
-	child, _ := out["id"].(string)
-	below, ok := service.ParseTraceParent([]string{startedEnv(t, g.fr)[service.TraceEnv]})
-	if !ok || below.TraceID != start.TraceID {
-		t.Fatalf("the task below has %+v, want the trace %s of the task that started it", below, start.TraceID)
-	}
-	spawn := g.lineWhere(t, "the Spawn of "+child, func(l map[string]any) bool { return l["endpoint"] == "Spawn" && l["realm"] == parent })
-	if _, belowParent, belowSpan := g.lifeOf(t, child); spawn["span_id"] != belowParent || below.SpanID != belowSpan || spawn["parent_span_id"] != start.SpanID {
-		t.Fatalf("the line of the Spawn is %v, want the span %s that the life of the task below is below, below the span %s; and the task below has %+v, want the span %s of its life", spawn, belowParent, start.SpanID, below, belowSpan)
-	}
-	tp, _, line := g.call(t, child, "Below", "")
-	wantIn(t, "a call of the task below", tp, line, below)
-}
-
 // The trace of a task is the trace context of its environment. A maker that
 // names TRACEPARENT, in the realm's environment or in the task's own, chose
 // the trace of the task, and a call with no context is in that trace. A

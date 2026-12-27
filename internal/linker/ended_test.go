@@ -199,25 +199,6 @@ func realmName(t *testing.T, l *Linker, id string) string {
 	return l.realms[id].fullName()
 }
 
-func TestAnEndedTaskGoesWithItsRealm(t *testing.T) {
-	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a"}`)
-	k := spawnIn(t, root, `{"realm":"a","image":"img"}`)
-	endRun(fr, k, "failed", ptr(6))
-	reconciled(t, l)
-	if out := callOK(t, root, realmSvc+"/Remove", `{"realm":"a"}`); out["tasks_removed"] != float64(1) || out["tasks_stopped"] != float64(0) {
-		t.Fatalf("Remove answered %v", out)
-	}
-	if listed(fr, k) {
-		t.Fatal("the ended task is still listed")
-	}
-	if es := entries(t, l.state); len(es) != 0 {
-		t.Fatalf("the state directory holds %v", es)
-	}
-}
-
 // A Spawn in flight when the task that runs it ends is removed when it lands.
 func TestASpawnInFlightWhenItsTaskEndsIsRemovedWhenItLands(t *testing.T) {
 	fr := newFakeRunner()

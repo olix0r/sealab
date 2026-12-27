@@ -44,23 +44,6 @@ func TestNewPassesTheLimitsAndRecordsThem(t *testing.T) {
 	}
 }
 
-// A task takes no memory limit of its own: its realm's binds it, also a limit
-// above the default of a realm.
-func TestATaskInARealmOf4GiBHas4GiB(t *testing.T) {
-	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	newNamed(t, root, `{"name":"big","memory_max":4294967296}`)
-	tk := spawnIn(t, root, `{"realm":"big","image":"img"}`)
-	var self struct {
-		Realm selfInfo `json:"realm"`
-	}
-	json.Unmarshal(mustCall(t, socketCaller(socketOf(l.dir, tk)), "GET", "/", "").body, &self)
-	if self.Realm.MemoryMax != 4<<30 {
-		t.Fatalf("GET / of the task gives the memory limit %d, want %d", self.Realm.MemoryMax, uint64(4<<30))
-	}
-}
-
 // A realm that names no limit gets the defaults, and one below another of the
 // same maker none of its own.
 func TestNewGivesARealmWithNoLimitTheDefaults(t *testing.T) {

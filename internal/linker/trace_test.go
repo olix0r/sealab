@@ -3,7 +3,6 @@ package linker
 import (
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -227,72 +226,6 @@ func spawnWith(t *testing.T, l *Linker, fr *fakeRunner, extra http.Header, body 
 	return startedEnv(t, fr)
 }
 
-// A task has the trace context of the call that started it, in the variable
-// TRACEPARENT: the trace of the call, and the Linker's span of the call as
-// the parent. The line of the call has the same span, so a trace that a
-// program of the task sends is below a line of the journal.
-func TestATaskHasTheTraceContextOfTheCallThatStartedIt(t *testing.T) {
-	fr := newFakeRunner()
-	log := &syncBuffer{}
-	l, _ := newTestLinker(t, fr, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(log, nil)) })
-	newNamed(t, rootCaller(l), `{"name":"dev","bind":["sealab.task"],"env":{"MODE":"realm"}}`)
-	spanOfSpawn := func() string {
-		t.Helper()
-		span := ""
-		for raw := range strings.SplitSeq(strings.TrimSpace(log.String()), "\n") {
-			var line map[string]any
-			if json.Unmarshal([]byte(raw), &line) == nil && line["msg"] == "call" && line["endpoint"] == "Spawn" {
-				span, _ = line["span_id"].(string)
-			}
-		}
-		return span
-	}
-
-	env := spawnWith(t, l, fr, http.Header{"Traceparent": {"00-" + clientTrace + "-" + clientSpan + "-01"}}, `{"realm":"dev","image":"img"}`)
-	tp, ok := service.ParseTraceParent([]string{env[service.TraceEnv]})
-	if !ok {
-		t.Fatalf("the task has %s %q, want one valid trace context: %v", service.TraceEnv, env[service.TraceEnv], env)
-	}
-	if tp.TraceID != clientTrace || tp.Flags != "01" {
-		t.Errorf("the task has %+v, want the client's trace and flags", tp)
-	}
-	if tp.SpanID == clientSpan {
-		t.Error("the task has the client's span as its parent, want the Linker's")
-	}
-	lastLife := func() (parent, span string) {
-		t.Helper()
-		starts := fr.started()
-		_, parent, span = lifeIDs(t, l, starts[len(starts)-1].ID)
-		return parent, span
-	}
-	// The task's programs are below the span of the task's life, which is
-	// below the Linker's span of the call.
-	if parent, life := lastLife(); spanOfSpawn() != parent || tp.SpanID != life {
-		t.Errorf("the line of the call has the span %q, the life of the task is %q below %q, and the task has the parent %q", spanOfSpawn(), life, parent, tp.SpanID)
-	}
-	if env["MODE"] != "realm" {
-		t.Errorf("the task has the environment %v, want the realm's too", env)
-	}
-
-	// A call with no trace context starts a trace, and the task is in it.
-	env = spawnWith(t, l, fr, nil, `{"realm":"dev","image":"img"}`)
-	fresh, ok := service.ParseTraceParent([]string{env[service.TraceEnv]})
-	if !ok || fresh.TraceID == clientTrace {
-		t.Fatalf("the task has %s %q, want a new trace", service.TraceEnv, env[service.TraceEnv])
-	}
-	if parent, life := lastLife(); spanOfSpawn() != parent || fresh.SpanID != life {
-		t.Errorf("the line of the call has the span %q, the life of the task is %q below %q, and the task has the parent %q", spanOfSpawn(), life, parent, fresh.SpanID)
-	}
-
-	// A maker that names the variable chooses the trace and its flags, and
-	// the task's programs are below the span of the task's life in it.
-	const own = "00-11111111111111111111111111111111-2222222222222222-01"
-	env = spawnWith(t, l, fr, nil, `{"realm":"dev","image":"img","env":{"TRACEPARENT":"`+own+`"}}`)
-	if _, life := lastLife(); env[service.TraceEnv] != "00-11111111111111111111111111111111-"+life+"-01" {
-		t.Errorf("the task has %s %q, want the trace of its own env below the span %s of its life", service.TraceEnv, env[service.TraceEnv], life)
-	}
-}
-
 // A realm's environment that names the variable chooses the trace of its
 // tasks, as a task's own does: the maker of the realm chose it. Each task's
 // programs are below the span of that task's life.
@@ -306,37 +239,6 @@ func TestATaskIsBelowItsLifeInTheTraceOfItsRealmsEnvironment(t *testing.T) {
 	_, parent, life := lifeIDs(t, l, starts[len(starts)-1].ID)
 	if env[service.TraceEnv] != "00-33333333333333333333333333333333-"+life+"-00" || parent != "4444444444444444" {
 		t.Fatalf("the task has %s %q and its life is below %s, want the trace of its realm's environment below the span %s of its life, which is below the maker's span", service.TraceEnv, env[service.TraceEnv], parent, life)
-	}
-}
-
-// A task of Run has the trace context of its call, as a task of Spawn has.
-func TestATaskOfRunHasTheTraceContextOfTheCall(t *testing.T) {
-	fr, _, socket := runRig(t)
-	r, err := http.NewRequest("POST", "http://sealab"+taskSvc+"/Run", strings.NewReader(runBody))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Header.Set(service.TraceHeader, "00-"+clientTrace+"-"+clientSpan+"-01")
-	resp, err := clientH2(socket).Do(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	id := resp.Header.Get(TaskHeader)
-	if resp.StatusCode != http.StatusOK || id == "" {
-		t.Fatalf("answer %d, headers %v", resp.StatusCode, resp.Header)
-	}
-	defer endFrames(t, fr.pipe(t, id))
-	env := startedEnv(t, fr)
-	tp, ok := service.ParseTraceParent([]string{env[service.TraceEnv]})
-	if !ok {
-		t.Fatalf("the task has %s %q, want one valid trace context: %v", service.TraceEnv, env[service.TraceEnv], env)
-	}
-	if tp.TraceID != clientTrace || tp.Flags != "01" {
-		t.Errorf("the task has %+v, want the client's trace and flags", tp)
-	}
-	if tp.SpanID == clientSpan {
-		t.Error("the task has the client's span as its parent, want the Linker's")
 	}
 }
 

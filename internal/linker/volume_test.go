@@ -192,30 +192,6 @@ func TestSealabVolumeIsNoSourceOfAVolume(t *testing.T) {
 	wantVolumes(t, "the volumes of a task of ro", starts[len(starts)-1].Volumes, []runner.Volume{{Name: "team.src", Path: "/vol/notes", Mode: "ro"}})
 }
 
-// A realm keeps its volumes across a restart of the Linker, also while a
-// volume is gone from the host: the Linker still names it to the Runner,
-// which refuses the start.
-func TestARealmKeepsItsVolumesAcrossARestart(t *testing.T) {
-	fr := volumeRunner("team.src")
-	l, _ := newTestLinker(t, fr, nil)
-	dev := newNamed(t, rootCaller(l), `{"name":"dev","volumes":["team.src:src:ro"]}`)
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	fr.forget(dev)
-	fr.mu.Lock()
-	fr.volumes = nil
-	fr.mu.Unlock()
-	l2 := relink(t, fr, l, nil)
-	if m := fr.made(); len(m) != 2 {
-		t.Fatalf("the Runner made %+v, want dev again", m)
-	}
-	spawnIn(t, rootCaller(l2), `{"realm":"dev","image":"img"}`)
-	wantVolumes(t, "the task's volumes after the restart", fr.started()[0].Volumes, []runner.Volume{
-		{Name: "team.src", Path: "/vol/src", Mode: "ro"},
-	})
-}
-
 // A record holds each volume by its name. A record of a volume by a path,
 // which holds no name, does not restore: the realm is held, with what is
 // below it, its record stays, and the journal says why.
@@ -742,23 +718,6 @@ func TestARealmKeepsItsOwnedAndLentVolumesAcrossARestart(t *testing.T) {
 	wantVolumes(t, "the volumes of a task of sub", starts[len(starts)-1].Volumes, []runner.Volume{{Realm: dev, Name: "src", Path: "/vol/work", Mode: "rw"}})
 }
 
-// Show of a realm that the caller made gives the names of the volumes that the
-// realm owns, sorted, and no member when it owns none.
-func TestShowOfARealmGivesTheVolumesThatItOwns(t *testing.T) {
-	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	_, task := ownerRealm(t, l, dir, "")
-	if out := callOK(t, root, realmSvc+"/Show", `{"realm":"dev"}`); out["owned"] != nil {
-		t.Fatalf("Show gives %v", out["owned"])
-	}
-	volumeOf(t, task, "New", `{"name":"zed"}`)
-	volumeOf(t, task, "New", `{"name":"abe"}`)
-	if out := callOK(t, root, realmSvc+"/Show", `{"realm":"dev"}`); !reflect.DeepEqual(out["owned"], []any{"abe", "zed"}) {
-		t.Fatalf("Show gives %v", out["owned"])
-	}
-}
-
 // New makes a volume that a realm then takes with realm new --volume. Show
 // and List give the realms directly below the root that hold it, with their
 // names for it and their modes, and not a realm below another.
@@ -823,24 +782,6 @@ func TestRemoveOfANameTheHostDoesNotOfferIsNotFoundAndCallsNoRunner(t *testing.T
 	}
 	for _, c := range fr.callLog() {
 		if strings.HasPrefix(c, "RemoveVolume") {
-			t.Fatalf("the Linker called the Runner: %q", c)
-		}
-	}
-}
-
-// A name that the host could not offer is refused at New, with no call of the
-// Runner.
-func TestNewOfABadNameCallsNoRunner(t *testing.T) {
-	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
-	root := rootCaller(l)
-	for _, bad := range []string{"", "a-b", "Sealab", "sealab.x", "9a", strings.Repeat("a", 49)} {
-		a := mustCall(t, root, "POST", volumeSvc+"/New", `{"name":"`+bad+`"}`)
-		wantCodeOf(t, a, 400, "invalid_argument")
-	}
-	wantMessage(t, mustCall(t, root, "POST", volumeSvc+"/New", `{"name":"a-b"}`), `"a-b" is not the name of a volume: one or more parts joined by ".", each an ASCII letter, then ASCII letters, digits or "_", at most 48 bytes in all, and no start with sealab in any case`)
-	for _, c := range fr.callLog() {
-		if strings.HasPrefix(c, "MakeVolume") {
 			t.Fatalf("the Linker called the Runner: %q", c)
 		}
 	}

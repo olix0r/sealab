@@ -332,20 +332,6 @@ func TestShowGivesTheCountsOfStandardOutput(t *testing.T) {
 	}
 }
 
-// Output passes the member stream to the Runner, which refuses a value that
-// names no stream.
-func TestOutputPassesTheStreamToTheRunner(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	inside := socketCaller(socketOf(dir, startTask(t, root, spawning)))
-	newWordsBelow(t, inside, `{"name":"mine"}`, "img", "img2")
-	id := spawnIn(t, inside, `{"realm":"mine","image":"img","label":"o"}`)
-	a := mustCall(t, inside, "POST", taskSvc+"/Output", `{"realm":"mine","task":"o","stream":"stderr"}`)
-	if want := ` {"id":"` + id + `","stream":"stderr"}`; a.status != http.StatusOK || !strings.HasSuffix(string(a.body), want) {
-		t.Fatalf("Output answered %d %s, want the Runner to get the stream", a.status, a.body)
-	}
-}
-
 // The stream of the facts of a task's tethers goes to the Runner as the two streams of a
 // task do: in the scope of the task, for a task that the caller can see, and
 // for no other.

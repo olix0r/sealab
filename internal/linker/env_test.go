@@ -25,7 +25,7 @@ func startedEnv(t *testing.T, fr *fakeRunner) map[string]string {
 
 // wantEnv holds what a maker gave. The Linker's own variable, the trace
 // context of the call, differs at each call, and
-// TestATaskHasTheTraceContextOfTheCallThatStartedIt holds it.
+// TestTheTraceOfATaskIsTheTraceContextOfItsEnvironment holds it.
 func wantEnv(t *testing.T, what string, got, want map[string]string) {
 	t.Helper()
 	got = maps.Clone(got)

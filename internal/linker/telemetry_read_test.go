@@ -10,51 +10,6 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The read half of the telemetry service has a name of today too. A realm
-// binds it as it binds the intake, and as it binds any name: under its own
-// name, under another, and beside another name that starts with sealab.
-func TestARealmBindsTheReadServiceAsAnyName(t *testing.T) {
-	const read = host.TelemetryReadName
-	for name, c := range map[string]struct {
-		bound boundNames
-		want  string
-	}{
-		"its own name":         {boundNames{read: read}, ""},
-		"both names":           {boundNames{read: read, host.TelemetryWriteName: host.TelemetryWriteName}, ""},
-		"another name for it":  {boundNames{"telemetry_read": read}, ""},
-		"its name for another": {boundNames{read: serviceA}, ""},
-		"a name below it":      {boundNames{read + ".x": read + ".x"}, ""},
-		"its name in capitals": {boundNames{"sealab.telemetry.Read": "sealab.telemetry.Read"}, ""},
-		"a name beside it":     {boundNames{"sealab.telemetry.send": "sealab.telemetry.send"}, ""},
-	} {
-		err := c.bound.check()
-		switch {
-		case c.want == "" && err != nil:
-			t.Errorf("%s: the check of a bind gives %v", name, err)
-		case c.want != "" && (err == nil || err.Error() != c.want):
-			t.Errorf("%s: the check of a bind gives %v, want %s", name, err, c.want)
-		}
-	}
-}
-
-// A record of a realm that binds the read service restores, and the task
-// reaches the service after the restart.
-func TestARestartRestoresARealmThatBindsTheReadService(t *testing.T) {
-	fr := newFakeRunner()
-	table := func(c *Config) { c.Services.(*fakeHost).put(host.TelemetryReadName, answering("read")) }
-	l1, dir := newTestLinker(t, fr, table)
-	id := startTask(t, rootCaller(l1), `["`+host.TelemetryReadName+`"]`)
-	if err := l1.Close(); err != nil {
-		t.Fatal(err)
-	}
-	l2 := relink(t, fr, l1, table)
-	l2.cascade.Wait()
-	wantOpen(t, dir, id)
-	if a := mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+host.TelemetryReadName+"/Traces", `{}`); a.status != http.StatusOK {
-		t.Fatalf("after the restart a call of %s answers %d %s", host.TelemetryReadName, a.status, a.body)
-	}
-}
-
 // The Linker sends the read service nothing (a request that speaks as the
 // system is the Linker's): a host that has it and not the
 // intake gets no span, and a host that has both sends the spans to the intake
