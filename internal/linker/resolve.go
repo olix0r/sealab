@@ -49,18 +49,6 @@ func ownBind(name, target string) paths.Bind {
 	return paths.Bind{Left: parsePath("/" + name), Right: parsePath("./" + target), Own: true}
 }
 
-// lentNames returns each key of bound that the maker bound to a given path,
-// with the key of that path.
-func lentNames(bound map[string]paths.Bind) map[string]string {
-	out := map[string]string{}
-	for name, b := range bound {
-		if !b.Right.Local() {
-			out[name] = strings.Join(b.Right.Parts(), "/")
-		}
-	}
-	return out
-}
-
 // upTree is the tree that the paths of one realm are resolved in on the way
 // up: the realm and each realm above it, with their binds alone.
 type upTree struct {

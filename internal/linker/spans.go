@@ -54,7 +54,7 @@ type callSpan struct {
 	// record names none. The span then has no such attribute.
 	traceBy string
 	// service is the name that the caller asked for, and target the name
-	// of the host that it reached, as hostName gives it. A call into a server
+	// of the host that it reached. A call into a server
 	// has a target only when the root binds the name.
 	service, target, endpoint string
 	status                    int

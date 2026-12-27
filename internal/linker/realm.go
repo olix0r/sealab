@@ -647,7 +647,7 @@ func (b *countedBody) count() int64 {
 
 // serve answers one request by the rules of docs/realm-contract.md, "What the
 // Linker does", in their order. It sets reached to the name of the host that
-// the asked name reaches (see hostName), when the last rules read one, sets
+// the asked name reaches when the last rules read one, sets
 // server when the name reaches a server, and sets states when the Linker reads
 // the facts of the answer: a service of the host states them, and a server does
 // when the realm of its daemon or task holds FactsAttr, as anyone who can make a

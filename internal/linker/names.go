@@ -436,19 +436,6 @@ var rootToken = token(RootRealm, "")
 // isToken reports whether target is a token.
 func isToken(target string) bool { return strings.HasPrefix(target, "@") }
 
-// hostName returns the name of the host in target, a target of a held name: the
-// name of a service of the host, or the name that the root binds. It is empty
-// for the token of any other name.
-func hostName(target string) string {
-	if name, ok := strings.CutPrefix(target, rootToken); ok {
-		return name
-	}
-	if isToken(target) {
-		return ""
-	}
-	return target
-}
-
 // serveNames returns the names that the daemons and tasks among the records
 // serve and that their realm binds, sorted. A local name is bound by none. One
 // that is being removed serves none, and neither does a task that ended.
