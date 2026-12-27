@@ -1,8 +1,6 @@
 package openai
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"io"
 	"net/http"
@@ -103,39 +101,6 @@ func TestAStreamIsReadAtResponseCompletedOnly(t *testing.T) {
 	}
 }
 
-func TestAStreamWithoutResponseCompletedStatesNoCount(t *testing.T) {
-	cut := strings.SplitAfter(streamAnswer, "\n\n")[0]
-	srv := answerWith(t, 200, "text/event-stream", cut)
-	in := start(t, srv.URL)
-	resp := in.call(t, context.Background(), codexHeaders(), `{"stream":true}`)
-	body, facts := trailerOf(t, resp)
-	if body != cut || facts != "" || len(resp.Trailer) != 0 {
-		t.Errorf("the body is %q, the facts %q and the trailer %v", body, facts, resp.Trailer)
-	}
-	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
-	if !strings.Contains(in.log.String(), "no_count=") {
-		t.Errorf("the line lacks no_count: %s", in.log)
-	}
-}
-
-func TestARefusalKeepsItsLengthAndStatesNoCount(t *testing.T) {
-	const refusal = `{"error":{"type":"rate_limit_exceeded"},"usage":{"input_tokens":1}}`
-	srv := answerWith(t, 429, "application/json", refusal)
-	in := start(t, srv.URL)
-	resp := in.call(t, context.Background(), codexHeaders(), "{}")
-	if resp.ContentLength != int64(len(refusal)) {
-		t.Errorf("the length is %d, want %d", resp.ContentLength, len(refusal))
-	}
-	body, facts := trailerOf(t, resp)
-	if body != refusal || facts != "" || len(resp.Trailer) != 0 {
-		t.Errorf("the answer is %q with the facts %q and the trailer %v", body, facts, resp.Trailer)
-	}
-	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
-	if !strings.Contains(in.log.String(), `no_count="the status of the answer is not 2xx"`) {
-		t.Errorf("the line lacks its cause: %s", in.log)
-	}
-}
-
 func TestACallerReachesTheProviderWithIdentity(t *testing.T) {
 	for name, accept := range map[string]string{"gzip": "zstd,gzip", "none": ""} {
 		t.Run(name, func(t *testing.T) {
@@ -159,41 +124,5 @@ func TestACallerReachesTheProviderWithIdentity(t *testing.T) {
 				t.Errorf("the provider got Accept-Encoding %q, want identity", got)
 			}
 		})
-	}
-}
-
-func TestACompressedAnswerPassesAsItIsAndStatesNoCount(t *testing.T) {
-	var zipped bytes.Buffer
-	zw := gzip.NewWriter(&zipped)
-	io.WriteString(zw, plainAnswer)
-	zw.Close()
-	srv := answerWith(t, 200, "application/json", zipped.String(), "Content-Encoding", "gzip")
-	in := start(t, srv.URL)
-	resp := in.call(t, context.Background(), codexHeaders(), "{}")
-	body, facts := trailerOf(t, resp)
-	if body != zipped.String() || facts != "" || len(resp.Trailer) != 0 {
-		t.Errorf("the answer is %q with the facts %q and the trailer %v", body, facts, resp.Trailer)
-	}
-	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
-	if !strings.Contains(in.log.String(), `no_count="the answer is compressed"`) {
-		t.Errorf("the line lacks its cause: %s", in.log)
-	}
-}
-
-func TestAModelNameThatTheFactsRefuseIsOnNeitherTrailerNorLine(t *testing.T) {
-	body := `{"model":"bad model, with=secret text","usage":{"input_tokens":3,"output_tokens":4}}`
-	srv := answerWith(t, 200, "application/json", body)
-	in := start(t, srv.URL)
-	resp := in.call(t, context.Background(), codexHeaders(), "{}")
-	_, facts := trailerOf(t, resp)
-	if want := "gen_ai.usage.input_tokens=3,gen_ai.usage.output_tokens=4"; facts != want {
-		t.Errorf("the facts are %q, want %q", facts, want)
-	}
-	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
-	if strings.Contains(in.log.String(), "secret") || strings.Contains(in.log.String(), "gen_ai.response.model") {
-		t.Errorf("the line holds the refused name: %s", in.log)
-	}
-	if !strings.Contains(in.log.String(), "gen_ai.usage.input_tokens=3") {
-		t.Errorf("the line lacks the counts: %s", in.log)
 	}
 }

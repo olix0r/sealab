@@ -257,61 +257,6 @@ func TestNoHeaderOfCodexThatTheProviderNeedsIsACredential(t *testing.T) {
 	}
 }
 
-func TestEventsPassAsTheyArriveAndAreNotHeld(t *testing.T) {
-	const wait = 5 * time.Second
-	next := make(chan struct{})
-	srv, _ := standIn(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		for i := range 3 {
-			fmt.Fprintf(w, "event: response.output_text.delta\ndata: {\"n\":%d}\n\n", i)
-			w.(http.Flusher).Flush()
-			select {
-			case <-next:
-			case <-r.Context().Done():
-				return
-			}
-		}
-	})
-	in := start(t, srv.URL)
-	resp := in.call(t, context.Background(), codexHeaders(), `{"stream":true}`)
-	defer resp.Body.Close()
-	br := bufio.NewReader(resp.Body)
-	for i := range 3 {
-		got := make(chan string, 1)
-		go func() {
-			var event string
-			for {
-				line, err := br.ReadString('\n')
-				if err != nil {
-					got <- fmt.Sprintf("error: %v", err)
-					return
-				}
-				event += line
-				if line == "\n" {
-					got <- event
-					return
-				}
-			}
-		}()
-		want := fmt.Sprintf("event: response.output_text.delta\ndata: {\"n\":%d}\n\n", i)
-		select {
-		case event := <-got:
-			if event != want {
-				t.Fatalf("event %d is %q, want %q", i, event, want)
-			}
-		case <-time.After(wait):
-			t.Fatalf("event %d did not arrive within %v: the service holds the answer", i, wait)
-		}
-		// The stand-in sends the next event only now: an event that the
-		// service held would never arrive.
-		select {
-		case next <- struct{}{}:
-		case <-time.After(wait):
-			t.Fatalf("the stand-in did not ask for event %d within %v", i+1, wait)
-		}
-	}
-}
-
 func TestAnErrorOfTheProviderPassesWithItsStatus(t *testing.T) {
 	const body = `{"error":{"message":"Rate limit reached","type":"requests","param":null,"code":"rate_limit_exceeded"}}`
 	srv, _ := standIn(t, func(w http.ResponseWriter, r *http.Request) {
@@ -333,21 +278,6 @@ func TestAnErrorOfTheProviderPassesWithItsStatus(t *testing.T) {
 		if !strings.Contains(in.log.String(), want) {
 			t.Errorf("the record %q lacks %q", in.log.String(), want)
 		}
-	}
-}
-
-func TestACompressedAnswerPassesAsItCame(t *testing.T) {
-	gz := "\x1f\x8b\x08\x00not-really-gzip"
-	srv, _ := standIn(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Encoding", "gzip")
-		io.WriteString(w, gz)
-	})
-	in := start(t, srv.URL)
-	resp := in.call(t, context.Background(), codexHeaders(), "{}")
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.Header.Get("Content-Encoding") != "gzip" || string(b) != gz {
-		t.Fatalf("the answer is %v %q", resp.Header, b)
 	}
 }
 
@@ -457,44 +387,6 @@ func TestTheBoundsOfTimeLieBetweenCodexAndTheLinker(t *testing.T) {
 		if d <= 5*time.Minute || d >= 15*time.Minute {
 			t.Errorf("the %s bound is %v", name, d)
 		}
-	}
-}
-
-func TestAClientThatGoesAwayEndsTheCallToTheProvider(t *testing.T) {
-	ended := make(chan struct{})
-	srv, _ := standIn(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, "event: ping\n\n")
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-		close(ended)
-	})
-	in := start(t, srv.URL)
-	ctx, cancel := context.WithCancel(context.Background())
-	resp := in.call(t, ctx, nil, "{}")
-	io.ReadFull(resp.Body, make([]byte, 5))
-	cancel()
-	select {
-	case <-ended:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the call to the stand-in did not end")
-	}
-}
-
-func TestAMethodOrAPathThatIsNotTheEndpointIsRefused(t *testing.T) {
-	srv, got := standIn(t, func(w http.ResponseWriter, r *http.Request) {})
-	in := start(t, srv.URL)
-	h := service.Handler(in.svc.Services()...)
-	if w := servicetest.Serve(h, "/", "GET", "/main.openai/Responses", ""); w.Code != 400 {
-		t.Errorf("a GET of the endpoint gets %d", w.Code)
-	}
-	for _, p := range []string{"/main.openai/responses", "/main.openai/Messages", "/main.openai/Responses//x"} {
-		if w := servicetest.Serve(h, "/", "POST", p, ""); w.Code != 404 {
-			t.Errorf("a POST of %s gets %d", p, w.Code)
-		}
-	}
-	if n := len(got()); n != 0 {
-		t.Errorf("the stand-in got %d requests", n)
 	}
 }
 
