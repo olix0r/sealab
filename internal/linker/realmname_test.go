@@ -118,9 +118,7 @@ func TestATaskInNoRealmStatesNoRealmName(t *testing.T) {
 			t.Errorf("the record of the start of a task in no realm states the realm name %q", got)
 		}
 	}
-	span := lifeSpan(lifeOf(task, rec, rec.StartedAt, nil), func(k, v string) map[string]any {
-		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
-	}, nil)
+	span := lifeSpan(lifeOf(task, rec, rec.StartedAt, nil))
 	if got := attr(span, realmNameAttr); got != "" {
 		t.Errorf("the span of the life of a task in no realm states the realm name %q", got)
 	}

@@ -447,44 +447,47 @@ func (d *discard) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// strAttr and numAttr are one attribute of OTLP in JSON.
+func strAttr(key, value string) map[string]any {
+	return map[string]any{"key": key, "value": map[string]any{"stringValue": value}}
+}
+
+func numAttr(key string, value int64) map[string]any {
+	return map[string]any{"key": key, "value": map[string]any{"intValue": strconv.FormatInt(value, 10)}}
+}
+
 // exportOf returns the spans as one export of OTLP in JSON, with one
 // resource.
 func exportOf(spans []callSpan) map[string]any {
-	str := func(key, value string) map[string]any {
-		return map[string]any{"key": key, "value": map[string]any{"stringValue": value}}
-	}
-	num := func(key string, value int64) map[string]any {
-		return map[string]any{"key": key, "value": map[string]any{"intValue": strconv.FormatInt(value, 10)}}
-	}
 	list := make([]any, 0, len(spans))
 	for _, sp := range spans {
 		if sp.life != nil {
-			list = append(list, lifeSpan(sp, str, num))
+			list = append(list, lifeSpan(sp))
 			continue
 		}
-		attrs := []any{str("sealab.service", sp.service)}
+		attrs := []any{strAttr("sealab.service", sp.service)}
 		if sp.target != "" {
-			attrs = append(attrs, str("sealab.host_service", sp.target))
+			attrs = append(attrs, strAttr("sealab.host_service", sp.target))
 		}
-		attrs = append(attrs, str("sealab.endpoint", sp.endpoint))
+		attrs = append(attrs, strAttr("sealab.endpoint", sp.endpoint))
 		if !sp.left {
-			attrs = append(attrs, num("http.response.status_code", int64(sp.status)))
+			attrs = append(attrs, numAttr("http.response.status_code", int64(sp.status)))
 		}
 		attrs = append(attrs,
-			num("sealab.bytes_up", sp.up),
-			num("sealab.bytes_down", sp.down),
+			numAttr("sealab.bytes_up", sp.up),
+			numAttr("sealab.bytes_down", sp.down),
 		)
 		if sp.traceBy != "" {
-			attrs = append(attrs, str(sealabservice.TraceByAttr, sp.traceBy))
+			attrs = append(attrs, strAttr(sealabservice.TraceByAttr, sp.traceBy))
 		}
 		if sp.left {
-			attrs = append(attrs, str("error", clientWentAway))
+			attrs = append(attrs, strAttr("error", clientWentAway))
 		}
 		for _, f := range sp.facts {
 			if n, ok := wholeNumber(f.Value); ok {
-				attrs = append(attrs, num(f.Key, n))
+				attrs = append(attrs, numAttr(f.Key, n))
 			} else {
-				attrs = append(attrs, str(f.Key, f.Value))
+				attrs = append(attrs, strAttr(f.Key, f.Value))
 			}
 		}
 		if sp.factsDropped {
@@ -512,7 +515,7 @@ func exportOf(spans []callSpan) map[string]any {
 		list = append(list, span)
 	}
 	return map[string]any{"resourceSpans": []any{map[string]any{
-		"resource":   map[string]any{"attributes": []any{str("service.name", "sealab-linker")}},
+		"resource":   map[string]any{"attributes": []any{strAttr("service.name", "sealab-linker")}},
 		"scopeSpans": []any{map[string]any{"scope": map[string]any{"name": "sealab.linker"}, "spans": list}},
 	}}}
 }
@@ -537,26 +540,14 @@ func wholeNumber(v string) (int64, bool) {
 // of the time of the start, with the ids of the span of the task's life, the
 // task's label, its realm's name and the word of its trace.
 func recordsOf(starts []callSpan) map[string]any {
-	str := func(key, value string) map[string]any {
-		return map[string]any{"key": key, "value": map[string]any{"stringValue": value}}
-	}
 	list := make([]any, 0, len(starts))
 	for _, sp := range starts {
-		var attrs []any
-		if sp.life.label != "" {
-			attrs = append(attrs, str(otlp.TaskLabelAttr, sp.life.label))
-		}
-		if sp.life.realm != "" {
-			attrs = append(attrs, str(otlp.RealmNameAttr, sp.life.realm))
-		}
-		if sp.traceBy != "" {
-			attrs = append(attrs, str(sealabservice.TraceByAttr, sp.traceBy))
-		}
+		attrs := sp.taskAttrs(nil)
 		// A log record has no parent: the attribute holds it, so that the
 		// store's open row of the span of the life has its place in the
 		// trace.
 		if sp.parent != "" {
-			attrs = append(attrs, str(otlp.ParentSpanAttr, sp.parent))
+			attrs = append(attrs, strAttr(otlp.ParentSpanAttr, sp.parent))
 		}
 		at := strconv.FormatInt(sp.began.UnixNano(), 10)
 		rec := map[string]any{
@@ -574,29 +565,36 @@ func recordsOf(starts []callSpan) map[string]any {
 		list = append(list, rec)
 	}
 	return map[string]any{"resourceLogs": []any{map[string]any{
-		"resource":  map[string]any{"attributes": []any{str("service.name", "sealab-linker")}},
+		"resource":  map[string]any{"attributes": []any{strAttr("service.name", "sealab-linker")}},
 		"scopeLogs": []any{map[string]any{"scope": map[string]any{"name": "sealab.linker"}, "logRecords": list}},
 	}}}
 }
 
-// lifeSpan returns the span of a task's life in the form of OTLP.
-func lifeSpan(sp callSpan, str func(key, value string) map[string]any, num func(key string, value int64) map[string]any) map[string]any {
-	attrs := []any{str("sealab.task.state", sp.life.state)}
-	if sp.life.exitCode != nil {
-		attrs = append(attrs, num("process.exit.code", int64(*sp.life.exitCode)))
-	}
-	if sp.life.reason != "" {
-		attrs = append(attrs, str("sealab.task.reason", sp.life.reason))
-	}
+// taskAttrs returns attrs with the task's label, its realm's name and the word
+// of its trace, each when sp has it.
+func (sp callSpan) taskAttrs(attrs []any) []any {
 	if sp.life.label != "" {
-		attrs = append(attrs, str(otlp.TaskLabelAttr, sp.life.label))
+		attrs = append(attrs, strAttr(otlp.TaskLabelAttr, sp.life.label))
 	}
 	if sp.life.realm != "" {
-		attrs = append(attrs, str(otlp.RealmNameAttr, sp.life.realm))
+		attrs = append(attrs, strAttr(otlp.RealmNameAttr, sp.life.realm))
 	}
 	if sp.traceBy != "" {
-		attrs = append(attrs, str(sealabservice.TraceByAttr, sp.traceBy))
+		attrs = append(attrs, strAttr(sealabservice.TraceByAttr, sp.traceBy))
 	}
+	return attrs
+}
+
+// lifeSpan returns the span of a task's life in the form of OTLP.
+func lifeSpan(sp callSpan) map[string]any {
+	attrs := []any{strAttr("sealab.task.state", sp.life.state)}
+	if sp.life.exitCode != nil {
+		attrs = append(attrs, numAttr("process.exit.code", int64(*sp.life.exitCode)))
+	}
+	if sp.life.reason != "" {
+		attrs = append(attrs, strAttr("sealab.task.reason", sp.life.reason))
+	}
+	attrs = sp.taskAttrs(attrs)
 	span := map[string]any{
 		"traceId":      sp.trace.TraceID,
 		"spanId":       sp.trace.SpanID,
@@ -610,7 +608,7 @@ func lifeSpan(sp callSpan, str func(key, value string) map[string]any, num func(
 	}
 	if sp.life.failed() {
 		span["status"] = map[string]any{"code": 2}
-		attrs = append(attrs, str("error.type", sp.life.errorType()))
+		attrs = append(attrs, strAttr("error.type", sp.life.errorType()))
 		span["attributes"] = attrs
 	}
 	return span
