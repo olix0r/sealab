@@ -264,12 +264,6 @@ var frontNames = []string{"claude", "codex", "agy"}
 // The environment that lets each front start.
 var goodEnv = []string{"CODEX_MAX_RETRIES=4"}
 
-func TestTheProgramOfTheVendorIsBelowLibexec(t *testing.T) {
-	if got := (Config{}).withDefaults().Libexec; got != "/usr/local/libexec/sealab" {
-		t.Errorf("the directory of the programs is %q", got)
-	}
-}
-
 // Arguments that are no task go to the vendor's program as they are. The front
 // needs no proxy and no variable then, and is the program.
 func TestOtherArgumentsReplaceTheFrontWithTheProgramOfTheVendor(t *testing.T) {

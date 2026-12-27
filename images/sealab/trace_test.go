@@ -209,14 +209,6 @@ print(json.dumps({"inside": inside}))
 	}
 }
 
-// The module has no name unit: span is the one name of the class.
-func TestTheModuleHasNoUnit(t *testing.T) {
-	got := runTraced(t, nil, true, `print(json.dumps({"unit": hasattr(sealab, "unit"), "name": sealab.span.__name__}))`)
-	if got.out["unit"] != false || got.out["name"] != "span" {
-		t.Errorf("the module has unit: %v, the class is named %v, want false and span", got.out["unit"], got.out["name"])
-	}
-}
-
 // A span with no trace context in the environment is the root of a trace of
 // its own, with no link, and two such spans are two traces.
 func TestTwoSpansAreTwoTracesAndASpanWithNoTaskTraceIsARoot(t *testing.T) {

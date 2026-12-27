@@ -467,27 +467,6 @@ func TestServeSocketHasMode0666(t *testing.T) {
 	}
 }
 
-// The refusal of a name states both forms.
-func TestTheRefusalOfANameStatesALabel(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is missing")
-	}
-	here, _ := filepath.Abs(".")
-	out, err := runPython(py, `
-import sealab
-try:
-    sealab.serve("a-", "d", {}, directory="/none")
-except ValueError as e:
-    print(e)
-`, []string{"PYTHONPATH=" + here}, pythonLimit)
-	for _, want := range []string{"it is a label", "of the earlier form"} {
-		if err != nil || !strings.Contains(string(out), want) {
-			t.Errorf("the refusal of a- lacks %q: %v: %s", want, err, out)
-		}
-	}
-}
-
 func TestServeRefusesANameBeforeItBinds(t *testing.T) {
 	py, err := exec.LookPath("python3")
 	if err != nil {

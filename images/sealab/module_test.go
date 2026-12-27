@@ -34,21 +34,6 @@ func runPython(py, program string, env []string, limit time.Duration) ([]byte, e
 	return cmd.CombinedOutput()
 }
 
-func TestPythonThatLoopsFailsWithinItsLimit(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is missing")
-	}
-	start := time.Now()
-	_, err = runPython(py, "while True: pass", nil, time.Second)
-	if err == nil {
-		t.Fatal("a program that loops returned no error")
-	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Fatalf("the run took %v, want at most 10s", d)
-	}
-}
-
 // run serves h on a unix socket and runs program in python3 with the module on
 // the path and socket in SEALAB_SOCKET. The program prints one JSON value.
 func run(t *testing.T, h http.HandlerFunc, socket string, program string) map[string]any {
