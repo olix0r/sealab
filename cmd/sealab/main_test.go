@@ -52,19 +52,34 @@ func TestUnderTheHelpersNameTheBinaryIsTheHelper(t *testing.T) {
 	}
 }
 
-// With arguments that are no task a front is the vendor's program, which is not
-// in a test's container, so the front names its path.
+// With arguments that are no task a front is the vendor's program. The image of
+// the agents holds that program in libexec and a host does not, so the test
+// holds what a front does in either place: it runs that program, or it ends
+// with 127. The environment has no PATH, so no other program is found.
 func TestUnderAHarnessesNameTheBinaryIsItsFront(t *testing.T) {
 	for _, name := range []string{"claude", "codex", "agy"} {
-		program := "/usr/local/libexec/sealab/" + name
-		if _, err := os.Stat(program); err == nil {
-			t.Skip(program + " is there")
-		}
+		env := []string{"HOME=" + t.TempDir()}
 		cmd := exec.Command(linked(t, name), "--version")
-		cmd.Env = []string{}
-		out, _ := cmd.CombinedOutput()
-		if cmd.ProcessState.ExitCode() != 126 || !strings.HasPrefix(string(out), name+": cannot start "+program+": ") {
-			t.Errorf("%s: exit %d, %q", name, cmd.ProcessState.ExitCode(), out)
+		cmd.Env = env
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		cmd.Run()
+		program := "/usr/local/libexec/sealab/" + name
+		if _, err := os.Stat(program); err != nil {
+			want := name + ": this image holds no " + name + ": install "
+			if cmd.ProcessState.ExitCode() != 127 || !strings.HasPrefix(stderr.String(), want) {
+				t.Errorf("%s: exit %d, %q", name, cmd.ProcessState.ExitCode(), stderr.String())
+			}
+			continue
+		}
+		direct := exec.Command(program, "--version")
+		direct.Env = env
+		want, err := direct.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", program, err)
+		}
+		if cmd.ProcessState.ExitCode() != 0 || stdout.String() != string(want) {
+			t.Errorf("%s: exit %d, %q, %q, want %q", name, cmd.ProcessState.ExitCode(), stdout.String(), stderr.String(), want)
 		}
 	}
 }

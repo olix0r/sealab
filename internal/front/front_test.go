@@ -34,7 +34,11 @@ func TestMain(m *testing.M) {
 				kinds[i].Address = os.Getenv("FRONT_TCP")
 			}
 		}
-		os.Exit(Run(Config{Name: name, Args: os.Args[1:], Environ: os.Environ(), Kinds: kinds,
+		var getuid func() int
+		if uid, err := strconv.Atoi(os.Getenv("FRONT_UID")); err == nil {
+			getuid = func() int { return uid }
+		}
+		os.Exit(Run(Config{Name: name, Args: os.Args[1:], Environ: os.Environ(), Kinds: kinds, getuid: getuid,
 			atInbox: func(step string) {
 				if step == os.Getenv("FRONT_AT") {
 					syscall.Kill(os.Getpid(), signals[os.Getenv("FRONT_SIGNAL")])
@@ -259,21 +263,6 @@ var frontNames = []string{"claude", "codex", "agy"}
 
 // The environment that lets each front start.
 var goodEnv = []string{"CODEX_MAX_RETRIES=4"}
-
-func TestAMissingProgramOfTheVendorEndsTheFrontWith126(t *testing.T) {
-	for _, name := range frontNames {
-		for _, args := range [][]string{{"task"}, {"--version"}} {
-			f := standIn(t, recorder)
-			path := filepath.Join(f.libexec, name)
-			os.Remove(path)
-			// No stand-in records a home here, so the test gives one.
-			r := f.run(t, name, append(slices.Clone(goodEnv), "CODEX_HOME="+t.TempDir()), args...)
-			if r.status != 126 || !strings.HasPrefix(r.stderr, name+": ") || !strings.Contains(r.stderr, path) || strings.Count(r.stderr, "\n") != 1 {
-				t.Errorf("%s %q: status %d, stderr %q", name, args, r.status, r.stderr)
-			}
-		}
-	}
-}
 
 func TestTheProgramOfTheVendorIsBelowLibexec(t *testing.T) {
 	if got := (Config{}).withDefaults().Libexec; got != "/usr/local/libexec/sealab" {

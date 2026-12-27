@@ -21,7 +21,7 @@ var proxyUsage = `usage: ` + proxy.Name + ` [--require KIND]... [--] COMMAND [AR
 
 Runs COMMAND in a task, with the addresses of the providers that the realm
 holds. This is the entry point of an image that runs a program which needs
-a provider's address: the image's own ENV lines give the program that address.
+a provider's address: the image's own ENV lines, or a front, give the program that address.
 
 The proxy stays the container's first process. It runs COMMAND as a child with
 the standard input, output and error of the task and the proxy's own

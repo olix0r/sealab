@@ -20,9 +20,9 @@ Tmpfs=/tmp
 Tmpfs=/var/tmp
 DropCapability=all
 NoNewPrivileges=true
-# The program speaks to Google itself, on podman's default network. The image
-# sets CLOUD_CODE_URL for a task, and the program unsets it before it runs agy,
-# so that agy speaks to Google and not to the address of the proxy.
+# The program speaks to Google itself, on podman's default network. It unsets
+# CLOUD_CODE_URL before it runs agy, so that agy speaks to Google and not to
+# the address of the proxy.
 
 [Service]
 # The program renews once and exits. The timer starts it.

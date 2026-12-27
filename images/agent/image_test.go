@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/front"
-	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // stage is a stage of a Containerfile: the name, the image or stage that it
@@ -165,52 +164,21 @@ func envOf(t *testing.T, path string) map[string]string {
 	return env
 }
 
-// The image sets the three harnesses by name and value, and no other
-// variable. The addresses are those of the kinds, which the proxy serves in
-// every task; the harness of Codex gets its address from its front.
-func TestTheImageSetsTheHarnessesByNameAndValue(t *testing.T) {
-	anthropic, _ := proxy.Lookup("anthropic")
-	antigravity, _ := proxy.Lookup("antigravity")
-	want := map[string]string{
-		// Claude Code.
-		"ANTHROPIC_BASE_URL":                       "http://localhost",
-		"ANTHROPIC_UNIX_SOCKET":                    proxy.DefaultDir + "/" + anthropic.Address,
-		"ANTHROPIC_API_KEY":                        "sealab-placeholder-not-a-key",
-		"CLAUDE_CODE_MAX_RETRIES":                  "4",
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-		"DISABLE_TELEMETRY":                        "1",
-		"DISABLE_ERROR_REPORTING":                  "1",
-		"DISABLE_AUTOUPDATER":                      "1",
-		"DISABLE_UPDATES":                          "1",
-		"DISABLE_GROWTHBOOK":                       "1",
-		"CLAUDE_CODE_DISABLE_FEATURE_FLAGS":        "1",
-		"DISABLE_INSTALLATION_CHECKS":              "1",
-		"CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK":     "1",
-		"DISABLE_COST_WARNINGS":                    "1",
-		// Codex.
-		"SEALAB_KEY":        "sealab-placeholder-not-a-key",
-		"CODEX_MAX_RETRIES": "4",
-		// The Antigravity CLI.
-		"CLOUD_CODE_URL":                "http://" + antigravity.Address,
-		"AGY_CLI_DISABLE_AUTO_UPDATE":   "true",
-		"AGY_CLI_MODEL_API_MAX_RETRIES": "4",
-		// The address of the spans of agy: the proxy serves it in a realm
-		// with telemetry. The switch ANTIGRAVITY_OTEL_ENABLED is not set.
-		"ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT": "http://" + proxy.OTLPAddress,
+// The front sets the settings of each harness (internal/front), so that they
+// are the same in an image of an owner. An ENV line here or in the image of Nix
+// would be a second place that states them.
+func TestNoImageOfTheAgentsSetsAVariableOfAHarness(t *testing.T) {
+	if got := envOf(t, "Containerfile"); len(got) != 0 {
+		t.Errorf("images/agent/Containerfile sets %q", got)
 	}
-	got := envOf(t, "Containerfile")
-	for name, value := range want {
-		if v, ok := got[name]; !ok || v != value {
-			t.Errorf("ENV %s is %q (set %v), want %q", name, v, ok, value)
+	data, err := os.ReadFile(filepath.Join("..", "..", "nix", "packages.nix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ANTHROPIC_BASE_URL=", "DISABLE_TELEMETRY=", "SEALAB_KEY=", "CODEX_MAX_RETRIES=", "CLOUD_CODE_URL=", "ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT="} {
+		if strings.Contains(string(data), name) {
+			t.Errorf("nix/packages.nix sets %s", name)
 		}
-	}
-	for name := range got {
-		if _, ok := want[name]; !ok {
-			t.Errorf("ENV %s is not one of the harnesses' settings", name)
-		}
-	}
-	if v, ok := got["ANTIGRAVITY_OTEL_ENABLED"]; ok {
-		t.Errorf("ENV ANTIGRAVITY_OTEL_ENABLED is %q: a realm or a task turns it on", v)
 	}
 }
 

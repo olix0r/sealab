@@ -28,6 +28,7 @@ func codexArgs(f *fixture, model, retries, task string) []string {
 		{"features.plugins", "false"},
 		{"web_search", `"disabled"`},
 		{"include_permissions_instructions", "false"},
+		{"allow_login_shell", "false"},
 		{"developer_instructions", `"` + systemPrompt + `"`},
 		{"model_provider", `"sealab"`},
 		{p + "name", `"sealab"`},
@@ -153,9 +154,9 @@ func TestTheCodexFrontRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
 	refused(t, "codex", "CODEX_MAX_RETRIES", noNumbers)
 	accepted(t, "codex", "CODEX_MAX_RETRIES", []string{"0", "4", "12", "99"})
 	f := codexStandIn(t)
-	r := f.run(t, "codex", nil, "task")
+	r := f.run(t, "codex", []string{"CODEX_MAX_RETRIES="}, "task")
 	if want := "codex: CODEX_MAX_RETRIES must be a whole number from 0 to 99 with no leading zero\n"; r.status != 2 || r.stderr != want || f.ran() {
-		t.Errorf("not set: status %d, stderr %q", r.status, r.stderr)
+		t.Errorf("empty: status %d, stderr %q", r.status, r.stderr)
 	}
 }
 

@@ -646,8 +646,8 @@ pkgs.testers.runNixOSTest {
         version = system.succeed(agent + "codex --version'").strip()
         assert version == "codex-cli ${codexVersion}", version
         system.succeed(agent + "sh -c \"test -x /opt/codex/bin/codex-code-mode-host && command -v agy && ! command -v claude && ! test -e /usr/local/libexec/sealab/claude\"'")
-        # The task has the variables of the image alone, without which the
-        # front starts no Codex. The stand-in answers 400, so the task fails.
+        # The task has no variable of a harness, so the front gives Codex its
+        # credential. The stand-in answers 400, so the task fails.
         system.fail(agent + "codex \"Say the word sealabtask.\"' >&2")
         calls = system.succeed("cat /var/log/standin.jsonl")
         assert "/v1/responses" in calls and "sealabtask" in calls, calls

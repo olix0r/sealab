@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -42,6 +43,8 @@ type Config struct {
 	// atInbox is a test's own step, which runs after the front made the
 	// sockets of its inbox, "served", and before it removes them, "ending".
 	atInbox func(step string)
+	// getuid is a test's own user; os.Getuid when nil.
+	getuid func() int
 }
 
 // libexec is not on the path, so that a harness's name on the path is its front.
@@ -49,6 +52,9 @@ const libexec = "/usr/local/libexec/sealab"
 
 func (c Config) withDefaults() Config {
 	c.Libexec = cmp.Or(c.Libexec, libexec)
+	if c.getuid == nil {
+		c.getuid = os.Getuid
+	}
 	c.Dir = cmp.Or(c.Dir, proxy.DefaultDir)
 	if c.Kinds == nil {
 		c.Kinds = proxy.Kinds
@@ -79,21 +85,33 @@ type session struct {
 
 // Run is the front of c.Name. With a task as its arguments it starts the
 // vendor's program headless, and returns its status, or 2 for a task or a
-// variable that it refuses, 126 for a program that cannot start, and 1 for any
-// other failure before the harness. With any other arguments it replaces itself
-// with that program.
+// variable that it refuses, 127 for no program, 126 for a program that cannot
+// start, and 1 for any other failure before the harness. With any other
+// arguments it replaces itself with that program. The program gets the
+// settings of its harness for the variables that are not there.
 func Run(c Config) int {
 	c = c.withDefaults()
 	h := harnesses[c.Name]
-	program := filepath.Join(c.Libexec, c.Name)
 	fail := func(status int, err error) int {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", c.Name, err)
 		return status
 	}
+	s := &session{Config: c}
+	program, ok := s.program()
+	if !ok {
+		return fail(127, fmt.Errorf("this image holds no %s: install %s in the image, on its PATH", c.Name, h.product))
+	}
+	i := slices.IndexFunc(c.Kinds, func(k proxy.Kind) bool { return k.Name == h.kind })
+	s.kind = c.Kinds[i]
+	s.fill(h.settings(s))
 	cannotStart := func(err error) int {
 		var pe *os.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err
+		}
+		// The system gives this error also for a program whose loader is absent.
+		if errors.Is(err, fs.ErrNotExist) {
+			err = fmt.Errorf("%w, or the C library or the interpreter that it needs is not in the image", err)
 		}
 		return fail(126, fmt.Errorf("cannot start %s: %w", program, err))
 	}
@@ -102,20 +120,17 @@ func Run(c Config) int {
 		return cannotStart(syscall.Exec(program, append([]string{c.Name}, args...), env))
 	}
 
-	s := &session{Config: c}
 	switch {
 	case len(c.Args) == 1 && !strings.HasPrefix(c.Args[0], "-"):
 		s.task = c.Args[0]
 	case len(c.Args) == 2 && c.Args[0] == "--":
 		s.task = c.Args[1]
 	default:
-		return replace(c.Args, c.Environ)
+		return replace(c.Args, s.Environ)
 	}
 	if err := h.check(s); err != nil {
 		return fail(2, err)
 	}
-	i := slices.IndexFunc(c.Kinds, func(k proxy.Kind) bool { return k.Name == h.kind })
-	s.kind = c.Kinds[i]
 	network, address := s.kind.Network, s.kind.LocalAddress(c.Dir)
 	conn, err := net.DialTimeout(network, address, time.Second)
 	if err != nil {
@@ -232,6 +247,51 @@ func nullInput() error {
 	}
 	defer syscall.Close(fd)
 	return syscall.Dup3(fd, 0, 0)
+}
+
+// program returns the vendor's program: the first of that of Libexec, those
+// that PATH names and that of $HOME/.local/bin that can run, and else the first
+// that is there. The front skips itself and each link that leads to a file
+// named sealab, or it would start itself without end.
+func (s *session) program() (string, bool) {
+	candidates := []string{filepath.Join(s.Libexec, s.Name)}
+	for _, dir := range filepath.SplitList(s.value("PATH")) {
+		if filepath.IsAbs(dir) {
+			candidates = append(candidates, filepath.Join(dir, s.Name))
+		}
+	}
+	if home := s.value("HOME"); filepath.IsAbs(home) {
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", s.Name))
+	}
+	self, _ := os.Stat("/proc/self/exe")
+	first := ""
+	for _, path := range candidates {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() || os.SameFile(info, self) {
+			continue
+		}
+		if target, err := filepath.EvalSymlinks(path); err != nil || filepath.Base(target) == "sealab" {
+			continue
+		}
+		if info.Mode()&0o111 != 0 {
+			return path, true
+		}
+		first = cmp.Or(first, path)
+	}
+	return first, first != ""
+}
+
+// fill adds to the environment each setting, NAME=VALUE, whose variable it
+// lacks, so that a variable of the task, the realm or the image wins.
+func (s *session) fill(settings []string) {
+	env := slices.Clip(s.Environ)
+	for _, setting := range settings {
+		key, _, _ := strings.Cut(setting, "=")
+		if _, ok := lookup(s.Environ, key); !ok {
+			env = append(env, setting)
+		}
+	}
+	s.Environ = env
 }
 
 // lookup returns the value of the variable key, the last one when it is there

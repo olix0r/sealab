@@ -112,6 +112,7 @@ func lines(s string) []string { return strings.Split(strings.TrimSuffix(s, "\n")
 // a unified login only when the session file is beside it, and otherwise ends
 // with no call, as agy does when it asks for a new login.
 const loginAgy = `echo "$*" >> "$REC/calls"
+echo "$AGY_CLI_DISABLE_AUTO_UPDATE" > "$REC/noupdate"
 printf '%s\n' "$HOME" >> "$REC/homes"
 stat -c %a "$HOME" > "$REC/homemode"
 d="$HOME/.gemini/antigravity-cli"
@@ -582,7 +583,7 @@ exec sleep 6
 	e.homesGone()
 }
 
-// The image sets CLOUD_CODE_URL for a task, and no proxy listens for the
+// An image or a realm can set CLOUD_CODE_URL, and no proxy listens for the
 // login: agy must speak to Google, in both modes.
 func TestTheLoginUnsetsCloudCodeURLBeforeItRunsAgy(t *testing.T) {
 	for _, renew := range []bool{false, true} {
@@ -604,6 +605,20 @@ func TestTheLoginUnsetsCloudCodeURLBeforeItRunsAgy(t *testing.T) {
 		}
 		if env := readFile(t, e.rec, "env"); strings.Contains(env, "CLOUD_CODE_URL") {
 			t.Errorf("renew %v: agy sees CLOUD_CODE_URL", renew)
+		}
+	}
+}
+
+// agy holds the token that renews the login, so it fetches no release of
+// itself. The program sets the switch, because no front starts this agy.
+func TestTheLoginRunsAgyWithItsUpdateOff(t *testing.T) {
+	e := newLoginEnv(t, loginAgy)
+	e.write(filepath.Join(e.rec, "new"), login("access-new", time.Now().Add(time.Hour)))
+	for _, args := range [][]string{nil, {"--renew"}} {
+		e.write(filepath.Join(e.secret, loginName), login("access-old", time.Now().Add(-time.Hour)))
+		e.run(args...)
+		if got := readFile(t, e.rec, "noupdate"); got != "true\n" {
+			t.Errorf("%q: AGY_CLI_DISABLE_AUTO_UPDATE is %q, want true", args, got)
 		}
 	}
 }

@@ -314,10 +314,8 @@ let
 
   # What each harness is in the image of the agents
   # (`docs/reference/agents.md`, "The fronts"): the names under which the
-  # binary is its front, the program of its vendor at the path where the
-  # front starts it, which is not in `PATH`, and the variables that the
-  # harness reads, as the `ENV` lines of `images/agent/Containerfile` give
-  # them.
+  # binary is its front, and the program of its vendor at the path where the
+  # front starts it, which is not in `PATH`.
   harnessParts = {
     # The second name is the command of the hooks of Claude Code.
     claude = {
@@ -329,22 +327,6 @@ let
         install -D -m 0755 ${claude} usr/local/libexec/sealab/claude
         ${loader}
       '';
-      env = [
-        "ANTHROPIC_BASE_URL=http://localhost"
-        "ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock"
-        "ANTHROPIC_API_KEY=sealab-placeholder-not-a-key"
-        "CLAUDE_CODE_MAX_RETRIES=4"
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
-        "DISABLE_TELEMETRY=1"
-        "DISABLE_ERROR_REPORTING=1"
-        "DISABLE_AUTOUPDATER=1"
-        "DISABLE_UPDATES=1"
-        "DISABLE_GROWTHBOOK=1"
-        "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1"
-        "DISABLE_INSTALLATION_CHECKS=1"
-        "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1"
-        "DISABLE_COST_WARNINGS=1"
-      ];
     };
     # The package is at `/opt/codex`, as in the image of the Containerfile,
     # and stays a path of the store: the image holds it as a layer of its
@@ -358,10 +340,6 @@ let
         ln -s ${codex} opt/codex
         ln -s /opt/codex/bin/codex usr/local/libexec/sealab/codex
       '';
-      env = [
-        "SEALAB_KEY=sealab-placeholder-not-a-key"
-        "CODEX_MAX_RETRIES=4"
-      ];
     };
     # The image of the agents holds no program of the login of `agy`: the
     # image of the renewal does (`agy-login-image`).
@@ -370,12 +348,6 @@ let
         ln -s ${sealab}/bin/sealab $out/bin/agy
       '';
       commands = agyProgram;
-      env = [
-        "CLOUD_CODE_URL=http://127.0.0.1:11812"
-        "AGY_CLI_DISABLE_AUTO_UPDATE=true"
-        "AGY_CLI_MODEL_API_MAX_RETRIES=4"
-        "ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318"
-      ];
     };
   };
 
@@ -430,8 +402,7 @@ let
         "JJ_USER=sealab work"
         "JJ_EMAIL=work@sealab.invalid"
         "XDG_CONFIG_HOME=/tmp/config"
-      ]
-      ++ lib.concatMap (part: part.env) parts;
+      ];
     }
     // {
       withHarnesses = harnesses: agentImage (args // { inherit harnesses; });
@@ -599,7 +570,7 @@ in
     # and the timer of a host (`docs/reference/inference.md`, "The
     # renewal"), and a person runs `sealab-agy-login` once with podman.
     # `agy` here holds the token that renews the login, so it fetches no
-    # release of itself, as in the image of the agents.
+    # release of itself: this image and `sealab-agy-login` set the switch.
     agy-login-image = pkgs.dockerTools.streamLayeredImage {
       name = "localhost/sealab-agy-login";
       tag = "dev";

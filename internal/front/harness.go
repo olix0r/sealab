@@ -8,12 +8,20 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
+
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // harness is one entry of the table of fronts.
 type harness struct {
 	// kind is the kind of internal/proxy that the harness calls.
 	kind string
+	// product names the vendor's program to a person who must install it.
+	product string
+	// settings returns the variables that the harness reads, each NAME=VALUE,
+	// which the front sets where the environment has none.
+	settings func(*session) []string
 	// check refuses a task or a variable that the front does not take.
 	check func(*session) error
 	// inbox says that the harness can read a message during its work. A front
@@ -30,9 +38,94 @@ type harness struct {
 }
 
 var harnesses = map[string]harness{
-	"claude": {kind: "anthropic", check: checkClaude, inbox: true, start: startClaude, filter: claudeFilter},
-	"codex":  {kind: "openai", check: checkCodex, start: startCodex},
-	"agy":    {kind: "antigravity", check: checkAgy, start: startAgy, filter: agyFilter},
+	"claude": {kind: "anthropic", product: "Claude Code", settings: claudeSettings, check: checkClaude, inbox: true, start: startClaude, filter: claudeFilter},
+	"codex":  {kind: "openai", product: "the Codex CLI", settings: codexSettings, check: checkCodex, start: startCodex},
+	"agy":    {kind: "antigravity", product: "the Antigravity CLI", settings: agySettings, check: checkAgy, start: startAgy, filter: agyFilter},
+}
+
+// placeholder is the credential of each harness. It is not a key: the inference
+// service removes every credential of a call and sets its own.
+const placeholder = "sealab-placeholder-not-a-key"
+
+// claudeSettings points Claude Code at the address of its kind, which the proxy
+// serves in every task, so that a process that starts later needs nothing from
+// the proxy's environment. The address and the unix socket are one address: an
+// environment with another ANTHROPIC_BASE_URL gets no socket. The other
+// variables turn off every request but the model call: a recorded run of Claude
+// Code 2.1.330 with no network sent only the model call when these were on.
+// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC alone gave the same result; the
+// others stay so that a later release that splits the switch still sends
+// nothing. The retries bound the harness's retries of a failed call: with its
+// backoff of about 0.5, 1, 2.4 and 4.7 seconds, a task whose every call failed
+// at once ended in about 9 seconds.
+//
+// The front's flag --dangerously-skip-permissions is refused to root outside a
+// sandbox, and IS_SANDBOX says that a task is one. The name is in the vendor's
+// program, and no document promises it.
+func claudeSettings(s *session) []string {
+	const address = "http://localhost"
+	settings := []string{
+		"ANTHROPIC_BASE_URL=" + address,
+		"ANTHROPIC_API_KEY=" + placeholder,
+		"CLAUDE_CODE_MAX_RETRIES=4",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+		"DISABLE_TELEMETRY=1",
+		"DISABLE_ERROR_REPORTING=1",
+		"DISABLE_AUTOUPDATER=1",
+		"DISABLE_UPDATES=1",
+		"DISABLE_GROWTHBOOK=1",
+		"CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1",
+		"DISABLE_INSTALLATION_CHECKS=1",
+		"CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1",
+		"DISABLE_COST_WARNINGS=1",
+	}
+	if v, ok := lookup(s.Environ, "ANTHROPIC_BASE_URL"); !ok || v == address {
+		settings = append(settings, "ANTHROPIC_UNIX_SOCKET="+s.kind.LocalAddress(s.Dir))
+	}
+	if s.getuid() == 0 {
+		settings = append(settings, "IS_SANDBOX=1")
+	}
+	if file, ok := s.pathFile(); ok {
+		settings = append(settings, "CLAUDE_ENV_FILE="+file)
+	}
+	return settings
+}
+
+// pathFile writes the file that Claude Code reads in the shell of each command,
+// which puts the front's PATH before the shell's: a login shell sets PATH anew,
+// and would lose the programs of the image and of sealab. It makes no file when
+// the environment names one, or when the directory takes none.
+func (s *session) pathFile() (string, bool) {
+	path, ok := lookup(s.Environ, "PATH")
+	if _, named := lookup(s.Environ, "CLAUDE_ENV_FILE"); !ok || named {
+		return "", false
+	}
+	file := filepath.Join(s.Dir, "path-"+strconv.Itoa(os.Getpid())+".sh")
+	quoted := "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	if os.MkdirAll(s.Dir, 0o700) != nil || os.WriteFile(file, []byte("export PATH="+quoted+":\"$PATH\"\n"), 0o600) != nil {
+		return "", false
+	}
+	return file, true
+}
+
+// codexSettings gives Codex the credential that its provider names, and the
+// bound of its retries.
+func codexSettings(*session) []string {
+	return []string{"SEALAB_KEY=" + placeholder, "CODEX_MAX_RETRIES=4"}
+}
+
+// agySettings points agy at the address of its kind, keeps it from fetching a
+// release of itself, and bounds its retries of a failed call. agy sends its own
+// spans only with ANTIGRAVITY_OTEL_ENABLED=true and reads no other address: the
+// front sets the address, which the proxy serves in a realm with telemetry, and
+// not the switch, which a realm or a task sets.
+func agySettings(s *session) []string {
+	return []string{
+		"CLOUD_CODE_URL=http://" + s.kind.Address,
+		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
+		"AGY_CLI_MODEL_API_MAX_RETRIES=4",
+		"ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://" + proxy.OTLPAddress,
+	}
 }
 
 // prompt is the system prompt. It holds only what an agent must know before it
@@ -75,14 +168,9 @@ var (
 
 var errEmptyTask = errors.New("the task must not be empty")
 
-// checkRetries refuses a value of the variable that is no count of retries. A
-// variable that is not set is taken as unset.
-func (s *session) checkRetries(variable, unset string) error {
-	v, ok := lookup(s.Environ, variable)
-	if !ok {
-		v = unset
-	}
-	if !retries.MatchString(v) {
+// checkRetries refuses a value of the variable that is no count of retries.
+func (s *session) checkRetries(variable string) error {
+	if !retries.MatchString(s.value(variable)) {
 		return fmt.Errorf("%s must be a whole number from 0 to 99 with no leading zero", variable)
 	}
 	return nil
@@ -92,7 +180,7 @@ func checkClaude(s *session) error {
 	if s.task == "" {
 		return errEmptyTask
 	}
-	if err := s.checkRetries("CLAUDE_CODE_MAX_RETRIES", "0"); err != nil {
+	if err := s.checkRetries("CLAUDE_CODE_MAX_RETRIES"); err != nil {
 		return err
 	}
 	if v := s.value("SEALAB_INBOX_IDLE"); v != "" && !idleTime.MatchString(v) {
@@ -143,7 +231,7 @@ func checkCodex(s *session) error {
 	if s.task == "" || s.task == "-" {
 		return errors.New("the task must not be empty, and must not be one dash, which codex reads as a prompt on standard input")
 	}
-	if err := s.checkRetries("CODEX_MAX_RETRIES", ""); err != nil {
+	if err := s.checkRetries("CODEX_MAX_RETRIES"); err != nil {
 		return err
 	}
 	if v := s.value("CODEX_REASONING_EFFORT"); v != "" && !effort.MatchString(v) {
@@ -158,7 +246,8 @@ func checkCodex(s *session) error {
 // startCodex gives the Codex CLI its flags and settings, each VALUE in TOML. The
 // first four settings turn off every request but the model call.
 // include_permissions_instructions=false takes out the block that says that the
-// network is on. The provider is never openai: the harness's own provider of
+// network is on. allow_login_shell=false keeps a command from a login shell,
+// which sets PATH anew. The provider is never openai: the harness's own provider of
 // that id tries a WebSocket first. The harness retries at two layers, which
 // multiply, so request_max_retries is 0. It silently drops an access program
 // without the capability. A home that the front makes is below /var/tmp, because
@@ -184,6 +273,7 @@ func startCodex(s *session) (args, env []string, cleanup func(), err error) {
 		"features.plugins=false",
 		`web_search="disabled"`,
 		"include_permissions_instructions=false",
+		"allow_login_shell=false",
 		`developer_instructions="` + prompt + `"`,
 		`model_provider="sealab"`,
 		p + `name="sealab"`,
@@ -213,7 +303,7 @@ func checkAgy(s *session) error {
 	if s.task == "" {
 		return errEmptyTask
 	}
-	return s.checkRetries("AGY_CLI_MODEL_API_MAX_RETRIES", "0")
+	return s.checkRetries("AGY_CLI_MODEL_API_MAX_RETRIES")
 }
 
 // The files of agy's home. The login is a unified login with a token that is no

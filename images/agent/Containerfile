@@ -16,13 +16,8 @@
 # come after the harnesses, and the binary sealab after them, as the base image's
 # Containerfile says.
 #
-# The ENV lines hold the settings of the three harnesses. The proxy serves a
-# fixed address for each kind, so that a process that starts later needs
-# nothing from the proxy's environment. The address ANTHROPIC_UNIX_SOCKET is
-# that of the kind anthropic, and CLOUD_CODE_URL is that of the kind
-# antigravity (internal/proxy, Kinds); a test holds each to its kind. The
-# harness of Codex speaks to no unix socket, so its front gives it the address
-# of the kind openai.
+# The image holds no setting of a harness: each front sets those of its own
+# (internal/front).
 #
 # The image stands on BASE, an image without the binary sealab. The binary is
 # in a layer of its own above every other layer but the skill that it writes:
@@ -149,48 +144,4 @@ COPY --from=sealab /usr/local/bin/sealab /usr/local/bin/sealab
 # ~/.claude/skills/sealab/SKILL.md. Its body says to run "sealab skill", so
 # the guide that an agent reads is that of the binary in the image.
 RUN /usr/local/bin/sealab skill setup
-# Claude Code speaks to the address of the kind anthropic by itself, with
-# ANTHROPIC_UNIX_SOCKET. The key is a placeholder, not a key: the inference
-# service removes every credential of a call and sets its own. The settings
-# turn off every request but the model call: a recorded run of Claude Code
-# 2.1.330 with no network sent only the model call when these settings were on.
-# CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC alone gave the same result; the others stay so that a later release
-# that splits the switch still sends nothing. The retries bound the harness's
-# retries of a failed call: with its backoff of about 0.5, 1, 2.4 and 4.7
-# seconds, a task whose every call failed at once ended in about 9 seconds.
-# A maker changes CLAUDE_CODE_MAX_RETRIES, or sets ANTHROPIC_MODEL, with --env
-# of "sealab task run" or of a realm.
-ENV ANTHROPIC_BASE_URL=http://localhost \
-    ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock \
-    ANTHROPIC_API_KEY=sealab-placeholder-not-a-key \
-    CLAUDE_CODE_MAX_RETRIES=4 \
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-    DISABLE_TELEMETRY=1 \
-    DISABLE_ERROR_REPORTING=1 \
-    DISABLE_AUTOUPDATER=1 \
-    DISABLE_UPDATES=1 \
-    DISABLE_GROWTHBOOK=1 \
-    CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1 \
-    DISABLE_INSTALLATION_CHECKS=1 \
-    CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1 \
-    DISABLE_COST_WARNINGS=1
-# The credential of Codex is a placeholder, not a key, for the same reason. The
-# harness reads it from the variable that its front names. A maker changes
-# CODEX_MAX_RETRIES, or sets CODEX_MODEL, CODEX_REASONING_EFFORT or
-# CODEX_CYBER_ACCESS_PROGRAM, with --env of "sealab task run" or of a realm.
-ENV SEALAB_KEY=sealab-placeholder-not-a-key \
-    CODEX_MAX_RETRIES=4
-# agy speaks to CLOUD_CODE_URL, the address of the kind antigravity, and
-# its front writes a login with a placeholder token. The retries bound the
-# harness's retries of a failed call. A maker sets AGY_MODEL or AGY_EFFORT, or
-# AGY_HOME for a record of the session, with --env.
-# agy sends its own spans only with ANTIGRAVITY_OTEL_ENABLED=true and
-# ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT; it reads no other address. The image
-# sets the address, which the proxy serves in a realm with telemetry
-# (internal/proxy, OTLPAddress), and not the switch: a realm or a task turns it
-# on with --env.
-ENV CLOUD_CODE_URL=http://127.0.0.1:11812 \
-    AGY_CLI_DISABLE_AUTO_UPDATE=true \
-    AGY_CLI_MODEL_API_MAX_RETRIES=4 \
-    ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]

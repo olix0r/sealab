@@ -9,6 +9,22 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a front finds its harness, brings its settings and keeps the PATH of a login shell
+
+### New
+
+The front of a harness starts the program in `/usr/local/libexec/sealab`, else the first one on PATH, else the one in `$HOME/.local/bin`.
+With none, it ends with the status 127 and names the harness.
+The front sets the settings of its harness itself, and only those that are absent: a variable of the task, the realm or the image wins.
+An `ANTHROPIC_BASE_URL` of the task, the realm or the image that is not `http://localhost` now takes effect: Claude Code calls that address, and not the realm's service.
+Until now the variable `ANTHROPIC_UNIX_SOCKET` of the agent image sent each call to the realm's service all the same.
+A command that Claude Code runs, or that Codex runs in a task of its front, keeps the programs of the front's PATH, also where Claude Code would start a login shell.
+The image of the agents has no `ENV` line of a harness: a program that starts a vendor's program by its path sets what it needs itself.
+
+### Do
+
+Build `localhost/sealab-base:dev` again, and then each agent image: an agent image takes the binary from the base image.
+
 ## 2026-12-27: the image `sealab` holds the names of sealab, the module and the login of agy
 
 ### New

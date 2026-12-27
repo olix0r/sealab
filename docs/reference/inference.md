@@ -486,7 +486,8 @@ A login that does not renew ends with one line, which says that the next run tri
 
 The unit `units/sealab-agy-login.container` runs `sealab-agy-login --renew` once and exits, in the image `localhost/sealab-agent:dev`, with the secret's directory writable at `/run/sealab/secret`, and the host's bundle of certificate authorities mounted read-only at `/etc/ssl/certs/ca-certificates.crt`.
 Its root is read-only, it has a tmpfs at `/tmp` and `/var/tmp`, no capability and no new privilege, it pulls no image, and its network is podman's default, because the program speaks to Google itself.
-The image sets `CLOUD_CODE_URL` for a task, and `sealab-agy-login` unsets it before it runs `agy`, so that `agy` speaks to Google and not to the address of the proxy.
+`sealab-agy-login` unsets `CLOUD_CODE_URL` before it runs `agy`, so that `agy` speaks to Google and not to the address of the proxy.
+It sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so that `agy` fetches no release of itself.
 The timer `units/sealab-agy-login.timer` starts it 2 minutes after the boot and every 2 minutes after each start, with `AccuracySec=1s`, so that the margin of 230 seconds in the program holds.
 The unit's example of the secret's directory is that of `antigravity`: change the `Volume=` line for another name.
 To install them:

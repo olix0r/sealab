@@ -188,7 +188,7 @@ $(nix build --no-link --print-out-paths .#base-image) | podman load
 
 The base image has the same entry point, user and working directory as that of `images/base/Containerfile`, and its tools come from nixpkgs.
 Its programs are in `/bin` alone, which is the whole `PATH`, and its `sh` is bash: a script that names `/usr/bin/python3` or `/usr/local/bin/sealab` does not run there.
-The package `agent-image` stands on the same tools, with the variables that Claude Code reads and the build of Claude Code that `images/agent/Containerfile` names.
+The package `agent-image` stands on the same tools, with the build of Claude Code that `images/agent/Containerfile` names.
 The image of the service holds the certificate authorities of nixpkgs at the revision of `flake.lock`, and not those of the host.
 The binary of the telemetry service is built with cgo, as in "The build" of `docs/reference/telemetry.md`, but not static: its image holds the C library of nixpkgs that it links, and no certificate authorities.
 `nix/packages.nix` holds the packages, and the function behind `lib.shellImage` of the flake, which makes the image of the agent with the tools of one shell.

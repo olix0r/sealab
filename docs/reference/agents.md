@@ -24,7 +24,8 @@ The front ends with 1 before the harness starts when the proxy finds no service 
 An agent of Codex starts the same way, with `codex` in the place of `claude`, in a realm that holds `/model/openai` (see "The Codex CLI").
 An agent of the Antigravity CLI starts the same way, with `agy`, in a realm that holds `/model/antigravity` (see "The Antigravity CLI").
 
-A parent's value of `ANTHROPIC_BASE_URL` for a task takes the place of the image's, and the proxy does not look at it.
+A parent's value of `ANTHROPIC_BASE_URL` for a task takes the place of the front's, and the proxy does not look at it.
+The front then sets no `ANTHROPIC_UNIX_SOCKET`.
 The harness then calls the parent's address.
 In a task with no network, that address answers nothing.
 In a task with a network, a call to that address goes past the realm's service, with the credential that the task's environment holds.
@@ -198,7 +199,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 ## The agent image
 
 `images/agent/Containerfile` builds one image for three harnesses: Claude Code, the Codex CLI and the Antigravity CLI `agy`.
-The `ENV` lines of the image hold the settings of the three harnesses, and each harness's section lists its own.
+The image holds no setting of a harness: each front sets its own, and each harness's section lists them.
 
 The entry point is that of the base image, so a task names the program that it runs.
 `sealab task run agent -- claude 'TASK'` starts an agent, with `codex` or `agy` in the place of `claude`, and `sealab task run agent -- sh -c 'CMD'` runs a command.
@@ -207,7 +208,8 @@ A task whose first argument is no program ends with 127 and one line of the prox
 
 `claude`, `codex`, `agy` and `sealab-claude-inbox` in `/usr/local/bin` are links to `sealab` (see "The fronts").
 The program of each vendor is `/usr/local/libexec/sealab/NAME`, and none is on the path.
-A program of the image that starts a vendor's program with arguments of its own names it by that path, because under the name on the path an argument that does not start with `-` is a task.
+A program of the image that starts a vendor's program by that path gets no setting of the front, and sets what it needs itself.
+Under the name on the path, one argument that does not start with `-` is a task.
 
 `docs/reference/install.md`, "Install", gives the build commands.
 The sha256 of the Codex package is a build argument with no default.
@@ -223,8 +225,27 @@ The image of the agents links the four names, and holds the program of each vend
 So a task starts an agent with `claude`, `codex` or `agy` as its program.
 
 `NAME TASK`, where TASK does not start with `-`, and `NAME -- TASK` give a front a task.
-With any other arguments the front replaces itself with the vendor's program, with the arguments, the environment and the standard streams as they are, and adds nothing: `claude --version` is the vendor's.
-A front ends with 126 when the vendor's program cannot start.
+With any other arguments the front replaces itself with the vendor's program, with the arguments and the standard streams as they are: `claude --version` is the vendor's.
+
+The front starts the first program that it finds: `/usr/local/libexec/sealab/NAME`, then `NAME` in each absolute directory of `PATH`, then `$HOME/.local/bin/NAME`.
+It skips itself and each link that leads to a file named `sealab`.
+So an image that installs a harness on its `PATH` needs no line that names sealab.
+A file with no execute bit is the program only when no other one is found.
+With no program, the front ends with 127: `claude: this image holds no claude: install Claude Code in the image, on its PATH`.
+A front ends with 126 when the vendor's program is there and cannot start.
+For `no such file or directory`, the line adds that the C library or the interpreter that the program needs is not in the image.
+
+The front gives the program the settings of its harness, with a task and with any other arguments.
+It sets a variable only when the environment has none, so a variable of the task, the realm or the image wins, also an empty one.
+Each harness's section lists its settings.
+
+A login shell of Debian sets `PATH` anew from `/etc/profile`, and a command then loses the programs of the front's `PATH`.
+Each front repairs this for its harness:
+
+- `claude`: the front writes a file in `/tmp/sealab-proxy` that puts its `PATH` before the shell's, and names it in `CLAUDE_ENV_FILE`, which Claude Code reads for each command.
+  A `CLAUDE_ENV_FILE` of the environment stays, and then the front writes no file.
+- `codex`: the setting `allow_login_shell=false`, for a task.
+- `agy`: none, because `agy` keeps the `PATH`.
 
 With a task, a front does this, in order:
 
@@ -375,17 +396,21 @@ The settings also set `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` to 1000000000.
 Claude Code 2.1.354 honors 8 blocks of a `Stop` hook in a row, with tool calls between them or without, and then ends the turn and drops the reason.
 So an agent with an inbox ends when a `Stop` takes no message, and senders that go on can hold it.
 
-The `ENV` lines of the image give the harness its variables:
+The front gives the harness these variables:
 
 - The address: `ANTHROPIC_BASE_URL=http://localhost` and `ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock`, which is the address of the kind `anthropic` (see "The proxy").
   The harness speaks to a unix socket by itself, so the proxy needs no port on the loopback.
+  The socket goes with the address: an environment with another `ANTHROPIC_BASE_URL` gets no socket.
 - The credential: `ANTHROPIC_API_KEY=sealab-placeholder-not-a-key`, which is not a key.
   The inference service removes it and sets its own.
-- Every other request off: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and nine other variables in the `ENV` of `images/agent/Containerfile`, among them `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING` and `DISABLE_AUTOUPDATER`.
+- Every other request off: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and nine other variables of `claudeSettings` in `internal/front`, among them `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING` and `DISABLE_AUTOUPDATER`.
 - The retries: `CLAUDE_CODE_MAX_RETRIES=4`.
   Against the stand-in, a task whose every call failed at once ended in about 9 seconds.
   Against the provider, its latency, a `retry-after` and the call without a stream that follows a failed stream add to that.
   A `not_found` of the Linker is not retried, and that task ended in less than a second.
+- The file of `PATH`: `CLAUDE_ENV_FILE` (see "The fronts").
+- In a task whose user is root, `IS_SANDBOX=1`, because Claude Code refuses `--dangerously-skip-permissions` to root without it.
+  The name is in the vendor's program, and no document of the vendor promises it.
 
 A maker changes `ANTHROPIC_MODEL` or `CLAUDE_CODE_MAX_RETRIES` with `--env` of `sealab task run` or of `sealab realm new`.
 The front refuses a `CLAUDE_CODE_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero.
@@ -419,7 +444,7 @@ It replaces itself with `codex exec`, with these flags:
   The front refuses a value that is not empty and is no word of 1 to 16 small letters, with one line and the status 2, and the harness does not start.
   Which words serve is the provider's matter: Codex 0.172.0 passes any word on to the model's address, and prints no line for one that it does not know.
   With no `CODEX_REASONING_EFFORT`, Codex 0.172.0 sent `low` for the default model, and its banner says "reasoning effort: none".
-  The image has no `ENV` line for it.
+  The front sets no value for it.
 - The access program: `-c model_providers.sealab.capabilities.cyber_access_programs=true` and `--cyber-access-program WORD`, where `WORD` is the value of `CODEX_CYBER_ACCESS_PROGRAM`, when that is set and not empty.
   Codex 0.172.0 needs both: without the setting it drops the program and prints no line.
   When `CODEX_CYBER_ACCESS_PROGRAM` is unset or empty, the front passes neither the setting nor the option.
@@ -427,7 +452,7 @@ It replaces itself with `codex exec`, with these flags:
   Which words serve is the harness's matter: today they are `standard`, `daybreak_blue` and `daybreak_red`.
   The variable asks for the program.
   It restricts no task, because any task that holds `openai` can send the same member in its body.
-  The image has no `ENV` line for it.
+  The front sets no value for it.
 - No sandbox and no approval of Codex's own, with `--dangerously-bypass-approvals-and-sandbox`, because the bound is the realm.
   No session on the disk: `--ephemeral`, unless `CODEX_HOME` is set and not empty.
   No check for a git repository: `--skip-git-repo-check`.
@@ -435,6 +460,7 @@ It replaces itself with `codex exec`, with these flags:
 - The settings, each as `-c KEY=VALUE` with the value in TOML.
   Four turn off every request but the model call: `check_for_update_on_startup=false`, `analytics.enabled=false`, `features.plugins=false` and `web_search="disabled"`.
   One takes out the block that Codex adds to the developer message when its own sandbox is off, which says that the network is on: `include_permissions_instructions=false`.
+  One keeps a command out of a login shell: `allow_login_shell=false`.
   The prompt says that the container has no network by default.
   Five give the provider: `model_provider="sealab"`, and below `model_providers.sealab` the keys `name="sealab"`, `base_url="http://127.0.0.1:11811/v1"`, `wire_api="responses"` and `env_key="SEALAB_KEY"`.
   The address is that of the kind `openai` (see "The proxy").
@@ -444,12 +470,12 @@ It replaces itself with `codex exec`, with these flags:
   The front builds the TOML value with a quote on each side of the prompt: the prompt holds backticks, and no quote and no backslash.
 - The task last, after `--`.
 
-The `ENV` lines of the image hold what is fixed:
+The front gives the harness these variables:
 
 - The credential: `SEALAB_KEY=sealab-placeholder-not-a-key`, which is not a key.
   The inference service removes every credential of a call and sets its own.
 - The retries: `CODEX_MAX_RETRIES=4`.
-  The front refuses a value that is no whole number from 0 to 99 with no leading zero, and a variable that is not set, with one line and the status 2, and the harness does not start.
+  The front refuses a value that is no whole number from 0 to 99 with no leading zero, with one line and the status 2, and the harness does not start.
   Codex refuses the setting `04`, and a number of any length is no bound.
 
 A maker changes `CODEX_MODEL`, `CODEX_REASONING_EFFORT`, `CODEX_CYBER_ACCESS_PROGRAM` or `CODEX_MAX_RETRIES` with `--env` of `sealab task run` or of `sealab realm new`.
@@ -471,7 +497,7 @@ If it cannot make the directory, it says why on standard error and ends with sta
 The record of a session is `sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` below the directory, for Codex 0.172.0.
 A record holds the prompt, the whole system prompt, and each tool result.
 The inference service supplies its credential on the host, so the harness does not receive it.
-While the task runs, a file under `shell_snapshots` holds its exported environment, including its task variables and the image's `SEALAB_KEY` placeholder.
+While the task runs, a file under `shell_snapshots` holds its exported environment, including its task variables and the `SEALAB_KEY` placeholder.
 A normal end removes the snapshot, and a stop can leave it in the volume.
 By default, tasks that use the same `CODEX_HOME` share its databases.
 A task can set `CODEX_SQLITE_HOME` to put its state database elsewhere.
@@ -549,15 +575,15 @@ A tool call is logged at its start.
 An error in the result event is the final message too, because the response is empty then.
 A signal for the front reaches `agy`, and the front removes its home after `agy`.
 
-The `ENV` lines of the image give the harness its variables:
+The front gives the harness these variables:
 
 - The address: `CLOUD_CODE_URL=http://127.0.0.1:11812`, which is the address of the kind `antigravity` (see "The proxy").
-  `TestTheImageSetsTheHarnessesByNameAndValue` holds the two together.
+  `TestTheFrontSetsTheSettingsOfItsHarness` holds the two together.
 - `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
 - The retries: `AGY_CLI_MODEL_API_MAX_RETRIES=4`.
 - The address of the spans of `agy`: `ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, which is `OTLPAddress` (see "The proxy").
   `agy` reads no other variable for it, and not `OTEL_EXPORTER_OTLP_ENDPOINT`.
-  The image does not set `ANTIGRAVITY_OTEL_ENABLED`.
+  The front does not set `ANTIGRAVITY_OTEL_ENABLED`.
 
 A maker changes them, and sets `AGY_MODEL`, `AGY_EFFORT` and `AGY_HOME`, with `--env` of `sealab task run` or of `sealab realm new`.
 To turn on the telemetry of `agy`, the realm holds the service `/telemetry/write`, and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, as `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
@@ -728,7 +754,7 @@ A kind whose client sends no warm-up has none.
      The command runs, unless the variable is set or the kind is required: that is the error above.
    - `--require KIND` makes a kind that is not served an error before the command starts, with the same line.
 3. It serves each address before it starts the command, so that a program that starts later finds it.
-   The address is fixed and the same in every task, so that an image holds the program's variables as `ENV` lines, and a process that starts later needs nothing from the proxy's environment.
+   The address is fixed and the same in every task, so that a front or an image can state the program's variables ahead, and a process that starts later needs nothing from the proxy's environment.
    The socket is in the directory `/tmp/sealab-proxy`, which the proxy makes with the mode 0700.
    The proxy refuses a directory that is a link or that another user owns, with one line.
    `/tmp` is a tmpfs that every task can write (see "The images"), and it is the task's own, so no task shares the path with another.
