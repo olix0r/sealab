@@ -52,16 +52,22 @@ gobuild -ldflags "-X tangled.org/olix0r.net/sealab/internal/version.BuildBy=rele
 		-ldflags '-linkmode external -extldflags -static' -o "$work/bin/" ./cmd/sealab-svc-telemetry
 )
 
-# The musl target brings the C library of the Rust toolchain, so the program
-# holds none of the machine that builds it. musl-gcc compiles the C of ring.
-target=x86_64-unknown-linux-musl
+# The musl target brings the C library of the Rust toolchain, and musl-gcc
+# compiles the C of ring. sealab-tether stays with glibc, static, from the build
+# image: it sets glibc's allocator, and the system calls that it permits
+# itself are those of glibc.
 cargo_home=${CARGO_HOME:-${HOME-}/.cargo}
 export CARGO_TARGET_DIR="$work/target"
 unset CARGO_ENCODED_RUSTFLAGS
-export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$root=/sealab --remap-path-prefix=$work=/build"
+remap="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$root=/sealab --remap-path-prefix=$work=/build"
 export CC_x86_64_unknown_linux_musl=musl-gcc
 export CFLAGS_x86_64_unknown_linux_musl="-ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$work=/build"
 for name in tether bridge; do
+	case $name in
+	tether) target=x86_64-unknown-linux-gnu RUSTFLAGS="$remap -C target-feature=+crt-static" ;;
+	bridge) target=x86_64-unknown-linux-musl RUSTFLAGS=$remap ;;
+	esac
+	export RUSTFLAGS
 	manifest="$root/$name/Cargo.toml"
 	cargo build --release --locked --offline --target "$target" --manifest-path "$manifest"
 	# The crates that are in the program: no crate of its build or its tests.
@@ -76,4 +82,5 @@ modcache=$(go env GOMODCACHE)
 goroot=$(go env GOROOT)
 sysroot=$(rustc --print sysroot)
 go run ./release/pack -bin "$work/bin" -out "$out" -gomodcache "$modcache" -goroot "$goroot" \
-	-rustdoc "$sysroot/share/doc/rust" -musl /usr/share/doc/musl/copyright
+	-rustdoc "$sysroot/share/doc/rust" -musl /usr/share/doc/musl/copyright \
+	-glibc /usr/share/doc/libc6-dev/copyright -lgpl /usr/share/common-licenses/LGPL-2.1

@@ -20,7 +20,9 @@ podman build -t localhost/sealab-release:dev -f images/release/Containerfile .
 podman run --rm --network none -v "$PWD:/src:ro" -v "$OUT:/out" localhost/sealab-release:dev /src/release/build /out
 ```
 
-It works in the directory of temporary files, `TMPDIR`, which holds the caches of Go and Cargo for the run.
+Each program is static: `sealab-tether` holds glibc, `sealab-bridge` and `sealab-svc-telemetry` hold musl, and the others are Go alone.
+glibc is under the LGPL 2.1, which gives a user the right to build the program with another glibc: this image and the source are enough for it.
+`release/build` works in the directory of temporary files, `TMPDIR`, which holds the caches of Go and Cargo for the run.
 VERSION is what `sealab version` prints: the tag of the commit, and with no tag a pseudo-version of Go.
 Two runs of one commit, in one build of the image, are meant to give the same `SHA256SUMS`.
 
@@ -33,7 +35,7 @@ Two runs of one commit, in one build of the image, are meant to give the same `S
 | `install.sh` | the copy of `site/install.sh` |
 | `SHA256SUMS` | the sum of each file above |
 
-An image is from scratch and holds its program alone, and that of `sealab` has the files of `images/sealab/Containerfile`.
+An image is from scratch and holds its program, and `THIRD-PARTY`, the licenses of what is in the program; that of `sealab` also has the files of `images/sealab/Containerfile`.
 No image holds a file of certificate authorities, so a service that calls a provider needs the host's bundle in its container; the program `sealab-bridge` holds its own authorities.
 `podman load -i FILE` gives the name `localhost/NAME:VERSION`.
 
@@ -58,3 +60,9 @@ podman run --rm -v "$PWD:/src:ro" -v "$OUT:/out:ro" localhost/sealab-release:dev
 It runs `govulncheck` on each Go binary, and asks `api.osv.dev` for the advisories of RustSec on `bridge/Cargo.lock` and `tether/Cargo.lock`.
 It fails for a Go vulnerability that a binary calls, and for each vulnerability of a crate that a binary holds.
 It says whether SQLite in the telemetry service is the newest release, and does not fail for that.
+
+## The branch `stable`
+
+`stable` names the commit of the newest release that is no candidate, and a Nix profile of `github:olix0r/sealab/stable` follows it.
+Move it to the commit of the tag after the files of the release are public.
+A release candidate does not move it.

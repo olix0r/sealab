@@ -25,7 +25,7 @@ import (
 )
 
 // dep is a module or a crate that is in a binary. Dir holds its source.
-type dep struct{ Kind, Name, Version, Sum, Dir, LicenseFile string }
+type dep struct{ Kind, Name, Version, Sum, Dir, License, LicenseFile string }
 
 type binary struct {
 	Name, Path string
@@ -179,7 +179,8 @@ func licenses(d dep) (string, error) {
 }
 
 // thirdParty is the file THIRD-PARTY of the binaries. It fails for a module or a
-// crate with no license text, and names each.
+// crate with no license text, and names each. A crate that ships none and lets
+// the reader choose Apache-2.0 is under it: the files of Rust hold that text.
 func thirdParty(binaries []binary, toolchains []toolchain) ([]byte, error) {
 	var deps []dep
 	for _, b := range binaries {
@@ -213,6 +214,9 @@ func thirdParty(binaries []binary, toolchains []toolchain) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if text == "" && slices.Contains(strings.Split(strings.ReplaceAll(d.License, "/", " OR "), " OR "), "Apache-2.0") {
+			text = "\nIts files hold no license. It is \"" + d.License + "\", and here under Apache-2.0, whose text is Apache-2.0.txt above.\n"
+		}
 		if text == "" {
 			missing = append(missing, d.Name+" "+d.Version)
 		}
@@ -237,14 +241,10 @@ func pack(in input, out string) error {
 	}
 	programData := map[string][]byte{}
 	var modules bytes.Buffer
-	var git []binary
 	for _, b := range binaries {
 		programData[b.Name] = read(b.Path)
 		for _, d := range b.Deps {
 			fmt.Fprintf(&modules, "%s %s %s %s %s\n", b.Name, d.Kind, d.Name, d.Version, d.Sum)
-		}
-		if b.Name == "sealab-svc-git" {
-			git = []binary{b}
 		}
 	}
 	for _, name := range programs {
@@ -268,10 +268,23 @@ func pack(in input, out string) error {
 	}
 
 	all := archive(thirdParty(binaries, in.Toolchains))
-	gitParty := archive(thirdParty(git, slices.DeleteFunc(slices.Clone(in.Toolchains), func(t toolchain) bool { return t.Name != "Go" })))
+	// alone is THIRD-PARTY of one program, for an image or an archive of it.
+	alone := func(name string) file {
+		holds := []string{"Go"}
+		switch name {
+		case "sealab-bridge":
+			holds = []string{"Rust", "musl"}
+		case "sealab-svc-telemetry":
+			holds = []string{"Go", "musl"}
+		}
+		one := slices.DeleteFunc(slices.Clone(binaries), func(b binary) bool { return b.Name != name })
+		with := slices.DeleteFunc(slices.Clone(in.Toolchains), func(t toolchain) bool { return !slices.Contains(holds, t.Name) })
+		return file{name: "THIRD-PARTY", mode: 0o644, data: archive(thirdParty(one, with))}
+	}
 
 	// The layout of the image sealab is that of images/sealab/Containerfile.
 	seal := []file{
+		alone("sealab"),
 		static("sealab-agy-login", 0o755, "sealab-agy-login"),
 		{name: "python/", mode: 0o755},
 		static("sealab.py", 0o644, "python/sealab.py"),
@@ -286,7 +299,7 @@ func pack(in input, out string) error {
 		static("NOTICE", 0o644, "share/doc/sealab/tether/NOTICE"),
 		static("LICENSE-APACHE", 0o644, "share/doc/sealab/tether/LICENSE-APACHE"),
 		{name: share + "sealab.oci.tar", mode: 0o644, data: image("sealab", "", seal...)},
-		{name: share + "telemetry.oci.tar", mode: 0o644, data: image("sealab-svc-telemetry", "")},
+		{name: share + "telemetry.oci.tar", mode: 0o644, data: image("sealab-svc-telemetry", "", alone("sealab-svc-telemetry"))},
 	}
 	for _, name := range []string{"sealab", "sealab-tether", "sealab-bridge"} {
 		main = append(main, file{name: "bin/" + name, mode: 0o755, data: programData[name]})
@@ -297,18 +310,18 @@ func pack(in input, out string) error {
 		"sealab" + suffix + ".tar.gz": targz(main),
 		"sealab-svc-git" + suffix + ".tar.gz": targz([]file{
 			{name: "sealab-svc-git", mode: 0o755, data: programData["sealab-svc-git"]},
-			{name: "THIRD-PARTY", mode: 0o644, data: gitParty},
+			alone("sealab-svc-git"),
 			static("UNLICENSE", 0o644, "UNLICENSE"),
 		}),
 		"modules.txt": modules.Bytes(),
 		"install.sh":  read(in.Files["install.sh"]),
 	}
 	for _, name := range []string{"sealab-svc-anthropic", "sealab-svc-openai", "sealab-svc-antigravity", "sealab-svc-items"} {
-		release[name+suffix+".oci.tar"] = image(name, "")
+		release[name+suffix+".oci.tar"] = image(name, "", alone(name))
 	}
 	// The bridge takes datagrams from any sender, so it is not the root of its
 	// container (images/bridge/Containerfile).
-	release["sealab-bridge"+suffix+".oci.tar"] = image("sealab-bridge", "1000:1000")
+	release["sealab-bridge"+suffix+".oci.tar"] = image("sealab-bridge", "1000:1000", alone("sealab-bridge"))
 	if fail != nil {
 		return fail
 	}
@@ -364,6 +377,7 @@ func crateDeps(tree, metadata, lock []byte) ([]dep, error) {
 		Packages []struct {
 			Name, Version, Source string
 			ManifestPath          string `json:"manifest_path"`
+			License               string
 			LicenseFile           string `json:"license_file"`
 		}
 	}
@@ -402,7 +416,7 @@ func crateDeps(tree, metadata, lock []byte) ([]dep, error) {
 			// A package with no source is one of this repository.
 			if p.Source != "" {
 				deps = append(deps, dep{Kind: "crate", Name: name, Version: version, Sum: "sha256:" + sums[key],
-					Dir: filepath.Dir(p.ManifestPath), LicenseFile: p.LicenseFile})
+					Dir: filepath.Dir(p.ManifestPath), License: p.License, LicenseFile: p.LicenseFile})
 			}
 		}
 		if !known {
@@ -417,11 +431,21 @@ func crateDeps(tree, metadata, lock []byte) ([]dep, error) {
 // package of each.
 var rustPrograms = map[string]string{"sealab-tether": "tether", "sealab-bridge": "bridge"}
 
+// toolchains are those that leave their own code in a program.
+func toolchains(goroot, rustdoc, musl string, glibc []string) []toolchain {
+	return []toolchain{
+		{Name: "Go", Files: []string{goroot + "/LICENSE", goroot + "/PATENTS"}},
+		{Name: "Rust", Files: []string{rustdoc + "/COPYRIGHT-library.html", rustdoc + "/licenses/Apache-2.0.txt", rustdoc + "/licenses/MIT.txt"}},
+		{Name: "musl", Files: []string{musl}},
+		{Name: "glibc", Files: glibc},
+	}
+}
+
 // gather reads the input of a release: the programs in bin, and beside each
 // program of Rust the files NAME.tree and NAME.json of Cargo. The working
 // directory is the checkout. The version and the time are those that Go gives
 // sealab, which are what "sealab version" prints.
-func gather(bin, modcache, goroot, rustdoc, musl string) (input, error) {
+func gather(bin, modcache, goroot, rustdoc, musl string, glibc []string) (input, error) {
 	in := input{Files: map[string]string{
 		"sealab.py":        "images/sealab/sealab.py",
 		"sealab-agy-login": "images/sealab/sealab-agy-login",
@@ -430,9 +454,7 @@ func gather(bin, modcache, goroot, rustdoc, musl string) (input, error) {
 		"NOTICE":           "tether/NOTICE",
 		"LICENSE-APACHE":   "tether/LICENSE-APACHE",
 	}}
-	golang := toolchain{Name: "Go", Files: []string{goroot + "/LICENSE", goroot + "/PATENTS"}}
-	rust := toolchain{Name: "Rust", Files: []string{rustdoc + "/COPYRIGHT", rustdoc + "/LICENSE-APACHE", rustdoc + "/LICENSE-MIT"}}
-	in.Toolchains = []toolchain{golang, rust, {Name: "musl", Files: []string{musl}}}
+	in.Toolchains = toolchains(goroot, rustdoc, musl, glibc)
 	for _, name := range programs {
 		b := binary{Name: name, Path: filepath.Join(bin, name)}
 		if dir, ok := rustPrograms[name]; ok {
@@ -493,8 +515,10 @@ func main() {
 	goroot := flag.String("goroot", "", "the directory of Go")
 	rustdoc := flag.String("rustdoc", "", "the directory of the licenses of Rust")
 	musl := flag.String("musl", "", "the copyright file of musl")
+	glibc := flag.String("glibc", "", "the copyright file of glibc")
+	lgpl := flag.String("lgpl", "", "the text of the license of glibc")
 	flag.Parse()
-	in, err := gather(*bin, *modcache, *goroot, *rustdoc, *musl)
+	in, err := gather(*bin, *modcache, *goroot, *rustdoc, *musl, []string{*glibc, *lgpl})
 	if err == nil {
 		err = pack(in, *out)
 	}

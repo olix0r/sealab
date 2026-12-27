@@ -47,7 +47,10 @@ func madeUp(t *testing.T, dir string) input {
 	for _, name := range []string{"sealab.py", "sealab-agy-login", "install.sh", "UNLICENSE", "NOTICE", "LICENSE-APACHE"} {
 		in.Files[name] = write(t, filepath.Join(dir, "files", name), "file "+name+"\n")
 	}
-	in.Toolchains = []toolchain{{Name: "Go", Files: []string{write(t, filepath.Join(dir, "go/LICENSE"), "license of Go\n")}}}
+	in.Toolchains = []toolchain{{Name: "Go", Files: []string{write(t, filepath.Join(dir, "go/LICENSE"), "license of Go\n")}},
+		{Name: "musl", Files: []string{write(t, filepath.Join(dir, "musl"), "license of musl\n")}},
+		{Name: "Rust", Files: []string{write(t, filepath.Join(dir, "rust"), "license of Rust\n")}},
+		{Name: "glibc", Files: []string{write(t, filepath.Join(dir, "glibc"), "license of glibc\n")}}}
 	return in
 }
 
@@ -147,7 +150,8 @@ func TestTheFilesOfARelease(t *testing.T) {
 		t.Errorf("got the mode %o of a program, want 755", m)
 	}
 	third := main["share/doc/sealab/THIRD-PARTY"].text
-	for _, text := range []string{"license of the module", "patents of the module", "license of the crate", "license of Go"} {
+	for _, text := range []string{"license of the module", "patents of the module", "license of the crate", "license of Go",
+		"license of musl", "license of Rust", "license of glibc"} {
 		if n := strings.Count(third, text); n != 1 {
 			t.Errorf("THIRD-PARTY holds %q %d times, want once", text, n)
 		}
@@ -255,13 +259,25 @@ func TestTheImages(t *testing.T) {
 		if e := files[c.program]; e.text != "program "+c.program+"\n" || e.mode != 0o755 {
 			t.Errorf("%s: got the program %+v", c.name, e)
 		}
-		if c.name != "sealab" && len(files) != 1 {
-			t.Errorf("%s: got the files %q, want the program alone", c.name, names(files))
+		// The bridge is of crates and musl, the telemetry service of Go and
+		// musl, and the others of Go alone.
+		party, bridge := files["THIRD-PARTY"].text, c.name == "sealab-bridge"
+		for text, want := range map[string]bool{
+			"license of the crate": bridge, "license of Rust": bridge, "license of the module": !bridge, "license of Go": !bridge,
+			"license of musl":  bridge || c.name == "sealab-svc-telemetry",
+			"license of glibc": false,
+		} {
+			if strings.Contains(party, text) != want {
+				t.Errorf("%s: THIRD-PARTY has %q: %v, want %v", c.name, text, !want, want)
+			}
+		}
+		if c.name != "sealab" && len(files) != 2 {
+			t.Errorf("%s: got the files %q, want the program and THIRD-PARTY", c.name, names(files))
 		}
 		if c.name != "sealab" {
 			continue
 		}
-		want := []string{"agy", "claude", "codex", "git-remote-sealab", "python/", "python/sealab.py",
+		want := []string{"THIRD-PARTY", "agy", "claude", "codex", "git-remote-sealab", "python/", "python/sealab.py",
 			"sealab", "sealab-agy-login", "sealab-claude-inbox", "sealab-proxy"}
 		if got := names(files); !slices.Equal(got, want) {
 			t.Fatalf("got the files of the image sealab %q, want %q", got, want)
@@ -322,6 +338,21 @@ func TestAModuleOrACrateWithNoLicenseIsNamed(t *testing.T) {
 	}
 }
 
+// Apache-2.0 asks for its text and names no owner, so a crate that offers it and
+// ships no text is under it. MIT names its owner, whom only the crate can state.
+func TestACrateWithNoTextIsUnderApacheWhenItOffersThat(t *testing.T) {
+	for license, want := range map[string]bool{
+		"MIT OR Apache-2.0": true, "Apache-2.0/MIT": true, "Apache-2.0": true,
+		"MIT": false, "": false, "MIT AND Apache-2.0": false, "Apache-2.0 WITH LLVM-exception": false,
+	} {
+		b := binary{Name: "sealab-bridge", Deps: []dep{{Kind: "crate", Name: "a", Version: "1.0.0", License: license, Dir: t.TempDir()}}}
+		out, err := thirdParty([]binary{b}, nil)
+		if got := err == nil && strings.Contains(string(out), "here under Apache-2.0"); got != want {
+			t.Errorf("%q: got %v, want %v: %v", license, got, want, err)
+		}
+	}
+}
+
 func TestTheModulesOfAGoBinary(t *testing.T) {
 	info := &debug.BuildInfo{GoVersion: "go1.27.4", Deps: []*debug.Module{
 		{Path: "github.com/Big/mod", Version: "v1.0.0", Sum: "h1:aa"},
@@ -343,14 +374,14 @@ func TestTheCratesOfARustBinary(t *testing.T) {
 	tree := "sealab-bridge v0.1.0 (/src/bridge)\nring v0.17.0\nlibc v0.2.0\nring v0.17.0 (*)\n\n"
 	metadata := `{"packages":[
 		{"name":"sealab-bridge","version":"0.1.0","source":null,"manifest_path":"/src/bridge/Cargo.toml","license_file":null},
-		{"name":"ring","version":"0.17.0","source":"registry+x","manifest_path":"/c/ring-0.17.0/Cargo.toml","license_file":"terms.txt"},
+		{"name":"ring","version":"0.17.0","source":"registry+x","manifest_path":"/c/ring-0.17.0/Cargo.toml","license_file":"terms.txt","license":"MIT OR ISC"},
 		{"name":"libc","version":"0.2.0","source":"registry+x","manifest_path":"/c/libc-0.2.0/Cargo.toml","license_file":null},
 		{"name":"cc","version":"1.0.0","source":"registry+x","manifest_path":"/c/cc-1.0.0/Cargo.toml","license_file":null}]}`
 	lock := "version = 4\n\n[[package]]\nname = \"libc\"\nversion = \"0.2.0\"\nchecksum = \"11\"\n\n" +
 		"[[package]]\nname = \"ring\"\nversion = \"0.17.0\"\nchecksum = \"22\"\ndependencies = [\n \"libc\",\n]\n"
 	want := []dep{
 		{Kind: "crate", Name: "libc", Version: "0.2.0", Sum: "sha256:11", Dir: "/c/libc-0.2.0"},
-		{Kind: "crate", Name: "ring", Version: "0.17.0", Sum: "sha256:22", Dir: "/c/ring-0.17.0", LicenseFile: "terms.txt"},
+		{Kind: "crate", Name: "ring", Version: "0.17.0", Sum: "sha256:22", Dir: "/c/ring-0.17.0", License: "MIT OR ISC", LicenseFile: "terms.txt"},
 	}
 	got, err := crateDeps([]byte(tree), []byte(metadata), []byte(lock))
 	if err != nil || !slices.Equal(got, want) {
@@ -359,6 +390,21 @@ func TestTheCratesOfARustBinary(t *testing.T) {
 	if _, err := crateDeps([]byte("other v1.0.0\n"), []byte(metadata), []byte(lock)); err == nil || !strings.Contains(err.Error(), "other 1.0.0") {
 		t.Errorf("a crate that the metadata lacks: got %v", err)
 	}
+}
+
+// The LGPL asks for its text beside the copyright of glibc.
+func TestTheToolchainsHoldTheLicensesOfGlibc(t *testing.T) {
+	// The directory has no program, so gather fails, with the toolchains there.
+	in, _ := gather(t.TempDir(), "", "go", "rust", "musl", []string{"copyright", "lgpl"})
+	for _, tool := range in.Toolchains {
+		if tool.Name == "glibc" {
+			if !slices.Equal(tool.Files, []string{"copyright", "lgpl"}) {
+				t.Errorf("got %q", tool.Files)
+			}
+			return
+		}
+	}
+	t.Error("no glibc")
 }
 
 // The version of a release is that of the commit that Go stamped, and a tree

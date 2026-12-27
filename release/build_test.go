@@ -17,8 +17,9 @@ echo "${0##*/} CGO_ENABLED=${CGO_ENABLED-} CC=${CC-} $*" >> "$CALLS"
 if [ "${0##*/} $1" = "cargo build" ]; then
 	for manifest; do :; done
 	dir=${manifest%/Cargo.toml}
-	mkdir -p "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release"
-	touch "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/sealab-${dir##*/}"
+	mkdir -p "$CARGO_TARGET_DIR/$6/release"
+	touch "$CARGO_TARGET_DIR/$6/release/sealab-${dir##*/}"
+	echo "flags of ${dir##*/}: $RUSTFLAGS" >> "$CALLS"
 fi
 `
 
@@ -196,10 +197,18 @@ func TestBuildCompilesEachProgram(t *testing.T) {
 		line(t, calls, "go CGO_ENABLED=0 ", " build -trimpath -buildvcs=true ", "./cmd/"+name+" ")
 	}
 	line(t, calls, "go CGO_ENABLED=1 CC=musl-gcc build -trimpath -buildvcs=true ", "-extldflags -static", "./cmd/sealab-svc-telemetry ")
-	for _, dir := range []string{"tether", "bridge"} {
-		line(t, calls, "cargo ", " build --release --locked --offline --target x86_64-unknown-linux-musl ", dir+"/Cargo.toml")
+	for dir, target := range map[string]string{"tether": "x86_64-unknown-linux-gnu", "bridge": "x86_64-unknown-linux-musl"} {
+		line(t, calls, "cargo ", " build --release --locked --offline --target "+target+" ", dir+"/Cargo.toml")
 	}
-	line(t, calls, "go ", " run ./release/pack ")
+	// The musl target is static by itself, and that of glibc is not.
+	if !strings.Contains(line(t, calls, "flags of tether: "), "-C target-feature=+crt-static") {
+		t.Errorf("sealab-tether is not static:\n%s", calls)
+	}
+	if strings.Contains(line(t, calls, "flags of bridge: "), "crt-static") {
+		t.Errorf("the flag of sealab-tether goes to sealab-bridge too:\n%s", calls)
+	}
+	line(t, calls, "go ", " run ./release/pack ", " -musl /usr/share/doc/musl/copyright ",
+		" -glibc /usr/share/doc/libc6-dev/copyright ", " -lgpl /usr/share/common-licenses/LGPL-2.1 ")
 
 	// The word is a variable of the linker, which drops a -X that names none.
 	// So build sealab with the flag of the release and ask it.
