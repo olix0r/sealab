@@ -163,7 +163,7 @@ A tag of the same name makes the release, and an agent makes no tag.
 
 ## A build with Nix
 
-`flake.nix` gives its packages for `x86_64-linux` and `aarch64-linux`, and `sealab` is the default package.
+`flake.nix` gives its packages for `x86_64-linux` and `aarch64-linux`.
 Nobody has built the packages for `aarch64-linux`, and no test runs on that platform.
 The flake needs Nix with the features `nix-command` and `flakes`.
 On `x86_64-linux`, `sealab.tests.nixos` is the test of NixOS.
@@ -174,7 +174,10 @@ nix run . -- help
 ```
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
-The package holds the binary and the link `git-remote-sealab`.
+The package `sealab` holds the binary and the link `git-remote-sealab`.
+The default package is a whole install, as an archive of a release holds it, for a profile (`docs/reference/install.md`, "With a profile"), so `nix run` of it builds all of that first.
+It holds `bin/sealab`, `bin/sealab-tether`, `bin/sealab-bridge`, `bin/git-remote-sealab`, and `sealab.oci.tar` and `telemetry.oci.tar` in `share/sealab/VERSION`, where VERSION is what `sealab version` of that build prints.
+The two files are OCI archives of the images of the packages `sealab-image` and `svc-telemetry-image`, with the names `localhost/sealab:VERSION` and `localhost/sealab-svc-telemetry:VERSION`.
 The package `sealab-tether` holds the program that writes the log of each task and makes the network of a task with tethers, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Tethers").
 It is a dynamic binary from `tether/` alone, and its build runs the tests of `tether/` (see "sealab-tether").
 

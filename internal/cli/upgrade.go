@@ -25,8 +25,9 @@ const upgradeSteps = `# Upgrade sealab
 
 An installed binary does not know the changes of a newer one: get the new one, and ask that one.
 On the host, as the user of sealab, do these steps.
-The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + ` for the steps with Nix.
-For ` + "`go`" + `, take "From the files of a release" when the first line of ` + "`~/.config/containers/systemd/sealab-linker.container`" + ` says that ` + "`sealab host install`" + ` wrote it, and else "By hand".
+The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + ` or ` + "`go`" + `.
+When the first line of ` + "`~/.config/containers/systemd/sealab-linker.container`" + ` says that ` + "`sealab host install`" + ` wrote it, take "From a Nix profile" for ` + "`nix`" + `, and "From the files of a release" for ` + "`go`" + `.
+Else take "With Nix", for ` + "`nix`" + `, and "By hand" for ` + "`go`" + `.
 
 Before you change anything:
 
@@ -58,6 +59,10 @@ For an install of ` + "`sealab host install`" + `.
 5. Do "The daemons", below, and what is left of the Do parts.
 
 A step back: first run the newer ` + "`sealab skill upgrade - < FILE`" + ` with the older list, and do its Going back parts, from the newest to the oldest. Then run ` + "`sh install.sh --version OLD`" + ` and ` + "`sealab host install`" + `. Before you get a version with no ` + "`sealab host install`" + `, run ` + "`sealab host uninstall`" + `.
+
+## From a Nix profile
+
+Take the steps of "From the files of a release", with ` + "`nix profile upgrade sealab`" + ` as step 2, and ` + "`nix profile rollback`" + ` for each ` + "`sh install.sh --version OLD`" + `. A rollback takes back the last change of the whole profile: look at ` + "`nix profile history`" + ` first.
 
 ## By hand
 
@@ -151,7 +156,7 @@ func upgradeEntries(run *version.Build, err error, own version.Build, changes st
 // a merge can put a newer entry below the heading of an older one.
 const exactWay = "The exact way is `-`, with the list of the installed binary: " +
 	"`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -` with Nix, " +
-	"`sealab skill upgrade - < FILE` from the files of a release, and by hand `bin/sealab skill upgrade - < FILE`, " +
+	"`sealab skill upgrade - < FILE` from the files of a release and from a Nix profile, and by hand `bin/sealab skill upgrade - < FILE`, " +
 	"with the FILE that `sealab skill changes > FILE` wrote before the new binary took the place of the old one.\n"
 
 // writeList says how a reader who kept no list gets that of commit.

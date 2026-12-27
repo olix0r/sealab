@@ -293,6 +293,31 @@ The words stay after a restart and a reboot, and a build of an image under the s
 
 ## Install with Nix
 
+Nix installs sealab with the module `services.sealab`, or with a profile.
+Take the module for a host whose configuration Nix states, and else the profile.
+Do not take both: `sealab host install` refuses a host where the module runs sealab.
+
+### With a profile
+
+The host needs the first three lines of "What the host needs" and its line on `$XDG_STATE_HOME`, and Nix with the features `nix-command` and `flakes`.
+It needs no Go and no clone of the repository.
+`sealab host install` looks for the programs of the third line at those paths, so a host of NixOS takes the module.
+
+```
+nix profile add 'git+https://tangled.org/olix0r.net/sealab?ref=stable'
+sealab host install
+```
+
+The first command builds the programs and the images, and puts them in your profile.
+The second sets sealab up from them (`docs/reference/command-line.md`, "Setting a host up").
+The Runner's unit names `sealab-tether` by its path in the profile, which stays through an update.
+`nix run` gives no such path, so `sealab host install` refuses it.
+
+`nix profile upgrade sealab` and `sealab host install` update the install, and `sealab skill upgrade` gives the steps around them.
+To remove it, run `sealab host uninstall`, and then `nix profile remove sealab`.
+
+### With the module
+
 On a host with Nix, the module `services.sealab` of this repository's flake installs sealab for one user, with no build by hand.
 The flake has the module for home-manager, and for NixOS ("For an account of NixOS").
 The host needs the first three lines of "What the host needs" and its line on `$XDG_STATE_HOME`, and linger as in "Install".

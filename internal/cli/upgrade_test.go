@@ -505,3 +505,24 @@ func TestTheExactWayNamesEachWayToInstall(t *testing.T) {
 		}
 	}
 }
+
+// A build of Nix is that of the module or of a profile. The unit that "sealab
+// host install" wrote tells the two apart, and the steps for a profile update
+// it, not a flake.
+func TestTheTopicUpgradeGivesTheStepsForANixProfile(t *testing.T) {
+	if s := "When the first line of `~/.config/containers/systemd/sealab-linker.container` says that `sealab host install` wrote it, take \"From a Nix profile\" for `nix`"; !strings.Contains(upgradeSteps, s) {
+		t.Errorf("the topic lacks %q:\n%s", s, upgradeSteps)
+	}
+	_, part, _ := strings.Cut(upgradeSteps, "\n## From a Nix profile\n")
+	part, _, _ = strings.Cut(part, "\n## ")
+	if s := "Take the steps of \"From the files of a release\", with `nix profile upgrade sealab` as step 2, and `nix profile rollback` for each `sh install.sh --version OLD`."; !strings.Contains(part, s) {
+		t.Errorf("the part lacks %q:\n%s", s, part)
+	}
+	// Step 2 of those steps is the one that gets the new files.
+	if s := "\n2. Get the new files: "; !strings.Contains(upgradeSteps, s) {
+		t.Errorf("the topic lacks %q:\n%s", s, upgradeSteps)
+	}
+	if s := "`sealab skill upgrade - < FILE` from the files of a release and from a Nix profile"; !strings.Contains(exactWay, s) {
+		t.Errorf("the exact way lacks %q:\n%s", s, exactWay)
+	}
+}

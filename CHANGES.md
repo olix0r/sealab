@@ -21,8 +21,7 @@ It gives the root the word `sealab` for that tag when the root lacks the word.
 A word `sealab` that leads elsewhere stays as it is, and the command says where it leads.
 A task that runs keeps its image, and a task that starts later takes the image of the new version.
 It reports all checks that fail at once, before it changes anything.
-`--dry-run` makes the same checks, prints each step and changes nothing.
-`--no-telemetry` leaves the telemetry service out.
+`--dry-run` makes the same checks, prints each step and changes nothing, and `--no-telemetry` leaves the telemetry service out.
 `--images DIR` names the directory of the image archives, by default `../share/sealab/VERSION` from the real path of the binary.
 The same command of another version updates the install, or takes it back.
 When the new version does not answer in time, the command puts the old units and the tag back, starts the old units and ends with an error.
@@ -32,6 +31,7 @@ It refuses a unit file of one of its names that it did not write or that changed
 It refuses while a task of a realm runs, and names the realm.
 Wait for the task, or stop it with `sealab task stop`, and stop the daemon of a daemon's task with `sealab daemon stop`.
 `sealab skill upgrade` gives the steps of an update for such an install.
+The flake's default package holds the same files, so after `nix profile add 'git+https://tangled.org/olix0r.net/sealab?ref=stable'` the same command sets sealab up, and the Runner's unit names `sealab-tether` by its path in the profile, which stays through an update.
 
 ### Do
 
