@@ -122,6 +122,9 @@ func TestOOpensEachTaskInANewPane(t *testing.T) {
 	s.Behave(`[ "$1" = split ] && [ "$3" = ` + pane(3) + ` ] && exit 3`)
 	rune_(sim, 'o')
 	waitFor(t, "the third call", func() bool { return len(s.Calls()) == 3 })
+	// The realm idle holds ended tasks alone: e shows its line folded.
+	clickOn(t, sim, "idle/ +1")
+	key(sim, tcell.KeyRight, 0)
 	clickOn(t, sim, "tttt0004")
 	rune_(sim, 'o')
 	waitFor(t, "the fifth call", func() bool { return len(s.Calls()) == 5 })

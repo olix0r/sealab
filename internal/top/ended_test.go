@@ -102,6 +102,9 @@ func TestEShowsAndHidesTheEndedTasks(t *testing.T) {
 	waitFor(t, "no line of the ended task", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") })
 	key(sim, tcell.KeyRune, 'e')
 	wait(t, sim, "tttt0002", "exit")
+	// The realm idle holds ended tasks alone: its line folds them.
+	clickOn(t, sim, "idle/ +1")
+	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "tttt0004", "exit")
 	key(sim, tcell.KeyRune, 'e')
 	wait(t, sim, "2 ended")

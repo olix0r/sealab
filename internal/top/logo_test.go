@@ -47,6 +47,8 @@ func markView(t *testing.T, w, h, n int, state string) (*view, tcell.SimulationS
 		snap.tasks = append(snap.tasks, task{ID: fmt.Sprintf("tttt%04d", i), Realm: "team", Label: "work", State: state})
 	}
 	v.endedShown = true
+	// The tree grows with n: the realm does not fold when its tasks ended.
+	v.folded["realm team"] = false
 	v.update(snap, nil)
 	sim := initialized(w, h)
 	v.tree.SetRect(0, 0, w, h)

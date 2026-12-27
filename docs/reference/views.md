@@ -94,15 +94,24 @@ Right splits it into its two lines, and Left on the realm joins them again.
 The two lines also stand apart while the daemon or task is selected, while `e` shows the tasks that ended, and while a filter holds.
 When the task ends while the line is selected, the selection goes to the line of the task, which stays until the selection moves.
 With a REALM, the line of that realm shares its line with none, and the realms below it do.
-No other line is folded when the tree opens, and a fold stays, by the key of its line, while the view runs: also when tasks start and end below it and when the lines move.
-The tree opens unfolded, because it answers what runs; a trace opens folded, because it is long.
+The tree folds by itself each realm that has lines below it and in which nothing runs at any depth, the highest one that holds, so that it shows what runs and not the work that ended.
+Something runs in a realm while a task below it has not ended, and while a daemon is below it in any state: a person looks there for a daemon that waits or that failed.
+So a tree in which nothing runs shows its top level, and with a REALM the rule holds for the realms below it.
+Such a realm unfolds when a task starts or a daemon is made below it.
+It folds again 30 seconds after the last read that saw something run in it, so that the tree does not jump between the end of one task and the start of the next.
+A realm in which the view saw nothing run folds at once.
+A realm that holds the selected line does not fold by itself.
+A person's Left that folds a realm, and Right that unfolds it, take the place of this rule while the view runs.
+A Right that splits a shared line keeps the realm unfolded, and a Left that joins the lines again gives it back to the rule.
+No other line folds by itself.
+A person's fold stays, by the key of its line, while the view runs: also when tasks start and end below it and when the lines move.
 A fold goes when the realm comes to share its line with its one daemon or task.
 When the selected line goes into a fold, the line of the fold is selected.
 A folded line has `+N` after its name, the count of the lines that its fold hides of those that would show, so no task that ended while those are hidden.
 The line of a realm sums what is below it already.
 The line of a task counts its own calls alone, so a folded one counts the calls, the tokens and the models of the tasks in its fold too, and its own alone again when it unfolds.
 `/` does not change with a fold.
-A line that the filter finds shows, also below a fold, and with no filter the folds are as they were.
+A line that the filter finds shows, also below a fold, and with no filter the folds of a person are as they were.
 Esc clears the filter, and folds nothing.
 It keeps nothing between two runs, and it stops no task.
 It shows no content that a realm did not send: whether a realm sends prompts and tool output is its maker's choice, by the realm's environment.

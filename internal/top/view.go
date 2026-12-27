@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,12 @@ import (
 
 // pollEvery is the time between two reads of the lists and of Usage.
 var pollEvery = 2 * time.Second
+
+// foldAfter is how long a realm in which something ran stays open after the
+// last read that saw it run. The next task of a team starts some seconds
+// after the last one ends, and a tree that folds and unfolds in that gap
+// jumps.
+var foldAfter = 30 * time.Second
 
 const (
 	// drawEvery is the least time between two draws of a tree of spans: the
@@ -150,11 +157,16 @@ type view struct {
 	shown    []line
 	selected string
 	filterOn string
-	// folded holds the keys of the lines that the person folded, and
-	// hiddenBy the count of lines that each fold hides, as the last fill of
-	// the tree left them. realmID, when it is not empty, is the realm that
-	// the tree starts at, and gone says that the lists no longer hold it.
+	// folded holds the person's choice for each line that the person folded
+	// or unfolded: true for folded. idle holds the keys of the realms that
+	// fold with no choice, and busyAt the time of the last read that saw
+	// something run below a realm. hiddenBy is the count of lines that each
+	// fold hides, as the last fill of the tree left them. realmID, when it is
+	// not empty, is the realm that the tree starts at, and gone says that the
+	// lists no longer hold it.
 	folded map[string]bool
+	idle   map[string]bool
+	busyAt map[string]time.Time
 	// split holds the keys of the realms that the person split from the line
 	// of their one daemon or task.
 	split    map[string]bool
@@ -183,7 +195,7 @@ type cpuRead struct {
 }
 
 func newView(ctx context.Context, c *client) *view {
-	v := &view{ctx: ctx, c: c, every: pollEvery, app: tview.NewApplication(), folded: map[string]bool{}, split: map[string]bool{}}
+	v := &view{ctx: ctx, c: c, every: pollEvery, app: tview.NewApplication(), folded: map[string]bool{}, busyAt: map[string]time.Time{}, split: map[string]bool{}}
 	// A table is selectable only while it holds a line: tview's Table looks
 	// for a selectable row with no end when a key or a click moves the
 	// selection of a table whose rows are selectable and that has none but
@@ -332,10 +344,67 @@ func (v *view) update(snap *snapshot, err error) {
 		}
 		v.lastAll = v.all
 	}
+	v.rest(snap.at)
 	v.fillTree()
 	v.fillStatus()
 	v.logo.shape(v.work())
 	v.logo.work(v.running())
+}
+
+// rest sets v.idle from the lines of the read at the time at: the realms
+// below which nothing runs, and nothing ran for foldAfter. A realm that no
+// read saw run has nothing to wait for.
+func (v *view) rest(at time.Time) {
+	busy := busyRealms(v.all)
+	v.idle = map[string]bool{}
+	for _, l := range v.all {
+		if l.kind != realmLine {
+			continue
+		}
+		last, seen := v.busyAt[l.key]
+		switch {
+		case busy[l.key]:
+			v.busyAt[l.key] = at
+		case !seen || at.Sub(last) >= foldAfter:
+			v.idle[l.key] = true
+		}
+	}
+}
+
+// busyRealms returns the keys of the lines that have, at any depth below them,
+// a task that has not ended or a daemon in any state.
+func busyRealms(all []line) map[string]bool {
+	busy := map[string]bool{}
+	var above []line
+	for _, l := range all {
+		for len(above) > 0 && above[len(above)-1].depth >= l.depth {
+			above = above[:len(above)-1]
+		}
+		if l.kind == daemonLine || l.kind == taskLine && !l.ended() {
+			for _, a := range above {
+				busy[a.key] = true
+			}
+		}
+		above = append(above, l)
+	}
+	return busy
+}
+
+// folds returns the lines to fold: those that the person folded, and each
+// idle realm that the person did not unfold and that does not hold the
+// selected line.
+func (v *view) folds() map[string]bool {
+	folds := maps.Clone(v.folded)
+	holds := map[string]bool{}
+	for _, a := range linesAbove(v.all, v.selected) {
+		holds[a.key] = true
+	}
+	for key := range v.idle {
+		if _, chosen := v.folded[key]; !chosen && !holds[key] {
+			folds[key] = true
+		}
+	}
+	return folds
 }
 
 // works says that the line is of a task or a daemon that runs: the line of a
@@ -398,12 +467,12 @@ func (v *view) fillTree() {
 			// A fold of a joined line would hide nothing now, and a line of it
 			// later with no word on the screen.
 			for _, l := range base {
-				if l.one != nil {
+				if l.one != nil && v.folded[l.key] {
 					delete(v.folded, l.key)
 				}
 			}
 		}
-		v.shown, v.hiddenBy = withoutFolded(base, v.folded)
+		v.shown, v.hiddenBy = withoutFolded(base, v.folds())
 	}
 	v.filling = true
 	defer func() { v.filling = false }()
@@ -688,22 +757,28 @@ func joined(all []line, split map[string]bool, selected string) []line {
 // foldAbove returns the key of the outermost folded line above the line with
 // the key selected, or selected when no fold hides that line.
 func foldAbove(all []line, folded map[string]bool, selected string) string {
+	for _, a := range linesAbove(all, selected) {
+		if folded[a.key] && a.foldable() {
+			return a.key
+		}
+	}
+	return selected
+}
+
+// linesAbove returns the lines above the line with the key, the outermost
+// first, or none when all holds no such line.
+func linesAbove(all []line, key string) []line {
 	var above []line
 	for _, l := range all {
 		for len(above) > 0 && above[len(above)-1].depth >= l.depth {
 			above = above[:len(above)-1]
 		}
-		if l.key == selected {
-			for _, a := range above {
-				if folded[a.key] && a.foldable() {
-					return a.key
-				}
-			}
-			return selected
+		if l.key == key {
+			return above
 		}
 		above = append(above, l)
 	}
-	return selected
+	return nil
 }
 
 // withoutFolded returns the lines of all but those below a folded line, and
@@ -772,6 +847,9 @@ func (v *view) fold() {
 		v.fillStatus()
 		// A realm that holds more than one line now folds as any other.
 		if i = v.at(); v.shown[i].one != nil {
+			// The Left undoes the Right: the realm has no choice of the
+			// person any more.
+			delete(v.folded, l.key)
 			return
 		}
 	}
@@ -794,13 +872,13 @@ func (v *view) fold() {
 func (v *view) unfold() {
 	if l, ok := v.selectedLine(); ok && l.one != nil {
 		v.split[l.key] = true
-		delete(v.folded, l.key)
+		v.folded[l.key] = false
 		v.fillTree()
 		v.fillStatus()
 		return
 	}
-	if i := v.at(); i >= 0 && v.folded[v.shown[i].key] {
-		delete(v.folded, v.shown[i].key)
+	if i := v.at(); i >= 0 && (v.folded[v.shown[i].key] || v.hiddenBy[v.shown[i].key] > 0) {
+		v.folded[v.shown[i].key] = false
 		v.fillTree()
 		v.fillStatus()
 	}
