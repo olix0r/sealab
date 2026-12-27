@@ -47,6 +47,20 @@ type Dir struct {
 // directory to 0700: a socket of a service takes any scope that a caller
 // states, so the mode alone keeps another user of the host from every service.
 func OpenDir(path string) (*Dir, error) {
+	d, err := FindDir(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		return nil, fmt.Errorf("the directory of the host's services: %w", err)
+	}
+	return d, nil
+}
+
+// FindDir is OpenDir for a reader that changes nothing: it checks path as
+// OpenDir does, and leaves its mode. A program that serves the directory's
+// services uses OpenDir.
+func FindDir(path string) (*Dir, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fmt.Errorf("the directory of the host's services %q is not an absolute, clean path", path)
 	}
@@ -56,9 +70,6 @@ func OpenDir(path string) (*Dir, error) {
 	}
 	if !info.IsDir() {
 		return nil, fmt.Errorf("the directory of the host's services %s is not a directory, or is a link", path)
-	}
-	if err := os.Chmod(path, 0o700); err != nil {
-		return nil, fmt.Errorf("the directory of the host's services: %w", err)
 	}
 	return &Dir{path: path}, nil
 }

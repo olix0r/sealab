@@ -481,11 +481,16 @@ func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 		// A bind of the root has a way out: the line says what to type, with
 		// the path that the record holds.
 		if c.bind != "" {
-			for _, want := range []string{"install the sealab from before the update again", `"sealab realm unbind --bind ` + c.bind + `"`, "and update again"} {
+			for _, want := range []string{"with the Linker from before the update running", `"sealab realm unbind --bind ` + c.bind + `"`, "and then update again"} {
 				if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
 					t.Errorf("%s: the start fails with %q, want one line with %q", c.name, err, want)
 				}
 			}
+		}
+		// The check of a switch reads the directory of the services as it
+		// is, so another name alone leaves the old directory to refuse.
+		if c.service != "" && !strings.Contains(err.Error(), "remove the directory "+c.service+" from the directory of the host's services") {
+			t.Errorf("%s: the start fails with %q, with no way to take the old name away", c.name, err)
 		}
 		if after, _ := os.ReadFile(recordFile(f.l, rootRecordID)); string(after) != string(written) {
 			t.Errorf("%s: the record of the root changed to %s", c.name, after)

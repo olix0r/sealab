@@ -364,6 +364,9 @@ type Linker struct {
 	storeFault func(op, id string) error
 	restored   func(l *Linker, id string)
 	synced     func(path string)
+	// listed, when set, runs between the list of the state directory and the
+	// read of its records. Check sets it for a test.
+	listed func()
 	// drawID draws a new id: newID, or Config.drawID.
 	drawID func() string
 	// checked is Config.checked.

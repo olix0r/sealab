@@ -92,6 +92,16 @@ When it starts, it rebuilds its realms and tasks from these records, so a restar
 It serves each task as soon as it rebuilds it, and until the rebuild is whole, every call of `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume` answers `unavailable`, "sealab is restarting".
 `docs/reference/tasks.md`, "A task's end", says which commands ask again.
 
+`sealab linker --check` says whether the Linker of that binary can start with the records of this host, so that an operator asks a new binary before the restart.
+It reads the state directory and the directory of the host's services, at the places of `units/sealab-linker.container` or at those that `--state` and `--services` name.
+It runs the code of the start that reads (`Check` in `internal/linker/check.go`): it writes nothing, makes no directory, opens no socket, and asks neither the Linker that runs nor the Runner.
+The Linker that runs writes meanwhile, so a refusal counts when three reads, half a second apart, give it.
+At a refusal the command prints the line of the Linker, with the way out, and its status is 1.
+When the check cannot run, as with no right to read, it says so, and its status is 0.
+A record that the start holds is no refusal, because the Linker starts.
+The check does not see what a start meets after its reads: a Runner that does not list its tasks, a directory that cannot be made or changed, and a socket that cannot be bound.
+No refusal of a record needs the Runner: the start asks the Runner before it checks the realms, and a realm that fails a check is held.
+
 ## The caps of the Linker
 
 The Linker caps the live realms and tasks and the starts in flight: `sealab linker --max-realms` (default 128) and `--max-starts` (default 8).

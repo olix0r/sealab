@@ -65,7 +65,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv
 	case "runner":
 		err = runRunner(rest, stdout, stderr)
 	case "linker":
-		err = runLinker(rest, stdout, stderr)
+		err = runLinker(rest, stdout, stderr, getenv)
 	case "version":
 		return runVersion(rest, stdout, stderr)
 	case "skill":
@@ -215,12 +215,18 @@ type linkerFlags struct {
 	// runner is the Runner's socket, which serves both of its services.
 	runner                         string
 	maxRealms, maxStarts, maxConns int
+	// check asks whether a Linker can start over state and services, in
+	// place of a start.
+	check bool
 }
 
-func runLinker(args []string, stdout, stderr io.Writer) error {
+func runLinker(args []string, stdout, stderr io.Writer, getenv Getenv) error {
 	f, err := parseLinker(args, stdout, stderr)
 	if err != nil {
 		return err
+	}
+	if f.check {
+		return runCheck(f, stdout, stderr, getenv)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	ctx, stop := signalContext()
@@ -245,8 +251,15 @@ func parseLinker(args []string, stdout, stderr io.Writer) (linkerFlags, error) {
 	fs.IntVar(&f.maxRealms, "max-realms", linker.DefaultMaxRealms, "the greatest number of live realms and tasks, below the root; a New, a Run or a Spawn past it is refused; at most "+strconv.Itoa(runner.MaxListTasks-linker.DefaultMaxEnded))
 	fs.IntVar(&f.maxStarts, "max-starts", linker.DefaultMaxStarts, "the greatest number of starts in flight; a New, a Run or a Spawn past it is refused")
 	fs.IntVar(&f.maxConns, "max-connections", linker.DefaultMaxConnections, "the greatest number of open connections to one realm socket, the root's included, counted for each realm apart; a connection past it gets unavailable and is closed")
+	fs.BoolVar(&f.check, "check", false, "start nothing: say whether a Linker of this binary can start with the records and the services of this host, and change nothing. --state and --services name other places than those of the units, and the command needs no other flag. The status is 1 when it cannot start, and 0 also when the check cannot run, which it then says")
 	if err := parse(fs, args, stdout); err != nil {
 		return f, err
+	}
+	if f.check {
+		if fs.NArg() != 0 {
+			return f, errors.New("linker --check takes no argument")
+		}
+		return f, nil
 	}
 	if f.maxRealms < 1 || f.maxStarts < 1 || f.maxConns < 1 {
 		return f, errors.New("linker needs --max-realms, --max-starts and --max-connections of 1 or more")

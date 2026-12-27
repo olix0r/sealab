@@ -49,7 +49,7 @@ In the checkout, whose ` + "`docs/reference/install.md`" + ` has each build.
 
 1. Write down the commit of the checkout, and the first heading of ` + "`sealab skill changes`" + `: the build replaces a ` + "`bin/sealab`" + ` that ` + "`PATH`" + ` links to.
 2. Get the new code with ` + "`git pull`" + `, and build the binary: ` + "`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`" + `.
-3. Run ` + "`bin/sealab skill upgrade`" + `, and do what a Do part asks for before the restart.
+3. Run ` + "`bin/sealab skill upgrade`" + `, and do what a Do part asks for before the restart. Then run ` + "`bin/sealab linker --check`" + `: at an error, do not restart, and take the way out that its line gives, with the binary that runs.
 4. Build the images again: ` + "`localhost/sealab:dev`" + `, which the two units run, ` + "`localhost/sealab-base:dev`" + `, and each other that ` + "`podman images`" + ` lists and you built.
 5. Copy ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, and put back what you had added to them, such as ` + "`--sealab-tether PATH`" + `.
 6. Print the unit of each service of the host again with ` + "`bin/sealab host unit`" + ` and the options of its install. Keep the old unit until the new one runs: it shows the image, the secret and the network.

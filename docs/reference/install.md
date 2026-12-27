@@ -674,14 +674,16 @@ Do each Do part at the step that it names, from the oldest to the newest.
 
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
 When `CHANGES.md` says so, build `sealab-tether` again with the command of "Tethers".
-Then copy the units again and restart them:
+Then ask the new binary whether its Linker can start, copy the units again and restart them:
 
 ```
+bin/sealab linker --check
 cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user restart sealab-runner sealab-linker
 ```
 
+At an error of the first command, run none of the others, and take the way out that its line gives, with the Linker that runs.
 The copy drops a `--sealab-tether PATH` that you added to `sealab-runner.container` ("Tethers"): add it again before the reload.
 
 Then compare the build of your command with the build of the Linker that runs:

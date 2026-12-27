@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -242,6 +243,12 @@ func commandFault(t *testing.T, line string) string {
 		}
 		if code, out, errb := run(words[1:]...); code != 0 || out == "" {
 			return fmt.Sprintf("exit %d, %q", code, errb)
+		}
+		return ""
+	}
+	if words[1] == "linker" {
+		if _, err := parseLinker(words[2:], io.Discard, io.Discard); err != nil {
+			return fmt.Sprintf("it does not parse: %v", err)
 		}
 		return ""
 	}

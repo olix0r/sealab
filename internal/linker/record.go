@@ -239,12 +239,20 @@ type record struct {
 	CronSince time.Time `json:"cron_since,omitzero"`
 }
 
+// absState is the check of stateDir that reads no file: Check runs it too.
+func absState(state string) error {
+	if !filepath.IsAbs(state) {
+		return fmt.Errorf("the state directory %q is not an absolute path", state)
+	}
+	return nil
+}
+
 // stateDir checks the state directory, makes it when it is absent, and sets
 // its mode to 0700. A record names the services that a realm holds, and only
 // the host user reads it.
 func stateDir(state, realms string) (string, error) {
-	if !filepath.IsAbs(state) {
-		return "", fmt.Errorf("the state directory %q is not an absolute path", state)
+	if err := absState(state); err != nil {
+		return "", err
 	}
 	state = filepath.Clean(state)
 	// A task sees its realm directory, and restore removes a realm
@@ -368,13 +376,18 @@ func (l *Linker) removeRecord(id string) error {
 // readRecords reads the state directory. It returns the records that it can
 // read, by id, and the ids of the records that do not parse, in order. An
 // error of I/O fails it, and the start with it, so that systemd starts the
-// Linker again: the error may pass, and the record is not changed. It removes
-// the temporary files of writes that a crash cut short, and leaves any file
-// that is not a record.
-func (l *Linker) readRecords() (map[string]record, []string, error) {
+// Linker again: the error may pass, and the record is not changed. With
+// tidy, it removes the temporary files of writes that a crash cut short. Only
+// the Linker that owns the directory tidies: in another process, such a file
+// can be the write of the Linker that runs. It leaves any file that is not a
+// record.
+func (l *Linker) readRecords(tidy bool) (map[string]record, []string, error) {
 	entries, err := os.ReadDir(l.state)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the state directory: %w", err)
+	}
+	if l.listed != nil {
+		l.listed()
 	}
 	recs := map[string]record{}
 	var unreadable []string
@@ -387,7 +400,9 @@ func (l *Linker) readRecords() (map[string]record, []string, error) {
 		if strings.HasPrefix(name, ".") {
 			// The write did not reach its rename, so its New or Run never
 			// called the Runner.
-			os.Remove(filepath.Join(l.state, name))
+			if tidy {
+				os.Remove(filepath.Join(l.state, name))
+			}
 			continue
 		}
 		id, ok := strings.CutSuffix(name, recordSuffix)
@@ -493,7 +508,7 @@ func parseRecord(data []byte, id string) (record, error) {
 // nothing, so that the next start can try again. With no records it asks
 // once, and a search in the background asks again; see sweep.
 func (l *Linker) restore() error {
-	recs, unreadable, err := l.readRecords()
+	recs, unreadable, err := l.readRecords(true)
 	if err != nil {
 		return err
 	}
@@ -790,20 +805,35 @@ func (l *Linker) restore() error {
 // name and holds no word and no tether, the record stays, and the operator decides. An error of I/O fails the
 // start.
 func (l *Linker) restoreRoot() error {
+	r, bound, w, err := l.readRoot()
+	if err != nil || r == nil {
+		return err
+	}
+	l.rootRec = *r
+	l.root.held.store(bound, w)
+	return nil
+}
+
+// readRoot is what restoreRoot reads and checks, and it changes nothing on the
+// disk: Check runs it too. It returns a nil record when there is no record,
+// or one that is held.
+func (l *Linker) readRoot() (*record, map[string]paths.Bind, heldWords, error) {
+	var none heldWords
+	fail := func(err error) (*record, map[string]paths.Bind, heldWords, error) { return nil, nil, none, err }
 	// A realm can hold such a name from the root, and would now reach the
 	// system's set of that name in its place.
 	if names, err := l.host.Names(); err == nil {
 		for _, name := range names {
 			if systemSet(name) {
-				return fmt.Errorf("the host has a service %s, and this Linker holds /%s for the system: give the service another name, and every record stays", name, name)
+				return fail(fmt.Errorf("the host has a service %s, and this Linker holds /%s for the system: every record stays; give the service another name, and remove the directory %s from the directory of the host's services", name, name, name))
 			}
 		}
 	}
 	data, err := os.ReadFile(l.recordPath(rootRecordID))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return fail(nil)
 	} else if err != nil {
-		return fmt.Errorf("the record of the root cannot be read, and every record stays: %w", err)
+		return fail(fmt.Errorf("the record of the root cannot be read, and every record stays: %w", err))
 	}
 	var r record
 	var bound map[string]paths.Bind
@@ -816,7 +846,7 @@ func (l *Linker) restoreRoot() error {
 		// services the path then led to, that realm would reach the wrong
 		// one, so the start fails and no record changes.
 		if key, meets := meetsSystem(name); err == nil && meets {
-			return fmt.Errorf("the record of the root binds /%s, which meets /%s: this Linker holds that path for the system, and every record stays; install the sealab from before the update again, run \"sealab realm unbind --bind /%s\", and update again", name, key, name)
+			return fail(fmt.Errorf("the record of the root binds /%s, which meets /%s: this Linker holds that path for the system, and every record stays; with the Linker from before the update running, run \"sealab realm unbind --bind /%s\", and then update again", name, key, name))
 		}
 	}
 	for name, to := range r.Own {
@@ -835,12 +865,10 @@ func (l *Linker) restoreRoot() error {
 	if err != nil {
 		l.log.Error("held: the record of the root does not restore, so the root binds no name and holds no word and no tether; the record stays", slog.Any("error", err))
 		l.rootHeld = true
-		return nil
+		return fail(nil)
 	}
 	r.Tethers = w.tethers
-	l.rootRec = r
-	l.root.held.store(bound, w)
-	return nil
+	return &r, bound, w, nil
 }
 
 // afterRestore runs the hook of Config.restored, if a test set one.

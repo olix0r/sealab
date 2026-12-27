@@ -18,10 +18,22 @@ Ask the new binary, before you install it: an installed binary does not know the
 When the topic cannot know which entries are newer, it says so, and leaves none out.
 Between two headings of a version it cannot know, unless the build that runs is its own.
 `sealab skill changes` still prints the whole file.
+`sealab linker --check` says whether the Linker of that binary can start with the records and the services of this host.
+It changes nothing, asks neither the Linker that runs nor the Runner, and prints no value of a variable, an attribute or an argument.
+On a refusal it prints the line of the Linker, with the way out, and its status is not 0.
+A check that cannot run says so, and its status is 0.
+It does not see what a start meets after its reads, such as a Runner that does not list its tasks.
+
+### Do
+
+`sealab skill setup` refuses to replace the skill that an older binary wrote.
+If you ran it, remove that file, and run `sealab skill setup` of the new binary.
+With `services.sealab.skill` stated, the module of home-manager places the skill at a switch, and you do neither.
+Without Nix, run `bin/sealab linker --check` with the new binary before the restart.
 
 ### Going back
 
-An older `sealab` has no topic `upgrade`: read the Going back parts with the newer binary before you leave it.
+An older `sealab` has neither the topic nor the check: read the Going back parts with the newer binary before you leave it.
 
 ## 2026-12-27: `agy` can call for an image through sealab
 

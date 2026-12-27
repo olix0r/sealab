@@ -191,7 +191,7 @@ What each value is depends on the build:
   A failure of one realm does not stop the others: in text mode, standard error names the realm, and the status is 1 at the end.
   `realm remove` with several NAMEs first checks each with `Show`, and removes nothing when a check fails.
   One removal takes a realm and each realm below it that the command names.
-- In text mode, the CLI writes `sealab: CODE: MESSAGE` to standard error.
+- In text mode, the CLI writes `sealab: CODE: MESSAGE` to standard error, but `sealab linker --check` writes a refusal, and why it cannot run, as `sealab: MESSAGE`, with no code.
   It puts `?` in the place of each control character, format character and separator of lines in `CODE` and `MESSAGE`.
   In text mode, a misuse (status 2) prints the error line, an empty line, `Usage:`, and the usage from the command's help.
   A misuse of `sealab skill` prints only the error line.
@@ -233,5 +233,6 @@ It takes no `--realm`.
 `service` is the generic layer: it knows no service, and renders what a socket describes.
 
 The commands `sealab runner` and `sealab linker` run the system's own parts in their units (see `docs/reference/install.md`, "Install").
+`sealab linker --check` starts nothing: it says whether the Linker can start (see `docs/reference/host.md`, "The records of the Linker").
 The binary under the name `sealab-proxy` is the entry wrapper of an image (see `docs/reference/agents.md`, "The proxy").
 `sealab --help` and the guide of `sealab skill` name neither the runner commands nor `sealab-proxy`.

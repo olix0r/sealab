@@ -134,6 +134,7 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"the first heading of `sealab skill changes`",
 		"`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`",
 		"`bin/sealab skill upgrade`",
+		"`bin/sealab linker --check`",
 		"A step back",
 	} {
 		i := strings.Index(text[at:], s)
