@@ -143,3 +143,8 @@ func TestTheTailStopsAfterTheCountOfLines(t *testing.T) {
 		}
 	}
 }
+
+// tail is tailOf of the entries of r.
+func tail(r io.Reader, limit, lines int64) (data []byte, cursor string, err error) {
+	return tailOf(newEntryReader(r), limit, lines)
+}

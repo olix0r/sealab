@@ -574,25 +574,17 @@ func (e *events) moveLocked(p service.RealmPath, t *tracked, state string, exitC
 	e.appendLocked(p, t.label, state, exitCode, reason)
 }
 
-// reconcile compares what the log knows of each realm's task with the units
-// that systemd lists, and makes the events of what changed unseen. On the
+// reconcileSince compares what the log knows of each realm's task with the
+// units that systemd lists, and makes the events of what changed unseen. On the
 // first reconcile of a Runner it makes none: nobody holds a cursor yet. Each
 // task that the log knew and that is now gone with its slice was removed: it
 // makes the event removed, and, when the log knew it to be live, a loss
 // before it for its end, which is not known. A reader in whose scope a loss
 // falls counts it as dropped.
 //
-// The units must come from a listing that began after now; see
-// reconcileSince.
-func (e *events) reconcile(units []Unit, first bool) {
-	since := e.enter()
-	defer e.leave()
-	e.reconcileSince(units, first, since)
-}
-
-// reconcileSince is reconcile of units that a reading listed after it entered
-// at since. A slice with no unit that a Start made during the reading is a
-// task that is starting; see startingLocked.
+// The units come from a listing that began after the reading entered at since.
+// A slice with no unit that a Start made during the reading is a task that is
+// starting; see startingLocked.
 //
 // It holds the lock throughout, so that a Wait sees all of it or none.
 func (e *events) reconcileSince(units []Unit, first bool, since uint64) {

@@ -128,24 +128,19 @@ func (e *entryReader) next() (journalEntry, error) {
 	}
 }
 
-// tail reads the entries of r, which are the newest first as
+// tailOf reads the entries of er, which are the newest first as
 // "journalctl --reverse" prints them, and takes them until the next one would
 // take the total of bytes past limit. It returns the bytes of the entries that
 // it took in the order of the journal, oldest first, and the cursor of the
-// newest entry that r gave, taken or not: an entry that is too large for the
+// newest entry that er gave, taken or not: an entry that is too large for the
 // limit is still the end of the log, and a follow that starts after the tail
-// starts after it. The cursor is empty when r gave no entry. The tail may begin
+// starts after it. The cursor is empty when er gave no entry. The tail may begin
 // inside a long line, as the entry that it stops before may be a part of one.
 //
-// When lines is above 0, tail also stops before a non-part entry once it has
+// When lines is above 0, tailOf also stops before a non-part entry once it has
 // taken that many non-part entries, each the end of a line. A part that
-// follows in this order is the beginning of a line that tail took, so it
+// follows in this order is the beginning of a line that tailOf took, so it
 // comes whole. A lines of 0 sets no bound on lines.
-func tail(r io.Reader, limit, lines int64) (data []byte, cursor string, err error) {
-	return tailOf(newEntryReader(r), limit, lines)
-}
-
-// tailOf is tail of the entries that er gives.
 func tailOf(er *entryReader, limit, lines int64) (data []byte, cursor string, err error) {
 	var parts [][]byte
 	total, taken := int64(0), int64(0)

@@ -488,3 +488,10 @@ func TestAnInactiveUnitBeforeItsStartIsNoEnd(t *testing.T) {
 		t.Fatalf("Get gives %s", show(task))
 	}
 }
+
+// reconcile is reconcileSince of units listed now.
+func (e *events) reconcile(units []Unit, first bool) {
+	since := e.enter()
+	defer e.leave()
+	e.reconcileSince(units, first, since)
+}
