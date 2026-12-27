@@ -164,13 +164,11 @@ func (m *Realm) view(ref string) (*Realm, []string, bool) {
 func (l *Linker) walkLocked(x *child, realms []string) (*child, int) {
 	all := l.allLocked()
 	for i, part := range realms {
-		below := slices.IndexFunc(all, func(d *child) bool {
-			return d.isRealm() && d.parent == x && !d.closing && d.part == part
-		})
-		if below < 0 {
+		d := below(all, x, part)
+		if d == nil {
 			return x, i
 		}
-		x = all[below]
+		x = d
 	}
 	return x, len(realms)
 }

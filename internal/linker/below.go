@@ -241,10 +241,9 @@ func (l *Linker) missesLocked(r route) bool {
 // holdsLocal reports whether the local path of the right side to leads from
 // the realm c, or from the root for a nil c, to a server or to a set.
 func (l *Linker) holdsLocal(c *child, to string) bool {
-	parts := strings.Split(strings.TrimPrefix(to, localPrefix), "/")
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.leadLocked(c, parts, len(parts), len(parts), false).whole()
+	return l.offers(c, strings.TrimPrefix(to, localPrefix), false)
 }
 
 // holds reports whether the source c, or the root for a nil c, holds the right
