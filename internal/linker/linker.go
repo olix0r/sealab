@@ -685,65 +685,23 @@ func New(cfg Config) (*Linker, error) {
 		watched:   make(chan struct{}),
 		restoring: true,
 
-		callTimeout:  callTimeout,
-		stopTimeout:  stopCallTimeout,
-		restoreWait:  restoreWait,
-		restoreRetry: restoreRetry,
-		retryFirst:   defaultRetryFirst,
-		retryMax:     defaultRetryMax,
-		maxRealms:    DefaultMaxRealms,
-		maxStarts:    DefaultMaxStarts,
-		maxEnded:     DefaultMaxEnded,
-		maxConns:     DefaultMaxConnections,
-		maxOwned:     maxOwnedVolumes,
-		still:        stillTimeout,
-		waitHold:     waitHold,
-		watchPause:   watchPause,
-	}
-	if cfg.waitHold > 0 {
-		l.waitHold = cfg.waitHold
-	}
-	if cfg.watchPause > 0 {
-		l.watchPause = cfg.watchPause
-	}
-	if cfg.MaxRealms > 0 {
-		l.maxRealms = cfg.MaxRealms
-	}
-	if cfg.MaxStarts > 0 {
-		l.maxStarts = cfg.MaxStarts
-	}
-	if cfg.MaxEnded > 0 {
-		l.maxEnded = cfg.MaxEnded
+		callTimeout:  above0(cfg.callTimeout, callTimeout),
+		stopTimeout:  above0(cfg.stopTimeout, stopCallTimeout),
+		restoreWait:  above0(cfg.restoreWait, restoreWait),
+		restoreRetry: above0(cfg.restoreRetry, restoreRetry),
+		retryFirst:   above0(cfg.retryFirst, defaultRetryFirst),
+		retryMax:     above0(cfg.retryMax, defaultRetryMax),
+		maxRealms:    above0(cfg.MaxRealms, DefaultMaxRealms),
+		maxStarts:    above0(cfg.MaxStarts, DefaultMaxStarts),
+		maxEnded:     above0(cfg.MaxEnded, DefaultMaxEnded),
+		maxConns:     above0(cfg.MaxConnections, DefaultMaxConnections),
+		maxOwned:     above0(cfg.maxOwned, maxOwnedVolumes),
+		still:        above0(cfg.stillTimeout, stillTimeout),
+		waitHold:     above0(cfg.waitHold, waitHold),
+		watchPause:   above0(cfg.watchPause, watchPause),
 	}
 	if l.maxRealms+l.maxEnded > runner.MaxListTasks {
 		return nil, fmt.Errorf("linker: a cap of %d live realms and tasks with %d ended tasks passes the %d tasks that the Runner lists; the greatest cap is %d", l.maxRealms, l.maxEnded, runner.MaxListTasks, runner.MaxListTasks-l.maxEnded)
-	}
-	if cfg.MaxConnections > 0 {
-		l.maxConns = cfg.MaxConnections
-	}
-	if cfg.maxOwned > 0 {
-		l.maxOwned = cfg.maxOwned
-	}
-	if cfg.stillTimeout > 0 {
-		l.still = cfg.stillTimeout
-	}
-	if cfg.retryFirst > 0 {
-		l.retryFirst = cfg.retryFirst
-	}
-	if cfg.retryMax > 0 {
-		l.retryMax = cfg.retryMax
-	}
-	if cfg.callTimeout > 0 {
-		l.callTimeout = cfg.callTimeout
-	}
-	if cfg.stopTimeout > 0 {
-		l.stopTimeout = cfg.stopTimeout
-	}
-	if cfg.restoreWait > 0 {
-		l.restoreWait = cfg.restoreWait
-	}
-	if cfg.restoreRetry > 0 {
-		l.restoreRetry = cfg.restoreRetry
 	}
 	l.storeFault = cfg.storeFault
 	l.restored = cfg.restored
@@ -790,6 +748,14 @@ func New(cfg Config) (*Linker, error) {
 // Root returns the handler of the root realm. Serve it with NewServer on a
 // listener from Listener.
 func (l *Linker) Root() http.Handler { return l.root }
+
+// above0 returns n, a setting, or its default when n is not above 0.
+func above0[T int | time.Duration](n, otherwise T) T {
+	if n > 0 {
+		return n
+	}
+	return otherwise
+}
 
 // noHost is a host with no service.
 type noHost struct{}
