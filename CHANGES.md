@@ -31,7 +31,7 @@ It refuses a unit file of one of its names that it did not write or that changed
 It refuses while a task of a realm runs, and names the realm.
 Wait for the task, or stop it with `sealab task stop`, and stop the daemon of a daemon's task with `sealab daemon stop`.
 `sealab skill upgrade` gives the steps of an update for such an install.
-The flake's default package holds the same files, so after `nix profile add 'git+https://tangled.org/olix0r.net/sealab?ref=stable'` the same command sets sealab up, and the Runner's unit names `sealab-tether` by its path in the profile, which stays through an update.
+The flake's default package holds the same files, so after `nix profile add github:olix0r/sealab/stable` the same command sets sealab up, and the Runner's unit names `sealab-tether` by its path in the profile, which stays through an update.
 
 ### Do
 

@@ -515,7 +515,7 @@ func TestTheTopicUpgradeGivesTheStepsForANixProfile(t *testing.T) {
 	}
 	_, part, _ := strings.Cut(upgradeSteps, "\n## From a Nix profile\n")
 	part, _, _ = strings.Cut(part, "\n## ")
-	if s := "Take the steps of \"From the files of a release\", with `nix profile upgrade sealab` as step 2, and `nix profile rollback` for each `sh install.sh --version OLD`."; !strings.Contains(part, s) {
+	if s := "Take the steps of \"From the files of a release\", with `nix profile upgrade --refresh sealab` as step 2, and `nix profile rollback` for each `sh install.sh --version OLD`."; !strings.Contains(part, s) {
 		t.Errorf("the part lacks %q:\n%s", s, part)
 	}
 	// Step 2 of those steps is the one that gets the new files.

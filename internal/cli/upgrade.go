@@ -62,7 +62,7 @@ A step back: first run the newer ` + "`sealab skill upgrade - < FILE`" + ` with 
 
 ## From a Nix profile
 
-Take the steps of "From the files of a release", with ` + "`nix profile upgrade sealab`" + ` as step 2, and ` + "`nix profile rollback`" + ` for each ` + "`sh install.sh --version OLD`" + `. A rollback takes back the last change of the whole profile: look at ` + "`nix profile history`" + ` first.
+Take the steps of "From the files of a release", with ` + "`nix profile upgrade --refresh sealab`" + ` as step 2, and ` + "`nix profile rollback`" + ` for each ` + "`sh install.sh --version OLD`" + `. A rollback takes back the last change of the whole profile: look at ` + "`nix profile history`" + ` first.
 
 ## By hand
 

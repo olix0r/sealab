@@ -147,7 +147,7 @@ func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
 	tether := h.tether()
 	h.checkTether(ctx, tether, bad)
 	if h.Store != "" && strings.HasPrefix(tether, h.Store+"/") {
-		bad("the Runner's unit would name %s, and a garbage collection removes such a path of the store of Nix after an update: add sealab to a profile first, with \"nix profile add 'git+https://tangled.org/olix0r.net/sealab?ref=stable'\", and run the sealab of the profile", tether)
+		bad("the Runner's unit would name %s, and a garbage collection removes such a path of the store of Nix after an update: add sealab to a profile first, with \"nix profile add github:olix0r/sealab/stable\", and run the sealab of the profile", tether)
 	}
 
 	dir := o.Images

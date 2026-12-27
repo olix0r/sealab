@@ -304,16 +304,20 @@ It needs no Go and no clone of the repository.
 `sealab host install` looks for the programs of the third line at those paths, so a host of NixOS takes the module.
 
 ```
-nix profile add 'git+https://tangled.org/olix0r.net/sealab?ref=stable'
+nix profile add github:olix0r/sealab/stable
 sealab host install
 ```
 
 The first command builds the programs and the images, and puts them in your profile.
 The second sets sealab up from them (`docs/reference/command-line.md`, "Setting a host up").
+`stable` is the branch of the newest release, and an upgrade follows it.
+A tag in its place, as in `github:olix0r/sealab/v0.1.0`, keeps the profile at that version.
+`git+https://tangled.org/olix0r.net/sealab?ref=stable` gives the same.
 The Runner's unit names `sealab-tether` by its path in the profile, which stays through an update.
 `nix run` gives no such path, so `sealab host install` refuses it.
 
-`nix profile upgrade sealab` and `sealab host install` update the install, and `sealab skill upgrade` gives the steps around them.
+`nix profile upgrade --refresh sealab` and `sealab host install` update the install, and `sealab skill upgrade` gives the steps around them.
+Without `--refresh`, Nix can go on for an hour with the commit that it last found at `stable`.
 To remove it, run `sealab host uninstall`, and then `nix profile remove sealab`.
 
 ### With the module
