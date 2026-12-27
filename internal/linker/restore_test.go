@@ -1086,3 +1086,26 @@ func TestARecordThatHoldsAnAnswerRestoresAndGivesNoAnswer(t *testing.T) {
 	a := mustCall(t, socketCaller(socketOf(dir, live)), "POST", taskSvc+"/Answer", `{"answer":"x"}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 }
+
+// A Linker that ends between the Limit of a Bind and its record leaves the
+// slice with the limits of the Bind. A restore states the limits of the record
+// on each realm that the Runner lists, and keeps the realm when the Runner
+// refuses them or is away.
+func TestARestoreStatesTheLimitsOfARealmThatTheRunnerLists(t *testing.T) {
+	for _, limitErr := range []error{nil, service.Errorf(service.Unavailable, "the Runner cannot be reached")} {
+		fr := newFakeRunner()
+		l, _ := newTestLinker(t, fr, nil)
+		root := rootCaller(l)
+		dev := newNamed(t, root, `{"name":"dev","memory_max":104857600,"processes_max":100,"cpu_max":1000}`)
+		sub := newNamed(t, root, `{"name":"dev/sub","cpu_max":500}`)
+		fr.mu.Lock()
+		fr.limitErr = limitErr
+		fr.mu.Unlock()
+		l2 := relink(t, fr, l, nil)
+		want := []runner.LimitInput{{ID: dev, MemoryMax: 104857600, ProcessesMax: 100, CPUMax: 1000}, {ID: sub, CPUMax: 500}}
+		if got := fr.limited(); !slices.Equal(got, want) {
+			t.Errorf("with the Limit error %v, the Runner got %+v, want %+v", limitErr, got, want)
+		}
+		showOf(t, rootCaller(l2), "dev/sub")
+	}
+}

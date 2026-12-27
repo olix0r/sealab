@@ -84,6 +84,8 @@ It is taken now.
 
 A change of a realm that would give a realm below it the volume service without the realm service gets `invalid_argument`.
 Before, `sealab realm unbind` or `sealab realm bind` of a realm above could do that.
+After a restart of the Linker, the Runner applies the limits that `sealab realm show REALM` prints, also when the Linker ended in the middle of a change of them.
+A limit that the Runner does not take then does not stop the restart: the log of the Linker names the realm.
 
 ## 2026-12-26: `/sys/version` says which build the Linker is
 

@@ -205,6 +205,8 @@ func (d *pdriver) step(o pop) error {
 		if err := d.s.restart(); err != nil {
 			return fmt.Errorf("restart: %w", err)
 		}
+		// The restore sets the limits of each realm that the Runner lists.
+		d.m.limits += len(d.m.sorted())
 		return d.settled()
 	}
 	if o.Kind == pEnd {

@@ -2105,8 +2105,9 @@ func TestEachCallToTheRunnerCarriesTheRightScope(t *testing.T) {
 	l.Close()
 	n = len(fr.callLog())
 	relink(t, fr, l, nil)
-	if got := fr.callLog()[n:]; !slices.Equal(got, []string{"List /"}) {
-		t.Fatalf("the restore's calls %q", got)
+	// The restore sets the limits of each realm that the Runner lists.
+	if got, want := fr.callLog()[n:], []string{"List /", "Limit / " + top, "Limit /" + top + " " + mine}; !slices.Equal(got, want) {
+		t.Fatalf("the restore's calls\n got %q\nwant %q", got, want)
 	}
 }
 

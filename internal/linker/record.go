@@ -859,7 +859,9 @@ func (l *Linker) afterRestore(id string) {
 //
 // With again, the Runner does not list the realm, as after a reboot of the
 // host, and restoreRealm makes it again in the Runner, after the checks of its
-// names and before it serves it: see makeAgain.
+// names and before it serves it: see makeAgain. Without it, restoreRealm sets
+// the limits of the record on the slice. A Linker that ended between the Limit
+// of a Bind and the write of the record left others there.
 func (l *Linker) restoreRealm(r record, served []string, parent *child, again bool) (*child, string, error) {
 	if parent != nil && !parent.isRealm() {
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.String("error", "it is below a task, and a realm is below a realm or the root"))
@@ -936,6 +938,13 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 	l.mu.Unlock()
 	if err != nil {
 		return nil, "", err
+	}
+	// A realm that the Runner made again has them. A Limit that fails keeps
+	// the realm: the Runner may be away, or a stop by hand took the slice.
+	if !again {
+		if err := l.setLimits(l.cascadeCtx, c, r); err != nil {
+			l.log.Warn("the Runner did not set the limits of a realm at its restore; its slice can have others than its record", slog.String("realm", r.ID), slog.Any("error", err))
+		}
 	}
 	l.log.Info("realm restored",
 		slog.String("realm", r.ID),

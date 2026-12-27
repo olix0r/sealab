@@ -862,6 +862,9 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 - A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
   When the Runner refuses, when the second check refuses or finds other limits, or when the record cannot be written, the Linker sets the limits of the record on the slice again, and answers the Runner's error, the refusal, `unavailable` when the second check finds other limits, or `internal`.
   When it cannot set them again, the slice holds the new limits and the record the old ones, and the log says so.
+  A Linker that ends before the record is written leaves them so too.
+  A restore calls `Limit` with the limits of the record for each realm that the Runner lists.
+  A `Limit` that fails there is logged, and the realm is restored.
   While one such call is at work, from the Runner's `Limit` to its answer, another call that changes a limit of the same realm answers `unavailable`, and nothing changes.
   A call that changes no limit is taken meanwhile.
 - A `Bind` is recorded before it answers. One that cannot be recorded answers `internal`, and nothing changes.
