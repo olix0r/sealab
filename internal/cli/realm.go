@@ -202,6 +202,19 @@ func realmArgs(c *command, a *args, required bool) ([]string, error) {
 // --json prints it, and what writes it as text.
 type realmCall func(name string) (answer []byte, render func(io.Writer) error, err error)
 
+// eachRealm runs call for names, and prints the answer of a single name as the
+// answer of its call alone.
+func (c *client) eachRealm(names []string, call realmCall) error {
+	if len(names) > 1 {
+		return c.printRealms(names, "\n", call)
+	}
+	answer, render, err := call(names[0])
+	if err != nil {
+		return err
+	}
+	return c.print(answer, render)
+}
+
 // printRealms runs call for each realm of names, and goes on after a failure.
 // In text mode it writes sep between two answers, and each failure on standard
 // error with the realm's name. With --json it prints one object, with the
@@ -827,17 +840,10 @@ func realmShow(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	if len(names) > 1 {
-		return c.printRealms(names, "\n", c.showRealm)
-	}
 	if names[0] == "" {
 		return c.showOwn()
 	}
-	answer, render, err := c.showRealm(names[0])
-	if err != nil {
-		return err
-	}
-	return c.print(answer, render)
+	return c.eachRealm(names, c.showRealm)
 }
 
 // notAnswering is the cell of show for a name whose description cannot be read.
@@ -939,27 +945,15 @@ func realmBind(c *client, a *args) error {
 	if m.empty() && !exact {
 		return usagef("\"sealab realm bind\" needs at least one option: --bind, --attr, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
 	}
-	bind := func(name string) ([]byte, func(io.Writer) error, error) {
+	return c.eachRealm(names, func(name string) ([]byte, func(io.Writer) error, error) {
 		return c.bindRealm(name, m, exact)
-	}
-	if len(names) > 1 {
-		return c.printRealms(names, "\n", bind)
-	}
-	answer, render, err := bind(names[0])
-	if err != nil {
-		return err
-	}
-	return c.print(answer, render)
+	})
 }
 
 // bindRealm is the realmCall of bind. It changes nothing of m, which the next
 // realm takes too.
 func (c *client) bindRealm(name string, m members, exact bool) ([]byte, func(io.Writer) error, error) {
-	in := struct {
-		Realm string `json:"realm,omitempty"`
-		members
-		Exact bool `json:"exact,omitempty"`
-	}{name, m, exact}
+	in := bindBody{name, m, exact}
 	var out realmOut
 	answer, err := c.call(realmService, "Bind", in, &out)
 	switch {
@@ -1021,17 +1015,9 @@ func realmUnbind(c *client, a *args) error {
 	if !some {
 		return usagef("\"sealab realm unbind\" needs at least one option: --bind, --image, --network, --device or --tether")
 	}
-	unbind := func(name string) ([]byte, func(io.Writer) error, error) {
+	return c.eachRealm(names, func(name string) ([]byte, func(io.Writer) error, error) {
 		return c.unbindRealm(name, keys)
-	}
-	if len(names) > 1 {
-		return c.printRealms(names, "\n", unbind)
-	}
-	answer, render, err := unbind(names[0])
-	if err != nil {
-		return err
-	}
-	return c.print(answer, render)
+	})
 }
 
 // unbindRealm is the realmCall of unbind.
