@@ -16,6 +16,7 @@ import (
 // the caller supplies it. With --json it is one JSON object on standard output,
 // {"code":...,"message":...}, and standard error stays empty. The exit status
 // is 1 when a call failed and 2 for a misuse of the command line.
+// The lines of "linker --check" about the host have no code (check.go).
 
 // cliError is an error of the command line, with its code and its exit
 // status.

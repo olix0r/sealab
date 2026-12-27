@@ -265,6 +265,7 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		"`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`",
 		"`bin/sealab skill upgrade - < FILE`",
 		"`bin/sealab linker --check`",
+		"with the Linker that runs",
 		"`command -v sealab`",
 		"a copy, and no link to `bin/sealab`",
 		"`git diff --stat OLD HEAD -- tether`",

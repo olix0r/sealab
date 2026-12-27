@@ -20,6 +20,7 @@ When that list holds an entry that the new binary lacks, it says so: that is a s
 A text that holds no heading of an entry is a misuse.
 Without `-`, the topic still picks entries by their order, and says before them that `-` is the exact way.
 The steps "By hand" say how to find the binary, the images, the units and the daemons that an upgrade changes.
+`sealab linker --check` with an argument is a misuse, with status 2.
 
 ### Do
 

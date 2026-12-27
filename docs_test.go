@@ -69,3 +69,27 @@ func TestATaskRunThatGetsInputHasStdin(t *testing.T) {
 		}
 	}
 }
+
+// A reader pastes a block whole. So no block that checks whether the new Linker
+// can start goes on to restart it: a refusal would not stop the paste.
+func TestNoBlockRestartsAfterACheckThatItDoesNotHold(t *testing.T) {
+	text, err := os.ReadFile("docs/reference/install.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for i, block := range strings.Split(string(text), "```") {
+		if i%2 == 0 || !strings.Contains(block, "linker --check") {
+			continue
+		}
+		found = true
+		for _, line := range strings.Split(block, "\n") {
+			if strings.Contains(line, " restart ") && !strings.Contains(line, "&&") {
+				t.Errorf("the check and a restart are in one block:%s", block)
+			}
+		}
+	}
+	if !found {
+		t.Error("no block has the check")
+	}
+}

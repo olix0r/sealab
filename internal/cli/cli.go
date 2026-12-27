@@ -257,7 +257,7 @@ func parseLinker(args []string, stdout, stderr io.Writer) (linkerFlags, error) {
 	}
 	if f.check {
 		if fs.NArg() != 0 {
-			return f, errors.New("linker --check takes no argument")
+			return f, usagef("linker --check takes no argument")
 		}
 		return f, nil
 	}

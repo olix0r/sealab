@@ -51,7 +51,7 @@ In the checkout.
 
 1. Write down the commit of the checkout, OLD, and keep the list: ` + "`sealab skill changes > FILE`" + `. The build replaces a ` + "`bin/sealab`" + ` that ` + "`PATH`" + ` links to.
 2. Get the new code with ` + "`git pull`" + `, and build the binary: ` + "`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`" + `.
-3. Run ` + "`bin/sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart. Then run ` + "`bin/sealab linker --check`" + `: at an error, do not restart, and take the way out that its line gives, with the binary that runs.
+3. Run ` + "`bin/sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart. Then run ` + "`bin/sealab linker --check`" + `: at an error, do not restart, and take the way out that its line gives, with the Linker that runs.
 4. ` + "`command -v sealab`" + ` says which file runs. When it is a copy, and no link to ` + "`bin/sealab`" + `, copy the new one there.
 5. When ` + "`git diff --stat OLD HEAD -- tether`" + ` prints a line, build ` + "`sealab-tether`" + ` again: ` + "`cargo install --locked --path tether`" + ` (` + "`docs/reference/install.md`" + `, "Tethers").
 6. Build again each image that you built, in the order of that file's "The images". ` + "`bin/sealab realm show`" + ` prints the images of the root's words, and ` + "`grep -h ^Image= ~/.config/containers/systemd/*.container`" + ` those of the units. An image that you pulled is not yours to build.

@@ -48,6 +48,10 @@
 # test, and `result/bin/nixos-test-driver` runs it with KVM for a user that
 # may use it. A machine reaches the other machine alone, so no task runs
 # with a model.
+#
+# On a slow machine, such as one with no KVM, `SEALAB_TEST_SLOW=4` before
+# `result/bin/nixos-test-driver` makes `made()` and `until()` wait four times
+# as long.
 {
   self,
   pkgs,
@@ -340,6 +344,13 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     import datetime
     import json
+    import os
+
+    # What made() and until() wait at most. A run of the driver on a slow
+    # machine raises both with SEALAB_TEST_SLOW.
+    slow = int(os.environ.get("SEALAB_TEST_SLOW", "1"))
+    made_limit = datetime.timedelta(minutes=5 * slow)
+    until_limit = datetime.timedelta(minutes=3 * slow)
 
     def walk(machine, account, paused):
         uid = machine.succeed(f"id -u {account}").strip()
@@ -355,14 +366,14 @@ pkgs.testers.runNixOSTest {
             machine.wait_for_unit(f"user@{uid}.service")
             status, _ = machine.execute(
                 user("until systemctl --user is-active sealab-apply.service; do systemctl --user is-failed sealab-apply.service && exit 1; sleep 1; done"),
-                timeout=datetime.timedelta(minutes=5),
+                timeout=made_limit,
             )
             if status != 0:
                 show()
                 raise Exception("the description is not made")
 
         def until(command):
-            status, _ = machine.execute(user(f"until {command}; do sleep 1; done"), timeout=datetime.timedelta(minutes=3))
+            status, _ = machine.execute(user(f"until {command}; do sleep 1; done"), timeout=until_limit)
             if status != 0:
                 show()
                 raise Exception(f"not so: {command}")
@@ -500,7 +511,7 @@ pkgs.testers.runNixOSTest {
         with subtest(f"{account}: a switch removes the image that it replaced, when no container holds it"):
             # The container holds the first image, so it stays, and the
             # unit says so.
-            until("journalctl --user -u sealab-apply.service | grep -q \"the old image .* stays\"")
+            until("journalctl --user -b | grep -q \"the old image .* stays\"")
             made()
             assert unnamed() == [first, other], unnamed()
             # The next run of the unit removes it, and not the image that

@@ -144,3 +144,27 @@ func TestLinkerCheckShowsNoValue(t *testing.T) {
 		}
 	}
 }
+
+// An argument is a misuse of the command line, and no fault of sealab.
+func TestLinkerCheckWithAnArgumentIsAMisuse(t *testing.T) {
+	code, out, errb := checkAt(map[string]string{}, "extra")
+	wantRefusal(t, "linker --check extra", code, out, errb, 2, "invalid_argument: linker --check takes no argument", "")
+}
+
+// The line of a check that cannot run holds names of files, which may hold a
+// control character.
+func TestLinkerCheckThatCannotRunPrintsNoControlCharacter(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	env, _, _ := hostDirs(t)
+	state := filepath.Join(t.TempDir(), "a\x1b[2J\nb")
+	if err := os.Mkdir(state, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(state, 0o700) })
+	code, out, errb := checkAt(env, "--state", state)
+	if code != 0 || out != "" || !strings.Contains(errb, "cannot check") || strings.Contains(errb, "\x1b") || strings.Count(errb, "\n") != 1 {
+		t.Errorf("exit %d, %q, %q", code, out, errb)
+	}
+}

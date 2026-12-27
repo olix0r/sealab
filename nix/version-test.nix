@@ -5,8 +5,8 @@
 # It gives `true`, or an error that names each case that fails.
 let
   day = "2026-12-26";
-  # The head of CHANGES.md speaks of the form of a heading and has fenced
-  # blocks, and no line there is a heading of a version.
+  # A head may speak of the form of a heading and may have a fenced block,
+  # and no line there is a heading of a version.
   head = ''
     # Changes
 

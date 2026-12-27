@@ -202,6 +202,7 @@ The driver keeps the disks of its machines in `$XDG_RUNTIME_DIR`, and they grow 
 So `DIR` is an absolute path on a disk with that room: the directory of a login, `/run/user/UID`, is a small tmpfs that podman and sealab need, and no container starts while it is full.
 
 The second command runs the machines with KVM, for a user that may open `/dev/kvm`, in about two minutes.
+On a slow machine, set `SEALAB_TEST_SLOW=4` for that command: `made()` and `until()` of the test then wait four times as long, and its other waits stay as they are.
 `nix flake check` runs the same test in a build of the Nix daemon.
 On Ubuntu a build user may not open `/dev/kvm`, so the machines would run with no KVM, and nobody has run the test so: `nix flake check --no-build` evaluates each output and runs no test.
 

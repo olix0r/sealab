@@ -40,7 +40,7 @@ func runCheck(f linkerFlags, stdout, stderr io.Writer, getenv Getenv) error {
 	}
 	switch {
 	case errors.Is(err, linker.ErrNoCheck):
-		fmt.Fprintf(stderr, "sealab: linker --check says nothing of this host: %v\n", err)
+		fmt.Fprintf(stderr, "sealab: linker --check says nothing of this host: %s\n", printable.Line(oneLine(err.Error())))
 		return nil
 	case err != nil:
 		// A refusal is no internal fault, so the line has no code.
