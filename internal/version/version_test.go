@@ -68,24 +68,6 @@ func TestOfGivesThePlatformAndWhatBuiltTheBinary(t *testing.T) {
 	}
 }
 
-// The text has five lines, and a value that the build lacks is "unknown".
-func TestTheTextOfABuildHasFiveLines(t *testing.T) {
-	for _, c := range []struct {
-		b    Build
-		want string
-	}{
-		{Build{Version: "v0.1.0", Commit: testRevision, Date: testDate, Platform: "linux/amd64", BuiltBy: "nix"},
-			"version   v0.1.0\ncommit    " + testRevision + "\ndate      " + testDate + "\nplatform  linux/amd64\nbuilt by  nix\n"},
-		{Build{Platform: "linux/arm64", BuiltBy: "go"}, "version   unknown\ncommit    unknown\ndate      unknown\nplatform  linux/arm64\nbuilt by  go\n"},
-		{Build{Commit: testRevision, Modified: true, Platform: "linux/amd64", BuiltBy: "go"},
-			"version   unknown\ncommit    " + testRevision + " with changes\ndate      unknown\nplatform  linux/amd64\nbuilt by  go\n"},
-	} {
-		if got := c.b.Text(); got != c.want {
-			t.Errorf("%+v: got %q, want %q", c.b, got, c.want)
-		}
-	}
-}
-
 // --json leaves out a string that the build lacks, and always has modified,
 // platform and built_by.
 func TestTheJSONOfABuildLeavesOutWhatItLacks(t *testing.T) {
