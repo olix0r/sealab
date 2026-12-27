@@ -801,21 +801,6 @@ func TestAStandInIsLoggedAtTheStart(t *testing.T) {
 	}
 }
 
-// The transport's dial is in TestTheTransportDialsOnlyItsHost, in package
-// inference. A Host header of the caller does not move the call.
-func TestTheServiceDialsOnlyItsHost(t *testing.T) {
-	rec := newRecorder(t, okMessage)
-	in := start(t, rec.srv.URL, keyFile(t, testKey, 0o600))
-	h := clientHeaders()
-	h.Set("Host", "other.example:443")
-	resp := in.call(t, context.Background(), h, strings.NewReader("{}"))
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	if got := rec.only(t).host; resp.StatusCode != 200 || got != strings.TrimPrefix(rec.srv.URL, "http://") {
-		t.Fatalf("status %d, and the stand-in got Host %q", resp.StatusCode, got)
-	}
-}
-
 func TestARequestIdThatHoldsARunOfTheKeyIsNotLogged(t *testing.T) {
 	// testKey is "sk-test-not-a-key": 17 bytes. A key of fewer than 8 bytes
 	// is a whole run: an id that holds all of it stays out of the record.
