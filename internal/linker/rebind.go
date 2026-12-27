@@ -1,6 +1,7 @@
 package linker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -653,11 +654,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			}
 		}
 	default:
-		rec.Services = maps.Clone(x.rec.Services)
-		if rec.Services == nil {
-			rec.Services = boundNames{}
-		}
-		maps.Copy(rec.Services, in.Bind)
+		rec.Services = merged(x.rec.Services, in.Bind)
 		rec.Attrs = merged(x.rec.Attrs, in.Attrs)
 		// Each volume of the call stays, so that resolveVolumesIn refuses two
 		// of one name.
@@ -697,29 +694,18 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 		rec.Own = own
 	}
-	err := rec.Services.checkCount(ownedCount(rec.Own, starting))
-	if err == nil {
-		err = checkEnv(rec.Env)
-	}
-	if err == nil {
-		err = checkWorkdir(rec.Workdir)
-	}
-	if err == nil {
-		err = rec.Services.check()
-	}
-	if err == nil {
-		err = runner.CheckProcessesMax(rec.ProcessesMax)
-	}
-	if err == nil {
+	if err := cmp.Or(
+		rec.Services.checkCount(ownedCount(rec.Own, starting)),
+		checkEnv(rec.Env),
+		checkWorkdir(rec.Workdir),
+		rec.Services.check(),
+		runner.CheckProcessesMax(rec.ProcessesMax),
 		// The call's own values: a record from before the bounds that a Bind
 		// leaves alone keeps its limits.
 		// This runs before the Runner's check, which names a greater value.
-		err = checkGreatest(in.MemoryMax, in.CPUMax)
-	}
-	if err == nil {
-		err = runner.CheckCPUMax(rec.CPUMax)
-	}
-	if err != nil {
+		checkGreatest(in.MemoryMax, in.CPUMax),
+		runner.CheckCPUMax(rec.CPUMax),
+	); err != nil {
 		return change{}, err
 	}
 	for _, v := range rec.Volumes {
