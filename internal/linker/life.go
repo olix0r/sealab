@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -270,18 +271,7 @@ func (l *Linker) uniqueLocked(c *child) error {
 // allLocked returns every realm and task that has entered or is starting. The
 // caller holds l.mu.
 func (l *Linker) allLocked() []*child {
-	return slices.Collect(func(yield func(*child) bool) {
-		for _, d := range l.realms {
-			if !yield(d) {
-				return
-			}
-		}
-		for d := range l.launching {
-			if !yield(d) {
-				return
-			}
-		}
-	})
+	return slices.AppendSeq(slices.Collect(maps.Values(l.realms)), maps.Keys(l.launching))
 }
 
 // An id names one thing. A lookup reads a name before an id, and a label
@@ -991,11 +981,14 @@ func nextPause(pause, max time.Duration) time.Duration {
 }
 
 // sleep waits for d, and reports false when the Linker closes first.
-func (l *Linker) sleep(d time.Duration) bool {
+func (l *Linker) sleep(d time.Duration) bool { return sleepIn(l.cascadeCtx, d) }
+
+// sleepIn waits for d, and reports false when ctx ends first.
+func sleepIn(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
-	case <-l.cascadeCtx.Done():
+	case <-ctx.Done():
 		return false
 	case <-t.C:
 		return true

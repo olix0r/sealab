@@ -1017,12 +1017,8 @@ func (l *Linker) watch(ctx context.Context) {
 			cursor = ""
 		}
 		list = true
-		t := time.NewTimer(pause)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !sleepIn(ctx, pause) {
 			return
-		case <-t.C:
 		}
 		pause = nextPause(pause, watchPauseMax)
 	}
@@ -1093,15 +1089,9 @@ func (l *Linker) reconcile(ctx context.Context) error {
 		ended[c] = c.ended
 	}
 	l.mu.Unlock()
-	listCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
-	runs, err := l.runner.List(listCtx, service.RootPath(), false)
-	cancel()
+	byID, err := l.runsOf(ctx, service.RootPath(), false)
 	if err != nil {
 		return err
-	}
-	byID := make(map[string]runner.Task, len(runs))
-	for _, r := range runs {
-		byID[r.ID] = r
 	}
 	// A realm is made again only after the realm above it, and a realm that
 	// goes takes the realms below it with it.
