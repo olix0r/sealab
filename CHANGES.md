@@ -16,14 +16,16 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 `sealab host install` sets sealab up for the user who runs it, from files that are already on the host.
 It checks the host, turns linger on, loads the images, writes the units of the Runner, the Linker and the telemetry service, starts them, and waits until the Linker answers with the version of the command.
-It then gives the root the word `sealab` for the image of that version.
-When a task that runs, or a daemon that is not stopped, keeps that word at the old image, the new version stays, and the command names it and ends with an error.
+It gives the image of that version the tag `localhost/sealab:installed`, and each install moves that tag.
+It gives the root the word `sealab` for that tag when the root lacks the word.
+A word `sealab` that leads elsewhere stays as it is, and the command says where it leads.
+A task that runs keeps its image, and a task that starts later takes the image of the new version.
 It reports all checks that fail at once, before it changes anything.
 `--dry-run` makes the same checks, prints each step and changes nothing.
 `--no-telemetry` leaves the telemetry service out.
 `--images DIR` names the directory of the image archives, by default `../share/sealab/VERSION` from the real path of the binary.
 The same command of another version updates the install, or takes it back.
-When the new version does not answer in time, the command puts the old units back, starts them and ends with an error.
+When the new version does not answer in time, the command puts the old units and the tag back, starts the old units and ends with an error.
 It refuses to restart the Linker or the Runner while a `sealab task run` without `--detach` runs, and names the task.
 It refuses a unit file of one of its names that it did not write or that changed since, and a host where the Nix module runs sealab.
 `sealab host uninstall` stops and removes the units that `sealab host install` wrote, and prints what it leaves.

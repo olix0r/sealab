@@ -54,8 +54,8 @@ For an install of ` + "`sealab host install`" + `.
 1. Note OLD, the version that ` + "`sealab version`" + ` prints, and keep the list: ` + "`sealab skill changes > FILE`" + `.
 2. Get the new files: ` + "`curl -fsSLO https://github.com/olix0r/sealab/releases/latest/download/install.sh`" + `, then ` + "`sh install.sh`" + `, with ` + "`--prefix`" + ` as at the install, and ` + "`--version VERSION`" + ` for a release candidate. For each image that you got with ` + "`--image`" + `, give it again, and run the ` + "`podman load`" + ` line that it prints.
 3. Run ` + "`sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart.
-4. Run ` + "`sealab host install --dry-run`" + `, then ` + "`sealab host install`" + `, with ` + "`--no-telemetry`" + ` when the install has no telemetry service. When it puts the old units back, run ` + "`sh install.sh --version OLD`" + ` too. When it says that the root's word ` + "`sealab`" + ` does not lead to its image, the new version runs: stop the daemon or the task that the message names, run ` + "`sealab host install`" + ` again until it ends with no error, and then start each daemon that you stopped.
-5. Do "The daemons", below, and what is left of the Do parts. The list there does not show a task of the word ` + "`sealab`" + `, because each version has an image name of its own: step 4 names these.
+4. Run ` + "`sealab host install --dry-run`" + `, then ` + "`sealab host install`" + `, with ` + "`--no-telemetry`" + ` when the install has no telemetry service. When it puts the old units back, run ` + "`sh install.sh --version OLD`" + ` too.
+5. Do "The daemons", below, and what is left of the Do parts.
 
 A step back: first run the newer ` + "`sealab skill upgrade - < FILE`" + ` with the older list, and do its Going back parts, from the newest to the oldest. Then run ` + "`sh install.sh --version OLD`" + ` and ` + "`sealab host install`" + `. Before you get a version with no ` + "`sealab host install`" + `, run ` + "`sealab host uninstall`" + `.
 

@@ -41,20 +41,22 @@ func TestASecondRunChangesNothing(t *testing.T) {
 	}
 }
 
-// Another version replaces the units and restarts what changed, and the same
-// command goes back.
+// Another version moves the tag, replaces the units and restarts what changed,
+// and the same command goes back. Neither binds the word again: the Linker
+// refuses a new source while a daemon runs with it.
 func TestAnotherVersionRestartsWhatChanged(t *testing.T) {
 	f := installed(t)
 	first := f.h.Build.Version
 	f.next()
+	f.fail["bind"] = errors.New("failed_precondition: the daemon d of the realm team runs")
 	f.must(Options{})
 	want := func(image, digest string) []string {
 		return []string{
 			"podman load -i " + strings.TrimSuffix(f.h.Exe, "bin/sealab") + image,
+			"podman tag localhost/sealab@" + digest + " localhost/sealab:installed",
 			"systemctl --user daemon-reload",
 			"systemctl --user restart " + runnerService,
 			"systemctl --user restart " + linkerService,
-			"bind sealab=localhost/sealab@" + digest,
 		}
 	}
 	if w := want("share/sealab/v0.2.0/sealab.oci.tar", nextSealabDigest); !slices.Equal(f.changes, w) {
@@ -167,8 +169,8 @@ func TestAVersionThatDoesNotAnswerIsTakenBack(t *testing.T) {
 	if len(f.changes) < 3 || !slices.Equal(f.changes[len(f.changes)-3:], tail) || !slices.ContainsFunc(f.steps, func(s string) bool { return strings.Contains(s, "put the old units back") }) {
 		t.Errorf("changes %q, steps %q", f.changes, f.steps)
 	}
-	if f.words["sealab"] != "localhost/sealab@"+sealabDigest {
-		t.Errorf("the word leads to %s", f.words["sealab"])
+	if got := f.tags["localhost/sealab:installed"]; got != sealabDigest {
+		t.Errorf("the tag holds %s", got)
 	}
 }
 
@@ -207,17 +209,46 @@ func TestAFailedStartIsTakenBack(t *testing.T) {
 	}
 }
 
-// The Linker refuses a new source of a word while a daemon runs with it: the
-// version stays, and the command says what is left.
-func TestARefusedWordKeepsTheUpdate(t *testing.T) {
+// A word sealab that leads elsewhere stays, and the command says where it
+// leads.
+func TestAWordThatLeadsElsewhereStays(t *testing.T) {
 	f := installed(t)
+	f.words["sealab"] = "localhost/mine:dev"
 	f.next()
-	f.fail["bind"] = errors.New("failed_precondition: the daemon d of the realm team runs")
-	err := f.h.Install(context.Background(), Options{})
-	if err == nil || !strings.Contains(err.Error(), "the daemon d of the realm team runs") || !strings.Contains(err.Error(), "run this again") {
-		t.Fatalf("%v", err)
+	f.must(Options{})
+	if f.words["sealab"] != "localhost/mine:dev" || !slices.ContainsFunc(f.steps, func(s string) bool { return strings.Contains(s, "leads to localhost/mine:dev") }) {
+		t.Errorf("the word leads to %s, steps %q", f.words["sealab"], f.steps)
 	}
-	if !strings.Contains(f.read("sealab-linker"), nextSealabDigest) {
-		t.Error("the update was taken back")
+}
+
+// A word that the root does not get, or that the command cannot read, keeps the
+// new version: the command says what is left, and binds nothing that it did not
+// see to be missing.
+func TestAWordThatFailsKeepsTheUpdate(t *testing.T) {
+	for _, c := range []string{"bind", "word"} {
+		f := installed(t)
+		delete(f.words, "sealab")
+		f.next()
+		f.fail[c] = errors.New("unavailable: " + c)
+		err := f.h.Install(context.Background(), Options{})
+		if err == nil || !strings.Contains(err.Error(), "unavailable: "+c) || !strings.Contains(err.Error(), "run this again") {
+			t.Fatalf("%s: %v", c, err)
+		}
+		if !strings.Contains(f.read("sealab-linker"), nextSealabDigest) || f.words["sealab"] != "" {
+			t.Errorf("%s: the update was taken back, or the word was bound: %q", c, f.changes)
+		}
+	}
+}
+
+// A tag that podman refuses stops the command before any unit changes: the word
+// would lead to an image of another version.
+func TestAFailedTagStopsTheUpdate(t *testing.T) {
+	f := installed(t)
+	before := f.read("sealab-linker")
+	f.next()
+	f.fail["podman tag"] = errors.New("no space left on device")
+	err := f.h.Install(context.Background(), Options{})
+	if err == nil || !strings.Contains(err.Error(), "no space left on device") || f.read("sealab-linker") != before {
+		t.Fatalf("%v, changes %q", err, f.changes)
 	}
 }

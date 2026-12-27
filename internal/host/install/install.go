@@ -63,7 +63,8 @@ type Host struct {
 	Check func() error
 	// RunnerUnit and LinkerUnit are the files of units/.
 	RunnerUnit, LinkerUnit string
-	// Step says one step, before it is taken.
+	// Step says one step, before it is taken, or what the command leaves as it
+	// is.
 	Step func(string)
 	// Wait bounds the wait for the Linker, and Pause is between two asks.
 	Wait, Pause time.Duration
@@ -95,8 +96,11 @@ const (
 
 	sealabImage    = "localhost/sealab"
 	telemetryImage = "localhost/sealab-svc-telemetry"
-	// word is the root's word for the image of the version.
-	word = "sealab"
+	// word is the root's word for the image of the version. It leads to the
+	// tag installedImage, which each install moves: the Linker takes no new
+	// source for a word while a daemon runs with it.
+	word           = "sealab"
+	installedImage = sealabImage + ":installed"
 )
 
 // units are the units that an install owns, in the order of their starts: the
@@ -455,7 +459,7 @@ func (h *Host) unitText(unit, ref, tether string) (string, error) {
 }
 
 // apply takes the steps of p, or only says them in a dry run. A step that
-// fails after the first change to a unit puts the old units back.
+// fails after the first change to a unit puts the old units and the tag back.
 func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 	step := func(say string, do func() error) error {
 		h.Step(say)
@@ -489,6 +493,17 @@ func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 		if _, err := h.Run(ctx, "podman", "image", "exists", image.ref); err != nil && !dry {
 			return fmt.Errorf("podman loaded %s and does not hold %s: %w", image.file, image.ref, err)
 		}
+	}
+
+	ref := p.images[0].ref
+	// back is the id of the image that the tag held before this run moved it,
+	// or "".
+	var back string
+	if have := h.imageID(ctx, installedImage); have == "" || have != h.imageID(ctx, ref) {
+		if err := run("podman", "tag", ref, installedImage); err != nil {
+			return err
+		}
+		back = have
 	}
 
 	// touched are the units whose files changed, and tried those that were
@@ -535,25 +550,44 @@ func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 		return step("wait until the Linker answers with version "+h.Build.Version, func() error { return h.await(ctx) })
 	}
 	if err := change(); err != nil {
-		return h.putBack(ctx, p, touched, tried, err)
+		return h.putBack(ctx, p, touched, tried, back, err)
 	}
 
-	ref := p.images[0].ref
-	if source, err := h.Linker.Word(ctx, word); err == nil && source == ref {
+	// The word is bound only where it is seen to be missing: one that leads
+	// elsewhere is the owner's. A dry run asks a Linker that need not run.
+	source, err := h.Linker.Word(ctx, word)
+	switch {
+	case err != nil && !dry:
+	case source == installedImage:
 		return nil
+	case source != "":
+		h.Step("leave the root's word " + word + ", which leads to " + source + " and not to " + installedImage)
+		return nil
+	default:
+		err = step("give the root the word "+word+" for "+installedImage, func() error { return h.Linker.Bind(ctx, word, installedImage) })
 	}
-	if err := step("give the root the word "+word+" for "+ref, func() error { return h.Linker.Bind(ctx, word, ref) }); err != nil {
-		return fmt.Errorf("sealab %s runs, but the root's word %s does not lead to its image: %w. Do what the message asks, and run this again", h.Build.Version, word, err)
+	if err != nil {
+		return fmt.Errorf("sealab %s runs, but the command could not give the root the word %s: %w. When the cause is gone, run this again", h.Build.Version, word, err)
 	}
 	return nil
+}
+
+// imageID is the id of the image of name, or "" when podman shows none.
+func (h *Host) imageID(ctx context.Context, name string) string {
+	id, err := h.Run(ctx, "podman", "image", "inspect", "--format", "{{.Id}}", name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(id)
 }
 
 // backWait bounds the calls that put the old units back.
 const backWait = 3 * time.Minute
 
 // putBack puts the files of p.have back after cause, and starts again each of
-// them that was tried. It also runs after a signal ended ctx.
-func (h *Host) putBack(ctx context.Context, p *plan, touched, tried map[string]bool, cause error) error {
+// them that was tried. It moves installedImage back to the image with the id
+// before, unless before is "". It also runs after a signal ended ctx.
+func (h *Host) putBack(ctx context.Context, p *plan, touched, tried map[string]bool, before string, cause error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backWait)
 	defer cancel()
 	old := slices.ContainsFunc(units, func(u string) bool { return p.have[u] != "" })
@@ -564,6 +598,10 @@ func (h *Host) putBack(ctx context.Context, p *plan, touched, tried map[string]b
 	}
 	var failed error
 	note := func(err error) { failed = errors.Join(failed, err) }
+	if before != "" {
+		_, err := h.Run(ctx, "podman", "tag", before, installedImage)
+		note(err)
+	}
 	for _, unit := range units {
 		if p.have[unit] == "" && tried[unit] {
 			// A unit that did not load has nothing to stop.

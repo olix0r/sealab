@@ -471,22 +471,24 @@ func TestTheTopicUpgradeGivesTheStepsForTheFilesOfARelease(t *testing.T) {
 	}
 }
 
-// A task or a daemon that keeps the word "sealab" at the old image stops the
-// bind of the word, and the list of "The daemons" does not show such a task.
-func TestTheStepsAndTheHelpSayWhatKeepsTheWordSealab(t *testing.T) {
+// An update moves a tag and leaves the word "sealab", so the steps ask for
+// nothing about it, and the help says what the command does with the word.
+func TestTheStepsAndTheHelpSayWhereTheWordSealabLeads(t *testing.T) {
 	_, part, _ := strings.Cut(upgradeSteps, "\n## From the files of a release\n")
 	part, _, _ = strings.Cut(part, "\n## ")
-	for name, s := range map[string]string{
-		"step 4": "When it says that the root's word `sealab` does not lead to its image, the new version runs: stop the daemon or the task that the message names, run `sealab host install` again until it ends with no error, and then start each daemon that you stopped.",
-		"step 5": "The list there does not show a task of the word `sealab`, because each version has an image name of its own: step 4 names these.",
-	} {
-		if !strings.Contains(part, s) {
-			t.Errorf("%s lacks %q:\n%s", name, s, part)
-		}
+	if s := "When it puts the old units back, run `sh install.sh --version OLD` too.\n5. Do \"The daemons\", below, and what is left of the Do parts.\n"; !strings.Contains(part, s) {
+		t.Errorf("steps 4 and 5 lack %q:\n%s", s, part)
 	}
 	help := strings.Join(strings.Fields(hostInstallHelp), " ")
-	if s := `starts them and ends with an error. When a task or a daemon keeps the word "sealab" at the old image, the new version stays, and the command names it and ends with an error.`; !strings.Contains(help, s) {
-		t.Errorf("the help lacks %q:\n%s", s, hostInstallHelp)
+	for _, s := range []string{
+		`gives the image of that version the tag "localhost/sealab:installed", and gives the root the word "sealab" for that tag when the root lacks the word.`,
+		`A word "sealab" that leads elsewhere stays as it is, and the command says where it leads.`,
+		`Each install moves the tag. A task that runs keeps its image, and a task that starts later takes the image of the new version.`,
+		`the command puts the old units and the tag back, starts the old units and ends with an error.`,
+	} {
+		if !strings.Contains(help, s) {
+			t.Errorf("the help lacks %q:\n%s", s, hostInstallHelp)
+		}
 	}
 }
 

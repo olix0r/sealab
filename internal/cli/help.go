@@ -975,10 +975,15 @@ Options:
 	hostInstallHelp = `Set sealab up on this host, for the user who runs the command.
 
 The command checks the host, turns linger on, loads the images, writes the units
-of the Runner, the Linker and the telemetry service, starts them, waits until the
-Linker answers with the version of this binary, and gives the root the word
-"sealab" for the image of that version. It reports each check that fails before
-it changes anything, and prints each step as it takes it.
+of the Runner, the Linker and the telemetry service, starts them, and waits until
+the Linker answers with the version of this binary. It reports each check that
+fails before it changes anything, and prints each step as it takes it.
+
+The command gives the image of that version the tag "localhost/sealab:installed",
+and gives the root the word "sealab" for that tag when the root lacks the word.
+A word "sealab" that leads elsewhere stays as it is, and the command says where it
+leads. Each install moves the tag. A task that runs keeps its image, and a task
+that starts later takes the image of the new version.
 
 The images are the archives sealab.oci.tar and telemetry.oci.tar in DIR, and the
 program sealab-tether stands beside this binary. The files of a release hold
@@ -997,10 +1002,8 @@ nothing to do changes nothing. Before the first change, "sealab linker --check"
 and "sealab-tether log --check" of this version must pass. A restart of the
 Linker or the Runner ends each task of "sealab task run" without --detach, so
 the command refuses while one runs, and names it. When the Linker does not
-answer in time, or a unit does not start, the command puts the old units back,
-starts them and ends with an error. When a task or a daemon keeps the word
-"sealab" at the old image, the new version stays, and the command names it and
-ends with an error.
+answer in time, or a unit does not start, the command puts the old units and the
+tag back, starts the old units and ends with an error.
 
 Examples:
   sealab host install --dry-run

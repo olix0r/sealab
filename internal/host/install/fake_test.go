@@ -27,10 +27,11 @@ type fake struct {
 	changes []string
 	steps   []string
 	linger  bool
-	images  map[string]bool // by name@digest
-	active  map[string]bool // by service
-	stale   map[string]bool // NeedDaemonReload, by service
-	loaded  map[string]bool // by service
+	images  map[string]bool   // by name@digest
+	tags    map[string]string // the digest that a tag holds
+	active  map[string]bool   // by service
+	stale   map[string]bool   // NeedDaemonReload, by service
+	loaded  map[string]bool   // by service
 	source  map[string]string
 	execs   map[string]string // ExecStart of a task's unit
 	words   map[string]string
@@ -101,7 +102,7 @@ func (f *fake) release(prefix, v, sealabImage, telemetry string) {
 func newFake(t *testing.T) *fake {
 	t.Helper()
 	dir := t.TempDir()
-	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, execs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{}}
+	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, tags: map[string]string{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, execs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{}}
 	root := filepath.Join(dir, "root")
 	put(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.12.1-amd64\n", 0o644)
 	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
@@ -166,21 +167,45 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 		f.linger = true
 		return "", nil
 	case "podman":
-		switch args[1] {
-		case "exists":
+		// id is the digest of the image of name, or "". The stand-in takes
+		// it for the id.
+		id := func(name string) string {
+			if f.images[name] {
+				_, digest, _ := strings.Cut(name, "@")
+				return digest
+			}
+			if strings.HasPrefix(name, "sha256:") {
+				return name
+			}
+			return f.tags[name]
+		}
+		switch {
+		case args[0] == "image" && args[1] == "exists":
 			if f.images[args[2]] {
 				return "", nil
 			}
 			return "", errors.New("exit status 1")
-		case "-i":
+		case args[0] == "image" && args[1] == "inspect":
+			if got := id(args[len(args)-1]); got != "" {
+				return got + "\n", nil
+			}
+			return "", errors.New("image not known")
+		case args[0] == "tag":
+			if id(args[1]) == "" {
+				return "", errors.New("image not known")
+			}
 			change()
-			for suffix, ref := range map[string][2]string{"sealab.oci.tar": {"localhost/sealab", ""}, "telemetry.oci.tar": {"localhost/sealab-svc-telemetry", ""}} {
+			f.tags[args[2]] = id(args[1])
+			return "", nil
+		case args[0] == "load":
+			change()
+			for suffix, ref := range map[string]string{"sealab.oci.tar": "localhost/sealab", "telemetry.oci.tar": "localhost/sealab-svc-telemetry"} {
 				if filepath.Base(args[2]) == suffix {
 					digest, err := archiveDigest(args[2])
 					if err != nil {
 						return "", err
 					}
-					f.images[ref[0]+"@"+digest] = true
+					f.images[ref+"@"+digest] = true
 				}
 			}
 			return "", nil
@@ -268,7 +293,13 @@ func (f *fake) Version(context.Context) (version.Build, error) {
 	return f.runs, nil
 }
 
-func (f *fake) Word(_ context.Context, word string) (string, error) { return f.words[word], nil }
+// Word answers only while the Linker runs, as the socket of the host does.
+func (f *fake) Word(_ context.Context, word string) (string, error) {
+	if !f.active["sealab-linker.service"] {
+		return "", errors.New("no answer")
+	}
+	return f.words[word], f.fail["word"]
+}
 
 func (f *fake) Bind(_ context.Context, word, image string) error {
 	if err := f.fail["bind"]; err != nil {

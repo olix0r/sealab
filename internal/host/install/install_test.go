@@ -17,8 +17,9 @@ const (
 	telemetryName    = "sealab-svc-sealab.telemetry.write"
 )
 
-// A first install turns linger on, loads the images, writes the units, starts
-// them and gives the root the word sealab, in that order.
+// A first install turns linger on, loads the images, tags that of sealab,
+// writes the units, starts them and gives the root the word sealab, in that
+// order.
 func TestAFirstInstallSetsTheHostUp(t *testing.T) {
 	f := newFake(t)
 	f.must(Options{})
@@ -28,11 +29,12 @@ func TestAFirstInstallSetsTheHostUp(t *testing.T) {
 		"loginctl enable-linger",
 		"podman load -i " + dir + "/sealab.oci.tar",
 		"podman load -i " + dir + "/telemetry.oci.tar",
+		"podman tag localhost/sealab@" + sealabDigest + " localhost/sealab:installed",
 		"systemctl --user daemon-reload",
 		"systemctl --user restart " + telemetryService,
 		"systemctl --user restart " + runnerService,
 		"systemctl --user restart " + linkerService,
-		"bind sealab=localhost/sealab@" + sealabDigest,
+		"bind sealab=localhost/sealab:installed",
 	}
 	if !slices.Equal(f.changes, want) {
 		t.Fatalf("the changes:\n%s\nwant:\n%s", strings.Join(f.changes, "\n"), strings.Join(want, "\n"))
