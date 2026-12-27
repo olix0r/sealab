@@ -136,14 +136,10 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("the Runner does not start: %w", err)
 		}
 	}
-	if err := r.CheckLogs(ctx); err != nil {
-		return fmt.Errorf("the Runner does not start: %w", err)
-	}
 	r.FindCAFile(ctx)
 	// Watch sweeps the output directory once it has a listing that no
 	// reload of systemd overlapped.
 	go r.Watch(ctx)
-	go r.FreeOutput(ctx)
 	srv := &http.Server{Handler: service.Handler(r.Services()...)}
 	// A held Wait answers at once at shutdown, so that it does not hold
 	// the shutdown for its whole time.
@@ -161,7 +157,7 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, at most 1 GiB, and the bound of an answer with the end of its log")
-	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which carries the streams of each detached task in the place of podman's monitor, writes each other task's logs, and makes a task's network from its tethers; the Runner does not start without it; --rasta is its earlier name")
+	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which carries the streams of each task in the place of podman's monitor, and makes a task's network from its tethers; the Runner does not start without it; --rasta is its earlier name")
 	sealabImage := fs.String("sealab-image", "", "the full name of the image sealab in the host's storage, such as localhost/sealab:dev, which each task then gets at /run/sealab-bin, so that its image needs no part of sealab; without it, each image holds sealab itself")
 	caFile := fs.String("ca-file", host.CAFile, "the absolute path of the host's bundle of certificate authorities, which a task with a network or with tethers gets, read-only, at "+runner.CAPath+"; with --ca-file=, no task gets one")
 	rasta := fs.String("rasta", "", "the earlier name of --sealab-tether")
@@ -315,6 +311,7 @@ func startLinker(f linkerFlags, log *slog.Logger) (*linker.Linker, error) {
 		Read:           linker.Upstream(f.runner),
 		Runner:         linker.NewRunnerClient(f.runner, log),
 		RealmDir:       f.realms,
+		SocketDir:      filepath.Dir(f.socket),
 		StateDir:       f.state,
 		Log:            log,
 		MaxRealms:      f.maxRealms,

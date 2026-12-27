@@ -437,7 +437,7 @@ func TestRunServes(t *testing.T) {
 		t.Errorf("the task has no directory serve: %v", err)
 	}
 	if !slices.ContainsFunc(f.fr.started(), func(s runner.StartInput) bool { return s.ID == id && s.Serve }) {
-		t.Errorf("StartForeground got no serve")
+		t.Errorf("the start of Run got no serve")
 	}
 }
 

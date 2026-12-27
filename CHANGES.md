@@ -10,6 +10,39 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: an attached task is one unit too, and the Runner carries no byte of a task
+
+### New
+
+Each task that starts has one form: one unit of systemd, `sealab-realm-...-ID.service`, whose main process is `sealab-tether`.
+An attached task, which is `sealab task run` with no `--detach`, sends its output to the Linker over a socket and takes its input from there, and the Runner carries no byte of any task.
+A restart of the Runner ends no attached task, and a restart of the Linker ends the call and sends the task SIGTERM.
+A task whose caller left gets SIGTERM, its writes do not fail, and when it still runs 10 seconds later its `sealab-tether` sends it SIGKILL, also when its Linker stopped or died.
+A stop can cut the bytes that a slow caller has not taken, and a task whose processes have ended shows `running` while its caller takes the last bytes.
+A task that closes both its streams and runs on keeps its call until it ends.
+An attached task whose network ends is `failed` with the reason `tether` and no exit status of its own, and `sealab task output`, not its caller, shows the line that says why.
+A task that cannot start, as for a command that is not there or a network that does not start, shows its reason on the standard error of `sealab task run`, but for a start whose log stream ended with no byte: `sealab task output` then shows the reason.
+A detached task of an older form that still runs when this Runner starts runs on, and is read, followed, stopped and removed as before.
+The Runner no longer bounds the file of standard output of such a task with a logger unit, `sealab-log-ID.service`: the file can grow until the task ends or is stopped, and can fill the disk.
+The Runner no longer runs `sealab-tether log --check` at its start, so a host where `sealab-tether` cannot confine itself is no longer found then.
+`sealab host install` checks that the `sealab-tether` it names is one that the Runner can use as podman's monitor, and no longer runs `sealab-tether log --check`.
+
+### Do
+
+Install when no task other than a daemon's runs, and start each daemon again after the install: nothing then bounds the output file of a task of an older form.
+Install the `sealab-tether` of this version before the Runner restarts: with an older one, no attached task connects to its caller.
+By hand, run `cargo install --locked --path tether` in the checkout, and with Nix, the switch brings both programs.
+When the entries below are new to you too, leave out their two checks, `sealab-tether log --check` and `sealab-tether run`: this version has neither command, so both fail on a good host.
+`sealab host install` of this version does not see an attached task that an older Runner started: wait until no `sealab task run` without `--detach` runs, and then install.
+`uname -r` must show 6.12 or later, and the Runner checks its output directory itself at its start.
+Restart the Linker and the Runner together, which ends the call of each attached task that runs, and the next write of such a task fails.
+Stop each detached task with a logger unit that prints without end: `systemctl --user list-units 'sealab-log-*'` lists the logger units.
+
+### Going back
+
+Install the older version of both programs, and restart the Linker and the Runner: each attached task gets SIGTERM, and each detached task that this version started runs on, for the older Runner to read, stop and remove.
+An older `sealab host install` does not see an attached task that this version started: wait for such a task before you run it.
+
 ## 2026-12-27: the flake's default package is a whole install
 
 ### New

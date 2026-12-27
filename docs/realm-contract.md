@@ -1080,22 +1080,21 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. With the image `sealab`, the program gets the image's `STOPSIGNAL` in place of SIGTERM (`docs/reference/images.md`, "What runs").
   A task that a stop ended before it ran, and a task that a signal ended with no status, have none.
 - The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, `tether` when the program that carried the task's streams failed, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
-- A task that starts detached, with tethers or with none, is one unit, whose main process is `sealab-tether` in the place of podman's monitor: it carries both streams, holds the task's network when the task has tethers, and ends with the task's status after the last byte.
+- A task is one unit, attached or detached, with tethers or with none, whose main process is `sealab-tether` in the place of podman's monitor: it carries both streams, holds the task's network when the task has tethers, and ends with the task's status after the last byte.
   So the task has ended only when both of its files hold all that the host keeps of them.
+  An attached task whose caller has not taken the last bytes is `running` until it has, or until its call is cut.
   Its standard error, the task's log, also holds what podman says when it cannot start the task, and what `sealab-tether` says.
   When that program is killed or fails, the task is `failed` with the reason `tether`, has no exit status, and can lack the last bytes of each stream.
-  The same holds when the network of such a task ends while the task runs, and the task's log then says so.
+  The same holds when the network of a task ends while the task runs, and the task's log then says so.
   A network that does not start fails the start of the task, with the reason `self`.
 - A realm holds at most 64 ended tasks. When one more of its tasks ends, the ended task of that realm that ended first is removed. A task's own scope counts as a realm here: it holds the tasks that the task ran with no realm named.
 - The host holds at most 512 ended tasks in all. When one more task ends, the ended task of the host that ended first is removed, in whatever realm it is. A `Spawn` is not refused for this bound.
 - An ended task that stays does not count toward the cap on live realms and tasks. Its removal counts toward the cap from the moment that it begins until the Runner confirms it.
-- A detached task prints into two pipes of its `sealab-tether`, which does not wait for the Runner and keeps each bound while the Runner is down.
-- What any other task prints on `stdout` while the Runner is down is kept whole, with no bound, until the Runner starts again: such a task that prints fast then can fill the host's disk.
+- A task prints into two pipes of its `sealab-tether`, which does not wait for the Runner and keeps each bound while the Runner is down.
+- A task that an earlier Runner started keeps its form.
+  Where such a task appends to its file of `stdout` itself, nothing bounds the file: it grows until the task ends or is stopped, so such a task that prints fast can fill the host's disk.
   This is a known limit.
-  What it prints on `stderr` goes to the task's logger, which does not wait for the Runner and keeps the last 16 MiB.
-- An attached task has a logger, and the Runner writes the log to it itself: that logger ends when the answer of the call ends.
-  An attached task with tethers has a network's unit too: the logger of the facts of its tethers ends when that unit ends.
-- A task that an earlier Runner started can have a logger, which ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
+  Its logger, where it has one, ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
   This is seen on systemd 259.
 
 ### What a caller reads after a task's end
@@ -1141,8 +1140,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
   `List` of `/sys/realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.
   A realm's `cpu_usec` keeps the processor time of its tasks that ended, and its `memory_bytes` is that of the processes that run now, so it is near 0 for a realm with no running task.
-  The program that makes the network of a detached task with tethers runs in the task's unit, so the task's two members count it.
-  That of an attached task runs in a unit of its own, so the task's two members leave it out, and a realm's count it.
+  The program that makes the network of a task with tethers runs in the task's unit, so the task's two members count it.
   `Show` of `/sys/realm` gives its tasks neither, and without `realm` it ignores `usage`.
   Each is absent for a task that does not run, and when the host does not give it, with no error: a host whose user manager has no memory controller gives no `memory_bytes`.
   A running task can lack either in any one answer, as when a read is late or the task's unit failed between the list and the read, so a reader that makes a rate expects a gap.
@@ -1191,16 +1189,25 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   Its body is frames, as "A stream" defines.
 - The state of a task never gives an error frame: a task that failed or was stopped ends in a status frame, as a task that exited does.
   No error code stands for a task that failed, because the codes say what a service did, and not what a task did.
-  A cut or an error frame says that the call or a service failed: for example, that the Runner's answer was cut, or that the Linker could not read the task's state after the task ended.
+  A cut or an error frame says that the call or a service failed: for example, that the connection to the task's `sealab-tether` ended before both streams had and the task is not `failed` for `self`, or that the Linker could not read the task's state.
   The task can then be in any state, and no status frame comes: a client reads the end with `Show` or `Wait` by its `Task-Id`.
-- The Runner keeps the output as for a task of `Spawn`: it appends each part to the file of `stdout` before it sends the part's frame, so `Show`, `Wait` and `Output` give it, and the limit binds what they give.
+- The task's `sealab-tether` writes each part of a stream to its file before it sends it, so `Show`, `Wait` and `Output` give the output as for a task of `Spawn`, and the limit binds what they give.
   The frames carry every byte that the task prints, and the status frame gives `output_kept` and `output_dropped`.
-  The log goes to its file too, as for any task: the Runner writes each part to the task's logger before it sends the part's frame, so `Output` of `stderr` gives its end.
+  The Linker takes the streams from `sealab-tether` on a unix socket, and gives it the task's input there: the Runner carries no byte of the task, and its restart cuts no call.
+- When a task cannot start, such as one whose command is not there or whose network does not start, its reason is in the task's log.
+  When the runtime wrote words, the caller gets those words in log frames, before the status.
+  When the tether ended the log's stream with no byte, the caller gets the status alone, and `sealab task output` gives the reason.
+  Else the end of the task's log comes in log frames, before the status.
+- A task that closes both its streams and runs on keeps its call until it ends.
+- The status frame comes when both streams have ended and the task has ended.
+  Until then the task is `running`, also when its processes have ended and the caller has not taken the last bytes.
 - The task ends with its call.
-  When the answer ends while the task has not ended, as when the caller goes, a write fails, or the Runner's answer is cut, the Linker stops the task.
-  When the Linker's call to the Runner ends before the task does, as at a restart of the Linker, the Runner stops the task; when the task closed its standard output and its standard error and runs on, the Linker stops it.
+  When the answer ends while the task has not ended, as when the caller goes or a write fails, the Linker closes its connection and stops the task, and the task gets SIGTERM, with no write that fails.
+  A restart of the Linker ends the connection, and the task gets SIGTERM.
+  A task that still runs 10 seconds after that SIGTERM gets SIGKILL from its `sealab-tether`, also when its Linker stopped or died.
+  A stop can cut the bytes that a slow caller has not taken.
 - The Linker cuts a call on which no byte moves for the stillness, 15 minutes ("What the Linker does"), and the task ends with it.
-  The Runner writes an alive frame when it wrote no frame for one minute, so a quiet task whose caller reads the answer is not cut by the stillness.
+  The Linker writes an alive frame when it wrote no frame for one minute, so a quiet task whose caller reads the answer is not cut by the stillness.
   A caller whose own call has a limit shorter than the task's time runs the task with `Spawn`, and waits for it by id with `Wait`.
 
 ### Stop and Remove
@@ -1820,7 +1827,7 @@ These rules bind every service, whatever its format.
 - It never lets the host, the query, a header or the body choose another service or endpoint, and it never redirects.
 - It never answers with a `101`, and it never treats a connection as a tunnel.
 - It reads no more of a body once its answer has begun.
-  Two endpoints are the exception, and read their body while they answer: `/sys/task/Run`, and `sealab.runner.Write/StartForeground`, which the Linker alone calls.
+  One endpoint is the exception, and reads its body while it answers: `/sys/task/Run`.
 - Its descriptions and its errors name no service other than its own. The system's services name each other, and no other service: this contract names all of them.
   Example names in their prose, such as `team.anthropic`, name no service.
   The member `service` of its description is its own service name, and its prose, its errors, its headers and its bodies should not repeat that service name: a realm can hold the service under another service name, and the Linker replaces the member alone.
@@ -1940,6 +1947,7 @@ A body or an answer may be a stream: bytes that each part passes on as they arri
     | 3, status | The task as `Wait` gives it, as JSON: its id, its state and its status. |
     | 4, error | An error of a service in the form of "Errors", as JSON. |
 
+  - Kind 5 is of the connection of `sealab-tether` alone, and no answer of `Run` holds it.
   - A frame of output or of log with no payload ends that stream.
   - All frames have one order.
     A caller that does not read the log holds the output back.

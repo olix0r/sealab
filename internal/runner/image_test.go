@@ -350,7 +350,7 @@ func TestAnAskOfAnImageEndsWithItsContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman"}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir()}
 	if out, err := r.askImage(ctx, inspectScript, "localhost/client:dev"); err == nil {
 		t.Errorf("an ask with an ended context answered %q", out)
 	}

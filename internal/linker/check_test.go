@@ -57,7 +57,7 @@ func (h checkHost) start(t *testing.T) error {
 	if err != nil {
 		return err
 	}
-	l, err := New(Config{Services: HostDir(dir, nil), Read: http.NotFoundHandler(), Runner: newFakeRunner(), RealmDir: h.realms, StateDir: h.state})
+	l, err := New(Config{Services: HostDir(dir, nil), Read: http.NotFoundHandler(), Runner: newFakeRunner(), RealmDir: h.realms, SocketDir: shortDir(t), StateDir: h.state})
 	if err == nil {
 		l.Close()
 	}

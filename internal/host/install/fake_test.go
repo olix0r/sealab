@@ -33,7 +33,7 @@ type fake struct {
 	stale   map[string]bool   // NeedDaemonReload, by service
 	loaded  map[string]bool   // by service
 	source  map[string]string
-	execs   map[string]string // ExecStart of a task's unit
+	envs    map[string]string // Environment of a task's unit
 	words   map[string]string
 	realms  map[string]string
 	runs    version.Build // what the Linker answers, while it is active
@@ -106,7 +106,7 @@ func (f *fake) release(prefix, v, sealabImage, telemetry string) {
 func newFake(t *testing.T) *fake {
 	t.Helper()
 	dir := t.TempDir()
-	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, tags: map[string]string{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, execs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{},
+	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, tags: map[string]string{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, envs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{},
 		tether: "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n"}
 	root := filepath.Join(dir, "root")
 	put(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.12.1-amd64\n", 0o644)
@@ -246,12 +246,12 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 					return "yes\n", nil
 				}
 				return "no\n", nil
-			case "ExecStart":
-				return f.execs[unit] + "\n", nil
+			case "Environment":
+				return f.envs[unit] + "\n", nil
 			}
 		case "list-units":
 			var out strings.Builder
-			for _, unit := range slices.Sorted(maps.Keys(f.execs)) {
+			for _, unit := range slices.Sorted(maps.Keys(f.envs)) {
 				fmt.Fprintf(&out, "%s loaded active running sealab: a task\n", unit)
 			}
 			return out.String(), nil

@@ -1,9 +1,7 @@
 package runner
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,37 +23,32 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// What a task printed. A detached task is one unit, in which sealab-tether, in
-// the seat of podman's monitor, takes both streams from pipes and writes them to
-// <id>, the result, and <id>.log, the log, which the Runner made (seat.go). With
-// tethers it writes the facts to <id>.facts too. A task that an earlier Runner
-// started as "sealab-tether run" writes the same two files (run.go). For an
-// attached task, and each other task that an earlier Runner started, the task
-// appends to its result itself: the Runner opens <id> with O_APPEND,
-// systemd gives the descriptor to each command of the unit (see Systemd.Start),
-// and podman's log driver passthrough hands it to the container. For a task of
-// StartForeground the unit's standard output is a pipe, and the Runner appends
-// each chunk of it to the file before it sends the chunk's frame, so the file
-// holds what the caller has seen. The standard error of each of these goes
-// through a pipe to the task's logger, a second unit that runs "sealab-tether
-// log", which appends it to <id>.log and bounds that file; see log.go. The facts
-// of such a task's tethers go the same way, through a logger of their own, to
-// <id>.facts. The file's size counts the bytes printed on standard output. No
-// order between the two streams is kept.
+// What a task printed. A task is one unit, in which sealab-tether, in the seat
+// of podman's monitor, takes both streams from pipes and writes them to <id>,
+// the result, and <id>.log, the log, which the Runner made (seat.go). With
+// tethers it writes the facts to <id>.facts too. The Runner writes none of
+// these bytes and takes no byte of a task.
 //
-// The limit binds <id>, the result: it keeps its first limit bytes. The Runner
-// frees whole blocks from the limit on with FALLOC_FL_PUNCH_HOLE, and counts
-// the bytes as dropped, so that a result is whole or known to be cut. No byte
-// below the limit is ever freed, so no reader of <id> holds back a punch. The
-// size stays and the disk use does not grow. The same limit bounds the bytes
-// that the end of a log holds. sealab-tether writes no byte of the result of a
-// detached task past the bound that it got, the limit rounded up to a block, so its file has a
-// hole from there, and the Runner counts and sends its own limit of it.
+// A task that an earlier Runner started can have another form, and this Runner
+// reads its files too. A "sealab-tether run" writes the same two files
+// (run.go). In each other such form the standard error goes through a pipe to
+// the task's logger, a second unit that appends it to <id>.log and bounds that
+// file (log.go), and either the task appends to its result itself or its
+// Runner appended what it took from a pipe.
+//
+// The limit binds <id>: the result is its first limit bytes. sealab-tether
+// writes no byte of it past the bound that it got, the limit rounded up to a
+// block, so the file has a hole from there, and the Runner counts and sends its
+// own limit of it. The file's size counts the bytes printed on standard output.
+// Nothing bounds the file to which a task of an earlier Runner appends itself:
+// the Runner gives its first limit bytes alone, and the file grows until the
+// task ends or is stopped. No order between the two streams is kept. The same
+// limit bounds the bytes that the end of a log holds.
 //
 // The Runner keeps nothing of this in memory that a restart would lose: the
 // size, the kept bytes and the dropped count all come from the file. A task
-// never waits for the Runner, so a Runner that is down for a while costs disk,
-// and no byte of standard output, and no byte of a log.
+// never waits for the Runner, so a Runner that is down for a while costs no
+// byte of either stream.
 //
 // A follow of Output of stdout reads the file as it grows. It sends no byte at
 // or past the limit, still waits for the end of the task, and ends after its
@@ -81,14 +74,14 @@ import (
 // The files of an id go with its task. The file of an id lives from the Start of its task to the removal of the
 // task, on one inode: create makes a fresh inode and refuses an id whose file
 // or mark is still there. Each reader opens the file once, without following a
-// link, and then reads, counts and punches through that descriptor. An id is
-// unique on the host, so this matters only if an id came back; then no pass,
+// link, and then reads and counts through that descriptor. An id is
+// unique on the host, so this matters only if an id came back; then no
 // answer or count of an earlier task reaches the file of a later one.
 //
-// Where the task appends to its result itself, crun gives the file to the user
+// Where a task of an earlier Runner appends to its result itself, crun gives the file to the user
 // of the container, so the file of a task whose user is not root belongs to a
 // sub-uid of the host user, with mode 0600, and any task can change the mode of
-// its own file. The files that sealab-tether writes stay the host user's. The Runner reads, frees and
+// its own file. The files that sealab-tether writes stay the host user's. The Runner reads and
 // removes the file as root of podman's user namespace, in its container, where
 // every sub-uid is mapped and the mode does not bind it. A Runner that runs as
 // the host user outside that namespace cannot read such a file, and Get and
@@ -106,23 +99,6 @@ const (
 	// standard output, and the bound of an answer with the end of the log.
 	DefaultOutputLimit = 1 << 20
 
-	// A write to a result of the directory wakes a pass that frees the
-	// discarded bytes of each file, through inotify. freeCoalesce is the pause
-	// after each read of the watch and after each pass, so the Runner makes at
-	// most 50 passes a second. A pass looks at every file of the directory,
-	// and that cost is why the pause is not shorter. The kernel merges an event
-	// into the last one that waits unread when both are the same, so the writes
-	// of a fast writer in one pause cost one read and one pass, not one for
-	// each write. While a task that appends to its file writes, the file holds
-	// at most the limit, freeSlack, one block, and what the task writes in one
-	// pause and one pass: about 40 MB at 1.4 GB a second. freePeriod is the
-	// longest time between two passes, also when inotify is not there.
-	freeCoalesce = 20 * time.Millisecond
-	freePeriod   = 50 * time.Millisecond
-	// freeSlack is how far the allocated bytes of a file may pass the limit
-	// before a pass frees them, so that a slow writer costs one punch for
-	// each freeSlack bytes and not one for each pass.
-	freeSlack = 256 << 10
 	// outputChunk is the part of a file that Output reads and sends at once.
 	outputChunk = 32 << 10
 	// followPoll is the pause of a follow that has sent every byte of its
@@ -176,7 +152,8 @@ type outputs struct {
 	// mu guards pending and ends.
 	mu sync.Mutex
 	// pending holds the ids of removed tasks whose file or mark could not be
-	// removed. Each pass of free tries again. The id has no unit, and create
+	// removed. Each later removal tries again, and the sweep of the next
+	// Runner removes what is left. The id has no unit, and create
 	// refuses it while either name is there, so no later task's file can be
 	// removed by a try.
 	pending map[string]struct{}
@@ -186,19 +163,11 @@ type outputs struct {
 	ends map[endKey]*ending
 }
 
-// lstat is the first look of freeOne at a file. Tests replace it to change
-// the file between that look and the open.
-var lstat = os.Lstat
-
 // punch frees the bytes of the open file fd from off to off+n. Tests replace
 // it with a file system that cannot.
 var punch = func(fd int, off, n int64) error {
 	return syscall.Fallocate(fd, fallocKeepSize|fallocPunchHole, off, n)
 }
-
-// readWatch is one read of the watch of the output directory. Tests replace it
-// to count the reads.
-var readWatch = (*os.File).Read
 
 // outputs returns the Runner's output directory, which it makes at the first
 // use.
@@ -262,7 +231,7 @@ func (o *outputs) tetherNames(id string) []string {
 // returns errLeftOver when the id still has a file or a mark: Start has checked
 // that no unit has the id, so the file is of a task that was removed and whose
 // removal failed or has not yet happened, and the file must not be given to a
-// new task while an answer, a pass or a removal may still act on it.
+// new task while an answer or a removal may still act on it.
 func (o *outputs) create(id string) (string, error) {
 	// A removal of the files of a task's tethers or logs that failed is tried
 	// again, and must not reach those of a later task. A logger also appends
@@ -295,8 +264,9 @@ func (o *outputs) create(id string) (string, error) {
 }
 
 // remove removes the file of a removed task and its mark. A name that cannot be
-// removed is tried again by each pass of free.
+// removed is tried again by each later removal.
 func (o *outputs) remove(id string) error {
+	o.retryRemoves()
 	err := o.removeNow(id)
 	if err != nil {
 		o.mu.Lock()
@@ -322,28 +292,22 @@ func (o *outputs) removeNow(id string) error {
 	return errors.Join(errs...)
 }
 
-// retryRemoves tries again each removal that failed, and returns the first
-// error.
-func (o *outputs) retryRemoves() error {
+// retryRemoves tries again each removal that failed.
+func (o *outputs) retryRemoves() {
 	o.mu.Lock()
 	ids := make([]string, 0, len(o.pending))
 	for id := range o.pending {
 		ids = append(ids, id)
 	}
 	o.mu.Unlock()
-	var first error
 	for _, id := range ids {
-		if err := o.removeNow(id); err != nil {
-			if first == nil {
-				first = fmt.Errorf("the output of the removed task %s cannot be removed: %w", id, err)
-			}
+		if o.removeNow(id) != nil {
 			continue
 		}
 		o.mu.Lock()
 		delete(o.pending, id)
 		o.mu.Unlock()
 	}
-	return first
 }
 
 // look returns, from one look at the open file f of standard output, its size
@@ -484,90 +448,14 @@ func (o *outputs) reason(id string, killed bool) string {
 	return ReasonSelf
 }
 
-// free makes one pass over the directory, and frees the discarded bytes of
-// each file whose allocated bytes pass the limit by freeSlack. It first tries again
-// each removal that failed. It returns the first error, and goes on after it.
-func (o *outputs) free() error {
-	if o.dir == "" {
-		return nil
-	}
-	first := o.retryRemoves()
-	entries, err := os.ReadDir(o.dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if !service.ValidID(e.Name()) || !e.Type().IsRegular() {
-			continue
-		}
-		if err := o.freeOne(e.Name()); err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
-}
-
-// freeOne frees the whole blocks of the file name of the directory from the
-// limit on: the bytes that the result does not keep. No byte below the limit is
-// freed, so no answer needs a hold against the punch. The Lstat only spares the
-// open of a file that needs no punch: the punch acts on the descriptor, with
-// the size and the blocks of that descriptor's own look.
-func (o *outputs) freeOne(name string) error {
-	p := filepath.Join(o.dir, name)
-	info, err := lstat(p)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || !info.Mode().IsRegular() ||
-		info.Size() <= o.limit || st.Blocks*512 <= o.limit+freeSlack {
-		return nil
-	}
-	f, err := openFile(p, os.O_WRONLY)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil
-	}
-	size := fi.Size()
-	if size <= o.limit || st.Blocks*512 <= o.limit+freeSlack {
-		return nil
-	}
-	start, end := o.limit, size
-	// A punch of a part of a block writes zeros into it. Whole blocks are
-	// only freed.
-	if bs := int64(st.Blksize); bs > 0 {
-		start += (bs - start%bs) % bs
-		end -= end % bs
-	}
-	if end <= start {
-		return nil
-	}
-	if err := punch(int(f.Fd()), start, end-start); err != nil {
-		return fmt.Errorf("cannot free discarded bytes of %s: %w", name, err)
-	}
-	return nil
-}
-
 // CheckOutput checks the output directory before the Runner serves. The
 // directory must be a directory and not a link, belong to the Runner's user,
 // and have mode 0700, so that no other user can read a task's output or put a
 // file in it; "mkdir -p -m 0700" keeps the mode of a directory that exists,
 // so the unit alone does not ensure it. Its file system must free a range of
-// a file with FALLOC_FL_PUNCH_HOLE: without that, each file would hold every
-// byte that its task printed.
+// a file with FALLOC_FL_PUNCH_HOLE: without that, each log would hold every
+// byte that its task printed. It must show the range as a hole to SEEK_DATA:
+// without that, the Runner cannot find where a log starts.
 func CheckOutput(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -588,8 +476,8 @@ func CheckOutput(dir string) error {
 	return probePunch(dir)
 }
 
-// probePunch writes two blocks to a file of dir and frees the first. The
-// file's name is not an id, so no pass and no sweep sees it.
+// probePunch writes two blocks to a file of dir, frees the first and looks for
+// the second. The file's name is not an id, so no sweep sees it.
 func probePunch(dir string) error {
 	f, err := os.CreateTemp(dir, ".probe-")
 	if err != nil {
@@ -611,117 +499,10 @@ func probePunch(dir string) error {
 	if err := punch(int(f.Fd()), 0, bs); err != nil {
 		return fmt.Errorf("the file system of the output directory %s cannot free the start of a file with FALLOC_FL_PUNCH_HOLE, so each task's output would grow without bound: %w; put the directory on a disk file system that can, such as ext4, xfs or btrfs", dir, err)
 	}
+	if at, err := syscall.Seek(int(f.Fd()), 0, seekData); err != nil || at != bs {
+		return fmt.Errorf("the file system of the output directory %s does not show a freed block as a hole: SEEK_DATA gives %d and %v, not %d; put the directory on a disk file system that does, such as ext4, xfs or btrfs", dir, at, err, bs)
+	}
 	return nil
-}
-
-// FreeOutput frees the discarded bytes of each task's output after each write
-// and at least every freePeriod, until ctx ends. It logs an error once, and again
-// only when the error changes.
-func (r *Runner) FreeOutput(ctx context.Context) {
-	o := r.outputs()
-	if o.dir == "" {
-		return
-	}
-	log := r.log()
-	wrote := make(chan struct{}, 1)
-	if err := o.watch(ctx, wrote); err != nil {
-		log.Warn("the Runner cannot watch output writes and will free discarded bytes on its timer",
-			slog.Duration("period", freePeriod), slog.Any("error", err))
-	}
-	t := time.NewTicker(freePeriod)
-	defer t.Stop()
-	last := ""
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		case <-wrote:
-		}
-		err := o.free()
-		time.Sleep(freeCoalesce)
-		switch {
-		case err == nil && last != "":
-			log.Info("the Runner can free discarded output bytes again")
-			last = ""
-		case err != nil && err.Error() != last:
-			log.Warn("the Runner cannot free discarded output bytes and will retry", slog.Any("error", err))
-			last = err.Error()
-		}
-	}
-}
-
-// watch sends on wrote, without waiting, after each write to a result of the
-// directory, until ctx ends. A write to a log wakes no pass: its writer bounds
-// it, and a task that floods its log costs at most one read of the watch for
-// each pause. inotify reports a write on the file's inode, so it sees the
-// writes of the task's processes, which are outside this process's namespaces.
-//
-// watch reads at most once each freeCoalesce. The pause follows the read, so a
-// write after an idle time wakes a pass at once. The events that come in the
-// pause wait in the kernel, which merges each into the last one when both are
-// the same. A reader with no pause takes each event before the next write can
-// merge into it, and wakes once for each write.
-func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
-	fd, err := syscall.InotifyInit1(syscall.IN_NONBLOCK | syscall.IN_CLOEXEC)
-	if err != nil {
-		return err
-	}
-	if _, err := syscall.InotifyAddWatch(fd, o.dir, syscall.IN_MODIFY); err != nil {
-		syscall.Close(fd)
-		return err
-	}
-	// A descriptor in non-blocking mode makes a File that the runtime polls,
-	// whose Close ends a Read that waits.
-	f := os.NewFile(uintptr(fd), "inotify")
-	go func() {
-		<-ctx.Done()
-		f.Close()
-	}()
-	read := readWatch
-	go func() {
-		// A pass looks at every result, so the events of one read need one
-		// wake. buf holds the kernel's default queue: 16,384 events of at
-		// most 64 bytes, because the longest name is an id of 32 characters
-		// with .facts. One read then empties the queue. The kernel does not
-		// merge the events of two tasks that write at once with each other.
-		// With a smaller buf, the pause limits how fast such events leave the
-		// queue, and the queue overflows at a lower rate of writes.
-		buf := make([]byte, 1<<20)
-		for {
-			n, err := read(f, buf)
-			if err != nil {
-				return
-			}
-			if namesResult(buf[:n]) {
-				select {
-				case wrote <- struct{}{}:
-				default:
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(freeCoalesce):
-			}
-		}
-	}()
-	return nil
-}
-
-// namesResult reports whether events, as one read of an inotify descriptor
-// gives them, hold a write to a result, or say that events were lost.
-func namesResult(events []byte) bool {
-	for len(events) >= syscall.SizeofInotifyEvent {
-		mask := binary.NativeEndian.Uint32(events[4:])
-		end := syscall.SizeofInotifyEvent + int(binary.NativeEndian.Uint32(events[12:]))
-		name := bytes.TrimRight(events[syscall.SizeofInotifyEvent:end], "\x00")
-		if mask&syscall.IN_Q_OVERFLOW != 0 || service.ValidID(string(name)) {
-			return true
-		}
-		events = events[end:]
-	}
-	return false
 }
 
 // sweepOutputLocked clears what the Runner finds of what it did not leave

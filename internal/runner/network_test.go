@@ -68,11 +68,17 @@ func startArgvOf(t *testing.T, members string) []string {
 	return argv
 }
 
+// ofTheRun says whether an argument of podman names a directory of the run's
+// own Runner or task.
+func ofTheRun(a string) bool {
+	return strings.HasPrefix(a, "--volume=") || strings.HasPrefix(a, "--conmon-pidfile=")
+}
+
 // A start with a network has that network in the place of none and the wait for
 // a route before podman, and each other argument of a start with none.
 func TestAStartWithANetworkChangesTheNetworkAlone(t *testing.T) {
 	const source = "pasta:--map-guest-addr,none,-T,22"
-	dir := func(a string) bool { return strings.HasPrefix(a, "--volume=") }
+	dir := ofTheRun
 	want := slices.DeleteFunc(startArgv(t, ""), dir)
 	i := slices.Index(want, "--network=none")
 	if i < 0 {

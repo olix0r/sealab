@@ -38,7 +38,7 @@ func TestOnlyACDINameOrDevKVMIsADevice(t *testing.T) {
 // A start with CDI devices has each of them, a writable root and the tmpfs that
 // --read-only-tmpfs mounts, and each other argument of a start with none.
 func TestAStartWithADeviceChangesTheRootAndAddsTheDevicesAlone(t *testing.T) {
-	dir := func(a string) bool { return strings.HasPrefix(a, "--volume=") }
+	dir := ofTheRun
 	want := slices.DeleteFunc(startArgv(t, ""), dir)
 	i := slices.Index(want, "--read-only")
 	if i < 0 || want[i+1] != "--read-only-tmpfs=true" {
@@ -118,7 +118,7 @@ func TestAStartKeepsTheGroupsForDevKVMAlone(t *testing.T) {
 // A start whose only device is /dev/kvm has the read-only root of a start with
 // none. Beside a CDI device, its root is that of a start with a CDI device.
 func TestAStartWithDevKVMKeepsTheRootReadOnly(t *testing.T) {
-	dir := func(a string) bool { return strings.HasPrefix(a, "--volume=") }
+	dir := ofTheRun
 	argv := func(members string) []string { return slices.DeleteFunc(startArgv(t, members), dir) }
 	want := argv("")
 	i := slices.Index(want, "--read-only-tmpfs=true")

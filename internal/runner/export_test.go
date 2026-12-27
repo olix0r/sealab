@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -94,7 +95,6 @@ func serveHelper(v string) error {
 		cancel()
 	}()
 	go r.Watch(ctx)
-	go r.FreeOutput(ctx)
 	srv := &http.Server{Handler: service.Handler(r.Services()...)}
 	srv.RegisterOnShutdown(r.Close)
 	return service.ServeUnix(ctx, c.Socket, srv)
@@ -110,6 +110,19 @@ type TestHost struct {
 	Podman string
 	m      *Systemd
 	names  names
+	// serve starts a Runner in place of the one that serves, and end ends
+	// that one.
+	serve func() error
+	end   func() error
+}
+
+// Restart ends the Runner and starts another under the same names, on the same
+// socket and directories, as a restart of the installed one does.
+func (h *TestHost) Restart() error {
+	if err := h.end(); err != nil {
+		return err
+	}
+	return h.serve()
 }
 
 // NewTestHost serves a Runner on socket, with the realms directory realms
@@ -166,19 +179,34 @@ func NewTestHost(t *testing.T, image, socket, realms, output string, log io.Writ
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.serve = func() error { return h.start(podman, self, socket, string(config), log) }
+	h.end = func() error { return nil }
+	t.Cleanup(func() {
+		if err := h.end(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := h.serve(); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// start runs the test binary at self as a Runner of config under "podman
+// unshare", waits until it serves on socket, and sets h.end.
+func (h *TestHost) start(podman, self, socket, config string, log io.Writer) error {
 	cmd := exec.Command(podman, "unshare", self)
-	cmd.Env = append(os.Environ(), helperEnv+"="+string(config))
+	cmd.Env = append(os.Environ(), helperEnv+"="+config)
 	cmd.Stdout, cmd.Stderr = log, log
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	// ended closes when the podman that was started has ended, and waitErr
-	// is then its result. Both the wait for the socket and the cleanup read
-	// them.
+	// is then its result. Both the wait for the socket and end read them.
 	var waitErr error
 	ended := make(chan struct{})
 	go func() {
@@ -186,32 +214,35 @@ func NewTestHost(t *testing.T, image, socket, realms, output string, log io.Writ
 		close(ended)
 	}()
 	// The end of its standard input ends the Runner. When the podman that
-	// was started does not end in time, the cleanup kills it by its pid.
-	t.Cleanup(func() {
+	// was started does not end in time, end kills it by its pid.
+	h.end = func() error {
+		h.end = func() error { return nil }
 		stdin.Close()
 		select {
 		case <-ended:
 		case <-time.After(30 * time.Second):
 			cmd.Process.Kill()
 			<-ended
-			t.Errorf("the Runner of the test does not end in 30 seconds, and its podman is killed")
+			return errors.New("the Runner of the test does not end in 30 seconds, and its podman is killed")
 		}
 		if waitErr != nil {
-			t.Errorf("the Runner of the test: %v", waitErr)
+			return fmt.Errorf("the Runner of the test: %w", waitErr)
 		}
-	})
+		return nil
+	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		if _, err := os.Stat(socket); err == nil {
-			return h
+		if conn, err := net.Dial("unix", socket); err == nil {
+			conn.Close()
+			return nil
 		}
 		select {
 		case <-ended:
-			t.Fatalf("the Runner of the test does not serve: %v", waitErr)
+			return fmt.Errorf("the Runner of the test does not serve: %v", waitErr)
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the Runner of the test does not serve on %s", socket)
+			return fmt.Errorf("the Runner of the test does not serve on %s", socket)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

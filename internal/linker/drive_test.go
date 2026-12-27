@@ -159,7 +159,7 @@ type sut struct {
 }
 
 func (s *sut) config() Config {
-	return Config{Services: testTable(), Read: outputStandIn(), Runner: s.fr, RealmDir: s.dir, StateDir: s.state, noWatch: true}
+	return Config{Services: testTable(), Read: outputStandIn(), Runner: s.fr, RealmDir: s.dir, SocketDir: s.base, StateDir: s.state, noWatch: true}
 }
 
 func newSut() (*sut, error) {

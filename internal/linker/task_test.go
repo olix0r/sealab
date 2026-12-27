@@ -138,13 +138,13 @@ func (m *tinyManager) List(_ context.Context, patterns ...string) ([]runner.Unit
 	return out, nil
 }
 
-// Ask answers an empty list to every ask.
-func (m *tinyManager) Ask(context.Context, string, []string) ([]byte, error) {
+// Ask answers that the host can run sealab-tether, and an empty list to every
+// other ask.
+func (m *tinyManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
+	if argv[len(argv)-1] == "/opt/sealab-tether" {
+		return []byte("yes\n"), nil
+	}
 	return []byte("[]"), nil
-}
-
-func (m *tinyManager) StartLogger(context.Context, string, string, []string, *os.File) error {
-	return nil
 }
 
 func (m *tinyManager) Usage(context.Context, []runner.Unit) map[string]runner.Usage { return nil }
@@ -195,7 +195,7 @@ func TestRunnerClientStopsAndRemovesATaskOfTheRunner(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(realms, "k3v9x2ma"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r := &runner.Runner{Manager: &tinyManager{units: map[string]runner.Unit{}}, Podman: "/usr/bin/podman", Realms: realms}
+	r := &runner.Runner{Manager: &tinyManager{units: map[string]runner.Unit{}}, Podman: "/usr/bin/podman", Realms: realms, Output: t.TempDir(), SealabTether: "/opt/sealab-tether"}
 	socket := filepath.Join(shortDir(t), "r.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

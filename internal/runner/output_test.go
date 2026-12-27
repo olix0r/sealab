@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -319,104 +318,6 @@ func TestGetGivesTheEndOfAStoppedTaskAlsoAfterARestart(t *testing.T) {
 		if list.Tasks[0].Reason != ReasonStopped {
 			t.Fatalf("List gives %+v", list.Tasks)
 		}
-	}
-}
-
-// A write to a file of the directory wakes the pass that frees.
-func TestAWriteWakesThePassThatFrees(t *testing.T) {
-	r, _, _, out := outputRunner(t, 0)
-	wrote := make(chan struct{}, 1)
-	if err := r.outputs().watch(t.Context(), wrote); err != nil {
-		t.Fatal(err)
-	}
-	printed(t, out, "a", []byte("x"))
-	select {
-	case <-wrote:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no wake after a write")
-	}
-}
-
-// Many small writes cost at most one read of the watch for each freeCoalesce,
-// and each later write still wakes a pass. The reads that have returned are a
-// pause apart, so the time that holds them bounds their number on a host of any
-// speed. On one processor a watch with no pause also passes, because the reader
-// seldom runs between two writes: there the test can miss the fault, and it
-// never fails falsely.
-func TestManyWritesCostOneReadOfTheWatchForEachPause(t *testing.T) {
-	var reads atomic.Int64
-	real := readWatch
-	t.Cleanup(func() { readWatch = real })
-	readWatch = func(f *os.File, b []byte) (int, error) {
-		n, err := real(f, b)
-		if err == nil {
-			reads.Add(1)
-		}
-		return n, err
-	}
-	r, _, _, out := outputRunner(t, 0)
-	wrote := make(chan struct{}, 1)
-	if err := r.outputs().watch(t.Context(), wrote); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.OpenFile(filepath.Join(out, "a"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	const writes, margin = 20_000, 10
-	start := time.Now()
-	for range writes {
-		if _, err := f.Write([]byte("x")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// The count comes before the time, so the time holds each counted read.
-	got := reads.Load()
-	took := time.Since(start)
-	bound := int64(took/freeCoalesce) + margin
-	t.Logf("%d writes in %v: %d reads, bound %d", writes, took, got, bound)
-	if got > bound {
-		t.Errorf("%d reads of the watch in %v, want at most %d", got, took, bound)
-	}
-	select {
-	case <-wrote:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no wake after the writes")
-	}
-	// The wake above is taken. A wake of the burst can still come, and it can
-	// stand for the first writes here; the later writes need a wake of their
-	// own.
-	for i := range 5 {
-		if _, err := f.Write([]byte("x")); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-wrote:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no wake after later write %d", i+1)
-		}
-	}
-}
-
-func TestFreeOutputFreesTheStartOfAFileThatGrows(t *testing.T) {
-	const limit = 64 << 10
-	r, _, _, out := outputRunner(t, limit)
-	go r.FreeOutput(t.Context())
-	printed(t, out, "a", sequence(0, 8<<20))
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var st syscall.Stat_t
-		if err := syscall.Stat(filepath.Join(out, "a"), &st); err != nil {
-			t.Fatal(err)
-		}
-		if st.Blocks*512 <= limit+freeSlack+int64(st.Blksize) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("allocated %d after 5 s", st.Blocks*512)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -997,10 +898,10 @@ func TestAFollowWhoseCheckOfTheEndFailsAfterItsFirstBytesIsCut(t *testing.T) {
 	}
 }
 
-// The file <id> keeps its first limit bytes.
+// The result is the first limit bytes of the file <id>.
 func TestStandardOutputKeepsItsFirstBytesAndTheRunnerCountsTheRest(t *testing.T) {
 	const limit = 64 << 10
-	r, h, f, out := outputRunner(t, limit)
+	_, h, f, out := outputRunner(t, limit)
 	f.add("/a", "sealab task", "active")
 	printed(t, out, "a", sequence(0, limit+1000))
 	code, hdr, got := outputOf(t, h, "/", "a")
@@ -1012,28 +913,6 @@ func TestStandardOutputKeepsItsFirstBytesAndTheRunnerCountsTheRest(t *testing.T)
 	call(t, h, "/"+ReadService+"/Get", `{"id":"a"}`, &run)
 	if run.OutputKept != limit || run.OutputDropped != 1000 {
 		t.Fatalf("Get gives kept %d and dropped %d, want %d and 1000", run.OutputKept, run.OutputDropped, limit)
-	}
-	total := int64(limit + 1000)
-	for i := 0; i < 8; i++ {
-		printed(t, out, "a", sequence(total, 256<<10))
-		total += 256 << 10
-		if err := r.outputs().free(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var st syscall.Stat_t
-	if err := syscall.Stat(filepath.Join(out, "a"), &st); err != nil {
-		t.Fatal(err)
-	}
-	if st.Size != total || st.Blocks*512 > limit+freeSlack+int64(st.Blksize) {
-		t.Fatalf("size %d, allocated %d: want size %d and at most %d allocated", st.Size, st.Blocks*512, total, limit+freeSlack+int64(st.Blksize))
-	}
-	if _, _, got := outputOf(t, h, "/", "a"); !bytes.Equal(got, sequence(0, limit)) {
-		t.Fatalf("after a free, the answer is %d bytes that are not the first %d", len(got), limit)
-	}
-	call(t, h, "/"+ReadService+"/Get", `{"id":"a"}`, &run)
-	if run.OutputKept != limit || run.OutputDropped != total-limit {
-		t.Fatalf("Get gives kept %d and dropped %d, want %d and %d", run.OutputKept, run.OutputDropped, limit, total-limit)
 	}
 }
 

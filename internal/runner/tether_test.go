@@ -4,19 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -46,7 +42,7 @@ func sealabTetherRunner(t *testing.T, program string) (http.Handler, *fakeManage
 	f.answer = func(argv []string) ([]byte, error) {
 		return exec.Command(argv[0], argv[1:]...).Output()
 	}
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), SealabTether: program}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: t.TempDir(), SealabTether: program}
 	return service.Handler(r.Services()...), f
 }
 
@@ -253,8 +249,8 @@ var tetherInput = StartInput{
 }
 
 // listenAndWait is servicetest.Listen, with a wait for each handler at the end
-// of the test. The handler of a StartForeground stops the task when the answer
-// is cut, and writes in the directories of the test.
+// of the test, so that no handler writes in the directories of the test after
+// them.
 func listenAndWait(t *testing.T, h http.Handler) string {
 	t.Helper()
 	var handlers sync.WaitGroup
@@ -264,150 +260,6 @@ func listenAndWait(t *testing.T, h http.Handler) string {
 		defer handlers.Done()
 		h.ServeHTTP(w, req)
 	}))
-}
-
-// startAttached is StartForeground of in. The answer stays open until the test
-// ends.
-func startAttached(t *testing.T, r *Runner, in StartInput) {
-	t.Helper()
-	body, err := json.Marshal(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sock := listenAndWait(t, service.Handler(r.Services()...))
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(string(body)+"\n"))
-	t.Cleanup(func() { resp.Body.Close() })
-	if resp.StatusCode != http.StatusOK {
-		said, _ := io.ReadAll(resp.Body)
-		t.Fatalf("StartForeground answered %d %s", resp.StatusCode, said)
-	}
-}
-
-// For an attached task, one call makes the task's unit and the unit that holds
-// its network, and the
-// two are tied so that a network that does not start still gives a task that
-// runs and fails.
-func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
-	bus, r := tetherStart(t)
-	startAttached(t, r, tetherInput)
-	task := bus.callOf(t, "sealab-realm-ab12.service")
-	loggers := []string{"sealab-log-ab12.service", "sealab-tetherlog-ab12.service"}
-	for name, want := range map[string][]string{
-		"Wants": {"sealab-tether-ab12.service"},
-		"After": append(slices.Clone(loggers), "sealab-tether-ab12.service"),
-	} {
-		if got := prop(task.props, name); !reflect.DeepEqual(got, want) {
-			t.Errorf("the task's %s is %v, want %v", name, got, want)
-		}
-	}
-	for _, name := range []string{"BindsTo", "Requires"} {
-		if got := prop(task.props, name); got != nil {
-			t.Errorf("the task has %s %v", name, got)
-		}
-	}
-	at := filepath.Join(r.Output, "tethers.d", "ab12")
-	if info, err := os.Stat(filepath.Dir(at)); err != nil || info.Mode().Perm() != 0o700 {
-		t.Errorf("the directory of %s: %v, %v", at, info, err)
-	}
-	argv, _ := execOf(t, task.props, "ExecStartEx")
-	// The task has a part of a volume, so a shell runs podman run.
-	if argv[0] != "/usr/bin/podman" || argv[1] != "unshare" {
-		t.Errorf("the task waits for a route, or runs %q", argv)
-	}
-	image := slices.Index(argv, "localhost/client:dev")
-	for _, option := range []string{
-		"--network=ns:" + at, "--dns=10.255.255.1", "--dns-search=.", "--hosts-file=none",
-		"--add-host=host.sealab.internal:10.255.255.1", "--add-host=host.rasta.internal:10.255.255.1",
-		"--pid=private", "--ipc=private", "--userns=host",
-		"--ulimit=nofile=131072:131072",
-		// Today's options stay.
-		"--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
-	} {
-		if i := slices.Index(argv, option); i < 0 || i > image {
-			t.Errorf("the task's podman has no option %s: %q", option, argv)
-		}
-	}
-	if slices.Contains(argv, "--network=none") {
-		t.Errorf("the task has no network: %q", argv)
-	}
-
-	if len(task.aux) != 1 || task.aux[0][0] != "sealab-tether-ab12.service" {
-		t.Fatalf("the auxiliary units are %v", task.aux)
-	}
-	tether := task.aux[0][1].([][]any)
-	for name, want := range map[string]any{
-		"Slice": "sealab-realm-ab12.slice", "Type": "notify", "NotifyAccess": "all",
-		"StopWhenUnneeded": true, "CollectMode": "inactive-or-failed",
-		"LimitNOFILE": uint64(524288), "LimitNOFILESoft": uint64(524288),
-		"TimeoutStopUSec":   uint64(tetherStepTimeout / time.Microsecond),
-		"SuccessExitStatus": []any{[]int32{1}, []int32{}},
-	} {
-		if got := prop(tether, name); !reflect.DeepEqual(got, want) {
-			t.Errorf("the network unit's %s is %#v, want %#v", name, got, want)
-		}
-	}
-	// The unit of the network prints into the log, so it too ends before the
-	// loggers do.
-	if got := prop(tether, "After"); !reflect.DeepEqual(got, loggers) {
-		t.Errorf("the network unit's After is %v, want %v", got, loggers)
-	}
-	for _, name := range []string{"Wants", "BindsTo", "Requires"} {
-		if got := prop(tether, name); got != nil {
-			t.Errorf("the network unit has %s %v", name, got)
-		}
-	}
-	run, flags := execOf(t, tether, "ExecStartEx")
-	if want := []string{"/usr/bin/podman", "unshare", "/opt/sealab-tether", "up",
-		"--allow", "out tls to api.example.com:443", "--allow", "in tcp 8080 from host",
-		"--facts", "/dev/stdout", "--at", at}; !slices.Equal(run, want) {
-		t.Errorf("the network unit runs %q, want %q", run, want)
-	}
-	if !slices.Equal(flags, []string{"no-env-expand"}) {
-		t.Errorf("the network unit's command has the flags %q", flags)
-	}
-	post, flags := execOf(t, tether, "ExecStopPostEx")
-	want := []string{"/bin/sh", "-c", `"$1" kill --signal=KILL "$2" >/dev/null 2>&1 && echo "sealab: the network of this task ended ($SERVICE_RESULT), so the task ends" >&2`, "sh", "/usr/bin/podman", "sealab-task-ab12"}
-	if !slices.Equal(post, want) || !slices.Equal(flags, []string{"no-env-expand", "ignore-failure"}) {
-		t.Errorf("after the network unit %q runs with %q", post, flags)
-	}
-
-	// The network unit's reason goes where the task's log goes, and its facts to a
-	// logger of their own.
-	logger := bus.callOf(t, "sealab-log-ab12.service")
-	facts := bus.callOf(t, "sealab-tetherlog-ab12.service")
-	// The log of an attached task comes to the Runner, which writes it to the
-	// logger.
-	log := fileOf(t, task.props, "StandardErrorFileDescriptor")
-	if got := fileOf(t, logger.props, "StandardInputFileDescriptor"); got == log {
-		t.Errorf("the task's standard error is the logger's own pipe %s", got)
-	}
-	if got := fileOf(t, tether, "StandardErrorFileDescriptor"); got != log {
-		t.Errorf("the network unit's standard error is %s, and the task's %s", got, log)
-	}
-	out := fileOf(t, tether, "StandardOutputFileDescriptor")
-	if got := fileOf(t, facts.props, "StandardInputFileDescriptor"); got != out || out == log {
-		t.Errorf("the network unit's standard output is %s, its logger reads %s, and the task's %s", out, got, log)
-	}
-	// Each logger is sealab-tether's on its own file, in the slice of the task's
-	// realm. A stop sends it no signal that ends it, so that it writes what its
-	// pipe holds, and kills it after a bound.
-	for name, c := range map[string]struct {
-		call wireCall
-		file string
-	}{"the log": {logger, "ab12.log"}, "the facts": {facts, "ab12.facts"}} {
-		argv, _ := execOf(t, c.call.props, "ExecStartEx")
-		if want := []string{"/opt/sealab-tether", "log", "--keep", "16777216", filepath.Join(r.Output, c.file)}; !slices.Equal(argv, want) {
-			t.Errorf("the logger of %s runs %q, want %q", name, argv, want)
-		}
-		for prop_, want := range map[string]any{
-			"Slice": "sealab-realm-ab12.slice", "KillSignal": int32(syscall.SIGCONT),
-			"TimeoutStopUSec": uint64(2000000), "StandardOutput": "journal", "StandardError": "journal",
-		} {
-			if got := prop(c.call.props, prop_); !reflect.DeepEqual(got, want) {
-				t.Errorf("the logger of %s has %s %#v, want %#v", name, prop_, got, want)
-			}
-		}
-	}
 }
 
 func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
@@ -439,9 +291,9 @@ func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 }
 
 // The text of what a network serves is for a reader of a process list, and it
-// comes from a user. The network's unit has it printable and short, in its
+// comes from a user. The task's unit has it printable and short, in its
 // environment alone, and no start stops for it.
-func TestTheNetworkUnitHasTheTextOfWhatItServes(t *testing.T) {
+func TestTheUnitHasTheTextOfWhatItsNetworkServes(t *testing.T) {
 	for name, c := range map[string]struct{ given, want string }{
 		"good":    {"svc/git git", "svc/git git"},
 		"odd":     {`a "b" 'c' \d 100% %h $e`, `a "b" 'c' \d 100% %h $e`},
@@ -453,17 +305,17 @@ func TestTheNetworkUnitHasTheTextOfWhatItServes(t *testing.T) {
 			bus, r := tetherStart(t)
 			in := tetherInput
 			in.TetherFor = c.given
-			startAttached(t, r, in)
-			task := bus.callOf(t, "sealab-realm-ab12.service")
-			var want any
+			if w := startWithTethers(t, r, in); w.Code != http.StatusOK {
+				t.Fatalf("Start answered %d %s", w.Code, w.Body)
+			}
+			env, _ := prop(bus.callOf(t, "sealab-realm-ab12.service").props, "Environment").([]string)
+			got := slices.DeleteFunc(slices.Clone(env), func(v string) bool { return !strings.HasPrefix(v, "SEALAB_TETHER_FOR=") })
+			var want []string
 			if c.want != "" {
 				want = []string{"SEALAB_TETHER_FOR=" + c.want}
 			}
-			if got := prop(task.aux[0][1].([][]any), "Environment"); !reflect.DeepEqual(got, want) {
-				t.Errorf("the network unit's Environment is %q, want %q", got, want)
-			}
-			if got := prop(task.props, "Environment"); got != nil {
-				t.Errorf("the task's unit has the Environment %q", got)
+			if !slices.Equal(got, want) {
+				t.Errorf("the unit has %q, want %q", got, want)
 			}
 		})
 	}
@@ -607,70 +459,5 @@ func TestOutputOfTheTetherStreamOfATaskWithNoneIsEmpty(t *testing.T) {
 	_, _, sock, _ := logRunner(t, 0)
 	if got := answerOf(t, sock, `{"id":"a","stream":"tether"}`); got != "" {
 		t.Fatalf("answer %q", got)
-	}
-}
-
-// StartForeground with tethers ends with the task, while the unit of its network
-// still holds the pipe of the log.
-func TestStartForegroundWithTethersEndsWithTheTask(t *testing.T) {
-	r, m, sock := foregroundRunner(t)
-	r.SealabTether = "/opt/sealab-tether"
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/i","tethers":["out x"]}`))
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("answer %d", resp.StatusCode)
-	}
-	cmd := m.started["sealab-realm-a.service"]
-	if cmd.Tethers == nil {
-		t.Fatal("the start has no tethers")
-	}
-	log := m.unitLog()
-	defer log.Close()
-	if _, err := log.WriteString("sealab-tether: said\n"); err != nil {
-		t.Fatal(err)
-	}
-	wantFrame(t, resp, service.FrameLog, "sealab-tether: said\n")
-	m.end.Store("failed")
-	wantEnd(t, resp)
-}
-
-// refusedWithPipes is a manager that starts no task unit, and notes at each Stop
-// which loggers have a pipe with an end of writing still open.
-type refusedWithPipes struct {
-	*startFails
-	open []string
-}
-
-func (m *refusedWithPipes) Stop(ctx context.Context, stem string) error {
-	for name, l := range m.loggers {
-		fd := int(l.input.Fd())
-		if err := syscall.SetNonblock(fd, true); err != nil {
-			return err
-		}
-		// The end of the input reads as no byte and no error.
-		if n, err := syscall.Read(fd, make([]byte, 1)); n != 0 || err != nil {
-			m.open = append(m.open, name)
-		}
-	}
-	return m.startFails.Stop(ctx, stem)
-}
-
-// A logger ends by itself when no end of writing of its pipe is open. The Stop
-// of the slice of a start that fails waits for each logger, so the Runner closes
-// its ends first: else the Stop takes as long as the kill of a logger.
-func TestAStartWithTethersThatFailsClosesTheLoggersPipesBeforeTheStop(t *testing.T) {
-	m := &refusedWithPipes{startFails: &startFails{newFake()}}
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: t.TempDir(), Output: t.TempDir()}
-	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sock := listenAndWait(t, service.Handler(r.Services()...))
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"ab12","image":"localhost/i","tethers":["out x"]}`))
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK || len(m.stops) != 1 || len(m.loggers) != 2 {
-		t.Fatalf("StartForeground answered %d, with the stops %q and %d loggers", resp.StatusCode, m.stops, len(m.loggers))
-	}
-	if len(m.open) != 0 {
-		t.Errorf("at the Stop, the Runner held an end of writing of the pipes of %q", m.open)
 	}
 }

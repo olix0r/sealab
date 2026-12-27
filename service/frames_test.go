@@ -10,7 +10,7 @@ import (
 )
 
 func TestFramesRoundTripForEachKind(t *testing.T) {
-	for _, kind := range []byte{FrameAlive, FrameOutput, FrameLog, FrameStatus, FrameError} {
+	for _, kind := range []byte{FrameAlive, FrameOutput, FrameLog, FrameStatus, FrameError, FrameInput} {
 		for _, payload := range []string{"", "x", strings.Repeat("y", MaxFrame)} {
 			var b bytes.Buffer
 			if err := WriteFrame(&b, kind, []byte(payload)); err != nil {

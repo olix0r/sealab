@@ -10,7 +10,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// A detached task has one unit, with tethers or with none:
+// A task has one unit, with tethers or with none, attached or detached:
 // docs/realm-contract.md, "A task's end". The first process of the unit
 // is "podman --conmon sealab-tether run --detach": podman starts sealab-tether
 // in the place of its monitor, and leaves. sealab-tether tells systemd that it
@@ -24,7 +24,7 @@ import (
 // task to its end, so such a task has the mark <id>.run (run.go).
 
 // notifyScript is the script of the shell that stands before podman on the
-// line of a detached task.
+// line of a task of one unit.
 // systemd gives the path of the unit's notify socket to the unit's first process
 // in NOTIFY_SOCKET, so the Runner need not know the path. podman gives its
 // monitor no NOTIFY_SOCKET, and does give it SEALAB_TETHER_NOTIFY. systemd
@@ -58,8 +58,8 @@ func (r *Runner) checkSeat(ctx context.Context) error {
 	case err == nil && answer == "yes":
 		return nil
 	case err == nil && answer == "no":
-		r.log().Error("the host cannot run sealab-tether, so no detached task starts", slog.String("path", r.SealabTether))
-		return service.Errorf(service.Unavailable, `this host has no sealab-tether that it can run, so no detached task starts: see "Install" in docs/reference/install.md`)
+		r.log().Error("the host cannot run sealab-tether, so no task starts", slog.String("path", r.SealabTether))
+		return service.Errorf(service.Unavailable, `this host has no sealab-tether that it can run, so no task starts: see "Install" in docs/reference/install.md`)
 	case err == nil:
 		err = fmt.Errorf("the host answered %.40q", answer)
 	}
@@ -67,12 +67,24 @@ func (r *Runner) checkSeat(ctx context.Context) error {
 	return service.Errorf(service.Internal, "the host did not say whether it can run sealab-tether")
 }
 
-// seatEnv returns the variables of the unit of the detached task in, whose
-// result is at output and whose log is at log.
+// callerVariable gives the unit of an attached task the socket of its caller.
+const callerVariable = "SEALAB_TETHER_CALLER="
+
+// Attached reports whether env, the variables of a unit as "systemctl show"
+// prints them, is that of an attached task, which "task run" without --detach
+// waits for.
+func Attached(env string) bool { return strings.Contains(env, callerVariable) }
+
+// seatEnv returns the variables of the unit of the task in, whose result is at
+// output and whose log is at log.
 func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	env := []string{
 		"SEALAB_TETHER_STDOUT=" + output, "SEALAB_TETHER_STDOUT_KEEP=" + strconv.FormatInt(max(r.outputs().limit, minKeep), 10),
 		"SEALAB_TETHER_STDERR=" + log, "SEALAB_TETHER_STDERR_KEEP=" + strconv.Itoa(LogKeep),
+	}
+	// With a caller, the task is attached: sealab-tether connects to it.
+	if in.Caller != "" {
+		env = append(env, callerVariable+in.Caller)
 	}
 	if len(in.Tethers) == 0 {
 		return env

@@ -361,7 +361,7 @@ func TestTheSpanOfALifeOfATaskThatRunStartsIsBelowTheRun(t *testing.T) {
 	ranPath := g.pathOf(t, ran)
 	ranTrace, ranParent, ranSpan := g.lifeOf(t, ran)
 	endRun(g.fr, ran, "exited", ptr(0))
-	endFrames(t, w)
+	endFrames(t, g.fr, ran, w)
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	reconciled(t, g.l)

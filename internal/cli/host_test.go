@@ -82,6 +82,7 @@ func newDirLinker(t *testing.T) *dirLinker {
 		}
 	}
 	l, err := startLinker(linkerFlags{
+		socket:   filepath.Join(dir, "linker.sock"),
 		realms:   filepath.Join(dir, "realms"),
 		state:    filepath.Join(dir, "state"),
 		services: dl.services,
@@ -368,7 +369,7 @@ func TestALinkerNeedsADirectoryOfServices(t *testing.T) {
 	os.Mkdir(filepath.Join(dir, "real"), 0o700)
 	os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "link"))
 	for _, services := range []string{"", "relative", filepath.Join(dir, "absent"), filepath.Join(dir, "file"), filepath.Join(dir, "link")} {
-		l, err := startLinker(linkerFlags{realms: filepath.Join(dir, "realms"), state: filepath.Join(dir, "state"), services: services, runner: filepath.Join(dir, "runner.sock")}, slog.New(slog.DiscardHandler))
+		l, err := startLinker(linkerFlags{socket: filepath.Join(dir, "linker.sock"), realms: filepath.Join(dir, "realms"), state: filepath.Join(dir, "state"), services: services, runner: filepath.Join(dir, "runner.sock")}, slog.New(slog.DiscardHandler))
 		if err == nil {
 			l.Close()
 			t.Errorf("the Linker started on the services %q", services)

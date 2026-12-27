@@ -7,13 +7,16 @@ import (
 )
 
 // The kinds of a frame in the answer of /sys/task/Run. The
-// format is in docs/realm-contract.md, "A stream".
+// format is in docs/realm-contract.md, "A stream". FrameInput is no kind of that
+// answer: it goes to the sealab-tether of an attached task, on the connection to
+// its caller, with bytes of the task's standard input, and an empty one ends it.
 const (
 	FrameAlive  byte = 0
 	FrameOutput byte = 1
 	FrameLog    byte = 2
 	FrameStatus byte = 3
 	FrameError  byte = 4
+	FrameInput  byte = 5
 )
 
 // MaxFrame bounds the payload of a frame, in bytes.

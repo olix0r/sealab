@@ -1,13 +1,18 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
 )
@@ -160,12 +165,8 @@ type bare struct {
 	runner.Watcher
 }
 
-// Ask answers "ok" to the check of the logs, whose argument before the last is
-// the path of sealab-tether, and "no" to each question for a file.
-func (bare) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
-	if len(argv) > 1 && argv[len(argv)-2] == "/opt/tether" {
-		return []byte("ok\n"), nil
-	}
+// Ask answers "no" to each question for a file.
+func (bare) Ask(context.Context, string, []string) ([]byte, error) {
 	return []byte("no\n"), nil
 }
 
@@ -279,31 +280,76 @@ func TestTheRunnerDoesNotStartWithoutSealabTether(t *testing.T) {
 	}
 }
 
-// uncheckable is a user manager on whose host the check of the logs fails.
-type uncheckable struct{ userManager }
-
-func (uncheckable) Ask(context.Context, string, []string) ([]byte, error) {
-	return []byte("1\nsealab-tether log: cannot free blocks\n"), nil
-}
-
-func (uncheckable) Close() error { return nil }
-
-// A Runner whose output directory cannot hold a log does not start, and says
-// what sealab-tether said.
-func TestTheRunnerDoesNotStartWhenTheCheckOfTheLogsFails(t *testing.T) {
+// servingRunner runs the command runner until the test ends, on a manager that
+// stands in for the host's, and returns the output directory.
+func servingRunner(t *testing.T, args ...string) string {
+	t.Helper()
 	old := newUserManager
 	t.Cleanup(func() { newUserManager = old })
-	newUserManager = func(string) (userManager, error) { return uncheckable{}, nil }
+	newUserManager = func(string) (userManager, error) { return bare{}, nil }
 	output := t.TempDir()
 	if err := os.Chmod(output, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	socket := filepath.Join(t.TempDir(), "runner.sock")
-	code, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether")
-	if code != 1 || !strings.Contains(errb, "the Runner does not start") || !strings.Contains(errb, "cannot free blocks") {
-		t.Fatalf("exit %d, stderr %q", code, errb)
+	socket := filepath.Join(t.TempDir(), "x.sock")
+	var stderr syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(append([]string{"runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether", "--ca-file="}, args...), strings.NewReader(""), io.Discard, &stderr, noEnv)
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if conn, err := net.Dial("unix", socket); err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the Runner does not serve: %s", stderr.String())
+		}
 	}
-	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
-		t.Errorf("the socket: %v", err)
+	// The command takes the signal, which ends it.
+	t.Cleanup(func() {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the Runner did not end")
+		}
+	})
+	return output
+}
+
+// A Runner at rest wakes for a call and for a unit's state, and for no byte
+// that a task prints: it holds no watch of its output directory, and it leaves
+// a file past the limit as it is.
+func TestARunnerAtRestDoesNothingForWhatATaskPrints(t *testing.T) {
+	output := servingRunner(t, "--output-limit", "4096")
+	const size = 1 << 20
+	p := filepath.Join(output, "a")
+	if err := os.WriteFile(p, bytes.Repeat([]byte("x"), size), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Longer than the wake of a watch takes.
+	time.Sleep(500 * time.Millisecond)
+	var dir, st syscall.Stat_t
+	if err := errors.Join(syscall.Stat(output, &dir), syscall.Stat(p, &st)); err != nil {
+		t.Fatal(err)
+	}
+	if st.Blocks*512 < size {
+		t.Errorf("the file has %d bytes allocated, want %d: the Runner freed some", st.Blocks*512, size)
+	}
+	infos, err := filepath.Glob("/proc/self/fdinfo/*")
+	if err != nil || len(infos) == 0 {
+		t.Fatalf("the descriptors of the test: %v, %v", infos, err)
+	}
+	ino := fmt.Sprintf(" ino:%x ", dir.Ino)
+	for _, info := range infos {
+		b, _ := os.ReadFile(info)
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "inotify ") && strings.Contains(line, ino) {
+				t.Errorf("a watch of the output directory: %s", line)
+			}
+		}
 	}
 }

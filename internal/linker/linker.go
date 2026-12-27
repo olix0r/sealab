@@ -246,6 +246,11 @@ type Config struct {
 	// RealmDir is the parent of every realm directory. It is an absolute
 	// path to a directory that exists.
 	RealmDir string
+	// SocketDir is the directory of the root's socket. Run makes the socket
+	// of each attached task in the directory callers below it, which no task
+	// mounts. It is an absolute path that is the same on the host, where the
+	// task's sealab-tether connects, and here.
+	SocketDir string
 	// StateDir holds one record for each realm and each task, from which
 	// New rebuilds what a Linker before it served. It is an absolute path
 	// outside RealmDir, so that no task sees a record. New makes it when it
@@ -276,6 +281,10 @@ type Config struct {
 	retryFirst   time.Duration
 	retryMax     time.Duration
 	stillTimeout time.Duration
+	// aliveEvery replaces the constant of that name when it is not zero, and
+	// cutWait replaces endAfterCut.
+	aliveEvery time.Duration
+	cutWait    time.Duration
 	// noWatch keeps the Linker from watching the Runner, so that a test
 	// ends tasks with reconcile alone. waitHold and watchPause replace
 	// the constants of those names when they are not zero.
@@ -321,6 +330,13 @@ type Linker struct {
 	read   http.Handler
 	runner RunnerClient
 	dir    string
+	// callers is the directory of the sockets of the attached tasks, and
+	// aliveEvery the time after which a quiet Run gets an alive frame.
+	callers    string
+	aliveEvery time.Duration
+	// cutWait is the time for the Runner to give the end of a task whose
+	// connection was cut.
+	cutWait time.Duration
 	// state is the directory of the records.
 	state string
 	log   *slog.Logger
@@ -676,6 +692,16 @@ func New(cfg Config) (*Linker, error) {
 	if n := len(filepath.Join(dir, strings.Repeat("0", idLength), socketName)); n > maxSocketPath {
 		return nil, fmt.Errorf("linker: the realm directory %s is too long: a realm socket path would be %d bytes, and a unix socket binds at %d bytes at most", dir, n, maxSocketPath)
 	}
+	if !filepath.IsAbs(cfg.SocketDir) {
+		return nil, fmt.Errorf("linker: the socket directory %q is not an absolute path", cfg.SocketDir)
+	}
+	callers := filepath.Join(cfg.SocketDir, callersDir)
+	if n := len(filepath.Join(callers, strings.Repeat("0", idLength))); n > maxSocketPath {
+		return nil, fmt.Errorf("linker: the socket directory %s is too long: a socket path of an attached task would be %d bytes, and a unix socket binds at %d bytes at most", cfg.SocketDir, n, maxSocketPath)
+	}
+	if err := os.MkdirAll(callers, 0o700); err != nil {
+		return nil, fmt.Errorf("linker: the directory of the sockets of the attached tasks: %w", err)
+	}
 	state, err := stateDir(cfg.StateDir, dir)
 	if err != nil {
 		return nil, fmt.Errorf("linker: %w", err)
@@ -686,6 +712,7 @@ func New(cfg Config) (*Linker, error) {
 		resolve:   paths.Resolve,
 		runner:    cfg.Runner,
 		dir:       dir,
+		callers:   callers,
 		state:     state,
 		log:       log,
 		realms:    map[string]*child{},
@@ -709,6 +736,8 @@ func New(cfg Config) (*Linker, error) {
 		maxConns:     above0(cfg.MaxConnections, DefaultMaxConnections),
 		maxOwned:     above0(cfg.maxOwned, maxOwnedVolumes),
 		still:        above0(cfg.stillTimeout, stillTimeout),
+		aliveEvery:   above0(cfg.aliveEvery, aliveEvery),
+		cutWait:      above0(cfg.cutWait, endAfterCut),
 		waitHold:     above0(cfg.waitHold, waitHold),
 		watchPause:   above0(cfg.watchPause, watchPause),
 	}

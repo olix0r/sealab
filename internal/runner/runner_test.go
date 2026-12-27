@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/service"
@@ -64,11 +65,6 @@ type fakeManager struct {
 	links map[string]bool
 	// answer, when set, answers every Ask in place of the rules above.
 	answer func(argv []string) ([]byte, error)
-	// loggers holds what StartLogger was given, by the logger's name, with a
-	// copy of the input, so that a test reads what the Runner wrote after the
-	// Runner has closed its own end. loggerErr, when set, is its answer.
-	loggers   map[string]loggerCall
-	loggerErr error
 	// stderrs holds a copy of the standard error that each unit got when
 	// keepStderr is set, so that a test writes where the task would. The
 	// copy stays open, as systemd's does while the unit runs.
@@ -94,7 +90,7 @@ func newFake() *fakeManager {
 	return &fakeManager{
 		units: map[string]Unit{}, slices: map[string]Slice{},
 		started: map[string]Command{}, sliceOf: map[string]string{},
-		volumes: map[string]bool{}, dirs: map[string]bool{}, links: map[string]bool{}, loggers: map[string]loggerCall{}, stderrs: map[string]*os.File{},
+		volumes: map[string]bool{}, dirs: map[string]bool{}, links: map[string]bool{}, stderrs: map[string]*os.File{},
 	}
 }
 
@@ -150,22 +146,6 @@ type loggerCall struct {
 	slice string
 	argv  []string
 	input *os.File
-}
-
-func (f *fakeManager) StartLogger(_ context.Context, unit, slice string, argv []string, input *os.File) error {
-	if f.loggerErr != nil {
-		return f.loggerErr
-	}
-	if _, ok := f.loggers[unit]; ok {
-		return ErrExists
-	}
-	cp, err := dupFile(input)
-	if err != nil {
-		return err
-	}
-	f.loggers[unit] = loggerCall{slice: slice, argv: argv, input: cp}
-	f.order = append(f.order, unit)
-	return nil
 }
 
 // The ask of an image is kept apart from asks, which hold what a test says of
@@ -375,7 +355,7 @@ func newRunner(t *testing.T, ids ...string) (http.Handler, *fakeManager, string)
 		}
 	}
 	f.realms = realms
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms, Output: t.TempDir()}
 	return service.Handler(r.Services()...), f, realms
 }
 
@@ -395,7 +375,7 @@ func TestStartMakesTheSliceThenTheRunNamedByThePath(t *testing.T) {
 	if out.ID != "cd34" {
 		t.Fatalf("id %q", out.ID)
 	}
-	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12-cd34.slice", "sealab-log-cd34.service", "sealab-realm-ab12-cd34.service"}; !reflect.DeepEqual(f.order, want) {
+	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12-cd34.slice", "sealab-realm-ab12-cd34.service"}; !reflect.DeepEqual(f.order, want) {
 		t.Fatalf("made %q, want %q", f.order, want)
 	}
 	if got, want := f.slices["sealab-realm-ab12-cd34.slice"], (Slice{Description: `sealab task "sleep-c"`, MemoryMax: 268435456, TasksMax: 64}); got != want {
@@ -407,16 +387,24 @@ func TestStartMakesTheSliceThenTheRunNamedByThePath(t *testing.T) {
 	if got := f.units["sealab-realm-ab12-cd34.service"].Description; got != `sealab task "sleep-c"` {
 		t.Fatalf("the task's description %q", got)
 	}
+	got := f.started["sealab-realm-ab12-cd34.service"]
+	// The task's standard error is the file of its log.
+	if got.Stderr == nil || len(got.Env) == 0 {
+		t.Fatalf("the task's command has no Stderr or no variable: %+v", got)
+	}
+	got.Stderr = nil
+	result := strings.TrimPrefix(got.Env[0], "SEALAB_TETHER_STDOUT=")
 	want := Command{
 		Argv: []string{
-			"/usr/bin/podman", "run", "--rm",
-			"--cgroups=split", "--detach", "--sdnotify=conmon", "--replace",
+			"/bin/sh", "-c", notifyScript, "sh",
+			"/usr/bin/podman", "--conmon", "", "run", "--rm",
+			"--cgroups=split", "--detach", "--sdnotify=ignore", "--conmon-pidfile=" + result + ".pid", "--replace",
 			"--network=none", "--pull=never", "--log-driver=passthrough",
 			"--read-only", "--read-only-tmpfs=true", "--image-volume=ignore",
 			"--no-healthcheck",
 			"--systemd=false", "--passwd=false",
 			"--cap-drop=all", "--security-opt=no-new-privileges",
-			"--security-opt=seccomp=" + realms + "/seccomp.json",
+			"--security-opt=seccomp=" + filepath.Join(filepath.Dir(result), seccompFile),
 			"--label=io.containers.capabilities=",
 			"--name=" + "sealab-task-cd34",
 			"--env=A=1", "--env=B=2",
@@ -427,14 +415,11 @@ func TestStartMakesTheSliceThenTheRunNamedByThePath(t *testing.T) {
 			"/usr/bin/podman", "rm", "--force", "--ignore", "--volumes", "--time=10",
 			"--", "sealab-task-cd34",
 		},
-		After: []string{"sealab-log-cd34.service"},
+		Env: []string{
+			"SEALAB_TETHER_STDOUT=" + result, "SEALAB_TETHER_STDOUT_KEEP=1048576",
+			"SEALAB_TETHER_STDERR=" + result + ".log", "SEALAB_TETHER_STDERR_KEEP=16777216",
+		},
 	}
-	got := f.started["sealab-realm-ab12-cd34.service"]
-	// The task's standard error is the pipe of its logger, whatever else.
-	if got.Stderr == nil {
-		t.Fatalf("the task's command has no Stderr: %+v", got)
-	}
-	got.Stderr = nil
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("command\n got %+v\nwant %+v", got, want)
 	}
@@ -863,7 +848,7 @@ func TestBothServicesDescribeThemselvesCompletely(t *testing.T) {
 	h, _, _ := newRunner(t)
 	for name, endpoints := range map[string][]string{
 		ReadService:  {"List", "Get", "Wait", "Output", "Version", "Volumes"},
-		WriteService: {"Start", "StartForeground", "Make", "Limit", "Stop", "Remove", "MakeVolume", "RemoveVolume", "CheckTethers"},
+		WriteService: {"Start", "Make", "Limit", "Stop", "Remove", "MakeVolume", "RemoveVolume", "CheckTethers"},
 	} {
 		d := servicetest.Check(t, h, name)
 		var got []string
@@ -876,6 +861,16 @@ func TestBothServicesDescribeThemselvesCompletely(t *testing.T) {
 		if !reflect.DeepEqual(got, endpoints) {
 			t.Errorf("%s: endpoints %v, want %v", name, got, endpoints)
 		}
+	}
+}
+
+// An attached task starts as any task does, with Start and a caller: the
+// Runner takes no byte of a task.
+func TestTheRunnerServesNoStartForeground(t *testing.T) {
+	h, f, _ := newRunner(t, "ab12")
+	w := servicetest.Serve(h, "/", "POST", "/"+WriteService+"/StartForeground", `{"id":"ab12","image":"localhost/i"}`)
+	if w.Code != http.StatusNotFound || len(f.order) != 0 {
+		t.Errorf("answer %d %s, made %q; want 404 and nothing", w.Code, w.Body, f.order)
 	}
 }
 
@@ -1000,3 +995,16 @@ func TestListRefusesMoreTasksThanFitInAnAnswer(t *testing.T) {
 
 // isSeatAsk reports whether argv asks the host about the program of the seat.
 func isSeatAsk(argv []string) bool { return len(argv) > 2 && argv[2] == seatScript }
+
+// dupFile returns a copy of f, as systemd keeps one of a unit's descriptor, or
+// nil for none.
+func dupFile(f *os.File) (*os.File, error) {
+	if f == nil {
+		return nil, nil
+	}
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), f.Name()), nil
+}

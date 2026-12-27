@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,8 +23,8 @@ const (
 	// tetherLock ends the name of the second file that sealab-tether leaves of a
 	// task's network.
 	tetherLock = ".lock"
-	// tetherFiles bounds the open descriptors of the unit that holds a task's
-	// network. sealab-tether
+	// tetherFiles bounds the open descriptors of the unit of a task with
+	// tethers. sealab-tether
 	// holds more than one for each connection of the task, so the task's own
 	// bound is a quarter of it.
 	tetherFiles    = 524288
@@ -34,11 +33,6 @@ const (
 	// resolver and, under the name host.sealab.internal, its host.
 	tetherHost = "10.255.255.1"
 )
-
-// tetherStopPost is the program of the shell that runs after every end of the
-// network's unit, with podman and the container's name. podman kill succeeds
-// only when it found the container running, so no other end gives the line.
-const tetherStopPost = `"$1" kill --signal=KILL "$2" >/dev/null 2>&1 && echo "sealab: the network of this task ended ($SERVICE_RESULT), so the task ends" >&2`
 
 // tethersDir is the directory of the files of the tethers, or "" for a
 // Runner with no directory for the seccomp profile.
@@ -91,39 +85,6 @@ func tetherForEnv(in StartInput) []string {
 		return []string{"SEALAB_TETHER_FOR=" + text}
 	}
 	return nil
-}
-
-// tetherUnit is the unit that holds the network of in, whose facts go to facts
-// and whose reasons go to log.
-func (r *Runner) tetherUnit(in StartInput, facts, log *os.File) *TetherUnit {
-	argv := []string{r.Podman, "unshare", r.SealabTether, "up"}
-	for _, text := range in.Tethers {
-		argv = append(argv, "--allow", text)
-	}
-	return &TetherUnit{
-		Env:      tetherForEnv(in),
-		Name:     r.names.tether(in.ID),
-		Argv:     append(argv, "--facts", "/dev/stdout", "--at", r.tetherPath(in.ID)),
-		StopPost: []string{"/bin/sh", "-c", tetherStopPost, "sh", r.Podman, r.names.container(in.ID)},
-		Stdout:   facts,
-		Stderr:   log,
-	}
-}
-
-// startFactsLogger starts the logger of the facts of the task id's tethers in
-// slice, and returns the end of writing of its pipe, which the caller closes.
-func (r *Runner) startFactsLogger(ctx context.Context, id, slice string) (*os.File, error) {
-	read, write, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	err = r.startLogger(ctx, r.names.tetherLogger(id), slice, id, StreamTether, read)
-	read.Close()
-	if err != nil {
-		write.Close()
-		return nil, err
-	}
-	return write, nil
 }
 
 // errNoSealabTether refuses what needs sealab-tether on a host that has none.

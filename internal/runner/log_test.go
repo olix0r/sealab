@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,68 +16,6 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
-
-// A StartForeground of a task with tethers starts the task's loggers before the
-// task's unit, in the slice of the task's realm, and orders the task's unit
-// after them, so that a stop of the slice ends the task first. A logger runs
-// sealab-tether on the task's file in the output directory.
-func TestStartStartsTheLoggersBeforeTheTask(t *testing.T) {
-	r, m, sock := foregroundRunner(t)
-	r.SealabTether = "/opt/sealab-tether"
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/i","tethers":["out x"]}`))
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("answer %d", resp.StatusCode)
-	}
-	logger, facts, unit := "sealab-log-a.service", "sealab-tetherlog-a.service", "sealab-realm-a.service"
-	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-a.slice", logger, facts, unit}; !slices.Equal(m.order, want) {
-		t.Fatalf("made %q, want %q", m.order, want)
-	}
-	lc := m.loggers[logger]
-	if want := []string{"/opt/sealab-tether", "log", "--keep", "16777216", filepath.Join(r.Output, "a.log")}; lc.slice != "sealab-realm-a.slice" || !slices.Equal(lc.argv, want) {
-		t.Fatalf("the logger is in %q and runs %q, want sealab-realm-a.slice and %q", lc.slice, lc.argv, want)
-	}
-	if got := m.started[unit].After; !slices.Equal(got, []string{logger, facts}) {
-		t.Fatalf("the task's unit starts after %q, want the loggers", got)
-	}
-	if m.started[unit].Stderr == nil {
-		t.Fatal("the task's command has no Stderr")
-	}
-	m.end.Store("failed")
-	wantEnd(t, resp)
-}
-
-// A logger that cannot start takes the path of a task unit that cannot start:
-// the task's slice is stopped, no task unit starts, and the caller gets the
-// error.
-func TestAStartWhoseLoggerFailsStartsNoTaskAndStopsItsSlice(t *testing.T) {
-	h, f, _ := newRunner(t, "ab12")
-	f.loggerErr = fmt.Errorf("refused")
-	w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i"}`, nil)
-	if w.Code == http.StatusOK {
-		t.Fatalf("Start answered %d %s", w.Code, w.Body)
-	}
-	if len(f.started) != 0 || !slices.Contains(f.stops, "sealab-realm-ab12") {
-		t.Fatalf("started %v, stopped %v: want no task unit and a stop of the slice", f.started, f.stops)
-	}
-}
-
-// A task unit that fails to start leaves the logger to end by itself: the
-// Runner closes its end of the pipe, so the logger reads EOF at once.
-func TestAStartWhoseTaskFailsLeavesTheLoggerAnEndedPipe(t *testing.T) {
-	f := newFake()
-	r := &Runner{Manager: &startFails{f}, Podman: "/usr/bin/podman", Realms: t.TempDir()}
-	os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700)
-	h := service.Handler(r.Services()...)
-	w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i"}`, nil)
-	if w.Code == http.StatusOK {
-		t.Fatalf("Start answered %d", w.Code)
-	}
-	got, err := io.ReadAll(f.loggers["sealab-log-ab12.service"].input)
-	if err != nil || len(got) != 0 {
-		t.Fatalf("the logger's input gave %q and %v, want EOF at once", got, err)
-	}
-}
 
 // The logger's name is not a realm's: no Runner takes it for a unit of a task,
 // so no listing, no watch and no stop of a stem takes it for one.
@@ -471,77 +408,5 @@ func TestAStartOverALeftOverLogIsRefused(t *testing.T) {
 		appendLog(t, out, name, "earlier\n")
 		w := call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, nil)
 		wantCode(t, w, service.AlreadyExists)
-	}
-}
-
-// A write to a log wakes no pass that frees results: the logger bounds its own
-// file, and a task that floods its log costs the Runner at most one read of the
-// watch for each pause.
-func TestAWriteToALogWakesNoPassOfTheResults(t *testing.T) {
-	out := t.TempDir()
-	printed(t, out, "a", nil)
-	appendLog(t, out, "a.log", "")
-	appendLog(t, out, "a.facts", "")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	wrote := make(chan struct{}, 1)
-	if err := (&outputs{dir: out}).watch(ctx, wrote); err != nil {
-		t.Fatal(err)
-	}
-	appendLog(t, out, "a.log", "x")
-	appendLog(t, out, "a.facts", "x")
-	select {
-	case <-wrote:
-		t.Fatal("a write to a log woke a pass")
-	case <-time.After(200 * time.Millisecond):
-	}
-	appendLog(t, out, "a", "x")
-	select {
-	case <-wrote:
-	case <-time.After(5 * time.Second):
-		t.Fatal("a write to a result woke no pass")
-	}
-}
-
-// The check of the logs runs sealab-tether on the output directory as a unit,
-// and gives what it said when it fails.
-func TestCheckLogsRunsTheCheckOfSealabTetherOnTheOutputDirectory(t *testing.T) {
-	f := newFake()
-	r := &Runner{Manager: f, SealabTether: "/opt/sealab-tether", Output: "/srv/output"}
-	f.answer = func([]string) ([]byte, error) { return []byte("ok\n"), nil }
-	if err := r.CheckLogs(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.asks[0]; !slices.Equal(got[len(got)-2:], []string{"/opt/sealab-tether", "/srv/output"}) || got[2] != checkLogsScript {
-		t.Fatalf("the check ran %q", got)
-	}
-	for answer, want := range map[string]string{
-		"1\nsealab-tether log: cannot free blocks\n": "cannot free blocks",
-		"": "gave no answer",
-	} {
-		f.answer = func([]string) ([]byte, error) { return []byte(answer), nil }
-		if err := r.CheckLogs(context.Background()); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("an answer %q gives %v, want %q", answer, err, want)
-		}
-	}
-}
-
-// The script of the check says "ok" for a check that passes, and the status
-// with every word for one that fails, also for a program that is not there.
-func TestTheScriptOfTheCheckOfLogs(t *testing.T) {
-	program := filepath.Join(t.TempDir(), "sealab-tether")
-	script := "#!/bin/sh\n[ \"$1 $2\" = 'log --check' ] || exit 9\n[ \"$3\" = /good ] && exit 0\necho \"cannot: $3\" >&2\nexit 1\n"
-	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct{ program, dir, want string }{
-		{program, "/good", "ok\n"},
-		{program, "/bad", "1\ncannot: /bad\n"},
-		{program + "-absent", "/good", "127\n"},
-	} {
-		out, err := exec.Command("/bin/sh", "-c", checkLogsScript, "sh", c.program, c.dir).Output()
-		if err != nil || !strings.HasPrefix(string(out), c.want) {
-			t.Errorf("%s %s: %q and %v, want %q", c.program, c.dir, out, err, c.want)
-		}
 	}
 }

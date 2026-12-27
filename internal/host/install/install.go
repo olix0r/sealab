@@ -222,7 +222,8 @@ func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
 }
 
 // checkRestarts fills in the units to start, and refuses a restart that ends a
-// task: one of "task run" without --detach ends with its call.
+// task: one of "task run" without --detach ends with its call, and a restart of
+// the Linker ends the call.
 func (h *Host) checkRestarts(ctx context.Context, p *plan, bad func(string, ...any)) {
 	for _, unit := range units {
 		if p.want[unit] == "" {
@@ -254,12 +255,12 @@ func (h *Host) checkRestarts(ctx context.Context, p *plan, bad func(string, ...a
 		return
 	}
 	for _, t := range tasks {
-		line, err := h.show(ctx, "ExecStart", t.unit)
+		env, err := h.show(ctx, "Environment", t.unit)
 		switch {
 		case err != nil:
 			bad("cannot read how the %s started: %v", t, err)
-		case runner.AttachedCommand(line):
-			bad("the %s runs, and \"sealab task run\" without --detach waits for it: a restart ends it. Wait for it, or stop it with \"sealab task stop %s\"", t, t.id)
+		case runner.Attached(env):
+			bad("the %s runs, and \"sealab task run\" without --detach waits for it: a restart of the Linker ends it. Wait for it, or stop it with \"sealab task stop %s\"", t, t.id)
 		}
 	}
 }

@@ -251,7 +251,7 @@ func TestAPartAndAWorkingDirectoryAreBelowTheDirectoryOfTheVolume(t *testing.T) 
 	part := `{"name":"team.keys","path":"/vol/k","part":"a","mode":"ro"}`
 	call(t, h, startTask, startOf("/vol/k/w", part+`,{"name":"team.keys","path":"/vol/whole"}`), &struct{}{})
 	want := []string{"1", "/srv/keys/a", "dst=/vol/k,nosuid,nodev,ro"}
-	if argv := f.started["sealab-realm-ef56.service"].Argv; len(argv) < 10 || !slices.Equal(argv[7:10], want) {
+	if argv := f.started["sealab-realm-ef56.service"].Argv; len(argv) < 15 || !slices.Equal(argv[12:15], want) {
 		t.Fatalf("command %q, want the part %q", argv, want)
 	}
 	if last := f.asks[len(f.asks)-1]; !slices.Equal(last[5:], []string{"/srv/keys/a", "/srv/keys/a/w"}) {

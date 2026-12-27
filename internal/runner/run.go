@@ -3,8 +3,6 @@ package runner
 import (
 	"os"
 	"slices"
-	"strconv"
-	"strings"
 	"syscall"
 )
 
@@ -37,18 +35,6 @@ func leavesPid(argv []string, pidfile string) []string {
 	return slices.Insert(argv, i+1, "--conmon-pidfile="+pidfile)
 }
 
-// runArgs returns the line of "sealab-tether run" that starts argv. No Start
-// uses it.
-func (r *Runner) runArgs(argv []string, output, log, pidfile string) []string {
-	return append([]string{
-		r.SealabTether, "run",
-		"--stdout", output, "--stdout-keep", strconv.FormatInt(max(r.outputs().limit, minKeep), 10),
-		"--stderr", log, "--stderr-keep", strconv.Itoa(LogKeep),
-		"--pidfile", pidfile,
-		"--",
-	}, argv...)
-}
-
 // runNames returns the paths of the pidfile and of the mark of the form of the
 // task id.
 func (o *outputs) runNames(id string) []string {
@@ -74,8 +60,3 @@ func (o *outputs) createRun(id string, more ...string) (string, error) {
 	}
 	return log, nil
 }
-
-// AttachedCommand reports whether line is the command line of the unit of an
-// attached task, which "task run" without --detach waits for. podman's own
-// monitor alone tells systemd of the start: see leavesPid for the other.
-func AttachedCommand(line string) bool { return strings.Contains(line, " --sdnotify=conmon ") }

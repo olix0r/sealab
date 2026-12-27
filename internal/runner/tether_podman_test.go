@@ -3,9 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +15,6 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // These tests start tasks that have tethers, with real units, podman and
@@ -440,41 +437,6 @@ func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 			e.assertTetherGone(t, id, container{})
 		})
 	}
-}
-
-// StartForeground of a task whose network does not start gives the reason and
-// ends.
-func TestStartForegroundOfATethersUnitThatDoesNotStartEnds(t *testing.T) {
-	t.Parallel()
-	e := testPodman(t)
-	port, inUse := portInUse(t)
-	e.takes(t, port)
-	id := e.newRun(t)
-	sock := servicetest.Listen(t, e.h)
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"`+id+`","image":"`+testImage+`","tethers":["`+port+`"]}`))
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("answer %d %s", resp.StatusCode, body)
-	}
-	// An answer that does not end is cut, so that the test ends.
-	late := time.AfterFunc(time.Minute, func() { resp.Body.Close() })
-	defer late.Stop()
-	var log strings.Builder
-	for {
-		kind, payload := frame(t, resp)
-		if kind == service.FrameLog {
-			if payload == "" {
-				break
-			}
-			log.WriteString(payload)
-		}
-	}
-	if !strings.Contains(log.String(), inUse) {
-		t.Errorf("the log lacks %q: %q", inUse, log.String())
-	}
-	e.stop(t, id)
-	e.assertTetherGone(t, id, container{})
 }
 
 // needName skips a test on a host that cannot reach name.

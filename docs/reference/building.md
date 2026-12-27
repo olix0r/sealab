@@ -27,7 +27,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/rex`: the calls of the program `rex`. `rextest` below it is a stand-in for `rex`.
 - `service`: what every service shares (`docs/reference/services.md`, "A service in Go"). `servicetest` below it checks a service.
 - `bridge/`: the program `sealab-bridge`, a Rust package that the Go commands do not see (see "The bridge").
-- `tether/`: the program `sealab-tether`, which carries the streams of a detached task in the place of podman's monitor, writes the log of each other task and makes the network of a task with tethers, a Rust package that the Go commands do not see (see "sealab-tether").
+- `tether/`: the program `sealab-tether`, which carries the streams of a task in the place of podman's monitor and makes the network of a task with tethers, a Rust package that the Go commands do not see (see "sealab-tether").
 - `images/`: one directory for each image, with its Containerfile. `images/sealab` also holds the module `sealab` for Python and the program that renews the login of `agy`.
 - `site/`: `install.sh`, which installs a release, with its page `install.md`, and their tests. The public site serves copies of the two.
 - `brand/`: the mark and its generator (`brand/README.md`).

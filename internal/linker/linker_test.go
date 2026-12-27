@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -118,19 +119,24 @@ type fakeRunner struct {
 	// MakeVolume and RemoveVolume, and nothing changes.
 	makeVolumeErr   error
 	removeVolumeErr error
-	// pipes holds the end of writing of the body that StartForeground gave,
-	// by id: the test writes the Runner's frames there, and closes it for an
-	// end in order.
-	pipes map[string]*io.PipeWriter
-	// inputs holds what StartForeground read of its input, by id.
+	// pipes holds, by id, the connection that the stand-in for the tether
+	// made to the caller of an attached task: the test writes the tether's
+	// frames there, and closes it.
+	pipes map[string]net.Conn
+	// inputs holds what the stand-in for the tether read of the frames of
+	// input, by id.
 	inputs map[string]*fedInput
+	// noTether says that the stand-in for the tether does not connect.
+	noTether bool
 }
 
-// fedInput is the input that a fake Runner reads for a task.
+// fedInput is the input that a stand-in for the tether reads for a task.
 type fedInput struct {
 	mu   sync.Mutex
 	data []byte
-	// err is how the input ended: io.EOF for the end of the body.
+	// frames holds the payload of each frame of input, the empty one last.
+	frames []string
+	// err is how the input ended: io.EOF for the empty frame.
 	err  error
 	done chan struct{}
 }
@@ -170,55 +176,55 @@ func (f *fakeRunner) Start(_ context.Context, scope service.RealmPath, in runner
 	if p, err := scope.Child(in.ID); err == nil {
 		f.paths[in.ID] = p
 	}
+	if in.Caller != "" && !f.noTether {
+		return f.tetherLocked(in.ID, in.Caller)
+	}
 	return nil
 }
 
-// StartForeground starts a run as Start does, reads input into inputs, and
-// gives the pipe that pipes holds for the id.
-func (f *fakeRunner) StartForeground(ctx context.Context, scope service.RealmPath, in runner.StartInput, input io.Reader) (io.ReadCloser, error) {
-	if err := f.Start(ctx, scope, in); err != nil {
-		return nil, err
+// tetherLocked connects to the caller's socket of the task id, as sealab-tether
+// does before the runtime runs, and reads the frames of input.
+func (f *fakeRunner) tetherLocked(id, path string) error {
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		return err
 	}
 	fed := &fedInput{done: make(chan struct{})}
-	f.mu.Lock()
 	if f.inputs == nil {
-		f.inputs = map[string]*fedInput{}
+		f.inputs, f.pipes = map[string]*fedInput{}, map[string]net.Conn{}
 	}
-	f.inputs[in.ID] = fed
-	f.mu.Unlock()
+	f.inputs[id], f.pipes[id] = fed, conn
 	go func() {
 		defer close(fed.done)
-		buf := make([]byte, 4096)
-		for input != nil {
-			n, err := input.Read(buf)
+		for {
+			kind, p, err := service.ReadFrame(conn)
 			fed.mu.Lock()
-			fed.data = append(fed.data, buf[:n]...)
-			if err != nil {
-				fed.err = err
+			switch {
+			case err != nil:
+				// A connection that ends before the empty frame is no end of
+				// input.
+				fed.err = errors.Join(io.ErrUnexpectedEOF, err)
+			case kind != service.FrameInput:
+				fed.err = fmt.Errorf("a frame of kind %d", kind)
+			default:
+				fed.frames = append(fed.frames, string(p))
+				fed.data = append(fed.data, p...)
+				if len(p) == 0 {
+					fed.err = io.EOF
+				}
 			}
+			over := fed.err != nil
 			fed.mu.Unlock()
-			if err != nil {
+			if over {
 				return
 			}
 		}
 	}()
-	r, w := io.Pipe()
-	// Only ctx bounds the body, as for the real client.
-	go func() {
-		<-ctx.Done()
-		r.CloseWithError(ctx.Err())
-	}()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.pipes == nil {
-		f.pipes = map[string]*io.PipeWriter{}
-	}
-	f.pipes[in.ID] = w
-	return r, nil
+	return nil
 }
 
-// input returns what the fake Runner read of the input of the run id, once
-// StartForeground made it.
+// input returns what the stand-in for the tether read of the input of the run
+// id, once it connected.
 func (f *fakeRunner) input(t *testing.T, id string) *fedInput {
 	t.Helper()
 	var in *fedInput
@@ -231,10 +237,11 @@ func (f *fakeRunner) input(t *testing.T, id string) *fedInput {
 	return in
 }
 
-// pipe returns the end of writing of the run id, once StartForeground made it.
-func (f *fakeRunner) pipe(t *testing.T, id string) *io.PipeWriter {
+// pipe returns the connection of the stand-in for the tether of the run id,
+// once it connected.
+func (f *fakeRunner) pipe(t *testing.T, id string) net.Conn {
 	t.Helper()
-	var w *io.PipeWriter
+	var w net.Conn
 	waitFor(t, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -822,11 +829,12 @@ func newLinkerAt(t *testing.T, fr *fakeRunner, dir, state string, mod func(*Conf
 		}
 	}
 	cfg := Config{
-		Services: testTable(),
-		Read:     outputStandIn(),
-		Runner:   fr,
-		RealmDir: dir,
-		StateDir: state,
+		Services:  testTable(),
+		Read:      outputStandIn(),
+		Runner:    fr,
+		RealmDir:  dir,
+		SocketDir: shortDir(t),
+		StateDir:  state,
 		// The tests close realms with reconcile, and the tests of the
 		// watch turn it on.
 		noWatch: true,
@@ -1725,7 +1733,7 @@ func TestATaskLogsItsCallsUnderItsID(t *testing.T) {
 func TestNewRefusesABadConfiguration(t *testing.T) {
 	dir := shortDir(t)
 	good := func() Config {
-		return Config{Services: testTable(), Read: outputStandIn(), Runner: newFakeRunner(), RealmDir: dir, StateDir: filepath.Join(shortDir(t), "state")}
+		return Config{Services: testTable(), Read: outputStandIn(), Runner: newFakeRunner(), RealmDir: dir, SocketDir: shortDir(t), StateDir: filepath.Join(shortDir(t), "state")}
 	}
 	for _, c := range []struct {
 		name string
@@ -1736,6 +1744,10 @@ func TestNewRefusesABadConfiguration(t *testing.T) {
 		{"a relative realm directory", func(c *Config) { c.RealmDir = "realms" }},
 		{"an absent realm directory", func(c *Config) { c.RealmDir = filepath.Join(dir, "absent") }},
 		{"no state directory", func(c *Config) { c.StateDir = "" }},
+		{"no socket directory", func(c *Config) { c.SocketDir = "" }},
+		{"a socket directory whose caller's socket path is too long", func(c *Config) {
+			c.SocketDir = filepath.Join(dir, strings.Repeat("s", 107-len(dir)-len("//callers/01234567")+1))
+		}},
 		{"a relative state directory", func(c *Config) { c.StateDir = "state" }},
 		{"the state directory is the realm directory", func(c *Config) { c.StateDir = dir }},
 		{"the state directory is in the realm directory", func(c *Config) { c.StateDir = filepath.Join(dir, "state") }},

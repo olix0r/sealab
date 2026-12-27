@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -46,7 +48,7 @@ func runRig(t *testing.T) (*fakeRunner, caller, string) {
 	return fr, socketCaller(socket), socket
 }
 
-// runnerFrame writes a frame as the Runner does.
+// runnerFrame writes a frame as the tether does.
 func runnerFrame(t *testing.T, w io.Writer, kind byte, payload string) {
 	t.Helper()
 	if err := service.WriteFrame(w, kind, []byte(payload)); err != nil {
@@ -83,13 +85,15 @@ func wantStatus(t *testing.T, resp *http.Response, id, state string, code *int) 
 	}
 }
 
-// endFrames ends the Runner's answer in order: the two empty frames, and the
-// end of the body.
-func endFrames(t *testing.T, w *io.PipeWriter) {
+// endFrames ends the two streams of the tether's connection of the task id, as
+// sealab-tether does at the task's end, closes it, and gives the event of the
+// end that the test set with endRun.
+func endFrames(t *testing.T, fr *fakeRunner, id string, w net.Conn) {
 	t.Helper()
 	runnerFrame(t, w, service.FrameOutput, "")
 	runnerFrame(t, w, service.FrameLog, "")
 	w.Close()
+	fr.emit(runner.Event{ID: id})
 }
 
 // A call on HTTP/1.1 gets invalid_argument, whose message names HTTP/2 and
@@ -108,7 +112,7 @@ func TestRunOnHTTP1IsInvalidArgument(t *testing.T) {
 	}
 }
 
-// The frames of the Runner reach the caller as the Runner writes them, with
+// The frames of the tether reach the caller as the tether writes them, with
 // the id in a header; the task is a task of List and Show; and the answer ends
 // in a status frame when the task has exited.
 func TestRunAnswersTheFramesAndEndsInTheStatusOfATaskThatExited(t *testing.T) {
@@ -128,7 +132,7 @@ func TestRunAnswersTheFramesAndEndsInTheStatusOfATaskThatExited(t *testing.T) {
 		t.Fatalf("List: %+v, %v", list, err)
 	}
 	endRun(fr, id, "exited", ptr(0))
-	endFrames(t, w)
+	endFrames(t, fr, id, w)
 	wantFrame(t, resp, service.FrameOutput, "")
 	wantFrame(t, resp, service.FrameLog, "")
 	wantStatus(t, resp, id, "exited", ptr(0))
@@ -143,7 +147,7 @@ func TestRunOfATaskThatFailedWith7EndsInAStatusAndGetsNoStop(t *testing.T) {
 	w := fr.pipe(t, id)
 	runnerFrame(t, w, service.FrameLog, "boom\n")
 	endRun(fr, id, "failed", ptr(7))
-	endFrames(t, w)
+	endFrames(t, fr, id, w)
 	wantFrame(t, resp, service.FrameLog, "boom\n")
 	wantFrame(t, resp, service.FrameOutput, "")
 	wantFrame(t, resp, service.FrameLog, "")
@@ -167,9 +171,9 @@ func TestRunSendsTheRestOfTheBodyToTheRunnerAsInput(t *testing.T) {
 	select {
 	case <-in.done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the end of the body did not end the Runner's input")
+		t.Fatal("the end of the body did not end the tether's input")
 	}
-	if in.err != io.EOF || string(in.bytes()) != "hello\nmore" {
+	if in.err != io.EOF || string(in.bytes()) != "hello\nmore" || in.frames[len(in.frames)-1] != "" {
 		t.Fatalf("input %q ended with %v, want hello and more, and EOF", in.bytes(), in.err)
 	}
 }
@@ -184,7 +188,7 @@ func TestRunOfATaskThatEndsBeforeTheCallersInputGivesTheWholeAnswer(t *testing.T
 	in := fr.input(t, id)
 	runnerFrame(t, w, service.FrameOutput, "data")
 	endRun(fr, id, "exited", ptr(0))
-	endFrames(t, w)
+	endFrames(t, fr, id, w)
 	wantFrame(t, resp, service.FrameOutput, "data")
 	wantFrame(t, resp, service.FrameOutput, "")
 	wantFrame(t, resp, service.FrameLog, "")
@@ -198,19 +202,43 @@ func TestRunOfATaskThatEndsBeforeTheCallersInputGivesTheWholeAnswer(t *testing.T
 	waitFor(t, func() bool { _, err := body.Write([]byte("late")); return err != nil })
 }
 
-// A task whose state the Linker cannot read, when the Runner's answer ends,
-// ends in an error frame, and the Linker stops it.
+// A task whose state the Linker cannot read, for longer than it waits for the
+// Runner, ends in an error frame, and the Linker stops it.
 func TestRunWithAFailedGetTaskEndsInAnErrorFrame(t *testing.T) {
-	fr, _, socket := runRig(t)
+	fr := newFakeRunner()
+	l, dir := newTestLinker(t, fr, func(c *Config) { c.restoreWait, c.watchPause = 200*time.Millisecond, 10*time.Millisecond })
+	socket := socketOf(dir, startTask(t, rootCaller(l), spawning))
 	resp := runCall(t, socket, strings.NewReader(runBody))
 	id := resp.Header.Get(TaskHeader)
 	w := fr.pipe(t, id)
 	fr.mu.Lock()
-	fr.runs[id] = runAnswer{err: service.Errorf(service.Unavailable, "the Runner is away")}
+	fr.getErr = service.Errorf(service.Unavailable, "the Runner is away")
 	fr.mu.Unlock()
-	endFrames(t, w)
+	endFrames(t, fr, id, w)
 	wantFrame(t, resp, service.FrameOutput, "")
 	wantFrame(t, resp, service.FrameLog, "")
+	wantErrorFrame(t, resp)
+}
+
+// A connection of the tether that ends before both streams have ended gives an
+// error frame, and ends the task.
+func TestRunEndsInAnErrorFrameWhenTheConnectionEndsBeforeTheStreams(t *testing.T) {
+	fr := newFakeRunner()
+	l, dir := newTestLinker(t, fr, func(c *Config) { c.cutWait = 100 * time.Millisecond })
+	socket := socketOf(dir, startTask(t, rootCaller(l), spawning))
+	resp := runCall(t, socket, strings.NewReader(runBody))
+	id := resp.Header.Get(TaskHeader)
+	w := fr.pipe(t, id)
+	runnerFrame(t, w, service.FrameOutput, "")
+	w.Close()
+	wantFrame(t, resp, service.FrameOutput, "")
+	wantErrorFrame(t, resp)
+	waitFor(t, func() bool { return len(fr.stopped()) == 1 && fr.stopped()[0] == id })
+}
+
+// wantErrorFrame reads an error frame, and then a clean end.
+func wantErrorFrame(t *testing.T, resp *http.Response) {
+	t.Helper()
 	k, p, err := service.ReadFrame(resp.Body)
 	if err != nil || k != service.FrameError {
 		t.Fatalf("frame of kind %d with %q, %v; want an error frame", k, p, err)
@@ -222,19 +250,6 @@ func TestRunWithAFailedGetTaskEndsInAnErrorFrame(t *testing.T) {
 	if _, _, err := service.ReadFrame(resp.Body); err != io.EOF {
 		t.Fatalf("after the error frame: %v, want a clean end", err)
 	}
-}
-
-// An answer of the Runner that is cut cuts the caller's answer, and ends the
-// task.
-func TestRunCutsTheAnswerWhenTheRunnersAnswerIsCutAndStopsTheTask(t *testing.T) {
-	fr, _, socket := runRig(t)
-	resp := runCall(t, socket, strings.NewReader(runBody))
-	id := resp.Header.Get(TaskHeader)
-	fr.pipe(t, id).CloseWithError(io.ErrUnexpectedEOF)
-	if _, err := io.ReadAll(resp.Body); err == nil {
-		t.Fatal("the answer ended in order, and the Runner's answer was cut")
-	}
-	waitFor(t, func() bool { return len(fr.stopped()) == 1 && fr.stopped()[0] == id })
 }
 
 // A run that cannot launch is the error of Spawn, with no header.

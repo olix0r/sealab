@@ -43,12 +43,13 @@ func TestAFollowAndAWaitGoOnAfterAStopOfTheLinker(t *testing.T) {
 	// function that stops it.
 	start := func() func() {
 		l, err := linker.New(linker.Config{
-			Services: linker.HostDir(hostDir, log),
-			Read:     linker.Upstream(runnerSock),
-			Runner:   h.runner,
-			RealmDir: h.realms,
-			StateDir: filepath.Join(dir, "state"),
-			Log:      log,
+			Services:  linker.HostDir(hostDir, log),
+			Read:      linker.Upstream(runnerSock),
+			Runner:    h.runner,
+			RealmDir:  h.realms,
+			SocketDir: filepath.Dir(h.root),
+			StateDir:  filepath.Join(dir, "state"),
+			Log:       log,
 		})
 		if err != nil {
 			t.Fatal(err)

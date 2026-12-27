@@ -12,7 +12,7 @@
 - Without Nix, Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `sealab-tether`, which writes the log of each task.
 - The network at each build: Go fetches the modules of `go.mod`, Cargo fetches the crates that `tether/Cargo.lock` names, and podman fetches a Debian image and Debian's packages.
 - A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`), as ext4, XFS, Btrfs and tmpfs can.
-  The Runner does not start where `sealab-tether log --check` fails on its output directory.
+  The Runner does not start where the file system of its output directory cannot free such a range, or does not show it as a hole to `SEEK_DATA`.
 - For the service of a model: its key, and the host's certificate authorities, by default `/etc/ssl/certs/ca-certificates.crt`.
 - For the image for the work alone: a static `jj` ("The images").
 - For tethers alone, which give a task its network, and without Nix: `nft` and `ip` ("Tethers").
@@ -755,7 +755,7 @@ At an error of this command, do not restart, and take the way out that its line 
 Keep FILE and OLD: "A step back" of the topic starts with them, before any build.
 
 - A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
-- A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").
+- A restart of the Runner stops no task and ends no call of `task run`, but it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
 - A daemon's task that runs is such a task. "The daemons" of the topic says which daemons to start again, and how. It leaves a daemon with `--cron` that waits: its next task takes the new image.
 

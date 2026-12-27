@@ -22,8 +22,8 @@ func TestARunnerTakesNoUnitOfARunnerWithOtherNames(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(realms, "a1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mine := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms}
-	other := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms, names: names{base: "sealabother"}}
+	mine := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms}
+	other := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, names: names{base: "sealabother"}}
 	hm, ho := service.Handler(mine.Services()...), service.Handler(other.Services()...)
 
 	call(t, hm, "/"+WriteService+"/Start", `{"id":"a1","image":"localhost/i"}`, &startOutput{})
@@ -54,7 +54,7 @@ func TestARunnerTakesNoUnitOfARunnerWithOtherNames(t *testing.T) {
 	if got := f.sliceOf["sealabother-realm-a1.service"]; got != "sealabother-realm-a1.slice" {
 		t.Fatalf("the other Runner's task is in %q", got)
 	}
-	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-a1.slice", "sealab-log-a1.service", "sealab-realm-a1.service", "sealabother.slice", "sealabother-realm.slice", "sealabother-realm-a1.slice", "sealabother-log-a1.service", "sealabother-realm-a1.service"}; !reflect.DeepEqual(f.order, want) {
+	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-a1.slice", "sealab-realm-a1.service", "sealabother.slice", "sealabother-realm.slice", "sealabother-realm-a1.slice", "sealabother-realm-a1.service"}; !reflect.DeepEqual(f.order, want) {
 		t.Fatalf("made %q, want %q", f.order, want)
 	}
 	for _, h := range []http.Handler{hm, ho} {

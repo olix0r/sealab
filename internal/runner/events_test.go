@@ -33,7 +33,7 @@ const waitPath = "/" + ReadService + "/Wait"
 func watched(t *testing.T, size int) (*Runner, http.Handler, *fakeManager) {
 	t.Helper()
 	f := newFake()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), logSize: size}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir(), logSize: size}
 	return r, service.Handler(r.Services()...), f
 }
 

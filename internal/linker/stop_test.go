@@ -372,7 +372,7 @@ func TestAStopLetsAShortRunGetItsStatus(t *testing.T) {
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		fr.set(id, runAnswer{run: runner.Task{ID: id, State: runner.StateExited, ExitCode: ptr(0)}})
-		output.Close()
+		endFrames(t, fr, id, output)
 	}()
 	if err := stop(); err != nil {
 		t.Errorf("ServeUnix: %v", err)

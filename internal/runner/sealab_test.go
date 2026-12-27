@@ -53,7 +53,7 @@ type mounted struct {
 func newMounted(t *testing.T) *mounted {
 	t.Helper()
 	_, f, realms := newRunner(t, "ef00", "ef01", "ef02", "ef03")
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms, SealabImage: "localhost/sealab:dev"}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, SealabImage: "localhost/sealab:dev"}
 	f.answer = func([]string) ([]byte, error) { return []byte(sealabID + "\n"), nil }
 	if err := r.FindSealabImage(context.Background()); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestTheRunnerFindsItsSealabImageAtItsStart(t *testing.T) {
 		{"", nil, false},
 		{"--all\n", nil, false},
 	} {
-		r := &Runner{Manager: f, Podman: "/usr/bin/podman", SealabImage: "localhost/sealab:dev"}
+		r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), SealabImage: "localhost/sealab:dev"}
 		f.asks = nil
 		f.answer = func([]string) ([]byte, error) { return []byte(c.out), c.err }
 		err := r.FindSealabImage(context.Background())

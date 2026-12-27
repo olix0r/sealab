@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -299,7 +300,7 @@ type taskOutput struct {
 	Tethered      bool              `json:"tethered,omitempty" jsonschema:"true when the task started with a tether, by its record. Only List gives it. Absent otherwise, also for a task that an earlier version of the system recorded."`
 	State         string            `json:"state" jsonschema:"The task's state: starting, running, exited, failed or stopped. starting: from the moment that Run or Spawn accepts it, while its container is being made. running: the container exists. exited: it ended with status 0. failed: it ended with another status, could not start, or lost the sealab-tether that carried it. stopped: a stop or the removal of its realm ended it, or the host lost it."`
 	ExitCode      *int              `json:"exit_code,omitempty" jsonschema:"The exit status of a task that ended: 0 for exited, and for failed and stopped the status with which it ended, such as 137 when the kernel killed it at the memory limit. Absent while the task is starting or running, and when it ended with no status."`
-	Reason        string            `json:"reason,omitempty" jsonschema:"Why the task ended: self, stopped, tether or lost. self: it ended by itself, also when the kernel killed it. stopped: a stop ended it. tether: the sealab-tether that carried it was killed or failed, or the network of a task that started detached ended while the task ran, so it is failed and has no exit status. lost: the host no longer holds it, as after a reboot, and its exit status and what it printed are gone. Absent while the task is starting or running."`
+	Reason        string            `json:"reason,omitempty" jsonschema:"Why the task ended: self, stopped, tether or lost. self: it ended by itself, also when the kernel killed it. stopped: a stop ended it. tether: the sealab-tether that carried it was killed or failed, or the network of a task ended while the task ran, so it is failed and has no exit status. lost: the host no longer holds it, as after a reboot, and its exit status and what it printed are gone. Absent while the task is starting or running."`
 	StartedAt     time.Time         `json:"started_at,omitzero" jsonschema:"When the system accepted the task, as RFC 3339 text. Absent for a task that an earlier version of the system recorded."`
 	TraceID       string            `json:"trace_id,omitempty" jsonschema:"The id of the trace that the task is in: 32 hexadecimal digits. A call of the task that brings no trace context of its own is in this trace, and so is each task that it starts with such a call. It is the trace of the call that started the task, or the trace that the task's own env or its realm's environment names in TRACEPARENT. Absent for a task that an earlier version of the system recorded."`
 	EndedAt       time.Time         `json:"ended_at,omitzero" jsonschema:"When the system learned that the task ended, or when a stop of it began, as RFC 3339 text. Absent while the task is starting or running."`
@@ -429,7 +430,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Run",
-				Description: fmt.Sprintf("Starts a task, sends it the call's body as its standard input, and answers with frames of its standard output and standard error, and at the end its status. The call is HTTP/2, by prior knowledge: its body and its answer overlap. A call that the system forwards to a server comes on HTTP/1.1 with the header Sealab-Duplex, and that call is taken too. Any other call on HTTP/1.1 gets invalid_argument, before the body is read, and the message names Spawn. The body is the object that Spawn takes on its first line, up to the first newline or the end of the body, and then the task's standard input, with no bound. The end of the body is the end of the input, and a body that breaks stops the task. The task is a task as any other: Spawn's errors apply, List and Show give it, and the bounds on ended tasks count it. When the task cannot start, the answer is the error that Spawn gives, as JSON, with its status and with no header %[1]s. When the task starts, the answer has status 200, Content-Type application/octet-stream and the header %[1]s, whose value is the task's id, and it begins at once, before the task writes a byte. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload, which says that the call lives and counts for the stillness below; 1, output, bytes that the task wrote to standard output; 2, log, bytes that the task wrote to standard error; 3, status, the task as Wait gives it, as JSON; and 4, error, an error in the form of the contract, as JSON. All frames have one order: a caller that does not read the log holds the output back. An output frame or a log frame with no payload ends that stream. The last frame of a whole answer is the status, or an error. The status frame holds the task's id, state and exit status, and a task that failed or was stopped ends in a status: no error code stands for a task that failed. An error frame says that a service failed, and not what the task did. An answer that ends with neither is cut, with no last chunk, and a cut says only that the call broke. The output is kept as for a task of Spawn, so Show, Wait, Output and the status frame give it; the log goes to its file too, as for any task, so Output of stream stderr gives its end. The task ends with its call: when the call ends before the task has, as when the caller goes, a write fails, or the answer is cut, the task is stopped. A call on which no byte moves for 15 minutes is cut, so a caller whose own call has a shorter limit than the task's time uses Spawn, and then Wait. An alive frame comes when the task wrote nothing for one minute, so a quiet task whose caller reads the answer is not cut.", TaskHeader),
+				Description: fmt.Sprintf("Starts a task, sends it the call's body as its standard input, and answers with frames of its standard output and standard error, and at the end its status. The call is HTTP/2, by prior knowledge: its body and its answer overlap. A call that the system forwards to a server comes on HTTP/1.1 with the header Sealab-Duplex, and that call is taken too. Any other call on HTTP/1.1 gets invalid_argument, before the body is read, and the message names Spawn. The body is the object that Spawn takes on its first line, up to the first newline or the end of the body, and then the task's standard input, with no bound. The end of the body is the end of the input, and a body that breaks stops the task. The task is a task as any other: Spawn's errors apply, List and Show give it, and the bounds on ended tasks count it. When the task cannot start, the answer is the error that Spawn gives, as JSON, with its status and with no header %[1]s. When the task starts, the answer has status 200, Content-Type application/octet-stream and the header %[1]s, whose value is the task's id, and it begins at once, before the task writes a byte. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload, which says that the call lives and counts for the stillness below; 1, output, bytes that the task wrote to standard output; 2, log, bytes that the task wrote to standard error; 3, status, the task as Wait gives it, as JSON; and 4, error, an error in the form of the contract, as JSON. All frames have one order: a caller that does not read the log holds the output back. An output frame or a log frame with no payload ends that stream. The last frame of a whole answer is the status, or an error. The status frame holds the task's id, state and exit status, and a task that failed or was stopped ends in a status: no error code stands for a task that failed. An error frame says that a service failed, and not what the task did. An answer that ends with neither is cut, with no last chunk, and a cut says only that the call broke. The output is kept as for a task of Spawn, so Show, Wait, Output and the status frame give it; the log goes to its file too, as for any task, so Output of stream stderr gives its end. The task ends with its call: when the call ends before the task has, as when the caller goes, a write fails, or the answer is cut, the task gets SIGTERM, and no write of it fails, and it is stopped. A task that closes both its streams and runs on holds its call until it ends. A task whose processes have ended is running until the caller has taken its last bytes, and a stop can cut the bytes that a slow caller has not taken. A task that cannot start, as for a command that is not there or a network that does not start, has its reason in its log. When the runtime wrote words, the answer gives those words as log frames before the status. When the log stream ended with no byte, the answer gives the status alone, and Output of stream stderr gives the reason. Else the answer gives the end of the log as log frames before the status. A call on which no byte moves for 15 minutes is cut, so a caller whose own call has a shorter limit than the task's time uses Spawn, and then Wait. An alive frame comes when the task wrote nothing for one minute, so a quiet task whose caller reads the answer is not cut.", TaskHeader),
 				Call:        service.Duplex(l.run(self)),
 			},
 			{
@@ -481,7 +482,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name: "Output",
-				Description: fmt.Sprintf("Returns what a task printed on one of its two streams, standard output or standard error, in the order of the writes, or the facts of its tethers. The body is one JSON object: task, required, the task's id or label; realm, the realm in which a label is read; stream, stdout, stderr or tether, stdout when absent; from, a count of bytes from the start of stdout, 0 when absent, and it must be 0 for stderr and tether; lines, a count of lines of stderr or of tether, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and it must be 0 for stdout; and follow, a boolean that is false when absent. When realm holds a realm name or id, a label names a task that was run with that realm named, and with an id, the task must have been run with that realm named, or a daemon of that realm must have started it. An empty string or null has the same effect as omitting realm. The answer is not JSON: on success the answer has status 200 and Content-Type application/octet-stream. Of stdout, its body contains the kept bytes at or after from, exactly as the task printed them. An answer holds at most %[1]d bytes by default. Of stdout the first bytes are kept, and the bytes after them are dropped and counted; Show, Wait and List give the counts output_kept and output_dropped. The log is what the task wrote to stderr, as it wrote it, and the host holds the last %[5]d bytes of it. It also holds what podman says when it cannot start the task, and, for a task that started detached, what sealab-tether says. Of stderr the answer is the end of the log: its last bytes, at most as many as the bound. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. For stdout, the header %[2]s gives the number of bytes of the stream before the first byte of the answer; an answer of stderr has no such header. With follow false, the answer has a Content-Length and holds what the task printed up to the call. With follow true, it is a stream with no Content-Length: the kept bytes, then each byte that the task prints after and that is kept, as it comes, until the task ends. For stderr, the end of the log, then each byte that the log gains, until the task has ended and the log is whole; a follow that falls behind what the host holds of the log jumps to the first byte that it holds. A stream can be cut, as when no byte moves for the call's stillness, and a cut does not stop the task. After a cut of stdout, call again with from at the header %[2]s of the last answer plus the bytes of its body that the caller has. After a cut of stderr, call again with no from: the answer holds the end of the log again. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers. It is empty for a task that had no tether. For example: curl --unix-socket %[3]s -d '{\"task\":\"p07dq4ze\",\"follow\":true}' http://sealab/%[4]s/Output. Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is beyond the size of stdout, from is above 0 for stderr or tether, or lines is below 0 or above 0 for stdout; not_found when the caller can see no task of that id or label; internal when the output cannot be read.",
+				Description: fmt.Sprintf("Returns what a task printed on one of its two streams, standard output or standard error, in the order of the writes, or the facts of its tethers. The body is one JSON object: task, required, the task's id or label; realm, the realm in which a label is read; stream, stdout, stderr or tether, stdout when absent; from, a count of bytes from the start of stdout, 0 when absent, and it must be 0 for stderr and tether; lines, a count of lines of stderr or of tether, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and it must be 0 for stdout; and follow, a boolean that is false when absent. When realm holds a realm name or id, a label names a task that was run with that realm named, and with an id, the task must have been run with that realm named, or a daemon of that realm must have started it. An empty string or null has the same effect as omitting realm. The answer is not JSON: on success the answer has status 200 and Content-Type application/octet-stream. Of stdout, its body contains the kept bytes at or after from, exactly as the task printed them. An answer holds at most %[1]d bytes by default. Of stdout the first bytes are kept, and the bytes after them are dropped and counted; Show, Wait and List give the counts output_kept and output_dropped. The log is what the task wrote to stderr, as it wrote it, and the host holds the last %[5]d bytes of it. It also holds what podman says when it cannot start the task, and what sealab-tether says. Of stderr the answer is the end of the log: its last bytes, at most as many as the bound. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. For stdout, the header %[2]s gives the number of bytes of the stream before the first byte of the answer; an answer of stderr has no such header. With follow false, the answer has a Content-Length and holds what the task printed up to the call. With follow true, it is a stream with no Content-Length: the kept bytes, then each byte that the task prints after and that is kept, as it comes, until the task ends. For stderr, the end of the log, then each byte that the log gains, until the task has ended and the log is whole; a follow that falls behind what the host holds of the log jumps to the first byte that it holds. A stream can be cut, as when no byte moves for the call's stillness, and a cut does not stop the task. After a cut of stdout, call again with from at the header %[2]s of the last answer plus the bytes of its body that the caller has. After a cut of stderr, call again with no from: the answer holds the end of the log again. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers. It is empty for a task that had no tether. For example: curl --unix-socket %[3]s -d '{\"task\":\"p07dq4ze\",\"follow\":true}' http://sealab/%[4]s/Output. Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is beyond the size of stdout, from is above 0 for stderr or tether, or lines is below 0 or above 0 for stdout; not_found when the caller can see no task of that id or label; internal when the output cannot be read.",
 					runner.DefaultOutputLimit, runner.OutputDroppedHeader, socket, TaskService, runner.LogKeep),
 				Call: service.Stream(l.output(self)),
 			},
@@ -1407,9 +1408,9 @@ func (l *Linker) spawn(ctx context.Context, caller *child, in runInput) (spawnOu
 }
 
 // runWith checks in, draws the task's child and launches it, and returns the
-// child. The task's start is begin: the Runner's Start, which Spawn calls, or its
-// StartForeground, which Run calls. A begin that answers not_found is called
-// once more after ensure.
+// child. The task's start is begin: the Runner's Start, which Spawn calls, and
+// which Run calls with the path of a socket. A begin that answers not_found is
+// called once more after ensure.
 func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin func(context.Context, service.RealmPath, runner.StartInput) error) (*child, error) {
 	if in.Image == "" {
 		return nil, service.Errorf(service.InvalidArgument, "a task needs an image")
@@ -1937,7 +1938,7 @@ func (l *Linker) run(caller *child) http.Handler {
 			service.WriteError(w, err)
 			return
 		}
-		// The request to the Runner reads the caller's body through input.
+		// The relay reads the caller's body through input.
 		// The handler returns only after that read has stopped.
 		ctx, cancel := context.WithCancel(r.Context())
 		// A body that breaks says that the caller is gone. An HTTP/1.1
@@ -1951,20 +1952,29 @@ func (l *Linker) run(caller *child) http.Handler {
 			rc.SetReadDeadline(time.Unix(1, 0))
 			input.wait()
 		}()
-		var out io.ReadCloser
+		// The socket is made at the start, which knows the task's id, and made
+		// anew at a second try of the start.
+		var ln *net.UnixListener
+		defer func() {
+			if ln != nil {
+				ln.Close()
+			}
+		}()
 		c, err := l.runWith(ctx, caller, in, func(ctx context.Context, scope service.RealmPath, start runner.StartInput) error {
+			if ln != nil {
+				ln.Close()
+			}
 			var err error
-			out, err = l.runner.StartForeground(ctx, scope, start, input)
-			return err
+			if ln, err = l.listenCaller(start.ID); err != nil {
+				return fmt.Errorf("the socket of the task %s cannot be made: %w", start.ID, err)
+			}
+			start.Caller = ln.Addr().String()
+			return l.runner.Start(ctx, scope, start)
 		})
 		if err != nil {
-			if out != nil {
-				out.Close()
-			}
 			service.WriteError(w, err)
 			return
 		}
-		defer out.Close()
 		// The watch of the task writes c.rec under l.mu when the task ends.
 		l.mu.Lock()
 		scope := scopeOf(caller, c)
@@ -1973,14 +1983,7 @@ func (l *Linker) run(caller *child) http.Handler {
 		w.Header().Set(TaskHeader, c.id)
 		w.WriteHeader(http.StatusOK)
 		rc.Flush()
-		// ended is true when the task has ended: it exited, failed or was stopped, so that a Stop would add nothing.
-		ended := false
-		// left is true when the stop of the Linker cut the relay. The Runner
-		// then stops the task as the Linker's request ends, and a Stop from
-		// here would hold the stop for as long as the task takes to end.
-		left := false
-		// The answer is relayed from the Runner, and the stop of the Linker
-		// cuts it as any relayed answer: the request to the Runner ends.
+		// The stop of the Linker cuts the answer as it cuts any relayed one.
 		relayed, done := cutAtStop(w, r, relayStopGrace)
 		defer done()
 		defer context.AfterFunc(relayed.Context(), func() {
@@ -1988,24 +1991,24 @@ func (l *Linker) run(caller *child) http.Handler {
 				cancel()
 			}
 		})()
+		// ended is true when the task has ended: it exited, failed or was stopped, so that a Stop would add nothing.
+		ended := false
 		defer func() {
-			if !ended && !left {
+			// At the stop of the Linker the connection closes, and the task gets
+			// SIGTERM from its tether: a Stop from here would hold the stop for
+			// as long as the task takes to end.
+			if !ended && !cutByStop(relayed.Context()) {
 				// The call is over, so the stop has a context of its own.
 				l.stopChild(context.WithoutCancel(r.Context()), c, scope, "its caller went")
 			}
 		}()
-		if err := relay(w, out); err != nil {
-			left = cutByStop(relayed.Context())
-			panic(http.ErrAbortHandler)
-		}
-		// The Runner's answer ended in order: the task ended. Its state is
-		// the last frame, as Wait gives it.
-		run, err := l.getTask(r.Context(), scope, c, false)
-		if err == nil && runner.Ended(run.State) {
-			// The task ended already: a Stop would add nothing.
-			ended = true
+		// The state of the task, as Wait gives it, is the last frame.
+		run, err := l.relayAttached(ctx, w, ln, input, scope, c)
+		ended = runner.Ended(run.State)
+		if err == nil {
 			l.mu.Lock()
-			status, err := json.Marshal(l.taskOut(caller, c, run))
+			var status []byte
+			status, err = json.Marshal(l.taskOut(caller, c, run))
 			l.mu.Unlock()
 			if err == nil {
 				err = service.WriteFrame(w, service.FrameStatus, status)
@@ -2013,13 +2016,8 @@ func (l *Linker) run(caller *child) http.Handler {
 			if err != nil {
 				panic(http.ErrAbortHandler)
 			}
-		} else {
-			if err == nil {
-				err = service.Errorf(service.Internal, "the Runner's answer ended while task %s had not", c.id)
-			}
-			if service.WriteErrorFrame(w, err) != nil {
-				panic(http.ErrAbortHandler)
-			}
+		} else if service.WriteErrorFrame(w, err) != nil {
+			panic(http.ErrAbortHandler)
 		}
 		if err := rc.Flush(); err != nil {
 			panic(http.ErrAbortHandler)

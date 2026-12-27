@@ -27,7 +27,13 @@ func certified(t *testing.T) (m *mounted, there *string) {
 	m.r.CAFile, m.r.SealabTether = hostCA, "/opt/sealab-tether"
 	there = new(string)
 	*there = "yes\n"
-	m.f.answer = func([]string) ([]byte, error) { return []byte(*there), nil }
+	m.f.answer = func(argv []string) ([]byte, error) {
+		// The check of sealab-tether is not the question for the bundle.
+		if argv[len(argv)-1] == m.r.SealabTether {
+			return []byte("yes\n"), nil
+		}
+		return []byte(*there), nil
+	}
 	return m, there
 }
 
@@ -53,7 +59,7 @@ func TestStartGivesATaskWithANetworkOrTethersTheHostsCertificates(t *testing.T) 
 			if !slices.Contains(m.linked(), "/run/sealab-certs/ca-certificates.crt") {
 				t.Errorf("the check of the links got %q", m.linked())
 			}
-			if len(m.f.asks) == 0 || m.f.asks[len(m.f.asks)-1][0] != "/bin/sh" || m.f.asks[len(m.f.asks)-1][4] != hostCA {
+			if !asksFor(m.f.asks, hostCA) {
 				t.Errorf("the Runner asked the host %q", m.f.asks)
 			}
 		})
@@ -76,9 +82,14 @@ func TestStartGivesATaskWithNoNetworkNoCertificates(t *testing.T) {
 	if !slices.Equal(got, before) {
 		t.Errorf("the run has %q, want %q", got, before)
 	}
-	if len(m.f.asks) != asked || slices.ContainsFunc(m.linked(), certs) {
+	if asksFor(m.f.asks[asked:], hostCA) || slices.ContainsFunc(m.linked(), certs) {
 		t.Errorf("the Runner asked %q and checked %q", m.f.asks[asked:], m.linked())
 	}
+}
+
+// asksFor says whether one of asks ends with the path.
+func asksFor(asks [][]string, path string) bool {
+	return slices.ContainsFunc(asks, func(argv []string) bool { return argv[len(argv)-1] == path })
 }
 
 func certs(s string) bool { return strings.Contains(s, "sealab-certs") }
@@ -88,7 +99,7 @@ func TestStartWithNoCAFileGivesNoCertificates(t *testing.T) {
 	m, _ := certified(t)
 	m.r.CAFile = ""
 	asked := len(m.f.asks)
-	if argv := m.run(t, `,"network":"pasta"`); slices.ContainsFunc(argv, certs) || len(m.f.asks) != asked {
+	if argv := m.run(t, `,"network":"pasta"`); slices.ContainsFunc(argv, certs) || asksFor(m.f.asks[asked:], hostCA) {
 		t.Errorf("the run has %q, and the Runner asked %q", argv, m.f.asks[asked:])
 	}
 }
@@ -184,7 +195,7 @@ func TestTheScriptOfTheCertificatesTellsAFile(t *testing.T) {
 func TestStartGivesTheCertificatesWithoutASealabImageToo(t *testing.T) {
 	_, f, _ := newRunner(t, "ef56")
 	f.answer = func([]string) ([]byte, error) { return []byte("yes\n"), nil }
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: f.realms, CAFile: hostCA}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: f.realms, CAFile: hostCA}
 	var out startOutput
 	call(t, service.Handler(r.Services()...), "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev","network":"pasta"}`, &out)
 	if argv := f.started["sealab-realm-ef56.service"].Argv; !slices.Contains(argv, caMount) {

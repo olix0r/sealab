@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,8 +103,8 @@ func TestADetachedTaskWithTethersIsOneUnit(t *testing.T) {
 	r, h, f, out := runRunner(t, 0, "ab12")
 	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","tethers":["out tls to api.example.com:443","in tcp 8080 from host"],"tether_for":"svc/git"}`, &struct{}{})
 	unit := "sealab-realm-ab12.service"
-	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12.slice", unit}; !slices.Equal(f.order, want) || len(f.loggers) != 0 {
-		t.Fatalf("made %q with %d loggers, want %q and none", f.order, len(f.loggers), want)
+	if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12.slice", unit}; !slices.Equal(f.order, want) {
+		t.Fatalf("made %q, want %q", f.order, want)
 	}
 	got := f.started[unit]
 	got.Stderr = nil
@@ -124,34 +125,6 @@ func TestADetachedTaskWithTethersIsOneUnit(t *testing.T) {
 		t.Fatalf("command\n got %+v\nwant %+v", got, want)
 	}
 	wantEmptyFiles(t, at, filepath.Join(out, "ab12.facts"), filepath.Join(out, "ab12.log"), filepath.Join(out, "ab12.run"))
-}
-
-// An attached task has the units that it had: podman's own monitor, a logger,
-// and with tethers the unit of the network and the logger of its facts. It
-// asks nothing about the program of the seat.
-func TestAnAttachedTaskKeepsItsUnits(t *testing.T) {
-	for name, tethers := range map[string]string{"no tethers": ``, "tethers": `,"tethers":["out x"]`} {
-		t.Run(name, func(t *testing.T) {
-			r, h, f, _ := runRunner(t, 0, "cd34")
-			f.noSeat = true
-			sock := listenAndWait(t, h)
-			resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"cd34","image":"localhost/i"`+tethers+`}`))
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("answer %d", resp.StatusCode)
-			}
-			got := f.started["sealab-realm-cd34.service"]
-			if got.Env != nil || len(got.Argv) < 2 || got.Argv[1] != "run" || !slices.Contains(got.Argv, "--sdnotify=conmon") {
-				t.Errorf("the unit is %+v, want podman's own", got)
-			}
-			if f.loggers["sealab-log-cd34.service"].argv == nil {
-				t.Errorf("the task has no logger: After %q", got.After)
-			}
-			if (got.Tethers != nil) != (tethers != "") || (f.loggers[r.names.tetherLogger("cd34")].argv != nil) != (tethers != "") {
-				t.Errorf("the unit of the network is %+v", got.Tethers)
-			}
-		})
-	}
 }
 
 // podman takes its own monitor, with no word, for a program that is not there.
@@ -366,40 +339,79 @@ func TestTheLineOfADetachedTaskGivesTheTetherTheNotifySocket(t *testing.T) {
 	}
 }
 
-// The unit of a detached task with tethers runs "sealab-tether up" in the place
-// of the unit of the network, so it has the PATH that the unit of the network
-// has: the user manager's.
-func TestADetachedTaskWithTethersHasThePathOfTheNetworksUnit(t *testing.T) {
-	path := func(props [][]any) []string {
-		env, _ := prop(props, "Environment").([]string)
-		return slices.DeleteFunc(slices.Clone(env), func(v string) bool { return !strings.HasPrefix(v, "PATH=") })
-	}
+// The unit of a task with tethers runs "sealab-tether up", which finds its
+// programs on the user manager's PATH, so the unit sets none.
+func TestTheUnitOfATaskWithTethersSetsNoPath(t *testing.T) {
 	bus, r := tetherStart(t)
-	startAttached(t, r, tetherInput)
-	network := bus.callOf(t, "sealab-realm-ab12.service").aux[0][1].([][]any)
-	bus, r = tetherStart(t)
 	if w := startWithTethers(t, r, tetherInput); w.Code != http.StatusOK {
 		t.Fatalf("Start answered %d %s", w.Code, w.Body)
 	}
-	task := bus.callOf(t, "sealab-realm-ab12.service").props
-	if got, want := path(task), path(network); !slices.Equal(got, want) {
-		t.Errorf("the task's unit has %q, and the network's unit %q", got, want)
+	env, _ := prop(bus.callOf(t, "sealab-realm-ab12.service").props, "Environment").([]string)
+	if i := slices.IndexFunc(env, func(v string) bool { return strings.HasPrefix(v, "PATH=") }); i >= 0 {
+		t.Errorf("the unit has %q", env[i])
 	}
 }
 
-// The line of an attached task's unit alone is one of AttachedCommand, by
-// which "sealab host install" finds the tasks that a restart of the Runner
-// would end.
-func TestAttachedCommandTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
+// A task that starts with a caller is an attached task. Its unit is that of any
+// task, with tethers or with none, and the variable SEALAB_TETHER_CALLER with
+// the caller's path. No other unit starts.
+func TestAnAttachedTaskIsTheUnitOfTheSeatWithItsCaller(t *testing.T) {
+	const caller = "/run/user/1000/sealab/linker/callers/ab12"
+	for name, tethers := range map[string]string{"no tethers": ``, "tethers": `,"tethers":["out x"]`} {
+		t.Run(name, func(t *testing.T) {
+			_, h, f, out := runRunner(t, 0, "ab12")
+			call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","caller":"`+caller+`"`+tethers+`}`, &struct{}{})
+			unit := "sealab-realm-ab12.service"
+			if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12.slice", unit}; !slices.Equal(f.order, want) {
+				t.Fatalf("made %q, want %q", f.order, want)
+			}
+			got := f.started[unit]
+			if i := slices.Index(got.Env, "SEALAB_TETHER_CALLER="+caller); i < 0 || got.Argv[5] != "--conmon" || got.Stdin != nil || got.Stdout != nil {
+				t.Errorf("the unit is %+v, want the seat's with the caller", got)
+			}
+			if !slices.Contains(got.Env, "SEALAB_TETHER_STDOUT="+filepath.Join(out, "ab12")) {
+				t.Errorf("the unit's variables are %q, want the files of any task", got.Env)
+			}
+		})
+	}
+}
+
+// The caller's path is one of a unix socket, which the Runner gives to the
+// unit as it is.
+func TestStartRefusesACallerThatIsNoPathOfASocket(t *testing.T) {
+	for _, caller := range []string{"callers/ab12", "/run/../ab12", "/" + strings.Repeat("a", 107)} {
+		_, h, f, _ := runRunner(t, 0, "ab12")
+		w := call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","caller":"`+caller+`"}`, nil)
+		wantError(t, w, service.InvalidArgument, "is no path of a caller's socket")
+		if len(f.order) != 0 {
+			t.Errorf("%q: made %q", caller, f.order)
+		}
+	}
+}
+
+// A Runner with no output directory has no file for a task's streams, so it
+// starts no task.
+func TestStartWithNoOutputDirectoryStartsNothing(t *testing.T) {
+	r, _, f, _ := runRunner(t, 0, "ab12")
+	r.Output, r.outOnce, r.out = "", sync.Once{}, nil
+	w := call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, nil)
+	wantError(t, w, service.Internal, "output directory")
+	if len(f.order) != 0 {
+		t.Errorf("made %q", f.order)
+	}
+}
+
+// The variables of an attached task's unit alone are ones of Attached, by
+// which "sealab host install" finds the tasks that a restart of the Linker
+// would end. systemctl shows them on one line, with a space between them.
+func TestAttachedTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
 	_, h, f, _ := runRunner(t, 0, "ab12", "cd34")
 	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, &struct{}{})
-	sock := listenAndWait(t, h)
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"cd34","image":"localhost/i"}`))
-	defer resp.Body.Close()
+	call(t, h, "/"+WriteService+"/Start", `{"id":"cd34","image":"localhost/i","caller":"/run/user/1000/sealab/linker/callers/cd34"}`, &struct{}{})
 	for unit, want := range map[string]bool{"sealab-realm-ab12.service": false, "sealab-realm-cd34.service": true} {
-		line := strings.Join(f.started[unit].Argv, " ")
-		if got := AttachedCommand("{ path=/usr/bin/podman ; argv[]=" + line + " ; }"); got != want {
-			t.Errorf("%s: AttachedCommand is %v for %q", unit, got, line)
+		env := strings.Join(f.started[unit].Env, " ")
+		if got := Attached(env); got != want {
+			t.Errorf("%s: Attached is %v for %q", unit, got, env)
 		}
 	}
 }

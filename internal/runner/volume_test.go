@@ -14,12 +14,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // listed is what podman volume ls --format=json prints, as podman 5 prints
@@ -501,49 +499,6 @@ func TestAWorkingDirectoryInAPartIsThatDirectory(t *testing.T) {
 	}
 }
 
-// A StartForeground with a part gives the task the body after the first line
-// as its input: cat echoes it.
-func TestAForegroundTaskWithAPartEchoesItsInput(t *testing.T) {
-	if !unshared(t) {
-		return
-	}
-	e := testPodman(t)
-	label, dir := partVolume(t, e)
-	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// The cleanup waits for a handler that the server's close cut off.
-	var handlers sync.WaitGroup
-	t.Cleanup(handlers.Wait)
-	sock := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		handlers.Add(1)
-		defer handlers.Done()
-		e.h.ServeHTTP(w, req)
-	}))
-	id := e.newRun(t)
-	first, _ := json.Marshal(StartInput{ID: id, Image: testImage, ProcessesMax: MinProcesses, Args: []string{"cat"},
-		Volumes: []Volume{{Name: label, Path: "/vol/p", Part: "d"}}})
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(string(first)+"\nhello\n"))
-	defer resp.Body.Close()
-	var got strings.Builder
-	for {
-		kind, payload, err := service.ReadFrame(resp.Body)
-		if err != nil {
-			t.Fatalf("the answer broke: %v, after %q", err, got.String())
-		}
-		if kind == service.FrameOutput {
-			if len(payload) == 0 {
-				break
-			}
-			got.Write(payload)
-		}
-	}
-	if got.String() != "hello\n" {
-		t.Fatalf("the task echoed %q, want hello", got.String())
-	}
-	e.stop(t, id)
-}
-
 // MakeVolume makes a volume that the host offers, in the root's scope alone:
 // it lists podman's volumes, then creates one with the label of the name and
 // the podman name sealab-vol-NAME, each dot written as a dash. A name that the
@@ -731,7 +686,8 @@ func TestStartMountsAPartOfAVolumeAsAnOpenedDirectory(t *testing.T) {
 		{"name":"team.src","path":"/vol/whole","mode":"ro"}]}`, &struct{}{})
 	got := f.started["sealab-realm-ab12-ef56.service"].Argv
 	head := []string{
-		"/usr/bin/podman", "unshare", "/bin/sh", "-c", partsScript, "sh", "/usr/bin/podman", "2",
+		"/bin/sh", "-c", notifyScript, "sh",
+		"/usr/bin/podman", "unshare", "/bin/sh", "-c", seatPartsScript, "sh", "", "/usr/bin/podman", "2",
 		src + "/a", "dst=/vol/rw,nosuid,nodev",
 		src + "/a/b.c", "dst=/vol/ro,nosuid,nodev,ro",
 		"--rm",
@@ -777,7 +733,7 @@ func TestStartRefusesMoreThanMaxPartsAndStartsMaxParts(t *testing.T) {
 	whole := Volume{Name: "team.src", Path: "/vol/whole"}
 	in, _ = json.Marshal(StartInput{ID: "ef56", Image: "localhost/client:dev", Volumes: append(vols[:MaxParts:MaxParts], whole)})
 	callAs(t, h, "/ab12", "/sealab.runner.Write/Start", string(in), &struct{}{})
-	if got := f.started["sealab-realm-ab12-ef56.service"].Argv; got[7] != strconv.Itoa(MaxParts) {
+	if got := f.started["sealab-realm-ab12-ef56.service"].Argv; got[12] != strconv.Itoa(MaxParts) {
 		t.Fatalf("command %q", got)
 	}
 }

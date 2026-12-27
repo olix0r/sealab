@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -164,10 +165,10 @@ type memPlan struct {
 	out  string
 	err  string
 	exit *int
-	// echo says that a task of StartForeground gives its input back as output.
+	// echo says that an attached task gives its input back as output.
 	echo bool
-	// drain says that a task of StartForeground reads its input and drops
-	// it, and that its answer ends when the task ends, with its input open or
+	// drain says that an attached task reads its input and drops
+	// it, and that its streams end when the task ends, with its input open or
 	// not.
 	drain bool
 }
@@ -260,94 +261,63 @@ func (s *memRunner) Start(_ context.Context, scope service.RealmPath, in runner.
 			s.endLocked(t, *p.exit, "self")
 		}
 	}
+	if in.Caller != "" {
+		conn, err := net.Dial("unix", in.Caller)
+		if err != nil {
+			return err
+		}
+		go s.tether(conn, in.ID, s.plan[in.Image])
+	}
 	return nil
 }
 
-// StartForeground starts a task as Start does, and keeps its standard output
-// as Start does, the echoed input too. The answer is frames: the out of the image's plan as output,
-// its err as log, and the input again as output when the plan echoes it; and,
-// when the task has ended, the two empty frames and the end.
-func (s *memRunner) StartForeground(ctx context.Context, scope service.RealmPath, in runner.StartInput, input io.Reader) (io.ReadCloser, error) {
-	if err := s.Start(ctx, scope, in); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := s.plan[in.Image]
-	m := &memStream{s: s, id: in.ID, done: make(chan struct{})}
-	// The answer of the Runner ends with its request.
-	context.AfterFunc(ctx, func() { m.Close() })
+// tether stands in for the sealab-tether of an attached task, over the
+// connection to its caller: the out of the image's plan as output, its err as
+// log, and the input again as output when the plan echoes it; and, when the task
+// has ended, the two empty frames and the end.
+func (s *memRunner) tether(conn net.Conn, id string, p memPlan) {
+	defer conn.Close()
+	write := func(kind byte, payload []byte) { service.WriteFrame(conn, kind, payload) }
 	if p.out != "" {
-		service.WriteFrame(&m.pending, service.FrameOutput, []byte(p.out))
+		write(service.FrameOutput, []byte(p.out))
 	}
 	if p.err != "" {
-		service.WriteFrame(&m.pending, service.FrameLog, []byte(p.err))
+		write(service.FrameLog, []byte(p.err))
+	}
+	input := func(each func([]byte)) {
+		for {
+			_, b, err := service.ReadFrame(conn)
+			if err != nil || len(b) == 0 {
+				return
+			}
+			each(b)
+		}
 	}
 	if p.echo {
-		m.input = input
-	}
-	if p.drain {
-		go io.Copy(io.Discard, input)
-	}
-	return m, nil
-}
-
-type memStream struct {
-	s       *memRunner
-	id      string
-	pending bytes.Buffer
-	// input is read until it ends, and given back as output frames.
-	input io.Reader
-	// over says that the end frames are in pending.
-	over bool
-	done chan struct{}
-	once sync.Once
-}
-
-func (m *memStream) Read(p []byte) (int, error) {
-	for m.pending.Len() == 0 {
-		if m.over {
-			return 0, io.EOF
-		}
-		if m.input != nil {
-			buf := make([]byte, 4096)
-			n, err := m.input.Read(buf)
-			if n > 0 {
-				service.WriteFrame(&m.pending, service.FrameOutput, buf[:n])
-				m.s.mu.Lock()
-				if t, ok := m.s.tasks[m.id]; ok {
-					m.s.printOutLocked(t, string(buf[:n]))
-				}
-				m.s.mu.Unlock()
+		input(func(b []byte) {
+			write(service.FrameOutput, b)
+			s.mu.Lock()
+			if t, ok := s.tasks[id]; ok {
+				s.printOutLocked(t, string(b))
 			}
-			if err != nil {
-				m.input = nil
-			}
-			continue
-		}
-		m.s.mu.Lock()
-		t, ok := m.s.tasks[m.id]
+			s.mu.Unlock()
+		})
+	} else if p.drain {
+		go input(func([]byte) {})
+	}
+	for {
+		s.mu.Lock()
+		t, ok := s.tasks[id]
 		ended := !ok || runner.Ended(t.task.State)
-		wake := m.s.changed
-		m.s.mu.Unlock()
+		wake := s.changed
+		s.mu.Unlock()
 		if ended {
-			service.WriteFrame(&m.pending, service.FrameOutput, nil)
-			service.WriteFrame(&m.pending, service.FrameLog, nil)
-			m.over = true
-			continue
+			break
 		}
-		select {
-		case <-wake:
-		case <-m.done:
-			return 0, io.ErrClosedPipe
-		}
+		<-wake
 	}
-	return m.pending.Read(p)
-}
-
-func (m *memStream) Close() error {
-	m.once.Do(func() { close(m.done) })
-	return nil
+	write(service.FrameOutput, nil)
+	write(service.FrameLog, nil)
 }
 
 func (s *memRunner) endLocked(t *memTask, code int, reason string) {
@@ -770,12 +740,13 @@ func newTestHost(t *testing.T) *testHost {
 		t.Fatal(err)
 	}
 	l, err := linker.New(linker.Config{
-		Services: linker.HostDir(hostDir, log),
-		Read:     h.runner.read(),
-		Runner:   h.runner,
-		RealmDir: h.realms,
-		StateDir: filepath.Join(dir, "state"),
-		Log:      log,
+		Services:  linker.HostDir(hostDir, log),
+		Read:      h.runner.read(),
+		Runner:    h.runner,
+		SocketDir: filepath.Dir(h.root),
+		RealmDir:  h.realms,
+		StateDir:  filepath.Join(dir, "state"),
+		Log:       log,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -76,7 +76,7 @@ func newRealLinker(t *testing.T) *realLinker {
 	if err := os.Mkdir(realms, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	l, err := linker.New(linker.Config{Services: oneService{}, Read: http.NotFoundHandler(), Runner: startedRunner{}, RealmDir: realms, StateDir: filepath.Join(dir, "s"), Log: slog.New(slog.DiscardHandler)})
+	l, err := linker.New(linker.Config{Services: oneService{}, Read: http.NotFoundHandler(), Runner: startedRunner{}, RealmDir: realms, SocketDir: dir, StateDir: filepath.Join(dir, "s"), Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

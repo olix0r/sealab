@@ -112,12 +112,13 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, err := linker.New(linker.Config{
-		Services: linker.HostDir(dir, log),
-		Read:     linker.Upstream(runnerSocket),
-		Runner:   linker.NewRunnerClient(runnerSocket, log),
-		RealmDir: realms,
-		StateDir: filepath.Join(t.TempDir(), "state"),
-		Log:      log,
+		Services:  linker.HostDir(dir, log),
+		Read:      linker.Upstream(runnerSocket),
+		Runner:    linker.NewRunnerClient(runnerSocket, log),
+		RealmDir:  realms,
+		SocketDir: sockets,
+		StateDir:  filepath.Join(t.TempDir(), "state"),
+		Log:       log,
 	})
 	if err != nil {
 		t.Fatal(err)

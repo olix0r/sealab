@@ -11,8 +11,9 @@ import (
 
 const (
 	nextSealabDigest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
-	attached         = "{ path=/usr/bin/podman ; argv[]=/usr/bin/podman run --rm --sdnotify=conmon --env=TOKEN=hunter2 -- localhost/i ; }"
-	detached         = "{ path=/bin/sh ; argv[]=/usr/bin/podman --conmon /p/sealab-tether run --sdnotify=ignore --conmon-pidfile=/o/x.pid -- localhost/i ; }"
+	// The variables of a task's unit, as "systemctl show" prints them.
+	detached = "SEALAB_TETHER_STDOUT=/o/d2 SEALAB_TETHER_STDOUT_KEEP=4096 SEALAB_TETHER_STDERR=/o/d2.log SEALAB_TETHER_STDERR_KEEP=4096"
+	attached = detached + " SEALAB_TETHER_CALLER=/run/user/1000/sealab/linker/callers/t9"
 )
 
 func init() { builds[nextSealabDigest] = "v0.2.0" }
@@ -133,16 +134,16 @@ func TestTheLinkersCheckStopsAnUpdate(t *testing.T) {
 func TestAnAttachedTaskStopsAnUpdate(t *testing.T) {
 	f := installed(t)
 	f.realms["a1"] = "team"
-	f.execs["sealab-realm-a1-t9.service"] = attached
-	f.execs["sealab-realm-a1-d2.service"] = detached
+	f.envs["sealab-realm-a1-t9.service"] = attached
+	f.envs["sealab-realm-a1-d2.service"] = detached
 	// Nothing restarts, so the task does not matter.
 	f.must(Options{})
 	f.next()
 	got := f.refused(Options{})
-	if len(got) != 1 || !strings.Contains(got[0], "task t9 in the realm team") || strings.Contains(got[0], "d2") || strings.Contains(got[0], "hunter2") {
+	if len(got) != 1 || !strings.Contains(got[0], "task t9 in the realm team") || strings.Contains(got[0], "d2") {
 		t.Fatalf("%q", got)
 	}
-	delete(f.execs, "sealab-realm-a1-t9.service")
+	delete(f.envs, "sealab-realm-a1-t9.service")
 	f.must(Options{})
 }
 

@@ -435,7 +435,7 @@ func TestWaitAndTheStatusFrameOfRunGiveTheTraceOfTheTask(t *testing.T) {
 	}
 	w := g.fr.pipe(t, child)
 	endRun(g.fr, child, "exited", ptr(0))
-	endFrames(t, w)
+	endFrames(t, g.fr, child, w)
 	var status map[string]any
 	for status == nil {
 		kind, payload, err := service.ReadFrame(resp.Body)
@@ -676,7 +676,7 @@ func TestTheWordOfATraceInMoreRowsOfItsRule(t *testing.T) {
 	_, ranParent, ranSpan := g.lifeOf(t, ran)
 	ranLine := call(ran, "Ran", "")
 	endRun(g.fr, ran, "exited", ptr(0))
-	endFrames(t, w)
+	endFrames(t, g.fr, ran, w)
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	runLine := g.lineWhere(t, "the Run of "+ran, func(l map[string]any) bool { return l["endpoint"] == "Run" && l["realm"] == t2 })

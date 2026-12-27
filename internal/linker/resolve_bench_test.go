@@ -28,7 +28,7 @@ func BenchmarkCall(b *testing.B) {
 	if err := writeRootRecord(state, rootRecord); err != nil {
 		b.Fatal(err)
 	}
-	l, err := New(Config{Services: testTable(), Read: outputStandIn(), Runner: fr, RealmDir: dir, StateDir: state, noWatch: true})
+	l, err := New(Config{Services: testTable(), Read: outputStandIn(), Runner: fr, RealmDir: dir, SocketDir: temp(), StateDir: state, noWatch: true})
 	if err != nil {
 		b.Fatal(err)
 	}

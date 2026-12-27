@@ -29,14 +29,6 @@ import (
 type RunnerClient interface {
 	// Start starts a task directly below scope.
 	Start(ctx context.Context, scope service.RealmPath, in runner.StartInput) error
-	// StartForeground starts a task directly below scope, as Start does,
-	// sends input as the task's standard input, and returns the Runner's
-	// frames as the Runner writes them, after the head of the Runner's
-	// answer. input may be nil. The request reads input until it ends or
-	// until ctx ends or the caller closes the answer; a Read of input may
-	// still wait then, and the caller ends it. Only ctx bounds the answer,
-	// and the caller closes it. An answer that ends with an error was cut.
-	StartForeground(ctx context.Context, scope service.RealmPath, in runner.StartInput, input io.Reader) (io.ReadCloser, error)
 	// Make makes a realm with no task directly below scope.
 	Make(ctx context.Context, scope service.RealmPath, in runner.MakeInput) error
 	// Limit sets the limits of the realm id with no task directly below
@@ -110,35 +102,6 @@ func NewRunnerClient(socket string, log *slog.Logger) RunnerClient {
 
 func (c *runnerClient) Start(ctx context.Context, scope service.RealmPath, in runner.StartInput) error {
 	return c.call(ctx, scope, "/"+runner.WriteService+"/Start", in, nil)
-}
-
-func (c *runnerClient) StartForeground(ctx context.Context, scope service.RealmPath, in runner.StartInput, input io.Reader) (io.ReadCloser, error) {
-	path := "/" + runner.WriteService + "/StartForeground"
-	start := time.Now()
-	line, err := json.Marshal(in)
-	if err != nil {
-		return nil, err
-	}
-	// The body is the object, a newline, and the input, in chunks: the
-	// input has no length.
-	body := io.Reader(bytes.NewReader(append(line, '\n')))
-	if input != nil {
-		body = io.MultiReader(body, input)
-	}
-	resp, err := c.postBody(ctx, scope, path, body, -1)
-	status := 0
-	if err == nil {
-		status = resp.StatusCode
-		if status != http.StatusOK {
-			err = answerError(path, resp)
-			resp.Body.Close()
-		}
-	}
-	c.logCall(ctx, scope, path, status, err, start)
-	if err != nil {
-		return nil, err
-	}
-	return resp.Body, nil
 }
 
 func (c *runnerClient) Make(ctx context.Context, scope service.RealmPath, in runner.MakeInput) error {

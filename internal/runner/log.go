@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -19,10 +16,10 @@ import (
 )
 
 // The log of a task, and the facts of its tethers, are each a file that
-// sealab-tether writes: "log", a logger's unit, appends to it, and the program
-// of a task of one unit writes it itself (seat.go, run.go). The log of a
-// detached task is also the standard error of its unit, so podman appends to it
-// too (seat.go). The size of the file is the count of the bytes that it took.
+// sealab-tether writes: the program of a task of one unit writes it itself
+// (seat.go, run.go), and the logger of a task of an earlier Runner appends to
+// it. The log of a task of seat.go is also the standard error of its unit, so
+// podman appends to it too. The size of the file is the count of the bytes that it took.
 // sealab-tether frees whole blocks before the last LogKeep bytes, so the kept
 // bytes stand at their own places, and SEEK_DATA finds the first of them. To
 // read the bytes, the Runner needs the file alone: its path,
@@ -42,34 +39,6 @@ const (
 // readLog reads a part of the file of a log. A test replaces it to free blocks
 // while the Runner reads.
 var readLog = (*os.File).ReadAt
-
-// checkLogsScript runs "sealab-tether log --check", with the program as its
-// first argument and the directory as its second. Ask gives no exit status and
-// no standard error, so the script prints what CheckLogs reads: "ok", or the
-// status and then what the program or the shell said, on either stream.
-const checkLogsScript = `said=$("$1" log --check "$2" 2>&1)
-status=$?
-[ "$status" -eq 0 ] || { printf '%s\n%s\n' "$status" "$said"; exit 0; }
-echo ok`
-
-// CheckLogs asks sealab-tether, in one unit of the host, whether the output
-// directory can hold the logs. The command runner does so once, before it
-// serves, so that a broken install shows before the first task.
-func (r *Runner) CheckLogs(ctx context.Context) error {
-	argv := []string{"/bin/sh", "-c", checkLogsScript, "sh", r.SealabTether, r.Output}
-	out, err := r.Manager.Ask(ctx, r.names.once("check"), argv)
-	if err != nil {
-		return fmt.Errorf("the check of the logs cannot run: %w", err)
-	}
-	status, said, _ := strings.Cut(string(out), "\n")
-	switch status {
-	case "ok":
-		return nil
-	case "":
-		return fmt.Errorf("the check of the logs gave no answer: the Runner's journal has what %s said", r.SealabTether)
-	}
-	return fmt.Errorf("%s log --check %s failed with status %s: %s", r.SealabTether, r.Output, status, strings.TrimSpace(said))
-}
 
 // logPath returns the file of one log of the task id: its standard error, or
 // the facts of its tethers for StreamTether.
@@ -93,14 +62,6 @@ func (o *outputs) logNames(id string) []string {
 		}
 	}
 	return names
-}
-
-// startLogger starts the unit that appends input to one log of the task id, in
-// slice.
-func (r *Runner) startLogger(ctx context.Context, unit, slice, id, stream string, input *os.File) error {
-	path, _ := r.outputs().logPath(id, stream)
-	argv := []string{r.SealabTether, "log", "--keep", strconv.Itoa(LogKeep), path}
-	return r.Manager.StartLogger(ctx, unit, slice, argv, input)
 }
 
 // logFile is one log of a task.

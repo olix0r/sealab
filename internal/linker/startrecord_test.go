@@ -251,7 +251,7 @@ func TestTheRecordOfAStartOfRunAndOfAClientsTrace(t *testing.T) {
 		t.Errorf("the record of the start of a Run is %v of %s, want the trace %s and the span %s at %s", rec, e.path, ranTrace, ranSpan, g.pathOf(t, ran))
 	}
 	endRun(g.fr, ran, "exited", ptr(0))
-	endFrames(t, w)
+	endFrames(t, g.fr, ran, w)
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 }

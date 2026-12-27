@@ -274,7 +274,7 @@ func TestRunMakesASpanInThePathOfItsCaller(t *testing.T) {
 	w := fr.pipe(t, child)
 	none(t, got)
 	endRun(fr, child, "exited", ptr(0))
-	endFrames(t, w)
+	endFrames(t, fr, child, w)
 	io.Copy(io.Discard, resp.Body)
 	s := next(t, got)
 	if want := "/" + realmOfTask(t, l, id) + "/" + id; s.path != want || !slices.Equal(s.names(), []string{keyShown(TaskService) + "/Run"}) {

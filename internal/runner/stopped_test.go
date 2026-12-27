@@ -26,7 +26,7 @@ func TestARealmWhoseSliceWasStoppedByHandTakesAStartAgain(t *testing.T) {
 	}
 	n := hostNames(t, m)
 	ctx := testContext(t)
-	r := &Runner{Manager: m, names: n, Realms: t.TempDir(), Podman: "/usr/bin/podman"}
+	r := &Runner{Manager: m, names: n, Realms: t.TempDir(), Podman: "/usr/bin/podman", Output: t.TempDir()}
 	h := service.Handler(r.Services()...)
 	call(t, h, "/sealab.runner.Write/Make", `{"id":"top","memory_max":1073741824,"processes_max":100}`, &struct{}{})
 	task := rootStem(t, n, "top", "t1")

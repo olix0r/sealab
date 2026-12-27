@@ -83,31 +83,6 @@ func TestOutputOfAnIDThatComesBackGivesNoByteOfTheOtherTask(t *testing.T) {
 	}
 }
 
-// A pass punches a file by the size of that file, also when the id's file
-// changed between its first look and its open.
-func TestAPassNeverPunchesAFileByTheSizeOfAnother(t *testing.T) {
-	const limit = 64 << 10
-	r, _, _, out := outputRunner(t, limit)
-	p := filepath.Join(out, "x")
-	printed(t, out, "x", sequence(0, 2<<20))
-	t.Cleanup(func() { lstat = os.Lstat })
-	lstat = func(name string) (fs.FileInfo, error) {
-		info, err := os.Lstat(name)
-		if name == p {
-			// The task is removed and its id comes back, with a short file.
-			os.Remove(p)
-			printed(t, out, "x", []byte("the start of a later run"))
-		}
-		return info, err
-	}
-	if err := r.outputs().free(); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(p); string(got) != "the start of a later run" {
-		t.Fatalf("the later task's file holds %q", got)
-	}
-}
-
 // A Start refuses an id whose file or mark is still there, and leaves both as
 // they are: they are an earlier task's, and its removal may still act on
 // them.
@@ -253,6 +228,23 @@ func TestCheckOutputRefusesAFileSystemThatCannotPunch(t *testing.T) {
 	}
 }
 
+// A result starts at its first byte and a log at its first kept one, so the
+// file system must show a freed block as a hole to SEEK_DATA.
+func TestCheckOutputRefusesAFileSystemThatShowsNoHole(t *testing.T) {
+	real := punch
+	t.Cleanup(func() { punch = real })
+	punch = func(int, int64, int64) error { return nil }
+	dir := t.TempDir()
+	os.Chmod(dir, 0o700)
+	err := CheckOutput(dir)
+	if err == nil || !strings.Contains(err.Error(), "SEEK_DATA") {
+		t.Fatalf("CheckOutput: %v", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("the probe left %v", left)
+	}
+}
+
 // A link or a FIFO in place of a task's file gives an error, and neither the
 // bytes of the link's target nor a wait.
 func TestOutputAndGetFollowNoLinkAndWaitOnNoFIFO(t *testing.T) {
@@ -297,7 +289,6 @@ func TestATaskThatTruncatesItsOutputGetsNoCountBelowZero(t *testing.T) {
 	f.add("/a", "sealab task", "active")
 	p := filepath.Join(out, "a")
 	printed(t, out, "a", sequence(0, 1<<20))
-	r.outputs().free()
 	a, err := r.outputs().open("a")
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +300,6 @@ func TestATaskThatTruncatesItsOutputGetsNoCountBelowZero(t *testing.T) {
 	}
 	r.outputs().release(a)
 	printed(t, out, "a", []byte("more"))
-	r.outputs().free()
 	var task Task
 	call(t, h, "/"+ReadService+"/Get", `{"id":"a"}`, &task)
 	code, hdr, got := outputOf(t, h, "/", "a")
@@ -335,7 +325,7 @@ func TestAnAnswerOfOutputSaysHowManyBytesWereDroppedBeforeIt(t *testing.T) {
 	}
 }
 
-// A Runner with a larger limit than the one that freed a file shows no byte of
+// A Runner with a larger limit than the one that bounded a file shows no byte of
 // a hole as kept: the kept bytes of standard output end where its data ends,
 // and the kept bytes of standard error start where its data starts. Standard
 // output is checked after the task's end, as a Runner with a larger limit
@@ -344,9 +334,11 @@ func TestALargerLimitAfterARestartShowsNoHoleOfStandardOutputAsKeptBytes(t *test
 	const small, large = 64 << 10, 1 << 20
 	r, _, f, out := outputRunner(t, small)
 	f.add("/a", "sealab task", "failed")
+	// sealab-tether writes no byte past the bound that it got, and leaves a
+	// hole to the size.
 	total := int64(large)
-	printed(t, out, "a", sequence(0, total))
-	if err := r.outputs().free(); err != nil {
+	printed(t, out, "a", sequence(0, small))
+	if err := os.Truncate(filepath.Join(out, "a"), total); err != nil {
 		t.Fatal(err)
 	}
 	r2 := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out, OutputLimit: large}
@@ -362,21 +354,17 @@ func TestALargerLimitAfterARestartShowsNoHoleOfStandardOutputAsKeptBytes(t *test
 	}
 }
 
-// A removal of a file that fails is tried again by the next pass, once the
+// A removal of a file that fails is tried again at the next removal, once the
 // name can go.
 func TestARemoveThatCannotRemoveAFileTriesAgain(t *testing.T) {
 	r, h, f, out := outputRunner(t, 0)
 	f.add("/a", "sealab task", "failed")
+	f.add("/b", "sealab task", "failed")
 	// A name that os.Remove cannot remove, until its content goes.
 	os.MkdirAll(filepath.Join(out, "a", "x"), 0o700)
 	call(t, h, "/sealab.runner.Write/Remove", `{"id":"a"}`, &struct{}{})
-	if err := r.outputs().free(); err == nil {
-		t.Fatal("a pass while the name cannot go reports no error")
-	}
 	os.Remove(filepath.Join(out, "a", "x"))
-	if err := r.outputs().free(); err != nil {
-		t.Fatal(err)
-	}
+	call(t, h, "/sealab.runner.Write/Remove", `{"id":"b"}`, &struct{}{})
 	if _, err := os.Lstat(filepath.Join(out, "a")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the name is still there: %v", err)
 	}
@@ -400,7 +388,7 @@ func TestATaskWhoseUnitDoesNotExistYetIsStarting(t *testing.T) {
 	f := newFake()
 	realms := t.TempDir()
 	os.Mkdir(filepath.Join(realms, "a"), 0o700)
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms}
 	r.ev().reconcile(nil, true)
 	h := service.Handler(r.Services()...)
 	cur := waitAs(t, h, "/", WaitInput{}).Cursor
@@ -427,7 +415,7 @@ func TestTheFirstReconcileDuringAStartLosesNoEventOfTheTask(t *testing.T) {
 	f := newFake()
 	realms := t.TempDir()
 	os.Mkdir(filepath.Join(realms, "a"), 0o700)
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms, Watcher: newFakeWatcher()}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, Watcher: newFakeWatcher()}
 	r.Manager = &startHook{fakeManager: f, before: func() {
 		units, _ := f.List(context.Background(), names{}.patterns(service.RootPath())...)
 		r.ev().reconcile(units, true)
@@ -449,7 +437,7 @@ func TestAnInactiveUnitBeforeItsStartIsNoEnd(t *testing.T) {
 	f := newFake()
 	realms := t.TempDir()
 	os.Mkdir(filepath.Join(realms, "a"), 0o700)
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms, Watcher: newFakeWatcher()}
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, Watcher: newFakeWatcher()}
 	r.Manager = &startHook{fakeManager: f, before: func() {
 		units, _ := f.List(context.Background(), names{}.patterns(service.RootPath())...)
 		r.ev().reconcile(units, true)
