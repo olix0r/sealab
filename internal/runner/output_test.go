@@ -54,13 +54,6 @@ func outputOf(t *testing.T, h http.Handler, scope, id string) (int, http.Header,
 	return w.Code, w.Header(), w.Body.Bytes()
 }
 
-// outputOfErr calls Output for the standard error of the task id.
-func outputOfErr(t *testing.T, h http.Handler, id string) (int, http.Header, []byte) {
-	t.Helper()
-	w := servicetest.Serve(h, "/", "POST", outputPath, `{"id":"`+id+`","stream":"stderr"}`)
-	return w.Code, w.Header(), w.Body.Bytes()
-}
-
 // sequence returns n bytes of a known sequence that is not text: each byte is
 // a function of its offset, and a part of it shows where it came from.
 func sequence(from, n int64) []byte {

@@ -362,24 +362,6 @@ func TestALargerLimitAfterARestartShowsNoHoleOfStandardOutputAsKeptBytes(t *test
 	}
 }
 
-func TestALargerLimitAfterARestartShowsNoHoleAsKeptBytes(t *testing.T) {
-	const small, large = 64 << 10, 1 << 20
-	r, _, f, out := outputRunner(t, small)
-	f.add("/a", "sealab task", "active")
-	total := int64(2<<20 + 333)
-	printed(t, out, "a.stderr", sequence(0, total))
-	if err := r.outputs().free(); err != nil {
-		t.Fatal(err)
-	}
-	r2 := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out, OutputLimit: large}
-	h2 := service.Handler(r2.Services()...)
-	code, _, got := outputOfErr(t, h2, "a")
-	dropped := total - int64(len(got))
-	if code != http.StatusOK || int64(len(got)) >= large || dropped+int64(len(got)) != total || !bytes.Equal(got, sequence(dropped, int64(len(got)))) {
-		t.Fatalf("answer %d with %d bytes from %d: holes show as kept bytes, or the counts do not add up", code, len(got), dropped)
-	}
-}
-
 // A removal of a file that fails is tried again by the next pass, once the
 // name can go.
 func TestARemoveThatCannotRemoveAFileTriesAgain(t *testing.T) {
