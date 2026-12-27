@@ -213,7 +213,8 @@ func (h *Helper) fetch(ctx context.Context, lines []string) error {
 	var body bytes.Buffer
 	writeFetch(&body, wants, haves)
 	if err := h.call(ctx, "Fetch", &body, func(r io.Reader) error {
-		return gitTo(ctx, h.Env, h.GitDir, r, io.Discard, "bundle", "unbundle", "-")
+		// git 2.39 reads no bundle from "-".
+		return gitTo(ctx, h.Env, h.GitDir, r, io.Discard, "bundle", "unbundle", "/dev/stdin")
 	}); err != nil {
 		return err
 	}

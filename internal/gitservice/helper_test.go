@@ -420,3 +420,32 @@ func TestValidRefIsTheRuleOfGit(t *testing.T) {
 		}
 	}
 }
+
+// git 2.39 does not read a bundle from "-": "git bundle unbundle -" ends there
+// with "could not open '-'". A stand-in git refuses as it does. The test runs
+// the helper in its own process, because git puts its own directory before PATH
+// for a helper that it starts.
+func TestAFetchGivesTheBundleToAGitThatReadsNoBundleFromADash(t *testing.T) {
+	w := newWorld(t, "refs/heads/*")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is missing")
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$3 $4 $5\" = \"bundle unbundle -\" ]; then echo \"error: could not open '-'\" >&2; exit 1; fi\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	socket, env, dir := w.realm(true), gitEnv(t), t.TempDir()
+	sh(t, env, dir, "init", "--quiet", "--bare", ".")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	one := w.at("refs/heads/main")
+	var out, errs bytes.Buffer
+	in := strings.NewReader("list\nfetch " + one + " refs/heads/main\n\n\n")
+	if status := HelperMain([]string{"origin", "git"}, socket, dir, env, in, &out, &errs); status != 0 {
+		t.Fatalf("status %d, stderr %s", status, errs.String())
+	}
+	if got := sh(t, env, dir, "cat-file", "-t", one); got != "commit" {
+		t.Errorf("the repository holds %s as %q", one, got)
+	}
+}

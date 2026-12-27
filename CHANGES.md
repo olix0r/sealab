@@ -9,6 +9,16 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: git 2.39 can read what `git-remote-sealab` fetches
+
+### New
+
+A `git clone sealab::NAME` with git 2.39 no longer fails at `could not open '-'`.
+
+### Do
+
+Build each image that holds `git-remote-sealab` again.
+
 ## 2026-12-27: the proxy passes more signals, and only a stop starts its wait
 
 ### New

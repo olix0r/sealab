@@ -110,7 +110,7 @@ func TestFetchGivesOnlyWhatTheCallerLacks(t *testing.T) {
 	r := filepath.Join(dir, "r.git")
 	sh(t, w.env, r, "fetch", "--quiet", w.remote, one+":refs/heads/one")
 	before := strings.Count(sh(t, w.env, r, "rev-list", "--objects", "--all"), "\n")
-	cmd := gitCommand(context.Background(), w.env, r, "bundle", "unbundle", "-")
+	cmd := gitCommand(context.Background(), w.env, r, "bundle", "unbundle", "/dev/stdin")
 	cmd.Stdin = bytes.NewReader(bundle)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("unbundle: %v %s", err, out)
@@ -122,7 +122,7 @@ func TestFetchGivesOnlyWhatTheCallerLacks(t *testing.T) {
 	}
 	// A repository without one refuses it: one is a prerequisite.
 	sh(t, w.env, dir, "init", "--quiet", "--bare", "empty.git")
-	cmd = gitCommand(context.Background(), w.env, filepath.Join(dir, "empty.git"), "bundle", "unbundle", "-")
+	cmd = gitCommand(context.Background(), w.env, filepath.Join(dir, "empty.git"), "bundle", "unbundle", "/dev/stdin")
 	cmd.Stdin = bytes.NewReader(bundle)
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "prerequisite") {
 		t.Errorf("an empty repository took a bundle whose prerequisite it lacks: %v %s", err, out)

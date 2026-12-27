@@ -320,7 +320,7 @@ func (s *Service) Services() []service.Service {
 				Name: "Fetch",
 				Description: "Returns a git bundle of version 2, as gitformat-bundle(5) defines it, of the objects that the caller asks for, less what the commits that it holds reach. " +
 					"The body is text, a line for each object: \"want ID REF\", an object id of the answer of Refs and the name of a branch or a tag that the bundle gives it; and \"have ID\", a commit that the caller holds. " +
-					"The answer is the bundle, a stream of any length: git bundle unbundle - reads it. A bundle that is cut short fails the check of its pack. " +
+					"The answer is the bundle, a stream of any length: git bundle unbundle /dev/stdin reads it. A bundle that is cut short fails the check of its pack. " +
 					"Its prerequisites are the haves that are commits of the service's copy. " +
 					"not_found: the copy has no such object, and Refs fetches it. Errors are JSON in the shape of the realm contract. " +
 					"A client uses the endpoint through git's helper, git-remote-sealab.",
