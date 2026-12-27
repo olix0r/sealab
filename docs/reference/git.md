@@ -140,7 +140,7 @@ bin/sealab realm bind --bind git.sealab=git-sealab/git.sealab
 The key is a private key of SSH that the remote accepts, in the file `key` of the secret's directory, of mode 0600 or 0400.
 The remote's host key is in the file `known_hosts` of the same directory, in the form of SSH's own `known_hosts`.
 The service refuses to start without both, and with a key of another mode.
-`demo/place-key.sh` reads one line, and a private key of SSH has several, so the operator places both files with a copy:
+A private key of SSH has several lines, and the command that places the key of a model reads one, so the operator places both files with a copy:
 
 ```
 install -d -m 0700 ~/.config/sealab/secrets/git.sealab

@@ -110,10 +110,25 @@ The service opens the directory and then the file in it, without following a lin
 With another file or another directory, the service refuses to start, and the message of a mode that is wrong names the mode, and no message holds the content.
 The service reads the file at each call, and checks it each time.
 
-To change a key, write the new key to a new file of mode 0600 in the same directory, and rename it onto the key file: `sh demo/place-key.sh --replace ~/.config/sealab/secrets/main.anthropic/key` does both.
-The service sends the new key from its next call, with no restart, and a call in flight finishes with the key that it read.
+To place a key, make the directory and write the file:
+
+```
+install -d -m 700 ~/.config/sealab/secrets/anthropic
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/anthropic/key)
+```
+
+The second command also replaces a key.
+The shell empties the file before the command asks, so a call fails from then until you end the line.
+An interrupt, or the end of the time that the command waits, leaves the file empty, and the old key is gone.
+To keep the old key until the new one is there, write a new file in the same directory, and rename it onto the key file:
+
+```
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/anthropic/new) && mv ~/.config/sealab/secrets/anthropic/new ~/.config/sealab/secrets/anthropic/key
+```
+
+After a rename, the service sends the new key from its next call, with no restart, and a call in flight finishes with the key that it read.
 This works because the unit mounts the key's directory: a mount of the file alone pins the old file until a restart.
-Do not write a new key into the same file: a call can then read a part of the key.
+A program that writes a new key into the same file, as the second command does, leaves a time in which a call fails; a rename leaves none.
 Nothing protects the key at rest: whoever can read the file as the host user has the key.
 
 ## The count of tokens
@@ -262,11 +277,12 @@ Only the provider's part differs:
 An install with Nix states the service as a daemon of a realm with the fragment `openai` (`docs/reference/install.md`, "A fragment").
 The operator installs it as `main.openai`, with a secret of its own:
 
-Run this command alone: it waits for the key.
+Run these two commands alone: the second waits for the key.
 Paste the API key, then press Enter.
 
 ```
-sh demo/place-key.sh ~/.config/sealab/secrets/main.openai/key
+install -d -m 700 ~/.config/sealab/secrets/main.openai
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/main.openai/key)
 ```
 
 ```

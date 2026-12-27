@@ -64,18 +64,19 @@ This way has run with a token, and not with an API key.
 
 The path in the example is an example: the operator picks it.
 
-Run the first command alone: it waits for the key.
+Run these two commands alone: the second waits for the key.
 
 ```
-sh demo/place-key.sh $HOME/.config/sealab/secrets/main.anthropic/key
+install -d -m 700 ~/.config/sealab/secrets/main.anthropic
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/main.anthropic/key)
 ```
 
 ```
 KEY_FILE=$HOME/.config/sealab/secrets/main.anthropic/key sh demo/demo.sh
 ```
 
-`demo/place-key.sh` reads one line with the terminal's echo off, so the key does not appear on the screen.
-`--replace` puts a new key in the place of the old one.
+`systemd-ask-password` does not show the key on the screen.
+The second command also replaces a key (see `docs/reference/inference.md`, "The key file").
 The key stays in the secret after the demo: remove the secret when it is no longer needed.
 
 ## What it changes, and how it leaves the host

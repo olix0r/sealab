@@ -517,7 +517,7 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 			most = 540
 		}
 		if topic == "agent" {
-			most = 462
+			most = 530
 		}
 		if topic == "team" {
 			most = 540

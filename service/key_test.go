@@ -98,8 +98,8 @@ func TestTheKeyFileIsNoLink(t *testing.T) {
 	}
 }
 
-// TestARenameIntoTheDirectoryReachesTheNextRead is the replacement of
-// place-key.sh: a new file in the same directory, renamed onto the key file.
+// TestARenameIntoTheDirectoryReachesTheNextRead is the replacement by a
+// rename (docs/reference/inference.md, "The key file"): a new file in the same directory, renamed onto the key file.
 // A file that is open keeps the old key, so a call in flight finishes with
 // the key that it read.
 func TestARenameIntoTheDirectoryReachesTheNextRead(t *testing.T) {
@@ -109,7 +109,7 @@ func TestARenameIntoTheDirectoryReachesTheNextRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	tmp := filepath.Join(filepath.Dir(p), ".place-key.x")
+	tmp := filepath.Join(filepath.Dir(p), "new")
 	if err := os.WriteFile(tmp, []byte("sk-test-not-a-key-B\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

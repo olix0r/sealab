@@ -9,6 +9,21 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: two commands of the host place a key, and no script of the checkout
+
+### New
+
+The reference places the key of a service with `install -d -m 700 DIR` and `(umask 077; systemd-ask-password -n "API key:" > DIR/key)`.
+Both are commands of the host, so an install from files needs no checkout for them.
+The second command also replaces a key, and a call fails from its start until you end the line.
+`docs/reference/inference.md`, "The key file" gives the rename that leaves no such time.
+`sealab skill agent` tells an agent of the host to give you the second command, never to ask for a key, and never to read its file.
+
+### Stop using
+
+`demo/place-key.sh` is gone.
+A key that it placed stays as it is.
+
 ## 2026-12-27: `sealab skill upgrade -` compares the installed list of changes with the new one
 
 ### New

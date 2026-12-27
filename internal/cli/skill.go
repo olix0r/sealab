@@ -56,7 +56,8 @@ import (
 // help of skill, and TestTheGuideKeepsItsSizes reads each text separately. The rules that a command line cannot print are held by those
 // tests: where a task writes and how many ended tasks stay are held to the
 // code, and the sentences on a task's result are held in
-// TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt.
+// TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt, and the
+// commands that place a key in TestTheCommandsThatPlaceAKeyServeTheService.
 
 // guide returns the core. With Rex here, it names the topic view as well: the
 // pointer is short enough that each form keeps the bounds.
@@ -266,6 +267,11 @@ An agent's realm must hold the service of its harness at `+"`/model/KIND`"+`, or
 - agy: KIND is %[7]s, with the protocol %[8]s.
 
 `+"`--env %[3]s=PATH`"+`, %[6]s or %[9]s names another path.
+
+On the host, the service of Claude Code or Codex reads an API key from the file `+"`key`"+` of a directory of its own, such as `+"`~/.config/sealab/secrets/anthropic`"+`.
+Make the directory with `+"`install -d -m 700 ~/.config/sealab/secrets/anthropic`"+`, and give your user this command to run in a terminal of their own:
+`+"`(umask 077; systemd-ask-password -n \"API key:\" > ~/.config/sealab/secrets/anthropic/key)`"+`
+Never ask for a key, and never read its file: a key in a conversation is in its logs.
 
 A Claude Code agent with `+"`--serve inbox`"+` reads messages.
 It ends when its work ends.

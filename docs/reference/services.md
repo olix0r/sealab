@@ -175,10 +175,11 @@ Nothing checks that the program speaks the protocol that it states.
 The inference service `main.anthropic`, with its key in the directory `~/.config/sealab/secrets/main.anthropic`, which is an example: the operator picks the path.
 The commands run in the root of a checkout that has built `bin/sealab` (see `docs/reference/install.md`, "Install").
 
-Run this command alone: it waits for the key. Paste the key, then press Enter.
+Run these two commands alone: the second waits for the key. Paste the key, then press Enter.
 
 ```
-sh demo/place-key.sh ~/.config/sealab/secrets/main.anthropic/key
+install -d -m 700 ~/.config/sealab/secrets/main.anthropic
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/main.anthropic/key)
 ```
 
 ```
@@ -191,8 +192,8 @@ bin/sealab service list
 systemctl --user stop sealab-svc-main.anthropic.service
 ```
 
-The first command places the key, in a directory of mode 0700 and a file of mode 0600 (see `docs/reference/demo.md`, "To place a key").
-The second prints the unit into the user's Quadlet directory, and the next two make systemd read it and start it.
+`install` makes the directory with mode 0700, and the command with `systemd-ask-password` places the key in a file of mode 0600 (see `docs/reference/inference.md`, "The key file").
+`sealab host unit` prints the unit into the user's Quadlet directory, and `daemon-reload` and `start` make systemd read it and start it.
 `sealab service list` then shows `main.anthropic` with its protocol, `anthropic.com/messages/v1`, and its endpoint `Messages`: the Linker found its socket, `$XDG_RUNTIME_DIR/sealab/services/main.anthropic/service.sock`.
 After the stop, the listing marks `main.anthropic` as a service that does not answer, and a later `start` brings it back.
 `journalctl --user -u sealab-svc-main.anthropic.service` is its journal.

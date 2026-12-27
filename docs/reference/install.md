@@ -131,10 +131,11 @@ podman build -t localhost/sealab-agent:dev \
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
 ```
 
-Run the next command alone: it waits for the key. Paste the key, then press Enter.
+Run the next two commands alone: the second waits for the key. Paste the key, then press Enter.
 
 ```
-sh demo/place-key.sh ~/.config/sealab/secrets/anthropic/key
+install -d -m 700 ~/.config/sealab/secrets/anthropic
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/anthropic/key)
 ```
 
 ```
@@ -155,7 +156,8 @@ The agent's steps come on standard error and its answer on standard output, so a
 Add `2>/dev/null` to see the answer alone.
 
 The key is an API key of Anthropic or a token of `claude setup-token` (see `docs/reference/inference.md`, "The key file").
-The key's directory has the mode 0700 and its file 0600, as `demo/place-key.sh` makes them.
+The two commands give the key's directory the mode 0700 and a new file the mode 0600.
+The second command also replaces a key: `docs/reference/inference.md`, "The key file" says what a call meets meanwhile.
 The name of the service is your choice: where another document writes `main.anthropic`, write `anthropic` on this host.
 The name of the secret's directory need not be the name of the service.
 `docs/reference/services.md`, "A service of the host, from start to end" says what each command does, and how to remove the service.

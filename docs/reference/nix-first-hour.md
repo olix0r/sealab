@@ -15,12 +15,12 @@ It has four steps: place a credential, state sealab in your flake, switch, and p
 
 ```
 install -d -m 700 ~/.config/sealab/secrets/anthropic
-( umask 077; set -C; stty -echo; head -n 1 > ~/.config/sealab/secrets/anthropic/key; stty echo )
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/anthropic/key)
 ```
 
 Paste the key or the token, and press Enter.
-The terminal does not show it, and after an interrupt `stty echo` gives the echo back.
-The step is for a first key: it refuses a file that is there, and `docs/reference/inference.md`, "The key file" says how to replace one.
+The terminal does not show it.
+The second command also replaces a key: `docs/reference/inference.md`, "The key file" says what a call meets meanwhile.
 The file is a path of your home and no part of your flake: every user of the host reads the store of Nix.
 
 ## 2. State sealab in your flake
