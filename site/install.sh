@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs a release of sealab below one prefix.
+# Installs a release of sealab below one prefix. install.md, beside this file,
+# says what it writes: keep the two the same.
 #
 # Each command is in a function, and the last line calls main. So a download of
 # this script that ends early runs nothing.
