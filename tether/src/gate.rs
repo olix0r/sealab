@@ -954,6 +954,17 @@ mod tests {
                     "{set} {named:?}: {verdict:?}"
                 );
             }
+            // `tcp` to a name checks the address alone, also beside the `tls` rule.
+            for set in [
+                "out tcp to a.ex.test:443",
+                "out tls to a.ex.test:443; out tcp to a.ex.test:443",
+            ] {
+                let verdict = says(set);
+                assert!(
+                    matches!(verdict, Verdict::Open { .. }),
+                    "{set} {named:?}: {verdict:?}"
+                );
+            }
             // A rule that states no name does not look at it.
             for set in ["out tls to public:443", "out tls to 1.1.1.0/24:443"] {
                 let verdict = says(set);
