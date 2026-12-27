@@ -627,9 +627,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 	default:
 		fmt.Fprintf(&b, "realm   %s\n", r.Name)
 	}
-	if r.ID != "" {
-		fmt.Fprintf(&b, "id      %s\n", r.ID)
-	}
+	field(&b, "id", r.ID)
 	if own && r.Task != "" {
 		fmt.Fprintf(&b, "task    %s\n", r.Task)
 	}
@@ -646,9 +644,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 	if !root {
 		fmt.Fprintf(&b, "limits  memory %s, processes %s, cpus %s\n", memory, processes, cores)
 	}
-	if line := usageLine(r.MemoryBytes, r.CPUUsec); line != "" {
-		fmt.Fprintf(&b, "usage   %s\n", line)
-	}
+	field(&b, "usage", usageLine(r.MemoryBytes, r.CPUUsec))
 	if len(r.Tasks) > 0 {
 		ended := 0
 		for _, t := range r.Tasks {
@@ -658,9 +654,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		}
 		fmt.Fprintf(&b, "tasks   %d running, %d ended\n", len(r.Tasks)-ended, ended)
 	}
-	if len(r.Owned) > 0 {
-		fmt.Fprintf(&b, "owns    %s\n", strings.Join(r.Owned, ", "))
-	}
+	field(&b, "owns", strings.Join(r.Owned, ", "))
 	if len(r.Attrs) > 0 {
 		var attrs []string
 		for _, key := range sortedNames(r.Attrs) {
@@ -668,9 +662,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		}
 		fmt.Fprintf(&b, "attrs   %s\n", strings.Join(attrs, ", "))
 	}
-	if r.Workdir != "" {
-		fmt.Fprintf(&b, "workdir %s\n", printable.Word(r.Workdir))
-	}
+	field(&b, "workdir", wordOf(r.Workdir))
 	b.WriteString("\n")
 	header := []string{"SERVICE", "PROTOCOL"}
 	// The host reads here what the root binds.

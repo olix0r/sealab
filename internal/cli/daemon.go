@@ -251,11 +251,8 @@ func daemonList(c *client, a *args) error {
 		var rows [][]string
 		for i := range out.Daemons {
 			d := &out.Daemons[i]
-			word := d.Word
-			if word == "" {
-				word = d.Image
-			}
-			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, dash(d.Network), dash(strings.Join(d.Devices, ", ")), d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(served(d.Serve, d.Local))})
+			row := d.row()
+			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), row.imageWord(), dash(d.Network), dash(strings.Join(d.Devices, ", ")), d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(served(d.Serve, d.Local))})
 		}
 		return table(w, columnsOf(w), []string{"DAEMON", "ID", "REALM", "IMAGE", "NETWORK", "DEVICES", "STATE", "STARTS", "LAST", "CRON", "SERVE"}, rows)
 	})
@@ -266,51 +263,27 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "daemon  %s\n", d.Name)
 	fmt.Fprintf(&b, "id      %s\n", d.ID)
-	if d.Realm != "" {
-		fmt.Fprintf(&b, "realm   %s\n", d.Realm)
-	}
-	image := d.Image
-	if d.Word != "" {
-		image = d.Word + "=" + d.Image
-	}
-	fmt.Fprintf(&b, "image   %s\n", image)
-	if d.Network != "" {
-		fmt.Fprintf(&b, "network %s\n", d.Network)
-	}
-	if len(d.Devices) > 0 {
-		fmt.Fprintf(&b, "devices %s\n", strings.Join(d.Devices, ", "))
-	}
-	if len(d.Args) > 0 {
-		line, cut := printable.CommandLine(d.Args)
-		fmt.Fprintf(&b, "command %s", line)
-		if cut > 0 {
-			fmt.Fprintf(&b, "  # %d bytes cut; --json gives the whole", cut)
-		}
-		b.WriteString("\n")
-	}
-	if d.Workdir != "" {
-		fmt.Fprintf(&b, "workdir %s\n", printable.Word(d.Workdir))
-	}
+	field(&b, "realm", d.Realm)
+	row := d.row()
+	fmt.Fprintf(&b, "image   %s\n", row.imageCell())
+	field(&b, "network", d.Network)
+	field(&b, "devices", strings.Join(d.Devices, ", "))
+	field(&b, "command", commandOf(d.Args))
+	field(&b, "workdir", wordOf(d.Workdir))
 	for _, k := range slices.Sorted(maps.Keys(d.Env)) {
 		fmt.Fprintf(&b, "env     %s=%s\n", k, printable.Word(d.Env[k]))
 	}
-	if len(d.Serve) > 0 {
-		fmt.Fprintf(&b, "serve   %s\n", served(d.Serve, d.Local))
-	}
+	field(&b, "serve", served(d.Serve, d.Local))
 	if d.Cron != "" {
 		fmt.Fprintf(&b, "cron    %s  (UTC)\n", d.Cron)
 	}
 	fmt.Fprintf(&b, "state   %s\n", d.stateCell())
-	if d.Task != "" {
-		fmt.Fprintf(&b, "task    %s\n", d.Task)
-	}
+	field(&b, "task", d.Task)
 	fmt.Fprintf(&b, "starts  %d\n", d.Starts)
 	if d.LastState != "" {
 		fmt.Fprintf(&b, "last    %s at %s\n", d.last(), d.LastEndedAt.UTC().Format(time.RFC3339))
 	}
-	if line := usageLine(d.MemoryBytes, d.CPUUsec); line != "" {
-		fmt.Fprintf(&b, "usage   %s\n", line)
-	}
+	field(&b, "usage", usageLine(d.MemoryBytes, d.CPUUsec))
 	_, err := io.WriteString(w, b.String())
 	return err
 }

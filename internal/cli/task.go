@@ -1168,42 +1168,19 @@ func taskShow(c *client, a *args) error {
 	return c.print(answer, func(w io.Writer) error {
 		var b strings.Builder
 		fmt.Fprintf(&b, "task    %s\n", t.ID)
-		if t.Label != "" {
-			fmt.Fprintf(&b, "label   %s\n", t.Label)
-		}
-		if t.Daemon != "" {
-			fmt.Fprintf(&b, "daemon  %s\n", t.Daemon)
-		}
-		if t.Realm != "" {
-			fmt.Fprintf(&b, "realm   %s\n", t.Realm)
-		}
+		field(&b, "label", t.Label)
+		field(&b, "daemon", t.Daemon)
+		field(&b, "realm", t.Realm)
 		fmt.Fprintf(&b, "image   %s\n", t.imageCell())
-		if t.Network != "" {
-			fmt.Fprintf(&b, "network %s\n", t.Network)
-		}
-		if len(t.Devices) > 0 {
-			fmt.Fprintf(&b, "devices %s\n", strings.Join(t.Devices, ", "))
-		}
-		if len(t.Args) > 0 {
-			line, cut := printable.CommandLine(t.Args)
-			fmt.Fprintf(&b, "command %s", line)
-			if cut > 0 {
-				fmt.Fprintf(&b, "  # %d bytes cut; --json gives the whole", cut)
-			}
-			b.WriteString("\n")
-		}
-		if t.Workdir != "" {
-			fmt.Fprintf(&b, "workdir %s\n", printable.Word(t.Workdir))
-		}
-		if len(t.Serve) > 0 {
-			fmt.Fprintf(&b, "serve   %s\n", served(t.Serve, t.Local))
-		}
+		field(&b, "network", t.Network)
+		field(&b, "devices", strings.Join(t.Devices, ", "))
+		field(&b, "command", commandOf(t.Args))
+		field(&b, "workdir", wordOf(t.Workdir))
+		field(&b, "serve", served(t.Serve, t.Local))
 		for _, k := range slices.Sorted(maps.Keys(t.Env)) {
 			fmt.Fprintf(&b, "env     %s=%s\n", k, printable.Word(t.Env[k]))
 		}
-		if t.TraceID != "" {
-			fmt.Fprintf(&b, "trace   %s\n", t.TraceID)
-		}
+		field(&b, "trace", t.TraceID)
 		fmt.Fprintf(&b, "state   %s\n", t.State)
 		if t.ended() {
 			fmt.Fprintf(&b, "status  %s\n", t.status())
@@ -1213,9 +1190,7 @@ func taskShow(c *client, a *args) error {
 			}
 			fmt.Fprintf(&b, "reason  %s\n", dash(reason))
 		}
-		if line := t.usage(); line != "" {
-			fmt.Fprintf(&b, "usage   %s\n", line)
-		}
+		field(&b, "usage", t.usage())
 		fmt.Fprintf(&b, "stdout  %d bytes, %d dropped\n", t.OutputKept, t.OutputDropped)
 		tetherTable(&b, columnsOf(w), t.Tethers)
 		_, err := io.WriteString(w, b.String())

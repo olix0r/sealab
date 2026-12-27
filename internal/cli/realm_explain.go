@@ -57,9 +57,7 @@ func printExplain(w io.Writer, e *explainOut) error {
 	}
 	fmt.Fprintf(&b, "end     %s\n", e.End)
 	for _, m := range [][2]string{{"realm", e.Realm}, {"daemon", e.Daemon}, {"task", e.Task}, {"name", e.Name}, {"rest", e.Rest}, {"reason", e.Reason}} {
-		if m[1] != "" {
-			fmt.Fprintf(&b, "%-8s%s\n", m[0], m[1])
-		}
+		field(&b, m[0], m[1])
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

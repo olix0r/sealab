@@ -392,6 +392,30 @@ func size(n uint64) string {
 	return fmt.Sprintf("%d", n)
 }
 
+// field writes the line of a description that has name, when it has a value.
+func field(b *strings.Builder, name, value string) {
+	if value != "" {
+		fmt.Fprintf(b, "%-8s%s\n", name, value)
+	}
+}
+
+// commandOf returns the arguments of a task on one line, or "" for none.
+func commandOf(args []string) string {
+	line, cut := printable.CommandLine(args)
+	if cut > 0 {
+		line += fmt.Sprintf("  # %d bytes cut; --json gives the whole", cut)
+	}
+	return line
+}
+
+// wordOf returns s as one word of a shell, or "" for "".
+func wordOf(s string) string {
+	if s == "" {
+		return ""
+	}
+	return printable.Word(s)
+}
+
 // dash is s, or "-" for an empty cell.
 func dash(s string) string {
 	if s == "" {
