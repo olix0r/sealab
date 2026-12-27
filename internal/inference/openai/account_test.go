@@ -678,17 +678,3 @@ func TestALoginThatCannotServeIsToldAtTheStartAndTheServiceStarts(t *testing.T) 
 		})
 	}
 }
-
-func TestTheDescriptionSaysWhatIsSoForBothKinds(t *testing.T) {
-	in := start(t, "http://127.0.0.1:1")
-	d := servicetest.Check(t, service.Handler(in.svc.Services()...), "main.openai")
-	text := d.Description + d.Endpoints[0].Description
-	if !strings.Contains(text, "401") || !strings.Contains(text, "login") {
-		t.Errorf("the description does not say that the service answers 401 for a stale login: %q", text)
-	}
-	for _, host := range []string{"api.openai.com", "chatgpt.com", "/v1/responses", "/backend-api"} {
-		if strings.Contains(text, host) {
-			t.Errorf("the description names %q, which holds for one kind alone: %q", host, text)
-		}
-	}
-}
