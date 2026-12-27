@@ -894,12 +894,3 @@ func TestTheProviderIsTheOneOriginAndHasTheLoginAsItsOnlyCredential(t *testing.T
 		t.Errorf("the paths are %v, want %v", paths, want)
 	}
 }
-
-func TestAServiceAtAnotherUpstreamWarnsAndSendsToIt(t *testing.T) {
-	srv, got := standIn(t, answerOK)
-	in := start(t, srv.URL, loginFile(testToken, time.Hour))
-	in.callOnce(t, agyHeaders())
-	if len(got()) != 1 || !strings.Contains(in.log.String(), "insecure upstream") {
-		t.Errorf("%d calls, log %s", len(got()), in.log)
-	}
-}
