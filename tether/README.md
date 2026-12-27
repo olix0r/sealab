@@ -120,7 +120,7 @@ Allowances add up. Put a semicolon between them in one `--allow`, or give `--all
 | `in tcp 8080 from host` | The container listens on port 8080, and programs on your machine reach it at `127.0.0.1:8080`. |
 | `in udp 4433 from public` | Any public address sends UDP to port 4433 of your machine, and the container gets it. |
 
-- **Where** is a name, `public`, `host`, or a prefix such as `192.168.0.0/16` or `[fd00::]/8`.
+- **Where** is `public`, `host`, or a prefix such as `192.168.0.0/16` or `[fd00::]/8`. After `to`, it can also be a name, such as `example.com` or `*.example.com`. A peer after `from` has no name.
 - `public` is every address except the private, loopback and other special ranges, which `sealab-tether ranges` prints. Only a prefix reaches a private address, and only `host` reaches your own machine.
 - An allowance by name refuses a TLS hello with the extension `encrypted_client_hello` (ECH): it can hold a second name, which sealab-tether cannot read and the server can act on. A browser sends the extension also when it does not use it, and nobody can tell the two apart. So such a browser needs an allowance that states no name, such as `out tls to public:443`, or has the extension turned off.
 - **Ports** are one port or a range, such as `8000-8999`. The port is always written.
