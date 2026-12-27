@@ -251,8 +251,10 @@ func runExample(t *testing.T, heading string) (*testHost, map[string]string) {
 	return runExampleOf(t, "realms.md", heading)
 }
 
-// runExampleOf is runExample for a file of the reference.
-func runExampleOf(t *testing.T, file, heading string) (*testHost, map[string]string) {
+// runExampleOf is runExample for a file of the reference. It runs the
+// commands of before first, which make what the example takes as there. A line
+// of the block that ends in "\" is one with the next.
+func runExampleOf(t *testing.T, file, heading string, before ...[]string) (*testHost, map[string]string) {
 	t.Helper()
 	doc, err := os.ReadFile("../../docs/reference/" + file)
 	if err != nil {
@@ -267,8 +269,12 @@ func runExampleOf(t *testing.T, file, heading string) (*testHost, map[string]str
 	h := newTestHost(t)
 	exit := 0
 	h.runner.plan["localhost/sealab-base:dev"] = memPlan{exit: &exit}
+	h.runner.plan["localhost/sealab-work:dev"] = memPlan{exit: &exit}
+	for _, args := range before {
+		h.must(t, args...)
+	}
 	shown := map[string]string{}
-	for line := range strings.Lines(block) {
+	for line := range strings.Lines(strings.ReplaceAll(block, "\\\n", "")) {
 		args := shellWords(t, strings.TrimSpace(line))
 		if len(args) == 0 || args[0] != "bin/sealab" {
 			t.Fatalf("the line %q is no command of sealab", line)
@@ -331,5 +337,34 @@ func TestTheFirstTetherOfTheInstallRuns(t *testing.T) {
 	want := []string{"out tcp to example.com:80"}
 	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Tethers, want) || got[0].Network != "" {
 		t.Errorf("the starts are %+v", got)
+	}
+}
+
+// The example of a tether for Go's modules runs, and a task of its realm has
+// the two rules, the variables that lead go to the proxy and to the checksum
+// database, and a module cache in a volume that it writes. No program of the
+// task runs, so what go reaches and writes is not checked here.
+func TestTheExampleOfATetherForGoModulesRuns(t *testing.T) {
+	h, _ := runExampleOf(t, "agents.md", "## Go modules for a realm",
+		[]string{"realm", "bind", "--image", "work=localhost/sealab-work:dev"},
+		[]string{"volume", "new", "main.src"})
+	h.must(t, "task", "run", "--realm", "dev", "work", "--", "go", "build", "./...")
+	starts := h.runner.starts
+	if len(starts) != 1 {
+		t.Fatalf("the starts are %+v", starts)
+	}
+	got := starts[0]
+	want := []string{"out tls to proxy.golang.org:443", "out tls to sum.golang.org:443"}
+	if !slices.Equal(got.Tethers, want) || got.Network != "" {
+		t.Errorf("the task has the tethers %q and the network %q", got.Tethers, got.Network)
+	}
+	for name, value := range map[string]string{"GOPROXY": "https://proxy.golang.org", "GOSUMDB": "sum.golang.org", "GOTOOLCHAIN": "local", "GOPATH": "/tmp/go"} {
+		if got.Env[name] != value {
+			t.Errorf("%s is %q, want %q", name, got.Env[name], value)
+		}
+	}
+	cache := got.Env["GOMODCACHE"]
+	if !slices.ContainsFunc(got.Volumes, func(v runner.Volume) bool { return v.Path == cache && v.Mode != "ro" }) {
+		t.Errorf("GOMODCACHE %q is no volume that the task writes: %+v", cache, got.Volumes)
 	}
 }

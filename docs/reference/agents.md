@@ -607,7 +607,7 @@ A task of the image cannot do this:
   They skip, so the host runs them.
 - Fetch a module from the network.
   For a module that the image lacks, `go build` fails, and `go mod download` says that `GOPROXY=off` disables the lookup.
-  A realm with a volume of modules gives its tasks more modules with no build of an image (see "Go modules for a realm").
+  A realm with a tether to Go's module proxy, or with a volume of modules, gives its tasks more modules with no build of an image (see "Go modules for a realm").
 - Keep a file that it writes outside a volume.
 
 Go's build cache is in `/tmp`, so every byte of it counts against the realm's memory limit.
@@ -622,82 +622,39 @@ What an earlier task wrote in that config is gone.
 
 ## Go modules for a realm
 
-A task has no network by default, so `go` in a task reads a module from a file.
-The image for the work holds the modules of sealab's `go.mod`, and a build of the image is the one way to change them.
-A volume of modules is the other source: a volume that is laid out as a Go module proxy, which the operator fills on the host and a realm holds read-only.
-A new module then needs a fill, and no build of an image.
+A task has no network by default, and then `go` reads a module from a file.
+The image for the work holds the modules of sealab's `go.mod`.
+A realm gets other modules, with no build of an image, by a tether or from a volume of modules.
 
-`gomod/fill.sh` makes the proxy in a directory of the host, with the network:
-
-```
-sh gomod/fill.sh DIR go.mod
-```
-
-The first argument, `DIR` here and below, is a directory that the operator keeps, and a later fill adds to it.
-The second is a `go.mod`: the fill downloads every module of its graph.
-Each further argument is a module with a version, `MODULE@VERSION`, and the fill downloads it with what it needs.
-The fill checks each module against Go's checksum database, `sum.golang.org`.
-The directory `proxy` there is then the proxy, and the file `modules` lists what it holds.
-The proxy holds the files of each module and, below `sumdb`, the answers of the checksum database, so that a task's own `go` checks a module with no network.
-The fill ends with a check: a `go` with a new state and no source but the proxy downloads every module.
-The comment at the head of `gomod/fill.sh` says why a copy of `go`'s download cache is no such proxy.
-
-The operator makes the volume once, and copies the proxy into it after each fill, through a task of a realm that holds the volume read-write:
+With a tether to Go's module proxy and to Go's checksum database, a task fetches each module that it needs.
+The host needs `sealab-tether` (`docs/reference/install.md`, "Tethers").
+The root states the tether, and the realm takes it:
 
 ```
-bin/sealab volume new main.gomod
-bin/sealab realm new gomod-fill --image base --volume main.gomod:gomod
-tar -C DIR/proxy -c . | \
-    bin/sealab task run -i --realm gomod-fill base -- tar -x -C /vol/gomod
+bin/sealab realm bind --tether /net/go='out tls to proxy.golang.org:443; out tls to sum.golang.org:443'
+bin/sealab volume new main.gomodcache
+bin/sealab realm new dev --volume main.src:src --volume main.gomodcache:gomodcache \
+    --workdir /vol/src/sealab --memory 4G --image work --tether /net/go \
+    --env GOPROXY=https://proxy.golang.org --env GOSUMDB=sum.golang.org --env GOTOOLCHAIN=local \
+    --env GOMODCACHE=/vol/gomodcache --env GOPATH=/tmp/go
 ```
 
-A realm that builds holds the volume read-only, and four variables of its environment lead `go` to it:
+- `GOPROXY=https://proxy.golang.org`: `go` asks the proxy. The value holds no `direct`, so `go` asks no other host for a module.
+- `GOSUMDB=sum.golang.org`: `go` checks each module that `go.sum` does not hold against the checksum database.
+- `GOTOOLCHAIN=local`: `go` fetches no other toolchain.
+- `GOMODCACHE=/vol/gomodcache`: the volume keeps what `go` fetched for the next task.
+- `GOPATH=/tmp/go`: `go` writes the tree head of the checksum database below `GOPATH`, and the home of the task's user is read-only. Without it, `go get` of a new module fails.
 
-```
-bin/sealab realm new dev --volume main.src:src --volume main.gomod:gomod:ro \
-    --workdir /vol/src/sealab --memory 4G --image work \
-    --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org \
-    --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go
-```
-
-- `GOPROXY=file:///vol/gomod`: the volume is the one source of a module.
-  The value holds no `direct`, so `go` never tries the network.
-- `GOSUMDB=sum.golang.org`: `go` checks each module that `go.sum` does not hold against the checksum database, whose files it reads from the volume.
-  The database signs its tree, and `go` holds the key, so `go` refuses a zip that differs from what the database recorded, and a lookup that is changed to match such a zip.
-  With `GOSUMDB=off`, `go` takes whatever the volume holds.
-- `GOMODCACHE=/tmp/gomod`: `go` unpacks each module that it checked into a module cache of the task's own.
-  The image's module cache is read-only, and these variables leave it unused.
-- `GOPATH=/tmp/go`: `go` writes the tree head of the checksum database below `GOPATH`, and the home of the task's user is read-only.
-  Without it, `go get` of a new module fails.
-
-Each variable passes over the image's own (see `docs/reference/realms.md`, "A realm's environment"), so the image needs no change.
-The image's `GOFLAGS=-mod=readonly` stays: a build does not change `go.mod`, and `go get` does.
-
-A task of such a realm can do this with no network:
-
-- Run `go build ./...`, `go vet ./...` and `go test ./...` on sealab from the volume alone.
-  After `go.mod` names a new module, fill the volume again.
-- Add a module that the volume holds with `go get MODULE@VERSION`, and then build with it.
-  sealab's own `go-sqlite3`, which needs cgo, builds in such a task.
-- Run `go mod tidy` and `go mod verify`.
-- Ask for a module with no version, or with `@latest`: it gets the newest version that the volume holds.
-
-For a module or a version that the volume lacks, `go` names the file that is not there, below `/vol/gomod`.
-The agent then says which module it needs, and the operator runs a fill.
-
-The module cache is in `/tmp`, so every byte of it counts against the realm's memory limit, and each task unpacks its modules again.
-On one host of 16 CPUs, sealab's module cache has 15 MB after `go build ./...` and 62 MB after `go vet ./...` and the tests.
-`go build ./...`, `go vet ./...` and the tests of `internal/cli` and `service` passed in a realm of `--memory 768M` and failed in one of 640M, where they pass with the image's module cache.
-A realm with a volume of its own for the cache names it with `--env GOMODCACHE=/vol/NAME`, as for `GOCACHE`.
+The tether opens a way out: a task can name any public module to the proxy, and the name can carry data out.
+A realm that must have no network needs its modules in its image, or in a volume of modules.
 Give no module cache to two realms that do not trust each other: `go` builds from the unpacked files and does not check them again, so a task that writes the cache changes what the other builds.
-Keep `GOPATH` in `/tmp`: a task that keeps the tree head of an earlier fill asks for tiles that no fill reads.
 
-What a volume of modules does not do:
-
-- It does not change in one step.
-  The copy writes file after file, so a `go get` of a new module during the copy can fail, and passes after it.
-- It does not hide a module from a realm: each realm that holds the volume reads every module in it.
-- It does not learn of a retraction: it holds each module as the fill found it.
+A volume of modules is the second way, for a realm that must have no network.
+`gomod/fill.sh` fills a Go module proxy in a directory of the host, with the network, and the operator copies it into a volume.
+The comment at the head of the script gives the commands.
+A realm holds the volume read-only, with `--volume main.gomod:gomod:ro`, and `--env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go`.
+`go get MODULE@VERSION` adds a module that the volume holds.
+For a module or a version that the volume lacks, `go` names a file that is not there, below `/vol/gomod`: the operator fills the volume again.
 
 ## The proxy
 

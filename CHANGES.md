@@ -9,6 +9,16 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a tether to Go's module proxy gives a realm more modules
+
+### New
+
+`docs/reference/agents.md`, "Go modules for a realm" gives a tether to `proxy.golang.org` and `sum.golang.org`, with which a task fetches the modules that its image lacks.
+It needs `sealab-tether`, and no script of the checkout.
+The tether opens a way out: a task can name any public module to the proxy, and the name can carry data out.
+A volume of modules stays as the way for a realm that must have no network, and a realm that holds one needs no change.
+The commands that fill it are in the comment at the head of `gomod/fill.sh`.
+
 ## 2026-12-27: two commands of the host place a key, and no script of the checkout
 
 ### New

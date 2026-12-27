@@ -1,5 +1,6 @@
 #!/bin/sh
-# Fills a Go module proxy for a realm, on the host, with the network.
+# Fills a Go module proxy for a realm, on the host, with the network
+# (docs/reference/agents.md, "Go modules for a realm").
 #
 #   sh gomod/fill.sh STAGE GOMOD [MODULE@VERSION]...
 #
@@ -8,9 +9,36 @@
 # each MODULE@VERSION with what it needs, and checks each against Go's
 # checksum database. STAGE/proxy is then a proxy that go reads as
 # GOPROXY=file://STAGE/proxy, with the module files and with the files of the
-# checksum database, so a task's own go checks a new module with no network
-# (docs/reference/agents.md, "Go modules for a realm"). STAGE/modules lists what the proxy
-# holds. A fill adds to the proxy and removes no module.
+# checksum database, so a task's own go checks a new module with no network.
+# STAGE/modules lists what the proxy holds. A fill adds to the proxy and
+# removes no module.
+#
+# The operator makes the volume once, and copies the proxy into it after each
+# fill, through a task of a realm that holds the volume read-write:
+#
+#   bin/sealab volume new main.gomod
+#   bin/sealab realm new gomod-fill --image base --volume main.gomod:gomod
+#   tar -C STAGE/proxy -c . |
+#       bin/sealab task run -i --realm gomod-fill base -- tar -x -C /vol/gomod
+#
+# A realm that builds holds the volume read-only, and four variables lead go
+# to it:
+#
+#   bin/sealab realm new dev --volume main.src:src --volume main.gomod:gomod:ro \
+#       --workdir /vol/src/sealab --memory 4G --image work \
+#       --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org \
+#       --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go
+#
+# GOPROXY holds no direct, so go never tries the network. With GOSUMDB=off, go
+# takes whatever the volume holds. The image's module cache is read-only, so
+# GOMODCACHE names one of the task's own, in memory. go writes the tree head
+# of the checksum database below GOPATH, and the home of the task's user is
+# read-only. The task's module cache counts against the realm's memory limit:
+# that of sealab had 62 MB after go vet and the tests.
+#
+# The copy writes file after file, so a go get of a new module during the copy
+# can fail. Each realm that holds the volume reads every module in it. The
+# volume holds each module as the fill found it, and learns of no retraction.
 #
 # A copy of go's download cache is not such a proxy. go checks a record of the
 # checksum database against the newest tree head that it has seen, and reads
