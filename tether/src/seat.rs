@@ -7,7 +7,11 @@
 //! own, and starts the task's network as its child. What the line does not say
 //! comes in variables of the unit.
 //!
-//! It keeps the two files as `run` does, by the code of `run`. A status of the
+//! With `SEALAB_TETHER_CALLER` the task is attached. The tether connects to the
+//! socket at that path, sends each byte of both streams there after its file,
+//! and gives the task the input that comes back, as `caller` says.
+//!
+//! It keeps the two files as `streams` says. A status of the
 //! tether is the task's status, or 1 for a start that failed, or 2 for a line
 //! that it cannot read. A fault while the task runs is a SIGKILL to itself.
 //!
@@ -21,13 +25,14 @@
 
 #![forbid(unsafe_code)]
 
+use crate::caller::Caller;
 use crate::confine::{self, Who};
 use crate::log::{self, Tail};
-use crate::run::{self, Streams, PIPES_WAIT};
+use crate::streams::{self, Streams, PIPES_WAIT};
 use crate::{processes, sys, up};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, PipeReader, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
@@ -37,12 +42,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// What `--version` says, in the form of `conmon`. It is believed that podman
-/// takes no monitor without this answer, or with a version that is too old.
-pub const VERSION: &str = "conmon version 2.1.13\n";
+/// What `--version` says. The first line has the form of `conmon`'s. It is
+/// believed that podman takes no monitor without it, or with a version that is
+/// too old, and reads no further. `sealab host install` asks for the second
+/// line, which says that the tether connects to the caller of an attached
+/// task.
+pub const VERSION: &str = "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n";
 
 /// How long the facts have to end after the task.
 const NETWORK_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a task has after the end of its caller's connection, from the
+/// SIGTERM to the SIGKILL. Process 1 of a task ignores a SIGTERM that it has no
+/// handler for.
+const LEFT_WAIT: Duration = Duration::from_secs(10);
+
+/// How long a full receiver has after the task, when a SIGTERM has come.
+const STOP_WAIT: Duration = Duration::from_secs(2);
 
 /// What the tether says of a network that ends under a task.
 const LOST: &str = "the network of this task ended, so the task ends";
@@ -263,6 +279,18 @@ struct Start {
     up: Option<u32>,
 }
 
+/// Connects to the caller of an attached task, and gives the task's end of the
+/// pipe of its standard input. A task with no caller is not attached.
+fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
+    let Some(path) = std::env::var_os("SEALAB_TETHER_CALLER") else {
+        return Ok(None);
+    };
+    Caller::connect(&path).map(Some).map_err(|error| {
+        let path = path.to_string_lossy();
+        format!("cannot connect to the caller at \"{path}\": {error}")
+    })
+}
+
 /// A task that podman knows of.
 struct Started {
     task: u32,
@@ -339,8 +367,7 @@ fn start_network(network: &Network, start: &mut Start, mask: sys::Mask) -> Resul
     streams.pipes[2] = Some(facts);
     streams.facts = Some(Facts {
         file: Tail::new(
-            "seat",
-            Ok(file),
+            file,
             &network.facts,
             network.facts_keep,
             sys::punch_hole,
@@ -408,13 +435,17 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         }
         _ => {}
     }
-    let (streams, result_end, log_end) = Streams::new(
-        "seat",
+    let (mut streams, result_end, log_end) = Streams::new(
         (stdout, &stdout_path, stdout_keep),
         (stderr, &stderr_path, stderr_keep),
         signals,
     )
     .map_err(step("make the two streams"))?;
+    let mut input = None;
+    if let Some((caller, pipe)) = attach()? {
+        streams.caller = Some(caller);
+        input = Some(pipe);
+    }
     start.streams = Some(streams);
 
     if let Some(network) = &network {
@@ -434,12 +465,17 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         .arg(&line.id)
         .stdout(result_end)
         .stderr(log_end);
+    // With no caller, the task has the standard input of the tether.
+    if let Some(input) = input {
+        command.stdin(input);
+    }
     sys::hold_back_in_child(&mut command, mask);
     // The runtime alone holds the pipe of standard error until the task runs.
     let streams = start.streams.as_mut().expect("the streams are made");
     streams.words = Some(Vec::new());
     let mut runtime = command.spawn().map_err(step("start the runtime"))?;
-    // It holds the ends of writing of both pipes.
+    // It holds the ends of writing of both pipes, and the task's end of its
+    // input.
     drop(command);
     let status = loop {
         if let Some(status) = runtime.try_wait().map_err(step("wait for the runtime"))? {
@@ -453,7 +489,7 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
     }
     streams.words = None;
 
-    let task = run::watched(&line.pidfile)?;
+    let task = streams::watched(&line.pidfile)?;
     if reap_up(&mut start.up)? {
         return Err(LOST.to_string());
     }
@@ -513,42 +549,72 @@ fn hold(
         task,
         up,
         exit: exit_dir.as_raw_fd(),
+        attached: streams.caller.is_some(),
     };
     confine::confine(who, &[], false)?;
 
     let wait = step("wait for the task's process");
     let mut status = None;
     let mut stopped = false;
+    let mut killed = false;
+    // When the SIGKILL of a task whose caller has left is due.
+    let mut kill_at = None;
+    let mut task_end = None;
     let mut pipes_bound = None;
     let mut facts_bound = None;
     let status = loop {
+        // The connection of an attached task has ended.
+        let lost = streams.caller.as_ref().is_some_and(Caller::lost);
+        // The next moment at which the tether acts with nothing to wake it.
+        let mut next = None;
         if status.is_none() {
             let had_network = up.is_some();
-            status = run::reap(task, |pid| {
+            status = streams::reap(task, |pid| {
                 if up == Some(pid) {
                     up = None;
                 }
             })
             .map_err(&wait)?;
             if status.is_some() {
+                task_end = Some(Instant::now());
                 pipes_bound = Some(Instant::now() + PIPES_WAIT);
             } else if had_network && up.is_none() {
                 streams.drain()?;
                 return Err(LOST.to_string());
-            } else if streams.stop && !stopped {
-                sys::kill(task, sys::SIGTERM);
-                stopped = true;
+            } else {
+                if (streams.stop || lost) && !stopped {
+                    sys::kill(task, sys::SIGTERM);
+                    stopped = true;
+                }
+                if lost && !killed {
+                    let at = *kill_at.get_or_insert_with(|| Instant::now() + LEFT_WAIT);
+                    if Instant::now() < at {
+                        next = Some(at);
+                    } else {
+                        sys::kill(task, sys::SIGKILL);
+                        killed = true;
+                    }
+                }
             }
         }
-        let mut limit = None;
         if let Some(status) = status {
             reap_up(&mut up)?;
+            // A stop does not wait for a receiver that does not take the rest.
+            let caller = streams.caller.as_mut().filter(|caller| !caller.lost());
+            if let Some((caller, end)) = caller.zip(task_end).filter(|_| streams.stop) {
+                if end.elapsed() < STOP_WAIT {
+                    next = Some(end + STOP_WAIT);
+                } else {
+                    caller.drop_connection();
+                }
+            }
             // The network stands until both pipes have ended.
-            let (bound, late) = if !streams.ended() {
-                (
-                    pipes_bound,
-                    "a pipe did not end within 2 seconds of the task's process",
-                )
+            let bound = if !streams.ended() {
+                // A pipe that the tether does not read cannot end.
+                let late = "a pipe did not end within 2 seconds of the task's process";
+                pipes_bound
+                    .filter(|_| !streams.full())
+                    .map(|at| (at, late))
             } else {
                 let bound = *facts_bound.get_or_insert_with(|| {
                     if let Some(up) = up {
@@ -556,20 +622,29 @@ fn hold(
                     }
                     Instant::now() + NETWORK_WAIT
                 });
-                if up.is_none() && streams.pipes[2].is_none() {
+                if up.is_some() || streams.pipes[2].is_some() {
+                    let late = "the facts of the network did not end within 5 seconds";
+                    Some((bound, late))
+                } else if !streams.full() {
                     break status;
+                } else {
+                    None
                 }
-                (
-                    Some(bound),
-                    "the facts of the network did not end within 5 seconds",
-                )
             };
-            limit = bound.map(|at| at.saturating_duration_since(Instant::now()));
-            if limit == Some(Duration::ZERO) {
-                return Err(late.to_string());
+            if let Some((at, late)) = bound {
+                if at <= Instant::now() {
+                    return Err(late.to_string());
+                }
+                next = Some(next.map_or(at, |next: Instant| next.min(at)));
             }
         }
-        streams.pass(limit)?;
+        let full = streams.full();
+        streams.pass(next.map(|at| at.saturating_duration_since(Instant::now())))?;
+        // The time for the pipes to end starts anew after a wait for the
+        // receiver.
+        if full && status.is_some() {
+            pipes_bound = Some(Instant::now() + PIPES_WAIT);
+        }
     };
 
     // Other writers append to the file of standard error, and a task that says

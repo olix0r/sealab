@@ -27,6 +27,9 @@ func hostAt(t *testing.T) Getenv {
 		if len(args) > 2 && args[2] == "--property=LoadState" {
 			return "not-found\n", nil
 		}
+		if len(args) == 1 && args[0] == "--version" {
+			return "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n", nil
+		}
 		return "\n", nil
 	}
 	home := t.TempDir()

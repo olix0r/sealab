@@ -7,8 +7,7 @@ Each allowance adds one thing, such as "TLS to `example.com` on port 443", and s
 An allowance is a firewall rule that can only permit, so the order of two does not matter, and one more never takes anything away.
 A program in the container needs no change and no proxy setting.
 
-Beside that, its command `log` keeps the end of a stream, such as the log of a container, in a file of a bounded size.
-Its command `run` is the one process of a task: it starts the command that you give, and keeps both streams of the task in two such files.
+Beside that, it takes the place of podman's monitor, `conmon`: it keeps both streams of a container in files of a bounded size.
 For the network, it starts no container: you, or a supervisor, make the network with `sealab-tether up` and give it to a rootless container.
 sealab-tether lives in the repository of [sealab](https://tangled.org/olix0r.net/sealab), as `tether/`.
 sealab calls an allowance a rule, a named set of rules a tether, and an island the network of a task.
@@ -24,7 +23,7 @@ sealab-tether is a few days old.
 
 ## What the host needs
 
-- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, `sealab-tether log` and `sealab-tether run` among them, and needs its ABI 6.
+- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, and needs its ABI 6.
 - Rootless podman. `podman unshare` starts sealab-tether for a plain user, and sealab-tether refuses to run as root of the host.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
 - x86_64. For aarch64, see "Experimental".
@@ -142,44 +141,6 @@ sealab-tether: allowance 1: "out https to example.com": no protocol "https". Wri
 
 `sealab-tether within --set A --of B` exits 0 when each allowance of A is within B, and 1 when not.
 
-## The log of a container
-
-```
-sealab-tether log --keep BYTES FILE
-sealab-tether log --check DIR
-```
-
-`log --keep` appends its standard input to FILE, which it makes with mode 0600, and keeps the last BYTES of it, from 4096 to 1073741824.
-It reads the bytes for no meaning, and never truncates FILE: the size of FILE counts the bytes that it took, and the command frees the blocks before the kept ones.
-After each write, the data takes at most BYTES, 64 KiB and one block, and `lseek` with `SEEK_DATA` from 0 finds the first byte that is kept.
-The writer of the stream does not stop for the log: a write that fails drops its bytes, and the command says so once and reads on.
-It opens FILE, and confines itself before it reads its input, so a FILE that does not open stays closed.
-The command then says so once, reads its input to the end and drops it, so the writer of the stream does not stop.
-When the file system frees no block, the command appends nothing once the file holds 2 times BYTES of data.
-With a small BYTES the file can hold more than that by then, but less than BYTES, 128 KiB and one block.
-
-`log --check DIR` exits 0 when the kernel can confine `log --keep` and the file system of DIR can do what it needs, and 1 with the step that failed when not.
-
-`docs/reference.md`, "What `log` does", says it in full.
-
-## The streams of a task
-
-```
-sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...
-```
-
-`run` is the main process of one task, such as that of a systemd unit with `Type=notify`.
-COMMAND starts the task, returns, and leaves in the pidfile the pid of the process that watches the task, such as with `podman run --detach --log-driver=passthrough --conmon-pidfile FILE`.
-`run` sends `READY=1`, and ends with the status of that process, after it has read both streams to their ends.
-The two files exist and are empty before the start.
-The file of standard output keeps its first `--stdout-keep` bytes, up to a whole block, and the file of standard error its last `--stderr-keep` bytes, as `log` does.
-The size of each file counts the bytes of its stream.
-After a failed write of standard output, the size of its file counts the written bytes alone.
-A SIGTERM goes on to the process of the pidfile, and one that comes while COMMAND runs goes to COMMAND too.
-`run` ends itself by SIGKILL, with one line on standard error, when it cannot give a status of the task.
-
-`docs/reference.md`, "What `run` does", says it in full.
-
 ## What you must hold
 
 sealab-tether does not see your container, so it cannot refuse one that has a way around it.
@@ -200,7 +161,7 @@ In short: no second network, no capability over the network, namespaces of its o
 
 ## Read more
 
-- `docs/reference.md`: what `sealab-tether up`, `sealab-tether log` and `sealab-tether run` do, what the tether does as the monitor of podman, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
+- `docs/reference.md`: what `sealab-tether up` does, what the tether does as the monitor of podman, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
 - `rfcs/0001-a-default-deny-network.md`: the problem, the prior art, and what an answer must hold.
 - `rfcs/0002-the-island.md`: the mechanism.
 - `rfcs/0003-allowances.md`: the language of allowances.

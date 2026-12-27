@@ -1,4 +1,4 @@
-//! What the tests of `log`, of `run` and of the seat share.
+//! What the tests of the seat use.
 
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;

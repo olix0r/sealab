@@ -1,7 +1,6 @@
 //! sealab-tether: a default-deny network for a rootless container.
 //!
-//! One binary. `check`, `within`, `ranges`, `log`, `run` and `up` are its
-//! commands. podman starts it as its monitor with `--api-version` as the first
+//! One binary. `check`, `within`, `ranges` and `up` are its commands. podman starts it as its monitor with `--api-version` as the first
 //! word, as `seat` says.
 //! `gate`, `opener`, `mover` and `resolver` are the processes that `up` starts,
 //! each as this binary again.
@@ -13,6 +12,7 @@
 #![deny(unsafe_code)]
 
 mod allow;
+mod caller;
 mod claim;
 mod confine;
 mod decide;
@@ -34,9 +34,9 @@ mod pool;
 mod processes;
 mod refused;
 mod resolver;
-mod run;
 mod seat;
 mod seccomp;
+mod streams;
 mod sys;
 mod up;
 mod wire;
@@ -50,9 +50,6 @@ const USAGE: &str = "\
 sealab-tether check [--allow A]...
 sealab-tether within [--set A]... [--of B]...
 sealab-tether ranges
-sealab-tether log --keep BYTES FILE
-sealab-tether log --check DIR
-sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...
 sealab-tether up [--allow A]... [--facts FILE] --at PATH";
 
 fn fail(message: &str) -> ! {
@@ -146,8 +143,6 @@ fn main() {
                 .collect();
             print(&lines.concat());
         }
-        "log" => exit(log::main(rest)),
-        "run" => exit(run::main(rest)),
         "up" => exit(up::main(rest)),
         "--api-version" => exit(seat::main(&args)),
         // It is believed that podman asks its monitor for its version before it

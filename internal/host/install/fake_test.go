@@ -45,6 +45,8 @@ type fake struct {
 	// lost is the archive whose load succeeds and leaves no image.
 	lost    string
 	checked error
+	// tether is what "sealab-tether --version" answers.
+	tether string
 }
 
 const (
@@ -104,7 +106,8 @@ func (f *fake) release(prefix, v, sealabImage, telemetry string) {
 func newFake(t *testing.T) *fake {
 	t.Helper()
 	dir := t.TempDir()
-	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, tags: map[string]string{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, execs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{}}
+	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, tags: map[string]string{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, execs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{},
+		tether: "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n"}
 	root := filepath.Join(dir, "root")
 	put(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.12.1-amd64\n", 0o644)
 	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {
@@ -157,7 +160,9 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 	change := func() { f.changes = append(f.changes, call) }
 	switch filepath.Base(name) {
 	case "sealab-tether":
-		return "", nil
+		if slices.Equal(args, []string{"--version"}) {
+			return f.tether, nil
+		}
 	case "loginctl":
 		if args[0] == "show-user" {
 			if f.linger {

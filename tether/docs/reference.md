@@ -14,9 +14,6 @@ It reads and compares the whole language.
 sealab-tether check [--allow A]...
 sealab-tether within [--set A]... [--of B]...
 sealab-tether ranges
-sealab-tether log --keep BYTES FILE
-sealab-tether log --check DIR
-sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...
 sealab-tether up [--allow A]... [--facts FILE] --at PATH
 ```
 
@@ -24,84 +21,8 @@ sealab-tether up [--allow A]... [--facts FILE] --at PATH
 - `check` prints the normal text of the set on one line, with `; ` between the allowances. For each allowance out to port 53 alone it also gives a warning on standard error, and exits 0: no allowance opens that port. Such an allowance still counts for lookups: `out udp to public:53` permits each lookup, as every allowance to `public` does. `up` gives no such warning.
 - `within` exits 0 when set A is within set B. It exits 1 when not, and names the first allowance of A that is within none of B.
 - `ranges` prints the list of ranges that `public` leaves out.
-- `log` keeps the end of a stream in a file of a bounded size: see "What `log` does".
-- `run` starts a task and keeps both of its streams: see "What `run` does".
 - The seat is what `sealab-tether` does as the monitor of podman, whose line is not one of the commands above: see "What the seat does".
 - `up` makes an island and holds it. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of sealab-tether ends: see "What `up` does".
-
-## What `log` does
-
-`sealab-tether log --keep BYTES FILE` reads its standard input until the end, and appends each byte to FILE, in order.
-It does not read the bytes for a meaning, such as lines or text.
-It makes no island.
-
-The command reads bytes that a task chose, so it opens FILE and then confines itself before it reads the first byte of its input.
-It takes the walls of each process of `up` (see "The processes"), with no capability and no TCP port.
-Its seccomp list permits `read`, `write`, `close`, `lseek`, the `fallocate` that frees blocks, the calls of memory and of the clock, and the exit.
-So it opens no file, makes no socket and sends no signal after that.
-On a kernel that cannot give this, it exits 1 with a line that says what the kernel lacks, and appends nothing to FILE.
-When FILE also does not open, a line that says so comes before that one.
-
-- It makes FILE with mode 0600 when FILE is not there. It never truncates FILE, and it writes at the end alone, so a later run goes on there.
-- The size of FILE is the count of the bytes that FILE took. FILE keeps the last BYTES of them. The command frees whole blocks before those, and keeps the size (`fallocate` with `FALLOC_FL_PUNCH_HOLE`), once it can free 64 KiB or more.
-- After each write and its free, the data of FILE takes at most BYTES, 64 KiB and one block of the file system. `lseek` with `SEEK_DATA` from 0 gives the first byte of data: it is at the start of a block, at or before the last BYTES bytes.
-- A write that fails, as on a full disk, drops its bytes. The command reads on, says so once on standard error with the error, and tries each later write again.
-- A FILE that does not open stays closed. The command says so once, reads its input to the end and drops it, so the writer of the stream does not stop. It exits 0 at the end of the input.
-- At the largest size that the file system gives a file, the command drops each later byte, says so once, and reads on.
-- When a free of blocks fails, the command says so once. It then appends nothing once FILE holds 2 times BYTES of data, and it tries the free again as the input goes on.
-- BYTES is a whole number from 4096 to 1073741824. A wrong argument exits 2. The end of the input exits 0, and an input that cannot be read exits 1.
-
-`sealab-tether log --check DIR` tries whether the file system of DIR can hold such a file.
-It makes a file in DIR, appends to it, frees blocks, finds the first kept byte with `SEEK_DATA`, and removes the file.
-It exits 0 when each step does what `log --keep` needs, and 1 with the step and the error on standard error when one does not.
-It reads no input and does not confine itself, for it makes and removes a file.
-It first runs `log --keep` on `/dev/null`, which confines itself, and exits 1 with the line of that run when it fails.
-
-## What `run` does
-
-`sealab-tether run --stdout FILE --stdout-keep BYTES --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...` is the one process of a task.
-It makes no island.
-The options stand in this order, and `--` stands before COMMAND.
-
-COMMAND starts the task, returns, and leaves in the pidfile the pid of the process that watches the task.
-`run` reads no word of COMMAND.
-It needs two things of the process of the pidfile: it ends with the status of the task, and when it has ended, every process of the task has ended.
-With podman, COMMAND is `podman run` with `--detach`, `--sdnotify=ignore`, `--log-driver=passthrough` and `--conmon-pidfile` with the FILE of `--pidfile`.
-
-The start:
-
-1. `run` opens the file of each stream. Both exist and are empty: `run` makes no file.
-2. It makes a pipe for each stream, and becomes a child subreaper.
-3. It starts COMMAND with its own standard input, the two pipes as standard output and standard error, and no `NOTIFY_SOCKET`. It reads the pipes while COMMAND runs.
-4. When COMMAND exits 0, `run` reads the pidfile, sends `READY=1` to its `NOTIFY_SOCKET` when that is set, and confines itself.
-5. When COMMAND exits with another status, `run` writes what the pipes hold, and exits with that status and no `READY=1`. A COMMAND that a signal ended counts as the status 128 plus the number of the signal.
-
-The files:
-
-- The file of standard output keeps the first bytes of the stream, up to `--stdout-keep` rounded up to a whole block of its file system. Then it takes no byte, and its size is the count of the bytes that `run` read. So the kept bytes end at the first hole.
-- The file of standard error keeps the last `--stderr-keep` bytes, and its size is the count, as with `log --keep`.
-- A write that fails is said once on the standard error of `run`, which reads on. The file of standard output then takes no byte, and its size stays the count of the bytes that are written. So a reader finds no byte that the task did not print, and the count of the bytes that `run` read is lost. The file of standard error tries again with the next bytes.
-- What `run` itself says goes to its standard error, and never into the two files.
-
-After `READY=1`, `run` reads bytes that a task chose, so it confines itself as `log` does, with two differences.
-Its seccomp list also permits `ftruncate`, `poll`, `wait4`, and `kill` for SIGTERM to the process of the pidfile and for SIGKILL to itself.
-Its Landlock domain does not scope signals, because the process of the pidfile is outside the domain.
-A kernel with a Landlock that is too old starts no task: `run` exits 1 before COMMAND, with the line of `log`.
-
-A SIGTERM goes on to the process of the pidfile, once.
-A SIGTERM that comes while COMMAND runs goes to COMMAND, once.
-When COMMAND then exits 0, `run` sends SIGTERM to the process of the pidfile as soon as it has read the pid, before `READY=1`.
-`run` ends at no other signal that it can hold back.
-
-The end: when the process of the pidfile has ended, `run` reads both pipes to their ends, within 2 seconds.
-
-| What happened | How `run` ends |
-| --- | --- |
-| The process of the pidfile exited with status N | It exits N |
-| A signal ended that process, a pipe did not end within 2 seconds, or `run` cannot go on, such as with no pidfile | It says why in one line, and kills itself with SIGKILL |
-
-So an exit status of `run` is one of COMMAND or of the task, but for two cases before COMMAND starts: a line that it cannot read, or a file that does not open, exits 2, and a kernel that cannot confine exits 1.
-BYTES is a whole number from 4096 to 1073741824.
 
 ## What the seat does
 
@@ -114,8 +35,9 @@ With a network, `up` and the four processes of `up` run below it.
 podman --conmon /path/to/sealab-tether run --detach --cgroups=split --sdnotify=ignore --log-driver=passthrough --conmon-pidfile FILE …
 ```
 
-`sealab-tether --version` prints `conmon version 2.1.13`.
-It is believed that podman asks its monitor for its version, and takes no monitor without that answer.
+`sealab-tether --version` prints two lines, `conmon version 2.1.13` and `caller: SEALAB_TETHER_CALLER`.
+It is believed that podman asks its monitor for its version, takes no monitor without the first line, and reads no further.
+`sealab host install` asks for the second line: a `conmon` does not print it, and neither does a `sealab-tether` that carries no attached task.
 podman starts `sealab-tether --api-version 1 -c ID -r RUNTIME -b BUNDLE -p CONTAINER_PIDFILE --exit-dir DIR --conmon-pidfile FILE …`, with two pipes whose numbers are in `_OCI_STARTPIPE` and `_OCI_SYNCPIPE`.
 `sealab-tether` takes the seat when its first word is `--api-version`.
 It knows which options of `conmon` 2.1.13 take a value, each also as `--name=VALUE`.
@@ -126,14 +48,18 @@ The caller says the rest in variables, which podman passes on to the tether and 
 
 | Variable | What it holds |
 |---|---|
-| `SEALAB_TETHER_STDOUT`, `SEALAB_TETHER_STDOUT_KEEP` | the file of standard output and its bound, as `--stdout` and `--stdout-keep` of `run` |
-| `SEALAB_TETHER_STDERR`, `SEALAB_TETHER_STDERR_KEEP` | the file of standard error and its bound, as `--stderr` and `--stderr-keep` of `run` |
+| `SEALAB_TETHER_STDOUT`, `SEALAB_TETHER_STDOUT_KEEP` | the file of standard output and its bound: see "The files of the seat" |
+| `SEALAB_TETHER_STDERR`, `SEALAB_TETHER_STDERR_KEEP` | the file of standard error and its bound: see "The files of the seat" |
 | `SEALAB_TETHER_NOTIFY` | the notify socket of the unit: a path, or an abstract name after `@` |
 | `SEALAB_TETHER_ALLOW` | what `up --allow` takes |
 | `SEALAB_TETHER_AT` | the file of the network |
 | `SEALAB_TETHER_FACTS`, `SEALAB_TETHER_FACTS_KEEP` | the file of the facts and its bound, with the rules of the file of standard error |
+| `SEALAB_TETHER_CALLER` | the unix stream socket of the caller of an attached task: see "The caller of an attached task" |
 
-The first three rows are needed. The other four variables come all together, for a task with a network, or not at all.
+The first three rows are needed.
+A bound is a whole number of bytes from 4096 to 1073741824.
+The variables of the network, from `SEALAB_TETHER_ALLOW` to `SEALAB_TETHER_FACTS_KEEP`, come all together, for a task with a network, or not at all.
+`SEALAB_TETHER_CALLER` comes for an attached task alone.
 Each file exists before the start: the tether makes none of them.
 The files of standard output and of the facts are empty.
 The file of standard error may hold bytes, and other writers append to it.
@@ -147,9 +73,9 @@ The start:
 1. The tether reads one byte from the start pipe.
 2. It forks. The first process exits 0. The second stays, in a new session, as a child subreaper.
 3. It writes its pid into the file of `--conmon-pidfile`.
-4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`.
+4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. For an attached task it connects to the socket of the caller.
 5. With a network, it starts itself as `up --allow TEXT --facts /dev/stdout --at FILE`, with a pipe as standard output and its own standard error as standard error, and waits for the line `ready`.
-6. It runs `RUNTIME [--systemd-cgroup, with -s] RUNTIME-ARG… create --bundle BUNDLE --pid-file CONTAINER_PIDFILE ID` with its own standard input, and two pipes as standard output and standard error.
+6. It runs `RUNTIME [--systemd-cgroup, with -s] RUNTIME-ARG… create --bundle BUNDLE --pid-file CONTAINER_PIDFILE ID` with its own standard input, and two pipes as standard output and standard error. An attached task gets a third pipe as standard input, and not that of the tether.
 7. It reads the task's pid from CONTAINER_PIDFILE. Then it sends `MAINPID=PID`, with its own pid, and `READY=1` in one datagram to the notify socket, and waits on a barrier, as `sd_notify_barrier` does, until systemd has taken that datagram.
 8. It writes `{"data": PID}`, with the task's pid, and a newline to the sync pipe. podman then starts the task.
 9. It confines itself. It starts no program after step 6.
@@ -161,7 +87,6 @@ When the runtime fails, TEXT ends with the last 4096 bytes at most that the runt
 It is believed that podman takes its own status from those words.
 With a network, a failed start also sends SIGTERM to `up`, and does not wait for its end.
 
-The two files are as `run` keeps them.
 The file of the facts takes each byte of the standard output of `up`, the line `ready` too, and keeps its end.
 
 While the task runs, a SIGTERM to the tether goes on to the task, once, also when it came during the start.
@@ -169,7 +94,7 @@ When `up` ends before the task does, the tether says `sealab: the network of thi
 
 The end, when the task's first process has ended:
 
-1. The tether reads both pipes of the task to their ends, within 2 seconds.
+1. The tether reads both pipes of the task to their ends, within 2 seconds. A wait for a full receiver of a caller does not count: see "The caller of an attached task".
 2. With a network, it then sends SIGTERM to `up`, and reads the facts to their end, within 5 seconds.
 3. It frees the blocks of the file of standard error that are past its bound, since other writers append to it.
 4. It writes the status as decimal text into `DIR/ID` of `--exit-dir`, by a rename that replaces a file of that name, and exits with that status.
@@ -178,11 +103,52 @@ The status is N for a task that exited with N, and 128 + S for a task that a sig
 A pipe or the facts that do not end in their bound, or a failed wait, is a fault: the tether says why on its standard error, and kills itself with SIGKILL.
 It runs no command of podman at the end.
 
-The confinement is that of `run`, with what the status needs.
+The tether reads bytes that a task chose, so it confines itself once podman has the task, at step 9 of the start.
+It takes the walls of each process of `up` (see "The processes"), with no TCP port, and two differences.
+Its Landlock domain does not scope signals, because the task is outside the domain.
+Its seccomp list permits `read`, `write`, `close`, `lseek`, the `fallocate` that frees blocks, `ftruncate`, `poll`, `wait4`, the calls of memory and of the clock, and the exit, with what follows.
+On a kernel that cannot give this, the start fails before the runtime runs.
 The tether keeps `CAP_KILL` when it has it, since the task can run as another user of podman's user namespace.
 Landlock lets the tether write, make and remove files below the directory of `--exit-dir`, and nowhere else.
 The seccomp list also permits `openat` to make a file, and `renameat2`, both in that directory alone.
 It permits `kill` for SIGTERM to the task and to `up`, and for SIGKILL to the tether.
+For an attached task it also permits SIGKILL to the task.
+The connection to the caller is open before the confinement, and needs no right beside those.
+
+### The files of the seat
+
+- The file of standard output keeps the first bytes of the stream, up to its bound rounded up to a whole block of its file system. Then it takes no byte, and its size is the count of the bytes that the tether read. So the kept bytes end at the first hole.
+- The file of standard error keeps the last bytes of the stream, up to its bound. Its size is the count of the bytes that it took. The tether frees whole blocks before those, and keeps the size (`fallocate` with `FALLOC_FL_PUNCH_HOLE`), once it can free 64 KiB or more. So its data takes at most the bound, 64 KiB and one block of the file system, and `lseek` with `SEEK_DATA` from 0 gives the first byte of data.
+- A write that fails, as on a full disk, drops its bytes. The tether says so once on its standard error with the error, and reads on. The file of standard output then takes no byte, and its size stays the count of the bytes that are written. So a reader finds no byte that the task did not print. The file of standard error tries again with the next bytes.
+- When a free of blocks fails, the tether says so once. It then appends nothing once the file holds 2 times the bound of data, and it tries the free again as the stream goes on.
+
+### The caller of an attached task
+
+With `SEALAB_TETHER_CALLER`, the tether sends each byte of both streams to the socket at that path, and gives the task the input that comes back.
+A connection that fails is a failed step of the start.
+
+The connection carries frames, as `/sys/task/Run` does: one byte of kind, four bytes of length with the high byte first, and the payload.
+
+| Kind | From | Payload |
+|---|---|---|
+| 1 | the tether | bytes of standard output, at most 64 KiB; empty when this stream has ended |
+| 2 | the tether | bytes of standard error, at most 64 KiB; empty when this stream has ended |
+| 5 | the caller | bytes of standard input, at most 1 MiB; empty at the end of the input |
+
+The bytes:
+
+- The tether writes each part of a stream to its file first, and sends it after. The order between the two streams is the order of its reads.
+- While the receiver is full, the tether reads neither pipe, so the task waits in its write, as with a pipe. The tether does not wait in a send: it still takes a signal and sees the end of the connection.
+- A task that does not read its input holds back the read of further frames, and no output.
+- The tether closes the task's standard input at the empty frame of kind 5. It drops the input of a task that closed its standard input.
+- A task that closes both streams and runs on gets both empty frames sent at once, and the connection stays until the task ends.
+
+The end:
+
+- The task's end: the tether sends what it has read and the two empty frames, and ends then. It waits for a full receiver with no bound.
+- A SIGTERM to the tether goes on to the task, and the tether goes on sending. From 2 seconds after the task's end it drops the connection, with what the receiver has not taken.
+- The connection can end before the task: the caller closes it or writes no more, a send fails, or a frame cannot be read, which is a kind other than 5 or a length above 1 MiB. The tether then drops the frames that it has not sent, and writes on into the two files. It is no fault. The tether sends SIGTERM to the task, once, and SIGKILL when the task still lives 10 seconds later, since process 1 of a task ignores a SIGTERM that it has no handler for. The task's standard input stays open, unless the empty frame has come: an end of it would tell the task that its input is whole.
+- A failed start, and a fault, end the connection at any point of the frames. Both empty frames can come before that end: they say that both streams have ended, and not that the task started or ended well.
 
 ## What `up` does
 
@@ -455,7 +421,7 @@ The host must hold `ip` and `nft`.
 
 ## Tests
 
-- `cargo test` runs everything that needs no island. It starts the opener, the mover, the resolver, `log`, `run` and the seat as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
+- `cargo test` runs everything that needs no island. It starts the opener, the mover, the resolver and the seat as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
   The tests of the seat play podman, systemd and the runtime, and put a script in the place of `up` by the variable `SEALAB_TETHER_TEST_UP`, which is for them alone.
   A release build does not read that variable, and `cargo test --release` leaves out the tests that need it.
 - `cargo test --features misbehave` adds the attempts of a captured opener, mover and resolver.

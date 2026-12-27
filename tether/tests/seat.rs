@@ -12,11 +12,11 @@ mod common;
 
 use common::{bytes, filters, first_data, holds_the_end, without_landlock, Dir, KEEP};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Write};
+use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::{SocketAddr, UnixDatagram};
+use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
@@ -615,6 +615,16 @@ fn a_pidfile_that_cannot_be_written_fails_the_start_and_runs_no_runtime() {
 }
 
 #[test]
+fn a_pidfile_of_the_runtime_that_holds_no_pid_is_a_failed_start() {
+    let test = Test::new("no-pid");
+    test.task("true");
+    // 0 names a group of processes.
+    fs::write(test.path("before"), "echo 0 > \"$pidfile\"; exit 0").unwrap();
+    let seat = test.start();
+    failed_start(&test, &seat, "holds no pid");
+}
+
+#[test]
 fn a_start_that_lacks_a_variable_or_a_file_runs_no_runtime() {
     for (name, variable, why) in [
         (
@@ -714,7 +724,8 @@ fn a_line_that_it_does_not_take_is_status_2_and_nothing_starts() {
 }
 
 /// It is believed that podman asks its monitor for its version before it takes
-/// it.
+/// it, and reads the first line alone. `sealab host install` asks for the line
+/// of the caller, which no `conmon` prints.
 #[test]
 fn it_says_a_version_of_the_monitor() {
     let out = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
@@ -722,7 +733,10 @@ fn it_says_a_version_of_the_monitor() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert_eq!(out.stdout, b"conmon version 2.1.13\n");
+    assert_eq!(
+        out.stdout,
+        b"conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n"
+    );
 }
 
 /// Holds the pipe `fd` of the task open, from outside the task.
@@ -1078,4 +1092,424 @@ fn the_end_replaces_the_files_that_an_earlier_end_left() {
     fs::write(test.path(&format!("exits/.{ID}")), "13").unwrap();
     test.start().started(&test);
     exited(&test, 4);
+}
+
+/// The test in the place of the Linker: the socket of an attached task.
+struct Linker(UnixStream);
+
+/// Starts an attached task, and takes the tether's connection.
+fn attached(test: &Test) -> (Seat, Linker) {
+    attached_by(test, test.command(&test.line()))
+}
+
+fn attached_by(test: &Test, mut command: Command) -> (Seat, Linker) {
+    let listener = UnixListener::bind(test.path("caller")).unwrap();
+    command.env("SEALAB_TETHER_CALLER", test.path("caller"));
+    let seat = seat(command);
+    listener.set_nonblocking(true).unwrap();
+    let mut taken = None;
+    until(
+        || {
+            taken = listener.accept().ok();
+            taken.is_some()
+        },
+        || format!("no connection: {}", test.text("journal")),
+    );
+    let stream = taken.unwrap().0;
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
+    (seat, Linker(stream))
+}
+
+/// The header of a frame.
+fn header(kind: u8, length: u32) -> [u8; 5] {
+    let [a, b, c, d] = length.to_be_bytes();
+    [kind, a, b, c, d]
+}
+
+/// What the tether sent until the end of the connection.
+#[derive(Default)]
+struct Sent {
+    /// The bytes of kinds 1 and 2.
+    streams: [Vec<u8>; 2],
+    /// The empty frame of each kind came.
+    ended: [bool; 2],
+}
+
+impl Linker {
+    fn send(&mut self, kind: u8, bytes: &[u8]) {
+        self.0
+            .write_all(&header(kind, bytes.len() as u32))
+            .unwrap();
+        self.0.write_all(bytes).unwrap();
+    }
+
+    /// The next frame, and `None` at the end of the connection.
+    fn frame(&mut self) -> Option<(u8, Vec<u8>)> {
+        let mut head = [0; 5];
+        match self.0.read_exact(&mut head) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return None,
+            // A close with bytes of the test that the tether has not read.
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => return None,
+            Err(error) => panic!("no frame: {error}"),
+        }
+        let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
+        assert!(length <= 64 * 1024, "a frame of {length} bytes");
+        let mut bytes = vec![0; length as usize];
+        // The tether can drop the connection within a frame.
+        self.0.read_exact(&mut bytes).ok()?;
+        Some((head[0], bytes))
+    }
+
+    /// Reads to the end of the connection.
+    fn all(&mut self) -> Sent {
+        let mut sent = Sent::default();
+        while let Some((kind, bytes)) = self.frame() {
+            assert!(kind == 1 || kind == 2, "a frame of kind {kind}");
+            let at = usize::from(kind - 1);
+            assert!(!sent.ended[at], "a frame after the empty frame");
+            sent.ended[at] = bytes.is_empty();
+            sent.streams[at].extend(bytes);
+        }
+        sent
+    }
+}
+
+/// The task's first process is gone: the tether has reaped it.
+fn gone(task: i32) {
+    until(
+        || !PathBuf::from(format!("/proc/{task}")).exists(),
+        || "the task runs on".into(),
+    );
+}
+
+/// Gives the task's standard output a pipe of 1 MiB, which holds what the
+/// connection does not take.
+fn widen(task: i32) {
+    let pipe = hold(task, 1);
+    // SAFETY: the call takes integers alone.
+    let size = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETPIPE_SZ, 1 << 20) };
+    assert_eq!(size, 1 << 20, "{}", io::Error::last_os_error());
+}
+
+#[test]
+fn an_attached_task_sends_each_byte_of_both_streams_and_then_the_ends() {
+    let test = Test::new("attached");
+    let input = [bytes(300_000, 11), bytes(200_000, 12)];
+    fs::write(test.path("out"), &input[0]).unwrap();
+    fs::write(test.path("err"), &input[1]).unwrap();
+    test.task("cat out; cat err >&2; exit 3");
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    let sent = linker.all();
+    assert_eq!(sent.ended, [true, true]);
+    assert!(sent.streams[0] == input[0], "standard output differs");
+    assert!(sent.streams[1] == input[1], "standard error differs");
+    exited(&test, 3);
+    assert!(test.read("stdout") == input[0], "the file differs");
+    assert!(test.read("stderr") == input[1], "the file differs");
+}
+
+#[test]
+fn the_frames_of_input_are_the_standard_input_of_an_attached_task() {
+    let test = Test::new("input");
+    test.task("cat; echo end");
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    linker.send(5, b"one\n");
+    linker.send(5, b"two\n");
+    linker.send(5, b"");
+    let sent = linker.all();
+    assert_eq!(sent.streams[0], b"one\ntwo\nend\n");
+    exited(&test, 0);
+}
+
+/// Input past what the pipe and the connection hold comes whole.
+#[test]
+fn a_long_input_reaches_the_task_whole() {
+    let test = Test::new("long-input");
+    test.task("until [ -e go ]; do sleep 0.01; done; cat > got");
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    let input = bytes(3 << 20, 13);
+    let all = input.clone();
+    let writer = std::thread::spawn(move || {
+        // Frames whose ends fall within the reads of the tether.
+        for part in all.chunks(100_003) {
+            linker.send(5, part);
+        }
+        linker.send(5, b"");
+        linker
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    File::create(test.path("go")).unwrap();
+    let mut linker = writer.join().unwrap();
+    linker.all();
+    exited(&test, 0);
+    assert!(test.read("got") == input, "the input differs");
+}
+
+#[test]
+fn a_full_receiver_makes_the_task_wait_in_its_write() {
+    let test = Test::new("full-receiver");
+    let input = bytes(4 << 20, 14);
+    fs::write(test.path("out"), &input).unwrap();
+    test.task("cat out; : > done");
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!test.path("done").exists(), "the task did not wait");
+    assert!(test.read("stdout").len() < input.len() / 2);
+    let sent = linker.all();
+    assert!(sent.streams[0] == input, "standard output differs");
+    assert_eq!(sent.ended, [true, true]);
+    exited(&test, 0);
+}
+
+/// The 2 seconds that the pipes have after the task do not count while the
+/// receiver is full.
+#[test]
+fn a_receiver_that_reads_late_gets_each_byte_after_the_tasks_end() {
+    let test = Test::new("late");
+    let input = bytes(800_000, 15);
+    fs::write(test.path("out"), &input).unwrap();
+    test.task(&format!("{GO}; cat out; exit 6"));
+    let (seat, mut linker) = attached(&test);
+    let task = seat.started(&test);
+    widen(task);
+    File::create(test.path("go")).unwrap();
+    gone(task);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(test.read("stdout").len() < input.len(), "not full");
+    let sent = linker.all();
+    assert!(sent.streams[0] == input, "standard output differs");
+    assert_eq!(sent.ended, [true, true]);
+    exited(&test, 6);
+}
+
+#[test]
+fn the_end_of_the_connection_stops_the_task_and_is_no_fault() {
+    let test = Test::new("hangup");
+    test.task(&stopped());
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    assert_eq!(linker.frame(), Some((1, b"up\n".to_vec())));
+    drop(linker);
+    test.holds("stdout", b"up\nterm\n");
+    std::thread::sleep(Duration::from_millis(100));
+    File::create(test.path("go")).unwrap();
+    exited(&test, 9);
+    // One SIGTERM, and the bytes after it.
+    assert_eq!(test.text("stdout"), "up\nterm\ngot 1\n");
+}
+
+/// The frames that were not sent are dropped, and the files take each byte.
+#[test]
+fn a_full_receiver_that_leaves_holds_back_no_byte_of_the_files() {
+    let test = Test::new("full-leaves");
+    let input = bytes(900_000, 16);
+    fs::write(test.path("out"), &input).unwrap();
+    test.task("trap '' TERM; cat out; exit 5");
+    let (seat, linker) = attached(&test);
+    seat.started(&test);
+    std::thread::sleep(Duration::from_millis(200));
+    drop(linker);
+    exited(&test, 5);
+    assert!(test.read("stdout") == input, "the file differs");
+}
+
+/// Process 1 of a task ignores SIGTERM when it has no handler. The task reads on:
+/// the end of the connection is no end of its caller's input, on which `cat`
+/// ends with status 0.
+#[test]
+fn a_task_that_ignores_the_stop_is_killed_10_seconds_after_the_connection() {
+    let test = Test::new("ignores");
+    test.task("trap '' TERM; echo up; exec cat");
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    assert_eq!(linker.frame(), Some((1, b"up\n".to_vec())));
+    let start = Instant::now();
+    drop(linker);
+    exited(&test, 128 + libc::SIGKILL);
+    let took = start.elapsed();
+    assert!(took >= Duration::from_secs(10), "{took:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert_eq!(test.text("stdout"), "up\n");
+}
+
+#[test]
+fn a_stop_does_not_wait_for_a_receiver_that_does_not_read() {
+    let test = Test::new("stop-full");
+    fs::write(test.path("out"), bytes(4 << 20, 17)).unwrap();
+    test.task("exec cat out");
+    let (seat, mut linker) = attached(&test);
+    let task = seat.started(&test);
+    std::thread::sleep(Duration::from_millis(200));
+    signal(tether(&test), libc::SIGTERM);
+    gone(task);
+    let start = Instant::now();
+    exited(&test, 128 + libc::SIGTERM);
+    let took = start.elapsed();
+    assert!(took >= Duration::from_millis(1500), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert_eq!(linker.all().ended, [false, false]);
+}
+
+#[test]
+fn a_stop_goes_on_sending_to_a_receiver_that_reads() {
+    let test = Test::new("stop-reads");
+    test.task("trap 'echo bye; exit 8' TERM; echo up; while :; do sleep 0.01; done");
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    assert_eq!(linker.frame(), Some((1, b"up\n".to_vec())));
+    signal(tether(&test), libc::SIGTERM);
+    let sent = linker.all();
+    assert_eq!(sent.streams[0], b"bye\n");
+    assert_eq!(sent.ended, [true, true]);
+    exited(&test, 8);
+}
+
+#[test]
+fn a_task_that_closes_both_streams_keeps_the_connection() {
+    let test = Test::new("closed");
+    test.task(&format!("exec >&- 2>&-; {GO}"));
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    let mut ends = [linker.frame().unwrap(), linker.frame().unwrap()];
+    ends.sort();
+    assert_eq!(ends, [(1, vec![]), (2, vec![])]);
+    let wait = Some(Duration::from_millis(500));
+    linker.0.set_read_timeout(wait).unwrap();
+    let none = linker.0.read(&mut [0]).unwrap_err();
+    assert_eq!(none.kind(), io::ErrorKind::WouldBlock);
+    linker.0.set_read_timeout(Some(WAIT)).unwrap();
+    File::create(test.path("go")).unwrap();
+    assert_eq!(linker.frame(), None);
+    exited(&test, 0);
+}
+
+#[test]
+fn a_caller_with_no_listener_is_a_failed_start_that_runs_no_runtime() {
+    let test = Test::new("no-listener");
+    test.task("true");
+    let mut command = test.command(&test.line());
+    command.env("SEALAB_TETHER_CALLER", test.path("nobody"));
+    let seat = seat(command);
+    failed_start(&test, &seat, "cannot connect to the caller");
+    assert!(!test.path("argv").exists(), "the runtime ran");
+}
+
+/// The empty frames can come before the end, or not, so the test asks for none.
+#[test]
+fn a_failed_start_ends_the_connection_of_an_attached_task() {
+    let test = Test::new("attached-fails");
+    test.task("true");
+    fs::write(test.path("before"), "echo 'no such thing' >&2; exit 1").unwrap();
+    let (seat, mut linker) = attached(&test);
+    linker.all();
+    failed_start(
+        &test,
+        &seat,
+        "the runtime failed: exit status: 1: no such thing",
+    );
+}
+
+#[test]
+fn a_frame_that_the_tether_cannot_read_ends_the_connection() {
+    for (name, head) in [
+        ("kind", header(9, 0)),
+        ("length", header(5, (1 << 20) + 1)),
+    ] {
+        let test = Test::new(&format!("frame-{name}"));
+        test.task(&stopped());
+        let (seat, mut linker) = attached(&test);
+        seat.started(&test);
+        test.holds("stdout", b"up\n");
+        linker.0.write_all(&head).unwrap();
+        test.holds("stdout", b"up\nterm\n");
+        assert_eq!(linker.all().ended, [false, false]);
+        File::create(test.path("go")).unwrap();
+        exited(&test, 9);
+    }
+}
+
+/// Writes input until the tether takes no more.
+fn fill(linker: &mut Linker) {
+    linker.0.set_nonblocking(true).unwrap();
+    let part = [header(5, 4096).as_slice(), &[b'x'; 4096]].concat();
+    let mut since = Instant::now();
+    while since.elapsed() < Duration::from_millis(300) {
+        match linker.0.write(&part) {
+            Ok(length) if length == part.len() => since = Instant::now(),
+            // A part of a frame: the frame is never whole.
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+    linker.0.set_nonblocking(false).unwrap();
+}
+
+#[test]
+fn input_that_the_task_does_not_read_holds_back_no_output_and_hides_no_hangup() {
+    let test = Test::new("unread");
+    let input = bytes(900_000, 18);
+    fs::write(test.path("out"), &input).unwrap();
+    test.task(&format!(
+        "trap 'exit 7' TERM; {GO}; cat out; while :; do sleep 0.01; done"
+    ));
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    fill(&mut linker);
+    File::create(test.path("go")).unwrap();
+    let mut got = Vec::new();
+    while got.len() < input.len() {
+        let (kind, bytes) = linker.frame().expect("the connection ended");
+        assert_eq!(kind, 1);
+        got.extend(bytes);
+    }
+    assert!(got == input, "standard output differs");
+    drop(linker);
+    exited(&test, 7);
+}
+
+/// A task that closes its standard input gets the rest of it dropped.
+#[test]
+fn input_of_a_task_that_closed_it_is_dropped() {
+    let test = Test::new("closed-input");
+    test.task(&format!("exec <&-; echo closed; {GO}"));
+    let (seat, mut linker) = attached(&test);
+    seat.started(&test);
+    assert_eq!(linker.frame(), Some((1, b"closed\n".to_vec())));
+    for _ in 0..64 {
+        linker.send(5, &[0; 64 * 1024]);
+    }
+    File::create(test.path("go")).unwrap();
+    assert_eq!(linker.all().ended, [true, true]);
+    exited(&test, 0);
+}
+
+/// The fault reads the pipes whatever the receiver does, so the files have what
+/// they held.
+#[cfg(debug_assertions)]
+#[test]
+fn a_lost_network_under_a_full_receiver_leaves_the_bytes_in_the_files() {
+    let test = Test::new("lost-full");
+    let input = bytes(800_000, 19);
+    fs::write(test.path("out"), &input).unwrap();
+    test.task(&format!(
+        "until [ -e wide ]; do sleep 0.01; done; cat out; : > printed; {GO}"
+    ));
+    let (seat, _linker) = attached_by(&test, test.network(&up()));
+    widen(seat.started(&test));
+    File::create(test.path("wide")).unwrap();
+    until(|| test.path("printed").exists(), || "not printed".into());
+    assert!(test.read("stdout").len() < input.len(), "not full");
+    File::create(test.path("up.go")).unwrap();
+    killed(&test, "the network of this task ended");
+    assert!(test.read("stdout") == input, "the file differs");
 }

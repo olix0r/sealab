@@ -687,6 +687,14 @@ pub fn set_blocking(file: BorrowedFd<'_>) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes each read and write of this open file return with no wait.
+pub fn set_nonblocking(file: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: both calls take integers alone.
+    let flags = check(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) })?;
+    check(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) })?;
+    Ok(())
+}
+
 /// Locks this open file for this process alone. `false` says that another
 /// holds it. The kernel frees the lock when the last descriptor of the open
 /// file closes, also when it kills the process.
@@ -872,10 +880,21 @@ pub fn wait_readable<const N: usize>(
     fds: [Option<BorrowedFd<'_>>; N],
     limit: Option<Duration>,
 ) -> io::Result<[bool; N]> {
+    let seen = wait(fds.map(|fd| (fd, libc::POLLIN)), limit)?;
+    Ok(seen.map(|events| events != 0))
+}
+
+/// `poll` over these descriptors, each with the events that it asks for, for
+/// `limit` at most, or with no bound. It gives the events of each. The kernel
+/// gives an error and a hangup also when none is asked for.
+pub fn wait<const N: usize>(
+    fds: [(Option<BorrowedFd<'_>>, libc::c_short); N],
+    limit: Option<Duration>,
+) -> io::Result<[libc::c_short; N]> {
     // The kernel skips a negative descriptor.
-    let mut fds = fds.map(|fd| libc::pollfd {
+    let mut fds = fds.map(|(fd, events)| libc::pollfd {
         fd: fd.map_or(-1, |fd| fd.as_raw_fd()),
-        events: libc::POLLIN,
+        events,
         revents: 0,
     });
     // Up to a whole millisecond, so the wait does not end before the limit.
@@ -890,11 +909,11 @@ pub fn wait_readable<const N: usize>(
     if ready < 0 {
         let error = io::Error::last_os_error();
         return match error.kind() {
-            io::ErrorKind::Interrupted => Ok([false; N]),
+            io::ErrorKind::Interrupted => Ok([0; N]),
             _ => Err(error),
         };
     }
-    Ok(fds.map(|fd| fd.revents != 0))
+    Ok(fds.map(|fd| fd.revents))
 }
 
 /// Waits until the child `pid` has ended, and leaves its status for the one

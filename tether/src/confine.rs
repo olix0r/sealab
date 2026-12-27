@@ -18,39 +18,36 @@ use crate::seccomp::{self, Arg, Rule};
 use crate::sys;
 use std::os::fd::AsFd;
 
-/// The processes that confine themselves: the four of `up`, `log`, `run` and
-/// the seat.
+/// The processes that confine themselves: the four of `up` and the seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Gate,
     Opener,
     Mover,
     Resolver,
-    Log,
-    /// `run`, with the pid of the process that it may stop.
-    Run(u32),
     /// The tether in the monitor's seat: the pid of the task and of `up`, which
-    /// it may stop, and the descriptor of the directory of `--exit-dir`.
+    /// it may stop, and the descriptor of the directory of `--exit-dir`. The
+    /// task of an `attached` tether it may also kill.
     Seat {
         task: u32,
         up: Option<u32>,
         exit: i32,
+        attached: bool,
     },
 }
 
 impl Who {
     #[cfg(test)]
-    pub const ALL: [Who; 7] = [
+    pub const ALL: [Who; 5] = [
         Who::Gate,
         Who::Opener,
         Who::Mover,
         Who::Resolver,
-        Who::Log,
-        Who::Run(2),
         Who::Seat {
             task: 2,
             up: Some(3),
             exit: 4,
+            attached: true,
         },
     ];
 
@@ -61,8 +58,6 @@ impl Who {
             Who::Opener => "opener",
             Who::Mover => "mover",
             Who::Resolver => "resolver",
-            Who::Log => "log",
-            Who::Run(_) => "run",
             Who::Seat { .. } => "seat",
         }
     }
@@ -84,12 +79,12 @@ impl Who {
         self != Who::Gate
     }
 
-    /// The scopes of Landlock. A process that `run` or the seat stops is
-    /// outside its domain, where the scope of signals would hold the signal
-    /// back: the filter alone bounds the signals of the two.
+    /// The scopes of Landlock. A process that the seat stops is outside its
+    /// domain, where the scope of signals would hold the signal back: the filter
+    /// alone bounds the signals of the seat.
     fn scopes(self) -> u64 {
         match self {
-            Who::Run(_) | Who::Seat { .. } => SCOPE_ABSTRACT_UNIX,
+            Who::Seat { .. } => SCOPE_ABSTRACT_UNIX,
             _ => SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL,
         }
     }
@@ -253,7 +248,7 @@ pub fn options(who: Who) -> &'static [(i32, i32)] {
         Who::Mover => &[(SOCKET, libc::SO_LINGER)],
         // The time that a nameserver has for its answer.
         Who::Resolver => &[(SOCKET, libc::SO_RCVTIMEO)],
-        Who::Log | Who::Run(_) | Who::Seat { .. } => &[],
+        Who::Seat { .. } => &[],
     }
 }
 
@@ -284,10 +279,21 @@ fn send_to_peer(may_not_wait: bool) -> Rule {
     Rule::When(libc::SYS_sendto, vec![vec![Arg::Null(4), flags]])
 }
 
-/// What a file that keeps the end of a stream needs, beside `write`.
-fn tail() -> [Rule; 2] {
-    [
-        // The size of the file.
+/// What the seat needs beside one thread for its streams: the two files, the
+/// pipes, the signals, the end of each child, and a signal to each process that
+/// it stops and to itself. It may also kill `kills_too`.
+fn keeper(stops: &[Option<u32>], kills_too: Option<u32>) -> Vec<Rule> {
+    let signal = |pid: u32, signal: i32| vec![Arg::Int(0, pid), Arg::Int(1, signal as u32)];
+    let mut kills: Vec<_> = stops
+        .iter()
+        .flatten()
+        .map(|pid| signal(*pid, libc::SIGTERM))
+        .collect();
+    kills.extend(kills_too.map(|pid| signal(pid, libc::SIGKILL)));
+    // Its own end at a fault.
+    kills.push(signal(std::process::id(), libc::SIGKILL));
+    vec![
+        // The size of each file.
         Rule::Any(libc::SYS_lseek),
         // The free of blocks, and no other change of them.
         Rule::When(
@@ -297,31 +303,13 @@ fn tail() -> [Rule; 2] {
                 (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u32,
             )]],
         ),
-    ]
-}
-
-/// What `run` and the seat need beside one thread: the two files, the pipes,
-/// the signals, the end of each child, and a signal to each process that they
-/// stop and to themselves.
-fn keeper(stops: &[Option<u32>]) -> Vec<Rule> {
-    let signal = |pid: u32, signal: i32| vec![Arg::Int(0, pid), Arg::Int(1, signal as u32)];
-    let mut kills: Vec<_> = stops
-        .iter()
-        .flatten()
-        .map(|pid| signal(*pid, libc::SIGTERM))
-        .collect();
-    // Its own end at a fault.
-    kills.push(signal(std::process::id(), libc::SIGKILL));
-    let mut rules = Vec::from(tail());
-    rules.extend([
         // The size of the file of the result.
         Rule::Any(libc::SYS_ftruncate),
         // The pipes and the signals, and the end of each child.
         Rule::Any(libc::SYS_poll),
         Rule::Any(libc::SYS_wait4),
         Rule::When(libc::SYS_kill, kills),
-    ]);
-    rules
+    ]
 }
 
 /// The allow list of a process. `forks` adds what the build that misbehaves
@@ -329,7 +317,7 @@ fn keeper(stops: &[Option<u32>]) -> Vec<Rule> {
 pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
     let mut rules = match who {
         // Each has one thread for as long as it runs.
-        Who::Log | Who::Run(_) | Who::Seat { .. } => single(),
+        Who::Seat { .. } => single(),
         _ => threaded(),
     };
     match who {
@@ -399,10 +387,13 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             set_options(who),
             Rule::Any(libc::SYS_shutdown),
         ]),
-        Who::Log => rules.extend(tail()),
-        Who::Run(task) => rules.extend(keeper(&[Some(task)])),
-        Who::Seat { task, up, exit } => {
-            rules.extend(keeper(&[Some(task), up]));
+        Who::Seat {
+            task,
+            up,
+            exit,
+            attached,
+        } => {
+            rules.extend(keeper(&[Some(task), up], attached.then_some(task)));
             let dir = exit as u32;
             rules.extend([
                 // The one file of the status, in the directory of `--exit-dir`.
@@ -493,7 +484,7 @@ pub fn supported() -> Result<(), String> {
 /// Puts this thread into a Landlock domain: every file access right handled
 /// and no rule, so no file opens, but for the seat, which makes one file in the
 /// directory of `--exit-dir` and renames it; the scopes of the process, so no
-/// abstract unix socket and, but for `run` and the seat, no signal leaves the
+/// abstract unix socket and, but for the seat, no signal leaves the
 /// domain; and, but for the gate, TCP bind to no port and TCP connect to
 /// `connect` alone.
 fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
@@ -665,9 +656,9 @@ pub mod tests {
             for nr in never {
                 assert_eq!(action(who, nr, &[]), KILL, "{} {nr}", who.name());
             }
-            // A thread passes, but in the log, in `run` and in the seat. A
-            // child process and a new namespace do not.
-            let threads = !matches!(who, Who::Log | Who::Run(_) | Who::Seat { .. });
+            // A thread passes, but in the seat. A child process and a new
+            // namespace do not.
+            let threads = !matches!(who, Who::Seat { .. });
             assert_eq!(
                 action(who, libc::SYS_clone, &[THREAD_FLAGS as u64]),
                 if threads { ALLOW } else { KILL }
@@ -709,81 +700,13 @@ pub mod tests {
     }
 
     #[test]
-    fn the_log_copies_and_does_no_more() {
-        let act = |nr, args: &[u64]| action(Who::Log, nr, args);
-        for nr in [
-            libc::SYS_read,
-            libc::SYS_write,
-            libc::SYS_lseek,
-            libc::SYS_close,
-            libc::SYS_brk,
-            libc::SYS_munmap,
-            libc::SYS_clock_gettime,
-            libc::SYS_sigaltstack,
-            libc::SYS_exit_group,
-        ] {
-            assert_eq!(act(nr, &[]), ALLOW, "{nr}");
-        }
-        assert_eq!(act(libc::SYS_mmap, &[0, 4096, 3]), ALLOW);
-        let punch = (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u64;
-        assert_eq!(act(libc::SYS_fallocate, &[3, punch]), ALLOW);
-        assert_eq!(act(libc::SYS_fallocate, &[3, 0]), KILL);
-        for nr in [
-            libc::SYS_openat,
-            libc::SYS_socket,
-            libc::SYS_connect,
-            libc::SYS_sendmsg,
-            libc::SYS_kill,
-            libc::SYS_ioctl,
-            libc::SYS_execve,
-            libc::SYS_clone,
-            libc::SYS_clone3,
-            libc::SYS_futex,
-        ] {
-            assert_eq!(act(nr, &[THREAD_FLAGS as u64]), KILL, "{nr}");
-        }
-    }
-
-    #[test]
-    fn run_copies_waits_and_signals_the_task_and_itself_alone() {
-        let task = 4242;
-        let act = |nr, args: &[u64]| action(Who::Run(task), nr, args);
-        for nr in [
-            libc::SYS_read,
-            libc::SYS_write,
-            libc::SYS_lseek,
-            libc::SYS_ftruncate,
-            libc::SYS_poll,
-            libc::SYS_wait4,
-        ] {
-            assert_eq!(act(nr, &[]), ALLOW, "{nr}");
-        }
-        let (term, kill) = (libc::SIGTERM as u64, libc::SIGKILL as u64);
-        let (task, own) = (task as u64, std::process::id() as u64);
-        assert_eq!(act(libc::SYS_kill, &[task, term]), ALLOW);
-        assert_eq!(act(libc::SYS_kill, &[own, kill]), ALLOW);
-        let others = [
-            [task, kill],
-            [own, term],
-            [1, term],
-            [task + 1, term],
-            [0, kill],
-        ];
-        for args in others {
-            assert_eq!(act(libc::SYS_kill, &args), KILL, "{args:?}");
-        }
-        for nr in [libc::SYS_openat, libc::SYS_socket, libc::SYS_sendto] {
-            assert_eq!(act(nr, &[]), KILL, "{nr}");
-        }
-    }
-
-    #[test]
     fn the_seat_signals_the_task_and_up_and_makes_one_file_in_one_directory() {
         let (task, up, dir) = (4242, 4343, 7);
         let seat = |up| Who::Seat {
             task,
             up,
             exit: dir,
+            attached: false,
         };
         let act = |up, nr, args: &[u64]| action(seat(up), nr, args);
         let (term, kill) = (libc::SIGTERM as u64, libc::SIGKILL as u64);
@@ -794,6 +717,20 @@ pub mod tests {
         for args in [[task, kill], [pid, kill], [own, term], [1, term]] {
             assert_eq!(act(Some(up), libc::SYS_kill, &args), KILL, "{args:?}");
         }
+        // The seat of an attached task kills that task too, and no other.
+        let attached = Who::Seat {
+            task: task as u32,
+            up: Some(up),
+            exit: dir,
+            attached: true,
+        };
+        let (of_task, of_up) = ([task, kill], [pid, kill]);
+        assert_eq!(action(attached, libc::SYS_kill, &of_task), ALLOW);
+        assert_eq!(action(attached, libc::SYS_kill, &of_up), KILL);
+        // A free of blocks, and no other change of them.
+        let punch = (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u64;
+        assert_eq!(act(None, libc::SYS_fallocate, &[3, punch]), ALLOW);
+        assert_eq!(act(None, libc::SYS_fallocate, &[3, 0]), KILL);
         // With no network, and so no `up`.
         assert_eq!(act(None, libc::SYS_kill, &[pid, term]), KILL);
         let (dir, create) = (dir as u64, sys::CREATE as u64);
@@ -824,6 +761,7 @@ pub mod tests {
                 task: 2,
                 up: None,
                 exit: std::os::fd::AsRawFd::as_raw_fd(&exits),
+                attached: false,
             };
             walls(who, &[]).unwrap();
             sys::create_at(exits.as_fd(), c".id").unwrap();
@@ -874,12 +812,12 @@ pub mod tests {
             task: 2,
             up: None,
             exit: 4,
+            attached: false,
         };
         let held = 1 << sys::CAP_KILL | 1 << sys::CAP_NET_ADMIN;
         assert_eq!(kept(seat, held), Some(sys::CAP_KILL));
         // A plain user has none to keep.
         assert_eq!(kept(seat, 0), None);
-        assert_eq!(kept(Who::Run(2), held), None);
         // The gate needs its own, and its start fails without it.
         assert_eq!(kept(Who::Gate, 0), Some(sys::CAP_NET_ADMIN));
     }
@@ -1088,10 +1026,10 @@ pub mod tests {
 
     #[test]
     fn the_build_that_misbehaves_adds_a_child_and_its_wait_alone() {
-        // No process of `log`, `run` or the seat misbehaves.
+        // The seat does not misbehave.
         for who in Who::ALL
             .into_iter()
-            .filter(|who| !matches!(who, Who::Log | Who::Run(_) | Who::Seat { .. }))
+            .filter(|who| !matches!(who, Who::Seat { .. }))
         {
             let (plain, forks) = (rules(who, false), rules(who, true));
             let added: Vec<i64> = forks
@@ -1394,20 +1332,9 @@ pub mod tests {
             list(Who::Resolver),
             with("getrandom recvmsg sendto? setsockopt? shutdown")
         );
-        // The log has one thread, so its list does not build on `plain`.
+        // The seat has one thread, so its list does not build on `plain`.
         assert_eq!(
-            list(Who::Log),
-            "brk clock_gettime clock_nanosleep close exit exit_group fallocate? lseek madvise \
-             mmap? mprotect? mremap munmap read restart_syscall sigaltstack write"
-        );
-        assert_eq!(
-            list(Who::Run(2)),
-            "brk clock_gettime clock_nanosleep close exit exit_group fallocate? ftruncate kill? \
-             lseek madvise mmap? mprotect? mremap munmap poll read restart_syscall sigaltstack \
-             wait4 write"
-        );
-        assert_eq!(
-            list(Who::ALL[6]),
+            list(Who::ALL[4]),
             "brk clock_gettime clock_nanosleep close exit exit_group fallocate? ftruncate kill? \
              lseek madvise mmap? mprotect? mremap munmap openat? poll read renameat2? \
              restart_syscall sigaltstack wait4 write"

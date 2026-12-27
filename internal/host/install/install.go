@@ -106,6 +106,9 @@ const (
 	// source for a word while a daemon runs with it.
 	word           = "sealab"
 	installedImage = sealabImage + ":installed"
+	// monitorLine is the line of "sealab-tether --version" that names the
+	// variable of the caller of an attached task.
+	monitorLine = "caller: SEALAB_TETHER_CALLER"
 )
 
 // units are the units that an install owns, in the order of their starts: the
@@ -370,23 +373,21 @@ func (h *Host) tether() string {
 	return there
 }
 
-// checkTether checks sealab-tether, and what the Runner asks
-// of its output directory. That directory need not be there yet, so the check
-// runs in the nearest one above it that is.
+// checkTether checks that the program at tether is a sealab-tether that the
+// Runner can use as podman's monitor. A conmon, and a sealab-tether that
+// carries no attached task, say a version of conmon too, so the check asks for
+// the line that neither says.
 func (h *Host) checkTether(ctx context.Context, tether string, bad func(string, ...any)) {
 	if !executable(tether) {
 		bad("no program %s: the files of a release hold it beside sealab", tether)
 		return
 	}
-	dir := filepath.Join(h.StateHome, "sealab", "output")
-	for {
-		if _, err := os.Stat(dir); err == nil || dir == filepath.Dir(dir) {
-			break
-		}
-		dir = filepath.Dir(dir)
-	}
-	if _, err := h.Run(ctx, tether, "log", "--check", dir); err != nil {
-		bad("the Runner does not start on this host: \"%s log --check %s\" fails: %v", tether, dir, err)
+	out, err := h.Run(ctx, tether, "--version")
+	switch {
+	case err != nil:
+		bad("the Runner cannot use %s: \"%s --version\" fails: %v", tether, tether, err)
+	case !slices.Contains(strings.Split(out, "\n"), monitorLine):
+		bad("the Runner cannot use %s as the monitor of podman: \"%s --version\" lacks the line %q: take the sealab-tether of this version, which the files of a release hold beside sealab", tether, tether, monitorLine)
 	}
 }
 

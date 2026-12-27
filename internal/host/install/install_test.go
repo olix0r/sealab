@@ -124,6 +124,24 @@ func TestEveryFailedCheckIsReportedAtOnce(t *testing.T) {
 	}
 }
 
+// The program at the path of sealab-tether is the monitor of each task. One
+// that answers as conmon alone does, or as a sealab-tether that carries no
+// attached task does, stops the install.
+func TestAProgramThatIsNotThisMonitorStopsTheInstall(t *testing.T) {
+	for name, version := range map[string]string{
+		"conmon":             "conmon version 2.1.13\ncommit: 0123abc\n",
+		"an older tether":    "conmon version 2.1.13\n",
+		"some other program": "",
+	} {
+		f := newFake(t)
+		f.tether = version
+		tether := filepath.Join(filepath.Dir(f.h.Exe), "sealab-tether")
+		if got := f.refused(Options{}); len(got) != 1 || !strings.Contains(got[0], tether+" --version") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
 // Each check alone stops the install, also a dry run.
 func TestEachCheckStopsTheInstall(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -132,7 +150,7 @@ func TestEachCheckStopsTheInstall(t *testing.T) {
 	}{
 		"the Nix module":       {func(f *fake) { f.nix = true }, "sealab-apply.service"},
 		"no user manager":      {func(f *fake) { f.fail["systemctl --user show"] = errors.New("Failed to connect to bus") }, "Failed to connect to bus"},
-		"a tether that cannot": {func(f *fake) { f.fail["sealab-tether log"] = errors.New("cannot free a range") }, "cannot free a range"},
+		"a tether that cannot": {func(f *fake) { f.fail["sealab-tether --version"] = errors.New("exec format error") }, "exec format error"},
 		"no version":           {func(f *fake) { f.h.Build.Version = "" }, "--images"},
 		"an archive that is none": {func(f *fake) {
 			put(f.t, filepath.Join(filepath.Dir(f.h.Exe), "../share/sealab/v0.1.0/sealab.oci.tar"), "no tar", 0o644)
