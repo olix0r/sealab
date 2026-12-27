@@ -71,6 +71,7 @@ The format of a body, the format of an answer and a service's errors are that se
   `/run/sealab` is read-only for both, but for `/run/sealab/serve` of a task that started with `serve`.
   A path that the task's image declares a volume of is the image's directory there, as the rest of the root is: the image gives a task no volume.
   A start makes nothing in `/run/sealab` or in a read-only volume for what the image holds: a `Run` or a `Spawn` of an image with a link on the path of a mount of the task, such as `/tmp` or `/etc/hosts`, gets `invalid_argument` and starts no task (`docs/reference/volumes.md`, "An image makes nothing on the host").
+  The start does not check a `WORKDIR` of the image that passes a link in a volume that the task writes.
   No health check of the image runs.
   Every byte in a tmpfs counts against a memory limit, and every task has one above it: the limit of each realm above it ("A realm's limits").
 - A volume can hold a socket that a task put there. Every realm that has the volume reaches that socket, so two realms that share a volume can pass each other what they hold.

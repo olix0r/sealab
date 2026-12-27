@@ -28,11 +28,13 @@ var podmanMounts = []string{"/dev", "/dev/shm", "/dev/pts", "/dev/mqueue", "/pro
 // script follows none. Each part before the one that it looks at is then no
 // link, so the host resolves none either.
 const imageScript = `podman=$1; image=$2; own=$3; shift 3
-wd=$("$podman" image inspect --format '{{.Config.WorkingDir}}' -- "$image") || {
+wd=$("$podman" image inspect --format '{{.Config.WorkingDir}}' -- "$image" && echo .) || {
 	"$podman" image exists "$image"
 	[ $? = 1 ] || exit 1
 	printf 'missing\0'; exit 0
 }
+# $(...) takes every newline at the end: the mark keeps those of the WORKDIR.
+wd=${wd%?.}
 root=$("$podman" image mount -- "$image") || exit 1
 trap '"$podman" image unmount -- "$image" >/dev/null' EXIT
 for p in "$@" "${own:-$wd}"; do

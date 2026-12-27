@@ -82,8 +82,7 @@ type fakeManager struct {
 	usageReads [][]string
 	usageLate  bool
 
-	imageAsks    [][]string
-	imageWorkdir string
+	imageAsks [][]string
 	// imageAnswer, when set, answers the ask of an image.
 	imageAnswer func(argv []string) ([]byte, error)
 	// realms is the Runner's directory of realms.
@@ -169,14 +168,14 @@ func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier, ca
 
 // The ask of an image is kept apart from asks, which hold what a test says of
 // volumes and directories. With no imageAnswer, its answer is that of an image
-// with the WORKDIR imageWorkdir and no link.
+// with no WORKDIR and no link.
 func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
 	if len(argv) > 4 && argv[4] == imageScript {
 		f.imageAsks = append(f.imageAsks, argv)
 		if f.imageAnswer != nil {
 			return f.imageAnswer(argv)
 		}
-		return []byte("ok\x00" + f.imageWorkdir + "\x00"), nil
+		return []byte("ok\x00\x00"), nil
 	}
 	f.asks = append(f.asks, argv)
 	if f.answer != nil {

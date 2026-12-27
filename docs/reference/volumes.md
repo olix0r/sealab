@@ -67,9 +67,8 @@ An image's `WORKDIR` below `/run/sealab` or below a read-only volume must also b
 Make the directory in the volume first, or give the task a `--workdir`.
 
 The check and the start are two steps that each take the image by its name, so an image that gets the same name between them is not checked.
-The check follows no link that a volume holds, and it does not look at the mounts of a device.
+The check does not look at the mounts of a device, and it does not check a `WORKDIR` of the image that passes a link in a volume that the task writes.
 It mounts the image for its time, so each start takes longer.
-The `HEALTHCHECK` of an image does not run.
 
 ## A volume of the root
 

@@ -50,6 +50,7 @@ A step back is the same steps with the older commit, after the Going back parts 
 
 A start leaves nothing in a read-only volume or in the realm's socket directory for what the image holds.
 Until now podman could make a directory there.
+The start does not check a `WORKDIR` that passes a link in a volume that the task writes.
 A task does not start when its image has a link on the path of a mount of the task, such as `/vol`, `/run`, `/tmp` or `/etc/hosts`, or on the path of its working directory.
 The start gets `invalid_argument`, and the message names the link and where it leads.
 A task does not start when the `WORKDIR` of its image is missing in a read-only volume or below `/run/sealab`.

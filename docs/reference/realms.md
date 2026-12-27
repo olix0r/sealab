@@ -433,12 +433,9 @@ sealab makes no working directory:
 - One that is missing on the image's root fails the task at its start, with status 126, and its standard error says `Error: workdir "PATH" does not exist on container ID`.
 - One in a volume that is missing, or that has a link on its path, gets `invalid_argument`, and no task starts.
 - One with a link of the image on its path, such as `/var/run`, gets `invalid_argument`, and no task starts.
-  The message names the link and where it leads: give the path that it leads to.
 
-The image's own working directory, the `WORKDIR` of its Containerfile, is the image's choice.
-No part of its path is a link in the image, as for a `--workdir`.
-podman makes a missing one, also one in a volume that the task writes.
-One below `/run/sealab` or below a read-only volume must be a directory there, or the start gets `invalid_argument` (`docs/reference/volumes.md`, "An image makes nothing on the host").
+podman makes a missing `WORKDIR` of the image, also in a volume that the task writes.
+A start checks the `WORKDIR` first (`docs/reference/volumes.md`, "An image makes nothing on the host").
 
 A working directory is no wall: a task can change to any directory that it can reach.
 
