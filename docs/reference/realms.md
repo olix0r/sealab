@@ -341,7 +341,7 @@ The tether `/serve/web` stays in the root, as in the example above.
 ## Networks of the host
 
 Tethers are the way to give a task a network ("A realm's tethers").
-`--network` is for a host that makes no tether, such as one with a kernel before Linux 6.12, and for tasks that reach each other on a podman network, which no rule of a tether does.
+`--network` is for a host that makes no tether, such as one that lacks `nft`, and for tasks that reach each other on a podman network, which no rule of a tether does.
 A start that names a network has that network, and leaves the realm's tethers aside.
 So a realm that holds a network and a tether is not closed by default: each start in it can name the word.
 

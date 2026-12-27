@@ -18,18 +18,19 @@ use crate::seccomp::{self, Arg, Rule};
 use crate::sys;
 use std::os::fd::AsFd;
 
-/// The four processes that confine themselves.
+/// The processes that confine themselves: the four of `up`, and `log`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Gate,
     Opener,
     Mover,
     Resolver,
+    Log,
 }
 
 impl Who {
     #[cfg(test)]
-    pub const ALL: [Who; 4] = [Who::Gate, Who::Opener, Who::Mover, Who::Resolver];
+    pub const ALL: [Who; 5] = [Who::Gate, Who::Opener, Who::Mover, Who::Resolver, Who::Log];
 
     #[cfg(any(test, feature = "misbehave"))]
     pub fn name(self) -> &'static str {
@@ -38,6 +39,7 @@ impl Who {
             Who::Opener => "opener",
             Who::Mover => "mover",
             Who::Resolver => "resolver",
+            Who::Log => "log",
         }
     }
 
@@ -74,15 +76,14 @@ const THREAD_FLAGS: u32 = 0x003d_0f00;
 /// The flags of a socket's type that say nothing of its kind.
 const TYPE_FLAGS: u32 = (libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK) as u32;
 
-/// The calls that a Rust program with threads makes, whatever it does: memory,
-/// futex, clock, exit, the return from a signal, `read`, `write`, `close`.
-fn plain() -> Vec<Rule> {
+/// The calls of a Rust program with one thread: memory, clock, exit and the
+/// signal stack that goes with it, `read`, `write`, `close`.
+fn single() -> Vec<Rule> {
     let no_exec = |nr| Rule::When(nr, vec![vec![Arg::Bits(2, libc::PROT_EXEC as u32, 0)]]);
-    let rules = vec![
+    vec![
         Rule::Any(libc::SYS_read),
         Rule::Any(libc::SYS_write),
         Rule::Any(libc::SYS_close),
-        Rule::Any(libc::SYS_futex),
         // No page of the process becomes code.
         no_exec(libc::SYS_mmap),
         no_exec(libc::SYS_mprotect),
@@ -90,16 +91,28 @@ fn plain() -> Vec<Rule> {
         Rule::Any(libc::SYS_madvise),
         Rule::Any(libc::SYS_brk),
         Rule::Any(libc::SYS_mremap),
+        Rule::Any(libc::SYS_clock_gettime),
+        Rule::Any(libc::SYS_clock_nanosleep),
+        // The kernel makes this call itself, to go on with a sleep after a stop.
+        Rule::Any(libc::SYS_restart_syscall),
+        // The standard library gives its signal stack back as the process ends.
+        Rule::Any(libc::SYS_sigaltstack),
+        Rule::Any(libc::SYS_exit),
+        Rule::Any(libc::SYS_exit_group),
+    ]
+}
+
+/// The calls that a Rust program with threads makes, whatever it does: those of
+/// one thread, futex, and the return from a signal.
+fn threaded() -> Vec<Rule> {
+    let mut rules = single();
+    rules.extend([
+        Rule::Any(libc::SYS_futex),
         // glibc sets the handler of a signal of its own when a process makes
         // its first thread.
         Rule::Any(libc::SYS_rt_sigaction),
         Rule::Any(libc::SYS_rt_sigprocmask),
         Rule::Any(libc::SYS_rt_sigreturn),
-        Rule::Any(libc::SYS_sigaltstack),
-        Rule::Any(libc::SYS_clock_gettime),
-        Rule::Any(libc::SYS_clock_nanosleep),
-        // The kernel makes this call itself, to go on with a sleep after a stop.
-        Rule::Any(libc::SYS_restart_syscall),
         // The channel of the standard library yields when two threads meet in it.
         Rule::Any(libc::SYS_sched_yield),
         // glibc's allocator counts the processors when a second thread first
@@ -113,9 +126,7 @@ fn plain() -> Vec<Rule> {
         Rule::When(libc::SYS_clone, vec![vec![Arg::Int(0, THREAD_FLAGS)]]),
         // The standard library asks for the number of each new thread.
         Rule::Any(libc::SYS_gettid),
-        Rule::Any(libc::SYS_exit),
-        Rule::Any(libc::SYS_exit_group),
-    ];
+    ]);
     rules
 }
 
@@ -200,6 +211,7 @@ pub fn options(who: Who) -> &'static [(i32, i32)] {
         Who::Mover => &[(SOCKET, libc::SO_LINGER)],
         // The time that a nameserver has for its answer.
         Who::Resolver => &[(SOCKET, libc::SO_RCVTIMEO)],
+        Who::Log => &[],
     }
 }
 
@@ -233,7 +245,11 @@ fn send_to_peer(may_not_wait: bool) -> Rule {
 /// The allow list of a process. `forks` adds what the build that misbehaves
 /// needs for a child of each attempt.
 pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
-    let mut rules = plain();
+    let mut rules = match who {
+        // It has one thread for as long as it runs.
+        Who::Log => single(),
+        _ => threaded(),
+    };
     match who {
         Who::Gate => rules.extend([
             // The keys of the maps of connections and of questions.
@@ -301,6 +317,18 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             set_options(who),
             Rule::Any(libc::SYS_shutdown),
         ]),
+        Who::Log => rules.extend([
+            // The size of the file.
+            Rule::Any(libc::SYS_lseek),
+            // The free of blocks, and no other change of them.
+            Rule::When(
+                libc::SYS_fallocate,
+                vec![vec![Arg::Int(
+                    1,
+                    (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u32,
+                )]],
+            ),
+        ]),
     }
     with_debug(&mut rules);
     if forks {
@@ -344,18 +372,38 @@ fn file_rights() -> u64 {
         .fold(0, |all, right| all | right)
 }
 
+/// The refusal of a kernel that cannot give the confinement. One line names the
+/// kernel by what `uname -r` shows, the need, and what the kernel lacks. Call
+/// it before Landlock holds the process, which then opens no file.
+fn too_old(lacks: &str) -> String {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease");
+    let release = release
+        .as_deref()
+        .map_or("of an unknown release", str::trim_end);
+    format!(
+        "this kernel, {release}, cannot confine the process: \
+         sealab needs Linux 6.12 or later (Landlock: {lacks})"
+    )
+}
+
+/// Fails when the answer of `sys::landlock_abi` is too little. Linux 6.12 is
+/// the first kernel with `LANDLOCK_ABI`.
+fn landlock_suffices(abi: std::io::Result<u32>) -> Result<(), String> {
+    let abi = abi.map_err(|error| too_old(&format!("the kernel has none: {error}")))?;
+    if abi < LANDLOCK_ABI {
+        return Err(too_old(&format!(
+            "the kernel has ABI {abi}, and sealab-tether needs {LANDLOCK_ABI}"
+        )));
+    }
+    Ok(())
+}
+
 /// Puts this thread into a Landlock domain: every file access right handled
 /// and no rule, so no file opens; both scopes, so no signal and no abstract
 /// unix socket leaves the domain; and, but for the gate, TCP bind to no port
 /// and TCP connect to `connect` alone.
 fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
-    let abi = sys::landlock_abi()
-        .map_err(|error| format!("confinement: Landlock: the kernel has none: {error}"))?;
-    if abi < LANDLOCK_ABI {
-        return Err(format!(
-            "confinement: Landlock: the kernel has ABI {abi}, and sealab-tether needs {LANDLOCK_ABI}"
-        ));
-    }
+    landlock_suffices(sys::landlock_abi())?;
     let net = if who.landlock_net() {
         NET_BIND_TCP | NET_CONNECT_TCP
     } else {
@@ -420,7 +468,7 @@ pub fn confine(who: Who, connect: &[Ports], forks: bool) -> Result<(), String> {
     step("seccomp", sys::seccomp(&program, false))
 }
 
-/// What each process calls after its setup and before it reads its first
+/// What each process of `up` calls after its setup and before it reads its first
 /// input. Without `on`, which a test alone leaves out, the process stays as
 /// it is.
 pub fn enter(who: Who, connect: &[Ports], on: bool) -> Result<(), String> {
@@ -509,8 +557,13 @@ pub mod tests {
             for nr in never {
                 assert_eq!(action(who, nr, &[]), KILL, "{} {nr}", who.name());
             }
-            // A thread passes. A child process and a new namespace do not.
-            assert_eq!(action(who, libc::SYS_clone, &[THREAD_FLAGS as u64]), ALLOW);
+            // A thread passes, but in the log. A child process and a new
+            // namespace do not.
+            let threads = who != Who::Log;
+            assert_eq!(
+                action(who, libc::SYS_clone, &[THREAD_FLAGS as u64]),
+                if threads { ALLOW } else { KILL }
+            );
             for flags in [
                 libc::SIGCHLD as u64,
                 THREAD_FLAGS as u64 | libc::CLONE_NEWUSER as u64,
@@ -520,7 +573,10 @@ pub mod tests {
             ] {
                 assert_eq!(action(who, libc::SYS_clone, &[flags]), KILL, "{flags:x}");
             }
-            assert_eq!(action(who, libc::SYS_clone3, &[]), 0x0005_0000 | 38);
+            assert_eq!(
+                action(who, libc::SYS_clone3, &[]),
+                if threads { 0x0005_0000 | 38 } else { KILL }
+            );
             // One `fcntl` reads a flag, in a build with debug assertions.
             // One more, of the gate alone, copies a descriptor with
             // `O_CLOEXEC`. No other copies or changes a descriptor.
@@ -541,6 +597,42 @@ pub mod tests {
             assert_eq!(action(who, libc::SYS_mmap, &[0, 4096, 3]), ALLOW);
             assert_eq!(action(who, libc::SYS_mmap, &[0, 4096, 3 | exec]), KILL);
             assert_eq!(action(who, libc::SYS_mprotect, &[0, 4096, exec]), KILL);
+        }
+    }
+
+    #[test]
+    fn the_log_copies_and_does_no_more() {
+        let act = |nr, args: &[u64]| action(Who::Log, nr, args);
+        for nr in [
+            libc::SYS_read,
+            libc::SYS_write,
+            libc::SYS_lseek,
+            libc::SYS_close,
+            libc::SYS_brk,
+            libc::SYS_munmap,
+            libc::SYS_clock_gettime,
+            libc::SYS_sigaltstack,
+            libc::SYS_exit_group,
+        ] {
+            assert_eq!(act(nr, &[]), ALLOW, "{nr}");
+        }
+        assert_eq!(act(libc::SYS_mmap, &[0, 4096, 3]), ALLOW);
+        let punch = (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u64;
+        assert_eq!(act(libc::SYS_fallocate, &[3, punch]), ALLOW);
+        assert_eq!(act(libc::SYS_fallocate, &[3, 0]), KILL);
+        for nr in [
+            libc::SYS_openat,
+            libc::SYS_socket,
+            libc::SYS_connect,
+            libc::SYS_sendmsg,
+            libc::SYS_kill,
+            libc::SYS_ioctl,
+            libc::SYS_execve,
+            libc::SYS_clone,
+            libc::SYS_clone3,
+            libc::SYS_futex,
+        ] {
+            assert_eq!(act(nr, &[THREAD_FLAGS as u64]), KILL, "{nr}");
         }
     }
 
@@ -748,7 +840,8 @@ pub mod tests {
 
     #[test]
     fn the_build_that_misbehaves_adds_a_child_and_its_wait_alone() {
-        for who in Who::ALL {
+        // No process of `log` misbehaves.
+        for who in Who::ALL.into_iter().filter(|who| *who != Who::Log) {
             let (plain, forks) = (rules(who, false), rules(who, true));
             let added: Vec<i64> = forks
                 .iter()
@@ -869,6 +962,19 @@ pub mod tests {
         wrong
     }
 
+    #[test]
+    fn a_kernel_with_an_old_landlock_is_named_with_the_need() {
+        let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+        let said = landlock_suffices(Ok(LANDLOCK_ABI - 1)).unwrap_err();
+        let expected = format!(
+            "this kernel, {}, cannot confine the process: sealab needs Linux 6.12 or later \
+             (Landlock: the kernel has ABI 5, and sealab-tether needs 6)",
+            release.trim_end()
+        );
+        assert_eq!(said, expected);
+        assert_eq!(landlock_suffices(Ok(LANDLOCK_ABI)), Ok(()));
+    }
+
     /// The seccomp filter kills before Landlock answers, so no other test
     /// shows what Landlock holds. This one runs a child with each step but
     /// the filter.
@@ -934,7 +1040,7 @@ pub mod tests {
 
     /// The name of each call that a list holds.
     fn name(nr: i64) -> &'static str {
-        const NAMES: [(i64, &str); 43] = [
+        const NAMES: [(i64, &str); 45] = [
             (libc::SYS_read, "read"),
             (libc::SYS_write, "write"),
             (libc::SYS_close, "close"),
@@ -978,6 +1084,8 @@ pub mod tests {
             (libc::SYS_connect, "connect"),
             (libc::SYS_wait4, "wait4"),
             (libc::SYS_poll, "poll"),
+            (libc::SYS_lseek, "lseek"),
+            (libc::SYS_fallocate, "fallocate"),
         ];
         NAMES
             .iter()
@@ -1030,6 +1138,12 @@ pub mod tests {
         assert_eq!(
             list(Who::Resolver),
             with("getrandom recvmsg sendto? setsockopt? shutdown")
+        );
+        // The log has one thread, so its list does not build on `plain`.
+        assert_eq!(
+            list(Who::Log),
+            "brk clock_gettime clock_nanosleep close exit exit_group fallocate? lseek madvise \
+             mmap? mprotect? mremap munmap read restart_syscall sigaltstack write"
         );
         // The one call more in a build with debug assertions.
         let fcntl = rules(Who::Mover, false)

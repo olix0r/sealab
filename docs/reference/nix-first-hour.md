@@ -7,7 +7,7 @@ It has four steps: place a credential, state sealab in your flake, switch, and p
 ## What you need
 
 - A host with systemd, rootless podman, a range of sub-ids for your user, and linger (`docs/reference/install.md`, "What the host needs" and "Install").
-- Linux 6.12 or later on that host (`uname -r` shows the version): the inference service of this page reaches its provider through a tether.
+- Linux 6.12 or later on that host (`uname -r` shows the version): on an older kernel, the Runner does not start.
 - A configuration of home-manager in a flake. This page calls its directory `~/home` and its user `me`.
 - Claude Code on the host, for the agent that you prompt.
 - An API key of Anthropic, or a token of `claude setup-token`.

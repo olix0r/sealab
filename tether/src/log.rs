@@ -9,18 +9,23 @@
 //! The writer of the stream must not stop for its log: a write that fails drops
 //! its bytes, and the command reads on.
 //!
-//! No process here confines itself: the command also runs on a kernel that `up`
-//! refuses.
+//! The command reads bytes that a task chose, outside every container. So it
+//! opens its file, and then confines itself before it reads the first byte, as
+//! `confine` says. It opens no file after that: a file that does not open stays
+//! closed. The command then says so once, reads its input to the end and drops
+//! it, so the writer of the stream does not stop.
 
 #![forbid(unsafe_code)]
 
+use crate::confine::{self, Who};
 use crate::{fail, sys};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// The least and the most that `--keep` takes.
 const KEEP: std::ops::RangeInclusive<u64> = 4096..=1 << 30;
@@ -39,6 +44,10 @@ struct Log {
     file: File,
     keep: u64,
     punch: Punch,
+    /// The block size of the file system.
+    block: u64,
+    /// The file is a regular file. No other has a size or blocks to free.
+    regular: bool,
     /// No data of the file lies below this place.
     freed: u64,
     /// The last free failed, so the file takes nothing more once it holds twice
@@ -49,25 +58,36 @@ struct Log {
 impl Log {
     fn open(path: &Path, keep: u64, punch: Punch) -> io::Result<Log> {
         let file = open(OpenOptions::new().create(true), path)?;
+        let meta = file.metadata()?;
         // A file of an earlier run has its hole already. A file that knows no
         // `SEEK_DATA` counts as data from its start.
         let freed = match sys::seek_data(file.as_fd(), 0) {
             Ok(at) => at,
-            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => file.metadata()?.len(),
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => meta.len(),
             Err(_) => 0,
         };
         Ok(Log {
             file,
             keep,
             punch,
+            block: meta.blksize(),
+            regular: meta.is_file(),
             freed,
             stuck: false,
         })
     }
 
+    /// The size of the file. `lseek` gives it: the filter has no `stat`.
+    fn size(&self) -> io::Result<u64> {
+        if !self.regular {
+            return Ok(0);
+        }
+        (&self.file).seek(SeekFrom::End(0))
+    }
+
     fn append(&mut self, mut bytes: &[u8]) -> io::Result<()> {
         if self.stuck {
-            let data = self.file.metadata()?.len().saturating_sub(self.freed);
+            let data = self.size()?.saturating_sub(self.freed);
             let room = (2 * self.keep).saturating_sub(data);
             bytes = &bytes[..bytes.len().min(room as usize)];
         }
@@ -77,9 +97,7 @@ impl Log {
     /// Frees the blocks before the last `keep` bytes, once they hold `FREE`
     /// bytes or more.
     fn trim(&mut self) -> io::Result<()> {
-        let meta = self.file.metadata()?;
-        let block = meta.blksize();
-        let end = meta.len().saturating_sub(self.keep) / block * block;
+        let end = self.size()?.saturating_sub(self.keep) / self.block * self.block;
         if end < self.freed + FREE {
             return Ok(());
         }
@@ -104,14 +122,16 @@ fn say(errors: &mut impl Write, said: &mut bool, what: &str, error: &io::Error) 
     }
 }
 
-/// Appends `input` to the file at `path` until its end.
+/// Appends `input` to the file at `path` until its end. `confine` runs between
+/// the open of the file and the first read.
 fn keep(
     mut input: impl Read,
     path: &Path,
     keep: u64,
     punch: Punch,
+    confine: impl FnOnce() -> Result<(), String>,
     mut errors: impl Write,
-) -> io::Result<()> {
+) -> Result<(), String> {
     let (mut lost, mut held) = (false, false);
     let write = format!("cannot write {}, and drops what it cannot", path.display());
     let free = format!(
@@ -119,29 +139,23 @@ fn keep(
         path.display(),
         2 * keep
     );
-    let open = |errors: &mut _, lost: &mut _, held: &mut _| {
-        let mut log = Log::open(path, keep, punch)
-            .map_err(|error| say(errors, lost, &write, &error))
-            .ok()?;
-        // Before the first append: a file of an earlier run can be full, and
-        // only a free that fails tells.
-        if let Err(error) = log.trim() {
-            say(errors, held, &free, &error);
-        }
-        Some(log)
-    };
-    let mut log = open(&mut errors, &mut lost, &mut held);
+    let mut log = Log::open(path, keep, punch)
+        .map_err(|error| say(&mut errors, &mut lost, &write, &error))
+        .ok();
+    confine()?;
+    // Before the first append: a file of an earlier run can be full, and only a
+    // free that fails tells.
+    if let Some(Err(error)) = log.as_mut().map(Log::trim) {
+        say(&mut errors, &mut held, &free, &error);
+    }
     let mut chunk = vec![0; CHUNK];
     loop {
         let length = match input.read(&mut chunk) {
             Ok(0) => return Ok(()),
             Ok(length) => length,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
+            Err(error) => return Err(format!("cannot read standard input: {error}")),
         };
-        if log.is_none() {
-            log = open(&mut errors, &mut lost, &mut held);
-        }
         let Some(log) = &mut log else { continue };
         if let Err(error) = log.append(&chunk[..length]) {
             say(&mut errors, &mut lost, &write, &error);
@@ -151,6 +165,26 @@ fn keep(
             say(&mut errors, &mut held, &free, &error);
         }
     }
+}
+
+/// Fails when the kernel cannot give the confinement. A run of `log --keep`
+/// over no input confines itself, so this process stays as it is.
+fn confines() -> Result<(), String> {
+    let step = |error: io::Error| format!("cannot try the confinement: {error}");
+    let out = Command::new(std::env::current_exe().map_err(step)?)
+        .args(["log", "--keep", &KEEP.start().to_string(), "/dev/null"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(step)?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    Err(match said.trim_end().strip_prefix("sealab-tether log: ") {
+        Some(what) => what.to_string(),
+        // The kernel killed it, so it says nothing.
+        None => format!("cannot try the confinement: {}", out.status),
+    })
 }
 
 /// Makes a file in `dir`, does to it what `keep` does to a log, and removes it.
@@ -213,17 +247,20 @@ pub fn main(args: &[OsString]) -> i32 {
                 Path::new(&args[2]),
                 bytes,
                 sys::punch_hole,
+                || confine::confine(Who::Log, &[], false),
                 io::stderr(),
             )
-            .map_err(|error| ("cannot read standard input".into(), error))
         }
-        [Some("--check"), _] => check(Path::new(&args[1]), sys::punch_hole),
+        [Some("--check"), _] => confines().and_then(|()| {
+            check(Path::new(&args[1]), sys::punch_hole)
+                .map_err(|(what, error)| format!("{what}: {error}"))
+        }),
         _ => fail("\"sealab-tether log\" takes --keep BYTES FILE, or --check DIR"),
     };
     match ended {
         Ok(()) => 0,
-        Err((what, error)) => {
-            let _ = writeln!(io::stderr(), "sealab-tether log: {what}: {error}");
+        Err(what) => {
+            let _ = writeln!(io::stderr(), "sealab-tether log: {what}");
             1
         }
     }
@@ -251,7 +288,7 @@ mod tests {
     fn without_free(path: &Path, bytes: u64) -> String {
         let input = vec![b'x'; 10 * CHUNK];
         let mut errors = Vec::new();
-        keep(&input[..], path, bytes, refuses, &mut errors).unwrap();
+        keep(&input[..], path, bytes, refuses, || Ok(()), &mut errors).unwrap();
         String::from_utf8(errors).unwrap()
     }
 
@@ -306,7 +343,15 @@ mod tests {
         // No two reads of this input are alike.
         let input: Vec<u8> = (0..10 * CHUNK).map(|i| (i % 251) as u8).collect();
         let mut errors = Vec::new();
-        keep(&input[..], &path, keep_bytes, fails_once, &mut errors).unwrap();
+        keep(
+            &input[..],
+            &path,
+            keep_bytes,
+            fails_once,
+            || Ok(()),
+            &mut errors,
+        )
+        .unwrap();
         let said = String::from_utf8(errors).unwrap();
         let text = fs::read(&path).unwrap();
         fs::remove_file(&path).unwrap();

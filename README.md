@@ -87,7 +87,7 @@ You run only the ones that you want, and the core needs none of them.
 
 ## Try it
 
-You need Linux with systemd, git, rootless podman with Quadlet (the part of podman that makes units of systemd from files) and a range of sub-ids for your user, and the version of Go that `go.mod` names, or a later one.
+You need Linux 6.12 or later with systemd, git, rootless podman with Quadlet (the part of podman that makes units of systemd from files) and a range of sub-ids for your user, and the version of Go that `go.mod` names, or a later one.
 You also need Rust 1.87 or later with Cargo and a linker (`cc`), for `sealab-tether`, which writes the log of each task.
 The builds need the network.
 

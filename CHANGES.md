@@ -17,17 +17,18 @@ A task's log and the facts of its tethers are files in the Runner's output direc
 A task that prints fast no longer makes a task of another realm lose log lines.
 The logger of a task runs in the slice of the task's realm, so its work counts toward the limits of the realm, and it ends when the task ends.
 Each log keeps its last 16 MiB byte for byte, so blank lines and each `\r` come back.
-Every install needs `sealab-tether`, and a Runner with no path for it, or whose output directory fails `sealab-tether log --check`, does not start.
+Every install needs `sealab-tether` and Linux 6.12 or later (`uname -r` shows the version).
+The Runner does not start with no `sealab-tether`, on an older kernel, or where `sealab-tether log --check` fails on its output directory, and says why.
 
 ### Do
 
 By hand, the host needs Rust 1.87 or later with Cargo and a linker (`cc`).
-Before you restart the Runner, run `cargo install --locked --path tether` in the checkout, and copy `units/sealab-runner.container` to `~/.config/containers/systemd/`.
-The unit names `~/.cargo/bin/sealab-tether`: where your Cargo puts the program elsewhere, change that path in the unit.
-Add again each change of your own to the unit, such as a flag.
+By hand, before the restart, run `cargo install --locked --path tether` in the checkout, and then `~/.cargo/bin/sealab-tether log --check "${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output"`.
+With Nix, before the switch, run `nix run --inputs-from . sealab#sealab-tether -- log --check "${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output"` in your flake's directory.
+Go on only when this check exits 0: else the new Runner does not start, so do not restart or switch.
+By hand, then copy `units/sealab-runner.container` to `~/.config/containers/systemd/` with your own changes, and where your program or your `--output` differs, name yours there and in the check.
 With Nix, remove a line that sets `services.sealab.tetherPackage` to null: the option has the package as its default.
 With Nix, each fragment of an inference service now gives its service a tether to its provider, also where you set no `services.sealab.tetherPackage`.
-A tether needs Linux 6.12 or later: on an older kernel, a new daemon of such a fragment does not start.
 A daemon that is there keeps its network: `journalctl --user -u sealab-apply` names each one, with the command that replaces it.
 A realm of your own that takes `inet` needs `services.sealab.networks.inet = "pasta:--map-guest-addr,none";`, because these fragments no longer give the root that word.
 `sealab task output` shows no log of a task that started before the restart: read it with `journalctl --user -t ID`, or before the restart.

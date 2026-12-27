@@ -30,18 +30,29 @@ sealab-tether up [--allow A]... [--facts FILE] --at PATH
 
 `sealab-tether log --keep BYTES FILE` reads its standard input until the end, and appends each byte to FILE, in order.
 It does not read the bytes for a meaning, such as lines or text.
-It makes no island, and it confines itself with neither Landlock nor seccomp: it runs on a kernel before Linux 6.12.
+It makes no island.
+
+The command reads bytes that a task chose, so it opens FILE and then confines itself before it reads the first byte of its input.
+It takes the walls of each process of `up` (see "The processes"), with no capability and no TCP port.
+Its seccomp list permits `read`, `write`, `close`, `lseek`, the `fallocate` that frees blocks, the calls of memory and of the clock, and the exit.
+So it opens no file, makes no socket and sends no signal after that.
+On a kernel that cannot give this, it exits 1 with a line that says what the kernel lacks, and appends nothing to FILE.
+When FILE also does not open, a line that says so comes before that one.
 
 - It makes FILE with mode 0600 when FILE is not there. It never truncates FILE, and it writes at the end alone, so a later run goes on there.
 - The size of FILE is the count of the bytes that FILE took. FILE keeps the last BYTES of them. The command frees whole blocks before those, and keeps the size (`fallocate` with `FALLOC_FL_PUNCH_HOLE`), once it can free 64 KiB or more.
 - After each write and its free, the data of FILE takes at most BYTES, 64 KiB and one block of the file system. `lseek` with `SEEK_DATA` from 0 gives the first byte of data: it is at the start of a block, at or before the last BYTES bytes.
-- A write that fails, as on a full disk, drops its bytes. The command reads on, says so once on standard error with the error, and tries each later write again. A FILE that does not open counts so too.
+- A write that fails, as on a full disk, drops its bytes. The command reads on, says so once on standard error with the error, and tries each later write again.
+- A FILE that does not open stays closed. The command says so once, reads its input to the end and drops it, so the writer of the stream does not stop. It exits 0 at the end of the input.
+- At the largest size that the file system gives a file, the command drops each later byte, says so once, and reads on.
 - When a free of blocks fails, the command says so once. It then appends nothing once FILE holds 2 times BYTES of data, and it tries the free again as the input goes on.
 - BYTES is a whole number from 4096 to 1073741824. A wrong argument exits 2. The end of the input exits 0, and an input that cannot be read exits 1.
 
 `sealab-tether log --check DIR` tries whether the file system of DIR can hold such a file.
 It makes a file in DIR, appends to it, frees blocks, finds the first kept byte with `SEEK_DATA`, and removes the file.
 It exits 0 when each step does what `log --keep` needs, and 1 with the step and the error on standard error when one does not.
+It reads no input and does not confine itself, for it makes and removes a file.
+It first runs `log --keep` on `/dev/null`, which confines itself, and exits 1 with the line of that run when it fails.
 
 ## What `up` does
 
@@ -313,7 +324,7 @@ The host must hold `ip` and `nft`.
 
 ## Tests
 
-- `cargo test` runs everything that needs no island. It starts the opener, the mover and the resolver as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
+- `cargo test` runs everything that needs no island. It starts the opener, the mover, the resolver and `log` as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
 - `cargo test --features misbehave` adds the attempts of a captured opener, mover and resolver.
 - `cargo test --release --test confined the_cost -- --ignored --nocapture` measures 2,000 short connections through the confined opener and mover.
 - The scripts below `tests/host/` run on a host with podman.

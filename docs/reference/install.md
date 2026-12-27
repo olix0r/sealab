@@ -2,7 +2,9 @@
 
 ## What the host needs
 
-- Linux with systemd, a user manager of systemd for your user, and rootless podman with Quadlet.
+- Linux 6.12 or later with systemd, a user manager of systemd for your user, and rootless podman with Quadlet.
+  `uname -r` shows the version of the kernel.
+  The Runner does not start on an older kernel.
 - A range of sub-ids for your user in `/etc/subuid` and `/etc/subgid`, which rootless podman needs.
 - `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir` and `/bin/sh`, at those paths, and `ip` for a service or a task with a network.
   Each of the first two is the default of a flag of `sealab runner` (`--podman`, `--systemd-cat`).
@@ -13,7 +15,7 @@
   The Runner does not start where `sealab-tether log --check` fails on its output directory.
 - For the service of a model: its key, and the host's certificate authorities, by default `/etc/ssl/certs/ca-certificates.crt`.
 - For the image for the work alone: a static `jj` ("The images").
-- For tethers alone, which give a task its network: Linux 6.12 or later and, without Nix, `nft` and `ip` ("Tethers").
+- For tethers alone, which give a task its network, and without Nix: `nft` and `ip` ("Tethers").
 
 sealab runs on a host with systemd 259 and podman 5.7, and older versions are not tested.
 
@@ -83,11 +85,12 @@ When a unit does not start, `journalctl --user -u sealab-linker` or `journalctl 
 ### Tethers
 
 A task gets a network from the *tethers* of its realm: the network reaches only what they lead to (`docs/reference/realms.md`, "A realm's tethers").
-The program `sealab-tether` makes that network, and needs Linux 6.12 or later (`uname -r` shows the version).
+The program `sealab-tether` makes that network.
 `sealab-tether` calls a rule of a tether an allowance, and the network that it makes an island.
 A task has tethers when its start names no network and its realm holds them.
-A host with a kernel before Linux 6.12 has logs and no tethers: it runs each task of a realm with no tether, and each task that names a network.
-There, a task that has tethers does not start.
+A host that lacks `nft` or `ip` has logs and makes no tether: a task that has tethers does not start there.
+Such a host runs each task of a realm with no tether.
+A host that lacks `nft` alone also runs each task that names a network.
 
 Without Nix, the host needs `nft` and `ip` for tethers.
 "Install" builds `sealab-tether` and gives the Runner its path, so tethers need no further step.
@@ -108,7 +111,7 @@ bin/sealab realm unbind --tether /web
 
 For HTTPS, the rule of the tether is `out tls to example.com:443`, and the task needs an image that holds certificate authorities, as the base image of `images/base/Containerfile` does.
 
-On a host that makes no tether, such as one with a kernel before Linux 6.12, `docs/reference/realms.md`, "Networks of the host", gives the network that a task can name.
+On a host that makes no tether, such as one that lacks `nft`, `docs/reference/realms.md`, "Networks of the host", gives the network that a task can name.
 
 ### An agent with a model
 
@@ -435,7 +438,7 @@ The image `agent` then holds the harness Claude Code, the build that `images/age
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
 
 The service reaches the host of its provider and no other, through a tether.
-A tether needs Linux 6.12 or later, so the daemon of a fragment starts on no older kernel.
+The Runner does not start on a kernel before Linux 6.12, so no daemon of a fragment starts there.
 
 - The same holds for each service of a fragment, and for `git` when you state its rules (below). The tether of the service `NAME` is `/net/NAME` of the root, that of the renewal of a login is `/net/NAME-login`, and `sealab realm show` prints their rules.
 - **A daemon that is there keeps its network**, on a host that had it before the module had `sealab-tether`, or before the fragments stated a tether: a switch gives the realm the tether and leaves the daemon. The journal of `sealab-apply` names each such daemon, with the command that replaces it. `antigravity` has two: its service, and `renew` in `svc/antigravity-login`.
@@ -513,7 +516,7 @@ The fragment `git` states the git service for one remote, so that a task with no
 - `secret` is a directory of the host that holds the private key of SSH in the file `key`, of mode 0600, and the remote's host key in the file `known_hosts` (`docs/reference/git.md`, "The key of SSH"). A remote that needs no key, such as a public one over HTTPS, takes no `secret`. The service takes no other credential: put no password and no token in the URL, because each value of the description is in the store, and the fragment refuses a URL with a password, and a URL of HTTP with a user part.
 - `state` is a directory of the host for the service's copy of the remote. Make it before the switch, with `install -d -m 700`: a switch makes no directory of the host. A `state` or a `secret` that is not there ends the unit before it makes a daemon, also the daemons of the other fragments. Each use of the fragment has a `state` of its own.
 - `allow` holds the patterns of the refs that a task may push. With none, the service pushes no ref.
-- `tether` holds the rules that reach the remote, with `;` between two, such as `tether = "out tls to example.org:443"`, or `"out tcp to example.org:22"` for a remote over SSH. It needs Linux 6.12 or later on the host. A remote can redirect git to another host, and then both need a rule: `https://tangled.org` does. `sealab task output --tether` of the daemon's task names each host that it was refused.
+- `tether` holds the rules that reach the remote, with `;` between two, such as `tether = "out tls to example.org:443"`, or `"out tcp to example.org:22"` for a remote over SSH. A remote can redirect git to another host, and then both need a rule: `https://tangled.org` does. `sealab task output --tether` of the daemon's task names each host that it was refused.
 - `network` is the word of the root for a network that reaches the remote, by default `inet`. The service has it when you state no `tether`. For a remote on the host itself, state a word of a network with the option `-T,22` (`docs/reference/realms.md`, "Networks of the host").
 - `name` is the name of the service, by default `git`, and `realm` the name of its realm below `svc`, by default the same. A name of a service with a dot or an upper-case letter is no name of a realm, so give `realm` beside it. `anthropic` takes the two in the same way.
 

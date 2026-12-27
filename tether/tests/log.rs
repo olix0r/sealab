@@ -2,9 +2,10 @@
 //! status.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -173,8 +174,9 @@ fn a_full_disk_takes_the_whole_input_and_is_said_once() {
     assert!(text.contains("No space left on device"), "{text}");
 }
 
+/// The command opens its file before its confinement, and opens nothing after.
 #[test]
-fn a_file_that_does_not_open_is_said_once_and_tried_again() {
+fn a_file_that_does_not_open_is_said_once_and_takes_nothing() {
     let dir = Dir::new("open");
     let file = dir.join("no/log");
     let mut child = start(KEEP, &file);
@@ -185,15 +187,193 @@ fn a_file_that_does_not_open_is_said_once_and_tried_again() {
     // The command takes the whole of an input that it cannot keep.
     stdin.write_all(&bytes(20 * KEEP, 7)).unwrap();
     fs::create_dir(dir.join("no")).unwrap();
-    // What the pipe still holds of the first input may land in the file too.
     stdin.write_all(&bytes(4 * KEEP, 8)).unwrap();
     drop(stdin);
     said.read_to_string(&mut text).unwrap();
-    assert_eq!(child.wait().unwrap().code(), Some(0));
+    assert_eq!(child.wait().unwrap().code(), Some(0), "{text}");
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains("No such file or directory"), "{text}");
-    let end = &bytes(4 * KEEP, 8)[3 * KEEP..];
-    assert!(fs::read(&file).unwrap().ends_with(end));
+    assert!(!file.exists());
+    // A pipe takes its last bytes with no read of them. A file as the input
+    // shares its offset with the command, which tells how far the command read.
+    fs::write(dir.join("input"), bytes(20 * KEEP + 123, 10)).unwrap();
+    let mut input = File::open(dir.join("input")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
+        .args(["log", "--keep", "4096"])
+        .arg(dir.join("none/log"))
+        .stdin(input.try_clone().unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out).lines().count(), 1, "{}", stderr(&out));
+    assert_eq!(input.stream_position().unwrap(), 20 * KEEP as u64 + 123);
+}
+
+/// The count of the seccomp filters of a process.
+fn filters(process: &str) -> u32 {
+    let status = fs::read_to_string(format!("/proc/{process}/status")).unwrap();
+    let count = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp_filters:"));
+    count.unwrap().trim().parse().unwrap()
+}
+
+#[test]
+fn the_command_is_confined_before_its_first_input() {
+    let dir = Dir::new("confined");
+    let mut child = start(KEEP, &dir.join("log"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // The test can run under filters of its own, which the command inherits.
+    // No byte of input comes until the command has one more.
+    while filters(&child.id().to_string()) == filters("self") {
+        assert!(Instant::now() < deadline, "no filter");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
+/// Makes `command` run as on a kernel with no Landlock: a filter, which the
+/// program and its children inherit, gives `ENOSYS` for a new rule set.
+fn without_landlock(command: &mut Command) -> &mut Command {
+    let insn = |code: u32, jf, k| libc::sock_filter {
+        code: code as u16,
+        jt: 0,
+        jf,
+        k,
+    };
+    let mut filter = [
+        // The number of the call.
+        insn(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
+        insn(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            1,
+            libc::SYS_landlock_create_ruleset as u32,
+        ),
+        insn(
+            libc::BPF_RET | libc::BPF_K,
+            0,
+            libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32,
+        ),
+        insn(libc::BPF_RET | libc::BPF_K, 0, libc::SECCOMP_RET_ALLOW),
+    ];
+    // SAFETY: the closure calls `prctl` alone, which is async-signal-safe, and
+    // the kernel reads the filter that the closure owns.
+    unsafe {
+        command.pre_exec(move || {
+            let program = libc::sock_fprog {
+                len: filter.len() as u16,
+                filter: filter.as_mut_ptr(),
+            };
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                || libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    }
+}
+
+#[test]
+fn a_kernel_that_cannot_confine_fails_the_start() {
+    let dir = Dir::new("kernel");
+    let file = dir.join("log");
+    fs::write(dir.join("input"), "a line\n").unwrap();
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let expected = format!(
+        "sealab-tether log: this kernel, {}, cannot confine the process: \
+         sealab needs Linux 6.12 or later (Landlock: the kernel has none: ",
+        release.trim_end()
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+    command
+        .args(["log", "--keep", "4096"])
+        .arg(&file)
+        .stdin(File::open(dir.join("input")).unwrap());
+    let out = without_landlock(&mut command).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let text = stderr(&out);
+    assert!(text.starts_with(&expected), "{text}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert_eq!(fs::read(&file).unwrap_or_default(), b"");
+    // A file that does not open has its own line, before that of the kernel.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+    command
+        .args(["log", "--keep", "4096"])
+        .arg(dir.join("no/log"))
+        .stdin(Stdio::null());
+    let out = without_landlock(&mut command).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let text = stderr(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].contains("No such file or directory"), "{text}");
+    assert!(lines[1].starts_with(&expected), "{text}");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+    command.args(["log", "--check"]).arg(&dir.0);
+    let out = without_landlock(&mut command).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let text = stderr(&out);
+    assert!(text.starts_with(&expected), "{text}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+}
+
+/// The largest size that the file system of `file` gives it.
+fn largest(file: &File) -> u64 {
+    let (mut fits, mut over) = (0, 1 << 63);
+    while over - fits > 1 {
+        let middle = fits + (over - fits) / 2;
+        match file.set_len(middle) {
+            Ok(()) => fits = middle,
+            Err(_) => over = middle,
+        }
+    }
+    fits
+}
+
+#[test]
+fn at_the_largest_size_of_a_file_the_command_reads_on() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the kernel writes one `rlimit` at `limit`.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) },
+        0
+    );
+    // Past this limit the kernel sends a signal, which ends the test.
+    if limit.rlim_cur != libc::RLIM_INFINITY {
+        eprintln!("skip: this process has a limit on the size of a file");
+        return;
+    }
+    // The file system of the build, and not `/tmp`, which is often in memory.
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("sealab-tether-log-{}-largest", std::process::id()));
+    let mut file = OpenOptions::new()
+        .append(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    let largest = largest(&file);
+    file.set_len(largest).unwrap();
+    if file.write_all(b"x").is_ok() {
+        fs::remove_file(&path).unwrap();
+        eprintln!("skip: this file system appends past {largest} bytes");
+        return;
+    }
+    let room = 100_000;
+    file.set_len(largest - room).unwrap();
+    // `log` asserts that the command takes each byte, and exits 0.
+    let out = log(KEEP, &path, &bytes(20 * KEEP, 9));
+    let size = fs::metadata(&path).unwrap().len();
+    fs::remove_file(&path).unwrap();
+    let text = stderr(&out);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains("cannot write"), "{text}");
+    assert_eq!(size, largest, "{text}");
 }
 
 /// The reading end of a FIFO, which blocks neither at its open nor at a read.

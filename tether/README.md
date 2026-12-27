@@ -23,7 +23,7 @@ sealab-tether is a few days old.
 
 ## What the host needs
 
-- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, and needs its ABI 6. `sealab-tether log` confines nothing, and needs no such kernel.
+- Linux 6.12 or later: sealab-tether confines its own processes with Landlock, `sealab-tether log` among them, and needs its ABI 6.
 - Rootless podman. `podman unshare` starts sealab-tether for a plain user, and sealab-tether refuses to run as root of the host.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
 - x86_64. For aarch64, see "Experimental".
@@ -152,10 +152,12 @@ sealab-tether log --check DIR
 It reads the bytes for no meaning, and never truncates FILE: the size of FILE counts the bytes that it took, and the command frees the blocks before the kept ones.
 After each write, the data takes at most BYTES, 64 KiB and one block, and `lseek` with `SEEK_DATA` from 0 finds the first byte that is kept.
 The writer of the stream does not stop for the log: a write that fails drops its bytes, and the command says so once and reads on.
+It opens FILE, and confines itself before it reads its input, so a FILE that does not open stays closed.
+The command then says so once, reads its input to the end and drops it, so the writer of the stream does not stop.
 When the file system frees no block, the command appends nothing once the file holds 2 times BYTES of data.
 With a small BYTES the file can hold more than that by then, but less than BYTES, 128 KiB and one block.
 
-`log --check DIR` exits 0 when the file system of DIR can do what `log --keep` needs, and 1 with the step that failed when not.
+`log --check DIR` exits 0 when the kernel can confine `log --keep` and the file system of DIR can do what it needs, and 1 with the step that failed when not.
 
 `docs/reference.md`, "What `log` does", says it in full.
 

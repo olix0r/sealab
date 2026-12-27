@@ -49,7 +49,7 @@ sealab realm bind --tether /net/bridge='out udp to ADDRESS-OF-APPLE:47842'
 Each address is an IP address, and `ADDRESS-OF-US` is the one that `apple` sees.
 A `from` with one address refuses a peer whose address changes: give a prefix then, or `from public`.
 Each tether lets its task reach or hear that one place, and no other (`docs/reference/realms.md`, "A realm's tethers").
-Each host needs a kernel that makes tethers, Linux 6.12 or later, or else gives its bridge a network (`docs/reference/realms.md`, "Networks of the host").
+A host that makes no tether, such as one that lacks `nft`, gives its bridge a network (`docs/reference/realms.md`, "Networks of the host").
 A firewall of `apple` must admit the UDP port 47842 from `us`.
 NixOS has a firewall by default, and this option opens the port:
 
