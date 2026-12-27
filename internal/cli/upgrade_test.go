@@ -456,3 +456,50 @@ func TestAStepBackByHandAsksTheNewerBinaryBeforeTheBuild(t *testing.T) {
 		at += i
 	}
 }
+
+// The topic has the steps for an install of "sealab host install".
+func TestTheTopicUpgradeGivesTheStepsForTheFilesOfARelease(t *testing.T) {
+	_, part, found := strings.Cut(upgradeSteps, "\n## From the files of a release\n")
+	part, _, _ = strings.Cut(part, "\n## ")
+	at := 0
+	for _, step := range []string{"`sealab skill changes > FILE`", "`sh install.sh`", "`sealab skill upgrade - < FILE`", "`sealab host install --dry-run`", "`sealab host install`"} {
+		i := strings.Index(part[at:], step)
+		if !found || i < 0 {
+			t.Fatalf("the steps lack %s, in this order:\n%s", step, part)
+		}
+		at += i
+	}
+}
+
+// A task or a daemon that keeps the word "sealab" at the old image stops the
+// bind of the word, and the list of "The daemons" does not show such a task.
+func TestTheStepsAndTheHelpSayWhatKeepsTheWordSealab(t *testing.T) {
+	_, part, _ := strings.Cut(upgradeSteps, "\n## From the files of a release\n")
+	part, _, _ = strings.Cut(part, "\n## ")
+	for name, s := range map[string]string{
+		"step 4": "When it says that the root's word `sealab` does not lead to its image, the new version runs: stop the daemon or the task that the message names, run `sealab host install` again until it ends with no error, and then start each daemon that you stopped.",
+		"step 5": "The list there does not show a task of the word `sealab`, because each version has an image name of its own: step 4 names these.",
+	} {
+		if !strings.Contains(part, s) {
+			t.Errorf("%s lacks %q:\n%s", name, s, part)
+		}
+	}
+	help := strings.Join(strings.Fields(hostInstallHelp), " ")
+	if s := `starts them and ends with an error. When a task or a daemon keeps the word "sealab" at the old image, the new version stays, and the command names it and ends with an error.`; !strings.Contains(help, s) {
+		t.Errorf("the help lacks %q:\n%s", s, hostInstallHelp)
+	}
+}
+
+// The exact way has a command for each of the three ways to install.
+func TestTheExactWayNamesEachWayToInstall(t *testing.T) {
+	for _, s := range []string{
+		"`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -` with Nix",
+		"`sealab skill upgrade - < FILE` from the files of a release",
+		"by hand `bin/sealab skill upgrade - < FILE`",
+		"before the new binary took the place of the old one",
+	} {
+		if !strings.Contains(exactWay, s) {
+			t.Errorf("the exact way lacks %q:\n%s", s, exactWay)
+		}
+	}
+}

@@ -49,6 +49,7 @@ func TestEachWayToAskForHelpPrintsItsText(t *testing.T) {
 		{[]string{"host", "--help"}, nounHelp("host")},
 		{[]string{"host", "unit", "--help"}, hostUnitHelp},
 		{[]string{"host", "install", "--help"}, hostInstallHelp},
+		{[]string{"host", "uninstall", "--help"}, hostUninstallHelp},
 		{[]string{"help", "task", "run"}, taskRunHelp},
 	} {
 		code, out, errb := run(c.args...)

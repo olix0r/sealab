@@ -4,6 +4,7 @@
 
 The operator runs the host's services with systemd.
 A service of the host is a program that a unit of systemd runs, and the operator owns the unit: systemd starts it, supervises it and restarts it, and sealab does none of that.
+The telemetry service of an install of `sealab host install` is the exception: the command writes its unit, starts it, and removes it with `sealab host uninstall`.
 What makes a unit a service for sealab is one convention: the program serves on the socket `$XDG_RUNTIME_DIR/sealab/services/<name>/service.sock`.
 Its name is the name of that directory, and nothing registers it but that directory.
 The directory `$XDG_RUNTIME_DIR/sealab/services` has mode 0700 and belongs to the host user: the Linker's unit makes it, and the Linker sets the mode at its start.

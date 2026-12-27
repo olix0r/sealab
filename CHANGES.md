@@ -10,6 +10,36 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: `sealab host install` sets sealab up on a host, from the files of a release
+
+### New
+
+`sealab host install` sets sealab up for the user who runs it, from files that are already on the host.
+It checks the host, turns linger on, loads the images, writes the units of the Runner, the Linker and the telemetry service, starts them, and waits until the Linker answers with the version of the command.
+It then gives the root the word `sealab` for the image of that version.
+When a task that runs, or a daemon that is not stopped, keeps that word at the old image, the new version stays, and the command names it and ends with an error.
+It reports all checks that fail at once, before it changes anything.
+`--dry-run` makes the same checks, prints each step and changes nothing.
+`--no-telemetry` leaves the telemetry service out.
+`--images DIR` names the directory of the image archives, by default `../share/sealab/VERSION` from the real path of the binary.
+The same command of another version updates the install, or takes it back.
+When the new version does not answer in time, the command puts the old units back, starts them and ends with an error.
+It refuses to restart the Linker or the Runner while a `sealab task run` without `--detach` runs, and names the task.
+It refuses a unit file of one of its names that it did not write or that changed since, and a host where the Nix module runs sealab.
+`sealab host uninstall` stops and removes the units that `sealab host install` wrote, and prints what it leaves.
+It refuses while a task of a realm runs, and names the realm.
+`sealab skill upgrade` gives the steps of an update for such an install.
+
+### Do
+
+Nothing, for an install by hand or with Nix.
+`sealab host install` does not take over the units of an install by hand: it refuses them, and changes nothing.
+
+### Going back
+
+An older version has neither command.
+Run `sealab host uninstall` before you install such a version by hand.
+
 ## 2026-12-27: a daemon that waits blocks no change of its realm, and `sealab daemon start` keeps the schedule
 
 ### New

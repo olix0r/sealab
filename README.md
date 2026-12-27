@@ -57,7 +57,7 @@ sealab adds names and boundaries, and leaves the rest where it is.
 
 - A realm is a slice, and a realm below it is a slice inside that slice.
 - A task is a transient unit below that slice, which runs a rootless podman container. Its standard error is its log, in a file of the host, and its standard output is kept as its result.
-- A service of the host is a unit that you install, start and stop yourself. `sealab host unit` prints it, and sealab finds the service by its socket. A program in a realm can also serve a name.
+- A service of the host is a unit that you install, start and stop yourself, but for the telemetry service, which `sealab host install` installs and starts. `sealab host unit` prints such a unit, and sealab finds the service by its socket. A program in a realm can also serve a name.
 
 Two units of sealab's own do the work.
 The *Linker* decides who reaches what: it serves the socket of each task, and it has no network and cannot start a program itself.

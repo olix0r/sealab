@@ -1021,6 +1021,31 @@ Options:
 The guide to work in a realm: sealab skill
 `
 
+	hostUninstallHelp = `Remove the units that "sealab host install" wrote.
+
+The command stops and removes sealab-runner.container, sealab-linker.container
+and sealab-svc-sealab.telemetry.write.container, and no other unit. It then
+prints what it leaves, and where: the records, the volumes, the images, the keys
+and the programs. It refuses while a task of a realm runs, and names the realm:
+remove the realm first. It refuses a unit file of one of the three names that
+"sealab host install" did not write, or that changed since, and shows the
+difference. It also refuses a host where the module of Nix runs sealab.
+
+Examples:
+  sealab host uninstall --dry-run
+  sealab host uninstall
+
+Usage:
+  sealab host uninstall [options]
+
+Options:
+  --dry-run   make the same checks, print each step, and change nothing
+  --json      print {"dry_run":...,"steps":[...],"left":[...]}
+  -h, --help  print this help
+
+The guide to work in a realm: sealab skill
+`
+
 	hostUnitHelp = `Print a systemd (Quadlet) unit for a service of the host.
 
 The command prints the unit and does nothing else. Put it in

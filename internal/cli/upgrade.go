@@ -25,7 +25,8 @@ const upgradeSteps = `# Upgrade sealab
 
 An installed binary does not know the changes of a newer one: get the new one, and ask that one.
 On the host, as the user of sealab, do these steps.
-The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + ` for the steps with Nix, and ` + "`go`" + ` for those by hand.
+The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + ` for the steps with Nix.
+For ` + "`go`" + `, take "From the files of a release" when the first line of ` + "`~/.config/containers/systemd/sealab-linker.container`" + ` says that ` + "`sealab host install`" + ` wrote it, and else "By hand".
 
 Before you change anything:
 
@@ -45,6 +46,18 @@ In your flake's directory:
 6. Do "The daemons", below.
 
 A step back: with the older binary's list in FILE, do the Going back parts that the newer binary's ` + "`sealab skill upgrade - < FILE`" + ` prints, from the newest to the oldest, put back the old ` + "`flake.lock`" + `, switch, do step 5, and do "The daemons".
+
+## From the files of a release
+
+For an install of ` + "`sealab host install`" + `.
+
+1. Note OLD, the version that ` + "`sealab version`" + ` prints, and keep the list: ` + "`sealab skill changes > FILE`" + `.
+2. Get the new files: ` + "`curl -fsSLO https://github.com/olix0r/sealab/releases/latest/download/install.sh`" + `, then ` + "`sh install.sh`" + `, with ` + "`--prefix`" + ` as at the install, and ` + "`--version VERSION`" + ` for a release candidate. For each image that you got with ` + "`--image`" + `, give it again, and run the ` + "`podman load`" + ` line that it prints.
+3. Run ` + "`sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart.
+4. Run ` + "`sealab host install --dry-run`" + `, then ` + "`sealab host install`" + `, with ` + "`--no-telemetry`" + ` when the install has no telemetry service. When it puts the old units back, run ` + "`sh install.sh --version OLD`" + ` too. When it says that the root's word ` + "`sealab`" + ` does not lead to its image, the new version runs: stop the daemon or the task that the message names, run ` + "`sealab host install`" + ` again until it ends with no error, and then start each daemon that you stopped.
+5. Do "The daemons", below, and what is left of the Do parts. The list there does not show a task of the word ` + "`sealab`" + `, because each version has an image name of its own: step 4 names these.
+
+A step back: first run the newer ` + "`sealab skill upgrade - < FILE`" + ` with the older list, and do its Going back parts, from the newest to the oldest. Then run ` + "`sh install.sh --version OLD`" + ` and ` + "`sealab host install`" + `. Before you get a version with no ` + "`sealab host install`" + `, run ` + "`sealab host uninstall`" + `.
 
 ## By hand
 
@@ -138,7 +151,8 @@ func upgradeEntries(run *version.Build, err error, own version.Build, changes st
 // a merge can put a newer entry below the heading of an older one.
 const exactWay = "The exact way is `-`, with the list of the installed binary: " +
 	"`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -` with Nix, " +
-	"and by hand `bin/sealab skill upgrade - < FILE`, with the FILE that `sealab skill changes > FILE` wrote before the build.\n"
+	"`sealab skill upgrade - < FILE` from the files of a release, and by hand `bin/sealab skill upgrade - < FILE`, " +
+	"with the FILE that `sealab skill changes > FILE` wrote before the new binary took the place of the old one.\n"
 
 // writeList says how a reader who kept no list gets that of commit.
 func writeList(commit string) string {

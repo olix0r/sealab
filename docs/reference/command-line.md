@@ -74,7 +74,9 @@ Without one, a task starts in its realm's working directory, when the realm's ma
 `sealab host install --help` describes the files that it owns and what it refuses.
 `--dry-run` makes the same checks, prints each step and changes nothing.
 The same command of another version updates the install, or takes it back, and puts the old units back when the new version does not answer.
-It acts on the host, so it takes no `--realm`.
+`sealab host uninstall` stops and removes the units that `sealab host install` wrote, and prints what it leaves.
+`sealab host uninstall --help` says what it refuses.
+The two act on the host, so they take no `--realm`.
 
 ## A call of an endpoint
 
@@ -236,6 +238,7 @@ What each value is depends on the build:
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
   - `host install --json` prints `{"dry_run":...,"steps":[...]}`, with each step as the text mode prints it.
+    `host uninstall --json` prints these two members and `left`, what the command leaves.
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
 The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `/sys/realm/New`, `sealab task run` calls `/sys/task/Run`, `sealab task run --detach` calls `/sys/task/Spawn`, `sealab daemon new` calls `/sys/task/NewDaemon`, and `sealab volume new` calls `/sys/volume/New` (see `docs/realm-contract.md`, "The system's services").

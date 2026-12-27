@@ -21,8 +21,9 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/version"
 )
 
-// "host install" acts on the host: it runs programs of the host and asks the
-// Linker on the host's socket, and never the socket of a realm.
+// "host install" and "host uninstall" act on the host: they run programs of
+// the host and ask the Linker on the host's socket, and never the socket of a
+// realm.
 
 const (
 	// installWait bounds the wait for the Linker after its start, and
@@ -35,6 +36,7 @@ func installVerbs() []*verb {
 	hints := map[string]string{"realm": "it sets up the host, outside every realm"}
 	return []*verb{
 		{command{noun: "host", verb: "install", flags: map[string]kind{"dry-run": boolFlag, "no-telemetry": boolFlag, "images": valueFlag}, hints: hints}, hostInstallHelp, hostInstall},
+		{command{noun: "host", verb: "uninstall", flags: map[string]kind{"dry-run": boolFlag}, hints: hints}, hostUninstallHelp, hostUninstall},
 	}
 }
 
@@ -152,7 +154,48 @@ func hostInstall(c *client, a *args) error {
 	return c.write(errors.Join(written, err))
 }
 
-// installError is the error of "host install". In text, each problem of a
+func hostUninstall(c *client, a *args) error {
+	if err := c.cmd.noArgs(a, ""); err != nil {
+		return err
+	}
+	dry := a.bools["dry-run"]
+	steps := []string{}
+	var written error
+	h, err := theHost(c.getenv, func(s string) {
+		steps = append(steps, s)
+		if !c.json {
+			_, err := fmt.Fprintln(c.stdout, printable.Line(s))
+			written = errors.Join(written, err)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	left, err := h.Uninstall(c.ctx, dry)
+	if err != nil {
+		return c.installError("uninstall", err)
+	}
+	if c.json {
+		b, _ := json.Marshal(struct {
+			DryRun bool     `json:"dry_run"`
+			Steps  []string `json:"steps"`
+			Left   []string `json:"left"`
+		}{dry, steps, left})
+		return c.write(printRaw(c.stdout, b))
+	}
+	var b strings.Builder
+	if dry {
+		b.WriteString("dry run: nothing changed\n")
+	}
+	b.WriteString("This command leaves:\n")
+	for _, l := range left {
+		fmt.Fprintf(&b, "- %s\n", printable.Line(l))
+	}
+	_, err = io.WriteString(c.stdout, b.String())
+	return c.write(errors.Join(written, err))
+}
+
+// installError is the error of "host VERB". In text, each problem of a
 // refusal has lines of its own, and the lines of its difference stand below it.
 func (c *client) installError(verb string, err error) error {
 	var r *install.Refusal

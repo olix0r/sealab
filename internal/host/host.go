@@ -1,6 +1,7 @@
 // Package host holds the seam between sealab and the host's services. The
 // host level is systemd's: a service of the host is a program that a unit of
-// the operator's runs, and it serves on the socket
+// the operator's runs (install, below, writes that of the telemetry service),
+// and it serves on the socket
 // $XDG_RUNTIME_DIR/sealab/services/<name>/service.sock. Its name is the name
 // of that directory, and nothing registers it but its socket. Dir finds the
 // services there, and Unit prints a Quadlet unit for one. docs/reference/services.md, "The
