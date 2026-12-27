@@ -59,7 +59,6 @@
         packages
         // lib.optionalAttrs (system == "x86_64-linux") {
           sealab = named;
-          default = named;
         }
       );
 

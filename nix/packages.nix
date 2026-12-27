@@ -112,6 +112,23 @@ let
       config.Entrypoint = [ "${program}/bin/sealab-svc-${name}" ];
     };
 
+  # The OCI archive of an image of this file, with the name NAME:VERSION in its
+  # index.json, where `sealab host install` reads the digest and `podman load`
+  # the name. An image of `dockerTools` is a program that writes an archive of
+  # Docker, so skopeo turns that archive into an OCI one. The build has no
+  # /var/tmp and no policy of the host, so skopeo is told of both.
+  ociArchive =
+    name: image:
+    pkgs.runCommand "${baseNameOf name}.oci.tar"
+      {
+        nativeBuildInputs = [ pkgs.skopeo ];
+      }
+      ''
+        export HOME=$TMPDIR
+        ${image} > image.tar
+        skopeo --insecure-policy --tmpdir "$TMPDIR" copy docker-archive:image.tar oci-archive:$out:${name}:${stamp}
+      '';
+
   # The module `sealab` of Python is in the interpreter's own packages, so
   # `python3 -I` finds it too.
   pythonModule = pkgs.runCommand "sealab-python-module" { } ''
@@ -520,11 +537,23 @@ in
       };
   };
 
-  packages = {
+  packages = rec {
     inherit sealab sealab-tether;
     rasta = lib.warn "sealab: the package `rasta` has the name `sealab-tether` now" sealab-tether;
     sealab-bridge = bridge;
-    default = sealab;
+    # A whole install, as an archive of a release holds it: the programs, and
+    # the images that `sealab host install` loads, in share/sealab/VERSION.
+    # The command finds that directory by the real path of its binary, so
+    # `bin/sealab` is a file of this package and no link to another one.
+    default = pkgs.runCommand "sealab-install-${version}" { inherit (sealab) meta; } ''
+      install -D -m 0755 ${sealab}/bin/sealab $out/bin/sealab
+      ln -s sealab $out/bin/git-remote-sealab
+      ln -s ${sealab-tether}/bin/sealab-tether $out/bin/sealab-tether
+      ln -s ${bridge}/bin/sealab-bridge $out/bin/sealab-bridge
+      mkdir -p $out/share/sealab/${stamp}
+      ln -s ${ociArchive "localhost/sealab" sealab-image} $out/share/sealab/${stamp}/sealab.oci.tar
+      ln -s ${ociArchive "localhost/sealab-svc-telemetry" svc-telemetry-image} $out/share/sealab/${stamp}/telemetry.oci.tar
+    '';
 
     # The image of the Linker and the Runner, as `images/sealab/Containerfile` builds it.
     # Its files are copies and not links into the store, so that a container
