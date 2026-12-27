@@ -69,7 +69,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv
 	case "version":
 		return runVersion(rest, stdout, stderr)
 	case "skill":
-		return runSkill(rest, stdout, stderr, getenv)
+		return runSkill(rest, stdin, stdout, stderr, getenv)
 	case "top":
 		return runTop(rest, stdin, stdout, stderr, getenv)
 	default:

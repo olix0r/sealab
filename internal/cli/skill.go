@@ -322,6 +322,7 @@ Before an upgrade of sealab, read what the new binary prints for ` + "`sealab sk
 `
 
 const skillHelp = `usage: sealab skill [TOPIC]
+       sealab skill upgrade -
        sealab skill setup
        sealab skill remove
 
@@ -329,7 +330,10 @@ Prints the guide to work in a realm, for an agent, from this binary. With no
 TOPIC, it prints the core. The topics are task, realm, agent, team and view:
 each prints one part of the guide in full.
 The topic upgrade gives the steps of an upgrade of sealab, and then the entries
-of CHANGES.md that are newer than the Linker that runs.
+of CHANGES.md that are newer than the Linker that runs. With -, it reads from
+standard input what "sealab skill changes" of the installed binary printed, and
+gives in their place each entry whose heading that text lacks. It then asks no
+Linker.
 The topic changes prints what an update asks of the operator, from CHANGES.md.
 
 setup    writes the harness's skill. Setup writes skills/sealab/SKILL.md below
@@ -379,10 +383,10 @@ func skillFiles(getenv Getenv) ([]string, error) {
 	return files, nil
 }
 
-// runSkill runs "sealab skill [TOPIC|VERB]". It names an unknown word before it
+// runSkill runs "sealab skill [TOPIC|VERB]" and "sealab skill upgrade -". It names an unknown word before it
 // gives its help, so that "skill WORD --help" holds WORD to the topics and the
 // verbs.
-func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
+func runSkill(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv) int {
 	if len(args) == 0 {
 		_, err := rex.Find(getenv, "", "")
 		fmt.Fprint(stdout, guide(err == nil))
@@ -401,12 +405,33 @@ func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 		fmt.Fprint(stdout, skillHelp)
 		return 0
 	}
-	if isTopic && len(args) == 2 && isHelp(args[1]) && args[1] != "-help" {
+	rest := args[1:]
+	dash := args[0] == "upgrade" && len(rest) > 0 && rest[0] == "-"
+	if dash {
+		rest = rest[1:]
+	}
+	if isTopic && len(rest) == 1 && isHelp(rest[0]) && rest[0] != "-help" {
 		fmt.Fprint(stdout, skillHelp)
 		return 0
 	}
-	if len(args) > 1 {
-		return report(usagef("skill %s takes no argument", args[0]), false, "", stdout, stderr)
+	if len(rest) > 0 {
+		but := ""
+		if args[0] == "upgrade" {
+			but = " but -"
+		}
+		return report(usagef("skill %s takes no argument%s", args[0], but), false, "", stdout, stderr)
+	}
+	if dash {
+		old, err := io.ReadAll(stdin)
+		if err != nil {
+			return report(err, false, "", stdout, stderr)
+		}
+		lacked, err := upgradeLacked(string(old), sealab.Changes)
+		if err != nil {
+			return report(err, false, "", stdout, stderr)
+		}
+		fmt.Fprint(stdout, topic+lacked)
+		return 0
 	}
 	if isTopic {
 		// The entries depend on the version that runs, so the topic asks.

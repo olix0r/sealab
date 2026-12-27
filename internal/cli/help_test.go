@@ -233,6 +233,10 @@ func wantACommand(t *testing.T, line string) {
 func commandFault(t *testing.T, line string) string {
 	t.Helper()
 	words := shellWords(t, line)
+	// A pipe and a redirection are the shell's, and end the command.
+	if i := slices.IndexFunc(words, func(w string) bool { return w == "|" || w == "<" || w == ">" }); i >= 0 {
+		words = words[:i]
+	}
 	if len(words) < 2 || words[0] != "sealab" {
 		return "it is not a sealab command"
 	}

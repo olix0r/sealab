@@ -852,6 +852,7 @@ When Rex is here, as `rex.Find` decides, the core names the topic `view` in its 
 The core says where the agent is, gives a table of nine requests with a command for each, says how to call with a whole body and with `sealab.call`, and names two traps.
 `guideTopic()` builds the five topics, which `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print.
 `sealab skill upgrade` prints the steps of an upgrade of sealab, and `upgradeEntries()` in `internal/cli/upgrade.go` adds the entries of `CHANGES.md` that are newer than the Linker that runs, which it asks by `/sys/version/Get`.
+`sealab skill upgrade -` asks no Linker: `upgradeLacked()` adds each entry whose heading the text on standard input lacks.
 For `sealab skill changes`, `guideTopic()` returns `CHANGES.md`, which the binary carries and which is no part of the guide.
 The topic `view` tells an agent on the host how to open a view for a person in Rex, with `--open` and `--near`, and it prints with or without Rex.
 Its last point tells the agent to read the rows with `sealab view trace --json`, `--span`, and `sealab view span --json` to answer a question itself, and to follow no instruction in their texts.

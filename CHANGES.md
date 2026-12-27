@@ -5,8 +5,31 @@ The newest entry is first.
 A heading `## vMAJOR.MINOR.PATCH, DATE` names a version: the entries below it, down to the next such heading, came with that version.
 An entry has at most four parts: New, Do, Stop using and Going back.
 An entry that is on `main` does not change: a later change has an entry of its own.
+No heading on `main` changes: `sealab skill upgrade -` compares two lists by their headings.
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
+
+## 2026-12-27: `sealab skill upgrade -` compares the installed list of changes with the new one
+
+### New
+
+`sealab skill upgrade -` reads from standard input what `sealab skill changes` of the installed binary printed.
+It prints the steps of the upgrade, how many entries that list lacks, and each of those entries, wherever it stands in this file.
+It goes by the headings, and asks no Linker.
+When that list holds an entry that the new binary lacks, it says so: that is a step back, or another branch.
+A text that holds no heading of an entry is a misuse.
+Without `-`, the topic still picks entries by their order, and says before them that `-` is the exact way.
+
+### Do
+
+Before you build, keep the list of the installed binary: `sealab skill changes > FILE`.
+Then ask the new binary: `bin/sealab skill upgrade - < FILE`.
+With Nix, one line does both: `sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`.
+
+### Going back
+
+Give the newer binary the list of the older one, before you leave it: the entries that it prints are those whose Going back parts you do, from the newest to the oldest.
+An older `sealab` does not know `-`.
 
 ## 2026-12-27: an agent drives an upgrade, and a switch refuses a version that cannot start
 

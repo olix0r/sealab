@@ -184,7 +184,7 @@ func TestTheFormOfChangesRefusesEachFault(t *testing.T) {
 // topic that has the steps of an update. The steps are in the topic alone.
 func TestTheHeadOfChangesNamesTheTopicOfAnUpgrade(t *testing.T) {
 	head, _, _ := strings.Cut(Changes, "\n## ")
-	for _, s := range []string{"`sealab skill upgrade`", "## vMAJOR.MINOR.PATCH, DATE"} {
+	for _, s := range []string{"`sealab skill upgrade`", "## vMAJOR.MINOR.PATCH, DATE", "No heading on `main` changes"} {
 		if !strings.Contains(head, s) {
 			t.Errorf("the head lacks %q", s)
 		}

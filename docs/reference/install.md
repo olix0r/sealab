@@ -583,8 +583,8 @@ A user of NixOS who has home-manager can take the module of home-manager in plac
 ### What a switch does, and what it leaves
 
 To update sealab, take the steps of `sealab skill upgrade`.
-An update is `nix flake update sealab` and a switch, and the new binary gives its steps before the switch: `nix run --inputs-from . sealab -- skill upgrade`.
-A step back has its own steps: the topic gives them, and `sealab skill changes` of the version that you leave gives the Going back parts.
+An update is `nix flake update sealab` and a switch, and the new binary gives its steps before the switch: `sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`.
+A step back has its own steps: the topic gives them, and `sealab skill upgrade -` of the version that you leave, with the list of the older one, gives the Going back parts.
 
 Before a switch changes anything, it asks the new binary whether its Linker can start with the records and the services of the host, with `sealab linker --check` (`docs/reference/host.md`, "The records of the Linker").
 home-manager does so in `home.activation`, and a module of NixOS in `system.preSwitchChecks`, which runs as root and reads the state of the account.
@@ -673,11 +673,11 @@ Not tried: home-manager on a system that is not NixOS; a stop of the units by th
 
 ## Update an install
 
-`sealab skill upgrade` gives the steps of an update, and then the entries of `CHANGES.md` that are newer than the version that runs.
+`sealab skill upgrade -` reads what `sealab skill changes` of the installed binary printed, and gives the steps of an update and then each entry of `CHANGES.md` that this text lacks.
 You can give an agent of the host this task: "Upgrade sealab, as `sealab skill upgrade` says."
-Before the build, run `sealab skill changes | grep -m1 '^## '`, which prints where your reading ends.
-After the build, run `bin/sealab skill upgrade`.
-`sealab skill changes` prints all of `CHANGES.md`, with what to undo before a step back.
+Before the build, run `sealab skill changes > FILE`.
+After the build, run `bin/sealab skill upgrade - < FILE`.
+Keep FILE: before a step back, the same command of the newer binary gives the entries with what to undo.
 Do each Do part at the step that it names, from the oldest to the newest.
 
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.

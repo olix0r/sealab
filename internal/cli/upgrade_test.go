@@ -48,7 +48,7 @@ func TestTheUpgradeTopicLeavesOutNoEntryWhenItCannotKnow(t *testing.T) {
 		"no Linker":               {err: errors.New("cannot reach the socket")},
 	} {
 		got := upgradeEntries(c.run, c.err, ownBuild, upgradeChanges)
-		for _, s := range []string{"cannot know", "sealab skill changes | grep -m1 '^## '", "## 2026-12-03: c", "## 2026-12-02: b", "## v0.2.0, 2026-12-02", "## 2026-12-01: a"} {
+		for _, s := range []string{"cannot know", "## 2026-12-03: c", "## 2026-12-02: b", "## v0.2.0, 2026-12-02", "## 2026-12-01: a"} {
 			if !strings.Contains(got, s) {
 				t.Errorf("%s: the entries lack %q:\n%s", name, s, got)
 			}
@@ -112,6 +112,132 @@ func TestSkillUpgradeSaysThatTheLinkerHasNoVersion(t *testing.T) {
 	}
 }
 
+// A text in the form of CHANGES.md with a fenced line that looks like the
+// heading of an entry, and a list that lacks the entry in the middle.
+const (
+	fencedChanges = "# Changes\n\n" +
+		"## 2026-12-03: c\n\n### Do\n\n```\n## 2026-12-09: in a fence\n```\n\n" +
+		"## 2026-12-02: b\n\n### New\n\nB.\n\n" +
+		"## v0.2.0, 2026-12-02\n\n" +
+		"## 2026-12-01: a\n\n### New\n\nA.\n"
+	listOfB = "## 2026-12-02: b\n\n### New\n\nB.\n"
+)
+
+// The entries that a list lacks are those whose headings it lacks, wherever
+// they stand. The heading of a version is no entry, and a line in a fence is
+// no heading.
+func TestUpgradeDashGivesEachEntryThatTheListLacksInTheOrderOfTheFile(t *testing.T) {
+	got, err := upgradeLacked(listOfB, fencedChanges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, entries, _ := strings.Cut(got, "\n\n## ")
+	want := "2026-12-03: c\n\n### Do\n\n```\n## 2026-12-09: in a fence\n```\n\n## 2026-12-01: a\n\n### New\n\nA.\n"
+	if entries != want || !strings.Contains(got, "Your list lacks 2 entries of this binary.") || strings.Contains(got, "step back, or another branch") {
+		t.Errorf("the entries:\n%s", got)
+	}
+}
+
+// A list with an entry that the binary lacks comes from a newer build, or from
+// another branch, and its heading is another program's text.
+func TestUpgradeDashSaysThatTheListHoldsAnEntryThatItLacks(t *testing.T) {
+	got, err := upgradeLacked("## 2026-12-09: \x1b[2Jz\n\n"+fencedChanges, fencedChanges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"Your list lacks no entry of this binary.", "Your list holds 1 entry that this binary lacks: that is a step back, or another branch.", "- 2026-12-09: "} {
+		if !strings.Contains(got, s) {
+			t.Errorf("the answer lacks %q:\n%q", s, got)
+		}
+	}
+	if strings.Contains(got, "\x1b") {
+		t.Errorf("the answer holds a control character:\n%q", got)
+	}
+}
+
+// upgradeDash runs "sealab skill upgrade -" with stdin, at a Linker that nothing may
+// ask.
+func upgradeDash(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	sock := unixListen(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("the topic asked the Linker for %s", r.URL.Path)
+	}))
+	return runInAt(sock, stdin, append([]string{"skill", "upgrade", "-"}, args...)...)
+}
+
+// The installed binary's list lacks an entry in the middle, as after a merge
+// of two branches: the command prints the steps and that entry.
+func TestSkillUpgradeDashPrintsAnEntryInTheMiddleThatTheListLacks(t *testing.T) {
+	_, changes, _ := run("skill", "changes")
+	parts := strings.Split(changes, "\n## ")
+	missed, _, _ := strings.Cut(parts[3], "\n")
+	old := strings.Join(append(parts[:3:3], parts[4:]...), "\n## ")
+	code, out, errb := upgradeDash(t, old)
+	if code != 0 || errb != "" || !strings.HasPrefix(out, upgradeSteps) || !strings.Contains(out, "Your list lacks 1 entry of this binary.") {
+		t.Fatalf("exit %d, stderr %q:\n%s", code, errb, out)
+	}
+	_, entries, _ := strings.Cut(strings.TrimPrefix(out, upgradeSteps), "\n\n## ")
+	if heading, _, _ := strings.Cut(entries, "\n"); heading != missed || strings.Contains(entries, "\n## 20") {
+		t.Errorf("the entries are not %q alone:\n%s", missed, entries)
+	}
+}
+
+// A text with no heading of an entry is no list, so the command says what it
+// wants, and never that no entry is newer.
+func TestSkillUpgradeDashRefusesATextWithNoEntry(t *testing.T) {
+	for name, stdin := range map[string]string{
+		"empty":            "",
+		"an error":         "sealab: invalid_argument: no topic\n",
+		"a version alone":  "## v0.2.0, 2026-12-02\n",
+		"a fenced heading": "```\n## 2026-12-01: a\n```\n",
+	} {
+		code, out, errb := upgradeDash(t, stdin)
+		if code != 2 || out != "" || !strings.Contains(errb, "`sealab skill changes`") || !strings.Contains(errb, "no heading of an entry") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, out, errb)
+		}
+	}
+}
+
+// The argument "-" is the only one, and help after it is help.
+func TestSkillUpgradeTakesNoArgumentButDash(t *testing.T) {
+	code, out, errb := run("skill", "upgrade", "FILE")
+	wantRefusal(t, "skill upgrade FILE", code, out, errb, 2, "invalid_argument: skill upgrade takes no argument but -", "")
+	code, out, errb = upgradeDash(t, listOfB, "FILE")
+	wantRefusal(t, "skill upgrade - FILE", code, out, errb, 2, "invalid_argument: skill upgrade takes no argument but -", "")
+	if code, out, errb := upgradeDash(t, "", "--help"); code != 0 || out != skillHelp || errb != "" {
+		t.Errorf("skill upgrade - --help: exit %d, %q, %q", code, out, errb)
+	}
+	if !strings.Contains(skillHelp, "sealab skill upgrade -\n") {
+		t.Errorf("the help of skill:\n%s", skillHelp)
+	}
+}
+
+// Without "-", the topic still guesses by the order of the file, so before the
+// entries it gives the exact way.
+func TestTheUpgradeTopicGivesTheExactWayBeforeItsEntries(t *testing.T) {
+	for name, c := range map[string]struct {
+		run *version.Build
+		err error
+	}{
+		"a release":                 {run: &version.Build{Version: "v0.2.0", Commit: "bbbb"}},
+		"a release with none above": {run: &version.Build{Version: "v0.3.0", Commit: "bbbb"}},
+		"between two commits":       {run: &version.Build{Version: "v0.2.1-0.20261202000000-bbbbbbbbbbbb", Commit: "bbbb"}},
+		"no Linker":                 {err: errors.New("cannot reach the socket")},
+	} {
+		changes := upgradeChanges
+		if name == "a release with none above" {
+			changes = "# Changes\n\n## v0.3.0, 2026-12-04\n\n## 2026-12-01: a\n"
+		}
+		got := upgradeEntries(c.run, c.err, ownBuild, changes)
+		before, _, _ := strings.Cut(got, "\n## 2026-")
+		for _, s := range []string{"The exact way is `-`", "`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`", "`bin/sealab skill upgrade - < FILE`", "`sealab skill changes > FILE`"} {
+			if !strings.Contains(before, s) {
+				t.Errorf("%s: before the entries, the topic lacks %q:\n%s", name, s, got)
+			}
+		}
+	}
+}
+
 // The steps hold what an agent must not miss, and each command that they give
 // is a command.
 func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
@@ -122,20 +248,21 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 	at := 0
 	for _, s := range []string{
 		"get the new one, and ask that one",
+		"`sealab skill changes > FILE`",
 		"ask your user before you change",
 		"`sealab task list`",
 		"## With Nix",
 		"`nix flake update sealab`",
-		"`nix run --inputs-from . sealab -- skill upgrade`",
+		"`sealab skill changes | nix run --inputs-from . sealab -- skill upgrade -`",
 		"Do the Do parts",
 		"Switch",
 		"the switch runs `sealab linker --check`",
 		"`systemctl --user is-active sealab-apply`",
 		"old `flake.lock`",
 		"## By hand",
-		"the first heading of `sealab skill changes`",
+		"`sealab skill changes > FILE`",
 		"`CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab`",
-		"`bin/sealab skill upgrade`",
+		"`bin/sealab skill upgrade - < FILE`",
 		"`bin/sealab linker --check`",
 		"A step back",
 	} {
