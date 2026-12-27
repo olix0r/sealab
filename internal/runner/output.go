@@ -99,10 +99,11 @@ const (
 	DefaultOutputLimit = 1 << 20
 
 	// A write to a file of the directory wakes a pass that frees the discarded
-	// bytes of each file, through inotify. freeCoalesce is the pause after each pass,
-	// in which the events of a fast writer merge into one, so that it costs
-	// at most one pass for each pause and not one for each write. While a
-	// task writes, a file then holds at most the limit, freeSlack, one block,
+	// bytes of each file, through inotify. freeCoalesce is the pause after each
+	// read of the watch and after each pass. The kernel merges an event into
+	// the last one that waits unread when both are the same, so the writes of
+	// a fast writer in one pause cost one read and one pass, not one for each
+	// write. While a task writes, a file then holds at most the limit, freeSlack, one block,
 	// and what the task writes in one pause and one pass. freePeriod is the
 	// longest time between two passes, also when inotify is not there.
 	freeCoalesce = time.Millisecond
@@ -177,6 +178,10 @@ var lstat = os.Lstat
 var punch = func(fd int, off, n int64) error {
 	return syscall.Fallocate(fd, fallocKeepSize|fallocPunchHole, off, n)
 }
+
+// readWatch is one read of the watch of the output directory. Tests replace it
+// to count the reads.
+var readWatch = (*os.File).Read
 
 // outputs returns the Runner's output directory, which it makes at the first
 // use.
@@ -626,9 +631,15 @@ func (r *Runner) FreeOutput(ctx context.Context) {
 
 // watch sends on wrote, without waiting, after each write to a result of the
 // directory, until ctx ends. A write to a log wakes no pass: its logger bounds
-// it, and a task that floods its log costs the Runner nothing. inotify reports a write on the file's inode, so
-// it sees the writes of the task's processes, which are outside this
-// process's namespaces.
+// it, and a task that floods its log costs at most one read of the watch for
+// each pause. inotify reports a write on the file's inode, so it sees the
+// writes of the task's processes, which are outside this process's namespaces.
+//
+// watch reads at most once each freeCoalesce. The pause follows the read, so a
+// write after an idle time wakes a pass at once. The events that come in the
+// pause wait in the kernel, which merges each into the last one when both are
+// the same. A reader with no pause takes each event before the next write can
+// merge into it, and wakes once for each write.
 func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
 	fd, err := syscall.InotifyInit1(syscall.IN_NONBLOCK | syscall.IN_CLOEXEC)
 	if err != nil {
@@ -645,21 +656,31 @@ func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
 		<-ctx.Done()
 		f.Close()
 	}()
+	read := readWatch
 	go func() {
-		// A pass looks at every result, so one read takes every event
-		// that waits.
-		buf := make([]byte, 64<<10)
+		// A pass looks at every result, so the events of one read need one
+		// wake. buf holds the kernel's default queue: 16,384 events of at
+		// most 64 bytes, because the longest name is an id of 32 characters
+		// with .facts. One read then empties the queue. The kernel does not
+		// merge the events of two tasks that write at once with each other.
+		// With a smaller buf, the pause limits how fast such events leave the
+		// queue, and the queue overflows at a lower rate of writes.
+		buf := make([]byte, 1<<20)
 		for {
-			n, err := f.Read(buf)
+			n, err := read(f, buf)
 			if err != nil {
 				return
 			}
-			if !namesResult(buf[:n]) {
-				continue
+			if namesResult(buf[:n]) {
+				select {
+				case wrote <- struct{}{}:
+				default:
+				}
 			}
 			select {
-			case wrote <- struct{}{}:
-			default:
+			case <-ctx.Done():
+				return
+			case <-time.After(freeCoalesce):
 			}
 		}
 	}()

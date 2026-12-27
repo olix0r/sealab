@@ -337,6 +337,68 @@ func TestAWriteWakesThePassThatFrees(t *testing.T) {
 	}
 }
 
+// Many small writes cost at most one read of the watch for each freeCoalesce,
+// and each later write still wakes a pass. The reads that have returned are a
+// pause apart, so the time that holds them bounds their number on a host of any
+// speed. On one processor a watch with no pause also passes, because the reader
+// seldom runs between two writes: there the test can miss the fault, and it
+// never fails falsely.
+func TestManyWritesCostOneReadOfTheWatchForEachPause(t *testing.T) {
+	var reads atomic.Int64
+	real := readWatch
+	t.Cleanup(func() { readWatch = real })
+	readWatch = func(f *os.File, b []byte) (int, error) {
+		n, err := real(f, b)
+		if err == nil {
+			reads.Add(1)
+		}
+		return n, err
+	}
+	r, _, _, out := outputRunner(t, 0)
+	wrote := make(chan struct{}, 1)
+	if err := r.outputs().watch(t.Context(), wrote); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(out, "a"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	const writes, margin = 20_000, 10
+	start := time.Now()
+	for range writes {
+		if _, err := f.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The count comes before the time, so the time holds each counted read.
+	got := reads.Load()
+	took := time.Since(start)
+	bound := int64(took/freeCoalesce) + margin
+	t.Logf("%d writes in %v: %d reads, bound %d", writes, took, got, bound)
+	if got > bound {
+		t.Errorf("%d reads of the watch in %v, want at most %d", got, took, bound)
+	}
+	select {
+	case <-wrote:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no wake after the writes")
+	}
+	// The wake above is taken. A wake of the burst can still come, and it can
+	// stand for the first writes here; the later writes need a wake of their
+	// own.
+	for i := range 5 {
+		if _, err := f.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-wrote:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no wake after later write %d", i+1)
+		}
+	}
+}
+
 func TestFreeOutputFreesTheStartOfAFileThatGrows(t *testing.T) {
 	const limit = 64 << 10
 	r, _, _, out := outputRunner(t, limit)

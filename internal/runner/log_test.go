@@ -485,7 +485,8 @@ func TestAStartOverALeftOverLogIsRefused(t *testing.T) {
 }
 
 // A write to a log wakes no pass that frees results: the logger bounds its own
-// file, and a task that floods its log costs the Runner nothing.
+// file, and a task that floods its log costs the Runner at most one read of the
+// watch for each pause.
 func TestAWriteToALogWakesNoPassOfTheResults(t *testing.T) {
 	out := t.TempDir()
 	printed(t, out, "a", nil)
