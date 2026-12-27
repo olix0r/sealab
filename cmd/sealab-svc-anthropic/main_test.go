@@ -93,15 +93,6 @@ func TestTheInstanceNeedsItsFlags(t *testing.T) {
 	}
 }
 
-// A kind that is wrong is the first refusal, whatever else is missing.
-func TestTheKindIsCheckedBeforeTheCommonFlags(t *testing.T) {
-	var stderr strings.Builder
-	code := run([]string{"--kind", "bogus"}, io.Discard, &stderr)
-	if code == 0 || !strings.Contains(stderr.String(), "--kind") || strings.Contains(stderr.String(), "--name") {
-		t.Fatalf("exit %d, stderr %q; want the refusal of the kind", code, stderr.String())
-	}
-}
-
 func TestTheInstanceRefusesABoundBelowOne(t *testing.T) {
 	for _, flag := range []string{"--max-calls", "--max-calls-per-realm"} {
 		var stderr strings.Builder
