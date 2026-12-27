@@ -18,7 +18,8 @@ use crate::seccomp::{self, Arg, Rule};
 use crate::sys;
 use std::os::fd::AsFd;
 
-/// The processes that confine themselves: the four of `up`, `log` and `run`.
+/// The processes that confine themselves: the four of `up`, `log`, `run` and
+/// the seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Gate,
@@ -28,17 +29,29 @@ pub enum Who {
     Log,
     /// `run`, with the pid of the process that it may stop.
     Run(u32),
+    /// The tether in the monitor's seat: the pid of the task and of `up`, which
+    /// it may stop, and the descriptor of the directory of `--exit-dir`.
+    Seat {
+        task: u32,
+        up: Option<u32>,
+        exit: i32,
+    },
 }
 
 impl Who {
     #[cfg(test)]
-    pub const ALL: [Who; 6] = [
+    pub const ALL: [Who; 7] = [
         Who::Gate,
         Who::Opener,
         Who::Mover,
         Who::Resolver,
         Who::Log,
         Who::Run(2),
+        Who::Seat {
+            task: 2,
+            up: Some(3),
+            exit: 4,
+        },
     ];
 
     #[cfg(any(test, feature = "misbehave"))]
@@ -50,14 +63,17 @@ impl Who {
             Who::Resolver => "resolver",
             Who::Log => "log",
             Who::Run(_) => "run",
+            Who::Seat { .. } => "seat",
         }
     }
 
     /// The one capability that the process keeps. The gate makes transparent
-    /// sockets in the island for as long as it runs.
+    /// sockets in the island for as long as it runs. The task that the seat
+    /// stops can run as another user of podman's user namespace.
     fn capability(self) -> Option<u32> {
         match self {
             Who::Gate => Some(sys::CAP_NET_ADMIN),
+            Who::Seat { .. } => Some(sys::CAP_KILL),
             _ => None,
         }
     }
@@ -68,12 +84,12 @@ impl Who {
         self != Who::Gate
     }
 
-    /// The scopes of Landlock. The process that `run` stops is outside its
-    /// domain, where the scope of signals would hold the signal back: the
-    /// filter alone bounds the signals of `run`.
+    /// The scopes of Landlock. A process that `run` or the seat stops is
+    /// outside its domain, where the scope of signals would hold the signal
+    /// back: the filter alone bounds the signals of the two.
     fn scopes(self) -> u64 {
         match self {
-            Who::Run(_) => SCOPE_ABSTRACT_UNIX,
+            Who::Run(_) | Who::Seat { .. } => SCOPE_ABSTRACT_UNIX,
             _ => SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL,
         }
     }
@@ -81,6 +97,11 @@ impl Who {
 
 /// The lowest Landlock ABI that has the scopes.
 const LANDLOCK_ABI: u32 = 6;
+
+/// What the seat may do below the directory of `--exit-dir`, to make one file
+/// and rename it: `LANDLOCK_ACCESS_FS_WRITE_FILE`, `_REMOVE_FILE` and
+/// `_MAKE_REG`.
+const ONE_FILE: u64 = 1 << 1 | 1 << 5 | 1 << 8;
 
 /// `LANDLOCK_ACCESS_NET_BIND_TCP`, `LANDLOCK_ACCESS_NET_CONNECT_TCP`, and both
 /// scopes: abstract unix sockets and signals.
@@ -232,7 +253,7 @@ pub fn options(who: Who) -> &'static [(i32, i32)] {
         Who::Mover => &[(SOCKET, libc::SO_LINGER)],
         // The time that a nameserver has for its answer.
         Who::Resolver => &[(SOCKET, libc::SO_RCVTIMEO)],
-        Who::Log | Who::Run(_) => &[],
+        Who::Log | Who::Run(_) | Who::Seat { .. } => &[],
     }
 }
 
@@ -279,12 +300,36 @@ fn tail() -> [Rule; 2] {
     ]
 }
 
+/// What `run` and the seat need beside one thread: the two files, the pipes,
+/// the signals, the end of each child, and a signal to each process that they
+/// stop and to themselves.
+fn keeper(stops: &[Option<u32>]) -> Vec<Rule> {
+    let signal = |pid: u32, signal: i32| vec![Arg::Int(0, pid), Arg::Int(1, signal as u32)];
+    let mut kills: Vec<_> = stops
+        .iter()
+        .flatten()
+        .map(|pid| signal(*pid, libc::SIGTERM))
+        .collect();
+    // Its own end at a fault.
+    kills.push(signal(std::process::id(), libc::SIGKILL));
+    let mut rules = Vec::from(tail());
+    rules.extend([
+        // The size of the file of the result.
+        Rule::Any(libc::SYS_ftruncate),
+        // The pipes and the signals, and the end of each child.
+        Rule::Any(libc::SYS_poll),
+        Rule::Any(libc::SYS_wait4),
+        Rule::When(libc::SYS_kill, kills),
+    ]);
+    rules
+}
+
 /// The allow list of a process. `forks` adds what the build that misbehaves
 /// needs for a child of each attempt.
 pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
     let mut rules = match who {
         // Each has one thread for as long as it runs.
-        Who::Log | Who::Run(_) => single(),
+        Who::Log | Who::Run(_) | Who::Seat { .. } => single(),
         _ => threaded(),
     };
     match who {
@@ -355,22 +400,19 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             Rule::Any(libc::SYS_shutdown),
         ]),
         Who::Log => rules.extend(tail()),
-        Who::Run(task) => {
-            rules.extend(tail());
-            let signal = |pid: u32, signal: i32| vec![Arg::Int(0, pid), Arg::Int(1, signal as u32)];
+        Who::Run(task) => rules.extend(keeper(&[Some(task)])),
+        Who::Seat { task, up, exit } => {
+            rules.extend(keeper(&[Some(task), up]));
+            let dir = exit as u32;
             rules.extend([
-                // The size of the file of the result.
-                Rule::Any(libc::SYS_ftruncate),
-                // The two pipes and the signals, and the end of each child.
-                Rule::Any(libc::SYS_poll),
-                Rule::Any(libc::SYS_wait4),
-                // The stop of the task, and its own end at a fault.
+                // The one file of the status, in the directory of `--exit-dir`.
                 Rule::When(
-                    libc::SYS_kill,
-                    vec![
-                        signal(task, libc::SIGTERM),
-                        signal(std::process::id(), libc::SIGKILL),
-                    ],
+                    libc::SYS_openat,
+                    vec![vec![Arg::Int(0, dir), Arg::Int(2, sys::CREATE as u32)]],
+                ),
+                Rule::When(
+                    libc::SYS_renameat2,
+                    vec![vec![Arg::Int(0, dir), Arg::Int(2, dir), Arg::Int(4, 0)]],
                 ),
             ]);
         }
@@ -449,9 +491,11 @@ pub fn supported() -> Result<(), String> {
 }
 
 /// Puts this thread into a Landlock domain: every file access right handled
-/// and no rule, so no file opens; the scopes of the process, so no abstract
-/// unix socket and, but for `run`, no signal leaves the domain; and, but for the gate, TCP bind to no port
-/// and TCP connect to `connect` alone.
+/// and no rule, so no file opens, but for the seat, which makes one file in the
+/// directory of `--exit-dir` and renames it; the scopes of the process, so no
+/// abstract unix socket and, but for `run` and the seat, no signal leaves the
+/// domain; and, but for the gate, TCP bind to no port and TCP connect to
+/// `connect` alone.
 fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
     supported()?;
     let net = if who.landlock_net() {
@@ -473,6 +517,12 @@ fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
             }
         }
     }
+    if let Who::Seat { exit, .. } = who {
+        step(
+            "landlock_add_rule",
+            sys::landlock_allow_beneath(ruleset.as_fd(), ONE_FILE, exit),
+        )?;
+    }
     step(
         "landlock_restrict_self",
         sys::landlock_restrict(ruleset.as_fd()),
@@ -486,12 +536,20 @@ pub fn opener_ports(set: &crate::allow::Set) -> Vec<Ports> {
     crate::island::tcp_ports(set)
 }
 
+/// The capability that `who` keeps out of its permitted set. The seat runs
+/// also as a plain user, which has none, and keeps `CAP_KILL` when it has it.
+fn kept(who: Who, permitted: u64) -> Option<u32> {
+    who.capability()
+        .filter(|cap| !matches!(who, Who::Seat { .. }) || permitted & 1 << cap != 0)
+}
+
 /// Each step but the filter: no new privileges, Landlock, the capabilities, no dump.
 fn walls(who: Who, connect: &[Ports]) -> Result<(), String> {
     step("PR_SET_NO_NEW_PRIVS", sys::no_new_privs())?;
     landlock(who, connect)?;
     step("PR_CAPBSET_DROP", sys::drop_bounding_capabilities())?;
-    step("capset", sys::keep_capability(who.capability()))?;
+    let permitted = step("capget", sys::permitted_capabilities())?;
+    step("capset", sys::keep_capability(kept(who, permitted)))?;
     // A change of capabilities can make a process dumpable again, so this
     // step follows it.
     step("PR_SET_DUMPABLE", sys::not_dumpable())
@@ -607,9 +665,9 @@ pub mod tests {
             for nr in never {
                 assert_eq!(action(who, nr, &[]), KILL, "{} {nr}", who.name());
             }
-            // A thread passes, but in the log and in `run`. A child process
-            // and a new namespace do not.
-            let threads = !matches!(who, Who::Log | Who::Run(_));
+            // A thread passes, but in the log, in `run` and in the seat. A
+            // child process and a new namespace do not.
+            let threads = !matches!(who, Who::Log | Who::Run(_) | Who::Seat { .. });
             assert_eq!(
                 action(who, libc::SYS_clone, &[THREAD_FLAGS as u64]),
                 if threads { ALLOW } else { KILL }
@@ -717,6 +775,113 @@ pub mod tests {
         for nr in [libc::SYS_openat, libc::SYS_socket, libc::SYS_sendto] {
             assert_eq!(act(nr, &[]), KILL, "{nr}");
         }
+    }
+
+    #[test]
+    fn the_seat_signals_the_task_and_up_and_makes_one_file_in_one_directory() {
+        let (task, up, dir) = (4242, 4343, 7);
+        let seat = |up| Who::Seat {
+            task,
+            up,
+            exit: dir,
+        };
+        let act = |up, nr, args: &[u64]| action(seat(up), nr, args);
+        let (term, kill) = (libc::SIGTERM as u64, libc::SIGKILL as u64);
+        let (task, pid, own) = (task as u64, up as u64, std::process::id() as u64);
+        for args in [[task, term], [pid, term], [own, kill]] {
+            assert_eq!(act(Some(up), libc::SYS_kill, &args), ALLOW, "{args:?}");
+        }
+        for args in [[task, kill], [pid, kill], [own, term], [1, term]] {
+            assert_eq!(act(Some(up), libc::SYS_kill, &args), KILL, "{args:?}");
+        }
+        // With no network, and so no `up`.
+        assert_eq!(act(None, libc::SYS_kill, &[pid, term]), KILL);
+        let (dir, create) = (dir as u64, sys::CREATE as u64);
+        let open = |args: &[u64]| act(None, libc::SYS_openat, args);
+        assert_eq!(open(&[dir, 1, create]), ALLOW);
+        assert_eq!(open(&[dir + 1, 1, create]), KILL);
+        assert_eq!(open(&[dir, 1, libc::O_RDONLY as u64]), KILL);
+        let rename = |args: &[u64]| act(None, libc::SYS_renameat2, args);
+        assert_eq!(rename(&[dir, 1, dir, 1, 0]), ALLOW);
+        assert_eq!(rename(&[dir + 1, 1, dir, 1, 0]), KILL);
+        assert_eq!(rename(&[dir, 1, dir + 1, 1, 0]), KILL);
+        assert_eq!(rename(&[dir, 1, dir, 1, 2]), KILL);
+    }
+
+    /// The variable that makes the test below a child in the walls of the seat:
+    /// the directory of `--exit-dir`.
+    const BENEATH: &str = "TETHER_TEST_BENEATH";
+
+    /// The seccomp filter kills before Landlock answers, so this test runs a
+    /// child with each step but the filter.
+    #[test]
+    fn landlock_lets_the_seat_write_in_the_exit_directory_alone() {
+        use std::io::ErrorKind::PermissionDenied;
+        if let Ok(dir) = std::env::var(BENEATH) {
+            let dir = std::path::PathBuf::from(dir);
+            let exits = std::fs::File::open(dir.join("exits")).unwrap();
+            let who = Who::Seat {
+                task: 2,
+                up: None,
+                exit: std::os::fd::AsRawFd::as_raw_fd(&exits),
+            };
+            walls(who, &[]).unwrap();
+            sys::create_at(exits.as_fd(), c".id").unwrap();
+            sys::rename_at(exits.as_fd(), c".id", c"id").unwrap();
+            for (what, result) in [
+                ("read", std::fs::File::open("/etc/passwd").map(drop)),
+                (
+                    "create beside",
+                    std::fs::File::create(dir.join("other")).map(drop),
+                ),
+                (
+                    "read in it",
+                    std::fs::File::open(dir.join("exits/id")).map(drop),
+                ),
+            ] {
+                assert_eq!(result.unwrap_err().kind(), PermissionDenied, "{what}");
+            }
+            eprintln!("beneath the walls: done");
+            std::process::exit(0);
+        }
+        let name = format!("sealab-tether-beneath-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(dir.join("exits")).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "confine::tests::landlock_lets_the_seat_write_in_the_exit_directory_alone",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(BENEATH, &dir)
+            .output()
+            .unwrap();
+        let made = dir.join("exits/id").is_file();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        // The child ran this test, and no other end gave the status.
+        assert!(said.contains("beneath the walls: done"), "{said}");
+        assert!(made);
+    }
+
+    /// A task of another user in podman's user namespace gets a signal of a
+    /// process with `CAP_KILL` alone.
+    #[test]
+    fn the_seat_keeps_the_capability_to_signal_a_task_when_it_has_it() {
+        let seat = Who::Seat {
+            task: 2,
+            up: None,
+            exit: 4,
+        };
+        let held = 1 << sys::CAP_KILL | 1 << sys::CAP_NET_ADMIN;
+        assert_eq!(kept(seat, held), Some(sys::CAP_KILL));
+        // A plain user has none to keep.
+        assert_eq!(kept(seat, 0), None);
+        assert_eq!(kept(Who::Run(2), held), None);
+        // The gate needs its own, and its start fails without it.
+        assert_eq!(kept(Who::Gate, 0), Some(sys::CAP_NET_ADMIN));
     }
 
     #[test]
@@ -923,10 +1088,10 @@ pub mod tests {
 
     #[test]
     fn the_build_that_misbehaves_adds_a_child_and_its_wait_alone() {
-        // No process of `log` or `run` misbehaves.
+        // No process of `log`, `run` or the seat misbehaves.
         for who in Who::ALL
             .into_iter()
-            .filter(|who| !matches!(who, Who::Log | Who::Run(_)))
+            .filter(|who| !matches!(who, Who::Log | Who::Run(_) | Who::Seat { .. }))
         {
             let (plain, forks) = (rules(who, false), rules(who, true));
             let added: Vec<i64> = forks
@@ -1126,7 +1291,7 @@ pub mod tests {
 
     /// The name of each call that a list holds.
     fn name(nr: i64) -> &'static str {
-        const NAMES: [(i64, &str); 47] = [
+        const NAMES: [(i64, &str); 49] = [
             (libc::SYS_read, "read"),
             (libc::SYS_write, "write"),
             (libc::SYS_close, "close"),
@@ -1174,6 +1339,8 @@ pub mod tests {
             (libc::SYS_fallocate, "fallocate"),
             (libc::SYS_ftruncate, "ftruncate"),
             (libc::SYS_kill, "kill"),
+            (libc::SYS_openat, "openat"),
+            (libc::SYS_renameat2, "renameat2"),
         ];
         NAMES
             .iter()
@@ -1238,6 +1405,12 @@ pub mod tests {
             "brk clock_gettime clock_nanosleep close exit exit_group fallocate? ftruncate kill? \
              lseek madvise mmap? mprotect? mremap munmap poll read restart_syscall sigaltstack \
              wait4 write"
+        );
+        assert_eq!(
+            list(Who::ALL[6]),
+            "brk clock_gettime clock_nanosleep close exit exit_group fallocate? ftruncate kill? \
+             lseek madvise mmap? mprotect? mremap munmap openat? poll read renameat2? \
+             restart_syscall sigaltstack wait4 write"
         );
         // The one call more in a build with debug assertions.
         let fcntl = rules(Who::Mover, false)

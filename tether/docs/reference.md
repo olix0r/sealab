@@ -26,6 +26,7 @@ sealab-tether up [--allow A]... [--facts FILE] --at PATH
 - `ranges` prints the list of ranges that `public` leaves out.
 - `log` keeps the end of a stream in a file of a bounded size: see "What `log` does".
 - `run` starts a task and keeps both of its streams: see "What `run` does".
+- The seat is what `sealab-tether` does as the monitor of podman, whose line is not one of the commands above: see "What the seat does".
 - `up` makes an island and holds it. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of sealab-tether ends: see "What `up` does".
 
 ## What `log` does
@@ -102,6 +103,87 @@ The end: when the process of the pidfile has ended, `run` reads both pipes to th
 So an exit status of `run` is one of COMMAND or of the task, but for two cases before COMMAND starts: a line that it cannot read, or a file that does not open, exits 2, and a kernel that cannot confine exits 1.
 BYTES is a whole number from 4096 to 1073741824.
 
+## What the seat does
+
+podman leaves one process beside each container, its monitor, and `podman --conmon PATH` names the program for that place.
+`sealab-tether` takes that place, the seat, and no `conmon` runs.
+It is the one process beside the container of a task with no network.
+With a network, `up` and the four processes of `up` run below it.
+
+```
+podman --conmon /path/to/sealab-tether run --detach --cgroups=split --sdnotify=ignore --log-driver=passthrough --conmon-pidfile FILE …
+```
+
+`sealab-tether --version` prints `conmon version 2.1.13`.
+It is believed that podman asks its monitor for its version, and takes no monitor without that answer.
+podman starts `sealab-tether --api-version 1 -c ID -r RUNTIME -b BUNDLE -p CONTAINER_PIDFILE --exit-dir DIR --conmon-pidfile FILE …`, with two pipes whose numbers are in `_OCI_STARTPIPE` and `_OCI_SYNCPIPE`.
+`sealab-tether` takes the seat when its first word is `--api-version`.
+It knows which options of `conmon` 2.1.13 take a value, each also as `--name=VALUE`.
+It uses the ones above, `--runtime-arg` and `-s`, and passes over each other word.
+It exits 2 with one line for an `--api-version` other than 1, for `--exec-process-spec`, since it is no monitor of `podman exec`, and for a line that lacks one of the options above.
+
+The caller says the rest in variables, which podman passes on to the tether and not to the task.
+
+| Variable | What it holds |
+|---|---|
+| `SEALAB_TETHER_STDOUT`, `SEALAB_TETHER_STDOUT_KEEP` | the file of standard output and its bound, as `--stdout` and `--stdout-keep` of `run` |
+| `SEALAB_TETHER_STDERR`, `SEALAB_TETHER_STDERR_KEEP` | the file of standard error and its bound, as `--stderr` and `--stderr-keep` of `run` |
+| `SEALAB_TETHER_NOTIFY` | the notify socket of the unit: a path, or an abstract name after `@` |
+| `SEALAB_TETHER_ALLOW` | what `up --allow` takes |
+| `SEALAB_TETHER_AT` | the file of the network |
+| `SEALAB_TETHER_FACTS`, `SEALAB_TETHER_FACTS_KEEP` | the file of the facts and its bound, with the rules of the file of standard error |
+
+The first three rows are needed. The other four variables come all together, for a task with a network, or not at all.
+Each file exists before the start: the tether makes none of them.
+The files of standard output and of the facts are empty.
+The file of standard error may hold bytes, and other writers append to it.
+
+The tether's own words are lines that begin with `sealab: `, on its standard error.
+The caller makes that the file of the task's standard error, open for appending.
+So the words of the tether and of `up` stand in that file beside the task's bytes, and its size counts them all.
+
+The start:
+
+1. The tether reads one byte from the start pipe.
+2. It forks. The first process exits 0. The second stays, in a new session, as a child subreaper.
+3. It writes its pid into the file of `--conmon-pidfile`.
+4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`.
+5. With a network, it starts itself as `up --allow TEXT --facts /dev/stdout --at FILE`, with a pipe as standard output and its own standard error as standard error, and waits for the line `ready`.
+6. It runs `RUNTIME [--systemd-cgroup, with -s] RUNTIME-ARG… create --bundle BUNDLE --pid-file CONTAINER_PIDFILE ID` with its own standard input, and two pipes as standard output and standard error.
+7. It reads the task's pid from CONTAINER_PIDFILE. Then it sends `MAINPID=PID`, with its own pid, and `READY=1` in one datagram to the notify socket, and waits on a barrier, as `sd_notify_barrier` does, until systemd has taken that datagram.
+8. It writes `{"data": PID}`, with the task's pid, and a newline to the sync pipe. podman then starts the task.
+9. It confines itself. It starts no program after step 6.
+
+No step of the start has a bound of its own: the start timeout of the unit bounds them all.
+A step from 3 to 8 that fails ends the start: the tether says why in one line on its standard error, writes `{"data": -1, "message": TEXT}` to the sync pipe, and exits 1.
+TEXT is what that line says after `sealab: `.
+When the runtime fails, TEXT ends with the last 4096 bytes at most that the runtime wrote on its standard error.
+It is believed that podman takes its own status from those words.
+With a network, a failed start also sends SIGTERM to `up`, and does not wait for its end.
+
+The two files are as `run` keeps them.
+The file of the facts takes each byte of the standard output of `up`, the line `ready` too, and keeps its end.
+
+While the task runs, a SIGTERM to the tether goes on to the task, once, also when it came during the start.
+When `up` ends before the task does, the tether says `sealab: the network of this task ended, so the task ends`, and kills itself with SIGKILL.
+
+The end, when the task's first process has ended:
+
+1. The tether reads both pipes of the task to their ends, within 2 seconds.
+2. With a network, it then sends SIGTERM to `up`, and reads the facts to their end, within 5 seconds.
+3. It frees the blocks of the file of standard error that are past its bound, since other writers append to it.
+4. It writes the status as decimal text into `DIR/ID` of `--exit-dir`, by a rename that replaces a file of that name, and exits with that status.
+
+The status is N for a task that exited with N, and 128 + S for a task that a signal S ended.
+A pipe or the facts that do not end in their bound, or a failed wait, is a fault: the tether says why on its standard error, and kills itself with SIGKILL.
+It runs no command of podman at the end.
+
+The confinement is that of `run`, with what the status needs.
+The tether keeps `CAP_KILL` when it has it, since the task can run as another user of podman's user namespace.
+Landlock lets the tether write, make and remove files below the directory of `--exit-dir`, and nowhere else.
+The seccomp list also permits `openat` to make a file, and `renameat2`, both in that directory alone.
+It permits `kill` for SIGTERM to the task and to `up`, and for SIGKILL to the tether.
+
 ## What `up` does
 
 `sealab-tether up` makes one island, binds it to the file `PATH`, and stays in the foreground for the life of the island.
@@ -110,6 +192,7 @@ A supervisor starts it, gives `PATH` to a container as its network namespace, an
 
 - It runs as root of a user namespace whose root is a plain user of the namespace above: `podman unshare sealab-tether up …` puts it there.
   In any other case it exits with 2 and one line that says so.
+  The seat starts it as its child, in the user namespace that podman made for itself.
   It reads `/proc/self/uid_map`, and refuses when user 0 is user 0 above.
   That holds for the host's first namespace, and for one that the host's root makes with `unshare -Ur`.
 - `--allow` gives a set of allowances, and several add up.
@@ -372,7 +455,9 @@ The host must hold `ip` and `nft`.
 
 ## Tests
 
-- `cargo test` runs everything that needs no island. It starts the opener, the mover, the resolver, `log` and `run` as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
+- `cargo test` runs everything that needs no island. It starts the opener, the mover, the resolver, `log`, `run` and the seat as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
+  The tests of the seat play podman, systemd and the runtime, and put a script in the place of `up` by the variable `SEALAB_TETHER_TEST_UP`, which is for them alone.
+  A release build does not read that variable, and `cargo test --release` leaves out the tests that need it.
 - `cargo test --features misbehave` adds the attempts of a captured opener, mover and resolver.
 - `cargo test --release --test confined the_cost -- --ignored --nocapture` measures 2,000 short connections through the confined opener and mover.
 - The scripts below `tests/host/` run on a host with podman.

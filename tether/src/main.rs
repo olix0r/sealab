@@ -1,7 +1,8 @@
 //! sealab-tether: a default-deny network for a rootless container.
 //!
 //! One binary. `check`, `within`, `ranges`, `log`, `run` and `up` are its
-//! commands.
+//! commands. podman starts it as its monitor with `--api-version` as the first
+//! word, as `seat` says.
 //! `gate`, `opener`, `mover` and `resolver` are the processes that `up` starts,
 //! each as this binary again.
 //!
@@ -34,6 +35,7 @@ mod processes;
 mod refused;
 mod resolver;
 mod run;
+mod seat;
 mod seccomp;
 mod sys;
 mod up;
@@ -147,6 +149,10 @@ fn main() {
         "log" => exit(log::main(rest)),
         "run" => exit(run::main(rest)),
         "up" => exit(up::main(rest)),
+        "--api-version" => exit(seat::main(&args)),
+        // It is believed that podman asks its monitor for its version before it
+        // takes it.
+        "--version" => print(seat::VERSION),
         "gate" | "opener" | "mover" | "resolver" => {
             let texts: Vec<String> = rest
                 .iter()

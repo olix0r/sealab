@@ -200,7 +200,7 @@ In short: no second network, no capability over the network, namespaces of its o
 
 ## Read more
 
-- `docs/reference.md`: what `sealab-tether up`, `sealab-tether log` and `sealab-tether run` do, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
+- `docs/reference.md`: what `sealab-tether up`, `sealab-tether log` and `sealab-tether run` do, what the tether does as the monitor of podman, what the container must be, the seccomp profile of the container, UDP, inbound connections, the facts, the processes and their confinement, and the tests.
 - `rfcs/0001-a-default-deny-network.md`: the problem, the prior art, and what an answer must hold.
 - `rfcs/0002-the-island.md`: the mechanism.
 - `rfcs/0003-allowances.md`: the language of allowances.

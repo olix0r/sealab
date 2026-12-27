@@ -113,7 +113,9 @@ pub fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
     options.append(true).mode(0o600).open(path)
 }
 
-/// Says on standard error what failed, the first time alone.
+/// Says on standard error what failed, the first time alone. In the seat,
+/// standard error holds the task's bytes too, and each line of the tether begins
+/// with `sealab: `.
 pub fn say(
     errors: &mut impl Write,
     command: &str,
@@ -122,12 +124,18 @@ pub fn say(
     error: &io::Error,
 ) {
     if !std::mem::replace(said, true) {
-        // A reader of the message that is gone is no error of the command.
-        let _ = writeln!(errors, "sealab-tether {command}: {what}: {error}");
+        let who = match command {
+            "seat" => "sealab: ".to_string(),
+            _ => format!("sealab-tether {command}: "),
+        };
+        // One write, so that no other writer cuts the line. A reader of the
+        // message that is gone is no error of the command.
+        let _ = errors.write_all(format!("{who}{what}: {error}\n").as_bytes());
     }
 }
 
-/// A stream that goes into a file which keeps its end, for `log` and `run`.
+/// A stream that goes into a file which keeps its end, for `log`, `run` and the
+/// seat.
 pub struct Tail {
     /// The command whose name each message has.
     command: &'static str,
@@ -171,7 +179,7 @@ impl Tail {
         }
     }
 
-    fn trim(&mut self, errors: &mut impl Write) {
+    pub fn trim(&mut self, errors: &mut impl Write) {
         if let Some(Err(error)) = self.log.as_mut().map(Log::trim) {
             say(errors, self.command, &mut self.held, &self.free, &error);
         }

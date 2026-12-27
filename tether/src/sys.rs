@@ -3,7 +3,8 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
+use std::fs::File;
 use std::io;
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
@@ -765,7 +766,58 @@ pub fn adopt_orphans() -> io::Result<()> {
     Ok(())
 }
 
+/// Forks. The parent ends at once with status 0, and the child goes on in a
+/// session of its own. The caller has one thread.
+pub fn leave_parent() -> io::Result<()> {
+    // SAFETY: with one thread, the child holds no lock of a thread that it
+    // lacks, and goes on as any process.
+    match check(unsafe { libc::fork() })? {
+        // SAFETY: the call takes no argument.
+        0 => check(unsafe { libc::setsid() }).map(drop),
+        // SAFETY: the call takes an integer alone, and does not return.
+        _ => unsafe { libc::_exit(0) },
+    }
+}
+
+/// The flags with which `create_at` makes a file: a new one, to write.
+pub const CREATE: c_int = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC;
+
+/// Makes the file `name` in the directory `dir`, for its owner alone. It is
+/// the system call that a filter can name: `openat`.
+pub fn create_at(dir: BorrowedFd<'_>, name: &CStr) -> io::Result<File> {
+    // SAFETY: the kernel reads the text at `name`, which ends with a zero.
+    let fd = check(unsafe {
+        libc::syscall(
+            libc::SYS_openat,
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            CREATE,
+            0o600u32,
+        )
+    } as c_int)?;
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+/// Renames `from` to `to`, both in the directory `dir`, by `renameat2`, which
+/// each architecture has.
+pub fn rename_at(dir: BorrowedFd<'_>, from: &CStr, to: &CStr) -> io::Result<()> {
+    // SAFETY: the kernel reads the two texts, which end with a zero.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            dir.as_raw_fd(),
+            from.as_ptr(),
+            dir.as_raw_fd(),
+            to.as_ptr(),
+            0u32,
+        )
+    } as c_int)?;
+    Ok(())
+}
+
 /// The signals that a thread holds back.
+#[derive(Clone, Copy)]
 pub struct Mask(libc::sigset_t);
 
 /// Holds back every signal that a process can hold back, from this thread. It
@@ -954,7 +1006,8 @@ pub fn one_arena() -> io::Result<()> {
     }
 }
 
-/// `CAP_NET_ADMIN` of `linux/capability.h`.
+/// `CAP_KILL` and `CAP_NET_ADMIN` of `linux/capability.h`.
+pub const CAP_KILL: u32 = 5;
 pub const CAP_NET_ADMIN: u32 = 12;
 
 /// What the kernel says to one drop from the bounding set.
@@ -1014,7 +1067,7 @@ struct CapData {
 const CAP_VERSION: u32 = 0x2008_0522;
 
 /// The permitted set of this thread.
-fn permitted_capabilities() -> io::Result<u64> {
+pub fn permitted_capabilities() -> io::Result<u64> {
     let header = CapHeader {
         version: CAP_VERSION,
         pid: 0,
@@ -1154,6 +1207,33 @@ pub fn landlock_allow_port(ruleset: BorrowedFd<'_>, access: u64, port: u16) -> i
             ruleset.as_raw_fd(),
             RULE_NET_PORT,
             &attr as *const Port,
+            0u32,
+        )
+    } as c_int)?;
+    Ok(())
+}
+
+/// Adds the rule that gives these rights below the directory of the descriptor
+/// `dir`.
+pub fn landlock_allow_beneath(ruleset: BorrowedFd<'_>, access: u64, dir: RawFd) -> io::Result<()> {
+    /// `struct landlock_path_beneath_attr`, and `LANDLOCK_RULE_PATH_BENEATH`.
+    #[repr(C, packed)]
+    struct Beneath {
+        allowed_access: u64,
+        parent_fd: i32,
+    }
+    const RULE_PATH_BENEATH: c_int = 1;
+    let attr = Beneath {
+        allowed_access: access,
+        parent_fd: dir,
+    };
+    // SAFETY: the kernel reads one `Beneath` at `attr`.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_landlock_add_rule,
+            ruleset.as_raw_fd(),
+            RULE_PATH_BENEATH,
+            &attr as *const Beneath,
             0u32,
         )
     } as c_int)?;

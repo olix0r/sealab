@@ -195,19 +195,21 @@ fn bind(gate: u32, path: &Path, made: &mut bool) -> io::Result<()> {
     sys::bind(Path::new(&format!("/proc/{gate}/ns/net")), path)
 }
 
-/// Sends `READY=1` to the socket that `NOTIFY_SOCKET` names: by a path, or by
-/// an abstract name after `@`.
+/// The address of a notify socket: a path, or an abstract name after `@`.
+pub fn address(socket: &OsStr) -> io::Result<SocketAddr> {
+    match socket.as_bytes() {
+        [b'@', name @ ..] => SocketAddr::from_abstract_name(name),
+        [b'/', ..] => SocketAddr::from_pathname(socket),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "it names no path and no abstract socket",
+        )),
+    }
+}
+
+/// Sends `READY=1` to the socket that `NOTIFY_SOCKET` names.
 pub fn notify(socket: &OsStr) -> io::Result<()> {
-    let address = match socket.as_bytes() {
-        [b'@', name @ ..] => SocketAddr::from_abstract_name(name)?,
-        [b'/', ..] => SocketAddr::from_pathname(socket)?,
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "it names no path and no abstract socket",
-            ))
-        }
-    };
+    let address = address(socket)?;
     let sender = UnixDatagram::unbound()?;
     sender.set_write_timeout(Some(NOTIFY_WAIT))?;
     sender.send_to_addr(b"READY=1", &address)?;

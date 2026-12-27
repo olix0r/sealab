@@ -22,10 +22,10 @@
 
 use crate::confine::{self, Who};
 use crate::log::{self, Tail, CHUNK};
-use crate::{fail, sys, up};
+use crate::{fail, seat, sys, up};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, PipeReader, Read, Write};
+use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
@@ -34,8 +34,8 @@ use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 /// How long both pipes have to end after the task's process, and how long
-/// `run` reads them after a command that failed.
-const PIPES_WAIT: Duration = Duration::from_secs(2);
+/// `drain` reads them after a start that failed.
+pub const PIPES_WAIT: Duration = Duration::from_secs(2);
 
 const USAGE: &str = "\"sealab-tether run\" takes --stdout FILE --stdout-keep BYTES \
      --stderr FILE --stderr-keep BYTES --pidfile FILE -- COMMAND...";
@@ -103,6 +103,8 @@ impl Sink for File {
 /// The file of standard output: the first bytes of the stream, up to `bound`,
 /// and then the count of them all as its size, if no write has failed.
 struct Head<F> {
+    /// The command whose name each message has.
+    command: &'static str,
     file: F,
     bound: u64,
     count: u64,
@@ -115,8 +117,9 @@ struct Head<F> {
 }
 
 impl<F: Sink> Head<F> {
-    fn new(file: F, path: &Path, bound: u64, regular: bool) -> Head<F> {
+    fn new(command: &'static str, file: F, path: &Path, bound: u64, regular: bool) -> Head<F> {
         Head {
+            command,
             file,
             bound,
             count: 0,
@@ -134,43 +137,84 @@ impl<F: Sink> Head<F> {
         if !self.failed && !kept.is_empty() {
             if let Err(error) = self.file.write_all(kept) {
                 self.failed = true;
-                log::say(errors, "run", &mut self.said, &self.what, &error);
+                log::say(errors, self.command, &mut self.said, &self.what, &error);
             }
         }
         // The size tells a reader of the bytes past the bound. After a failed
         // write it would give NUL bytes that read as kept.
         if self.regular && !self.failed && self.count > self.bound {
             if let Err(error) = self.file.resize(self.count) {
-                log::say(errors, "run", &mut self.said, &self.what, &error);
+                log::say(errors, self.command, &mut self.said, &self.what, &error);
             }
         }
     }
 }
 
 /// The two streams of the task, from their pipes to their files, and the
-/// signals that come meanwhile.
-struct Streams {
-    /// Standard output and standard error. A pipe that has ended is absent.
-    pipes: [Option<PipeReader>; 2],
+/// signals that come meanwhile. The seat adds the facts of the task's network.
+pub struct Streams {
+    /// Standard output, standard error and the facts. A pipe that has ended, or
+    /// that was never there, is absent.
+    pub pipes: [Option<PipeReader>; 3],
     result: Head<File>,
-    log: Tail,
+    pub log: Tail,
+    /// Takes what the third pipe gives.
+    pub facts: Option<seat::Facts>,
+    /// The last bytes of standard error, while the seat asks for them.
+    pub words: Option<Vec<u8>>,
     signals: File,
     /// A SIGTERM has come.
-    stop: bool,
+    pub stop: bool,
     chunk: Vec<u8>,
 }
 
 impl Streams {
+    /// Makes the two pipes of a task, and gives their ends of writing. Each
+    /// stream is its file, the path of it and the bytes to keep. `command`
+    /// names the caller in each message.
+    pub fn new(
+        command: &'static str,
+        stdout: (File, &Path, u64),
+        stderr: (File, &Path, u64),
+        signals: OwnedFd,
+    ) -> io::Result<(Streams, PipeWriter, PipeWriter)> {
+        let (file, path, keep) = stdout;
+        let meta = file.metadata()?;
+        let bound = keep.next_multiple_of(meta.blksize());
+        let (result, result_end) = io::pipe()?;
+        let (log, log_end) = io::pipe()?;
+        let (stderr, stderr_path, stderr_keep) = stderr;
+        let streams = Streams {
+            pipes: [Some(result), Some(log), None],
+            result: Head::new(command, file, path, bound, meta.is_file()),
+            log: Tail::new(
+                command,
+                Ok(stderr),
+                stderr_path,
+                stderr_keep,
+                sys::punch_hole,
+                &mut io::stderr(),
+            ),
+            facts: None,
+            words: None,
+            signals: File::from(signals),
+            stop: false,
+            chunk: vec![0; CHUNK],
+        };
+        Ok((streams, result_end, log_end))
+    }
+
     /// Waits for `limit` at most, or with no bound, and takes what has come.
     /// `true` says that a pipe gave bytes or its end.
-    fn pass(&mut self, limit: Option<Duration>) -> Result<bool, String> {
-        let [result, log] = &self.pipes;
+    pub fn pass(&mut self, limit: Option<Duration>) -> Result<bool, String> {
+        let [result, log, facts] = &self.pipes;
         let fds = [
             result.as_ref().map(|pipe| pipe.as_fd()),
             log.as_ref().map(|pipe| pipe.as_fd()),
+            facts.as_ref().map(|pipe| pipe.as_fd()),
             Some(self.signals.as_fd()),
         ];
-        let [result, log, signal] =
+        let [result, log, facts, signal] =
             sys::wait_readable(fds, limit).map_err(|error| format!("cannot wait: {error}"))?;
         if signal {
             // One `struct signalfd_siginfo`, which starts with the number.
@@ -181,7 +225,7 @@ impl Streams {
             let number = u32::from_ne_bytes([info[0], info[1], info[2], info[3]]);
             self.stop |= number == sys::SIGTERM as u32;
         }
-        for (at, ready) in [result, log].into_iter().enumerate() {
+        for (at, ready) in [result, log, facts].into_iter().enumerate() {
             let Some(pipe) = self.pipes[at].as_mut().filter(|_| ready) else {
                 continue;
             };
@@ -194,19 +238,38 @@ impl Streams {
             match (length, at) {
                 (0, _) => self.pipes[at] = None,
                 (_, 0) => self.result.take(bytes, &mut io::stderr()),
-                _ => self.log.take(bytes, &mut io::stderr()),
+                (_, 1) => {
+                    self.log.take(bytes, &mut io::stderr());
+                    if let Some(words) = &mut self.words {
+                        words.extend_from_slice(bytes);
+                        words.drain(..words.len().saturating_sub(seat::SAID));
+                    }
+                }
+                _ => {
+                    if let Some(facts) = &mut self.facts {
+                        facts.take(bytes, &mut io::stderr());
+                    }
+                }
             }
         }
-        Ok(result || log)
+        Ok(result || log || facts)
     }
 
-    fn ended(&self) -> bool {
-        self.pipes.iter().all(Option::is_none)
+    /// Takes what the pipes hold now, and waits for no end of theirs.
+    pub fn drain(&mut self) -> Result<(), String> {
+        let deadline = Instant::now() + PIPES_WAIT;
+        while self.pass(Some(Duration::ZERO))? && Instant::now() < deadline {}
+        Ok(())
+    }
+
+    /// Both pipes of the task have ended.
+    pub fn ended(&self) -> bool {
+        self.pipes[..2].iter().all(Option::is_none)
     }
 }
 
 /// Reads the pid that the command left.
-fn watched(pidfile: &Path) -> Result<u32, String> {
+pub fn watched(pidfile: &Path) -> Result<u32, String> {
     let name = pidfile.display();
     let text = fs::read_to_string(pidfile)
         .map_err(|error| format!("cannot read the pidfile {name}: {error}"))?;
@@ -226,31 +289,36 @@ fn exit_status(what: &str, status: ExitStatus) -> Result<i32, String> {
         .ok_or_else(|| format!("{what} ended by {status}"))
 }
 
+/// The end of the task's process, when it has ended. Each other child that
+/// has ended is reaped on the way, and `other` learns its pid.
+pub fn reap(task: u32, mut other: impl FnMut(u32)) -> io::Result<Option<ExitStatus>> {
+    // The task's process by its number first: a number that names no child is
+    // a fault at once, whatever other children there are.
+    let mut ended = sys::ended_child(Some(task))?;
+    // Each other orphan that has ended.
+    while ended.is_none() {
+        match sys::ended_child(None)? {
+            Some((pid, end)) if pid == task => ended = Some((pid, end)),
+            Some((pid, _)) => other(pid),
+            None => break,
+        }
+    }
+    Ok(ended.map(|(_, end)| end))
+}
+
 /// Starts the command, and gives the status with which `run` exits. An error
 /// is a fault of `run`, or a task that has no status.
 fn run(line: &Line<'_>, stdout: File, stderr: File) -> Result<i32, String> {
     let step = |name: &'static str| move |error: io::Error| format!("cannot {name}: {error}");
-    let meta = stdout.metadata().map_err(step("read the file of standard output"))?;
-    let bound = line.stdout_keep.next_multiple_of(meta.blksize());
-    let (result, result_end) = io::pipe().map_err(step("make a pipe"))?;
-    let (log, log_end) = io::pipe().map_err(step("make a pipe"))?;
     sys::adopt_orphans().map_err(step("adopt the task's processes"))?;
     let (signals, mask): (OwnedFd, _) = sys::take_signals().map_err(step("take the signals"))?;
-    let mut streams = Streams {
-        pipes: [Some(result), Some(log)],
-        result: Head::new(stdout, line.stdout, bound, meta.is_file()),
-        log: Tail::new(
-            "run",
-            Ok(stderr),
-            line.stderr,
-            line.stderr_keep,
-            sys::punch_hole,
-            &mut io::stderr(),
-        ),
-        signals: File::from(signals),
-        stop: false,
-        chunk: vec![0; CHUNK],
-    };
+    let (mut streams, result_end, log_end) = Streams::new(
+        "run",
+        (stdout, line.stdout, line.stdout_keep),
+        (stderr, line.stderr, line.stderr_keep),
+        signals,
+    )
+    .map_err(step("make the two streams"))?;
     let socket = std::env::var_os("NOTIFY_SOCKET");
 
     let mut command = Command::new(line.program);
@@ -275,8 +343,7 @@ fn run(line: &Line<'_>, stdout: File, stderr: File) -> Result<i32, String> {
         }
     };
     if !status.success() {
-        let deadline = Instant::now() + PIPES_WAIT;
-        while streams.pass(Some(Duration::ZERO))? && Instant::now() < deadline {}
+        streams.drain()?;
         // A command that a signal ended counts as 128 and the signal's number.
         let signal = status.signal().unwrap_or_default();
         return Ok(status.code().unwrap_or(128 + signal));
@@ -299,18 +366,7 @@ fn run(line: &Line<'_>, stdout: File, stderr: File) -> Result<i32, String> {
     let mut deadline = None;
     loop {
         if status.is_none() {
-            // The task's process by its number first: a number that names no
-            // child is a fault at once, whatever other children there are.
-            let mut ended = sys::ended_child(Some(task)).map_err(wait)?;
-            // Each other orphan that has ended.
-            while ended.is_none() {
-                match sys::ended_child(None).map_err(wait)? {
-                    Some((pid, end)) if pid == task => ended = Some((pid, end)),
-                    Some(_) => {}
-                    None => break,
-                }
-            }
-            if let Some((_, end)) = ended {
+            if let Some(end) = reap(task, |_| {}).map_err(wait)? {
                 status = Some(end);
                 deadline = Some(Instant::now() + PIPES_WAIT);
             }
@@ -399,7 +455,7 @@ mod tests {
     #[test]
     fn after_a_failed_write_the_result_takes_no_byte_and_no_size() {
         // The bound is within the bytes, so a whole result would have the count.
-        let mut head = Head::new(Full::default(), Path::new("result"), 8, true);
+        let mut head = Head::new("run", Full::default(), Path::new("result"), 8, true);
         let mut errors = Vec::new();
         for bytes in [b"first", b"lost!", b"third"] {
             head.take(bytes, &mut errors);
