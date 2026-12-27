@@ -71,6 +71,12 @@ SEALAB_TEST_SEALAB_IMAGE=localhost/sealab:dev go test ./images/sealab/
 SEALAB_TEST_AGENT_IMAGE=localhost/sealab-agent:dev go test ./images/agent/
 ```
 
+The test of `internal/runner` that runs a task with the image `sealab` mounted takes the same variable:
+
+```
+SEALAB_TEST_SEALAB_IMAGE=localhost/sealab:dev go test -run Mount ./internal/runner/
+```
+
 `TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner` runs a real session of Claude Code, and runs only when its caller sets the three variables that `telemetry_path_test.go` names.
 
 ## The bridge

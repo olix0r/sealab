@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 func TestTheLinkerNeedsAStateDirectory(t *testing.T) {
@@ -89,6 +93,60 @@ func TestTheRunnerGetsThePathOfSealabTether(t *testing.T) {
 		if r.SealabTether != "/opt/tether" {
 			t.Errorf("%s: the Runner has the program %q, want /opt/tether", name, r.SealabTether)
 		}
+	}
+}
+
+// The flag of the image sealab has no default, and takes the full name of an
+// image, which reaches podman.
+func TestTheRunnerTakesTheNameOfItsSealabImage(t *testing.T) {
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := func(more ...string) []string {
+		return append([]string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir()}, more...)
+	}
+	for want, more := range map[string][]string{"": nil, "localhost/sealab:dev": {"--sealab-image", "localhost/sealab:dev"}} {
+		r, _, _, err := parseRunner(args(more...), io.Discard, io.Discard)
+		if err != nil || r.SealabImage != want {
+			t.Errorf("%q: the Runner has the image %q, %v, want %q", more, r.SealabImage, err, want)
+		}
+	}
+	for _, name := range []string{"sealab", "dir:5/x", "oci-archive:/x", "--all"} {
+		_, _, _, err := parseRunner(args("--sealab-image", name), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--sealab-image") {
+			t.Errorf("--sealab-image %q: %v", name, err)
+		}
+	}
+}
+
+// lacking is a user manager of a host that lacks each image.
+type lacking struct {
+	runner.Manager
+	runner.Watcher
+}
+
+func (lacking) Ask(context.Context, string, []string) ([]byte, error) {
+	return nil, errors.New("no such image")
+}
+
+func (lacking) Close() error { return nil }
+
+// The Runner looks for its image sealab before it serves.
+func TestTheRunnerDoesNotStartWithoutItsSealabImage(t *testing.T) {
+	old := newUserManager
+	t.Cleanup(func() { newUserManager = old })
+	newUserManager = func(string) (userManager, error) { return lacking{}, nil }
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// No socket can be in a directory that is not there, so a Runner that
+	// goes on ends too.
+	socket := filepath.Join(t.TempDir(), "absent", "x.sock")
+	code, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-image", "localhost/sealab:dev")
+	if code == 0 || !strings.Contains(errb, "the host does not show the image localhost/sealab:dev") {
+		t.Errorf("exit %d, stderr %q", code, errb)
 	}
 }
 

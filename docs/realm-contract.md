@@ -55,6 +55,8 @@ The format of a body, the format of an answer and a service's errors are that se
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
+- On a host whose Runner has the flag `--sealab-image`, a task also has the image `sealab` at `/run/sealab-bin`, read-only, and the proxy there starts its command (`docs/reference/images.md`).
+  There, a `Run` or a `Spawn` with no `args` of an image that names no command, one of an image that runs as root with a malformed label `devcontainer.metadata`, and one of an image that the host does not have, get `invalid_argument`, and one of an image whose config the system cannot read gets `unavailable`.
 - The Linker makes `serve`, with mode 0777, so that a task of any user binds there, in the directory of each task that serves names, its own or those of its daemon, before it asks the Runner for the task, and it asks with `serve`.
   The task binds `/run/sealab/serve/NAME.sock`, with mode 0666, for each name that it serves.
   A task that serves no name starts with no `serve`.
@@ -66,7 +68,7 @@ The format of a body, the format of an answer and a service's errors are that se
 - A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory and, with `serve`, the directory `serve` in it: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
   A read-only mount does not stop a connection, so every socket that a task can see is authority that it holds.
 - A task's container has a read-only root file system, unless the task has a device other than `/dev/kvm` ("A realm's devices"). The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
-  `/run` and `/dev` are tmpfs that belong to the container's root: a task whose image runs as root writes there too.
+  `/run` and `/dev` are tmpfs that belong to the container's root: a task that runs as root writes there too.
   A task of another user writes in neither, but it can write in a directory below them that its mode opens, such as `/run/lock` and `/dev/mqueue`.
   `/run/sealab` is read-only for both, but for `/run/sealab/serve` of a task that started with `serve`.
   A path that the task's image declares a volume of is the image's directory there, as the rest of the root is: the image gives a task no volume.
@@ -465,6 +467,7 @@ A word and a service name may be spelled alike.
 - The root takes a full image name as its source, in the form `host[:port]/path[:tag][@sha256:digest]`, whose host and path are lower-case, and whose host is `localhost` or has a dot; a source that is no full name gets `invalid_argument` ("The words of the root").
   The Linker checks the form of the full image name at the `Bind`, and does not ask whether the host holds the image.
   If the image is missing when podman starts the task, the task fails and `Wait` reports its status.
+  On a host that mounts the image `sealab`, the start of a task of a missing image gets `invalid_argument` in place of that.
 - A realm takes a word held by its immediate parent, whether the host or a task makes it. The immediate parent of a realm directly below the root is the root.
   A full image name there gets `invalid_argument`, and below another realm the message says that a realm below takes an image by the word of the realm above.
   A word that the parent does not hold gets `not_found`, with the message "the source holds no image SOURCE", where SOURCE is the word of the realm above, or for the root with the command that gives it.
@@ -735,6 +738,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 ## A realm's environment
 
 - A maker gives a realm's environment in the member `env` of `/sys/realm/New` and of `/sys/realm/Bind`: an object from each name of a variable to its value. Each task of the realm has each variable, also a task that a task of the realm runs with no realm named. A task's own `env` wins for a variable that both give.
+  On a host that mounts the image `sealab`, `/run/sealab-bin` stands before the value of `PATH`, and `/run/sealab-bin/python` before that of `PYTHONPATH`.
 - A name of a variable is ASCII letters, digits and `_`, with no digit first, and a value holds no NUL byte. A realm has at most 64 variables, of at most 32768 bytes in their names and values.
   A call over either bound gets `invalid_argument`.
   `Bind` checks the merged set.
@@ -761,6 +765,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A missing working directory on the image's root fails the task at its start, and the task's standard error names the path (`docs/reference/realms.md`, "A realm's working directory").
   A `Run` or a `Spawn` whose working directory, its own or the image's, passes a link of the image gets `invalid_argument`.
   podman makes a missing working directory of an image's own, but for one below `/run/sealab` or below a read-only volume: that one gets `invalid_argument`.
+  On a host that mounts the image `sealab`, an image's own working directory below `/run/sealab-bin` gets `invalid_argument` too.
   An image's `WORKDIR` that is no absolute, clean path of at most 1024 bytes without a control character gets `invalid_argument`, unless the task or its realm gives a `workdir`.
 - `/sys/realm/Show` of a realm that the caller made gives it in its member `workdir`; `Show` with no realm does not. `GET /` does not give it.
 - The realm's record holds it, and after a restore a task that starts in the realm and gives no `workdir` starts in it.
@@ -1040,7 +1045,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - Its socket and its directory go at its end, and it can make and run nothing more.
 - Each task that it ran with no realm named ends with it, as `stopped` when it still ran, and stays.
 - A realm that it made, and a task that it ran in a named realm, stay: each belongs to its realm, and not to the task.
-- The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it.
+- The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. With the image `sealab`, the program gets the image's `STOPSIGNAL` in place of SIGTERM (`docs/reference/images.md`, "What runs").
   A task that a stop ended before it ran, and a task that a signal ended with no status, have none.
 - The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
 - A realm holds at most 64 ended tasks. When one more of its tasks ends, the ended task of that realm that ended first is removed. A task's own scope counts as a realm here: it holds the tasks that the task ran with no realm named.

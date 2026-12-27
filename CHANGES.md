@@ -9,6 +9,31 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a task runs any Linux image, with sealab mounted
+
+### New
+
+The Runner has a flag `--sealab-image NAME`.
+With it, each task gets the image NAME, read-only, at `/run/sealab-bin`, and the proxy there starts the program of the task's image, so that image needs no part of sealab.
+A task runs as the `USER` of its image when that is not root, else as the user that the label `devcontainer.metadata` names, else as root.
+`/run/sealab-bin` comes first on the `PATH` of a task, and `/run/sealab-bin/python` first on its `PYTHONPATH`.
+With the flag, an image whose program must be process 1, such as one with s6, does not run.
+With the flag, a task does not start when its image names no command and the start gives none.
+Without the flag each start is as before.
+`docs/reference/images.md` says what an image must bring.
+
+### Do
+
+Nothing is necessary.
+To turn the mount on, build `localhost/sealab:dev`, add `--sealab-image localhost/sealab:dev` to the line `Exec` of `~/.config/containers/systemd/sealab-runner.container`, run `systemctl --user daemon-reload`, and then `systemctl --user restart sealab-runner`.
+After each new build of that image, restart the Runner: a task gets the image that the Runner found at its start.
+Keep the old images of your tasks until the step is sure: an image without a binary of sealab has no proxy under a Runner without the flag.
+The module of Nix has no option for the flag.
+
+### Going back
+
+Take the flag out of the unit, run `systemctl --user daemon-reload`, and restart `sealab-runner`.
+
 ## 2026-12-27: git 2.39 can read what `git-remote-sealab` fetches
 
 ### New
@@ -54,7 +79,6 @@ Build `localhost/sealab-base:dev` again, and then each agent image: an agent ima
 ### New
 
 The image `localhost/sealab:dev` holds, beside the binary, the links `sealab-proxy`, `git-remote-sealab`, `claude`, `codex`, `agy` and `sealab-claude-inbox`, the module `python/sealab.py` and the script `sealab-agy-login`.
-No task gets the image yet.
 
 ### Do
 

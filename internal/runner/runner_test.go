@@ -246,7 +246,7 @@ func (f *fakeManager) askImage(ctx context.Context, argv []string) ([]byte, erro
 }
 
 func (f *fakeManager) Read(ctx context.Context, _ string, argv []string) (io.ReadCloser, error) {
-	if len(argv) > 4 && (argv[4] == inspectScript || argv[4] == imageScript) {
+	if len(argv) > 4 && (argv[4] == inspectScript || argv[4] == configScript || argv[4] == imageScript) {
 		out, err := f.askImage(ctx, argv)
 		if err != nil {
 			return nil, err

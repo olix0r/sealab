@@ -45,13 +45,14 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/printable"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
 const (
 	// Name is the name under which the binary runs as the proxy.
-	Name = "sealab-proxy"
+	Name = runner.ProxyName
 	// DefaultKillAfter is how long the proxy waits for the command after it
 	// passed on a stop, before it kills the command. It is below the 10
 	// seconds that the Runner's stop gives the container.

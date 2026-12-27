@@ -3,6 +3,7 @@ package runner
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -198,28 +199,35 @@ func TestAnOrdinaryImageStartsInItsWorkingDirectory(t *testing.T) {
 	}
 }
 
+// runAsAnotherUser is runForOutput for a task whose user is not root. crun
+// gives the file of the standard output to the user of the container. The
+// Runner of a test runs on the host and not in its container, so it cannot open
+// that file until the test takes it back in podman's user namespace.
+func (e *podmanEnv) runAsAnotherUser(t *testing.T, in StartInput) (Event, string) {
+	t.Helper()
+	in.ProcessesMax = MinProcesses
+	cursor := e.cursor(t)
+	in.ID = e.newRun(t)
+	e.start(t, in)
+	ev, _ := e.waitEnd(t, cursor, in.ID)
+	if err := exec.Command(e.podman, "unshare", "chown", "0:0", filepath.Join(e.output, in.ID)).Run(); err != nil {
+		t.Fatal(err)
+	}
+	out := string(e.outputOf(t, in.ID))
+	e.stop(t, in.ID)
+	return ev, out
+}
+
 // With real podman: podman mounts in a task nothing but what the check of the
 // image looks at, also for a program that is an init and a user that the image
 // does not know. A new podman with one more mount fails here.
-//
-// crun gives the file of the standard output to the user of the container. The
-// Runner of a test runs on the host and not in its container, so it cannot open
-// that file until the test takes it back in podman's user namespace.
 func TestPodmanMountsNoMoreThanTheCheckLooksAt(t *testing.T) {
 	e := testPodman(t)
 	src, _ := partVolume(t, e)
 	image := e.buildImage(t,
 		`RUN printf '#!/bin/sh\nexec cat /proc/self/mountinfo\n' >/sbin/init && chmod 755 /sbin/init`,
 		"USER 4242", `ENTRYPOINT ["/sbin/init"]`)
-	cursor := e.cursor(t)
-	id := e.newRun(t)
-	e.start(t, StartInput{ID: id, Image: image, ProcessesMax: MinProcesses, Volumes: []Volume{{Name: src, Path: "/vol/src"}}})
-	ev, _ := e.waitEnd(t, cursor, id)
-	if err := exec.Command(e.podman, "unshare", "chown", "0:0", filepath.Join(e.output, id)).Run(); err != nil {
-		t.Fatal(err)
-	}
-	out := string(e.outputOf(t, id))
-	e.stop(t, id)
+	ev, out := e.runAsAnotherUser(t, StartInput{Image: image, Volumes: []Volume{{Name: src, Path: "/vol/src"}}})
 	if ev.ExitCode == nil || *ev.ExitCode != 0 || !strings.Contains(out, " /proc ") {
 		t.Fatalf("the task ended %+v and printed %q", ev, out)
 	}
@@ -270,4 +278,26 @@ func TestTheHealthCheckOfAnImageDoesNotRun(t *testing.T) {
 		}
 	}
 	e.stop(t, id)
+}
+
+// With real podman: a task of an image that holds nothing of sealab runs its
+// command under the proxy of the image sealab, with its names on the PATH, as
+// the user of the image's label and in the image's WORKDIR. The image sealab is
+// the one that SEALAB_TEST_SEALAB_IMAGE names, built from this tree.
+func TestAnImageWithoutSealabRunsWithTheMount(t *testing.T) {
+	sealab := os.Getenv("SEALAB_TEST_SEALAB_IMAGE")
+	if sealab == "" {
+		t.Skip("SEALAB_TEST_SEALAB_IMAGE names no image of this build")
+	}
+	e := testPodman(t)
+	e.r.SealabImage = sealab
+	if err := e.r.FindSealabImage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	image := e.buildImage(t, `LABEL devcontainer.metadata='[{"remoteUser":"ubuntu"}]'`, "ENV PATH=/usr/bin:/bin", "STOPSIGNAL SIGWINCH", "WORKDIR /srv")
+	ev, out := e.runAsAnotherUser(t, StartInput{Image: image, Args: []string{"sh", "-c", `id -un; echo "$HOME $PATH $PYTHONPATH"; pwd; command -v sealab`}})
+	want := "ubuntu\n/home/ubuntu /run/sealab-bin:/usr/bin:/bin /run/sealab-bin/python\n/srv\n/run/sealab-bin/sealab\n"
+	if ev.ExitCode == nil || *ev.ExitCode != 0 || out != want {
+		t.Errorf("the task ended %+v and printed %q, want %q", ev, out, want)
+	}
 }

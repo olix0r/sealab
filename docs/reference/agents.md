@@ -688,6 +688,7 @@ For a module or a version that the volume lacks, `go` names a file that is not t
 It is no command of `sealab`, and neither `sealab --help` nor the guide of `sealab skill` names it.
 `sealab-proxy --help` prints its own help.
 It is a wrapper for the entry point of a container, for the programs that need the address of a provider: its code knows no program, and names no flag, variable or path of a harness.
+With the Runner's flag `--sealab-image`, it is the entry point of each task (`docs/reference/images.md`).
 With no command it is a usage error, and so is an unknown kind.
 
 A realm holds the service of a model at `/model/KIND`, such as `/model/anthropic`, where KIND is the name of a kind in the table below.

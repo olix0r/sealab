@@ -99,21 +99,43 @@ func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 }
 
+// userManager is what the Runner runs on.
+type userManager interface {
+	runner.Manager
+	runner.Watcher
+	Close() error
+}
+
+// newUserManager connects to the user manager of the account, whose cgroup
+// tree is at cgroup. A test gives a stand-in.
+var newUserManager = func(cgroup string) (userManager, error) {
+	m, err := runner.NewSystemd()
+	if err != nil {
+		return nil, err
+	}
+	m.Cgroup = cgroup
+	return m, nil
+}
+
 func runRunner(args []string, stdout, stderr io.Writer) error {
 	r, socket, cgroup, err := parseRunner(args, stdout, stderr)
 	if err != nil {
 		return err
 	}
-	m, err := runner.NewSystemd()
+	m, err := newUserManager(cgroup)
 	if err != nil {
 		return fmt.Errorf("cannot connect to the user manager: %w", err)
 	}
 	defer m.Close()
-	m.Cgroup = cgroup
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	r.Manager, r.Watcher, r.Log = m, m, log
 	ctx, stop := signalContext()
 	defer stop()
+	if r.SealabImage != "" {
+		if err := r.FindSealabImage(ctx); err != nil {
+			return fmt.Errorf("the Runner does not start: %w", err)
+		}
+	}
 	// Watch sweeps the output directory once it has a listing that no
 	// reload of systemd overlapped.
 	go r.Watch(ctx)
@@ -136,6 +158,7 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, and the bound of an answer with the end of its log")
 	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which makes a task's network from its tethers; without it, no task starts with tethers; --rasta is its earlier name")
+	sealabImage := fs.String("sealab-image", "", "the full name of the image sealab in the host's storage, such as localhost/sealab:dev, which each task then gets at /run/sealab-bin, so that its image needs no part of sealab; without it, each image holds sealab itself")
 	rasta := fs.String("rasta", "", "the earlier name of --sealab-tether")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
 	cat := fs.String("cat", "/usr/bin/cat", "the path of cat on the host, with which a task's logger copies the task's standard error to the journal")
@@ -181,6 +204,9 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	if !filepath.IsAbs(*journalctl) {
 		return fail(fmt.Errorf("--journalctl %q is not an absolute path", *journalctl))
 	}
+	if *sealabImage != "" && !runner.ValidImage(*sealabImage) {
+		return fail(fmt.Errorf("--sealab-image %q is not the full name of an image", *sealabImage))
+	}
 	if !runner.ValidRealms(*realms) {
 		return fail(fmt.Errorf("the realms directory %q is not a clean absolute path without a colon and a comma", *realms))
 	}
@@ -192,6 +218,7 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	return &runner.Runner{
 		Podman:       *podman,
 		SealabTether: tether,
+		SealabImage:  *sealabImage,
 		Realms:       *realms,
 		Output:       *output,
 		OutputLimit:  *limit,

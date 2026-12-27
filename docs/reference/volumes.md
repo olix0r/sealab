@@ -55,7 +55,7 @@ podman makes a missing directory or file that it mounts on, and a missing `WORKD
 It follows the links of the image to there.
 So no part of these paths may be a link in the image, wherever the link leads:
 
-- the mounts of the task: `/run/sealab`, `/run/sealab/serve` and each `/vol/NAME`;
+- the mounts of the task: `/run/sealab`, `/run/sealab/serve`, each `/vol/NAME` and, with the Runner's flag `--sealab-image`, `/run/sealab-bin`;
 - the mounts of podman: `/dev`, `/dev/shm`, `/dev/pts`, `/dev/mqueue`, `/proc`, `/sys`, `/tmp`, `/var/tmp`, `/run`, `/run/secrets`, `/run/.containerenv`, `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf`;
 - the working directory: the `--workdir` of the task or of its realm, else the image's `WORKDIR`.
 
@@ -72,9 +72,13 @@ The task's mounts are those of this list because each task runs with `--systemd=
 podman's systemd mode, which a program such as `/sbin/init` turns on, mounts more.
 An image of no layer holds no file, and its start gets `invalid_argument`.
 
-The check and the start are two steps that each take the image by its name, so an image that gets the same name between them is not checked.
+The check and the start are two steps.
+Without the Runner's flag `--sealab-image`, each takes the image by its name, so an image that gets the same name between them is not checked.
+With the flag, each takes the image by the id that the Runner read, so the image that runs is the one that was checked.
 The check does not look at the mounts of a device, and it does not check a `WORKDIR` of the image that passes a link in a volume that the task writes.
-It mounts the image for its time, so each start takes longer.
+It mounts the image for its time, so a start with a check takes longer.
+With the Runner's flag `--sealab-image`, the Runner keeps the answer on the links for an image's id, the mounts and the working directory of the task, until it starts again.
+When it keeps 1024 answers, it forgets them all before it keeps one more.
 Each of its two questions to podman ends after a minute, or when the caller goes away, and the start then fails.
 A signal that ends the check unmounts the image, but a signal that ends the mount itself, or a `SIGKILL`, can leave the image mounted.
 
@@ -138,7 +142,7 @@ When the Runner refuses `DIR` for a realm, the record of the realm keeps the nam
 
 The files belong to whom the host says, and a task gets no more than its user may do:
 
-- A task whose image runs as root is the host's user: it reads a key of mode 0600 that the host's user owns, and it writes there when the volume is read-write.
+- A task that runs as root is the host's user: it reads a key of mode 0600 that the host's user owns, and it writes there when the volume is read-write.
 - A task of another user is not the host's user. It does not read such a key, and it reads nothing of a directory of mode 0700: "Permission denied". Such a task needs an image that runs as root, or files whose mode or owner lets its user read them.
 
 Each task of a realm reads the realm's volumes, so give a secret to a realm that holds only the daemon that uses it.

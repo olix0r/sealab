@@ -165,6 +165,7 @@ A realm has at most 64 images.
   A full name has the form `host[:port]/path[:tag][@sha256:DIGEST]`, where the host is `localhost` or holds a dot, so `alpine:latest` gets `invalid_argument`.
   The host pulls no image at a start: the operator loads or pulls each image first, as with `podman pull`.
   If the image is missing when podman starts the task, the task fails and `Wait` reports its status.
+  On a host that mounts the image `sealab`, the start of a task of a missing image gets `invalid_argument` in place of that.
 - A word held by its immediate parent, for a realm, whether the host or a task makes it. The immediate parent of a realm directly below the root is the root.
   A task of `dev` makes `realm new build --image helper=agent`, and from the host it is `realm new dev/build --image helper=agent`.
   A full name there is refused with `invalid_argument`, and a word that the parent lacks with `not_found`.

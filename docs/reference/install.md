@@ -279,6 +279,10 @@ A later build that changes only the binary takes seconds.
 `localhost/sealab-svc-git:dev` holds the static binary `sealab-svc-git` on Debian 13 slim, with git and the client of SSH, which the build fetches from Debian.
 `localhost/sealab-svc-items:dev` holds the static binary `sealab-svc-items` and no other file.
 
+### A task of an image of your own
+
+The Runner can mount sealab into each task, so that an image needs no part of it (`docs/reference/images.md`).
+
 ### The words of the images
 
 A realm directly below the root takes an image by a word of the root.

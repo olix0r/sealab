@@ -177,6 +177,7 @@ Use it also when the program that calls `sealab` has a time limit shorter than t
 `task run` returns that status.
 A task that the kernel killed, as at the memory limit, exits 137.
 A stop sends SIGTERM, and SIGKILL 10 seconds later, so a stopped task most often exits 143, or with its own status when it handles SIGTERM, and with 137 when SIGKILL ended it.
+With the image `sealab`, the program gets the image's `STOPSIGNAL` in place of SIGTERM (`docs/reference/images.md`, "What runs").
 A task with no status, such as one that a stop ended before it ran, gives 1, and so does a task that is removed during the wait.
 An interrupt ends the wait with 130 and does not stop the task.
 An interrupt ends `task run` with 130, and the task ends with its call.
