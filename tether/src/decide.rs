@@ -40,6 +40,9 @@ pub enum Hello {
     Name(Name),
     /// A ClientHello with no server name.
     NoName,
+    /// A ClientHello with `encrypted_client_hello`, and with the server name
+    /// that stands in the open, when it has one. The server may act on another.
+    Encrypted(Option<Name>),
     /// The first bytes are no ClientHello.
     Absent,
 }
@@ -53,6 +56,7 @@ pub enum Why {
     NeverAddress,
     NoHello,
     NoName,
+    EncryptedHello,
     NoAddress,
     NameMismatch,
     DnsPort,
@@ -67,6 +71,7 @@ impl Why {
             Why::NeverAddress => "never-address",
             Why::NoHello => "no-hello",
             Why::NoName => "no-name",
+            Why::EncryptedHello => "encrypted-hello",
             Why::NoAddress => "no-address",
             Why::NameMismatch => "name-mismatch",
             Why::DnsPort => "dns-port",
@@ -218,7 +223,7 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
             }
             continue;
         }
-        let found = match hello {
+        let (found, encrypted) = match hello {
             None => {
                 need_hello = true;
                 continue;
@@ -227,8 +232,9 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
                 why = why.max(Why::NoHello);
                 continue;
             }
-            Some(Hello::NoName) => None,
-            Some(Hello::Name(name)) => Some(name),
+            Some(Hello::NoName) => (None, false),
+            Some(Hello::Name(name)) => (Some(name), false),
+            Some(Hello::Encrypted(name)) => (name.as_ref(), true),
         };
         // `tls` to a place takes any server name, or none.
         if let Some(to) = to {
@@ -239,7 +245,11 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
                 name: found.cloned(),
             };
         }
-        // `tls` to a name needs that name.
+        // `tls` to a name needs that name, and no second one that is hidden.
+        if encrypted {
+            why = why.max(Why::EncryptedHello);
+            continue;
+        }
         let Some(name) = found else {
             why = why.max(Why::NoName);
             continue;

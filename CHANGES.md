@@ -93,6 +93,23 @@ A `sealab realm bind` that gives two volumes with one name in one call gets `inv
 A task that started with no tether does not hinder the removal of a tether that its realm got later.
 In a realm from an older record, a network of the host that is spelled like a word of the root no longer hinders `sealab realm unbind --network WORD` on the root.
 There too, `sealab realm unbind --bind /sealab.task` with no NAME names the bind of the realm's maker, and takes no inward name at `/sys/task`.
+## 2026-12-27: A `tls` rule that states a name refuses an encrypted hello
+
+### New
+
+A rule such as `out tls to example.com:443` or `out tls to *.example.com:443` refuses a connection whose TLS hello has the extension `encrypted_client_hello`.
+That extension can hold a second name, which `sealab-tether` cannot read and the server can act on.
+The fact of the refusal has the reason `encrypted-hello`, and `sealab task output --tether TASK` prints it.
+A rule `out tls to public:443` does not look at the name, and does not change.
+
+### Do
+
+Look for a program in a task that sends the extension: a browser does, also when it does not use it, and nobody can tell the two apart.
+Give the realm of such a program a rule that states no name, such as `out tls to public:443`, which permits each public address on that port, or turn the extension off in the program.
+
+### Going back
+
+An older `sealab-tether` takes such a hello, and checks only the name that stands in the open.
 
 ## 2026-12-26: `/sys/version` says which build the Linker is
 

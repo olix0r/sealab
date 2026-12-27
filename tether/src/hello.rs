@@ -5,6 +5,10 @@
 
 use crate::name::Name;
 
+/// The extension `encrypted_client_hello`. It can hold a second ClientHello
+/// with a server name of its own, which only the server can read.
+const ENCRYPTED_CLIENT_HELLO: usize = 0xfe0d;
+
 /// The gate looks at no more than this many first bytes.
 pub const MAX: usize = 16 * 1024;
 
@@ -14,6 +18,9 @@ pub enum Found {
     Name(Name),
     /// A whole ClientHello with no server name.
     NoName,
+    /// A whole ClientHello with `encrypted_client_hello`, and with the server
+    /// name that stands in the open, when it has one.
+    Encrypted(Option<Name>),
     /// These bytes start no ClientHello that the walker accepts.
     NotHello,
     /// A ClientHello may follow from more bytes.
@@ -113,6 +120,7 @@ fn walk(body: &[u8]) -> Option<Found> {
         return None;
     }
     let mut found = None;
+    let mut encrypted = false;
     while !extensions.is_empty() {
         let kind = extensions.u16()?;
         let len = extensions.u16()?;
@@ -123,8 +131,13 @@ fn walk(body: &[u8]) -> Option<Found> {
             }
             found = Some(server_name(data)?);
         }
+        encrypted |= kind == ENCRYPTED_CLIENT_HELLO;
     }
-    Some(found.map_or(Found::NoName, Found::Name))
+    Some(match found {
+        name if encrypted => Found::Encrypted(name),
+        Some(name) => Found::Name(name),
+        None => Found::NoName,
+    })
 }
 
 /// Reads the extension `server_name`: a list with one name of type `host_name`.
@@ -199,6 +212,13 @@ pub mod tests {
         let versions = [&[0u8, 43][..], &len16(&[2, 3, 4])].concat();
         let extensions = [padding, sni_extension(name.as_bytes()), versions].concat();
         record(&handshake(&body(Some(&extensions))))
+    }
+
+    /// A ClientHello with `encrypted_client_hello`, and with `name` in the open.
+    pub fn ech_hello(name: Option<&str>) -> Vec<u8> {
+        let ech = [&[0xfeu8, 0x0d][..], &len16(&[0; 40])].concat();
+        let named = name.map_or_else(Vec::new, |name| sni_extension(name.as_bytes()));
+        record(&handshake(&body(Some(&[ech, named].concat()))))
     }
 
     fn name(text: &str) -> Found {

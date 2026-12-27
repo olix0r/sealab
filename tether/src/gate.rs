@@ -190,6 +190,7 @@ fn look(stream: &TcpStream) -> (Hello, u32) {
             match hello::find(&buf[..len]) {
                 Found::Name(name) => return (Hello::Name(name), looks),
                 Found::NoName => return (Hello::NoName, looks),
+                Found::Encrypted(name) => return (Hello::Encrypted(name), looks),
                 Found::NotHello => return (Hello::Absent, looks),
                 Found::More if len == buf.len() => return (Hello::Absent, looks),
                 Found::More => {}
@@ -929,6 +930,40 @@ mod tests {
         });
         assert_eq!(read_hello(&accepted), Hello::Absent);
         drop(writer.join().unwrap());
+    }
+
+    #[test]
+    fn a_rule_by_name_refuses_an_encrypted_hello() {
+        use crate::allow::Set;
+        use crate::decide::{decide, tests::Model, Opening, Transport, Verdict};
+        let opening = Opening {
+            transport: Transport::Tcp,
+            addr: "1.1.1.1".parse().unwrap(),
+            port: 443,
+        };
+        for named in [Some("a.ex.test"), None] {
+            let (mut task, accepted) = pair();
+            task.write_all(&crate::hello::tests::ech_hello(named)).unwrap();
+            let found = read_hello(&accepted);
+            let says =
+                |set: &str| decide(&Set::parse(set).unwrap(), &opening, Some(&found), &Model);
+            for set in ["out tls to a.ex.test:443", "out tls to *.ex.test:443"] {
+                let verdict = says(set);
+                assert!(
+                    matches!(verdict, Verdict::Refuse(why) if why.text() == "encrypted-hello"),
+                    "{set} {named:?}: {verdict:?}"
+                );
+            }
+            // A rule that states no name does not look at it.
+            for set in ["out tls to public:443", "out tls to 1.1.1.0/24:443"] {
+                let verdict = says(set);
+                assert!(
+                    matches!(&verdict, Verdict::Open { name, .. }
+                        if name.as_ref().map(|n| n.as_str()) == named),
+                    "{set} {named:?}: {verdict:?}"
+                );
+            }
+        }
     }
 
     /// A gate over plain sockets of loopback, with a true opener and resolver behind.

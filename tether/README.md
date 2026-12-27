@@ -111,7 +111,7 @@ Allowances add up. Put a semicolon between them in one `--allow`, or give `--all
 
 | Allowance | What it permits |
 |---|---|
-| `out tls to example.com:443` | TLS to that name on port 443, and the lookup of the name. The connection must start with a TLS hello that names `example.com`. |
+| `out tls to example.com:443` | TLS to that name on port 443, and the lookup of the name. The connection must start with a TLS hello that names `example.com` and has no `encrypted_client_hello`. |
 | `out tls to *.example.com:443` | The same for each name below `example.com`. |
 | `out tls to public:443` | TLS to any public address on port 443, and the lookup of any name. Plain HTTP on that port is refused. |
 | `out tcp to 10.0.0.0/8:5432` | TCP to each address of the prefix, on that port. sealab-tether does not look at the bytes. |
@@ -122,6 +122,7 @@ Allowances add up. Put a semicolon between them in one `--allow`, or give `--all
 
 - **Where** is a name, `public`, `host`, or a prefix such as `192.168.0.0/16` or `[fd00::]/8`.
 - `public` is every address except the private, loopback and other special ranges, which `sealab-tether ranges` prints. Only a prefix reaches a private address, and only `host` reaches your own machine.
+- An allowance by name refuses a TLS hello with the extension `encrypted_client_hello` (ECH): it can hold a second name, which sealab-tether cannot read and the server can act on. A browser sends the extension also when it does not use it, and nobody can tell the two apart. So such a browser needs an allowance that states no name, such as `out tls to public:443`, or has the extension turned off.
 - **Ports** are one port or a range, such as `8000-8999`. The port is always written.
 - An `in` allowance claims its port of your machine for one container. A second container that claims the same port does not start.
 - sealab-tether binds a claimed port on every address of your machine, so another machine on your network sees that the port is open. Only a peer that the allowance names reaches the container; sealab-tether resets each other peer before it reads a byte. A firewall of your machine applies as it does to any program.
@@ -151,7 +152,9 @@ In short: no second network, no capability over the network, namespaces of its o
 
 - It carries TCP and UDP of IPv4 and IPv6. `ping` and every other protocol fail.
 - It has no DNS over TCP. A DNS answer that does not fit in one datagram is a failure.
-- It does not look into TLS. Under an allowance by name, what the provider serves behind that name is outside the wall.
+- It does not look into TLS. So an allowance by name can never promise which site answers: a server that answers for several names can still be asked for another one inside the connection, by the HTTP header `Host`.
+- It reads the first TLS hello of a connection alone. A server can ask for a second one (`HelloRetryRequest`), and sealab-tether does not read the name in that one.
+- QUIC runs over UDP, so an allowance for it is `udp`. `udp` to a name checks the address alone.
 - One process of sealab-tether, the opener, decides and opens each connection on the network of your machine. If an attacker took over that process, it could send UDP anywhere and TCP to any address on the ports of your allowances. `rfcs/0002-the-island.md`, "The wall behind", says what holds then and what does not.
 - It does not stop two containers that work together. sealab-tether holds the network, and its seccomp profile closes the other socket families and the kernel's keyring. Two containers on one kernel can still pass bytes to each other in other ways, for example by locks on a device file that both hold. So a container with no allowance and a container with one are not walled from each other when both run hostile code.
 - Containers of one user of your machine share one limit of the kernel. A container that fills its limit of open files can stop the start of your next container. Rootless podman has this with any network.

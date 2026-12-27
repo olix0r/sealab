@@ -146,6 +146,8 @@ hello from the container
 - The host's user needs room for the threads of an island: see "The threads of each process".
 - The gate's listener holds 4,096 connections that wait for the gate's `accept`. The accepted socket passes to the opener with the gate's first record of the connection. The opener reads no byte of it, and closes it with a refusal. The gate keeps its own descriptor of the socket for the look at a ClientHello and for the alert of a refusal, and closes it at the opener's word.
 - Under `out tls`, the first bytes of a connection are a whole ClientHello with one server name or none, or the connection is refused with the `why` `no-hello`. A server name that is no name refuses it too, such as an address, or a name with a final dot: RFC 6066 permits none, and a server can take it for another name. A client removes the dot itself, as `curl` does.
+- An allowance by name refuses a ClientHello with the extension `encrypted_client_hello` (0xfe0d), also when its server name matches, with the `why` `encrypted-hello`. The extension can hold a second ClientHello with a name of its own, which sealab-tether cannot read. A browser sends it with random bytes when it does not use it, and nobody can tell the two apart: such a browser needs an allowance that states no name. An allowance to a place, such as `out tls to public:443`, does not look at the name or at the extension.
+- An allowance by name can never promise which site answers. A server that answers for several names can still be asked for another one inside the connection, by the HTTP header `Host`. The gate reads the first ClientHello alone, and not the one that follows a HelloRetryRequest. `udp` to a name, which QUIC uses, checks the address alone.
 
 ### The threads of each process
 
