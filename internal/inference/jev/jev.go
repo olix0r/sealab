@@ -5,7 +5,6 @@
 package jev
 
 import (
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -73,13 +72,5 @@ func Provider() inference.Provider {
 // documents give for 400 and 422: one object whose member detail holds the
 // message.
 func writeError(w http.ResponseWriter, f inference.Failure) int64 {
-	var e struct {
-		Detail string `json:"detail"`
-	}
-	e.Detail = f.Message
-	body, _ := json.Marshal(e)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(f.Status)
-	n, _ := w.Write(append(body, '\n'))
-	return int64(n)
+	return inference.WriteJSON(w, f.Status, map[string]string{"detail": f.Message})
 }

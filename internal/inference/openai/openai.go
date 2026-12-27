@@ -316,11 +316,7 @@ func writeError(w http.ResponseWriter, f inference.Failure) int64 {
 	var e apiError
 	e.Error.Message = f.Message
 	e.Error.Type = errorType(f.Status)
-	body, _ := json.Marshal(e)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(f.Status)
-	n, _ := w.Write(append(body, '\n'))
-	return int64(n)
+	return inference.WriteJSON(w, f.Status, e)
 }
 
 // accountHeaders are the headers by which a caller selects the account that a

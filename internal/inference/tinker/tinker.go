@@ -309,9 +309,5 @@ func stale(status int, h http.Header) bool {
 // no error form of its own; this one is the form of the other providers of a
 // service that have no better.
 func writeError(w http.ResponseWriter, f inference.Failure) int64 {
-	body, _ := json.Marshal(map[string]string{"detail": f.Message})
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(f.Status)
-	n, _ := w.Write(append(body, '\n'))
-	return int64(n)
+	return inference.WriteJSON(w, f.Status, map[string]string{"detail": f.Message})
 }

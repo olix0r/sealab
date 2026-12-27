@@ -13,7 +13,6 @@ package anthropic
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -229,16 +228,11 @@ func writeError(w http.ResponseWriter, f inference.Failure) int64 {
 	e.Type = "error"
 	e.Error.Type = errorType(f.Status)
 	e.Error.Message = f.Message
-	body, _ := json.Marshal(e)
-	h := w.Header()
 	switch f.Retry {
 	case inference.RetryLater:
-		h.Set("X-Should-Retry", "true")
+		w.Header().Set("X-Should-Retry", "true")
 	case inference.RetryNever:
-		h.Set("X-Should-Retry", "false")
+		w.Header().Set("X-Should-Retry", "false")
 	}
-	h.Set("Content-Type", "application/json")
-	w.WriteHeader(f.Status)
-	n, _ := w.Write(append(body, '\n'))
-	return int64(n)
+	return inference.WriteJSON(w, f.Status, e)
 }

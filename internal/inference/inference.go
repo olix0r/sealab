@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1211,6 +1212,16 @@ func (s *Service) failure(w http.ResponseWriter, f Failure, header http.Header) 
 		h[name] = values
 	}
 	return s.provider.WriteError(w, f)
+}
+
+// WriteJSON answers with status and v as one line of JSON, and returns the
+// number of bytes of the body. A provider writes its error with it.
+func WriteJSON(w http.ResponseWriter, status int, v any) int64 {
+	body, _ := json.Marshal(v)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	n, _ := w.Write(append(body, '\n'))
+	return int64(n)
 }
 
 // upBody is the client's body as the transport reads it.
