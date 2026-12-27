@@ -41,8 +41,8 @@ func text(value map[string]any) string {
 }
 
 // number reads a 64-bit integer of OTLP as JSON, which is a number or the
-// text of one.
-func number(v any) int64 {
+// text of one. It is 0 and false for anything else.
+func number(v any) (int64, bool) {
 	var s string
 	switch v := v.(type) {
 	case json.Number:
@@ -52,9 +52,9 @@ func number(v any) int64 {
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	return n
+	return n, true
 }
 
 // A model call's row stays after its export is gone, so each member of it
@@ -103,15 +103,8 @@ func factOf(kv map[string]any) (service.Fact, bool) {
 	value := object(kv["value"])
 	text, ok := value["stringValue"].(string)
 	if !ok {
-		var s string
-		switch v := value["intValue"].(type) {
-		case json.Number:
-			s = v.String()
-		case string:
-			s = v
-		}
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
+		n, ok := number(value["intValue"])
+		if !ok {
 			return service.Fact{}, false
 		}
 		text = strconv.FormatInt(n, 10)
@@ -237,9 +230,9 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 				}
 				name, _ := sp["name"].(string)
 				t.name = cut(name, maxSpanName)
-				if start := number(sp["startTimeUnixNano"]); start > 0 {
+				if start, _ := number(sp["startTimeUnixNano"]); start > 0 {
 					t.start = start
-					if end := number(sp["endTimeUnixNano"]); end > start {
+					if end, _ := number(sp["endTimeUnixNano"]); end > start {
 						t.duration = end - start
 					}
 				}
@@ -303,7 +296,7 @@ func startSpans(sig signal, resources []any, at int64) []tracedSpan {
 				if t.spanID, ok = hexID(rec["spanId"], 16); !ok {
 					continue
 				}
-				if start := number(rec["timeUnixNano"]); start > 0 {
+				if start, _ := number(rec["timeUnixNano"]); start > 0 {
 					t.start = start
 				}
 				for _, kv := range members(rec, "attributes") {
