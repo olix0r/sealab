@@ -27,6 +27,7 @@ The examples of "A task's end" use the realm `daftpunk` of `docs/reference/realm
 
 Every task runs in a realm that is named.
 The host holds at most 128 live realms, daemons and tasks together by default, so a `realm new` or a `task run` can answer `unavailable` for load outside your realm (see `docs/reference/host.md`, "The caps of the Linker").
+A realm can have a bound of its own, `live_max`, on what lives in it and below it, and a start past it gets `unavailable` too.
 On the host, `task run` needs `--realm`.
 Inside a realm, a task with no `--realm` runs in the realm that the caller is in: it is directly below the caller, holds the caller's services as the caller holds them now, and ends when the caller ends.
 A task with `--realm` belongs to that realm, whoever ran it: it holds that realm's services, the limits of that realm bind it, and, with `--detach`, it does not end when the task that ran it ends.

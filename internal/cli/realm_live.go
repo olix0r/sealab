@@ -76,7 +76,7 @@ func stated(r *realmOut) statedRealm {
 	out := statedRealm{
 		members: members{
 			Bind: map[string]string{}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{}, Tethers: map[string]string{},
-			Attrs: r.Attrs, Env: r.Env, Workdir: r.Workdir, MemoryMax: r.MemoryMax, ProcessesMax: r.ProcessesMax, CPUMax: r.CPUMax,
+			Attrs: r.Attrs, Env: r.Env, Workdir: r.Workdir, MemoryMax: r.MemoryMax, ProcessesMax: r.ProcessesMax, CPUMax: r.CPUMax, LiveMax: r.LiveMax,
 		},
 		Daemons: map[string]daemonMembers{},
 	}

@@ -308,7 +308,7 @@ func (l *Linker) startDaemonTask(d *child) {
 	if len(d.rec.Serve) > 0 {
 		begin = l.serving(begin)
 	}
-	_, err := l.runIn(ctx, d, in, begin)
+	_, err := l.runIn(ctx, nil, d, in, begin)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || d.closing {
@@ -584,7 +584,7 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, in daemonNewInput
 		rec.Cron, rec.CronSince = sched.String(), l.clock.Now()
 	}
 	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: x, rec: rec, part: in.Name, held: x.held, served: make(chan struct{}), run: run}
-	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
+	if _, err := l.launch(ctx, caller, c, nil, func(ctx context.Context) error {
 		return l.runner.Make(ctx, x.realmPath(), runner.MakeInput{ID: id, Label: &in.Name})
 	}); err != nil {
 		return daemonOutput{}, err

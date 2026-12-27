@@ -255,7 +255,8 @@ type Config struct {
 	Log *slog.Logger
 	// MaxRealms caps the live realms and tasks, below the root: the realms,
 	// the tasks that are starting or running, the starts in flight, and
-	// what is being removed or stopped and has not landed. MaxStarts caps
+	// what is being removed or stopped and has not landed. It is the bound of
+	// the root: a realm's own is its record's LiveMax. MaxStarts caps
 	// the starts in flight. MaxEnded bounds the ended tasks. Zero means
 	// DefaultMaxRealms, DefaultMaxStarts and DefaultMaxEnded.
 	MaxRealms int
@@ -404,8 +405,8 @@ type Linker struct {
 	// one that it restores.
 	realms map[string]*child
 	// launching holds each realm and task whose New or Run passed the caps
-	// and has not yet entered realms or failed: the starts in flight. A name
-	// and a label are unique among those in realms and those here.
+	// and the bounds and has not yet entered realms or failed: the starts in
+	// flight. A name and a label are unique among those in realms and those here.
 	launching map[*child]bool
 	// above holds each id that a record names above it and that has no
 	// record, as the last restore found them. freeID draws none of them: a
@@ -417,7 +418,7 @@ type Linker struct {
 	// lives until the Runner's stop lands, which takes the grace period for
 	// a task that ignores SIGTERM. The cap counts it until then, or a maker
 	// could hold more tasks than the cap by removing realms and making new
-	// ones.
+	// ones. countClosingLocked changes it.
 	closing int
 	// removing holds each task that was live when its removal began and whose
 	// removal has not landed. See liveTasksLocked.
@@ -495,6 +496,9 @@ type child struct {
 	// A removal takes it out of Linker.realms and counts it in
 	// Linker.closing instead, so it counts once.
 	stopPending bool
+	// closingBelow is the part of Linker.closing that is below this child,
+	// guarded by Linker.mu. A bound of a realm counts it.
+	closingBelow int
 	// run is a daemon's own state, which the Linker does not record. It is nil
 	// for a realm and a task.
 	run *daemonRun

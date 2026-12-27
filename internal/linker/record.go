@@ -171,6 +171,10 @@ type record struct {
 	MemoryMax    uint64 `json:"memory_max,omitempty"`
 	ProcessesMax uint64 `json:"processes_max,omitempty"`
 	CPUMax       uint64 `json:"cpu_max,omitempty"`
+	// LiveMax is a realm's bound on the live realms and tasks below it, the
+	// same in form. The Linker reads it at each start (checkLiveLocked). The
+	// Runner does not get it.
+	LiveMax uint64 `json:"live_max,omitempty"`
 	// Owned are the names of the volumes that a realm owns, sorted. The
 	// Runner holds the volumes, and a restore asks it nothing of them. A
 	// change puts a new slice in place, under Linker.mu, after the record
@@ -536,7 +540,7 @@ func (l *Linker) restore() error {
 	held := false
 	var (
 		below func(id string) []string
-		end   func(r record, reason string)
+		end   func(r record, parent *child, reason string)
 		hold  func(r record, reason string, attrs ...any)
 	)
 	// disputed returns the Runner's task of r when it lists it below
@@ -605,7 +609,7 @@ func (l *Linker) restore() error {
 	// end removes the realm or the task of r, which a record states the
 	// removal of, its own or one above it, and everything below it. One
 	// that is disputed is held instead.
-	end = func(r record, reason string) {
+	end = func(r record, parent *child, reason string) {
 		if run, ok := disputed(r); ok {
 			hold(r, reasonParent, slog.String("runner_parent", run.Parent))
 			return
@@ -622,12 +626,12 @@ func (l *Linker) restore() error {
 			l.recordClose(r)
 			l.removeRealmDir(r.ID, r.Label, reason)
 		}
-		job := &closeJob{id: r.ID, label: r.Label, below: below(r.ID)}
+		job := &closeJob{id: r.ID, label: r.Label, parent: parent, below: below(r.ID)}
 		// Each counts toward the cap until the removal lands, an ended
 		// task too.
 		job.counted = 1 + len(job.below)
 		l.mu.Lock()
-		l.closing += job.counted
+		l.countClosingLocked(job.parent, job.counted)
 		l.mu.Unlock()
 		l.retry(job, 0)
 	}
@@ -656,7 +660,7 @@ func (l *Linker) restore() error {
 			continue
 		}
 		if r.Closing {
-			end(r, "")
+			end(r, it.parent, "")
 			continue
 		}
 		run, listed := runs[r.ID]
@@ -689,7 +693,7 @@ func (l *Linker) restore() error {
 		l.mu.Unlock()
 		switch {
 		case c == nil && removed:
-			end(r, reason)
+			end(r, it.parent, reason)
 			continue
 		case c == nil:
 			hold(r, reason)
@@ -982,7 +986,8 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		slog.Any("attrs", r.Attrs),
 		slog.Uint64("memory_max", r.MemoryMax),
 		slog.Uint64("processes_max", r.ProcessesMax),
-		slog.Uint64("cpu_max", r.CPUMax))
+		slog.Uint64("cpu_max", r.CPUMax),
+		slog.Uint64("live_max", r.LiveMax))
 	return c, "", nil
 }
 

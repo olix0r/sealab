@@ -34,6 +34,8 @@ const realmOptions = `  --env KEY=VALUE                   an environment variabl
                                     tasks together
   --cpus N                          a bound on CPU for all tasks together, in
                                     cores (4, 0.5)
+  --live N                          a bound on the live realms and tasks in
+                                    the realm and below it
   --json                            print the result as JSON
   -h, --help                        print this help
 
@@ -269,9 +271,10 @@ in order: one keeps it when a later one fails. --exact takes one NAME. Each
 option sets what it names. A change that adds names, images, networks, devices,
 attributes and tethers is taken at any time, but for a name above or below
 another one of the realm. So is one that leads a word to the same thing of the
-host. Any other is refused while a task runs or a daemon is not stopped, at or
-below the realm, or when a realm below loses what it holds. With no NAME, it
-adds a name to the task's realm, or to the root on the host: SOURCE is
+host. So is a change of --live. Any other is refused while a task runs or a
+daemon is not stopped, at or below the realm, or when a realm below loses what
+it holds. With no NAME, it adds a name to the task's realm, or to the root on
+the host: SOURCE is
 REALM/.../NAME2, a path down to a realm that serves NAME2. NAME2 may be a set. A
 local path reads no bind. In a task it takes only --bind and --exact, and
 --exact takes only such names away. With NAME, the path starts below NAME.
@@ -284,6 +287,7 @@ stopped, in a realm that holds it. --exact drops the rest. So --exact with only
 Examples:
   sealab realm bind team --cpus 12
   sealab realm bind team blog --cpus 2
+  sealab realm bind team --live 32
   sealab realm bind team --bind search=team.search
   sealab realm bind team --image base
   sealab realm bind team --exact --bind git=git.sealab --cpus 12

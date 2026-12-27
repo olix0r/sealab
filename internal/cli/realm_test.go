@@ -54,11 +54,11 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 	}
 	out := h.must(t, "realm", "new", "daftpunk", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task", "--memory", "1G", "--image", "runs")
 	wantLines(t, "realm new", out,
-		`realm   daftpunk`, `id      [a-z0-9]{8}`, `limits  memory 1G, processes 512, cpus -`,
+		`realm   daftpunk`, `id      [a-z0-9]{8}`, `limits  memory 1G, processes 512, cpus -, live -`,
 		`SERVICE +PROTOCOL +SOURCE`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`, `/sys/task +sealab\.olix0r\.net/task/v1 +/sys/task`)
 	wantAbsent(t, "realm new", out, "run a task in it", "LEADS TO")
 	out = h.must(t, "realm", "new", "daftpunk/helper", "--bind", "anthropic", "--processes", "128", "--image", "runs")
-	wantLines(t, "realm new below", out, `realm   daftpunk/helper`, `limits  memory -, processes 128, cpus -`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
+	wantLines(t, "realm new below", out, `realm   daftpunk/helper`, `limits  memory -, processes 128, cpus -, live -`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
 
 	out = h.must(t, "realm", "list")
 	wantLines(t, "realm list", out, `REALM +ID +HOLDS +RUNNING +ENDED`,
@@ -74,7 +74,7 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 
 	id := h.task(t, "daftpunk", "--label", "build")
 	out = h.must(t, "realm", "show", "daftpunk")
-	wantLines(t, "realm show", out, `realm   daftpunk`, `limits  memory 1G, processes 512, cpus -`, `/other +example\.org/other/v1 +/team\.other`,
+	wantLines(t, "realm show", out, `realm   daftpunk`, `limits  memory 1G, processes 512, cpus -, live -`, `/other +example\.org/other/v1 +/team\.other`,
 		`TASK +LABEL +IMAGE +STATE +STATUS`, id+` +build +runs +running +-`)
 	// A name whose service does not answer is marked.
 	stopOther()
@@ -190,7 +190,7 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 		t.Fatalf("realm show inside: exit %d, %s", code, errb)
 	}
 	wantLines(t, "realm show inside", out, `realm   daftpunk`, `task    `+id,
-		`limits  memory 1G, processes 512, cpus -`,
+		`limits  memory 1G, processes 512, cpus -, live -`,
 		`SERVICE +PROTOCOL`, `/anthropic +anthropic\.com/messages/v1`, `/sys/realm +sealab\.olix0r\.net/realm/v1`, `/sys/task +sealab\.olix0r\.net/task/v1`)
 	wantAbsent(t, "realm show inside", out, "you are in", "which you are", "the least of yours", "how to call a name")
 	if regexp.MustCompile(`PROTOCOL +SOURCE`).MatchString(out) {
@@ -222,7 +222,7 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 	}
 	// A realm made inside a realm belongs to it, and has no limit of its
 	// own.
-	wantLines(t, "realm new inside", out, `realm   helper`, `limits  memory -, processes -, cpus -`, `/anthropic +anthropic\.com/messages/v1 +/anthropic`)
+	wantLines(t, "realm new inside", out, `realm   helper`, `limits  memory -, processes -, cpus -, live -`, `/anthropic +anthropic\.com/messages/v1 +/anthropic`)
 	wantAbsent(t, "realm new inside", out, "It belongs to", "run a task in it")
 	// The maker of daftpunk sees it as daftpunk/helper.
 	if out := h.must(t, "realm", "list"); !strings.Contains(out, "daftpunk/helper") {
@@ -255,7 +255,7 @@ func TestRealmShowInsideGivesTheLeastCPUBound(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("realm show inside: exit %d, %s", code, errb)
 	}
-	wantLines(t, "realm show inside", out, `limits  memory [^,]+, processes [^,]+, cpus 1$`)
+	wantLines(t, "realm show inside", out, `limits  memory [^,]+, processes [^,]+, cpus 1, live -`)
 	_, out, _ = h.in(id, "realm", "show", "--json")
 	if !strings.Contains(out, `"cpu_max":1000`) {
 		t.Errorf("realm show --json inside lacks cpu_max 1000: %s", out)
@@ -332,7 +332,7 @@ var realmRefusals = []refusal{
 		"  sealab realm new [options] NAME\n"},
 	{[]string{"realm", "new", "x", "--name", "y"}, `invalid_argument: "--name" is not a flag of "sealab realm new"; the name is the argument NAME`,
 		"  sealab realm new [options] NAME\n"},
-	{[]string{"realm", "bind", "daftpunk"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --attr, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`,
+	{[]string{"realm", "bind", "daftpunk"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --attr, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus, --live or --exact`,
 		"  sealab realm bind [options] [NAME]...\n"},
 	{[]string{"realm", "show", "a", "--realm", "b"}, `invalid_argument: NAME is "a" and --realm is "b"; name one realm`,
 		"  sealab realm show [options] [NAME]...\n"},

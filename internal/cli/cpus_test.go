@@ -23,7 +23,7 @@ func TestCPUsMapsToCPUMaxAndPrintsAsCores(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &got); err != nil || got.CPUMax != c.max {
 			t.Errorf("--cpus %s sent cpu_max %d (%v), want %d", c.value, got.CPUMax, err, c.max)
 		}
-		wantLines(t, "realm show "+name, h.must(t, "realm", "show", name), `limits  memory 2G, processes 512, cpus `+strings.ReplaceAll(c.shown, ".", `\.`))
+		wantLines(t, "realm show "+name, h.must(t, "realm", "show", name), `limits  memory 2G, processes 512, cpus `+strings.ReplaceAll(c.shown, ".", `\.`)+`, live -`)
 	}
 }
 

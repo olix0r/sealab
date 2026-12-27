@@ -258,7 +258,7 @@ func TestARunThatArrivesWhileItsRealmGoesIsRefused(t *testing.T) {
 	n := len(fr.started())
 	cc := &child{id: newID(), parent: c, rec: record{ID: "t"}, held: c.held, served: make(chan struct{})}
 	cc.dir = filepath.Join(l.dir, cc.id)
-	if _, err := l.launch(context.Background(), cc, nil, func(context.Context) error { return nil }); err == nil {
+	if _, err := l.launch(context.Background(), nil, cc, nil, func(context.Context) error { return nil }); err == nil {
 		t.Fatal("a Run below a realm that goes succeeded")
 	} else if e, ok := err.(*service.Error); !ok || e.Code != service.Unavailable {
 		t.Fatalf("a Run below a realm that goes: %v", err)
@@ -553,7 +553,7 @@ func TestATaskThatStopsCountsTowardTheCapUntilItsStopLandsAndAnEndedOneDoesNot(t
 	waitFor(t, func() bool {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		return l.liveCountLocked() == 1
+		return l.liveCountLocked(nil) == 1
 	})
 	spawnIn(t, root, `{"realm":"n","image":"img"}`)
 }

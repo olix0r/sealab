@@ -43,7 +43,7 @@ import (
 // volume (internal/front), with the
 // places of the records as the harnesses choose them, and what the
 // lines of a success leave out: the limits of a task's "realm show" (the
-// descriptions of memory_max, processes_max and cpu_max in services.go of
+// descriptions of memory_max, processes_max, cpu_max and live_max in services.go of
 // internal/linker), the stop that has not landed (removeOutput.Done and
 // stopOutput.Done in services.go of internal/linker), and the owner of a realm
 // that a task makes.
@@ -178,7 +178,7 @@ A top-level realm takes the root's: on the host, `+"`sealab realm bind --image W
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
-`+"`sealab realm bind REALM`"+` adds service names, attributes and words, or keeps a word's source, at any time.
+`+"`sealab realm bind REALM`"+` adds service names, attributes and words, keeps a word's source, or changes `+"`--live`"+`, at any time.
 Nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below.
 `+"`--exact`"+` replaces.
 Without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+` adds, and `+"`--exact`"+` replaces.
@@ -186,7 +186,7 @@ Without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+` adds, an
 `+"`sealab realm apply FILE`"+` applies JSON, exact in stated realms; `+"`--replace`"+` replaces daemons; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
-The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
+The working directory is absolute, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
 A top-level realm defaults to 2G memory, 512 processes; a nested one has none unless given, and counts against each above.
 Set `+"`--memory`"+`, `+"`--processes`"+` and `+"`--cpus`"+`.
 

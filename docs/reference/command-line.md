@@ -27,7 +27,7 @@ $ sealab realm new daftpunk --bind /model/anthropic=/main.anthropic --bind /sys/
     --image base --image agent
 realm   daftpunk
 id      8azi3trx
-limits  memory 2G, processes 512, cpus -
+limits  memory 2G, processes 512, cpus -, live -
 
 SERVICE           PROTOCOL                   SOURCE
 /model/anthropic  anthropic.com/messages/v1  /main.anthropic

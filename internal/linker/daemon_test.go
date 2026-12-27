@@ -976,7 +976,7 @@ func TestADaemonsTaskBelowTheGreatestDepthIsRefused(t *testing.T) {
 		}
 	}
 	d.l.mu.Unlock()
-	_, err := d.l.runIn(context.Background(), daemon, runInput{Image: "img"}, d.l.runner.Start)
+	_, err := d.l.runIn(context.Background(), nil, daemon, runInput{Image: "img"}, d.l.runner.Start)
 	want := "the task would be " + strconv.Itoa(runner.MaxDepth+1) + " levels below the root, and the greatest depth is " + strconv.Itoa(runner.MaxDepth)
 	if e, ok := err.(*service.Error); !ok || e.Code != service.InvalidArgument || e.Message != want {
 		t.Fatalf("runIn: %v, want invalid_argument %q", err, want)

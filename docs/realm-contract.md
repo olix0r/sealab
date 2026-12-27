@@ -730,8 +730,19 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A value above the host's count of cores is taken.
   The least bound on a path binds.
   Each task's container gets the least `cpu_max` of its realm and of each realm above it, so a program in the task reads that bound in its own `cpu.max`. A task with no bound on its path reads `max`.
+- `New` and `Bind` also take `live_max`, a bound on the live realms and tasks in the realm and below it.
+  It counts what the cap of the host counts ("The caps"): each realm below, each daemon, each task that is starting or running, each start in flight, and what a removal or a stop holds until it lands.
+  The realm itself does not count toward its own bound, and an ended task that stays does not count.
+  No realm gets a default, at any level: a realm that names none has no bound of its own.
+  0 is as if it were absent.
+  The least bound on a path binds, and a start passes no bound of any realm above it.
+  A `New`, a `NewDaemon`, a `Run` or a `Spawn` that would pass one gets `unavailable`, and so does a start of a daemon's task, which the daemon tries again after a wait.
+  The message says that a bound on live realms and tasks is reached.
+  It names the realm that has the bound only to the host, and to a task in that realm or in a realm above it.
+  A `Bind` that sets a bound below what lives now is taken and stops nothing: each start is refused until the count is below the bound.
+  The Runner does not get the bound.
 - A `Bind` without `exact` sets each limit that is above 0 and leaves the others: it cannot clear a limit. With `exact`, the limits are those of `New` with the same members, with its defaults.
-  The Runner sets a changed limit on the realm's slice, which exists: the realm's own tasks, and each task below, are bound by it from then on.
+  The Runner sets a changed `memory_max`, `processes_max` or `cpu_max` on the realm's slice, which exists: the realm's own tasks, and each task below, are bound by it from then on.
 - `Spawn` takes no limit, and a task has none of its own: the limits of its realm and of each realm above it bind it. A task in a realm of 4 GiB has 4 GiB.
   Every task has a memory limit above it, because every realm directly below the root has one.
 
@@ -797,7 +808,7 @@ These have no `given`:
 ## A change of a realm
 
 `/sys/realm/Bind` changes a realm in place.
-It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max` and `cpu_max`, and `attrs`, and the member `exact`.
+It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max` and `live_max`, and `attrs`, and the member `exact`.
 It takes the member `unbind` too, alone or with `realm`, and "A removal from a realm" gives the rules of such a call.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 
@@ -806,6 +817,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A longer bind of a tether that takes a path from a shorter one adds no path, unless the text is the same.
   So is a call that gives a word another source that leads to the same image, network or device of the host: it changes nothing for the realm, for a realm below it or for a task.
   So is a call that gives a path of a tether another source with the same text.
+  A change of `live_max` is taken at any time too, alone or with such changes: it stops nothing.
   A call that changes nothing is no error.
 - A bind whose left side is above or below another left side of the realm changes where a path leads.
   A call that adds one is refused while a task runs or starts, or a daemon is not stopped, in the realm, or in a realm below that reaches the path.
@@ -868,14 +880,14 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 - A `Bind` that names a realm, with `exact`, drops an inward name that it does not give only when its path leads to no name that its last realm serves now and to no realm, and no realm directly below holds the name.
   An inward name with the empty target is dropped only when no daemon or task of the realm serves the name and no realm directly below holds it.
   Otherwise the inward name stays, so an `exact` that changes only a limit keeps each inward name that a realm below holds.
-- A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
+- A call that changes `memory_max`, `processes_max` or `cpu_max` sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
   When the Runner refuses, when the second check refuses or finds other limits, or when the record cannot be written, the Linker sets the limits of the record on the slice again, and answers the Runner's error, the refusal, `unavailable` when the second check finds other limits, or `internal`.
   When it cannot set them again, the slice holds the new limits and the record the old ones, and the log says so.
   A Linker that ends before the record is written leaves them so too.
   A restore calls `Limit` with the limits of the record for each realm that the Runner lists.
   A `Limit` that fails there is logged, and the realm is restored.
-  While one such call is at work, from the Runner's `Limit` to its answer, another call that changes a limit of the same realm answers `unavailable`, and nothing changes.
-  A call that changes no limit is taken meanwhile.
+  While one such call is at work, from the Runner's `Limit` to its answer, another call that changes one of these three limits of the same realm answers `unavailable`, and nothing changes.
+  A call that changes none of the three is taken meanwhile.
 - A `Bind` is recorded before it answers. One that cannot be recorded answers `internal`, and nothing changes.
   Once a `Bind` is recorded, it answers with no error, and a protocol or a task that cannot be read then is not in the answer; for a `Bind` with no `realm`, neither are the names and the volumes that cannot be listed then.
 
@@ -929,9 +941,10 @@ A removal asks the Runner nothing.
 
 - The Linker caps the live realms and tasks: the realms, the daemons, the tasks that are starting or running, the starts in flight, and what a removal or a stop holds until it lands, an ended task's removal included.
   A `New`, a `NewDaemon`, a `Run` or a `Spawn` that would pass the cap gets `unavailable`, and so does one that would pass the cap on starts in flight.
-- The caps are the host's: a realm does not hold its own.
-  By default they are 128 live realms and tasks and 8 starts in flight, and `sealab linker` takes `--max-realms` and `--max-starts` for other values.
-  One realm can use them all, so a refusal tells a caller about load outside its scope.
+- The caps are the host's, and the cap on live realms and tasks is the bound of the root.
+  A realm can have a bound of its own on the live realms and tasks below it: `live_max` ("A realm's limits").
+  By default the caps are 128 live realms and tasks and 8 starts in flight, and `sealab linker` takes `--max-realms` and `--max-starts` for other values.
+  A realm with no bound on its path can use them all, so a refusal tells a caller about load outside its scope.
 - An ended task that stays counts toward its own bound ("A task's end").
 
 ## What a realm can learn about names
@@ -1431,7 +1444,7 @@ The description of an endpoint says which format the body and the answer have.
 The answer to `GET /` explains the realm in one request. It is a JSON object with these members:
 
 - `about`: prose that says how to call this socket. A client that knows only HTTP can go on from it.
-- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max` and `cpu_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none. `attrs` is an object from the key of each attribute of that realm to its value, absent when the realm has none ("A realm's attributes"). `processes_max` and `cpu_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
+- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max`, `cpu_max` and `live_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none. `attrs` is an object from the key of each attribute of that realm to its value, absent when the realm has none ("A realm's attributes"). `processes_max`, `cpu_max` and `live_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
 - `services`: a list with one entry for each server that the realm reaches, under the path that reaches it, sorted by path, byte for byte.
   A server that takes each path below its name is one entry.
   A bind that leads to nothing gives an entry with an `error`.

@@ -17,7 +17,7 @@ A task reaches the services of its realm through one unix socket, and sealab put
 $ sealab realm new reef --bind /model/anthropic=/anthropic --image agent --memory 2G --cpus 2
 realm   reef
 id      rn2ceetx
-limits  memory 2G, processes 512, cpus 2
+limits  memory 2G, processes 512, cpus 2, live -
 
 SERVICE           PROTOCOL                   SOURCE
 /model/anthropic  anthropic.com/messages/v1  /anthropic

@@ -150,7 +150,7 @@ func TestTheCommandLineWorksThroughAServer(t *testing.T) {
 	if code != 0 {
 		t.Errorf("realm show in the far task: exit %d\n%s", code, errb)
 	}
-	wantLines(t, "realm show in the far task", out, `limits  memory 1G, processes 100, cpus -`)
+	wantLines(t, "realm show in the far task", out, `limits  memory 1G, processes 100, cpus -, live -`)
 	if out := must("task", "output", "--realm", "sub", id); out != "here\n" {
 		t.Errorf("task output gives %q", out)
 	}

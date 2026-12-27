@@ -614,7 +614,7 @@ func TestAStopThatDidNotLandIsTriedAgainAfterARestart(t *testing.T) {
 	}
 	// The realm alone counts toward the cap after the stop landed.
 	l2.mu.Lock()
-	live := l2.liveCountLocked()
+	live := l2.liveCountLocked(nil)
 	l2.mu.Unlock()
 	if live != 1 {
 		t.Fatalf("%d count toward the cap after the stop landed, want the realm alone", live)

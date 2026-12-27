@@ -9,6 +9,22 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a realm takes a bound on the live realms and tasks below it
+
+### New
+
+`sealab realm new` and `sealab realm bind` take `--live N`, a bound on the live realms and tasks in a realm and below it.
+With it, one realm cannot take each place of the host from the others.
+For example, `sealab realm bind team --live 32` bounds the realm `team`.
+A new realm, daemon or task that would pass the bound is refused with `unavailable`.
+A realm with no bound of its own is bound by the realms above it, and the cap of the host stays.
+A bound below what lives now stops nothing: each start is refused until the count is below the bound.
+The text form of a realm has the member `live_max`, and `sealab realm show` prints `live N` in the line `limits`.
+
+### Going back
+
+An older `sealab` does not know `--live`, and an older Linker holds no bound of a realm.
+
 ## 2026-12-27: a task runs any Linux image, with sealab mounted
 
 ### New

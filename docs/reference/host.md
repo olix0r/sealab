@@ -108,6 +108,7 @@ The Linker caps the live realms and tasks and the starts in flight: `sealab link
 `--max-realms` is at most 511, because the Runner lists at most 1023 tasks in one answer, and the host holds 512 ended tasks; a Linker with a greater cap does not start.
 `--max-starts` has no such bound.
 A `New`, a `Run` or a `Spawn` past a cap gets `unavailable`, and the message names the cap and its value.
+A realm can also have a bound of its own on the live realms and tasks below it, `realm new --live N` or `realm bind --live N` (see `docs/reference/realms.md`, "Names, labels, limits and depth").
 Each realm and each daemon counts, and so does each task that is starting or running.
 So a daemon whose task runs counts as two.
 A task that ended and stays does not count: the host holds at most 512 ended tasks, and a realm or a task at most 64 of its own (see `docs/reference/tasks.md`, "A task's end").

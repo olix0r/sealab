@@ -464,6 +464,7 @@ A bind above or below another bind of the realm is an exception: it changes wher
 It waits as any other change does, while a task runs in the realm, or in a realm below that reaches the path.
 A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
 So is a call that gives a path of a tether another source with the same text.
+A change of `--live` is taken at any time too.
 Any other call of `realm bind` is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
 A realm below follows: the Linker resolves its binds, images, networks, devices, tethers and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, with a bind of its tethers that gives no path or more than 64 rules of tethers, or with an attribute that the realm above does not hold.
 The message names that realm.
@@ -579,7 +580,7 @@ A line gives the kind, the place and the name, and then `missing` when only the 
 `-` stands for what one side does not say.
 A line about a variable names its key, and shows no value.
 The kinds `volume`, `inward`, `realm` and `daemon` are whole objects.
-The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve`, `local` and `cron`.
+The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `args`, `devices`, `serve`, `local` and `cron`.
 A realm or a daemon that only one side has is one line.
 The lines come in a fixed order: the volumes, the inward names and the realms, and in a realm its members and then its daemons, each group by name.
 A mount with no mode is `rw`, a schedule is compared with one space between its fields, and the order of `devices` and of `serve` says nothing.
@@ -705,6 +706,12 @@ A realm with a memory limit has no swap.
 A realm `PARENT/NAME`, and a realm made inside a realm, has no limit of its own unless its maker names one: the limit of the realm above binds it.
 What a realm below uses counts against each limit above it, so where possible give it lower limits with `--memory` and `--processes` that leave room for other tasks under each ancestor's limits.
 A limit above a limit of a realm above has no effect, because the lower one binds.
+`--live N` bounds the live realms and tasks in the realm and below it, so that one realm cannot take each place of the host's cap (see `docs/reference/host.md`, "The caps of the Linker").
+Each realm below counts, and each daemon, each task that is starting or running, each start in flight, and what a removal or a stop holds until it lands; the realm itself and an ended task that stays do not.
+No realm gets a default bound, and the least bound on the path binds.
+A new realm, daemon or task that would pass it is refused with `unavailable`.
+A bound below what lives now stops nothing.
+
 A task's `/tmp`, `/var/tmp` and `/dev/shm` are each a tmpfs.
 Their files are memory, so every byte there counts against the limit.
 `/dev/shm` holds at most 64000 KiB.
@@ -718,7 +725,8 @@ Go since 1.25, the JVM since JDK 10 and Rust's standard library read the quota o
 sealab pins no cores: a set of cores divides the host for good and needs the controller `cpuset`, which a host may not give the user.
 A service of the host is in no realm, and no bound of a realm holds it.
 `realm bind` takes the same limits, and sets each one that the call gives; it cannot clear one, but `--exact` gives the defaults of `realm new`.
-The Linker sets a changed limit on the realm's slice, and a task that starts after the change has it.
+The Linker sets a changed `--memory`, `--processes` or `--cpus` on the realm's slice, and a task that starts after the change has it.
+It checks a changed `--live` at the next start.
 A task takes no limit of its own: its realm binds it, and a task that needs a narrower limit runs in a realm that has one.
 So a task in a realm of `--memory 4G` has 4 GiB, and every task has a memory limit above it, because every realm directly below the root has one.
 If the kernel cannot reclaim enough memory to keep a realm within its limit, it may kill a process in the realm or below it.

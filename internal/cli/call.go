@@ -79,6 +79,7 @@ type selfInfo struct {
 	MemoryMax    uint64   `json:"memory_max"`
 	ProcessesMax uint64   `json:"processes_max"`
 	CPUMax       uint64   `json:"cpu_max"`
+	LiveMax      uint64   `json:"live_max"`
 	Owned        []string `json:"owned"`
 	// Attrs are the attributes of the caller's realm.
 	Attrs map[string]string `json:"attrs"`

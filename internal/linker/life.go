@@ -22,8 +22,8 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// launch is what New and Run share once the new child c is drawn: it reserves
-// c's name or label and counts a start in flight below c's parent, opens c's
+// launch is what New and Run share once the new child c of caller is drawn: it
+// reserves c's name or label and counts a start in flight below c's parent, opens c's
 // directory and, when h is not nil, serves h on c's socket, writes c's record,
 // and calls begin, which asks the Runner for c's task or for c's realm. It
 // keeps c when c's parent is still live, and then, for a task whose record
@@ -31,8 +31,8 @@ import (
 // record of startOf. It returns the end
 // of c's task when the watch saw it before c entered l.realms; the caller
 // acts on it after its log line.
-func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin func(context.Context) error) (*runner.Task, error) {
-	if err := l.beginStart(c); err != nil {
+func (l *Linker) launch(ctx context.Context, caller, c *child, h http.Handler, begin func(context.Context) error) (*runner.Task, error) {
+	if err := l.beginStart(caller, c); err != nil {
 		return nil, err
 	}
 	// counted is true while this start is in l.launching.
@@ -144,8 +144,9 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 
 // beginStart reserves c's name or label below c's parent and counts a start in
 // flight, or refuses it: when the parent is not live, when the name or the
-// label is taken, and at each cap. The caller undoes the count.
-func (l *Linker) beginStart(c *child) error {
+// label is taken, at each cap, and at the bound of a realm above c. The caller
+// undoes the count.
+func (l *Linker) beginStart(caller, c *child) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.liveLocked(c.parent) {
@@ -172,8 +173,11 @@ func (l *Linker) beginStart(c *child) error {
 	switch {
 	case len(l.launching) >= l.maxStarts:
 		return service.Errorf(service.Unavailable, "the Linker's cap of %s is reached", plural(l.maxStarts, "start in flight", "starts in flight"))
-	case l.liveCountLocked() >= l.maxRealms:
+	case l.liveCountLocked(nil) >= l.maxRealms:
 		return service.Errorf(service.Unavailable, "the Linker's cap of %s is reached; remove a realm or stop a task", plural(l.maxRealms, "live realm or task", "live realms and tasks"))
+	}
+	if err := l.checkLiveLocked(caller, c); err != nil {
+		return err
 	}
 	l.launching[c] = true
 	// A task's names are names of its realm from here. A daemon's are once
@@ -184,17 +188,63 @@ func (l *Linker) beginStart(c *child) error {
 	return nil
 }
 
-// liveCountLocked is what the cap on live realms counts: each realm and each
-// task in l.realms that has not ended or whose stop has not landed, each
-// start in flight, and what each removal holds. The caller holds l.mu.
-func (l *Linker) liveCountLocked() int {
-	n := len(l.launching) + l.closing
+// checkLiveLocked refuses c, which caller starts, when a realm above it holds
+// as many live realms and tasks as its bound or more. It names that realm only
+// to a caller that may know it: the host, or a task in that realm or above it.
+// The caller holds l.mu.
+func (l *Linker) checkLiveLocked(caller, c *child) error {
+	for p := c.parent; p != nil; p = p.parent {
+		if p.rec.LiveMax == 0 || uint64(l.liveCountLocked(p)) < p.rec.LiveMax {
+			continue
+		}
+		var b *child
+		if caller != nil {
+			b = caller.inRealm()
+		}
+		whose := "a realm above the caller's"
+		switch {
+		case p == b:
+			whose = "the caller's realm"
+		case caller == nil || b != nil && b.path.Contains(p.path):
+			whose = "the realm " + p.nameFrom(b)
+		}
+		return service.Errorf(service.Unavailable, "a bound on live realms and tasks is reached, which %s has; remove a realm or stop a task", whose)
+	}
+	return nil
+}
+
+// liveCountLocked is what the cap on live realms counts below top, a realm, or
+// on the whole host for a nil top: each realm and each task in l.realms that
+// has not ended or whose stop has not landed, each start in flight, and what
+// each removal holds. A bound of a realm counts the same. The caller holds
+// l.mu.
+func (l *Linker) liveCountLocked(top *child) int {
+	n := l.closing
+	if top != nil {
+		n = top.closingBelow
+	}
+	below := func(d *child) bool { return d != top && top.realmPath().Contains(d.path) }
 	for _, d := range l.realms {
-		if !d.ended || d.stopPending {
+		if (!d.ended || d.stopPending) && below(d) {
+			n++
+		}
+	}
+	for c := range l.launching {
+		if below(c) {
 			n++
 		}
 	}
 	return n
+}
+
+// countClosingLocked adds n to what the removals hold: on the host, and below p,
+// the parent of what is removed, and below each realm above p. The caller holds
+// l.mu.
+func (l *Linker) countClosingLocked(p *child, n int) {
+	l.closing += n
+	for ; p != nil; p = p.parent {
+		p.closingBelow += n
+	}
 }
 
 // liveTasksLocked returns each task at or below top, a realm, a daemon or nil
@@ -669,6 +719,9 @@ type closeJob struct {
 	// removal lands, and then none. An ended task counts here too: until the
 	// Runner confirms the removal, the Runner still holds it.
 	counted int
+	// parent is the parent of the job's own child, nil for the root: counted
+	// is below it.
+	parent *child
 	// live holds the tasks of the removal that count in Linker.removing until
 	// it lands, guarded by Linker.mu.
 	live []*child
@@ -793,7 +846,7 @@ func (l *Linker) beginCloseWith(c *child, reason string, mustRecord bool, end *r
 	} else {
 		l.recordClose(c.rec)
 	}
-	job := &closeJob{id: c.id, label: c.rec.Label}
+	job := &closeJob{id: c.id, label: c.rec.Label, parent: c.parent}
 	// A task that the Linker served and has not seen end ends at its
 	// removal, and its life has its span then. A task that ended has had
 	// it. A task that is not in l.realms has none: its start did not
@@ -847,7 +900,7 @@ func (l *Linker) beginCloseWith(c *child, reason string, mustRecord bool, end *r
 	for _, d := range below {
 		job.below = append(job.below, d.id)
 	}
-	l.closing += job.counted
+	l.countClosingLocked(job.parent, job.counted)
 	if serves {
 		l.refreshHeldLocked(c.parent)
 	}
@@ -933,7 +986,7 @@ func (l *Linker) dropRecords(job *closeJob) {
 	}
 	l.dropRecord(job.id)
 	l.mu.Lock()
-	l.closing -= job.counted
+	l.countClosingLocked(job.parent, -job.counted)
 	job.counted = 0
 	for _, d := range job.live {
 		delete(l.removing, d)
