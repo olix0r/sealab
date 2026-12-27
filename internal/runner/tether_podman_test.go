@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -330,10 +331,13 @@ func TestAKilledTethersUnitEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		// The end of one process ends the others of the unit, so one can be
+		// gone before its kill.
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			t.Fatal(err)
+		} else if err == nil {
+			killed++
 		}
-		killed++
 	}
 	if killed == 0 {
 		t.Fatalf("no process sealab-tether is in %s", e.names.tether(id))
