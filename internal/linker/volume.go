@@ -157,17 +157,14 @@ func volumePath(name string) string { return runner.VolumeDir + "/" + name }
 // give to a realm below source: for a realm that is directly below the root,
 // a volume that the host does not offer now.
 func (l *Linker) checkSources(ctx context.Context, source *child, vs []volume) error {
-	var offered []volumeEntry
+	if source != nil || len(vs) == 0 {
+		return nil
+	}
+	offered, _, err := l.offered(ctx)
+	if err != nil {
+		return err
+	}
 	for _, v := range vs {
-		if source != nil {
-			continue
-		}
-		if offered == nil {
-			var err error
-			if offered, _, err = l.offered(ctx); err != nil {
-				return err
-			}
-		}
 		name, _, _ := splitSource(v.Source)
 		if !slices.Contains(offered, volumeEntry{Source: name}) {
 			return service.Errorf(service.NotFound, "the host offers no volume %q, the source of the volume %q", v.Source, v.Name)
