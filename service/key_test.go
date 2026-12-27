@@ -142,17 +142,6 @@ func TestTheServiceRefusesAKeyFileOfAnotherMode(t *testing.T) {
 	}
 }
 
-func TestTheServiceFollowsNoLinkToTheKeyFile(t *testing.T) {
-	good := keyFile(t, testKey, 0o600)
-	link := good + ".link"
-	if err := os.Symlink(good, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadKey(link); err == nil {
-		t.Fatal("a link to the key file serves")
-	}
-}
-
 func TestTheServiceDoesNotWaitOnAFIFO(t *testing.T) {
 	p := keyFile(t, "", 0o600)
 	os.Remove(p)

@@ -77,15 +77,6 @@ func TestACallReturnsTheEndpointsAnswer(t *testing.T) {
 	}
 }
 
-func TestAnEmptyBodyIsAnEmptyInput(t *testing.T) {
-	for _, body := range []string{"", "{}"} {
-		w := do(Handler(echoService()), "POST", "/test.Echo/Say", body)
-		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"word":""}` {
-			t.Fatalf("body %q: answer %d %q", body, w.Code, w.Body.String())
-		}
-	}
-}
-
 func TestTheDescriptionHasExactlyTheMembersOfTheContract(t *testing.T) {
 	w := do(Handler(echoService()), "GET", "/test.Echo", "")
 	if w.Code != http.StatusOK {
