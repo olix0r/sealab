@@ -221,3 +221,59 @@ func TestBuildCompilesEachProgram(t *testing.T) {
 		t.Errorf("got %d calls with the word, want that of sealab alone:\n%s", n, calls)
 	}
 }
+
+func TestCheckRefuses(t *testing.T) {
+	tools := t.TempDir()
+	calls := filepath.Join(tools, "calls")
+	write(t, filepath.Join(tools, "go"), standIn, 0o755)
+	for name, args := range map[string][]string{
+		"no argument":   nil,
+		"two arguments": {t.TempDir(), t.TempDir()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command("./check", args...)
+			cmd.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"), "CALLS="+calls)
+			out, _ := cmd.CombinedOutput()
+			called, _ := os.ReadFile(calls)
+			if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(string(out), "usage: release/check OUT") || len(called) != 0 {
+				t.Errorf("got status %d, the calls %q and:\n%s", code, called, out)
+			}
+		})
+	}
+}
+
+// release/check runs where the caller stands, so OUT is a path from there, and
+// in a task, whose root is read-only, so Go's cache is a new directory.
+func TestCheckRunsTheProgramWithItsOwnCache(t *testing.T) {
+	tools, from := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(tools, "go"), "#!/bin/sh\necho \"$PWD|$GOCACHE|$*\" >\"$CALLS\"\n[ -d \"$GOCACHE\" ] && exit 1\n", 0o755)
+	if err := os.Mkdir(filepath.Join(from, "out"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs("check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(tools, "calls")
+	cmd := exec.Command(script, "out")
+	cmd.Dir = from
+	cmd.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"), "CALLS="+calls, "GOCACHE=/nonexistent")
+	out, err := cmd.CombinedOutput()
+	// The stand-in fails, and so does the command.
+	if err == nil {
+		t.Errorf("got success:\n%s", out)
+	}
+	said, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	f := strings.Split(strings.TrimSpace(string(said)), "|")
+	root, _ := filepath.Abs("..")
+	want, _ := filepath.EvalSymlinks(filepath.Join(from, "out"))
+	if f[0] != root || f[1] == "/nonexistent" || f[2] != "run ./release/vulns "+want {
+		t.Errorf("got %q in %q with the cache %q", f[2], f[0], f[1])
+	}
+	if _, err := os.Stat(f[1]); !os.IsNotExist(err) {
+		t.Errorf("the cache %s stays: %v", f[1], err)
+	}
+}

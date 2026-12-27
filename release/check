@@ -1,0 +1,18 @@
+#!/bin/sh
+# release/check OUT looks for the vulnerabilities of the release in OUT, and
+# needs a network (docs/reference/releasing.md). Run it in the checkout of the
+# release, in the image of images/release.
+set -eu
+
+[ $# -eq 1 ] || {
+	echo "release/check: usage: release/check OUT" >&2
+	exit 2
+}
+out=$(CDPATH= cd -- "$1" && pwd -P)
+cd "$(dirname -- "$0")/.."
+# A task has a read-only root, so Go's cache is a directory of this run.
+GOCACHE=$(mktemp -d)
+export GOCACHE
+trap 'rm -rf "$GOCACHE"' EXIT
+trap 'exit 1' HUP INT TERM
+go run ./release/vulns "$out"
