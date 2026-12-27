@@ -177,6 +177,8 @@ func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 		body = []any{":1.1"}
 	case "ListUnitsByPatterns":
 		body = []any{[]listedUnit{}}
+	case "StopUnit":
+		body = []any{dbus.ObjectPath("/job/2")}
 	case "StartTransientUnit":
 		b.mu.Lock()
 		b.calls = append(b.calls, wireCall{msg.Body[0].(string), msg.Body[1].(string), msg.Body[2].([][]any), msg.Body[3].([][]any)})

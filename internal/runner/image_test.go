@@ -1,12 +1,14 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,41 +18,64 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The script of an image walks the paths that it gets, and then the working
-// directory, the task's own or else the image's, part by part in the image. It
-// ends at the first part that is a link. With no link it gives the working
-// directory in its clean form. It unmounts the image at its end. An image that
-// the host does not have gives "missing", and one that podman holds and does not
-// show is a failure.
+// The script of an image walks the paths that it gets, part by part in the
+// image. It ends at the first part that is a link. It unmounts the image at its
+// end.
 func TestTheImageScriptRefusesEachLinkOnAPath(t *testing.T) {
 	run, calls := scriptRunner(t, imageRoot(t, map[string]string{"/var/run": "../run", "/a/b/back": "../../var", "/newline": "a\n"}))
 	for _, c := range []struct {
-		image, own, path, want string
+		paths []string
+		want  string
 	}{
-		{"/srv/./x//y/", "", "/srv/gone", "ok\x00/srv/x/y\x00"},
-		{"rel/../d", "", "/", "ok\x00/d\x00"},
-		{"/", "", "/srv", "ok\x00\x00"},
-		{"/srv/i", "/srv/own", "/srv", "ok\x00/srv/own\x00"},
-		{"/srv/x\n", "", "/srv", "ok\x00/srv/x\n\x00"},
-		{"", "", "/a/b/back/run", "link\x00/a/b/back\x00../../var\x00"},
-		{"", "", "/newline", "link\x00/newline\x00a\n\x00"},
-		// A ".." does not take away the link before it.
-		{"/var/run/../x", "", "/srv", "link\x00/var/run\x00../run\x00"},
+		{[]string{"/srv/x/y", "/"}, "ok\x00"},
+		{[]string{"/srv", "/a/b/back/run"}, "link\x00/a/b/back\x00../../var\x00"},
+		{[]string{"/newline"}, "link\x00/newline\x00a\n\x00"},
+		{[]string{"/var/run"}, "link\x00/var/run\x00../run\x00"},
 	} {
-		out, err := run([]string{"WORKDIR=" + c.image}, c.own, c.path)
+		out, err := run(imageScript, nil, c.paths...)
 		if err != nil || out != c.want {
-			t.Errorf("with the WORKDIR %q, the task's %q and the path %q the script printed %q, %v, want %q", c.image, c.own, c.path, out, err, c.want)
+			t.Errorf("with the paths %q the script printed %q, %v, want %q", c.paths, out, err, c.want)
 		}
 		asked, _ := os.ReadFile(calls)
-		if want := "image inspect --format {{.Config.WorkingDir}} -- localhost/i:1\nimage mount -- localhost/i:1\nimage unmount -- localhost/i:1\n"; string(asked) != want {
+		if want := "image mount -- localhost/i:1\nimage unmount -- localhost/i:1\n"; string(asked) != want {
 			t.Errorf("the script asked podman\n%s", asked)
 		}
 	}
-	if out, err := run([]string{"INSPECT_FAILS=1", "EXISTS=1"}, "", "/a"); err != nil || out != "missing\x00" {
-		t.Errorf("an image that is not there: %q, %v", out, err)
+}
+
+// A signal that ends the check unmounts the image, and a mount that failed is
+// not unmounted: that would take away the mount of another check.
+func TestTheImageScriptUnmountsAtASignal(t *testing.T) {
+	run, calls := scriptRunner(t, imageRoot(t, nil))
+	for _, sig := range []string{"HUP", "INT", "PIPE", "TERM"} {
+		out, _ := run(imageScript, []string{"MOUNT_SIGNAL=" + sig}, "/srv")
+		asked, _ := os.ReadFile(calls)
+		if out != "" || !strings.HasSuffix(string(asked), "image unmount -- localhost/i:1\n") {
+			t.Errorf("at SIG%s the script printed %q and asked podman\n%s", sig, out, asked)
+		}
 	}
-	if out, err := run([]string{"INSPECT_FAILS=1", "EXISTS=0"}, "", "/a"); err == nil {
-		t.Errorf("an image that podman does not show: %q and no failure", out)
+	out, err := run(imageScript, []string{"MOUNT_FAILS=1"}, "/srv")
+	if asked, _ := os.ReadFile(calls); err == nil || strings.Contains(string(asked), "unmount") {
+		t.Errorf("a mount that failed: %q, %v, and the script asked podman\n%s", out, err, asked)
+	}
+}
+
+// The script of the inspect gives what podman prints of the image, "missing"
+// for an image that the host does not have, and nothing for one that podman
+// holds and does not show.
+func TestTheInspectScriptTellsAMissingImage(t *testing.T) {
+	run, _ := scriptRunner(t, t.TempDir())
+	for _, c := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"INSPECT={}"}, "{}\n"},
+		{[]string{"INSPECT_FAILS=1", "EXISTS=1"}, "missing\x00"},
+		{[]string{"INSPECT_FAILS=1", "EXISTS=0"}, ""},
+	} {
+		if out, _ := run(inspectScript, c.env); out != c.want {
+			t.Errorf("with %q the script printed %q, want %q", c.env, out, c.want)
+		}
 	}
 }
 
@@ -71,30 +96,32 @@ func imageRoot(t *testing.T, links map[string]string) string {
 	return root
 }
 
-// scriptRunner returns a run of imageScript with a stand-in of podman, whose
-// image has the files of root, and the file that holds what the script asked
-// the stand-in. The arguments of a run are those after the image: the task's
-// working directory and the paths.
-func scriptRunner(t *testing.T, root string) (run func(env []string, args ...string) (string, error), calls string) {
+// scriptRunner returns a run of a script of an image with a stand-in of
+// podman, whose image has the files of root, and the file that holds what the
+// script asked the stand-in. The arguments of a run are those after the image.
+func scriptRunner(t *testing.T, root string) (run func(script string, env []string, args ...string) (string, error), calls string) {
 	t.Helper()
 	tmp := t.TempDir()
 	fake := filepath.Join(tmp, "podman")
 	calls = filepath.Join(tmp, "calls")
-	script := `#!/bin/sh
+	podman := `#!/bin/sh
 echo "$*" >>` + calls + `
 case "$1 $2" in
-"image inspect") [ -z "$INSPECT_FAILS" ] || exit 125; printf '%s\n' "$WORKDIR" ;;
-"image mount") echo ` + root + ` ;;
+"image inspect") [ -z "$INSPECT_FAILS" ] || exit 125; printf '%s\n' "$INSPECT" ;;
+"image mount")
+	[ -z "$MOUNT_FAILS" ] || exit 125
+	[ -z "$MOUNT_SIGNAL" ] || kill -s "$MOUNT_SIGNAL" $PPID
+	echo ` + root + ` ;;
 "image exists") exit "$EXISTS" ;;
 esac
 `
-	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(fake, []byte(podman), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return func(env []string, args ...string) (string, error) {
+	return func(script string, env []string, args ...string) (string, error) {
 		t.Helper()
 		os.Remove(calls)
-		cmd := exec.Command("/bin/sh", append([]string{"-c", imageScript, "sh", fake, "localhost/i:1"}, args...)...)
+		cmd := exec.Command("/bin/sh", append([]string{"-c", script, "sh", fake, "localhost/i:1"}, args...)...)
 		cmd.Env = append(os.Environ(), env...)
 		cmd.WaitDelay = 10 * time.Second
 		out, err := cmd.Output()
@@ -102,9 +129,16 @@ esac
 	}, calls
 }
 
+// inspected is what the stand-in of podman prints of an image of one layer with
+// the WORKDIR workdir.
+func inspected(workdir string) string {
+	w, _ := json.Marshal(workdir)
+	return `{"Layers":1,"Workdir":` + string(w) + `}`
+}
+
 // startImage starts a task with the working directory own, of an image with the
-// WORKDIR workdir and the links links. The answer to the ask of the image is
-// that of imageScript itself. The volumes of the task are at /vol/NAME, for
+// WORKDIR workdir and the links links. The answer to each ask of the image is
+// that of the script itself. The volumes of the task are at /vol/NAME, for
 // each NAME of ro, read-only, and of rw.
 func startImage(t *testing.T, workdir, own string, links map[string]string, ro, rw []string) (*httptest.ResponseRecorder, *fakeManager) {
 	t.Helper()
@@ -112,7 +146,8 @@ func startImage(t *testing.T, workdir, own string, links map[string]string, ro, 
 	run, _ := scriptRunner(t, imageRoot(t, links))
 	f.imageAnswer = func(argv []string) ([]byte, error) {
 		// The arguments after podman's path and the image.
-		out, err := run([]string{"WORKDIR=" + workdir}, argv[8:]...)
+		// An environment holds no NUL, so the stand-in gets the JSON of it.
+		out, err := run(argv[4], []string{"INSPECT=" + inspected(workdir)}, argv[8:]...)
 		return []byte(out), err
 	}
 	var vols, listed []string
@@ -181,7 +216,7 @@ func TestStartRefusesAnImageWithALinkOnAPathOfTheTask(t *testing.T) {
 func TestStartChecksTheWorkingDirectoryOfTheImage(t *testing.T) {
 	// An ordinary image has links, and none on the path of a mount or of its
 	// working directory.
-	links := map[string]string{"/bin": "usr/bin", "/var/run": "../run", "/etc/mtab": "/proc/self/mounts"}
+	links := map[string]string{"/bin": "usr/bin", "/var/run": "../run", "/etc/mtab": "/proc/self/mounts", "/etc/passwd": "/nix/store/passwd", "/etc/group": "/nix/store/group"}
 	for _, c := range []struct {
 		name, workdir, own string
 		starts             bool
@@ -191,8 +226,6 @@ func TestStartChecksTheWorkingDirectoryOfTheImage(t *testing.T) {
 		{"a directory of a read-only volume", "/vol/src/ws", "", true},
 		{"the path of a read-only volume", "/vol/src", "", true},
 		{"missing in the realm directory", "/run/sealab/x", "", false},
-		{"a newline below a read-only volume", "/vol/src/\n", "", false},
-		{"a newline below the realm directory", "/run/sealab/\n", "", false},
 		{"missing in a volume that the task writes", "/vol/gocache/gone", "", true},
 		{"missing on the root", "/srv/gone", "", true},
 		{"replaced by the task's own", "/vol/src/gone", "/work", true},
@@ -203,6 +236,21 @@ func TestStartChecksTheWorkingDirectoryOfTheImage(t *testing.T) {
 			if c.starts {
 				if w.Code != 200 {
 					t.Fatalf("Start answered %d %s", w.Code, w.Body)
+				}
+				// The Runner states the task's own working directory to podman,
+				// and never the image's: podman makes a missing WORKDIR only
+				// when the image alone names it.
+				var got, want []string
+				for _, a := range f.started["sealab-realm-ef56.service"].Argv {
+					if strings.HasPrefix(a, "--workdir") {
+						got = append(got, a)
+					}
+				}
+				if c.own != "" {
+					want = []string{"--workdir=" + c.own}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("the command states %q, want %q", got, want)
 				}
 				return
 			}
@@ -219,6 +267,95 @@ func TestStartChecksTheWorkingDirectoryOfTheImage(t *testing.T) {
 	}
 }
 
+// The WORKDIR of an image is an absolute, clean path of at most MaxWorkdir bytes
+// with no control character, else the task gives its own. No path of another
+// form reaches the check of the links.
+func TestStartRefusesAnImagesWorkingDirectoryOfAnotherForm(t *testing.T) {
+	long := "/" + strings.Repeat("a", MaxWorkdir-1)
+	for name, workdir := range map[string]string{
+		"relative": "srv", "a slash at the end": "/srv/", "two slashes": "/a//b", "a dot": "/a/./b",
+		"two dots": "/vol/src/missing/../made", "a NUL": "/vol/src/x\x00/../../srv", "a newline": "/srv/\n",
+		"a delete": "/srv/\x7f", "too long": long + "a",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, f := startImage(t, workdir, "", nil, []string{"src"}, nil)
+			wantCode(t, w, service.InvalidArgument)
+			if body := w.Body.String(); !strings.Contains(body, "--workdir") {
+				t.Errorf("the refusal %s does not say to give --workdir", body)
+			}
+			if len(f.imageAsks) != 1 || len(f.started) != 0 {
+				t.Errorf("the Runner asked %q and started %v", f.imageAsks, f.started)
+			}
+			if w, _ := startImage(t, workdir, "/srv", nil, []string{"src"}, nil); w.Code != 200 {
+				t.Errorf("with the task's own, Start answered %d %s", w.Code, w.Body)
+			}
+		})
+	}
+	if w, _ := startImage(t, long, "", nil, nil, nil); w.Code != 200 {
+		t.Errorf("with a WORKDIR of %d bytes, Start answered %d %s", len(long), w.Code, w.Body)
+	}
+}
+
+// An image of no layer holds no file, and podman mounts none: the start gets a
+// refusal that says so.
+func TestStartRefusesAnImageOfNoLayer(t *testing.T) {
+	h, f, _ := newRunner(t, "ef56")
+	f.imageAnswer = func([]string) ([]byte, error) { return []byte(`{"Layers":0,"Workdir":""}`), nil }
+	w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, nil)
+	wantCode(t, w, service.InvalidArgument)
+	if body := w.Body.String(); !strings.Contains(body, "no layer") || len(f.imageAsks) != 1 || len(f.started) != 0 {
+		t.Errorf("the refusal %s, the asks %q, the units %v", body, f.imageAsks, f.started)
+	}
+}
+
+// A start with no realm directory, of an image whose WORKDIR lies there, gets
+// invalid_argument. The message of a WORKDIR that the realm directory lacks does
+// not say to make it there: no user can.
+func TestStartNamesTheRealmDirectoryForAWorkingDirectoryBelowIt(t *testing.T) {
+	w, f := startImage(t, "/run/sealab/x", "", nil, nil, nil)
+	wantCode(t, w, service.InvalidArgument)
+	if body := w.Body.String(); strings.Contains(body, "make it") || strings.Contains(body, "read-only") {
+		t.Errorf("the refusal %s", body)
+	}
+	delete(f.dirs, filepath.Join(f.realms, "ef56"))
+	if err := os.RemoveAll(filepath.Join(f.realms, "ef56")); err != nil {
+		t.Fatal(err)
+	}
+	h, f2, _ := newRunner(t)
+	f2.imageAnswer = func(argv []string) ([]byte, error) {
+		if argv[4] == inspectScript {
+			return []byte(inspected("/run/sealab/x")), nil
+		}
+		return []byte("ok\x00"), nil
+	}
+	w = call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, nil)
+	wantCode(t, w, service.InvalidArgument)
+}
+
+// Each ask of an image runs in a unit that ends with its context, which has a
+// bound in time and ends with the call. An ask that the end cuts short is no
+// answer, also with all its output.
+func TestAnAskOfAnImageEndsWithItsContext(t *testing.T) {
+	h, f, _ := newRunner(t, "ef56")
+	var asks []context.Context
+	f.imageContext = func(ctx context.Context) { asks = append(asks, ctx) }
+	call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, &struct{}{})
+	if len(asks) != 2 {
+		t.Fatalf("%d asks read the image", len(asks))
+	}
+	for _, ctx := range asks {
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) > checkBound || ctx.Err() == nil {
+			t.Errorf("the context of an ask: the deadline %v, %t, the end %v", d, ok, ctx.Err())
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman"}
+	if out, err := r.askImage(ctx, inspectScript, "localhost/client:dev"); err == nil {
+		t.Errorf("an ask with an ended context answered %q", out)
+	}
+}
+
 // A start whose ask of the image fails, or gets an answer of another form, gets
 // internal and starts no task: nothing says what the image holds.
 func TestStartStartsNoTaskWhenPodmanDoesNotAnswerWhatTheImageHolds(t *testing.T) {
@@ -227,15 +364,21 @@ func TestStartStartsNoTaskWhenPodmanDoesNotAnswerWhatTheImageHolds(t *testing.T)
 		out  string
 		err  error
 	}{
-		{"a failure with an answer", "ok\x00\x00", errors.New("unit failed")},
-		{"a short answer", "ok\x00", nil},
+		{"a failure with an answer", "ok\x00", errors.New("unit failed")},
+		{"a short answer", "ok", nil},
 		{"a short link", "link\x00/tmp\x00", nil},
 		{"another answer", "\x00\x00", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h, f, _ := newRunner(t, "ef56")
 			f.asked = listed
-			f.imageAnswer = func([]string) ([]byte, error) { return []byte(c.out), c.err }
+			// The inspect answers, and then the check of the links does not.
+			f.imageAnswer = func(argv []string) ([]byte, error) {
+				if argv[4] == inspectScript {
+					return []byte(inspected("")), nil
+				}
+				return []byte(c.out), c.err
+			}
 			w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, nil)
 			wantCode(t, w, service.Internal)
 			if len(f.started) != 0 {
@@ -245,22 +388,47 @@ func TestStartStartsNoTaskWhenPodmanDoesNotAnswerWhatTheImageHolds(t *testing.T)
 	}
 }
 
-// The ask of an image names the image, the task's working directory and each
-// mount of the task, with those that podman makes itself. No health check of
-// the image runs.
+// The asks of an image name the image, and each path of a mount of the task,
+// with those that podman makes itself, and the working directory. No health
+// check of the image runs.
 func TestStartAsksOfTheImageAndRunsNoHealthCheck(t *testing.T) {
 	h, f, _ := newRunner(t, "ef56")
 	f.asked = listed
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev","workdir":"/srv","volumes":[{"name":"team.src","path":"/vol/src"}]}`, &struct{}{})
-	want := []string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", imageScript, "sh", "/usr/bin/podman", "localhost/client:dev",
-		"/srv", "/run/sealab", "/run/sealab/serve", "/vol/src",
+	script := func(script string, args ...string) []string {
+		return append([]string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", script, "sh", "/usr/bin/podman", "localhost/client:dev"}, args...)
+	}
+	want := [][]string{script(inspectScript), script(imageScript, "/run/sealab", "/run/sealab/serve", "/vol/src",
 		"/dev", "/dev/shm", "/dev/pts", "/dev/mqueue", "/proc", "/sys", "/tmp", "/var/tmp", "/run", "/run/secrets", "/run/.containerenv",
-		"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/etc/passwd", "/etc/group"}
-	if len(f.imageAsks) != 1 || !slices.Equal(f.imageAsks[0], want) {
+		"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/srv")}
+	if !reflect.DeepEqual(f.imageAsks, want) {
 		t.Errorf("the Runner asked %q, want %q", f.imageAsks, want)
 	}
 	argv := f.started["sealab-realm-ef56.service"].Argv
-	if at := slices.Index(argv, "--no-healthcheck"); at < 0 || at > slices.Index(argv, "--") {
-		t.Errorf("command %q has no --no-healthcheck before the image", argv)
+	for _, o := range []string{"--no-healthcheck", "--systemd=false", "--passwd=false"} {
+		if at := slices.Index(argv, o); at < 0 || at > slices.Index(argv, "--") {
+			t.Errorf("command %q has no %s before the image", argv, o)
+		}
+	}
+}
+
+// The unit of a Read whose context has a deadline ends at it, also when the
+// Runner is gone by then. A Read with no deadline has no bound.
+func TestReadBoundsItsUnitByTheDeadline(t *testing.T) {
+	bus, m := newWireBus(t)
+	bounded, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for i, ctx := range []context.Context{bounded, context.Background()} {
+		rc, err := m.Read(ctx, "sealab-x.service", []string{"/bin/true"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc.Close()
+		bus.mu.Lock()
+		got, _ := prop(bus.calls[i].props, "RuntimeMaxUSec").(uint64)
+		bus.mu.Unlock()
+		if i == 0 && (got == 0 || got > uint64(time.Minute.Microseconds())) || i == 1 && got != 0 {
+			t.Errorf("the call %d has the bound %d", i, got)
+		}
 	}
 }

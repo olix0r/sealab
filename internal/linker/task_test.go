@@ -138,12 +138,8 @@ func (m *tinyManager) List(_ context.Context, patterns ...string) ([]runner.Unit
 	return out, nil
 }
 
-// Ask answers that the host does not have the image that a start asks of, and
-// an empty list to every other ask.
-func (m *tinyManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
-	if len(argv) > 1 && argv[1] == "unshare" {
-		return []byte("missing\x00"), nil
-	}
+// Ask answers an empty list to every ask.
+func (m *tinyManager) Ask(context.Context, string, []string) ([]byte, error) {
 	return []byte("[]"), nil
 }
 
@@ -153,8 +149,14 @@ func (m *tinyManager) StartLogger(context.Context, string, string, string, strin
 
 func (m *tinyManager) Usage(context.Context, []runner.Unit) map[string]runner.Usage { return nil }
 
-func (m *tinyManager) Read(context.Context, string, []string) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader("")), nil
+// Read answers that the host does not have the image that a start asks of, and
+// nothing to every other read.
+func (m *tinyManager) Read(_ context.Context, _ string, argv []string) (io.ReadCloser, error) {
+	answer := ""
+	if len(argv) > 1 && argv[1] == "unshare" {
+		answer = "missing\x00"
+	}
+	return io.NopCloser(strings.NewReader(answer)), nil
 }
 
 func (m *tinyManager) StopServices(_ context.Context, stem string) error {

@@ -44,6 +44,24 @@ An update without Nix has these steps, in the directory of the checkout.
 
 A step back is the same steps with the older commit, after the Going back parts of the entries that you leave.
 
+## 2026-12-27: a task gets no account and no mount that its image did not ask for
+
+### New
+
+A task whose user the `/etc/passwd` of its image does not hold has no entry there.
+Its `HOME` is empty when the image sets none, where it was `/`, `whoami` finds no name, and `os.userInfo()` of node throws.
+Until now podman wrote an entry, and its name could be that of an account of the host.
+A user that the image holds keeps its name and its `HOME`.
+An image with a link at `/etc/passwd` or `/etc/group`, such as `docker.io/nixos/nix`, starts.
+A task whose program is an init, such as `/sbin/init`, gets no mounts for that name.
+A task does not start with the `WORKDIR` of its image when that is no absolute, clean path of at most 1024 bytes without a control character.
+The start gets `invalid_argument`, and the message says to give `--workdir`.
+An image of no layer does not start.
+
+### Do
+
+When a program of an image of yours needs a home or a name and its user is not in the image, give the task `--env HOME=DIR`, or build the image with the user in its `/etc/passwd`.
+
 ## 2026-12-27: an image changes nothing outside its container
 
 ### New

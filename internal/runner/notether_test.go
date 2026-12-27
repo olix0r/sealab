@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,12 +19,13 @@ type askedOf struct {
 	answer func(argv []string) []byte
 }
 
-// An ask of the image gets the answer of an image that the host does not have.
 func (a askedOf) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
-	if slices.Contains(argv, imageScript) {
-		return []byte("missing\x00"), nil
-	}
 	return a.answer(argv), nil
+}
+
+// An ask of the image gets the answer of an image that the host does not have.
+func (a askedOf) Read(context.Context, string, []string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("missing\x00")), nil
 }
 
 // The whole call to systemd of a start that names no tether: each property of

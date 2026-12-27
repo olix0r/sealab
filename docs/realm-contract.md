@@ -73,6 +73,9 @@ The format of a body, the format of an answer and a service's errors are that se
   A start makes nothing in `/run/sealab` or in a read-only volume for what the image holds: a `Run` or a `Spawn` of an image with a link on the path of a mount of the task, such as `/tmp` or `/etc/hosts`, gets `invalid_argument` and starts no task (`docs/reference/volumes.md`, "An image makes nothing on the host").
   The start does not check a `WORKDIR` of the image that passes a link in a volume that the task writes.
   No health check of the image runs.
+  A task whose program is an init, such as `/sbin/init`, gets no mounts for that name.
+  A task whose user the `/etc/passwd` of its image does not hold has no entry there, and none in `/etc/group`: its `HOME` is empty when the image's `ENV` sets none, `whoami` finds no name, and `os.userInfo()` of node throws.
+  A program that needs a home or a name gets `--env HOME=DIR`, or an image that holds the user in its `/etc/passwd`.
   Every byte in a tmpfs counts against a memory limit, and every task has one above it: the limit of each realm above it ("A realm's limits").
 - A volume can hold a socket that a task put there. Every realm that has the volume reaches that socket, so two realms that share a volume can pass each other what they hold.
 - A task's container holds no capability and gains none, also through a setuid file. A task whose user is root keeps only what the owner of a file may do, but for the groups that a task with `/dev/kvm` has ("A realm's devices").
@@ -758,6 +761,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A missing working directory on the image's root fails the task at its start, and the task's standard error names the path (`docs/reference/realms.md`, "A realm's working directory").
   A `Run` or a `Spawn` whose working directory, its own or the image's, passes a link of the image gets `invalid_argument`.
   podman makes a missing working directory of an image's own, but for one below `/run/sealab` or below a read-only volume: that one gets `invalid_argument`.
+  An image's `WORKDIR` that is no absolute, clean path of at most 1024 bytes without a control character gets `invalid_argument`, unless the task or its realm gives a `workdir`.
 - `/sys/realm/Show` of a realm that the caller made gives it in its member `workdir`; `Show` with no realm does not. `GET /` does not give it.
 - The realm's record holds it, and after a restore a task that starts in the realm and gives no `workdir` starts in it.
 - It is no wall: a task can change to any directory that it can reach.

@@ -155,6 +155,8 @@ func TestAnImagesWorkingDirectoryMakesNothingInTheHost(t *testing.T) {
 		"in the realm directory":               {"", []string{"WORKDIR /run/sealab/x"}},
 		"behind a link that the volume covers": {"", []string{"RUN mkdir -p /vol/src && ln -s /srv /vol/src/x", "WORKDIR /vol/src/x"}},
 		"the task's own":                       {"/data/x", []string{"RUN ln -s /vol/src /data"}},
+		// podman cuts it in the inspect.
+		"too long": {"", []string{"WORKDIR /" + strings.Repeat("abcdefghi/", 150)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e.refusedAndNothingMade(t, StartInput{Image: e.buildImage(t, c.lines...), Workdir: c.own, Volumes: ro}, srcDir)
@@ -163,7 +165,8 @@ func TestAnImagesWorkingDirectoryMakesNothingInTheHost(t *testing.T) {
 }
 
 // With real podman: an ordinary image starts in its WORKDIR. The WORKDIR may
-// be missing on the image's root, or be a directory of a read-only volume.
+// be on the image's root, also one that the image's files lack, which podman
+// makes in the container, or be a directory of a read-only volume.
 // The image may have links that no mount and no working directory passes.
 func TestAnOrdinaryImageStartsInItsWorkingDirectory(t *testing.T) {
 	e := testPodman(t)
@@ -183,7 +186,7 @@ func TestAnOrdinaryImageStartsInItsWorkingDirectory(t *testing.T) {
 		lines []string
 		want  string
 	}{
-		"missing on the root":    {[]string{"WORKDIR /made/by/podman", "RUN cd / && rm -r /made"}, "/made/by/podman\n"},
+		"on the root":            {[]string{"WORKDIR /made/by/build"}, "/made/by/build\n"},
 		"in a read-only volume":  {[]string{"WORKDIR /vol/src/ws"}, "/vol/src/ws\n"},
 		"with a link of its own": {[]string{"RUN ln -s /tmp /elsewhere", "WORKDIR /srv"}, "/srv\n"},
 	} {
@@ -193,6 +196,54 @@ func TestAnOrdinaryImageStartsInItsWorkingDirectory(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With real podman: podman mounts in a task nothing but what the check of the
+// image looks at, also for a program that is an init and a user that the image
+// does not know. A new podman with one more mount fails here.
+//
+// crun gives the file of the standard output to the user of the container. The
+// Runner of a test runs on the host and not in its container, so it cannot open
+// that file until the test takes it back in podman's user namespace.
+func TestPodmanMountsNoMoreThanTheCheckLooksAt(t *testing.T) {
+	e := testPodman(t)
+	src, _ := partVolume(t, e)
+	image := e.buildImage(t,
+		`RUN printf '#!/bin/sh\nexec cat /proc/self/mountinfo\n' >/sbin/init && chmod 755 /sbin/init`,
+		"USER 4242", `ENTRYPOINT ["/sbin/init"]`)
+	cursor := e.cursor(t)
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: image, ProcessesMax: MinProcesses, Volumes: []Volume{{Name: src, Path: "/vol/src"}}})
+	ev, _ := e.waitEnd(t, cursor, id)
+	if err := exec.Command(e.podman, "unshare", "chown", "0:0", filepath.Join(e.output, id)).Run(); err != nil {
+		t.Fatal(err)
+	}
+	out := string(e.outputOf(t, id))
+	e.stop(t, id)
+	if ev.ExitCode == nil || *ev.ExitCode != 0 || !strings.Contains(out, " /proc ") {
+		t.Fatalf("the task ended %+v and printed %q", ev, out)
+	}
+	known := append([]string{realmMount, "/vol/src"}, podmanMounts...)
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		// The fifth field is the path of the mount.
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			t.Fatalf("the line %q of mountinfo", line)
+		}
+		// A mount below another of the list lies on no file of the image.
+		if at := fields[4]; at != "/" && !slices.ContainsFunc(known, func(m string) bool { return at == m || strings.HasPrefix(at, m+"/") }) {
+			t.Errorf("the task has a mount at %s, which the check does not look at", at)
+		}
+	}
+}
+
+// With real podman: an image of no layer starts no task.
+func TestAnImageOfNoLayerStartsNoTask(t *testing.T) {
+	e := testPodman(t)
+	image := e.makeImage(t, strings.NewReader("FROM scratch\nENV A=1\n"), func(image string) []string {
+		return []string{"build", "--network=none", "--tag=" + image, "--file=-", t.TempDir()}
+	})
+	e.refusedAndNothingMade(t, StartInput{Image: image})
 }
 
 // With real podman: the HEALTHCHECK of an image does not run.

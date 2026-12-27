@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -83,6 +84,8 @@ type fakeManager struct {
 	usageLate  bool
 
 	imageAsks [][]string
+	// imageContext, when set, gets the context of each ask of an image.
+	imageContext func(context.Context)
 	// imageAnswer, when set, answers the ask of an image.
 	imageAnswer func(argv []string) ([]byte, error)
 	// realms is the Runner's directory of realms.
@@ -167,16 +170,9 @@ func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier, ca
 }
 
 // The ask of an image is kept apart from asks, which hold what a test says of
-// volumes and directories. With no imageAnswer, its answer is that of an image
-// with no WORKDIR and no link.
+// volumes and directories. With no imageAnswer, the answer to an ask of an image
+// is that of one with a layer, no WORKDIR and no link.
 func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
-	if len(argv) > 4 && argv[4] == imageScript {
-		f.imageAsks = append(f.imageAsks, argv)
-		if f.imageAnswer != nil {
-			return f.imageAnswer(argv)
-		}
-		return []byte("ok\x00\x00"), nil
-	}
 	f.asks = append(f.asks, argv)
 	if f.answer != nil {
 		return f.answer(argv)
@@ -234,7 +230,29 @@ func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, e
 	return []byte(last + "\n"), nil
 }
 
+// askImage answers an ask of an image.
+func (f *fakeManager) askImage(ctx context.Context, argv []string) ([]byte, error) {
+	f.imageAsks = append(f.imageAsks, argv)
+	if f.imageContext != nil {
+		f.imageContext(ctx)
+	}
+	switch {
+	case f.imageAnswer != nil:
+		return f.imageAnswer(argv)
+	case argv[4] == inspectScript:
+		return []byte(inspected("")), nil
+	}
+	return []byte("ok\x00"), nil
+}
+
 func (f *fakeManager) Read(ctx context.Context, _ string, argv []string) (io.ReadCloser, error) {
+	if len(argv) > 4 && (argv[4] == inspectScript || argv[4] == imageScript) {
+		out, err := f.askImage(ctx, argv)
+		if err != nil {
+			return nil, err
+		}
+		return io.NopCloser(bytes.NewReader(out)), nil
+	}
 	f.reads = append(f.reads, argv)
 	if f.readAnswer != nil {
 		return f.readAnswer(ctx, argv), nil
@@ -391,6 +409,7 @@ func TestStartMakesTheSliceThenTheRunNamedByThePath(t *testing.T) {
 			"--network=none", "--pull=never", "--log-driver=passthrough",
 			"--read-only", "--read-only-tmpfs=true", "--image-volume=ignore",
 			"--no-healthcheck",
+			"--systemd=false", "--passwd=false",
 			"--cap-drop=all", "--security-opt=no-new-privileges",
 			"--security-opt=seccomp=" + realms + "/seccomp.json",
 			"--label=io.containers.capabilities=",

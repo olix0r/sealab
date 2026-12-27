@@ -389,7 +389,7 @@ type StartInput struct {
 	MemoryMax    uint64            `json:"memory_max,omitempty" jsonschema:"A memory limit in bytes for this task and every task below it, together. The task's realm may also use no swap. When the limit is reached, the kernel kills a process. A limit above the limit of a realm above has no effect: the lower one binds. When absent, the limit is 2 GiB (2147483648 bytes) for a task directly below the root, as for a realm, and below any other realm none of its own: the limit of a realm above binds it. So a task always has a limit, because its /tmp and /var/tmp are memory, and every byte that it writes there counts against the limit."`
 	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"A limit on the number of processes and threads of this task and every task below it, together. The least value is 64. A limit above the limit of a realm above has no effect: the lower one binds. When absent, the task has no limit of its own."`
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"A bound on CPU for this task, in thousandths of one core: 1000 is one core. The task's container gets podman's --cpus with this bound, so that a program in the task reads it in its own cpu.max. The least value is 10, a hundredth of one core. When absent, the task's container gets no such argument."`
-	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. One in a volume of the task must be a directory there, or Start answers invalid_argument and starts nothing; one on the image's root that is missing fails the task at its start. When absent, the task starts in its image's own, which must be a directory when it is below /run/sealab or below a read-only volume. No part of the path of either is a link in the image, or Start answers invalid_argument."`
+	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. One in a volume of the task must be a directory there, or Start answers invalid_argument and starts nothing; one on the image's root that is missing fails the task at its start. When absent, the task starts in its image's own, else in /: the image's must be an absolute, clean path of at most 1024 bytes without a control character, and one below /run/sealab or below a read-only volume must be a directory there; podman makes any other that is missing. No part of the path of either is a link in the image, or Start answers invalid_argument."`
 	Volumes      []Volume          `json:"volumes,omitempty" jsonschema:"The volumes of the task, each at its path: one that the host offers, by a name that Volumes gives, a volume that a realm on the task's path owns, by the realm's id and the volume's name. With a part, the task has that directory of the volume alone. When a volume is not on the host now, Start answers unavailable, and podman makes no empty one. When absent, the task has no volume."`
 	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4, -T,PORT, -u,PORT and -U,PORT, joined by commas, and no other. -u,PORT opens UDP port PORT of the host, on each of its addresses, to the task. -U,PORT gives the task UDP port PORT of the host's loopback. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
 	Devices      []string          `json:"devices,omitempty" jsonschema:"The devices of the task, each the CDI name of a device of the host, VENDOR/CLASS=NAME, such as nvidia.com/gpu=0, or the path /dev/kvm. Any other path is refused. A task with /dev/kvm has each further group of the account. The root file system of a task with a device other than /dev/kvm is not read-only. When absent, the task has no device."`
@@ -546,7 +546,7 @@ func (r *Runner) Services() []service.Service {
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device, or with /dev/kvm alone, is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with another device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. No health check of its image runs, and a start makes no directory in the realm directory or in a read-only volume for what its image holds; it does not check a WORKDIR of the image that passes a link in a volume that the task writes. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails with status 137 and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for an image with a link on the path of a mount of the task or of its working directory, and for a task with no workdir whose image has a WORKDIR below its realm directory or a read-only volume that is no directory there; invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no sealab-tether; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there or what the image holds; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME. A start with /dev/kvm fails the task with status %[5]d and one line in its log when the host has no such device, or when the user manager of the account cannot read and write it.", MaxDepth, MinProcesses, MaxParts, MaxRules, deviceRefusedStatus),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device, or with /dev/kvm alone, is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with another device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. No health check of its image runs, and a start makes no directory in the realm directory or in a read-only volume for what its image holds; it does not check a WORKDIR of the image that passes a link in a volume that the task writes. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails with status 137 and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for an image with a link on the path of a mount of the task or of its working directory, and for an image of no layer; for a task with no workdir whose image has a WORKDIR that is no absolute, clean path of at most 1024 bytes without a control character, or one below its realm directory or a read-only volume that is no directory there; invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no sealab-tether; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there or what the image holds; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME. A start with /dev/kvm fails the task with status %[5]d and one line in its log when the host has no such device, or when the user manager of the account cannot read and write it.", MaxDepth, MinProcesses, MaxParts, MaxRules, deviceRefusedStatus),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -1188,10 +1188,8 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	if err := r.admit(ctx, scope, in.ID); err != nil {
 		return startOutput{}, nil, nil, err
 	}
-	// The directory is the Linker's: a directory, and not a link that would
-	// give the task another host path.
-	if info, err := os.Lstat(r.realmDir(in.ID)); err != nil || !info.IsDir() {
-		return startOutput{}, nil, nil, service.Errorf(service.InvalidArgument, "the realm directory of %s does not exist or is not a directory", in.ID)
+	if err := r.checkRealmDir(in.ID); err != nil {
+		return startOutput{}, nil, nil, err
 	}
 	if in.Serve {
 		if err := r.checkServeDir(in.ID); err != nil {
@@ -1986,6 +1984,13 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		// The HEALTHCHECK of an image is a program that no start asked for,
 		// which podman would run beside the task.
 		"--no-healthcheck",
+		// podman's systemd mode, which the name of the program alone turns
+		// on, mounts more, such as /var/log/journal, where no check looks.
+		"--systemd=false",
+		// podman writes no entry in the image's /etc/passwd or /etc/group,
+		// and mounts neither: its entry for a user that the image does not
+		// know can hold a name of an account of the host.
+		"--passwd=false",
 		// No capability, and no gain of one through a setuid file. A task
 		// whose user is root keeps only what the owner of a file may do.
 		// No member of StartInput restores either: a member that gives a
@@ -2032,6 +2037,16 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 	}
 	argv = append(argv, "--", in.Image)
 	return append(argv, in.Args...), nil
+}
+
+// checkRealmDir answers invalid_argument unless the realm directory of id is a
+// directory. The directory is the Linker's: a directory, and not a link that
+// would give the task another host path.
+func (r *Runner) checkRealmDir(id string) error {
+	if info, err := os.Lstat(r.realmDir(id)); err != nil || !info.IsDir() {
+		return service.Errorf(service.InvalidArgument, "the realm directory of %s does not exist or is not a directory", id)
+	}
+	return nil
 }
 
 // serveDir is the name of the directory that a task with serve binds sockets
@@ -2097,6 +2112,12 @@ const MaxWorkdir = 1024
 // WorkdirRule says what ValidWorkdir takes, for a refusal.
 const WorkdirRule = "an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev"
 
+// cleanPath reports whether s is an absolute, clean path of at most MaxWorkdir
+// bytes with no NUL.
+func cleanPath(s string) bool {
+	return len(s) <= MaxWorkdir && filepath.IsAbs(s) && filepath.Clean(s) == s && !strings.ContainsRune(s, 0)
+}
+
 // ValidWorkdir reports whether s can be the working directory of a task. The
 // Linker checks a realm's and a task's with it, and the Runner each task's.
 //
@@ -2108,7 +2129,7 @@ const WorkdirRule = "an absolute, clean path of at most 1024 bytes, not below /t
 // directory it would make it on the host. checkWorkdir checks one in a
 // volume.
 func ValidWorkdir(s string) bool {
-	if len(s) > MaxWorkdir || !filepath.IsAbs(s) || filepath.Clean(s) != s || strings.ContainsRune(s, 0) {
+	if !cleanPath(s) {
 		return false
 	}
 	for _, m := range []string{"/tmp", "/var/tmp", "/run", "/dev"} {

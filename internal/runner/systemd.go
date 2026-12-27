@@ -407,11 +407,17 @@ func (s *Systemd) Ask(ctx context.Context, unit string, argv []string) ([]byte, 
 // a follow of the journal. The reader gives each byte that argv wrote, and
 // then EOF once systemd has unloaded the unit, as Ask's rule for the pipe says.
 // When ctx ends, Read asks systemd to stop the unit, with a context of its own
-// that stopStepTimeout bounds, and the reader ends after the stop. A caller
-// reads while the unit stops. Close closes the read end alone: argv then ends
+// that stopStepTimeout bounds, and the reader ends after the stop. A deadline
+// of ctx is also the unit's own bound, which holds when the Runner is gone. A
+// caller reads while the unit stops. Close closes the read end alone: argv then ends
 // on its next write.
 func (s *Systemd) Read(ctx context.Context, unit string, argv []string) (io.ReadCloser, error) {
-	r, err := s.startPiped(ctx, unit, argv)
+	var bound []property
+	if deadline, ok := ctx.Deadline(); ok {
+		// systemd takes a bound of 0 for none.
+		bound = []property{{"RuntimeMaxUSec", dbus.MakeVariant(uint64(max(time.Until(deadline).Microseconds(), 1)))}}
+	}
+	r, err := s.startPiped(ctx, unit, argv, bound...)
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +433,7 @@ func (s *Systemd) Read(ctx context.Context, unit string, argv []string) (io.Read
 // startPiped starts argv as a transient service whose standard output is a
 // pipe, and returns the pipe's end of reading. The Runner's end of writing is
 // closed, so the read ends when every other copy is closed.
-func (s *Systemd) startPiped(ctx context.Context, unit string, argv []string) (*os.File, error) {
+func (s *Systemd) startPiped(ctx context.Context, unit string, argv []string, more ...property) (*os.File, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -440,7 +446,7 @@ func (s *Systemd) startPiped(ctx context.Context, unit string, argv []string) (*
 		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(w.Fd()))},
 		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(os.Stderr.Fd()))},
 	}
-	err = s.call(ctx, "StartTransientUnit", unit, "fail", props, []auxUnit{}).Err
+	err = s.call(ctx, "StartTransientUnit", unit, "fail", append(props, more...), []auxUnit{}).Err
 	w.Close()
 	if err != nil {
 		r.Close()

@@ -25,7 +25,7 @@ StartTransientUnit sealab-log-ab12.service fail
 StartTransientUnit sealab-realm-ab12.service fail
   Description s "sealab task"
   Slice s "sealab-realm-ab12.slice"
-  ExecStartEx a(sasas) [["/usr/bin/podman",["/usr/bin/podman","run","--rm","--cgroups=split","--detach","--sdnotify=conmon","--replace","--network=none","--pull=never","--log-driver=passthrough","--read-only","--read-only-tmpfs=true","--image-volume=ignore","--no-healthcheck","--cap-drop=all","--security-opt=no-new-privileges","--security-opt=seccomp=$OUTPUT/seccomp.json","--label=io.containers.capabilities=","--name=sealab-task-ab12","--volume=$REALMS/ab12:/run/sealab:ro","--","localhost/client:dev"],["no-env-expand"]]]
+  ExecStartEx a(sasas) [["/usr/bin/podman",["/usr/bin/podman","run","--rm","--cgroups=split","--detach","--sdnotify=conmon","--replace","--network=none","--pull=never","--log-driver=passthrough","--read-only","--read-only-tmpfs=true","--image-volume=ignore","--no-healthcheck","--systemd=false","--passwd=false","--cap-drop=all","--security-opt=no-new-privileges","--security-opt=seccomp=$OUTPUT/seccomp.json","--label=io.containers.capabilities=","--name=sealab-task-ab12","--volume=$REALMS/ab12:/run/sealab:ro","--","localhost/client:dev"],["no-env-expand"]]]
   Type s "notify"
   NotifyAccess s "all"
   Delegate b true

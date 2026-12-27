@@ -56,7 +56,7 @@ It follows the links of the image to there.
 So no part of these paths may be a link in the image, wherever the link leads:
 
 - the mounts of the task: `/run/sealab`, `/run/sealab/serve` and each `/vol/NAME`;
-- the mounts of podman: `/dev`, `/dev/shm`, `/dev/pts`, `/dev/mqueue`, `/proc`, `/sys`, `/tmp`, `/var/tmp`, `/run`, `/run/secrets`, `/run/.containerenv`, `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf`, `/etc/passwd` and `/etc/group`;
+- the mounts of podman: `/dev`, `/dev/shm`, `/dev/pts`, `/dev/mqueue`, `/proc`, `/sys`, `/tmp`, `/var/tmp`, `/run`, `/run/secrets`, `/run/.containerenv`, `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf`;
 - the working directory: the `--workdir` of the task or of its realm, else the image's `WORKDIR`.
 
 A start of an image with such a link gets `invalid_argument`, and the message names the link and where it leads.
@@ -64,11 +64,19 @@ To repair the image, build it with a directory, or nothing, in place of the link
 For a link on the path of a working directory, you can instead give the path that the link leads to.
 
 An image's `WORKDIR` below `/run/sealab` or below a read-only volume must also be a directory there.
-Make the directory in the volume first, or give the task a `--workdir`.
+For one in a volume, make the directory there first, or give the task a `--workdir`.
+For one below `/run/sealab`, give the task a `--workdir`: a user cannot make a directory there.
+A task with no `--workdir` takes the image's `WORKDIR` only when it is an absolute, clean path of at most 1024 bytes without a control character, else it gets `invalid_argument`.
+
+The task's mounts are those of this list because each task runs with `--systemd=false` and `--passwd=false`.
+podman's systemd mode, which a program such as `/sbin/init` turns on, mounts more.
+An image of no layer holds no file, and its start gets `invalid_argument`.
 
 The check and the start are two steps that each take the image by its name, so an image that gets the same name between them is not checked.
 The check does not look at the mounts of a device, and it does not check a `WORKDIR` of the image that passes a link in a volume that the task writes.
 It mounts the image for its time, so each start takes longer.
+Each of its two questions to podman ends after a minute, or when the caller goes away, and the start then fails.
+A signal that ends the check unmounts the image, but a signal that ends the mount itself, or a `SIGKILL`, can leave the image mounted.
 
 ## A volume of the root
 
