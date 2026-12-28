@@ -46,8 +46,8 @@ No run with systemd and podman has taken the measures below.
   It serves each other connection itself, as it serves `sealab.sock`.
 - The package `service` and `sealab.py` take a first line and a relayed call on one socket.
 - The package `service` sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes.
-- The llama service reads the first line, and writes the trailer for its caller, as for a relayed call.
-  It says `first_line` only when its realm holds `/telemetry/write` at its start, so that the span of each call has a road.
+- Each inference service reads the first line, and writes the trailer for its caller, as for a relayed call.
+  A service that states facts says `first_line` only when its realm holds `/telemetry/write` at its start, so that the span of each call has a road.
 - The telemetry service counts that span for the caller.
 - The proxy of a task takes the socket of its model when the task has it.
 - The command `sealab` and `sealab.py` take the socket of a name for each call, when the task has it.
@@ -164,4 +164,4 @@ By the relay, a server whose realm holds the attribute `sealab.telemetry/facts` 
   A service of the host stays on the relay.
 - The proxy looks for the socket at each call.
 
-Not built: a set, the inward name of a caller's own realm, an attached task and `/sys/task/Run`, HTTP/2 to a moved service, a tether and a Linker of two versions, and the other engines that state the trailer.
+Not built: a set, the inward name of a caller's own realm, an attached task and `/sys/task/Run`, HTTP/2 to a moved service, and a tether and a Linker of two versions.

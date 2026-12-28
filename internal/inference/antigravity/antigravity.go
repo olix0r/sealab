@@ -62,7 +62,7 @@ const serviceProse = "The inference service passes six of the calls of the Antig
 	"Each service has a login of its own, so that a realm draws on the account of the service that it holds. " +
 	"Google was seen to answer 403 to a call that agy did not make, such as a call by hand of FetchAvailableModels, and an answer of LoadCodeAssist named the reason GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT. " +
 	"The service writes one line for each call, with the caller's realm path, to a log that only the operator reads. " +
-	"It reads the count of tokens from the answers of StreamGenerateContent and GenerateContent and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
+	"It reads the count of tokens from the answers of StreamGenerateContent and GenerateContent and states it in the trailer Sealab-Facts. It keeps no budget."
 
 // common is the text that every endpoint states.
 const common = "The body and the answer are those of the provider, which publishes no definition of them, and in no format of sealab's. " +

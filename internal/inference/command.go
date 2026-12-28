@@ -32,6 +32,8 @@ type Command struct {
 	// Origin is the provider's own address, the default of
 	// --insecure-upstream.
 	Origin string
+	// SpanSocket is Config.SpanSocket, which a test sets.
+	SpanSocket string
 	// Flags adds the provider's own flags to fs. Its result runs after the
 	// parse and before the checks of the common flags, so that a wrong value
 	// of a flag of the provider is the first refusal. It returns the provider,
@@ -87,7 +89,7 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 		return errors.New("it needs --max-calls and --max-calls-per-realm of at least 1")
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	s, err := New(Config{Name: *svc, KeyFile: *key, Provider: provider, Upstream: *insecureUpstream, MaxCalls: *maxCalls, MaxCallsPerRealm: *maxCallsPerRealm, Log: log})
+	s, err := New(Config{Name: *svc, KeyFile: *key, Provider: provider, Upstream: *insecureUpstream, MaxCalls: *maxCalls, MaxCallsPerRealm: *maxCallsPerRealm, Log: log, Moved: true, SpanSocket: c.SpanSocket})
 	if err != nil {
 		return err
 	}
