@@ -25,6 +25,8 @@ No run with systemd and podman has taken the measures below.
 - The llama service reads the first line and sends a span for each call.
 - The telemetry service counts that span for the caller.
 - The proxy of a task takes the socket of its model when the task has it.
+- The command `sealab` and `sealab.py` take the socket of a name for each call, when the task has it.
+  A description and the list of names stay on `sealab.sock`.
 
 `sealab.sock` stays in each task, so one task has both roads.
 

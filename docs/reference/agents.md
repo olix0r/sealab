@@ -72,6 +72,9 @@ The module finds it at the first such call of a process, for each socket.
 `sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images`, `networks`, `devices`, `tethers` and `volumes`.
 Each call opens one connection, reads the whole answer and closes it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
+A call of `NAME` goes to `call/NAME.sock` beside that socket, with the path from the endpoint on, when a socket is there and its path is at most 107 bytes.
+A task of a Linker with `--calls` has such sockets ([calls-proto](../notes/calls-proto.md)).
+`GET` stays on the socket above.
 It does not take the host's socket below `XDG_RUNTIME_DIR`, as the command line does.
 A failed call raises `sealab.Error`, with the members `code`, `message` and `status`, and `str()` gives `CODE: MESSAGE`.
 An answer other than 200 that is an object with a nonempty string `code` and a string `message`, as in "Errors" in `docs/realm-contract.md`, gives its code, its message and the HTTP status.

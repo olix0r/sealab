@@ -7,6 +7,8 @@ A service of the system is found by its path, such as /sys/task, when the path
 describes its protocol, and by its name, such as sealab.task, otherwise: NAME
 can be either. Any other NAME is a name or a path that the module calls as it
 is.
+A call of a NAME that has a socket of its own, call/NAME.sock beside the
+socket of the task, goes there, and GET does not.
 names() gives what GET / gives: about, realm, services, images, networks, devices
 and volumes.
 span(NAME) is a span of the task's trace, sent at its end.
@@ -28,6 +30,7 @@ import os
 import re
 import socket
 import socketserver
+import stat
 import sys
 import threading
 import time
@@ -166,9 +169,8 @@ def _traceparent():
     return None if t is None else "00-%s-%s-%s" % t
 
 
-def _connect():
-    """Connect to the socket of the task, or raise an unavailable Error."""
-    sock = _socket()
+def _connect(sock):
+    """Connect to the socket sock, or raise an unavailable Error."""
     conn = _Connection(sock)
     try:
         conn.connect()
@@ -188,10 +190,16 @@ def _send(conn, method, path, body):
     return conn.getresponse()
 
 
-def _request(method, path, body=None):
-    conn = _connect()
+def _request(method, path, body=None, to=None):
+    """Make one request of path, and give the decoded answer.
+
+    TO is the socket and the path that go in place of the socket of the task
+    and path, as _target gives them.
+    """
+    sock, sent = to or (_socket(), path)
+    conn = _connect(sock)
     try:
-        resp = _send(conn, method, path, body)
+        resp = _send(conn, method, sent, body)
         status, answer = resp.status, resp.read()
     except (OSError, http.client.HTTPException) as e:
         raise Error("internal", "the call of %s broke: %s" % (path, e), None) from None
@@ -250,14 +258,37 @@ def _find(name):
         return _found[key]
 
 
-def _path(name, endpoint):
-    """The path of a call of NAME's ENDPOINT."""
-    return "/%s/%s" % (_find(name).lstrip("/"), endpoint)
+# The most bytes of the path of a unix socket that a process can connect to.
+_MAX_ADDRESS = 107
+
+
+def _target(name, endpoint):
+    """The path of a call of NAME's ENDPOINT, and where the call goes.
+
+    It gives (path, (socket, path there)). A task can have a socket for NAME
+    alone, call/NAME.sock beside its socket, which takes /ENDPOINT, and a
+    connection there that goes to a service outlives a restart of the Linker.
+    The call is on the socket of the task when no socket is there, and when
+    the path of the socket is too long to connect to. internal/cli,
+    nameSocket, does the same.
+    """
+    name = _find(name).lstrip("/")
+    path = "/%s/%s" % (name, endpoint)
+    sock = _socket()
+    own = os.path.join(os.path.dirname(sock), "call", name + ".sock")
+    if len(os.fsencode(own)) <= _MAX_ADDRESS:
+        try:
+            if stat.S_ISSOCK(os.stat(own).st_mode):
+                return path, (own, "/" + endpoint)
+        except OSError:
+            pass
+    return path, (sock, path)
 
 
 def call(name, endpoint, body):
     """Call NAME's ENDPOINT with BODY as JSON, and give the decoded answer."""
-    return _request("POST", _path(name, endpoint), json.dumps(body).encode())
+    path, to = _target(name, endpoint)
+    return _request("POST", path, json.dumps(body).encode(), to)
 
 
 # The most bytes of a line of a stream, without its newline. It is the bound
@@ -287,12 +318,12 @@ def stream(name, endpoint, body):
     the caller leaves the loop by an exception. A program that keeps the
     generator and leaves the loop with break closes it with .close().
     """
-    path = _path(name, endpoint)
+    path, (sock, sent) = _target(name, endpoint)
     payload = json.dumps(body).encode()
-    conn = _connect()
+    conn = _connect(sock)
     try:
         try:
-            resp = _send(conn, "POST", path, payload)
+            resp = _send(conn, "POST", sent, payload)
             if resp.status != 200:
                 raise _error(resp.status, resp.read(1 << 20))
         except (OSError, http.client.HTTPException) as e:
