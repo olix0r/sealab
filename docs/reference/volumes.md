@@ -277,7 +277,7 @@ When the Runner fails a `volume new`, the realm keeps the name with no volume, a
 When the Runner fails a `volume remove`, podman keeps the volume until the owner is removed.
 To remove it before that, run `volume new` of the name, which answers `already_exists` and records the name, and then `volume remove`.
 `volume remove` refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
-A held realm counts too (see `docs/reference/tasks.md`, "A reboot").
+A held realm counts too, but for one whose record does not parse (see `docs/reference/tasks.md`, "A reboot").
 
 `volume new`, `volume list`, `volume show` and `volume remove` act on the caller's realm, and on a realm below it with `--realm NAME`.
 `volume list` gives the volumes of the realm that it acts on, sorted by name, and then those of each realm below it that the caller made, sorted by the realm's name.

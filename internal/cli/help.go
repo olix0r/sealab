@@ -958,9 +958,10 @@ Options:
 
 The command refuses while a realm directly below the owner holds the volume or
 a part of it: remove the realm first. A realm that the Linker holds counts too,
-and the operator retires it. It prints "volume NAME removed". Without
---realm, the volume is one of the caller's realm, and on the host one that the
-host offers. The files of a volume made with --dir stay in their directory.
+but for one whose record does not parse, and the operator retires it. It prints
+"volume NAME removed". Without --realm, the volume is one of the caller's
+realm, and on the host one that the host offers. The files of a volume made
+with --dir stay in their directory.
 
 Examples:
   sealab volume remove main.src

@@ -352,7 +352,7 @@ type Linker struct {
 	// heldRealms are the records of the realms that are held, by a restore or
 	// a later check. No child stands for such a realm, and the realm above, or
 	// the root, keeps what it takes: see checkHeldRealmsLocked. It is guarded
-	// by mu.
+	// by mu. A record that does not parse is not among them.
 	heldRealms []record
 	// hidden holds each name that the root binds and that noteHidden logged.
 	// It is guarded by mu.

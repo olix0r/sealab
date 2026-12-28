@@ -845,7 +845,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A change that moves a bind, or takes one away, is refused too when a path that a realm below holds leads to a server or a set before it, and to neither after it.
   A source can lend a path below a set that leads to neither: such a path refuses no change.
   A realm below that a `New` is making follows too.
-  A realm directly below that is held does not follow. A change that takes away a volume, a word or a tether that it takes is refused with `invalid_argument`.
+  A realm directly below that is held does not follow. A change that takes away a volume, a word or a tether that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse, which refuses no change.
   A New is refused with `unavailable`, and makes nothing, when a realm above it, at any depth, or the root changed after New read it, and before the new realm began.
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
   A call with `unbind` takes no other member ("A removal from a realm").
@@ -926,7 +926,8 @@ It stands alone in its call, with `realm` or without: another member, `exact` in
 - A realm directly below that would lose what it holds refuses the call with `invalid_argument`, but a name of the root goes also while a realm holds it.
   The message names each such realm and each left side or word to take away there first.
   A bind that a held realm needs refuses the call, and the message names the path and not the realm.
-  A word or a tether that such a realm needs refuses the call too, and the message names the realm, by its id when its record gives no name.
+  A word or a tether that such a realm needs refuses the call too, and the message names the realm, by its id when the name in its record does not have the form of a name.
+  A held realm whose record does not parse refuses no call.
 - The other rules of a change of a realm hold too: a realm at any depth below that would lose something, the volume service without the realm service, and more than 64 rules of tethers in a realm refuse the call.
 
 The call is refused with `invalid_argument` while something uses what it takes away, and the message names one user.
@@ -1445,7 +1446,7 @@ Five service names are read as five of the paths:
   Each entry has its `owner`, the owner's name from the caller's realm down, and none when the owner is the caller's realm or the host. A holder is named so too.
 - `/sys/volume/Remove` removes a volume. It removes no file of a directory of the host that the volume is made of.
   It refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
-  A held realm counts, and the message marks it `(held)`.
+  A held realm counts, and the message marks it `(held)`, but one whose record does not parse does not count.
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `/sys/volume` names no service other than `/sys/realm`, which a realm holds with it, and gives no size and no content of a volume.

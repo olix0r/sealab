@@ -13,10 +13,19 @@ import (
 // above: a call that takes it away is refused, as for a realm that is served.
 func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 	words := `"images":{"img":"img"}`
+	// keep is an exact Bind of the realm a that keeps its volume and its image.
+	keep := `{"realm":"a","exact":true,"bind":` + spawning + `,"volumes":["host.src:src"],` + words + `}`
+	netRoot, net := `"networks":{"net":"`+inet+`"}`, `,"networks":{"net":"net"}`
+	cardRoot, card := `"devices":{"card":"`+gpu+`"}`, `,"devices":{"card":"card"}`
+	llmRoot := `"tethers":{"/providers/anthropic":"` + anthropicOut + `"}`
+	llm, lent := `,"tethers":{"/llm":"/providers/anthropic"}`, `,"tethers":{"/llm":"/llm"}`
 	for name, c := range map[string]struct {
 		realm, call, body, want string
 		// held is the maker of the held realm: "a", or "" for the host.
 		held string
+		// root is what the root is given. The held realm takes takes, and
+		// the realm a, when it is the maker, takes lends.
+		root, lends, takes string
 	}{
 		"a volume of the host":      {call: volumeSvc + "/Remove", body: `{"name":"host.src"}`, want: "%s (held)"},
 		"a volume of a realm":       {held: "a", call: volumeSvc + "/Remove", body: `{"realm":"a","name":"notes"}`, want: "a/%s (held)"},
@@ -25,22 +34,33 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 		"an exact Bind of images":   {held: "a", call: realmSvc + "/Bind", body: `{"realm":"a","exact":true,"bind":` + spawning + `,"volumes":["host.src:src"]}`, want: "a/%s --image img"},
 		"an exact Bind of volumes":  {held: "a", call: realmSvc + "/Bind", body: `{"realm":"a","exact":true,"bind":` + spawning + `,` + words + `}`, want: "a/%s --mount src"},
 		"an exact Bind of the root": {call: realmSvc + "/Bind", body: `{"exact":true,"images":{"img2":"localhost/img2"}}`, want: "%s --image img"},
+
+		"a network of a realm":             {held: "a", root: netRoot, lends: net, takes: net, call: realmSvc + "/Bind", body: `{"realm":"a","unbind":{"networks":["net"]}}`, want: "a/%s --network net"},
+		"a device of a realm":              {held: "a", root: cardRoot, lends: card, takes: card, call: realmSvc + "/Bind", body: `{"realm":"a","unbind":{"devices":["card"]}}`, want: "a/%s --device card"},
+		"a tether of a realm":              {held: "a", root: llmRoot, lends: llm, takes: lent, call: realmSvc + "/Bind", body: `{"realm":"a","unbind":{"tethers":["/llm"]}}`, want: "a/%s --tether /llm"},
+		"an exact Bind of networks":        {held: "a", root: netRoot, lends: net, takes: net, call: realmSvc + "/Bind", body: keep, want: "a/%s --network net"},
+		"an exact Bind of devices":         {held: "a", root: cardRoot, lends: card, takes: card, call: realmSvc + "/Bind", body: keep, want: "a/%s --device card"},
+		"an exact Bind of tethers":         {held: "a", root: llmRoot, lends: llm, takes: lent, call: realmSvc + "/Bind", body: keep, want: "a/%s --tether /llm"},
+		"an exact Bind of a root's tether": {root: llmRoot, takes: llm, call: realmSvc + "/Bind", body: `{"exact":true,"images":{"i":"localhost/i","img":"localhost/img","img2":"localhost/img2"}}`, want: "%s --tether /llm"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fr := newFakeRunner()
 			fr.volumes = []string{"host.src"}
 			l, _ := newTestLinker(t, fr, nil)
 			root := rootCaller(l)
+			if c.root != "" {
+				giveRoot(t, root, c.root)
+			}
 			taken := words
 			if c.held == "" {
 				// A realm that is served takes no word that the case takes away.
 				taken = `"images":{"img2":"img2"}`
 			}
-			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"volumes":["host.src:src"],`+taken+`}`)
+			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"volumes":["host.src:src"],`+taken+c.lends+`}`)
 			callOK(t, root, volumeSvc+"/New", `{"realm":"a","name":"notes"}`)
-			body := `{"name":"h","volumes":["host.src:src"],` + words + `}`
+			body := `{"name":"h","volumes":["host.src:src"],` + words + c.takes + `}`
 			if c.held == "a" {
-				body = `{"name":"a/h","volumes":["src:src","notes:notes"],` + words + `}`
+				body = `{"name":"a/h","volumes":["src:src","notes:notes"],` + words + c.takes + `}`
 			}
 			h := newNamed(t, root, body)
 			if err := l.Close(); err != nil {
