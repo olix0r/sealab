@@ -41,6 +41,9 @@ fn check(ret: c_int) -> io::Result<c_int> {
 /// The most descriptors that one record carries: the two sockets of an opening.
 pub const MAX_PASSED: usize = 2;
 
+/// The flags of `send`.
+pub const SEND: c_int = libc::MSG_NOSIGNAL;
+
 /// Sends one record with `sendmsg`, and with it each descriptor of `pass`.
 pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: &[BorrowedFd<'_>]) -> io::Result<()> {
     if pass.len() > MAX_PASSED {
@@ -78,7 +81,7 @@ pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: &[BorrowedFd<'_>]) -> io::
     loop {
         // SAFETY: `msg` points at `iov` and `control`, which live to the end of
         // this function, and `iov` points at `bytes`. The kernel reads them only.
-        let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, libc::MSG_NOSIGNAL) };
+        let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, SEND) };
         if sent < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -93,6 +96,9 @@ pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: &[BorrowedFd<'_>]) -> io::
     }
 }
 
+/// The flags of `send_plain`.
+pub const SEND_PLAIN: c_int = libc::MSG_NOSIGNAL;
+
 /// Sends one record with `sendto` and a null address. A process whose filter
 /// refuses `sendmsg` sends each record so.
 pub fn send_plain(sock: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
@@ -104,7 +110,7 @@ pub fn send_plain(sock: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
                 sock.as_raw_fd(),
                 bytes.as_ptr().cast(),
                 bytes.len(),
-                libc::MSG_NOSIGNAL,
+                SEND_PLAIN,
             )
         };
         if sent < 0 {
@@ -260,6 +266,9 @@ pub fn drop_datagram(sock: BorrowedFd<'_>) -> io::Result<Option<SocketAddr>> {
     }
 }
 
+/// The flags of `send_datagram`.
+pub const SEND_DATAGRAM: c_int = libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT;
+
 /// Sends one datagram with `sendmsg`: to `to`, or to the socket's own peer.
 /// The opener's filter has `sendmsg` and no `sendto`.
 pub fn send_datagram(sock: BorrowedFd<'_>, bytes: &[u8], to: Option<SocketAddr>) -> io::Result<()> {
@@ -279,13 +288,7 @@ pub fn send_datagram(sock: BorrowedFd<'_>, bytes: &[u8], to: Option<SocketAddr>)
     // SAFETY: `msg` points at `iov` and at the address in `to`, which live to
     // the end of this function, and `iov` points at `bytes`. The kernel reads
     // them only.
-    let sent = unsafe {
-        libc::sendmsg(
-            sock.as_raw_fd(),
-            &msg,
-            libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
-        )
-    };
+    let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, SEND_DATAGRAM) };
     if sent < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -707,15 +710,17 @@ pub fn lock(file: BorrowedFd<'_>) -> io::Result<bool> {
     }
 }
 
+/// The mode with which `punch_hole` frees blocks.
+pub const PUNCH: c_int = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
+
 /// Frees the whole blocks of `length` bytes at `at`, and keeps the size of the
 /// file.
 pub fn punch_hole(file: BorrowedFd<'_>, at: u64, length: u64) -> io::Result<()> {
-    let mode = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
     // SAFETY: the call takes no pointer.
     check(unsafe {
         libc::fallocate(
             file.as_raw_fd(),
-            mode,
+            PUNCH,
             at as libc::off_t,
             length as libc::off_t,
         )
