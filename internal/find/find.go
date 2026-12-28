@@ -77,8 +77,9 @@ type Cache struct {
 // lock is held while Find asks, so the lookup of one service waits for no
 // lookup of another.
 type decision struct {
-	mu   sync.Mutex
-	name string
+	mu     sync.Mutex
+	name   string
+	attach bool
 }
 
 // of returns the decision for the service at path.
@@ -113,18 +114,28 @@ func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound f
 	case err == nil:
 		var d struct {
 			Protocol string `json:"protocol"`
+			Attach   int    `json:"attach"`
 		}
 		if err := json.Unmarshal(answer, &d); err != nil {
 			return "", fmt.Errorf("the answer to GET %s is no description: %w", s.Path, err)
 		}
 		if d.Protocol == s.Protocol {
-			name = s.Path
+			name, found.attach = s.Path, d.Attach == 1
 		}
 	case !notFound(err):
 		return "", err
 	}
 	found.name = name
 	return name, nil
+}
+
+// Attaches reports whether the description of s that Find read says attach: a
+// call of its Run can ask for the connection. It is false before Find.
+func (c *Cache) Attaches(s Service) bool {
+	found := c.of(s.Path)
+	found.mu.Lock()
+	defer found.mu.Unlock()
+	return found.attach
 }
 
 type key struct{}

@@ -152,7 +152,7 @@ When the ends do not land in time, it prints `task REF stopping`: the stop goes 
 `task remove` clears a task that has ended, with what it printed, each task that it ran without `--realm`, and what is below those, and refuses one that runs, also one whose own stop has not landed: stop it first, and wait.
 When the task has ended and a task below it still runs, `task remove` records the removal and can fail with `unavailable`, and the removal goes on.
 
-`task run` runs a tool: it starts a task in one HTTP/2 call, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
+`task run` runs a tool: it starts a task in one call, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
 With `-i`, or `--stdin`, it sends its standard input to the task, and gives no terminal.
 Without `-i`, it reads nothing from its standard input, and the task finds its input at its end at once.
 So a pasted block, a script in a pipe and a `while read` loop keep their next lines.
@@ -164,8 +164,12 @@ In text mode, standard error holds what the task wrote on its standard error, an
 For a text result, `x=$(sealab task run ...)` captures that text with trailing newlines removed.
 Without `--detach`, `--json` is a usage error: the task's standard output is the answer.
 The task stays after the command, as any task does, and `task output` reads what the Runner kept.
+`task run` can return before the system holds the end of the task: `task show` can then still say `running`, and `task remove` can refuse the task.
+A script that reads the end or removes the task runs `sealab task wait` of it first.
 An interrupt and a closed standard output end the call, and the task ends with its call.
-A restart of the Linker ends the call with `unavailable`, and the task gets SIGTERM from its `sealab-tether`.
+With a Linker that runs with `--calls`, as by default, the bytes of a call that passes no server pass no Linker, and a restart of the Linker ends neither the call nor the task (`host.md`, "An attached task").
+The bytes of a call that a server passes on, such as a bridge, pass each Linker on the way, and a restart of one of them ends the call with `unavailable`, and the task gets SIGTERM.
+With `--calls=false`, a restart of the Linker ends the call with `unavailable`, and the task gets SIGTERM from its `sealab-tether`.
 A restart of the Runner ends no call.
 
 `task run --detach` starts a task that outlives the command, and `task wait` by id waits for it:

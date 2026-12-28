@@ -9,7 +9,10 @@
 //!
 //! With `SEALAB_TETHER_CALLER` the task is attached. The tether connects to the
 //! socket at that path, sends each byte of both streams there after its file,
-//! and gives the task the input that comes back, as `caller` says.
+//! and gives the task the input that comes back, as `caller` says. When that
+//! path is the path of `SEALAB_TETHER_LINKER`, the Linker hands the tether the
+//! connection on the connection of its start, and the tether also sends the
+//! task's status there.
 //!
 //! It keeps the two files as `streams` says. A status of the
 //! tether is the task's status, or 1 for a start that failed, or 2 for a line
@@ -40,7 +43,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixDatagram;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// What `--version` says. The first line has the form of `conmon`'s. It is
@@ -319,12 +322,21 @@ struct Start {
     streams: Option<Streams>,
     /// `up`, while this process has not reaped it.
     up: Option<u32>,
+    /// The sockets of the task's calls, and their connection to the Linker.
+    calls: Option<calls::Calls>,
+}
+
+/// The Linker hands the tether the connection to the caller.
+fn handed() -> bool {
+    std::env::var_os(var::CALLER)
+        .is_some_and(|caller| Some(caller) == std::env::var_os("SEALAB_TETHER_LINKER"))
 }
 
 /// Connects to the caller of an attached task, and gives the task's end of the
-/// pipe of its standard input. A task with no caller is not attached.
+/// pipe of its standard input. A task with no caller is not attached, and a
+/// handed caller comes later.
 fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
-    let Some(path) = std::env::var_os(var::CALLER) else {
+    let Some(path) = std::env::var_os(var::CALLER).filter(|_| !handed()) else {
         return Ok(None);
     };
     Caller::connect(&path).map(Some).map_err(|error| {
@@ -337,7 +349,6 @@ fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
 struct Started {
     task: u32,
     exit_dir: File,
-    calls: Option<calls::Calls>,
 }
 
 /// Says one line of the tether's own on its standard error, in one write, so
@@ -493,8 +504,21 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         input = Some(pipe);
     }
     start.streams = Some(streams);
-    // Each socket of the task's calls is in place before the task runs.
-    let calls = calls::plan()?.map(calls::Plan::start).transpose()?;
+    // Each socket of the task's calls is in place before the task runs, and so
+    // is a handed caller.
+    start.calls = calls::plan()?
+        .map(|plan| plan.start(handed()))
+        .transpose()?;
+    if handed() {
+        let (connection, early) = start
+            .calls
+            .as_mut()
+            .and_then(calls::Calls::take_caller)
+            .ok_or("the Linker gave no connection to the caller")?;
+        let (caller, pipe) = Caller::handed(connection, &early).map_err(step("take the caller"))?;
+        start.streams.as_mut().expect("the streams are made").caller = Some(caller);
+        input = Some(pipe);
+    }
 
     if let Some(network) = &network {
         start_network(network, start, mask)?;
@@ -548,11 +572,7 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         format!("cannot tell systemd at \"{socket}\": {error}")
     })?;
     writeln!(sync, "{}", serde_json::json!({ "data": task })).map_err(step("tell podman"))?;
-    Ok(Started {
-        task,
-        exit_dir,
-        calls,
-    })
+    Ok(Started { task, exit_dir })
 }
 
 /// Says why there is no task, and tells podman.
@@ -561,6 +581,10 @@ fn refuse(start: &mut Start, sync: &mut File, what: &str) {
     if let Some(streams) = &mut start.streams {
         // What the pipes hold comes before the reason.
         let _ = streams.drain();
+        let said = streams.caller.as_ref().and_then(Caller::said);
+        if let Some((calls, said)) = start.calls.as_mut().zip(said) {
+            calls.failed(said);
+        }
         // The words of a runtime that failed. The file of standard error has
         // them, so the tether's line does not. It is believed that podman takes
         // its own status from them, such as 126 and 127.
@@ -596,12 +620,7 @@ fn hold(
     streams: &mut Streams,
     mut up: Option<u32>,
 ) -> Result<i32, String> {
-    let Started {
-        task,
-        exit_dir,
-        calls,
-    } = started;
-    streams.calls = calls;
+    let Started { task, exit_dir } = started;
     let who = Who::Seat {
         task,
         up,
@@ -685,6 +704,12 @@ fn hold(
                     let late = "the facts of the network did not end within 5 seconds";
                     Some((bound, late))
                 } else if !streams.full() {
+                    // A handed caller gets the status after both streams.
+                    let told = status_frame(status, streams.stop);
+                    let caller = streams.caller.as_mut();
+                    if caller.is_some_and(|caller| caller.queue_status(&told)) {
+                        continue;
+                    }
                     break status;
                 } else {
                     None
@@ -709,9 +734,7 @@ fn hold(
     // Other writers append to the file of standard error, and a task that says
     // nothing there trims none of their bytes.
     streams.log.trim(&mut io::stderr());
-    let status = status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+    let status = code(status);
     let name = |name: Vec<u8>| CString::new(name).map_err(|_| "the id holds a zero".to_string());
     let id = line.id.as_bytes();
     let part = name(part(&line.id).into_vec())?;
@@ -721,6 +744,27 @@ fn hold(
         .and_then(|()| sys::rename_at(exit_dir.as_fd(), &part, &whole))
         .map_err(step("write the status"))?;
     Ok(status)
+}
+
+/// The task's exit status, as the unit's status says it.
+fn code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// The status frame's payload: the state by the words of the Runner, and the
+/// exit status. `stopped` says that a stop ended the task.
+fn status_frame(status: ExitStatus, stopped: bool) -> Vec<u8> {
+    let code = code(status);
+    let state = match () {
+        () if stopped => "stopped",
+        () if code == 0 => "exited",
+        () => "failed",
+    };
+    serde_json::json!({ "state": state, "exit_code": code })
+        .to_string()
+        .into_bytes()
 }
 
 /// The tether in the monitor's seat. `args` is the whole line.
@@ -751,6 +795,7 @@ pub fn main(args: &[OsString]) -> i32 {
     };
     drop(sync);
     let mut streams = start.streams.expect("a task has streams");
+    streams.calls = start.calls;
     // Before the confinement, whose filter has no `getpid`.
     let own = std::process::id();
     hold(&line, started, &mut streams, start.up).unwrap_or_else(|what| {

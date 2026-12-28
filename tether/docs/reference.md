@@ -55,7 +55,7 @@ The caller says the rest in variables, which podman passes on to the tether and 
 | `SEALAB_TETHER_ALLOW` | what `up --allow` takes |
 | `SEALAB_TETHER_AT` | the file of the network |
 | `SEALAB_TETHER_FACTS`, `SEALAB_TETHER_FACTS_KEEP` | the file of the facts and its bound, with the rules of the file of standard error |
-| `SEALAB_TETHER_CALLER` | the unix stream socket of the caller of an attached task: see "The caller of an attached task" |
+| `SEALAB_TETHER_CALLER` | the unix stream socket of the caller of an attached task, or the path of `SEALAB_TETHER_LINKER`: see "The caller of an attached task" |
 | `SEALAB_TETHER_CALLS`, `SEALAB_TETHER_LINKER` | the path of the control socket that the tether makes for a later Linker, and the path of the socket where the Linker takes the tether at its start |
 | `SEALAB_TETHER_FOR` | what the tether serves, for its rows in a process list: see "The processes" |
 
@@ -77,7 +77,7 @@ The start:
 1. The tether reads one byte from the start pipe.
 2. It forks. The first process exits 0. The second stays, in a new session, as a child subreaper, and holds back its signals.
 3. It writes its pid into the file of `--conmon-pidfile`.
-4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. For an attached task it connects to the socket of the caller. For a task with sockets of calls it then listens at its control socket, connects to the Linker, and takes the listening end of each socket.
+4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. For an attached task it connects to the socket of the caller. For a task with sockets of calls it then listens at its control socket, connects to the Linker, and takes the listening end of each socket. When the path of `SEALAB_TETHER_CALLER` is that of `SEALAB_TETHER_LINKER`, the tether connects to no socket of a caller: it takes the caller's connection from the Linker with those ends.
 5. With a network, it starts itself as `up --allow TEXT --facts /dev/stdout --at FILE`, with a pipe as standard output and its own standard error as standard error, and waits for the line `ready`. An `up` that ends, or closes its standard output, before that line fails the start.
 6. It runs `RUNTIME [--systemd-cgroup, with -s] RUNTIME-ARG… create --bundle BUNDLE --pid-file CONTAINER_PIDFILE ID` with its own standard input, and two pipes as standard output and standard error. An attached task gets a third pipe as standard input, and not that of the tether.
 7. It reads the task's pid from CONTAINER_PIDFILE. Then it sends `MAINPID=PID`, with its own pid, and `READY=1` in one datagram to the notify socket, and waits on a barrier, as `sd_notify_barrier` does, until systemd has taken that datagram.
@@ -132,12 +132,22 @@ The connection to the caller is open before the confinement, and needs no right 
 With `SEALAB_TETHER_CALLER`, the tether sends each byte of both streams to the socket at that path, and gives the task the input that comes back.
 A connection that fails is a failed step of the start.
 
+When the path is that of `SEALAB_TETHER_LINKER`, the tether connects to no socket of a caller.
+The Linker hands it the connection on the connection of its start, with the bytes that the Linker has read from it, and the tether starts the runtime after it holds it.
+A start with no such connection fails.
+This is a handed connection, and it differs in three points:
+
+- After both empty frames of a task that ran, the tether sends the frame of kind 3.
+- A failed start sends each frame that is queued, within 2 seconds, and then tells the Linker what the caller got: bytes of standard error, and each empty frame. The Linker writes the rest of the answer. A frame that does not go in that time tells the Linker nothing.
+- A SIGTERM to the tether is a stop, and the status says `stopped`.
+
 The connection carries frames, as `/sys/task/Run` does: one byte of kind, four bytes of length with the high byte first, and the payload.
 
 | Kind | From | Payload |
 |---|---|---|
 | 1 | the tether | bytes of standard output, at most 64 KiB; empty when this stream has ended |
 | 2 | the tether | bytes of standard error, at most 64 KiB; empty when this stream has ended |
+| 3 | the tether, on a handed connection | the JSON object `{"state":STATE,"exit_code":N}`: STATE is `stopped` after a SIGTERM to the tether, and else `exited` for N of 0 and `failed` for another N |
 | 5 | the caller | bytes of standard input, at most 1 MiB; empty at the end of the input |
 
 The bytes:

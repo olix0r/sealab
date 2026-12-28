@@ -22,12 +22,14 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -159,6 +161,9 @@ type Service struct {
 	// a connection: see ReadFirstLine. The description then says so, and the
 	// Linker hands a connection to no service whose description does not.
 	FirstLine bool
+	// Attach says that the endpoint Run of the service takes a call that asks
+	// for its connection. The description then says so.
+	Attach bool
 }
 
 // Call is a typed function with the schemas of its input and its output, or
@@ -173,6 +178,8 @@ type Call struct {
 	stream http.Handler
 	// duplex says that Duplex made the call: its body and its answer overlap.
 	duplex bool
+	// switches says that Switching made the call.
+	switches bool
 }
 
 // Stream makes the Call of an endpoint in another format: an endpoint without
@@ -223,6 +230,28 @@ func Duplex(h http.Handler) Call {
 		panic("service: Duplex of a nil handler")
 	}
 	return Call{stream: h, duplex: true}
+}
+
+// Switching is Duplex for an endpoint whose h can also answer 101 and take the
+// connection, by Switch. The Linker's Run is the one such endpoint.
+func Switching(h http.Handler) Call {
+	c := Duplex(h)
+	c.switches = true
+	return c
+}
+
+// Switch answers 101 with the headers of w, and returns the connection of the
+// request, as http.Hijacker does. w is the writer of an endpoint that Switching
+// made, and the request is on HTTP/1.1.
+func Switch(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
+	s, ok := w.(*switchWriter)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	s.wrote = true
+	s.answered.Store(true)
+	s.w.WriteHeader(http.StatusSwitchingProtocols)
+	return http.NewResponseController(s.w).Hijack()
 }
 
 // Typed makes the Call of f. The schema of the body is derived from In, and
@@ -681,6 +710,9 @@ func serveStream(c Call, w http.ResponseWriter, r *http.Request, scope RealmPath
 			return
 		}
 		out = &duplexWriter{sw}
+		if c.switches {
+			out = &switchWriter{duplexWriter{sw}}
+		}
 	} else if r.Body != nil {
 		r.Body = &streamBody{ReadCloser: r.Body, sw: sw}
 	}
@@ -774,6 +806,9 @@ func (s *streamWriter) SetWriteDeadline(t time.Time) error {
 // waits.
 type duplexWriter struct{ *streamWriter }
 
+// switchWriter is the writer of a Switching endpoint.
+type switchWriter struct{ duplexWriter }
+
 // SetReadDeadline sets the deadline of the reads of the body; a deadline in
 // the past ends a read that blocks. http.ResponseController.SetReadDeadline
 // calls it.
@@ -818,11 +853,15 @@ func describe(s Service) ([]byte, error) {
 		Description string `json:"description"`
 		Endpoints   []any  `json:"endpoints"`
 		FirstLine   int    `json:"first_line,omitempty"`
+		Attach      int    `json:"attach,omitempty"`
 	}
 	// A nil list would encode as null, and the contract says [].
 	d := description{Service: s.Name, Protocol: s.Protocol, Description: s.Description, Endpoints: []any{}}
 	if s.FirstLine {
 		d.FirstLine = 1
+	}
+	if s.Attach {
+		d.Attach = 1
 	}
 	for _, e := range s.Endpoints {
 		if e.Call.stream != nil {

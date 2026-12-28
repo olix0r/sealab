@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -379,13 +381,11 @@ func unsent(stdin io.Reader) bool {
 	return err == nil && at == 0
 }
 
-// run calls Run with in, on HTTP/2 by prior knowledge. The
-// body is the object and then input, which is nil for a task with no input.
-// The answer is
-// frames: the command copies output to standard output and log to standard
-// error as they arrive, and ends with the task's status. An error before the
-// head means that no task ran. An answer that ends before a status or an error
-// frame is unavailable: the call broke, and the task's id says which task.
+// run calls Run with in. It asks for the connection when the description of
+// the task service says attach (see attachRun), and else calls on HTTP/2 by
+// prior knowledge: the body is the object and then input, which is nil for a
+// task with no input. The answer is frames (see frames). An error before the
+// head means that no task ran.
 func (c *client) run(in any, input io.Reader) error {
 	sock, err := c.socket()
 	if err != nil {
@@ -395,24 +395,29 @@ func (c *client) run(in any, input io.Reader) error {
 	if err != nil {
 		return err
 	}
-	body := io.Reader(bytes.NewReader(append(line, '\n')))
-	if input != nil {
-		body = io.MultiReader(body, input)
-	}
+	line = append(line, '\n')
 	// The request has its own context. Closing the answer waits for the
 	// writer of the request body, which can wait on standard input: only the
 	// end of the request's context frees it.
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
-	interrupted := &cliError{code: "canceled", exit: 130, msg: "the call was interrupted before the answer gave the task's id"}
 	tasks, err := c.system(taskService)
 	if err != nil {
 		if c.ctx.Err() != nil {
-			return interrupted
+			return runInterrupted()
 		}
 		return err
 	}
 	sock, path := nameSocket(sock, find.URL(tasks, "Run"))
+	if find.From(c.ctx, c.cache).Attaches(find.Task) {
+		if refused, err := c.attachRun(ctx, sock, path, tasks, line, input); !refused {
+			return err
+		}
+	}
+	body := io.Reader(bytes.NewReader(line))
+	if input != nil {
+		body = io.MultiReader(body, input)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+path, body)
 	if err != nil {
 		return err
@@ -423,7 +428,7 @@ func (c *client) run(in any, input io.Reader) error {
 	resp, err := newRunClient(sock).Do(req)
 	if err != nil {
 		if c.ctx.Err() != nil {
-			return interrupted
+			return runInterrupted()
 		}
 		return unreachable(sock, err)
 	}
@@ -434,24 +439,105 @@ func (c *client) run(in any, input io.Reader) error {
 		resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		// No task ran, as for an error of Spawn.
-		answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorPeek))
-		e := error(errorOf(answer))
-		if e == nil {
-			e = failf("internal", "%s/Run answered status %d", tasks, resp.StatusCode)
-		}
-		if isCode(e, "not_found") {
-			if lack := c.lacks(tasks); lack != nil {
-				return lack
-			}
-		}
-		return e
+		return c.runRefused(tasks, resp)
 	}
-	id := resp.Header.Get(taskIDHeader)
+	return c.frames(resp.Header.Get(taskIDHeader), resp.Body)
+}
+
+// runInterrupted is the error of a Run that was interrupted before the answer
+// gave the task's id.
+func runInterrupted() error {
+	return &cliError{code: "canceled", exit: 130, msg: "the call was interrupted before the answer gave the task's id"}
+}
+
+// runRefused is the error of an answer of Run that started no task, as for an error
+// of Spawn.
+func (c *client) runRefused(tasks string, resp *http.Response) error {
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorPeek))
+	e := error(errorOf(answer))
+	if e == nil {
+		e = failf("internal", "%s/Run answered status %d", tasks, resp.StatusCode)
+	}
+	if isCode(e, "not_found") {
+		if lack := c.lacks(tasks); lack != nil {
+			return lack
+		}
+	}
+	return e
+}
+
+// attachRun calls Run and asks for the connection: an HTTP/1.1 request whose
+// body is line alone. After the 101 the connection carries frames both ways:
+// the input goes out in frames of input, and the answer comes as frames. The
+// call ends the task when the connection ends. attachRun reports refused when
+// the answer is invalid_argument, as from a Linker that forwards the call to a
+// server: no task ran, and no byte of input was read.
+func (c *client) attachRun(ctx context.Context, sock, path, tasks string, line []byte, input io.Reader) (refused bool, _ error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	if err != nil {
+		if c.ctx.Err() != nil {
+			return false, runInterrupted()
+		}
+		return false, unreachable(sock, err)
+	}
+	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+path, bytes.NewReader(line))
+	if err != nil {
+		return false, err
+	}
+	sendTraceParent(req)
+	req.Header.Set("Sealab-Attach", "frames")
+	br := bufio.NewReader(conn)
+	err = req.Write(conn)
+	var resp *http.Response
+	if err == nil {
+		resp, err = http.ReadResponse(br, req)
+	}
+	if err != nil {
+		if c.ctx.Err() != nil {
+			return false, runInterrupted()
+		}
+		return false, unreachable(sock, err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		err := c.runRefused(tasks, resp)
+		return isCode(err, "invalid_argument"), err
+	}
+	go sendInput(conn, input)
+	return false, c.frames(resp.Header.Get(taskIDHeader), br)
+}
+
+// sendInput sends input, which is nil for none, as frames of input, and the
+// empty frame at its end. A read that fails closes conn, which ends the task:
+// an empty frame would tell it that its input is whole.
+func sendInput(conn net.Conn, input io.Reader) {
+	buf := make([]byte, 32<<10)
+	for input != nil {
+		n, err := input.Read(buf)
+		if n > 0 && service.WriteFrame(conn, service.FrameInput, buf[:n]) != nil {
+			return
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			conn.Close()
+			return
+		}
+	}
+	service.WriteFrame(conn, service.FrameInput, nil)
+}
+
+// frames reads the answer of Run for the task id: it copies output to standard
+// output and log to standard error as they arrive, and ends with the task's
+// status. An answer that ends before a status or an error frame is
+// unavailable: the call broke, and the task's id says which task.
+func (c *client) frames(id string, answer io.Reader) error {
 	const what = "standard output"
 	cw := &countingWriter{w: c.stdout}
 	for {
-		kind, payload, err := service.ReadFrame(resp.Body)
+		kind, payload, err := service.ReadFrame(answer)
 		switch {
 		case err != nil && c.ctx.Err() != nil:
 			return &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("the task %s was interrupted, and it ends with its call", id)}
@@ -471,7 +557,8 @@ func (c *client) run(in any, input io.Reader) error {
 				return c.writeTo("standard error", err)
 			}
 		case service.FrameStatus:
-			var t taskOut
+			// The status of a task's tether names no task.
+			t := taskOut{ID: id}
 			if err := json.Unmarshal(payload, &t); err != nil {
 				return failf("internal", "the status of task %s does not decode: %v", id, err)
 			}

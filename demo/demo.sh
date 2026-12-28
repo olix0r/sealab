@@ -187,8 +187,12 @@ state_of() { listj | jq -r --arg i "$1" '[.tasks[] | select(.id == $i) | .state]
 is_running() { [ "$(state_of "$1")" = running ]; }
 # task_id REALM LABEL   the id of the task with that label in that realm.
 task_id() { "$S" task show --realm "$1" "$2" --json 2>/dev/null | jq -r '.id // empty'; }
-# end_of ID   the end of a task: its state, its exit status and its reason.
-end_of() { "$S" task show "$1" --json 2>/dev/null | jq -r '"\(.state) \(.exit_code // "none") \(.reason // "none")"'; }
+# end_of ID   the end of a task: its state, its exit status and its reason. It
+# waits for the end first: task run can return before task show holds it.
+end_of() {
+  "$S" task wait --for 30s "$1" >/dev/null 2>&1
+  "$S" task show "$1" --json 2>/dev/null | jq -r '"\(.state) \(.exit_code // "none") \(.reason // "none")"'
+}
 # pong NAME LABEL   runs the agent's task PONG through the proxy, as a task
 # of the realm with the label LABEL, and shows what it printed. PONG_J is the
 # journal's cursor and PONG_R the record's count of lines before it, and
@@ -663,6 +667,8 @@ cmd "sealab task run --realm $R --label fails base -- sh -c 'echo working; echo 
 sl fails 60 task run --realm "$R" --label fails base -- sh -c 'echo working; echo "no such file: /data" >&2; exit 3'
 shows fails
 TF=$(task_id "$R" fails)
+# The list and the show below print the end.
+"$S" task wait --realm "$R" --for 30s fails >/dev/null 2>&1
 eq "the command exits with the task's status, 3" "$(status_of fails)" 3
 pause
 note "The tasks of the realm. The two that sleep still run; the two that ended stay, with their status."

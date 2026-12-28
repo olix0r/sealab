@@ -58,7 +58,12 @@ func theTether(t *testing.T) string {
 // startTether starts the tether of one task as the Runner and podman do, and
 // returns when the task runs. The task waits until the test ends.
 func startTether(t *testing.T, bin string, in runner.StartInput, callDir string) error {
-	dir := shortDir(t)
+	return startTetherIn(t, shortDir(t), bin, in, callDir, "exec sleep 120\n")
+}
+
+// startTetherIn is startTether with the directory dir of the seat, and with
+// script as the task's program.
+func startTetherIn(t *testing.T, dir, bin string, in runner.StartInput, callDir, script string) error {
 	runtime, err := filepath.Abs("../../tether/tests/common/runtime.sh")
 	if err != nil {
 		return err
@@ -66,7 +71,7 @@ func startTether(t *testing.T, bin string, in runner.StartInput, callDir string)
 	// The Runner makes the two files of the streams before the start.
 	// The first act of the task notes whether its socket of the model is there.
 	first := "[ -S '" + filepath.Join(callDir, "model.sock") + "' ]; echo $? > '" + filepath.Join(callDir, "..", "first") + "'\n"
-	for name, text := range map[string]string{"task": first + "exec sleep 120\n", "stdout": "", "stderr": ""} {
+	for name, text := range map[string]string{"task": first + script, "stdout": "", "stderr": ""} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			return err
 		}
@@ -120,6 +125,9 @@ func startTether(t *testing.T, bin string, in runner.StartInput, callDir string)
 	// As the Runner does, a start names the sockets of the calls or neither.
 	if in.Calls != "" {
 		cmd.Env = append(cmd.Env, "SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_LINKER="+in.CallsLinker)
+	}
+	if in.Caller != "" {
+		cmd.Env = append(cmd.Env, "SEALAB_TETHER_CALLER="+in.Caller)
 	}
 	journal, err := os.Create(at("journal"))
 	if err != nil {

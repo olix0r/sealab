@@ -2000,3 +2000,123 @@ fn a_connection_that_a_linker_gives_nothing_ends_at_its_bound() {
     read_end(&mut service);
     test.end();
 }
+
+/// The end of a connection that the Linker hands, as the caller holds it.
+fn handed_end(stream: UnixStream) -> Linker {
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
+    Linker(stream)
+}
+
+impl Test {
+    /// Starts the tether of an attached task whose Linker hands it the caller,
+    /// with `early` as what the Linker has read from the caller. It gives the
+    /// Linker and the caller's end.
+    fn handed(&self, task: &str, early: &[u8]) -> (Seat, Records, Linker) {
+        let listener = Records::listen(self);
+        self.task(task);
+        let mut command = self.command(&self.line());
+        command
+            .env("SEALAB_TETHER_CALLS", self.path("control.sock"))
+            .env("SEALAB_TETHER_LINKER", self.path("linker.sock"))
+            .env("SEALAB_TETHER_CALLER", self.path("linker.sock"));
+        let seat = seat(command);
+        let linker = Records::accept(&listener);
+        linker.asked();
+        let (given, caller) = UnixStream::pair().unwrap();
+        let record = [&[6], early].concat();
+        send_with(linker.0.as_raw_fd(), &record, given.as_raw_fd());
+        linker.done();
+        (seat, linker, handed_end(caller))
+    }
+}
+
+/// The frames of standard input that hold `text`, and the empty one.
+fn input_of(text: &[u8]) -> Vec<u8> {
+    [&header(5, text.len() as u32)[..], text, &header(5, 0)[..]].concat()
+}
+
+/// The frames of the caller up to the status, which it returns after them.
+fn to_status(caller: &mut Linker) -> (Sent, serde_json::Value) {
+    let mut sent = Sent::default();
+    loop {
+        let (kind, bytes) = caller.frame().expect("a status");
+        if kind == 3 {
+            return (sent, serde_json::from_slice(&bytes).unwrap());
+        }
+        let at = usize::from(kind - 1);
+        sent.ended[at] = bytes.is_empty();
+        sent.streams[at].extend(bytes);
+    }
+}
+
+#[test]
+fn a_handed_caller_gets_both_streams_and_then_the_status() {
+    let test = Test::new("handed");
+    // The input came with the connection, and no byte of it follows.
+    let (seat, _linker, mut caller) =
+        test.handed("cat; echo note >&2; exit 3", &input_of(b"early\n"));
+    seat.started(&test);
+    let (sent, status) = to_status(&mut caller);
+    assert_eq!(sent.ended, [true, true]);
+    assert_eq!(sent.streams[0], b"early\n");
+    assert_eq!(sent.streams[1], b"note\n");
+    assert_eq!(
+        status,
+        serde_json::json!({"state": "failed", "exit_code": 3})
+    );
+    exited(&test, 3);
+}
+
+#[test]
+fn a_stop_says_stopped_in_the_status_of_a_handed_caller() {
+    let test = Test::new("handed-stop");
+    let task = "trap 'kill $!; exit 0' TERM; echo up; sleep 120 & wait";
+    let (seat, _linker, mut caller) = test.handed(task, &[]);
+    seat.started(&test);
+    assert_eq!(caller.frame(), Some((1, b"up\n".to_vec())));
+    // SAFETY: the call takes integers alone.
+    assert_eq!(unsafe { libc::kill(tether(&test), libc::SIGTERM) }, 0);
+    let (_, status) = to_status(&mut caller);
+    assert_eq!(
+        status,
+        serde_json::json!({"state": "stopped", "exit_code": 0})
+    );
+}
+
+#[test]
+fn a_handed_caller_of_a_failed_start_gets_the_words_and_the_linker_what_they_were() {
+    let test = Test::new("handed-failed");
+    fs::write(test.path("before"), "echo no such command >&2; exit 127\n").unwrap();
+    let (seat, linker, mut caller) = test.handed("true", &[]);
+    assert!(seat.refused(&test).contains("no such command"));
+    let (bytes, passed) = first_record(linker.0.as_raw_fd());
+    assert_eq!((bytes[0], passed.len()), (7, 0));
+    let mut log = Vec::new();
+    while let Some((kind, frame)) = caller.frame() {
+        assert!(kind != 3, "a status of a task that did not run");
+        if kind == 2 {
+            log.extend(frame);
+        }
+    }
+    // The bit of the log says that the caller has bytes of it.
+    assert_eq!(bytes[1] & 1 == 1, !log.is_empty(), "{log:?}");
+}
+
+#[test]
+fn a_start_with_no_handed_caller_is_refused() {
+    let test = Test::new("handed-none");
+    let listener = Records::listen(&test);
+    test.task("true");
+    let mut command = test.command(&test.line());
+    command
+        .env("SEALAB_TETHER_CALLS", test.path("control.sock"))
+        .env("SEALAB_TETHER_LINKER", test.path("linker.sock"))
+        .env("SEALAB_TETHER_CALLER", test.path("linker.sock"));
+    let seat = seat(command);
+    let linker = Records::accept(&listener);
+    linker.asked();
+    linker.done();
+    let why = seat.refused(&test);
+    assert!(why.contains("gave no connection to the caller"), "{why}");
+}

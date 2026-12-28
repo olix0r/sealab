@@ -637,6 +637,10 @@ pub const CALLS_VERSION: u32 = 1;
 /// The longest name of a socket of a task's calls, in bytes.
 pub const MAX_CALL_NAME: usize = 128;
 
+/// The most bytes of input in a `Caller`: more than the Linker has read past
+/// one request.
+pub const MAX_EARLY: usize = 8 * 1024;
+
 /// A record from the Linker to the tether, on a control connection of a task's
 /// calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -652,6 +656,10 @@ pub enum FromLinker {
     Done,
     /// The task's realm holds `name` no more.
     Gone { name: String },
+    /// The connection to the caller of an attached task comes with this record,
+    /// before the `Done` of a `Start`. `input` is what the Linker has read from
+    /// it: the first bytes of the frames of the caller.
+    Caller { input: Vec<u8> },
 }
 
 /// A record from the tether to the Linker.
@@ -670,6 +678,10 @@ pub enum ToLinker {
     Held { name: String },
     /// The tether speaks `version`, and not the one that the Linker said.
     Version { version: u32 },
+    /// The start of an attached task failed, and the caller has each frame
+    /// that the tether queued. `said` is what those were: `Caller` in
+    /// `caller`.
+    Failed { said: u8 },
 }
 
 /// A name of a socket: parts of letters, digits, `.`, `_` and `-`, with `/`
@@ -708,6 +720,9 @@ impl FromLinker {
             5 => Ok(FromLinker::Gone {
                 name: call_name(r.0)?,
             }),
+            6 if r.0.len() <= MAX_EARLY => Ok(FromLinker::Caller {
+                input: r.0.to_vec(),
+            }),
             _ => Err(BadRecord),
         }
     }
@@ -722,6 +737,7 @@ impl ToLinker {
             ToLinker::Kept => return vec![4],
             ToLinker::Held { name } => return [&[5], name.as_bytes()].concat(),
             ToLinker::Version { version } => return [&[6][..], &version.to_be_bytes()].concat(),
+            ToLinker::Failed { said } => return vec![7, *said],
         };
         let mut out = vec![kind];
         out.extend_from_slice(&id.to_be_bytes());
