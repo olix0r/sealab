@@ -367,6 +367,9 @@ struct Opts {
     fsize_limit: Option<u64>,
     /// `fallocate` gives `EOPNOTSUPP`.
     deny_free: bool,
+    /// The size that the file of standard output has after each chunk. The
+    /// task waits for it before it writes on.
+    stdout_sizes: Vec<u64>,
 }
 
 /// A seat whose start has succeeded.
@@ -541,9 +544,19 @@ fn start_seat(dir: &TrialDir, opts: &Opts, stdout: &Path, stderr: &Path, script:
     }
 }
 
+/// A line of a script that waits until `file` holds `size` bytes.
+///
+/// The seat reads a pipe, and returns from a write of the task before it reads
+/// the bytes. It reads them in parts of any length. A task that must see the
+/// seat take its bytes asks the file.
+fn wait_for_size(file: &str, size: u64) -> String {
+    format!("until [ $(wc -c < {file}) -ge {size} ]; do sleep 0.01; done\n")
+}
+
 /// Runs a seat whose task writes `stdout_chunks` and `stderr_chunks`, and then
-/// another writer appends `external` to the file of standard error. The two
-/// files of the streams are those of `dir`, with what they hold.
+/// another writer appends `external` to the file of standard error, after the
+/// seat has appended the task's bytes. The two files of the streams are those
+/// of `dir`, with what they hold.
 fn run_seat_streams(
     dir: &TrialDir,
     opts: &Opts,
@@ -565,6 +578,9 @@ fn run_seat_streams(
     for (i, chunk) in stdout_chunks.iter().enumerate() {
         fs::write(dir.join(&format!("out.{i}")), chunk).unwrap();
         script.push_str(&format!("cat out.{i}\n"));
+        if let Some(&size) = opts.stdout_sizes.get(i) {
+            script.push_str(&wait_for_size("stdout", size));
+        }
     }
     for (i, chunk) in stderr_chunks.iter().enumerate() {
         fs::write(dir.join(&format!("err.{i}")), chunk).unwrap();
@@ -573,6 +589,9 @@ fn run_seat_streams(
     if !external.is_empty() {
         // External writer appends directly to stderr file (bypassing pipe).
         fs::write(dir.join("ext.bin"), external).unwrap();
+        let held = fs::metadata(&stderr).unwrap().len();
+        let task: usize = stderr_chunks.iter().map(Vec::len).sum();
+        script.push_str(&wait_for_size("stderr", held + task as u64));
         script.push_str("cat ext.bin >> stderr\n");
     }
     start_seat(dir, opts, &stdout, &stderr, &script).end()
@@ -658,15 +677,20 @@ fn stdout_fsize_failure_grid_refines_model() {
         let c3 = bytes(4096, 30 + limit);
         let chunks = vec![c1, c2, c3];
 
+        // Where the seat's reads end decides where a refused resize leaves
+        // the size, so the task writes a chunk after the one before is in.
         let mut model = StdoutModel::new(keep, block, Some(limit));
+        let mut stdout_sizes = Vec::new();
         for c in &chunks {
             model.write_chunk(c);
+            stdout_sizes.push(model.written_size);
         }
 
         let opts = Opts {
             stdout_keep: keep,
             stderr_keep: 65536,
             fsize_limit: Some(limit),
+            stdout_sizes,
             ..Opts::default()
         };
         let (status, journal) = run_seat_streams(&dir, &opts, &chunks, &[], b"");
