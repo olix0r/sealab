@@ -762,6 +762,20 @@ fn the_opener_ends_when_the_mover_is_killed() {
 }
 
 #[test]
+fn the_opener_ends_behind_its_walls_when_the_gate_is_gone() {
+    // With claimed ports, a thread of the opener waits in `accept` and one in
+    // a receive: the end wakes each under the opener's filter.
+    let (port, claimed) = claim();
+    let set = format!("in tcp {port} from host; in udp {port} from host");
+    let (mut run, _) = Run::start_claimed(&set, true, &[], &claimed);
+    drop(claimed);
+    run.gate.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(run.opener.wait().unwrap().code(), Some(0));
+    // The resolver ends in good order when the opener is gone.
+    assert_eq!(run.resolver.wait().unwrap().code(), Some(0));
+}
+
+#[test]
 fn the_opener_holds_no_socket_of_an_opening() {
     // Without confinement the process is dumpable, and a test with no
     // capability reads its descriptors. The host test reads those of the
