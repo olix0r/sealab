@@ -13,6 +13,10 @@ use crate::dns::{self, NoQuestion, Question};
 use crate::hello::{self, Found};
 use crate::island::{self, Families, Listeners};
 use crate::join::reset;
+use crate::limits::{
+    openings, GATE_CONNECTION_AGE, GATE_HELLO_WAIT, GATE_IN_WAIT, GATE_QUESTION_AGE,
+    MAX_CONNECTIONS,
+};
 use crate::refused::Log;
 use crate::sys;
 use crate::wire::{Chan, Down, Up, MAX_DATAGRAM};
@@ -27,32 +31,20 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long a task has to send its ClientHello, and how often the gate
-/// looks for it in that time. Each look reads all bytes that wait, so the
-/// count bounds the work that one connection costs the gate.
-const HELLO_WAIT: Duration = Duration::from_secs(10);
+/// The most looks for a ClientHello within `GATE_HELLO_WAIT`. Each look reads
+/// all bytes that wait, so the count bounds the work that one connection costs
+/// the gate.
 const MAX_LOOKS: u32 = 40;
 /// The longest nap between two looks.
 const LONGEST_NAP: Duration = Duration::from_millis(250);
-
-/// The most connections, and the most questions, that wait for the opener.
-/// A task that opens more gets a reset, or no answer.
-pub const MAX_WAITING: usize = 4096;
 
 /// The most records that wait for the thread that sends to the opener. The
 /// reader of the opener's records never waits for a send: with a full queue,
 /// it drops the record and resets the connection.
 const MAX_QUEUED: usize = 4096;
 
-/// How long a connection, and a question, waits for the opener's word. The
-/// opener answers each within its own limits, which are shorter. An answer
-/// that a full queue dropped never comes, and the entry ends here.
-const CONNECTION_AGE: Duration = Duration::from_secs(60);
-const QUESTION_AGE: Duration = Duration::from_secs(30);
 const SWEEP_EACH: Duration = Duration::from_secs(5);
 
-/// How long the task has to accept a connection of a peer.
-const IN_WAIT: Duration = Duration::from_secs(10);
 /// How long the gate drops the datagrams of a flow that the opener refused.
 /// After it, a datagram of the task asks the opener again.
 const REFUSED_FOR: Duration = Duration::from_secs(5);
@@ -132,7 +124,8 @@ enum Queued {
 
 pub struct Gate {
     opener: Arc<Chan>,
-    /// The most connections, and the most questions, that wait at one time.
+    /// The most connections, and the most questions, that wait for the opener
+    /// at one time. A task that opens more gets a reset, or no answer.
     most: usize,
     queue: SyncSender<Queued>,
     /// The datagrams that the socket of a peer's flow took from the listener.
@@ -173,7 +166,7 @@ pub fn read_hello(stream: &TcpStream) -> Hello {
 
 /// Gives what the first bytes are, and the count of its looks.
 fn look(stream: &TcpStream) -> (Hello, u32) {
-    let deadline = Instant::now() + HELLO_WAIT;
+    let deadline = Instant::now() + GATE_HELLO_WAIT;
     let mut buf = vec![0u8; hello::MAX];
     let mut seen = 0;
     let mut nap = Duration::from_millis(1);
@@ -244,7 +237,7 @@ impl Gate {
         let (strays, strayed) = mpsc::sync_channel(MAX_STRAYS);
         Gate {
             opener,
-            most: MAX_WAITING,
+            most: MAX_CONNECTIONS,
             queue,
             strays,
             strayed: Mutex::new(Some(strayed)),
@@ -487,7 +480,7 @@ impl Gate {
     fn connect_in(&self, id: u32, peer: SocketAddr, port: u16) {
         let connected = self.socket_as(Type::STREAM, peer).and_then(|socket| {
             // The kernel bounds a blocking connect by this limit.
-            socket.set_write_timeout(Some(IN_WAIT))?;
+            socket.set_write_timeout(Some(GATE_IN_WAIT))?;
             socket.connect(&self.task_at(peer, port).into())?;
             socket.set_write_timeout(None)?;
             Ok(socket)
@@ -749,7 +742,8 @@ impl Gate {
         let mut old = Vec::new();
         {
             let mut connections = lock(&self.connections);
-            let aged = |since: &Instant| now.saturating_duration_since(*since) >= CONNECTION_AGE;
+            let aged =
+                |since: &Instant| now.saturating_duration_since(*since) >= GATE_CONNECTION_AGE;
             let ids: Vec<u32> = connections
                 .iter()
                 .filter(|(_, held)| match held {
@@ -771,7 +765,7 @@ impl Gate {
         }
         old.into_iter().for_each(reset);
         lock(&self.questions)
-            .retain(|_, asked| now.saturating_duration_since(asked.since) < QUESTION_AGE);
+            .retain(|_, asked| now.saturating_duration_since(asked.since) < GATE_QUESTION_AGE);
         let mut flows = lock(&self.flows);
         let Flows { by_pair, by_id } = &mut *flows;
         by_pair.retain(|_, flow| {
@@ -868,7 +862,7 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     ready.write_all(b"g").map_err(|e| e.to_string())?;
     drop(ready);
     let mut gate = Gate::new(opener);
-    gate.most = crate::opener::openings(limit);
+    gate.most = openings(limit);
     let gate = Arc::new(gate);
     gate.refusals(log).map_err(|e| e.to_string())?;
     gate.serve(listeners).map_err(|e| e.to_string())
@@ -1234,7 +1228,7 @@ mod tests {
         let (found, looks) = look(&accepted);
         assert_eq!(found, Hello::Absent);
         assert!(looks <= MAX_LOOKS, "{looks}");
-        assert!(started.elapsed() <= HELLO_WAIT + Duration::from_secs(1));
+        assert!(started.elapsed() <= GATE_HELLO_WAIT + Duration::from_secs(1));
         drop(writer.join().unwrap());
     }
 
@@ -1272,7 +1266,8 @@ mod tests {
         let now = Instant::now();
         lock(&gate.connections).insert(1, Held::Waiting(accepted, now, true));
         lock(&gate.connections).insert(2, Held::Looking(now, true));
-        lock(&gate.connections).insert(3, Held::Waiting(looked_at, now + CONNECTION_AGE, true));
+        lock(&gate.connections)
+            .insert(3, Held::Waiting(looked_at, now + GATE_CONNECTION_AGE, true));
         let question = dns::parse_question(&dns::tests::question(1, &[b"a", b"test"], dns::A));
         let from: SocketAddr = "127.0.0.1:9".parse().unwrap();
         lock(&gate.questions).insert(
@@ -1284,10 +1279,10 @@ mod tests {
                 since: now,
             },
         );
-        gate.sweep(now + QUESTION_AGE - Duration::from_secs(1));
+        gate.sweep(now + GATE_QUESTION_AGE - Duration::from_secs(1));
         assert_eq!(lock(&gate.connections).len(), 3);
         assert_eq!(lock(&gate.questions).len(), 1);
-        gate.sweep(now + CONNECTION_AGE);
+        gate.sweep(now + GATE_CONNECTION_AGE);
         // The old connection is reset, the look ends in a reset, and the
         // young connection stays.
         assert!(lock(&gate.questions).is_empty());

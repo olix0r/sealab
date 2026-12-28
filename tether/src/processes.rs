@@ -954,16 +954,16 @@ pub mod tests {
 
     #[test]
     fn the_reference_states_the_most_threads_of_each_process() {
-        use crate::{gate, opener, resolver};
+        use crate::{limits, opener, resolver};
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/reference.md");
         let text = std::fs::read_to_string(file).unwrap();
-        let openings = opener::MAX_CONNECTIONS;
+        let openings = limits::MAX_CONNECTIONS;
         // The threads that live as long as the process, and then the bound of
         // each kind that comes and goes.
         for (name, most) in [
             // `obey`, the sends, the log, two `accept`, two `datagrams`, the
             // strays and the sweep; a look and a connect for a peer.
-            ("gate", 9 + 2 * gate::MAX_WAITING),
+            ("gate", 9 + 2 * openings),
             // `serve`, `closes`, the sends, `answers` and `flows`; the pool,
             // and the connections of peers.
             (

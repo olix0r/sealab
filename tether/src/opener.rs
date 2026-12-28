@@ -20,6 +20,7 @@ use crate::decide::{
 use crate::dns;
 use crate::facts::Facts;
 use crate::join::{prepare, reset};
+use crate::limits::{openings, MAX_CONNECTIONS, OPENER_HELLO_WAIT, OPENER_IN_WAIT};
 use crate::name::Name;
 use crate::netlink::Routes;
 use crate::pool::Pool;
@@ -38,15 +39,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long the gate has for the hello, and then for the socket.
-const HELLO_WAIT: Duration = Duration::from_secs(15);
+/// How long the gate has to pass the task's socket after the opener's `Go`.
 const SOCKET_WAIT: Duration = Duration::from_secs(5);
 /// How long a host of the outside has to accept a connection.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 
-/// How long the gate has to connect to the task for a peer. The gate's own
-/// limit is shorter.
-const IN_WAIT: Duration = Duration::from_secs(12);
 /// How long the gate has to pass the island's socket of a peer's UDP flow.
 const IN_FLOW_WAIT: Duration = Duration::from_secs(5);
 /// How often the opener drops the datagrams of strangers that wait on the
@@ -73,22 +70,13 @@ const EVICT_WAIT: Duration = Duration::from_millis(200);
 /// record is dropped, and a socket that came with it closes.
 const MAX_LATER: usize = 2;
 
-/// The most openings between the gate's record and the mover's close, and the
-/// most questions at one time. A gate that asks for more gets refusals.
-pub const MAX_CONNECTIONS: usize = 4096;
+/// The most questions at one time. A gate that asks for more gets refusals.
 pub const MAX_QUESTIONS: usize = 256;
-/// The descriptors of a process beside those of its openings: its own
-/// sockets, and one socket for each question that waits.
-const SPARE: u64 = MAX_QUESTIONS as u64 + 64;
-
-/// The most openings at one time that a process with this limit of open
-/// descriptors holds. An opening costs the mover two descriptors, and the
-/// opener two until the mover has them.
-pub fn openings(limit: u64) -> usize {
-    MAX_CONNECTIONS.min((limit.saturating_sub(SPARE) / 2) as usize)
-}
 /// The time that one question of a task has in all.
 const QUESTION_TIME: Duration = Duration::from_secs(5);
+/// The longest wait for one lookup. A question that shares an exchange waits
+/// this long for the first asker, which has `QUESTION_TIME`.
+pub const LOOKUP_WAIT: Duration = QUESTION_TIME.saturating_add(Duration::from_millis(500));
 /// The most refusals and answers of the reader that wait for their send.
 const MAX_QUEUED: usize = 4096;
 
@@ -502,9 +490,8 @@ impl Opener {
             }
         };
         if let Some(answer) = shared {
-            // The first has `QUESTION_TIME`, and tells each other at its end.
-            let wait = QUESTION_TIME + Duration::from_millis(500);
-            return answer.recv_timeout(wait).ok().flatten();
+            // The first tells each other at its end.
+            return answer.recv_timeout(LOOKUP_WAIT).ok().flatten();
         }
         let answer = self.exchange(name, qtype);
         for other in lock(&self.asking).remove(&key).unwrap_or_default() {
@@ -684,7 +671,7 @@ impl Opener {
         let mut verdict = decide(&self.set, &opening, None, &world);
         if verdict == Verdict::NeedHello {
             let _ = self.gate.send(&Down::NeedHello { id }.encode());
-            verdict = match later.recv_timeout(HELLO_WAIT) {
+            verdict = match later.recv_timeout(OPENER_HELLO_WAIT) {
                 Ok(Later::Hello(found)) => {
                     let second = decide(&self.set, &opening, Some(&found), &world);
                     hello = Some(found);
@@ -1064,7 +1051,7 @@ impl Opener {
             port,
         };
         let _ = self.gate.send(&request.encode());
-        let fd = match later.recv_timeout(IN_WAIT) {
+        let fd = match later.recv_timeout(OPENER_IN_WAIT) {
             Ok(Later::Sock(fd)) if is_ip(&fd, Type::STREAM) => Some(fd),
             _ => None,
         };
