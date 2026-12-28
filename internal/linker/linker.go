@@ -272,8 +272,8 @@ type Config struct {
 	MaxConnections int
 
 	// callTimeout and stopTimeout replace the constants of those names
-	// when they are not zero, and so do restoreWait, restoreRetry,
-	// retryFirst, retryMax and stillTimeout. Tests set them.
+	// when they are not zero, and so do restoreWait, for RestoreWait,
+	// restoreRetry, retryFirst, retryMax and stillTimeout. Tests set them.
 	callTimeout  time.Duration
 	stopTimeout  time.Duration
 	restoreWait  time.Duration
@@ -726,7 +726,7 @@ func New(cfg Config) (*Linker, error) {
 
 		callTimeout:  above0(cfg.callTimeout, callTimeout),
 		stopTimeout:  above0(cfg.stopTimeout, stopCallTimeout),
-		restoreWait:  above0(cfg.restoreWait, restoreWait),
+		restoreWait:  above0(cfg.restoreWait, RestoreWait),
 		restoreRetry: above0(cfg.restoreRetry, restoreRetry),
 		retryFirst:   above0(cfg.retryFirst, defaultRetryFirst),
 		retryMax:     above0(cfg.retryMax, defaultRetryMax),

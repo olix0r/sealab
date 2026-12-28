@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	// restoreWait bounds the wait for the Runner when New has records to
+	// RestoreWait bounds the wait for the Runner when New has records to
 	// check. The Runner's unit may start with the Linker's, and is ready
 	// within seconds. A Linker that waits longer fails, leaves every
 	// record, and lets systemd start it again. The bound is long enough
 	// that those restarts stay under systemd's default start limit of five
 	// in ten seconds.
-	restoreWait  = 30 * time.Second
+	RestoreWait  = 30 * time.Second
 	restoreRetry = time.Second
 
 	recordSuffix = ".json"

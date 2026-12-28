@@ -20,7 +20,9 @@ import (
 	"unicode/utf8"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/printable"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -198,7 +200,7 @@ func (c *client) noTask(err error, body map[string]string) error {
 		return err
 	}
 	ref := body["task"]
-	if body["realm"] == "" && validLabel(ref) {
+	if body["realm"] == "" && runner.ValidNamePart(ref) {
 		if r, rerr := c.here(); rerr == nil && r.Realm == nil {
 			// An id can have the form of a label too.
 			return failf("not_found",
@@ -216,7 +218,7 @@ func (c *client) noTask(err error, body map[string]string) error {
 		}
 		return failf("not_found", "task %s not found in realm %s%s", ref, body["realm"], why)
 	}
-	if validLabel(ref) {
+	if runner.ValidNamePart(ref) {
 		if r, rerr := c.here(); rerr == nil && r.Realm != nil {
 			// A label without --realm names a task that the caller ran
 			// without --realm: the caller may mean one in a realm below.
@@ -235,13 +237,6 @@ func (c *client) noTask(err error, body map[string]string) error {
 	}
 	return failf("not_found", "task %s not found", ref)
 }
-
-// labelPattern is the form of a label, which is the form of a part of a
-// realm's name.
-var labelPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-
-// validLabel reports whether s has the form of a label.
-func validLabel(s string) bool { return len(s) <= 63 && labelPattern.MatchString(s) }
 
 var pairPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*=`)
 
@@ -508,7 +503,7 @@ func (c *client) runNeedsRealm() error {
 }
 
 // maxHold is the longest hold that Wait allows, in seconds.
-const maxHold = 60
+const maxHold = runner.MaxWaitSeconds
 
 // holdMargin is added to a hold to make the timeout of the HTTP client,
 // which must be longer than the hold.
@@ -520,11 +515,11 @@ var retryPause = time.Second
 
 // reconnectFor bounds the time in which a wait or an output asks again after
 // calls that the socket did not answer, as while the Linker restarts. A
-// Linker that restarts waits up to 30 s for the Runner before it serves, so
-// the bound is twice that. A wait asks again without a bound after
+// Linker that restarts waits up to linker.RestoreWait for the Runner before it
+// serves, so the bound is twice that. A wait asks again without a bound after
 // unavailable; a follow gives up at the bound after it too, and an output
 // without --follow tries outputTries times.
-var reconnectFor = 60 * time.Second
+var reconnectFor = 2 * linker.RestoreWait
 
 // pause waits for the next try, or for the end of ctx.
 func (c *client) pause() {
@@ -601,11 +596,11 @@ const outputTries = 10
 
 // outputDroppedHeader is the header of an answer of Output that gives the
 // position of the answer's first byte: the bytes of the output before it.
-const outputDroppedHeader = "Output-Dropped"
+const outputDroppedHeader = runner.OutputDroppedHeader
 
 // taskIDHeader is the header of an answer of Run that gives the
 // task's id.
-const taskIDHeader = "Task-Id"
+const taskIDHeader = linker.TaskHeader
 
 // countingWriter counts the bytes that reach w, and keeps the first error of
 // a write.
