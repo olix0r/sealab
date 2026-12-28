@@ -41,7 +41,7 @@ var usageAtOnce = 1000
 var betweenReads = func(int) {}
 
 // callsMost is the most calls of one answer of Calls.
-const callsMost = 1000
+var callsMost = 1000
 
 // traceAtOnce is the most spans of one answer of Trace.
 var traceAtOnce = 1000
@@ -124,7 +124,7 @@ func (s *Service) ReadServices() []service.Service {
 					"The word says nothing of the parent. A call that brings a traceparent chooses its parent, also in the trace of its own task, where it keeps the word of that task. " +
 					"So tasks that share a trace, such as a task and the tasks that it started, can each put a span with linker below a span of another path in that trace. A span does not say whether its call brought a traceparent, so a reader cannot tell a parent that the caller chose from one that the Linker states. " +
 					"The answer holds also each span that a server of such a connection sent of a call on it, when the rule of Usage for a server's span holds for it, with or without the facts of a model call: in the trace that the server gave it, also when the service moved the span to another trace. " +
-					"A caller that can read the server's path reads such a span as a span of the speaker task at that path. Any other caller reads it with the speaker server and the path that made the connection, and never with the server's path. A span that fails the rule is not in the answer for the connection. " +
+					"An answer whose path in the question holds the server's path gives such a span with the speaker task at the server's path. Any other answer gives it with the speaker server and the path that made the connection, and never with the server's path, also when the caller can read that path. A span that fails the rule is not in the answer for the connection. " +
 					"At the root of the host, a span with the speaker system is the Linker's span of a call from the host's socket, or the word of a caller of that socket. " +
 					"A trace of which the caller can read no span gives an empty list, as a trace that the service does not know does. " +
 					"The spans come in the order of their starts, at most 1000 in one answer; an answer with more to give has a cursor. " +
@@ -322,9 +322,9 @@ func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error)
 		out.Cursor = strconv.FormatInt(last.start, 10) + "." + strconv.FormatInt(last.id, 10)
 	}
 	for _, sp := range spans {
-		// A span of a server that the caller can read as the caller of its
-		// connection alone: it is given at the caller's path, because its own
-		// path can name ids above the caller's realm.
+		// A span of a server that is not at or below the path of the question
+		// is given at the path that made the connection: its own path can name
+		// ids above the caller's realm.
 		if sp.caller != "" && !within(path, sp.path) {
 			sp.speaker, sp.path, sp.facts, sp.label, sp.realm = speakerServer, sp.caller, nil, "", ""
 		}

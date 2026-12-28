@@ -314,6 +314,9 @@ func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
 		speakerLine("system", "/rrrr0001/rrrr0002/tttt0003", hostCall(callSpan(traceB, sid(2), h.read, "Follow", 200, 10, 20, 60000, 40), h.read)),
 		speakerLine("system", leadPath, callSpan(traceC, sid(3), h.read, "Served", 200, 1, 1, 90000, 1)),
 	}}
+	h.calls = func(readapi.CallsInput) readapi.CallsOutput {
+		return readapi.CallsOutput{Calls: []readapi.ServedCall{served(leadPath, sid(20), 30000)}}
+	}
 	s := rextest.New(t, "")
 	socket := serveHost(t, h)
 	sim, _ := sizedView(t, socket, rex.View{Kind: rex.Service, ID: h.read}, 140, 30, WithRex(stubRex(t, s, socket)))
@@ -326,6 +329,8 @@ func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
 	// A span of a call into a server has no sealab.host_service when the root
 	// does not bind the name.
 	screenLacks(t, sim, "Served")
+	// The host's view shows no call that a server states.
+	screenLacks(t, sim, "Timeline")
 	if got := h.follows(); len(got) != 1 || got[0] != "/ traces" {
 		t.Errorf("Follow was called for %q", got)
 	}
@@ -372,6 +377,36 @@ func TestReadServiceGivesTheCallsAsRows(t *testing.T) {
 }
 
 func ptr(n int64) *int64 { return &n }
+
+// A call that a server states as failed is a row of an error.
+func TestReadServiceGivesAFailedCallThatAServerStates(t *testing.T) {
+	h := serviceHost()
+	failed := served(leadPath, sid(20), 30000)
+	failed.Error = true
+	h.calls = func(readapi.CallsInput) readapi.CallsOutput {
+		return readapi.CallsOutput{Calls: []readapi.ServedCall{failed}}
+	}
+	rows, err := ReadService(context.Background(), serveHost(t, h), teamService, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(rows.Calls, func(c CallRow) bool { return c.SpanID == sid(20) })
+	if i < 0 || !rows.Calls[i].Error {
+		t.Errorf("the rows are %+v, want a failed row of the server's call", rows.Calls)
+	}
+}
+
+// The view of a service of the host holds no call that a server states.
+func TestReadServiceOfTheHostAsksForNoCallThatAServerStates(t *testing.T) {
+	h := serviceHost()
+	h.calls = func(readapi.CallsInput) readapi.CallsOutput {
+		return readapi.CallsOutput{Calls: []readapi.ServedCall{served(leadPath, sid(20), 30000)}}
+	}
+	rows, err := ReadService(context.Background(), serveHost(t, h), rex.View{Kind: rex.Service, ID: h.read}, 0)
+	if err != nil || len(rows.Calls) != 0 {
+		t.Errorf("the rows are %+v, %v, want none", rows, err)
+	}
+}
 
 // An inward name REALM/NAME2 is served by a daemon of the realm REALM below:
 // d opens that daemon's running task, and so does Ctrl-D, in a new tab.
