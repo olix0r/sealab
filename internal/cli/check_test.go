@@ -2,10 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tangled.org/olix0r.net/sealab"
 )
 
 // checkAt runs "sealab linker --check" with the environment env.
@@ -166,5 +169,38 @@ func TestLinkerCheckThatCannotRunPrintsNoControlCharacter(t *testing.T) {
 	code, out, errb := checkAt(env, "--state", state)
 	if code != 0 || out != "" || !strings.Contains(errb, "cannot check") || strings.Contains(errb, "\x1b") || strings.Count(errb, "\n") != 1 {
 		t.Errorf("exit %d, %q, %q", code, out, errb)
+	}
+}
+
+// The places that the command reads with no flag are those that the Linker's
+// unit names: a check of another place says nothing of the unit's Linker.
+func TestLinkerCheckReadsTheDirectoriesThatTheUnitNames(t *testing.T) {
+	_, argv, _ := strings.Cut(sealab.LinkerUnit, "\nExec=linker ")
+	argv, _, _ = strings.Cut(argv, "\n")
+	home, run := t.TempDir(), t.TempDir()
+	// %S is the user's state directory and %t the runtime directory.
+	f, err := parseLinker(strings.Fields(strings.NewReplacer("%S", filepath.Join(home, ".local", "state"), "%t", run).Replace(argv)), io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"HOME": home, "XDG_RUNTIME_DIR": run}
+	// Each directory holds in turn what the check refuses.
+	for _, d := range []string{f.state, f.services} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRecordFile(t, f.state, "root-realm.json", rootAtVersion)
+	if code, out, errb := checkAt(env); code != 1 {
+		t.Errorf("the check does not read %s: exit %d, %q, %q", f.state, code, out, errb)
+	}
+	if err := os.Remove(filepath.Join(f.state, "root-realm.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(f.services, "sys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errb := checkAt(env); code != 1 {
+		t.Errorf("the check does not read %s: exit %d, %q, %q", f.services, code, out, errb)
 	}
 }
