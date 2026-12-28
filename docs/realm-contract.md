@@ -1865,6 +1865,7 @@ These rules bind every service, whatever its format.
 - It matches the service name and the endpoint of a path byte for byte and never normalizes the path. It may take a path below an endpoint, `/<service>/<endpoint>/<rest>`, as a call of that endpoint, which reads the rest. An endpoint of package `service` and of `sealab.py` says whether it takes a rest, and one that does not say so answers `not_found` below its path. It refuses every other path, and the wrong method on a path that it serves.
 - It never lets the host, the query, a header or the body choose another service or endpoint, and it never redirects.
 - It never answers with a `101`, and it never treats a connection as a tunnel.
+  One endpoint is the exception: `/sys/task/Run` answers `101` to a call that asks for its connection ("The call that carries a task").
 - It reads no more of a body once its answer has begun.
   One endpoint is the exception, and reads its body while it answers: `/sys/task/Run`.
 - Its descriptions and its errors name no service other than its own. The system's services name each other, and no other service: this contract names all of them.
@@ -1979,7 +1980,7 @@ A body or an answer may be a stream: bytes that each part passes on as they arri
   On HTTP/2 a stream ends with the flag `END_STREAM`, and a cut resets the stream. A format may also carry a mark of success inside the stream, and a client of that format treats a stream without the mark as failed. The Linker reads no such mark.
 - A stream goes one way at a time: a call is a body and then an answer.
   A connection that carries bytes both ways at once is a tunnel, and rule 1 refuses it.
-  One call is the exception, `/sys/task/Run` on HTTP/2, whose body and answer overlap ("The call that carries a task").
+  One call is the exception, `/sys/task/Run`: on HTTP/2 its body and its answer overlap, and on HTTP/1.1 a call that asks for its connection carries frames both ways after the `101` ("The call that carries a task").
   A call of HTTP/2 to a server is the other ("What the Linker does").
 - The answer of `/sys/task/Run` is a stream in a format of this contract, in frames:
 

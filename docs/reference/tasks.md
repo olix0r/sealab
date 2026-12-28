@@ -152,7 +152,7 @@ When the ends do not land in time, it prints `task REF stopping`: the stop goes 
 `task remove` clears a task that has ended, with what it printed, each task that it ran without `--realm`, and what is below those, and refuses one that runs, also one whose own stop has not landed: stop it first, and wait.
 When the task has ended and a task below it still runs, `task remove` records the removal and can fail with `unavailable`, and the removal goes on.
 
-`task run` runs a tool: it starts a task in one HTTP/2 call, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
+`task run` runs a tool: it starts a task in one call, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
 With `-i`, or `--stdin`, it sends its standard input to the task, and gives no terminal.
 Without `-i`, it reads nothing from its standard input, and the task finds its input at its end at once.
 So a pasted block, a script in a pipe and a `while read` loop keep their next lines.

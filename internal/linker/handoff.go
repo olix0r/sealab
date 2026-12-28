@@ -241,7 +241,9 @@ func (l *Linker) serveAsked(w http.ResponseWriter, r *http.Request, caller, c *c
 			return true, false
 		}
 	}
-	if ctx.Err() != nil {
+	// A wait that fails gives no word of the task, and the connection that the
+	// tether holds is not the Linker's to write on.
+	if ctx.Err() != nil || reply != nil && end.err != nil {
 		return true, false
 	}
 

@@ -769,7 +769,7 @@ It is a fault when `journalctl --user -u sealab-linker` then has the error `the 
 
 ## Stop and uninstall
 
-A stop of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call.
+A stop of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "An attached task", states the case of a Linker with `--calls`).
 Remove each realm first, while the Linker runs: `bin/sealab realm list` lists them, and `bin/sealab realm remove NAME` stops every task in a realm and in every realm below it, and removes them.
 
 ```

@@ -100,6 +100,12 @@ func askRun(t *testing.T, socket string, early []byte) *askingCall {
 // askRunAt is askRun with the path of the call.
 func askRunAt(t *testing.T, socket, path string, early []byte) *askingCall {
 	t.Helper()
+	return askedAnswer(t, sendAsked(t, socket, path, early))
+}
+
+// sendAsked sends the call that askRunAt sends, and reads nothing.
+func sendAsked(t *testing.T, socket, path string, early []byte) net.Conn {
+	t.Helper()
 	conn, err := net.Dial("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +117,12 @@ func askRunAt(t *testing.T, socket, path string, early []byte) *askingCall {
 	if _, err := conn.Write(append([]byte(request), early...)); err != nil {
 		t.Fatal(err)
 	}
+	return conn
+}
+
+// askedAnswer reads the head of the answer to the call that conn sent.
+func askedAnswer(t *testing.T, conn net.Conn) *askingCall {
+	t.Helper()
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
 	if err != nil {
@@ -309,6 +321,36 @@ func TestAnAskedRunOfAStartThatFailsGivesTheWordsAndTheStatus(t *testing.T) {
 	wantTaskEnd(t, status, "failed", 127)
 	if status.ID != id {
 		t.Errorf("status of %q, want %q", status.ID, id)
+	}
+}
+
+// A Runner that is away for longer than restoreWait ends the Linker's wait for
+// the task, and the connection is the tether's: the Linker writes no frame on it,
+// and stops no task.
+func TestAnAskedRunGetsNoFrameOfTheLinkerWhileTheRunnerIsAway(t *testing.T) {
+	x := newAttachRig(t, "echo one; while [ ! -e go ]; do sleep 0.01; done; echo last; exit 5\n", "")
+	x.more = func(c *Config) {
+		c.Calls, c.SocketDir = true, shortDir(t)
+		c.restoreWait, c.watchPause = 100*time.Millisecond, 10*time.Millisecond
+	}
+	x.restart(t, nil)
+	c := askRun(t, x.socket, input(""))
+	c.switched(t)
+	c.until(t, "one")
+	x.fr.failWaits(service.Errorf(service.Unavailable, "the Runner is away"))
+	// Time for the Linker to give up its wait, several times over.
+	time.Sleep(time.Second)
+	x.fr.failWaits(nil)
+	if err := os.WriteFile(filepath.Join(x.seat, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, status := c.rest(t)
+	if out != "last\n" {
+		t.Errorf("the output %q", out)
+	}
+	wantTaskEnd(t, status, "failed", 5)
+	if got := x.fr.stopped(); len(got) != 0 {
+		t.Errorf("the Runner got a Stop of %v", got)
 	}
 }
 
