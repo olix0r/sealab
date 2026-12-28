@@ -56,6 +56,7 @@ Install the older version with its `sealab-tether`, and restart the Linker and t
 Build or pull the images of the older version, also your own, and start each server and service of the host again: until then, the older Linker refuses the description of a server that reads the first line.
 Where a bridge joins two hosts, take the lending host back first, for the same reason.
 Without the first step, a call of a running task on the socket of a name ends after 10 seconds, until the task starts again.
+Without the first step, a `sealab task run` without `--detach` also fails from the moment the older `sealab-tether` is in place until the older Linker runs.
 The older telemetry service opens the store of this version, and `Usage` keeps the calls that the servers stated.
 
 ## 2026-12-28: a Nix profile works on NixOS
