@@ -73,7 +73,7 @@ const (
 	// overhead, and by what the service keeps of exports that are gone.
 	DefaultMaxBytes = 512 << 20
 	// DefaultMaxRowsBytes bounds the rows that the service reads out of the
-	// exports, model calls and spans, by the sum of their sizes (rows.go).
+	// exports, model calls, calls that wait and spans, by their sizes (rows.go).
 	DefaultMaxRowsBytes = 1 << 30
 	// forwardTimeout bounds the wait for the next receiver. The call of the
 	// task waits for it, so it is short.
@@ -333,7 +333,25 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 		s.stamping(true)
 		defer s.stamping(false)
 	}
-	stamped, resources, err := stamp(body, asProtobuf, sig, path, speaker, task)
+	// A server's span of a call is in the caller's trace. It stays there, and
+	// does not join the server's task, when the rule of connectionOf holds for
+	// its link as the store is now.
+	stays := func(sp map[string]any) bool {
+		link, ok := connectionLink(sp)
+		if !ok {
+			return false
+		}
+		start, _ := number(sp["startTimeUnixNano"])
+		if start <= 0 {
+			start = at
+		}
+		_, ok, err := connectionOf(ctx, s.store.r, tracedSpan{links: []spanLink{link}, start: start}, path)
+		if err != nil {
+			s.log.Warn("the connection of a span was not read", "error", err)
+		}
+		return ok
+	}
+	stamped, resources, err := stamp(body, asProtobuf, sig, path, speaker, task, stays)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +429,7 @@ func readExport(r *http.Request) ([]byte, bool, error) {
 // its s, as resource, and takes the last of them. Such a member would give
 // that reader a resource with a path that the sender chose. Below a scope
 // the stamp reads nothing and vouches for nothing, so everything passes.
-func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task *service.TraceParent) ([]byte, []any, error) {
+func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task *service.TraceParent, stays func(map[string]any) bool) ([]byte, []any, error) {
 	bad := func(format string, args ...any) ([]byte, []any, error) {
 		return nil, nil, service.Errorf(service.InvalidArgument, "the body is no export of "+sig.Name+": "+format, args...)
 	}
@@ -499,7 +517,7 @@ func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task 
 		list[i] = el
 	}
 	if task != nil {
-		join(list, sig, *task)
+		join(list, sig, *task, stays)
 	}
 	out, err := encode(list, sig)
 	if err != nil {

@@ -94,6 +94,9 @@ A span of a task is one model call of the path C when all of these hold:
 3. The export of the span came from S.
 4. The span starts within the life of the connection.
 
+The rule holds whichever comes first, the Linker's record or the span: see "The model calls" in `../reference/telemetry.md`, "The store".
+A span that comes first counts only by a link with the attribute `sealab.connection`, and not by its parent.
+
 The span keeps the speaker `task` and its own path.
 Only the row of the call is of C.
 It needs no attribute for facts.
@@ -119,8 +122,9 @@ The span of that connection stays open, and the server can then count calls for 
 2. **The parent is not always the record.**
    A client that sends its own `traceparent` is the parent of the server's span.
    The same link names the connection then.
-3. **The record must be in the store before the server's span.**
-   The Linker sends the record of the begin before it hands the connection over, and waits for the send.
+3. **The record can come after the server's span.**
+   The telemetry service then keeps the span's call until the record comes.
+   The Linker still sends the record of the begin before it hands the connection over, and waits for the send.
    This costs each new connection one export.
 4. **A restarted Linker cannot end a span that it did not begin.**
    It needs the record of each open connection, or the tether's word.
@@ -145,8 +149,8 @@ The span of that connection stays open, and the server can then count calls for 
 - Each name of a task has its own bound of connections that the Linker serves itself, so a task's bound grows with its names.
 - With `--calls`, the Linker tries the control socket of each task, also of one that has no tether, every 100 ms.
 - The Linker keeps a server's word `first_line` for as long as it runs.
-- The telemetry service leaves each span with a link of a connection out of the join, also when the link names no connection.
-  A task can then keep its span in a trace of its own choice.
+- The span of a server that is a task goes to the server's trace when it comes before the record of its connection.
+  The call still counts for the caller, and `Trace` does not show the span in the caller's trace.
 - The llama service sends each span in a goroutine of its own, with no bound and no second try.
 - The record of a begin costs one export in the path of each connection.
 - Only a served name moves.

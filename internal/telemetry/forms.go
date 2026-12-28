@@ -228,6 +228,7 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 						t.links = append(t.links, spanLink{traceID: lt, spanID: ls})
 					}
 				}
+				t.connection, _ = connectionLink(sp)
 				name, _ := sp["name"].(string)
 				t.name = cut(name, maxSpanName)
 				if start, _ := number(sp["startTimeUnixNano"]); start > 0 {

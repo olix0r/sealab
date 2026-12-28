@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,5 +101,93 @@ func TestTheRecordOfAConnectionsStartMakesAnOpenRow(t *testing.T) {
 	got := traceOf(t, h, "/ab/t1", `{"trace_id":"`+traceA+`"}`)
 	if len(got.Spans) != 1 || got.Spans[0].SpanID != spanID(1) || got.Spans[0].Name != otlp.ConnectionSpanName || !got.Spans[0].Open || got.Spans[0].DurationNS != 0 {
 		t.Errorf("Trace gives %+v, want the open span of the connection alone", got.Spans)
+	}
+}
+
+// linkedCall returns a server's span of a call of model that starts at start,
+// with a link to the span connection of traceA, which the link marks as a
+// connection when marked is true.
+func linkedCall(id, connection int, marked bool, start time.Time, model string) string {
+	mark := ""
+	if marked {
+		mark = `,"attributes":[{"key":"` + service.ConnectionLinkAttr + `","value":{"boolValue":true}}]`
+	}
+	s := spanOf(traceA, spanID(id), "", "Messages", start, time.Second, "")
+	return s[:len(s)-1] + `,"links":[{"traceId":"` + traceA + `","spanId":"` + spanID(connection) + `"` + mark + `}],` +
+		`"attributes":[{"key":"gen_ai.response.model","value":{"stringValue":"` + model + `"}},{"key":"gen_ai.usage.output_tokens","value":{"stringValue":"3"}}]}`
+}
+
+// The Linker's two statements of the connection span 1, which starts at noon:
+// the record of its begin, and its span after 10 seconds. Each names server as
+// the path to which the Linker handed the connection.
+func connectionBegins(t *testing.T, h http.Handler, caller, server string) {
+	t.Helper()
+	record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}}]}]}]}]}`,
+		otlp.ConnectionStartedEvent, traceA, spanID(1), noon.UnixNano(), otlp.ServerPathAttr, server)
+	if code := exportWith(h, caller, "Logs", "application/json", record, "", service.SpeakerSystem); code != http.StatusOK {
+		t.Fatalf("the record of the begin: %d", code)
+	}
+}
+
+func connectionEnds(t *testing.T, h http.Handler, caller, server string) {
+	t.Helper()
+	span := fmt.Sprintf(`{"traceId":%q,"spanId":%q,"name":%q,"kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}}]}`,
+		traceA, spanID(1), otlp.ConnectionSpanName, noon.UnixNano(), noon.Add(10*time.Second).UnixNano(), otlp.ServerPathAttr, server)
+	if w := exportAs(h, caller, tracesOf(span), service.SpeakerSystem); w.Code != http.StatusOK {
+		t.Fatalf("the span of the connection: %d %s", w.Code, w.Body)
+	}
+}
+
+// usageCalls returns "path model calls" for each row of Usage.
+func usageCalls(t *testing.T, h http.Handler) []string {
+	t.Helper()
+	var out []string
+	for _, r := range usage(t, h, "/", `{}`).Rows {
+		out = append(out, fmt.Sprintf("%s %s %d", r.Path, r.Model, r.Calls))
+	}
+	return out
+}
+
+// A server's span can come before the Linker's record of its connection. It
+// counts once when the record comes, by the same rule, and by either statement
+// of the connection. A span that fails the rule never counts.
+func TestAServersSpanThatComesBeforeItsConnectionCounts(t *testing.T) {
+	for name, state := range map[string][]func(*testing.T, http.Handler, string, string){
+		"the record of the begin, then the span": {connectionBegins, connectionEnds},
+		"the span alone":                         {connectionEnds},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, _ := newService(t, nil)
+			sendSpans(t, h, "/svc/s1",
+				linkedCall(2, 1, true, noon.Add(time.Second), "counts"),
+				linkedCall(3, 1, true, noon.Add(-time.Second), "before-the-connection"),
+				linkedCall(4, 7, true, noon.Add(time.Second), "of-no-connection"),
+				linkedCall(5, 1, false, noon.Add(time.Second), "of-an-unmarked-link"))
+			sendSpans(t, h, "/svc/other", linkedCall(6, 1, true, noon.Add(time.Second), "from-another-path"))
+			if got := usageCalls(t, h); got != nil {
+				t.Errorf("before the Linker's word, Usage gives %q, want nothing", got)
+			}
+			for _, f := range state {
+				f(t, h, "/ab/t1", "/svc/s1")
+				if got := usageCalls(t, h); !slices.Equal(got, []string{"/ab/t1 counts 1"}) {
+					t.Errorf("Usage gives %q, want one call of /ab/t1 with the model counts", got)
+				}
+			}
+		})
+	}
+}
+
+// A program of the host's directory sends by the host's socket, in the path
+// "/". The Linker's record of a connection to a service there names "/".
+func TestAServiceAtTheHostsSocketIsNamedByTheRootPath(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	sendSpans(t, h, "/",
+		linkedCall(2, 1, true, noon.Add(time.Second), "before-the-record"),
+		linkedCall(3, 1, true, noon.Add(-time.Second), "before-the-connection"))
+	connectionBegins(t, h, "/ab/t1", "/")
+	sendSpans(t, h, "/", linkedCall(4, 1, true, noon.Add(time.Second), "counts"))
+	want := []string{"/ab/t1 before-the-record 1", "/ab/t1 counts 1"}
+	if got := usageCalls(t, h); !slices.Equal(got, want) {
+		t.Errorf("Usage gives %q, want %q", got, want)
 	}
 }

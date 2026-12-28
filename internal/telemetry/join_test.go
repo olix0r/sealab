@@ -4,6 +4,7 @@ package telemetry
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -316,25 +317,34 @@ func TestAMoveInProtobufIsTheMoveInJSON(t *testing.T) {
 	}
 }
 
-// A server's span of a call on a connection links to the Linker's span of the
-// connection with the attribute sealab.connection, and it keeps its trace. A
-// link with no such attribute keeps no span there.
-func TestASpanWithALinkToAConnectionKeepsItsTrace(t *testing.T) {
+// A server's span keeps its trace only by a link that marks the Linker's span
+// of a connection, when the rule for Usage holds for it: the connection led to
+// the path of the export, and the span starts within its life. A span with any
+// other link goes to its task's trace.
+func TestASpanWithALinkToItsConnectionKeepsItsTrace(t *testing.T) {
 	h, dir, _ := newService(t, nil)
-	linked := func(id int, name, attrs string) string {
-		return `{"traceId":"` + traceA + `","spanId":"` + spanID(id) + `","name":"` + name + `","links":[{"traceId":"` + traceB + `","spanId":"` + spanID(9) + `"` + attrs + `}]}`
-	}
+	connectionEnds(t, h, "/ab/t1", "/svc/s1")
+	in := noon.Add(time.Second)
 	body := tracesOf(
-		linked(1, "of-a-connection", `,"attributes":[{"key":"`+service.ConnectionLinkAttr+`","value":{"boolValue":true}}]`),
-		linked(2, "of-another-link", ""))
-	if code := exportWith(h, "/ab/t1", "Traces", "application/json", body, taskContext, ""); code != http.StatusOK {
+		linkedCall(2, 1, true, in, "of-its-connection"),
+		linkedCall(3, 1, false, in, "of-an-unmarked-link"),
+		linkedCall(4, 7, true, in, "of-no-connection"),
+		linkedCall(5, 1, true, noon.Add(time.Minute), "after-the-connection"))
+	if code := exportWith(h, "/svc/s1", "Traces", "application/json", body, taskContext, ""); code != http.StatusOK {
 		t.Fatalf("the export: %d", code)
 	}
-	spans := keptSpans(t, dir)
-	if s := spanNamed(t, spans, "of-a-connection"); s["traceId"] != traceA || s["parentSpanId"] != nil {
-		t.Errorf("the span with a link to a connection is %v, want it unchanged", s)
+	other := tracesOf(linkedCall(6, 1, true, in, "from-another-path"))
+	if code := exportWith(h, "/svc/other", "Traces", "application/json", other, taskContext, ""); code != http.StatusOK {
+		t.Fatalf("the export: %d", code)
 	}
-	if s := spanNamed(t, spans, "of-another-link"); s["traceId"] != taskTrace {
-		t.Errorf("the span with another link is %v, want it in the task's trace", s)
+	want := map[string]string{spanID(2): traceA, spanID(3): taskTrace, spanID(4): taskTrace, spanID(5): taskTrace, spanID(6): taskTrace}
+	got := map[string]string{}
+	for _, s := range keptSpans(t, dir) {
+		if id := s["spanId"].(string); want[id] != "" {
+			got[id] = s["traceId"].(string)
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the spans are in the traces %v, want %v", got, want)
 	}
 }

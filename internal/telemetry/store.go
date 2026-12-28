@@ -96,6 +96,22 @@ CREATE TABLE IF NOT EXISTS model_call(
   trace_id    TEXT NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS model_call_sum ON model_call(path, model, at, seq, input, output, cache_read, cache_write);
 CREATE INDEX IF NOT EXISTS model_call_seq ON model_call(seq);
+-- waiting holds each model call of a server's span that came before the
+-- Linker's record of its connection: see connectionOf.
+CREATE TABLE IF NOT EXISTS waiting(
+  seq         INTEGER NOT NULL,
+  path        TEXT NOT NULL,
+  link_trace  TEXT NOT NULL,
+  link_span   TEXT NOT NULL,
+  at          INTEGER NOT NULL,
+  model       TEXT NOT NULL,
+  input       INTEGER,
+  output      INTEGER,
+  cache_read  INTEGER,
+  cache_write INTEGER,
+  trace_id    TEXT NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS waiting_link ON waiting(link_trace, link_span);
+CREATE INDEX IF NOT EXISTS waiting_seq ON waiting(seq);
 CREATE TABLE IF NOT EXISTS span(
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   seq      INTEGER NOT NULL,
@@ -134,7 +150,8 @@ CREATE TABLE IF NOT EXISTS gone(
 
 // storeForm is the form of the tables of schema, which the file holds as its
 // user_version. A change of a table or of a key gives it a new number: no
-// step carries a store over, and openStore refuses a file of another form.
+// step carries a store over, and openStore refuses a file of another form. A
+// new table takes none, as the open of a store makes it.
 const storeForm = 8
 
 // spanInsert keeps a span with its end: a new row, or the row of the same
@@ -235,9 +252,17 @@ type tracedSpan struct {
 	// links are the ids of the spans that the span links to, at most
 	// maxSpanLinks, in the order of the export.
 	links []spanLink
+	// connection is the span that a link marks as the Linker's span of a
+	// connection, and is empty when no link does.
+	connection spanLink
 	// open marks the row of the record of a task's start: the span of the
 	// task's life, with no end. See startSpans.
 	open bool
+}
+
+// querier is the database, or one transaction on it.
+type querier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 // spanLink is a link of a span: the ids of the span that it names.
@@ -487,23 +512,42 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		// A span of the system that states a fact of a call is one call,
 		// when its row is new: a span that comes twice makes one. A span
 		// of a task is one call of another path when it is a server's span of
-		// a call on a connection that the Linker handed to it.
+		// a call on a connection that the Linker handed to it. So is a span
+		// from the host's socket, whose speaker is the system, when a link of
+		// it marks a connection: it is no call of the root.
 		counted, caller := kept, k
-		if speaker == speakerTask {
-			to, ok, err := connectionOf(ctx, tx, sp, path)
-			if err != nil {
-				return err
-			}
-			if ok {
-				counted, caller = sp, to
+		if speaker == speakerTask || path == "/" && sp.connection != (spanLink{}) {
+			counted = tracedSpan{}
+			if c, stated := callOf(sp); stated {
+				to, ok, err := connectionOf(ctx, tx, sp, path)
+				if err != nil {
+					return err
+				}
+				if ok {
+					counted, caller = sp, to
+				} else {
+					size, err := wait(ctx, tx, seq, path, sp.connection, c)
+					if err != nil {
+						return err
+					}
+					here += size
+				}
 			}
 		}
 		if c, ok := callOf(counted); ok {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO model_call(seq, at, path, model, input, output, cache_read, cache_write, trace_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-				seq, c.at, caller, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID); err != nil {
+			size, err := insertCall(ctx, tx, seq, caller, c)
+			if err != nil {
 				return err
 			}
-			here += callSize(caller, c)
+			here += size
+		}
+		if speaker == speakerSystem && kept.name == otlp.ConnectionSpanName {
+			counts, left, err := countWaiting(ctx, tx, seq, k, kept)
+			if err != nil {
+				return err
+			}
+			here += counts
+			moved += left
 		}
 		if openSeq != 0 {
 			// The open row is of an earlier export: an export of logs
@@ -592,9 +636,7 @@ func (s *store) wait() <-chan struct{} {
 }
 
 // last returns the newest sequence number that the store gave, or 0.
-func last(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) (int64, error) {
+func last(ctx context.Context, q querier) (int64, error) {
 	var seq int64
 	err := q.QueryRowContext(ctx, "SELECT seq FROM sqlite_sequence WHERE name = 'export'").Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -608,23 +650,20 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 	return last(ctx, s.r)
 }
 
-// connectionOf returns the key of the path whose call the span sp of a task of
-// path is, and false for any other span. A span of a server is one model call
+// connectionOf returns the key of the path whose call the span sp of a server
+// at path is, and false for any other span. A span of a server is one model call
 // of the path C when (1) its parent, or a span that it links to, is the
 // Linker's span of a connection, of the speaker system, in C; (2) that span
 // names path as the one to which the Linker handed the connection; and (3) sp
 // starts within the life of the connection. The caller and the server are then
 // the Linker's word, and the amount alone is the server's.
-func connectionOf(ctx context.Context, tx *sql.Tx, sp tracedSpan, path string) (string, bool, error) {
-	if len(sp.facts) == 0 {
-		return "", false, nil
-	}
+func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (string, bool, error) {
 	at := append([]spanLink{{traceID: sp.traceID, spanID: sp.parent}}, sp.links...)
 	for _, l := range at {
 		var caller, facts string
 		var start, duration int64
 		var open bool
-		err := tx.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
+		err := q.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
 			l.traceID, l.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&caller, &start, &duration, &open, &facts)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -632,11 +671,95 @@ func connectionOf(ctx context.Context, tx *sql.Tx, sp tracedSpan, path string) (
 		case err != nil:
 			return "", false, err
 		}
-		if slices.Contains(factsOf(facts), service.Fact{Key: serverPathKey, Value: path}) && sp.start >= start && (open || sp.start <= start+duration) {
+		conn := tracedSpan{start: start, duration: duration, open: open, facts: factsOf(facts)}
+		if handedTo(conn, path, sp.start) {
 			return caller, true, nil
 		}
 	}
 	return "", false, nil
+}
+
+// handedTo reports whether the span conn of a connection says that the Linker
+// handed it to path, and at is within its life.
+func handedTo(conn tracedSpan, path string, at int64) bool {
+	return slices.Contains(conn.facts, service.Fact{Key: serverPathKey, Value: path}) && at >= conn.start && (conn.open || at <= conn.start+conn.duration)
+}
+
+// wait keeps the call c of a server at path until the Linker's record of the
+// connection comes, and returns the size of its row. It keeps none, and
+// returns 0, when link names no connection, or names one whose record the
+// store holds: the rule has then failed for it.
+func wait(ctx context.Context, tx *sql.Tx, seq int64, path string, link spanLink, c modelCall) (int64, error) {
+	if link == (spanLink{}) {
+		return 0, nil
+	}
+	var known bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ?)",
+		link.traceID, link.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&known); err != nil || known {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO waiting(seq, path, link_trace, link_span, at, model, input, output, cache_read, cache_write, trace_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		seq, path, link.traceID, link.spanID, c.at, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID); err != nil {
+		return 0, err
+	}
+	return waitingSize(key(path), link, c), nil
+}
+
+// countWaiting takes the calls that wait for the connection whose span conn,
+// of the caller with the key caller, the export seq brought. It counts those
+// for which the rule holds, as calls of seq, and drops the others. It returns
+// the size of the rows of the calls, and the size that left the exports of the
+// calls that waited.
+func countWaiting(ctx context.Context, tx *sql.Tx, seq int64, caller string, conn tracedSpan) (counted, left int64, err error) {
+	type waiting struct {
+		id, seq int64
+		path    string
+		c       modelCall
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT rowid, seq, path, at, model, input, output, cache_read, cache_write, trace_id FROM waiting WHERE link_trace = ? AND link_span = ?",
+		conn.traceID, conn.spanID)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	var all []waiting
+	for rows.Next() {
+		var w waiting
+		if err := rows.Scan(&w.id, &w.seq, &w.path, &w.c.at, &w.c.model, &w.c.input, &w.c.output, &w.c.cacheRead, &w.c.cacheWrite, &w.c.traceID); err != nil {
+			return 0, 0, err
+		}
+		all = append(all, w)
+	}
+	if err := errors.Join(rows.Close(), rows.Err()); err != nil {
+		return 0, 0, err
+	}
+	for _, w := range all {
+		size := waitingSize(key(w.path), spanLink{traceID: conn.traceID, spanID: conn.spanID}, w.c)
+		if _, err := tx.ExecContext(ctx, "DELETE FROM waiting WHERE rowid = ?", w.id); err != nil {
+			return 0, 0, err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE arrival SET bytes = bytes - ? WHERE seq = ?", size, w.seq); err != nil {
+			return 0, 0, err
+		}
+		left += size
+		if !handedTo(conn, w.path, w.c.at) {
+			continue
+		}
+		n, err := insertCall(ctx, tx, seq, caller, w.c)
+		if err != nil {
+			return 0, 0, err
+		}
+		counted += n
+	}
+	return counted, left, nil
+}
+
+// insertCall keeps the call c of the path with the key k, of the export seq,
+// and returns the size of its row.
+func insertCall(ctx context.Context, tx *sql.Tx, seq int64, k string, c modelCall) (int64, error) {
+	_, err := tx.ExecContext(ctx, "INSERT INTO model_call(seq, at, path, model, input, output, cache_read, cache_write, trace_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		seq, c.at, k, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID)
+	return callSize(k, c), err
 }
 
 // sum is one row of Usage: the model calls of one path and one model.

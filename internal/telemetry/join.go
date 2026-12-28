@@ -19,13 +19,16 @@ import "tangled.org/olix0r.net/sealab/service"
 // the service does not check, because the ids are 64 bits.
 //
 // A span with an id that is no id stays where it is, as no link can name it.
-func join(resources []any, sig signal, task service.TraceParent) {
+// A span for which stays is true stays too.
+func join(resources []any, sig signal, task service.TraceParent, stays func(map[string]any) bool) {
 	for _, res := range resources {
 		switch sig.Name {
 		case "traces":
 			for _, scope := range members(res, "scopeSpans") {
 				for _, sp := range members(scope, "spans") {
-					joinSpan(sp, task)
+					if !stays(sp) {
+						joinSpan(sp, task)
+					}
 				}
 			}
 		case "logs":
@@ -41,11 +44,6 @@ func join(resources []any, sig signal, task service.TraceParent) {
 }
 
 func joinSpan(sp map[string]any, task service.TraceParent) {
-	// A server's span of a call is in the caller's trace, and its link to the
-	// Linker's span of the connection says so: see connectionOf.
-	if linksAConnection(sp) {
-		return
-	}
 	x, ok := hexID(sp["traceId"], 32)
 	if !ok || x == task.TraceID {
 		return
@@ -62,13 +60,20 @@ func joinSpan(sp map[string]any, task service.TraceParent) {
 	sp["links"] = append(links, map[string]any{"traceId": x, "spanId": id})
 }
 
-func linksAConnection(sp map[string]any) bool {
+// connectionLink returns the first link of a span that marks the span that it
+// names as the Linker's span of a connection, and false when no link does.
+func connectionLink(sp map[string]any) (spanLink, bool) {
 	for _, l := range members(sp, "links") {
 		for _, kv := range members(l, "attributes") {
-			if kv["key"] == service.ConnectionLinkAttr {
-				return true
+			if kv["key"] != service.ConnectionLinkAttr {
+				continue
+			}
+			trace, okT := hexID(l["traceId"], 32)
+			span, okS := hexID(l["spanId"], 16)
+			if okT && okS {
+				return spanLink{traceID: trace, spanID: span}, true
 			}
 		}
 	}
-	return false
+	return spanLink{}, false
 }

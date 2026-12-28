@@ -9,7 +9,8 @@ import (
 	"math"
 )
 
-// The rows that the service reads out of exports, model calls and spans,
+// The rows that the service reads out of exports, model calls, the calls that
+// wait and spans,
 // have one bound of their own for the whole store, beside the bound of the
 // exports: a bound of the sum of their sizes. Above it, the rows of the
 // exports that arrived first go, whatever their paths, kinds and times.
@@ -58,6 +59,12 @@ func callSize(k string, c modelCall) int64 {
 	return int64(2*len(k)+2*len(c.model)+len(c.traceID)) + callOverhead
 }
 
+// waitingSize returns the size of the row of a call that waits, of the path
+// key k, for the connection that link names. waiting_link holds the link.
+func waitingSize(k string, link spanLink, c modelCall) int64 {
+	return int64(len(k)+len(c.model)+len(c.traceID)+2*(len(link.traceID)+len(link.spanID))) + callOverhead
+}
+
 // trimRows removes the rows of the exports before seq that arrived first,
 // until they hold excess bytes together or no export is left, and returns the
 // sum of their sizes. It notes the latest time of those exports in rows_gone.
@@ -80,7 +87,7 @@ func trimRows(ctx context.Context, tx *sql.Tx, seq, excess int64) (int64, error)
 	if err := errors.Join(rows.Close(), rows.Err()); err != nil || freed == 0 {
 		return 0, err
 	}
-	for _, q := range []string{"DELETE FROM span WHERE seq <= ?1", "DELETE FROM model_call WHERE seq <= ?1", "DELETE FROM arrival WHERE seq <= ?1",
+	for _, q := range []string{"DELETE FROM span WHERE seq <= ?1", "DELETE FROM model_call WHERE seq <= ?1", "DELETE FROM waiting WHERE seq <= ?1", "DELETE FROM arrival WHERE seq <= ?1",
 		"INSERT INTO rows_gone(one, at) VALUES(1, ?2) ON CONFLICT(one) DO UPDATE SET at = max(at, excluded.at)"} {
 		if _, err := tx.ExecContext(ctx, q, upto, latest); err != nil {
 			return 0, err
