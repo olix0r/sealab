@@ -4281,14 +4281,20 @@ pub mod tests {
             claimed(|port, _| format!("in udp {port} from host; out udp to host:{far_port}"));
         // At a low bound each new peer replaces one, and few sockets are open.
         let bench = bench_flows(&set, "in-many", Limits::default(), sockets, Some(20));
+        // A record comes at once. The wait is what a peer with none costs, and
+        // the 300 peers together cost 30 seconds at most.
         socket2::SockRef::from(bench.chan())
-            .set_read_timeout(Some(Duration::from_secs(1)))
+            .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
-        for _ in 0..300 {
-            let peer = far_side().0;
+        // Each peer keeps its socket. The kernel can give the port of a closed
+        // one to the next peer, whose datagram then goes on the flow that
+        // lives, and no record comes.
+        let peers: Vec<UdpSocket> = (0..300).map(|_| far_side().0).collect();
+        for peer in &peers {
             peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
-            // A slow machine may refuse a peer at the bound, and no record
-            // comes then: the next peer follows.
+            // The opener refuses a peer at the bound while each flow already
+            // waits for its end: no record comes then, and the next peer
+            // follows.
             let mut buf = Vec::new();
             while let Ok(Some((len, _))) = bench.chan().recv_big(&mut buf) {
                 if let Down::InUdp { id, .. } = Down::decode(&buf[..len]).unwrap() {
