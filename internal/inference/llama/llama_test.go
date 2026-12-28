@@ -2,6 +2,7 @@ package llama
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -579,7 +580,8 @@ func realmThatAnswers(t *testing.T, status int, asked chan<- string) string {
 // A service that moved states its facts by a span, so it says first_line only
 // where its realm holds the telemetry service for writing, and else stays on
 // the relay, where the Linker counts it. A service that states no facts says
-// first_line in each case.
+// first_line in each case. The log of a service that stays says what the
+// service finds, in each case: it does not say what the realm holds.
 func TestAServiceWithFactsMovesOnlyWhereItCanSendItsSpans(t *testing.T) {
 	for name, c := range map[string]struct {
 		status  int
@@ -600,8 +602,10 @@ func TestAServiceWithFactsMovesOnlyWhereItCanSendItsSpans(t *testing.T) {
 			if !c.noRealm {
 				realm = realmThatAnswers(t, c.status, asked)
 			}
+			var log bytes.Buffer
 			s := start(t, http.NotFoundHandler(), func(cfg *inference.Config) {
 				cfg.Moved, cfg.SpanSocket = true, realm
+				cfg.Log = slog.New(slog.NewTextHandler(&log, nil))
 				if !c.facts {
 					cfg.Provider.Endpoints = slices.Clone(cfg.Provider.Endpoints)
 					for i := range cfg.Provider.Endpoints {
@@ -613,6 +617,10 @@ func TestAServiceWithFactsMovesOnlyWhereItCanSendItsSpans(t *testing.T) {
 				if got := describe(t, s)["first_line"]; (got == 1.0) != c.moves {
 					t.Errorf("first_line is %v, and the service moves: %v", got, c.moves)
 				}
+			}
+			const stays = `level=WARN msg="the service finds no /telemetry/write at a realm socket: it stays on the relay"`
+			if got := log.String(); strings.Contains(got, stays) == c.moves || c.moves && got != "" {
+				t.Errorf("the log is %q, and the service moves: %v", got, c.moves)
 			}
 			// Decided once, at the start of the service.
 			var got []string

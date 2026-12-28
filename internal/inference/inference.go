@@ -421,7 +421,7 @@ func New(c Config) (*Service, error) {
 		// its span alone.
 		states := slices.ContainsFunc(p.Endpoints, func(e Endpoint) bool { return e.Count != 0 })
 		if s.firstLine = !states || s.spans.Reaches(); !s.firstLine {
-			c.Log.Warn("the realm holds no /telemetry/write: the service stays on the relay")
+			c.Log.Warn("the service finds no /telemetry/write at a realm socket: it stays on the relay")
 		}
 	}
 	return s, nil
