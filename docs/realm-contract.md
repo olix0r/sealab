@@ -1866,7 +1866,7 @@ sealab's own services, such as `/sys/realm` and `/sys/task`, share one format. A
 
 ## Descriptions
 
-A description is a JSON object with three required members, and a fourth, `protocol`, that a service may state:
+A description is a JSON object with three required members, and two more, `protocol` and `first_line`, that a service may state:
 
 - `service`: the service name.
   A service of the host gives its own service name, and the Linker does not read that of a server.
@@ -1875,6 +1875,7 @@ A description is a JSON object with three required members, and a fourth, `proto
 - `endpoints`: a list, which is `[]` when the service has none.
 
 The member `protocol` says what the service speaks to its clients, a reference of an owner, a name and a version (see "Requests").
+The member `first_line` is `1` for a service that reads the first line of a connection (`docs/notes/calls-proto.md`).
 
 Each entry of `endpoints` has these members:
 

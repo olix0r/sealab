@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -81,7 +82,7 @@ func (s *Service) ReadServices() []service.Service {
 				Name: "Usage",
 				Description: "Returns what a path and the paths below it spent on model calls: for each path and model the count of the calls, the tokens by kind, and the times of the first and the last call. " +
 					"It gives no cost. " +
-					"It sums the facts of the Linker's spans of the speaker system, which an inference service stated of its call: gen_ai.response.model and the four keys gen_ai.usage.input_tokens, gen_ai.usage.cache_read.input_tokens, gen_ai.usage.cache_write.input_tokens and gen_ai.usage.output_tokens. A span that states one of them is one call, also when it comes twice. A span of a task, a record of a harness such as the event api_request of Claude Code, and a call that stated no fact are in no sum. " +
+					"It sums the facts that an inference service stated of its call, on the Linker's span of the call or on a span of its own: gen_ai.response.model and the four keys gen_ai.usage.input_tokens, gen_ai.usage.cache_read.input_tokens, gen_ai.usage.cache_write.input_tokens and gen_ai.usage.output_tokens. A span that states one of them is one call, also when it comes twice. A span of a task is one call of another path when it states one of them, its parent or a span that it links to is the Linker's span of a connection of that path, that connection led to the path that sent the span, and the span starts within the life of the connection. Any other span of a task, a record of a harness such as the event api_request of Claude Code, and a call that stated no fact are in no sum. " +
 					"A count is stated when it is a whole number from 0 to 2^40, and else it is not stated. input_tokens is the input less the cache read and the cache write that the call stated, and at least 0. " +
 					"uncounted_calls holds the calls of the row that state no count of the input or of the output, and calls holds them too; the cache kinds are not in it, because a provider may state none. " +
 					"A call stays in the sums when the service no longer keeps its export, until its row goes under the bound of the rows: rows_after then says the time of the latest export whose rows went, and a call of an export that the service took up to it can be gone. " +
@@ -108,6 +109,7 @@ func (s *Service) ReadServices() []service.Service {
 					"A sender chooses its ids, so two paths can state one span_id, and so can a task and the system in one path: a span is one by its path, its speaker and its span_id together. " +
 					"A span with the speaker task is the word of a program of that path, in each field. " +
 					"A span with the speaker system, of a path below the root of the host, is the Linker's span of a call that the path made. " +
+					"A span with the name sealab.connection and the speaker system is the Linker's span of a connection that the path made to a server, and it is open until the connection ends. " +
 					"The Linker states its path, the service in its name, its start, its duration, its span_id and its error, which is true when the answer was 500 or above, the Linker's own included, or the call was cut. " +
 					"The caller of the call chose the endpoint in its name, and a span with no error can be a call that was refused. " +
 					"trace_by says who chose the trace of such a span: linker when the Linker started the trace, client when a call chose it with a traceparent that names another trace than that of its task, and maker when a maker chose it in the TRACEPARENT of a task's environment. " +
@@ -136,7 +138,7 @@ func (s *Service) ReadServices() []service.Service {
 					"With once true, the answer gives each export that the service holds when the call starts and that the other members select, in the order of their cursors, and then ends with no error and no line for the end; with no such export it ends with none. An export that comes while the answer is under way can be in it or not, and never makes it go on. once goes with each other member: with last, the newest exports alone; with cursor, the exports after it, so that a call with the cursor of the last line gives what came since. The call starts no wait for new exports and sends no empty object. " +
 					"The answer is a stream of JSON objects, one to a line, with the content type application/x-ndjson, and a line has at most 2 MiB. " +
 					"A line with the member export is one export: export is the export as OTLP in JSON, whole, as opentelemetry.io/docs/specs/otlp defines it; path is the path that sent it, below the caller's own; signal is its signal; at is when the service took it, in RFC 3339; and cursor continues after this line. " +
-					"Below its resources an export is as its sender wrote it: a span that a task sent can hold the attribute sealab.trace_by, which is the Linker's word only in an export whose resource has sealab.speaker as system. " +
+					"Below its resources an export is as its sender wrote it, but the service removes the attribute sealab.server.path from each span and record of an export of the speaker system. A span that a task sent can hold the attribute sealab.trace_by, which is the Linker's word only in an export whose resource has sealab.speaker as system. " +
 					"A line with the member gone alone, which is true, says that exports of the caller's path are no longer kept, at the place in the stream where they were; it says no count. A caller with no cursor, or with last, has no such line before its first export. " +
 					"An empty object says that the call lives. A line with the member error ends the answer: it is an error in the form of every service. " +
 					"invalid_argument, before the stream starts: the body is no such object, the path is no path, a signal is none of the three, the cursor is none of this service, last is none of 1 to 10000, or last comes with a cursor.",
@@ -305,6 +307,11 @@ func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error)
 		}
 		var facts map[string]string
 		for _, f := range sp.facts {
+			// The path of a connection's server is for the rule of
+			// connectionOf alone: it can name ids above the caller's realm.
+			if sp.name == otlp.ConnectionSpanName && f.Key == serverPathKey {
+				continue
+			}
 			if facts == nil {
 				facts = map[string]string{}
 			}

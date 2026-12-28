@@ -122,11 +122,15 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
   A member that a client gave twice then has one value for every later reader, and a number keeps its text.
   Every other member goes, and a member of another signal makes the service refuse the export with `invalid_argument`: a parser of protobuf's JSON reads `resource_logs` as `resourceLogs`, so a member that the service did not read would carry a resource with a path of the sender's choice.
   Down to the attributes of a resource it writes the members that OTLP names, and no other: of an element `resource`, the scopes of the signal and `schemaUrl`; of a resource `attributes` and `droppedAttributesCount`; of an attribute `key` and `value`.
-  Below a scope the service reads nothing, and everything passes.
+  Below a scope the service reads nothing, and everything passes, with one exception.
+  From an export of the speaker `system` it removes the attribute `sealab.server.path` of each span and log record, after it reads them.
+  The attribute is the path of the server of a connection, which can name ids above the caller's realm.
+  The row of the connection's span keeps the path, and `Trace` does not give it.
 - It puts the spans of a task in the task's trace.
   The rule is for an export of traces or of logs whose speaker is `task` and whose call carries a valid `Traceparent`: its trace T, which is the task's trace unless the program named another, and its span S, which the Linker names for the call of the export and of which the Linker sends no span.
   An export with no such header, an export of the system (the Linker's own), and an export of metrics do not change.
   - A span whose trace is T does not change.
+  - A span with a link that has the attribute `sealab.connection` does not change.
   - A span whose trace is another, X, goes to T: its trace id becomes T, and so does that of every span of X in the export, so a parent and its child stay joined.
   - A span of X with no parent gets S as its parent.
     No row holds S, and each export has its own, so the view of the trace shows such a span below the span of the task's life (see `views.md`, "The view of a trace").
@@ -269,12 +273,13 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The database is larger than the bound by its own overhead and by the second layer.
 - **The model calls.** A model call is one row: its path, its time, the model, the tokens by kind and the trace id.
   The row has no cost and no request id.
-  The service makes it of the Linker's span of a call, from the facts that the service of the call stated and the Linker wrote on its span (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
+  The service makes it of the Linker's span of a call, or of a server's span of a call on a connection that the Linker handed to it, from the facts that the service of the call stated (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
   A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call, when its row of `span` is new: a span that comes twice makes one call.
   The time of the call is the start of the span.
   A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
   The input of the row is the stated input less the stated cache read and cache write, and at least 0.
-  A span of the speaker `task`, and a record of a harness such as the event `api_request` of Claude Code, make no call.
+  A span of the speaker `task` that states one of these keys is one call of the path C when its parent, or a span that it links to, is the Linker's span of a connection in C, that span names the path that sent the export, and the span starts within the life of the connection.
+  Any other span of the speaker `task`, and a record of a harness such as the event `api_request` of Claude Code, make no call.
   A model call stays when its export goes; under the bound of the rows it goes.
 - **The spans.** A span is one row: its path, its trace, its id, its parent's id, its name, its start, its duration, whether it states an error, and the ids of the spans that it links to.
   The service reads it out of an export of traces, in the form of OTLP.
@@ -339,7 +344,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   Each part counts the calls up to the cursor of the first part, and gives that cursor, whatever the service took between the parts.
   A part lacks the calls whose rows went under the bound of the rows after the first part, so the parts sum one state of the store only when no row went between them; each part gives `rows_after`, and a later one then gives a later time.
   The answer has `rows_after` when rows went: the time, by the service's clock, of the latest export whose rows went; a call of an export that the service took up to it can be gone ("The store").
-  `Usage` sums the model calls of the Linker's spans alone and gives no cost.
+  `Usage` sums the model calls of the rows of "The store" and gives no cost.
   `uncounted_calls` holds the calls of a row that state no count of the input or of the output, and `calls` holds them too; the cache kinds are not in it, because Anthropic states null for a cache and llama.cpp states no cache write.
   A count of tokens above 2^40 in one call is no count, and a sum that is above the greatest 64-bit integer stays at it.
   A sum above 2^53 is near and not exact: the service adds the counts as numbers with a fraction.
@@ -350,7 +355,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   Its input has `trace_id`, 32 hexadecimal digits, and `path` and `cursor`, each optional.
   Its answer has `spans`, in the order of their starts, each with `speaker`, `path`, `span_id`, `parent_span_id`, `name`, `start`, `duration_ns`, `error`, `trace_by`, `facts`, `label`, `realm_name`, `links` and `open`.
   Each member but `speaker`, `path`, `span_id`, `name`, `start` and `duration_ns` is absent when it is empty.
-  `open` is true for the row of the record of a task's start: the span of the task's life before its end comes, with `duration_ns` 0 (see "The store").
+  `open` is true for the row of the record of the start of a task or of a connection: the span before its end comes, with `duration_ns` 0 (see "The store").
   The answer has `rows_after` when rows went under the bound of the rows: the time of the latest export whose rows went; a span of an export that the service took up to it can be gone, and a span that came twice goes with its first export.
   `facts` is on a span of the speaker `system` alone, and holds the facts that the service of the call stated, as the Linker wrote them on its span; it is absent for a span of the speaker `task`, for the span of a task's life, and for a span with none.
   `label` and `realm_name` are on the span of a task's life, of the speaker `system` alone (see "The store").
@@ -400,7 +405,8 @@ So a task that holds the name reads what it sent itself, and the root is the one
   The answer is a stream of JSON objects, one to a line, with the content type `application/x-ndjson`.
   A line has at most 2 MiB.
   - A line with `export` is one export: the export whole, `path`, `signal`, `at`, the time at which the service took it, and `cursor`, which continues after the line.
-    Below its resources an export is as its sender wrote it: a span that a task sent can hold the attribute `sealab.trace_by`, which is the Linker's word only in an export whose resource has `sealab.speaker` as `system`.
+    Below its resources an export is as its sender wrote it, but for the attribute `sealab.server.path` of an export of the speaker `system` (see "The intake").
+    A span that a task sent can hold the attribute `sealab.trace_by`, which is the Linker's word only in an export whose resource has `sealab.speaker` as `system`.
   - A line with `gone` alone says that exports of the caller's path are no longer kept, at the place in the stream where they were: after the cursor, or between two exports that the stream gives.
     One run of lost exports is one line, and the line says no count.
     A reader with no cursor has no such line for the exports that went before its first read.

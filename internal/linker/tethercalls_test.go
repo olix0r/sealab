@@ -497,3 +497,48 @@ func TestATaskThatEndsLeavesNoControlSocketThroughTheTether(t *testing.T) {
 		}
 	}
 }
+
+// A removal of a realm ends the Linker's part in the calls of each of its
+// tasks, as a task's end does: it cuts each connection and removes the control
+// socket.
+func TestARemovalOfARealmCutsItsTasksCallsThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	_, body := ask(t, x.socket(t, "model"), "/Messages")
+	control := x.l.controlPath(x.task)
+	x.l.mu.Lock()
+	calls := x.l.realms[x.task].calls
+	x.l.mu.Unlock()
+	callOK(t, rootCaller(x.l), realmSvc+"/Remove", `{"realm":"svc"}`)
+	if _, err := os.Stat(control); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the control socket %s stays: %v", control, err)
+	}
+	select {
+	case <-calls.done:
+	default:
+		t.Error("the Linker still tries the tether of a removed task")
+	}
+	x.l.serveCalls.mu.Lock()
+	open := len(x.l.serveCalls.open)
+	x.l.serveCalls.mu.Unlock()
+	if open != 0 {
+		t.Errorf("%d served names still have open calls", open)
+	}
+	// Well below the client's own bound, which ends the read of a stream
+	// that no one cuts.
+	began := time.Now()
+	io.ReadAll(body)
+	if waited := time.Since(began); waited > 5*time.Second {
+		t.Errorf("the stream of a removed task is open for %v", waited)
+	}
+}
+
+// A task whose record says at a restore that it ended keeps no control socket.
+func TestARestoreOfAnEndedTaskLeavesNoControlSocketThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	x.socket(t, "model")
+	control := x.l.controlPath(x.task)
+	x.restart(t, map[string]map[string]any{x.task: {"ended": true}})
+	if _, err := os.Stat(control); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the control socket %s stays: %v", control, err)
+	}
+}

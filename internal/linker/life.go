@@ -578,14 +578,7 @@ func (l *Linker) belowTasksLocked(c *child) []*child {
 // closeTask closes the socket of the ended task c, removes its directory, and
 // logs its end with attrs. c stays.
 func (l *Linker) closeTask(c *child, reason string, attrs ...any) {
-	l.stopCalls(c, true)
-	// The tether of the task made its control socket, and nothing else removes
-	// it.
-	if l.controls != "" {
-		if err := os.Remove(l.controlPath(c.id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			l.log.Error("a task's control socket did not go", slog.String("realm", c.id), slog.Any("error", err))
-		}
-	}
+	l.endCalls(c)
 	if err := c.close(); err != nil {
 		l.log.Error("a task's socket did not close", slog.String("realm", c.id), slog.Any("error", err))
 		return
@@ -1057,6 +1050,7 @@ func sleepIn(ctx context.Context, d time.Duration) bool {
 // closeOne closes c, which is already forgotten, and logs the result. It leaves
 // c's record.
 func (l *Linker) closeOne(c *child, reason string) {
+	l.endCalls(c)
 	if err := c.close(); err != nil {
 		l.log.Error("a realm directory did not close", slog.String("realm", c.id), slog.Any("error", err))
 		return
@@ -1234,6 +1228,20 @@ func (l *Linker) stopCalls(c *child, cut bool) {
 	l.mu.Unlock()
 	if t != nil {
 		t.stopCalls(cut)
+	}
+}
+
+// endCalls ends the Linker's part in the calls of c, which ended or goes: it
+// cuts each connection that the Linker handed to a service, and removes the
+// control socket. The tether of the task made that file, and nothing else
+// removes it. A child with no calls has nothing to end. The caller holds no
+// lock.
+func (l *Linker) endCalls(c *child) {
+	l.stopCalls(c, true)
+	if l.controls != "" {
+		if err := os.Remove(l.controlPath(c.id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			l.log.Error("a task's control socket did not go", slog.String("realm", c.id), slog.Any("error", err))
+		}
 	}
 }
 

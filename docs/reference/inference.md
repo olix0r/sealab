@@ -706,10 +706,12 @@ It differs from the Anthropic service as follows:
 - It holds no key.
   It has no `--key`, reads no file and sets no credential on a call.
 - It has no network, and no `--insecure-upstream`.
-  It dials the unix socket and no other address.
+  It dials the unix socket of the server, the socket of its realm for its spans, and no other address.
 - It answers no 500 for a key, because it has none.
 - It states `anthropic.com/messages/v1`, as the Anthropic service does.
 - It has a second endpoint, `Decide`, which the protocol does not cover (see "Decide").
+- It reads the first line of a connection.
+  For a call on such a connection it states no trailer, and sends a span with the facts through `/telemetry/write` of its realm.
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 

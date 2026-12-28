@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,4 +45,40 @@ func TestAServersSpanCountsForTheCallerOfItsConnection(t *testing.T) {
 	if len(out.Rows) != 1 || out.Rows[0].Path != "/ab/t1" || out.Rows[0].Model != "counts" || out.Rows[0].Calls != 1 || out.Rows[0].OutputTokens != 3 {
 		t.Errorf("Usage gives %+v, want one call of /ab/t1 with the model counts", out.Rows)
 	}
+}
+
+// The path to which the Linker handed a connection names ids that can be above
+// the caller's realm. The row of the connection's span holds it for the rule of
+// a server's span, and no answer to a caller does: not Trace, and not the kept
+// export that Follow gives.
+func TestNoCallerReadsThePathOfTheServerOfItsConnection(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	server := `{"key":"` + otlp.ServerPathAttr + `","value":{"stringValue":"/above/daemon/task"}}`
+	record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d","attributes":[%s]}]}]}]}`,
+		otlp.ConnectionStartedEvent, traceA, spanID(1), noon.UnixNano(), server)
+	r := servicetest.NewRequest("/out/in/t1", "POST", "/"+svcName+"/Logs", record)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(service.SpeakerHeader, service.SpeakerSystem)
+	w := httptest.NewRecorder()
+	if h.ServeHTTP(w, r); w.Code != http.StatusOK {
+		t.Fatalf("the Linker's record: %d %s", w.Code, w.Body)
+	}
+	noServer := func(when string) {
+		t.Helper()
+		got := traceOf(t, h, "/out/in", `{"trace_id":"`+traceA+`"}`)
+		if len(got.Spans) != 1 || len(got.Spans[0].Facts) != 0 {
+			t.Errorf("%s, Trace gives %+v, want one span with no facts", when, got.Spans)
+		}
+		kept := servicetest.Serve(h, "/out/in", "POST", "/"+readName+"/Follow", `{"once":true}`).Body.String()
+		if strings.Contains(kept, "above") || strings.Contains(kept, otlp.ServerPathAttr) {
+			t.Errorf("%s, Follow gives the server's path: %s", when, kept)
+		}
+	}
+	noServer("with the record of the begin")
+	span := fmt.Sprintf(`{"traceId":%q,"spanId":%q,"name":%q,"kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[%s]}`,
+		traceA, spanID(1), otlp.ConnectionSpanName, noon.UnixNano(), noon.Add(time.Second).UnixNano(), server)
+	if w := exportAs(h, "/out/in/t1", tracesOf(span), service.SpeakerSystem); w.Code != http.StatusOK {
+		t.Fatalf("the Linker's span: %d %s", w.Code, w.Body)
+	}
+	noServer("with the span")
 }

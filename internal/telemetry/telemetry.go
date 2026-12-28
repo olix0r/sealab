@@ -31,6 +31,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -348,6 +349,13 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 	spans := tracedSpans(sig, resources, at)
 	if speaker == speakerSystem {
 		spans = append(spans, startSpans(sig, resources, at)...)
+		// The path of the server of a connection is for the row of its span
+		// alone: it can name ids above the caller's realm.
+		if dropServerPaths(resources, sig) {
+			if stamped, err = encode(resources, sig); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := s.store.put(ctx, at, path, speaker, sig.Name, stamped, spans); err != nil {
 		rec.err = err.Error()
@@ -493,13 +501,44 @@ func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task 
 	if task != nil {
 		join(list, sig, *task)
 	}
+	out, err := encode(list, sig)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, list, nil
+}
+
+// encode returns the export of sig with resources as one line of JSON.
+func encode(resources []any, sig signal) ([]byte, error) {
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(map[string]any{sig.Member: list}); err != nil {
-		return bad("it cannot be written again")
+	if err := enc.Encode(map[string]any{sig.Member: resources}); err != nil {
+		return nil, service.Errorf(service.InvalidArgument, "the body is no export of %s: it cannot be written again", sig.Name)
 	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), list, nil
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+// dropServerPaths removes the attribute otlp.ServerPathAttr from each span
+// and log record of resources, and reports whether there was one.
+func dropServerPaths(resources []any, sig signal) bool {
+	scopes, records := "scopeSpans", "spans"
+	if sig.Name == "logs" {
+		scopes, records = "scopeLogs", "logRecords"
+	}
+	found := false
+	for _, res := range resources {
+		for _, scope := range members(res, scopes) {
+			for _, rec := range members(scope, records) {
+				attrs, _ := rec["attributes"].([]any)
+				kept := slices.DeleteFunc(attrs, func(a any) bool { return object(a)["key"] == otlp.ServerPathAttr })
+				if len(kept) < len(attrs) {
+					rec["attributes"], found = kept, true
+				}
+			}
+		}
+	}
+	return found
 }
 
 func attribute(key, value string) map[string]any {

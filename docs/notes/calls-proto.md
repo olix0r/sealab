@@ -103,6 +103,9 @@ The server says how much and how often.
 A server can state any number of calls and any amount, for a caller that holds a connection to it, while the connection is open.
 By the relay, the Linker counts the calls, and the server states the amount.
 
+A task that serves a name and calls it counts for itself.
+By the relay, a server whose realm holds the attribute `sealab.telemetry/facts` can do so too.
+
 A restart of the Linker widens this.
 The next Linker does not state the end of a connection that it did not open.
 The span of that connection stays open, and the server can then count calls for the caller after the connection ended.

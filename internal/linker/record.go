@@ -1186,6 +1186,9 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 	if err != nil && !ended {
 		return nil, "", err
 	}
+	if ended {
+		l.endCalls(c)
+	}
 	if err != nil {
 		l.log.Error("the directory of a task that ended cannot be removed", slog.String("realm", r.ID), slog.Any("error", err))
 	}
