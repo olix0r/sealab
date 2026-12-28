@@ -116,6 +116,7 @@ func (l *Linker) launch(ctx context.Context, caller, c *child, h http.Handler, b
 		// and no read of c.rec outside the lock is safe.
 		if c.isTask() {
 			start = startOf(c, c.rec)
+			l.startCalls(c)
 		}
 	}
 	l.mu.Unlock()
@@ -577,6 +578,7 @@ func (l *Linker) belowTasksLocked(c *child) []*child {
 // closeTask closes the socket of the ended task c, removes its directory, and
 // logs its end with attrs. c stays.
 func (l *Linker) closeTask(c *child, reason string, attrs ...any) {
+	l.stopCalls(c, true)
 	if err := c.close(); err != nil {
 		l.log.Error("a task's socket did not close", slog.String("realm", c.id), slog.Any("error", err))
 		return
@@ -1186,6 +1188,7 @@ func (c *child) listen(h http.Handler, bound func(net.Listener) net.Listener, lo
 		return err
 	}
 	c.ln = ln
+	c.realm, _ = h.(*Realm)
 	c.srv = NewServer(h, log)
 	go func() {
 		defer close(c.served)
@@ -1212,6 +1215,19 @@ func (c *child) stopServing() {
 		c.ln.Close()
 		<-c.served
 	})
+}
+
+// stopCalls ends the Linker's part in the calls of c through its tether, when
+// it has one. cut ends the connections that the Linker handed to a service too.
+// The caller holds no lock.
+func (l *Linker) stopCalls(c *child, cut bool) {
+	l.mu.Lock()
+	t := c.calls
+	c.calls = nil
+	l.mu.Unlock()
+	if t != nil {
+		t.stopCalls(cut)
+	}
 }
 
 // close stops serving and removes the directory, and with it the socket

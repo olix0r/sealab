@@ -1155,6 +1155,7 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 		}
 	} else if err = c.reopen(realm, l.bound(r.ID, l.turnsOfLocked(c)), l.log); err == nil {
 		l.realms[r.ID] = c
+		l.startCalls(c)
 	}
 	l.mu.Unlock()
 	l.spans.addLives(lives)

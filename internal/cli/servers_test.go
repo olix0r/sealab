@@ -342,3 +342,19 @@ func TestARunnerAtRestDoesNothingForWhatATaskPrints(t *testing.T) {
 		}
 	}
 }
+
+// linker --calls gives a Linker its tasks' sockets of calls, and no --calls
+// gives it none.
+func TestLinkerTakesTheFlagCalls(t *testing.T) {
+	args := []string{"--socket", "/s", "--realms", "/r", "--state", "/t", "--services", "/v", "--runner", "/u"}
+	for _, want := range []bool{false, true} {
+		in := args
+		if want {
+			in = append([]string{"--calls"}, args...)
+		}
+		f, err := parseLinker(in, io.Discard, io.Discard)
+		if err != nil || f.calls != want {
+			t.Errorf("%q: calls is %v, error %v", in, f.calls, err)
+		}
+	}
+}

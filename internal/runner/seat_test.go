@@ -415,3 +415,36 @@ func TestAttachedTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
 		}
 	}
 }
+
+// A task whose start names a control socket has the socket's path and the
+// directory of its sockets in the variables of its unit.
+func TestATaskWithCallsIsTheUnitOfTheSeatWithItsControlSocket(t *testing.T) {
+	const control = "/run/user/1000/sealab/linker/calls/ab12.sock"
+	r, h, f, _ := runRunner(t, 0, "ab12")
+	if err := os.Mkdir(filepath.Join(r.Realms, "ab12", "call"), 0o711); err != nil {
+		t.Fatal(err)
+	}
+	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","calls":"`+control+`"}`, &struct{}{})
+	env := f.started["sealab-realm-ab12.service"].Env
+	for _, want := range []string{"SEALAB_TETHER_CALLS=" + control, "SEALAB_TETHER_CALL_DIR=" + filepath.Join(r.Realms, "ab12", "call")} {
+		if !slices.Contains(env, want) {
+			t.Errorf("the unit's variables are %q, want %q among them", env, want)
+		}
+	}
+}
+
+// A control socket's path is one of a unix socket, and the task's directory of
+// sockets exists before the start.
+func TestStartRefusesCallsWithNoSocketPathOrNoDirectory(t *testing.T) {
+	for control, want := range map[string]string{
+		"calls/ab12.sock":    "is no path of a control socket",
+		"/run/calls/ab.sock": "has no directory call",
+	} {
+		_, h, f, _ := runRunner(t, 0, "ab12")
+		w := call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","calls":"`+control+`"}`, nil)
+		wantError(t, w, service.InvalidArgument, want)
+		if len(f.order) != 0 {
+			t.Errorf("%q: made %q", control, f.order)
+		}
+	}
+}

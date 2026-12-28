@@ -423,6 +423,7 @@ type StartInput struct {
 	TetherFor    string            `json:"tether_for,omitempty" jsonschema:"What the task serves, for a reader of a process list on the host: such as the task's realm and its label. The Runner gives the task's sealab-tether at most 128 bytes of it, each that is no printable ASCII as \"?\", and decides nothing by it. When absent, the process list names no realm and no task."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
 	Caller       string            `json:"caller,omitempty" jsonschema:"The path on the host of a unix stream socket that already listens, at which the caller of the task takes its streams: an absolute, clean path of at most 107 bytes. The task's sealab-tether connects to it before the task runs, and a connection that fails fails the start. It sends what the task writes to standard output and to standard error, and gives the task the bytes that it receives as standard input. When the connection ends before the task, the task gets SIGTERM. The output is kept as for any task. When absent, no one is attached to the task."`
+	Calls        string            `json:"calls,omitempty" jsonschema:"The path on the host of the control socket of the task's calls: an absolute, clean path of at most 107 bytes. The task's sealab-tether listens at it, and holds one socket for each name that it gets there, in the directory call of the task's realm directory. The directory call must exist, and be no link; otherwise Start answers invalid_argument and starts nothing. When absent, the task has no such sockets."`
 }
 
 // MakeInput is the body of Make. It has the members of a realm and no other:
@@ -1165,6 +1166,14 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	// The path of a unix socket holds at most 107 bytes.
 	if in.Caller != "" && (len(in.Caller) > maxSocketPath || !cleanPath(in.Caller)) {
 		return startOutput{}, service.Errorf(service.InvalidArgument, "%q is no path of a caller's socket: an absolute, clean path of at most %d bytes", in.Caller, maxSocketPath)
+	}
+	if in.Calls != "" {
+		if len(in.Calls) > maxSocketPath || !cleanPath(in.Calls) {
+			return startOutput{}, service.Errorf(service.InvalidArgument, "%q is no path of a control socket: an absolute, clean path of at most %d bytes", in.Calls, maxSocketPath)
+		}
+		if info, err := os.Lstat(filepath.Join(r.realmDir(in.ID), callDir)); err != nil || !info.IsDir() {
+			return startOutput{}, service.Errorf(service.InvalidArgument, "the realm directory of the task has no directory %s", callDir)
+		}
 	}
 	// The pidfile of the task's monitor is beside the file of its standard
 	// output; see seat.go.
