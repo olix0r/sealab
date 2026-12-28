@@ -267,10 +267,7 @@ func TestAStopSendsTheSpansThatWait(t *testing.T) {
 	}
 }
 
-// The span of a call states the status of the answer and the bytes of both
-// bodies, as the Linker counts them for a call that it relays: the body that
-// the caller sent, also when the handler reads none of it, and the body of the
-// answer. An answer that was cut before its status states none.
+// The span of a call states the status of the answer and the bytes of both bodies. For a body with a stated length that the handler leaves, it states that length. An answer that was cut before its status states none.
 func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 	stub := newTelemetryStub(t)
 	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))

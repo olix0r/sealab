@@ -409,13 +409,15 @@ So a task that holds the name reads what it sent itself, and the root is the one
   The top span of a session names the Linker's span of the `Spawn` or the `Run` as its parent, and the answer holds that span, with the speaker `system`, when the caller can read the path of the caller of that call (see "The Linker's spans").
 - **`Calls`** returns the newest calls that the servers of connections state of a service that a path and the paths below it hold.
   Its input has `service`, the name by which the callers hold the service, and `path`, which is optional.
-  At the path `/`, the root of the host, `service` is the host's name of the service, as `sealab.host_service` has it, so the answer holds each caller's calls of it, whatever name the caller holds it by.
+  For a caller at the root of the host that asks for the path `/`, `service` is the host's name of the service, as `sealab.host_service` has it, so the answer holds each caller's calls of it, whatever name the caller holds it by; for any other caller or path, it is the name by which the callers hold it.
   Its answer has `calls`, the oldest first and at most 1000, and `rows_after` as `Trace` has it.
   A call has `path`, the path that made the connection, `service`, `endpoint`, `trace_id`, `span_id`, `start`, `duration_ns`, `error`, which is absent when false, and `status`, `bytes_up` and `bytes_down`, each absent when the server's span states none.
   `endpoint` is the part of the name of the server's span after its last `/`.
   `status`, `bytes_up` and `bytes_down` are the server's word: the status that it says it answered, and the bytes of the body of the call and of the answer.
   The status of a call that the Linker relays is what the Linker saw, and its bytes are those that the Linker read and wrote.
-  The package `service` and `sealab.py` state them on the span of each call of a handed connection, and count the same bytes as the Linker: the body alone, with no head, no trailer and no framing of chunks.
+  The package `service` and `sealab.py` state them on the span of each call that reaches an endpoint on a handed connection.
+  For a body that the endpoint reads whole, they count the same bytes as the Linker: the body alone, with no head, no trailer and no framing of chunks.
+  For a body that the endpoint leaves in part, the counts can differ: the Linker counts what it read, and the package `service` states the `Content-Length`, or for a body in chunks what the endpoint read.
   A call that the Linker relays is not in the answer: the Linker states it with a span of its own, which `Follow` gives.
   ```
   sealab service call /telemetry/read/Calls '{"service":"model"}'

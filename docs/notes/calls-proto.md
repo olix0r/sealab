@@ -80,7 +80,7 @@ The road `branch` is the call on the socket of the name.
 Measure 2 should show this.
 By the relay, the Linker states a span of the call, with the facts from the trailer.
 By the tether, the Linker states a span of the connection, and the service states a span of the call.
-`view service` shows the call by either road, and no connection; by the tether, the status and the bytes are the server's word.
+For a call that reaches an endpoint, `view service` shows the call by either road, and no connection; by the tether, the status and the bytes are the server's word.
 
 Measure 1 counts the rows of one task with one road at a time.
 A call with no row 10 s after its end is lost: the measure counts it as lost, and its wait is no delay.

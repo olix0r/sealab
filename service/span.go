@@ -202,8 +202,7 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 		status, read := answer.status, body.n.Load()
 		if whole {
 			status = cmp.Or(status, http.StatusOK)
-			// The Linker reads the whole body of a call that it relays, also
-			// one that the handler leaves.
+			// The Linker reads a small body that the handler leaves, and a part of a large one. The length that the caller stated stands for it here, so the two roads can differ for such a call.
 			read = max(read, r.ContentLength)
 		}
 		s.send(callSpan(conn, endpoint, trace, began, !whole || status >= http.StatusInternalServerError, facts,
