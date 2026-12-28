@@ -128,6 +128,28 @@ CREATE TABLE IF NOT EXISTS waiting(
   span_id     TEXT NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS waiting_link ON waiting(link_trace, link_span);
 CREATE INDEX IF NOT EXISTS waiting_seq ON waiting(seq);
+-- served holds each span of a server that counts for the caller of its
+-- connection by the rule of connectionOf, and each that waits for the record of
+-- its connection, with no caller. Its trace is the one that the sender gave, so
+-- a caller reads the span in the trace of the call also when join moved it. A
+-- span counts once, as in counted.
+CREATE TABLE IF NOT EXISTS served(
+  span       INTEGER NOT NULL,
+  seq        INTEGER NOT NULL,
+  speaker    TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  trace_id   TEXT NOT NULL,
+  span_id    TEXT NOT NULL,
+  link_trace TEXT NOT NULL,
+  link_span  TEXT NOT NULL,
+  start      INTEGER NOT NULL,
+  caller     TEXT NOT NULL,
+  name       TEXT NOT NULL) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS served_key ON served(speaker, path, trace_id, span_id);
+CREATE INDEX IF NOT EXISTS served_link ON served(link_trace, link_span);
+CREATE INDEX IF NOT EXISTS served_trace ON served(trace_id, start, span);
+CREATE INDEX IF NOT EXISTS served_name ON served(name, caller);
+CREATE INDEX IF NOT EXISTS served_seq ON served(seq);
 CREATE TABLE IF NOT EXISTS span(
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   seq      INTEGER NOT NULL,
@@ -323,6 +345,9 @@ type keptSpan struct {
 	path string
 	// speaker is who stated the span: speakerSystem or speakerTask.
 	speaker string
+	// caller is the key of the path for which the span of a server counts,
+	// when the reader gets it for that reason, and else empty.
+	caller string
 }
 
 // store is the database of the service. One connection writes, and a few
@@ -539,7 +564,7 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		if speaker == speakerTask || path == "/" && sp.connection != (spanLink{}) {
 			counted = tracedSpan{}
 			if c, stated := callOf(sp); stated {
-				to, ok, err := connectionOf(ctx, tx, sp, path)
+				to, _, ok, err := connectionOf(ctx, tx, sp, path)
 				if err != nil {
 					return err
 				}
@@ -553,6 +578,17 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 					here += size
 				}
 			}
+		}
+		if sp.connection != (spanLink{}) && (speaker == speakerTask || path == "/") {
+			id, err := res.LastInsertId()
+			if err != nil {
+				return err
+			}
+			size, err := keepServed(ctx, tx, seq, id, speaker, path, sp)
+			if err != nil {
+				return err
+			}
+			here += size
 		}
 		if c, ok := callOf(counted); ok {
 			size, err := insertCall(ctx, tx, seq, speaker, k, caller, c)
@@ -568,6 +604,11 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 			}
 			here += counts
 			moved += left
+			grown, shrunk, err := countServed(ctx, tx, k, kept)
+			if err != nil {
+				return err
+			}
+			moved += shrunk - grown
 		}
 		if openSeq != 0 {
 			// The open row is of an earlier export: an export of logs
@@ -671,30 +712,128 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 }
 
 // connectionOf returns the key of the path whose call the span sp of a server
-// at path is, and false for any other span. A span of a server is one model call
+// at path is, the name by which that path holds the server, and false for any
+// other span. It is the one rule of a server's span, for Usage, Trace and Calls.
+// A span of a server is one model call
 // of the path C when (1) a marked link of it names the Linker's span of a
 // connection, of the speaker system, in C; (2) that span names path as the one
 // to which the Linker handed the connection; and (3) sp starts within the life
 // of the connection. The caller and the server are then the Linker's word, and
 // the amount alone is the server's. The parent of sp says nothing: for a call
 // that brings a trace context it is the client's span.
-func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (string, bool, error) {
-	var caller, facts string
+func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (caller, name string, ok bool, err error) {
+	var from, facts string
 	var start, duration int64
 	var open bool
-	err := q.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
-		sp.connection.traceID, sp.connection.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&caller, &start, &duration, &open, &facts)
+	err = q.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
+		sp.connection.traceID, sp.connection.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&from, &start, &duration, &open, &facts)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", false, nil
+		return "", "", false, nil
 	case err != nil:
-		return "", false, err
+		return "", "", false, err
 	}
 	conn := tracedSpan{start: start, duration: duration, open: open, facts: factsOf(facts)}
 	if !handedTo(conn, path, sp.start) {
-		return "", false, nil
+		return "", "", false, nil
 	}
-	return caller, true, nil
+	return from, callerName(conn), true, nil
+}
+
+// callerName returns the name by which the caller of the connection conn holds
+// the service, or "" when the Linker's word of it has none.
+func callerName(conn tracedSpan) string {
+	for _, f := range conn.facts {
+		if f.Key == callerNameKey {
+			return f.Value
+		}
+	}
+	return ""
+}
+
+// recorded reports whether the store holds the Linker's span or record of the
+// connection that link names.
+func recorded(ctx context.Context, tx *sql.Tx, link spanLink) (known bool, err error) {
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ?)",
+		link.traceID, link.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&known)
+	return known, err
+}
+
+// keepServed keeps the row id of the span sp of a server at path in served, when the
+// span counts for the caller of its connection or waits for that connection,
+// and returns the size of the row. It keeps none, and returns 0, when the rule
+// has failed, or when the store holds the span already.
+func keepServed(ctx context.Context, tx *sql.Tx, seq, id int64, speaker, path string, sp tracedSpan) (int64, error) {
+	caller, name, ok, err := connectionOf(ctx, tx, sp, path)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		if known, err := recorded(ctx, tx, sp.connection); err != nil || known {
+			return 0, err
+		}
+	}
+	trace := cmp.Or(sp.sent, sp.traceID)
+	res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO served(span, seq, speaker, path, trace_id, span_id, link_trace, link_span, start, caller, name) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		id, seq, speaker, path, trace, sp.spanID, sp.connection.traceID, sp.connection.spanID, sp.start, caller, name)
+	if err != nil {
+		return 0, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return 0, err
+	}
+	return servedSize(speaker, path, trace, sp.spanID, sp.connection, caller, name), nil
+}
+
+// countServed takes the spans of servers that wait for the connection whose
+// span conn, of the caller with the key caller, the store now holds. It gives
+// each for which the rule holds its caller, and drops the others. It returns
+// the size that the rows of the first grew by, and that of the rows that went,
+// each already in the export of its row.
+func countServed(ctx context.Context, tx *sql.Tx, caller string, conn tracedSpan) (grown, shrunk int64, err error) {
+	type waiting struct {
+		id, seq, start               int64
+		speaker, path, trace, spanID string
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT rowid, seq, start, speaker, path, trace_id, span_id FROM served WHERE link_trace = ? AND link_span = ? AND caller = ''",
+		conn.traceID, conn.spanID)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	var all []waiting
+	for rows.Next() {
+		var w waiting
+		if err := rows.Scan(&w.id, &w.seq, &w.start, &w.speaker, &w.path, &w.trace, &w.spanID); err != nil {
+			return 0, 0, err
+		}
+		all = append(all, w)
+	}
+	if err := errors.Join(rows.Close(), rows.Err()); err != nil {
+		return 0, 0, err
+	}
+	link := spanLink{traceID: conn.traceID, spanID: conn.spanID}
+	for _, w := range all {
+		var delta int64
+		if handedTo(conn, w.path, w.start) {
+			name := callerName(conn)
+			if _, err := tx.ExecContext(ctx, "UPDATE served SET caller = ?, name = ? WHERE rowid = ?", caller, name, w.id); err != nil {
+				return 0, 0, err
+			}
+			delta = servedSize(w.speaker, w.path, w.trace, w.spanID, link, caller, name) - servedSize(w.speaker, w.path, w.trace, w.spanID, link, "", "")
+			grown += delta
+		} else {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM served WHERE rowid = ?", w.id); err != nil {
+				return 0, 0, err
+			}
+			size := servedSize(w.speaker, w.path, w.trace, w.spanID, link, "", "")
+			delta, shrunk = -size, shrunk+size
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE arrival SET bytes = bytes + ? WHERE seq = ?", delta, w.seq); err != nil {
+			return 0, 0, err
+		}
+	}
+	return grown, shrunk, nil
 }
 
 // handedTo reports whether the span conn of a connection says that the Linker
@@ -711,9 +850,7 @@ func wait(ctx context.Context, tx *sql.Tx, seq int64, speaker, path string, link
 	if link == (spanLink{}) {
 		return 0, nil
 	}
-	var known bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ?)",
-		link.traceID, link.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&known); err != nil || known {
+	if known, err := recorded(ctx, tx, link); err != nil || known {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO waiting(seq, speaker, path, link_trace, link_span, at, model, input, output, cache_read, cache_write, trace_id, span_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -863,8 +1000,53 @@ func wholeSum(sum float64) int64 {
 const usageQuery = `SELECT path, model, count(*), total(input), total(output), total(cache_read), total(cache_write), total(input IS NULL OR output IS NULL), min(at), max(at)
 	FROM model_call WHERE path >= ? AND path < ? AND at >= ? AND at < ? AND seq <= ? AND (path, model) > (?, ?) GROUP BY path, model ORDER BY path, model LIMIT ?`
 
-const traceQuery = `SELECT id, path, speaker, span_id, parent, name, start, duration, failed, trace_by, links, facts, open FROM span
-	WHERE trace_id = ? AND path >= ? AND path < ? AND (start, id) > (?, ?) ORDER BY start, id LIMIT ?`
+// traceQuery gives the spans of a trace that are at and below a path, and then,
+// with their callers, the spans of servers that count for a caller at and below
+// it and that are no such span of the trace.
+const traceQuery = `SELECT id, path, speaker, span_id, parent, name, start, duration, failed, trace_by, links, facts, open, '' FROM span
+	WHERE trace_id = ?1 AND path >= ?2 AND path < ?3 AND (start, id) > (?4, ?5)
+	UNION ALL
+	SELECT v.span, s.path, s.speaker, s.span_id, s.parent, s.name, v.start, s.duration, s.failed, s.trace_by, s.links, s.facts, s.open, v.caller FROM served v JOIN span s ON s.id = v.span
+	WHERE v.trace_id = ?1 AND v.caller >= ?2 AND v.caller < ?3 AND (v.start, v.span) > (?4, ?5)
+		AND NOT EXISTS (SELECT 1 FROM span t WHERE t.trace_id = ?1 AND t.span_id = s.span_id AND t.path = s.path AND t.speaker = s.speaker AND t.path >= ?2 AND t.path < ?3)
+	ORDER BY start, id LIMIT ?6`
+
+// servedCall is one call of a server that counts for a caller.
+type servedCall struct {
+	caller, name, traceID, spanID, endpoint string
+	start, duration                         int64
+	failed                                  bool
+}
+
+// servedCalls returns the newest calls of the name, at most limit, that count
+// for a caller at and below path, the oldest first, and the latest time of an
+// export whose rows went, and whether any went.
+func (s *store) servedCalls(ctx context.Context, path, name string, limit int) (out []servedCall, gone int64, anyGone bool, err error) {
+	from, before := span(key(path))
+	tx, err := s.r.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer tx.Rollback()
+	if gone, anyGone, err = rowsGone(ctx, tx); err != nil {
+		return nil, 0, false, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT v.caller, v.name, v.trace_id, v.span_id, s.name, v.start, s.duration, s.failed FROM served v JOIN span s ON s.id = v.span
+		WHERE v.name = ? AND v.caller >= ? AND v.caller < ? ORDER BY v.start DESC, v.span DESC LIMIT ?`, name, from, before, limit)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c servedCall
+		if err := rows.Scan(&c.caller, &c.name, &c.traceID, &c.spanID, &c.endpoint, &c.start, &c.duration, &c.failed); err != nil {
+			return nil, 0, false, err
+		}
+		out = append(out, c)
+	}
+	slices.Reverse(out)
+	return out, gone, anyGone, rows.Err()
+}
 
 // trace returns the next spans of a trace, at and below a path, in the order
 // of their starts and at most limit. A span comes after the place that
@@ -892,7 +1074,7 @@ func (s *store) trace(ctx context.Context, path, traceID string, afterStart, aft
 	for rows.Next() {
 		sp := keptSpan{tracedSpan: tracedSpan{traceID: traceID}}
 		var links, facts string
-		if err := rows.Scan(&sp.id, &sp.path, &sp.speaker, &sp.spanID, &sp.parent, &sp.name, &sp.start, &sp.duration, &sp.failed, &sp.traceBy, &links, &facts, &sp.open); err != nil {
+		if err := rows.Scan(&sp.id, &sp.path, &sp.speaker, &sp.spanID, &sp.parent, &sp.name, &sp.start, &sp.duration, &sp.failed, &sp.traceBy, &links, &facts, &sp.open, &sp.caller); err != nil {
 			return nil, 0, false, err
 		}
 		sp.links = linksOf(links)

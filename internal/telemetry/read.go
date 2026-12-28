@@ -40,6 +40,9 @@ var usageAtOnce = 1000
 // export there.
 var betweenReads = func(int) {}
 
+// callsMost is the most calls of one answer of Calls.
+const callsMost = 1000
+
 // traceAtOnce is the most spans of one answer of Trace.
 var traceAtOnce = 1000
 
@@ -53,6 +56,9 @@ type (
 	TraceOutput = readapi.TraceOutput
 	Span        = readapi.Span
 	Link        = readapi.Link
+	CallsInput  = readapi.CallsInput
+	CallsOutput = readapi.CallsOutput
+	ServedCall  = readapi.ServedCall
 )
 
 // followInput is the body of Follow.
@@ -98,7 +104,7 @@ func (s *Service) ReadServices() []service.Service {
 			{
 				Name: "Trace",
 				Description: "Returns the spans of one trace that the caller can read: for each span the path that sent it, its id, its parent's id, its name, its start, its duration, whether it states an error, the ids of each span that it links to, and for a span of the system's who chose its trace. " +
-					"It gives the facts of a span of the speaker system, which the Linker wrote on its span of a call, and no other attribute and no event of a span; of a link it gives the ids alone. Follow gives the export that holds the rest, while the service keeps it. " +
+					"It gives the facts of a span of the speaker system, which the Linker wrote on its span of a call, and no other attribute and no event of a span, and none of a span with the name sealab.connection; of a link it gives the ids alone. Follow gives the export that holds the rest, while the service keeps it. " +
 					"A span keeps its first 16 facts that follow the rules of the facts of a call; a span of a task, and the span of a task's life, have none. " +
 					"The span of a task's life, open or ended, of the speaker system also gives label, the task's label, and realm_name, the last part of the name of its realm, from the Linker's attributes; a value that has not the form of a part of a realm's name is dropped, and they are no facts. " +
 					"A span keeps its first 16 links with valid ids; a link with other ids is dropped, and the links after the sixteenth are dropped, with no mark. " +
@@ -117,6 +123,8 @@ func (s *Service) ReadServices() []service.Service {
 					"A trace that a client or a maker chose is a claim, and can be the trace of another path. " +
 					"The word says nothing of the parent. A call that brings a traceparent chooses its parent, also in the trace of its own task, where it keeps the word of that task. " +
 					"So tasks that share a trace, such as a task and the tasks that it started, can each put a span with linker below a span of another path in that trace. A span does not say whether its call brought a traceparent, so a reader cannot tell a parent that the caller chose from one that the Linker states. " +
+					"The answer holds also each span that a server of such a connection sent of a call on it, when the rule of Usage for a server's span holds for it, with or without the facts of a model call: in the trace that the server gave it, also when the service moved the span to another trace. " +
+					"A caller that can read the server's path reads such a span as a span of the speaker task at that path. Any other caller reads it with the speaker server and the path that made the connection, and never with the server's path. A span that fails the rule is not in the answer for the connection. " +
 					"At the root of the host, a span with the speaker system is the Linker's span of a call from the host's socket, or the word of a caller of that socket. " +
 					"A trace of which the caller can read no span gives an empty list, as a trace that the service does not know does. " +
 					"The spans come in the order of their starts, at most 1000 in one answer; an answer with more to give has a cursor. " +
@@ -130,6 +138,19 @@ func (s *Service) ReadServices() []service.Service {
 					Output: `{"spans":[{"speaker":"task","path":"/k3v9x2ma/p07dq4ze","span_id":"00f067aa0ba902b7","name":"claude_code.interaction","start":"2026-12-14T12:00:00Z","duration_ns":5000000000},{"speaker":"task","path":"/k3v9x2ma/p07dq4ze","span_id":"53995c3f42cd8ad8","parent_span_id":"00f067aa0ba902b7","name":"claude_code.llm_request","start":"2026-12-14T12:00:02Z","duration_ns":1500000000}]}`,
 				}},
 				Call: service.Typed(s.trace),
+			},
+			{
+				Name: "Calls",
+				Description: "Returns the newest calls, at most 1000, that the servers of connections state of a service that a path and the paths below it hold: for each call the path that made the connection, the name, the endpoint, the trace, the span, the start, the duration and whether the call failed. " +
+					"It holds the calls on a connection that the Linker handed to a server, which the Linker does not see: the server states each with a span, which counts by the rule of Usage for a server's span, with or without the facts of a model call. " +
+					"The answer never names the server's path, and gives no status and no count of bytes. A call that the Linker relays is not in it: the Linker states that call with a span, which Follow gives. " +
+					"A call stays when the service no longer keeps its export, until its row goes under the bound of the rows. " +
+					"invalid_argument: the path is no path.",
+				Examples: []service.Example{{
+					Input:  `{"service":"model","path":"/k3v9x2ma"}`,
+					Output: `{"calls":[{"path":"/k3v9x2ma/p07dq4ze","service":"model","endpoint":"Messages","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"53995c3f42cd8ad8","start":"2026-12-14T12:00:02Z","duration_ns":1500000000}]}`,
+				}},
+				Call: service.Typed(s.calls),
 			},
 			{
 				Name: "Follow",
@@ -301,15 +322,22 @@ func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error)
 		out.Cursor = strconv.FormatInt(last.start, 10) + "." + strconv.FormatInt(last.id, 10)
 	}
 	for _, sp := range spans {
+		// A span of a server that the caller can read as the caller of its
+		// connection alone: it is given at the caller's path, because its own
+		// path can name ids above the caller's realm.
+		if sp.caller != "" && !within(path, sp.path) {
+			sp.speaker, sp.path, sp.facts, sp.label, sp.realm = speakerServer, sp.caller, nil, "", ""
+		}
 		var links []Link
 		for _, l := range sp.links {
 			links = append(links, Link{TraceID: l.traceID, SpanID: l.spanID})
 		}
 		var facts map[string]string
 		for _, f := range sp.facts {
-			// The path of a connection's server is for the rule of
-			// connectionOf alone: it can name ids above the caller's realm.
-			if sp.name == otlp.ConnectionSpanName && f.Key == serverPathKey {
+			// The facts of a connection are for the rule of connectionOf
+			// alone: its server's path can name ids above the caller's
+			// realm.
+			if sp.name == otlp.ConnectionSpanName && (f.Key == serverPathKey || f.Key == callerNameKey) {
 				continue
 			}
 			if facts == nil {
@@ -320,6 +348,39 @@ func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error)
 		out.Spans = append(out.Spans, Span{
 			Speaker: sp.speaker, Path: relative(caller, sp.path), SpanID: sp.spanID, ParentSpanID: sp.parent, Name: sp.name,
 			Start: instant(sp.start), DurationNS: sp.duration, Error: sp.failed, TraceBy: sp.traceBy, Facts: facts, Label: sp.label, RealmName: sp.realm, Links: links, Open: sp.open,
+		})
+	}
+	return out, nil
+}
+
+// within reports whether the key k is at or below the path.
+func within(path service.RealmPath, k string) bool {
+	from, before := span(key(path.String()))
+	return k >= from && k < before
+}
+
+func (s *Service) calls(ctx context.Context, in CallsInput) (CallsOutput, error) {
+	caller, err := service.Scope(ctx)
+	if err != nil {
+		return CallsOutput{}, err
+	}
+	path, err := below(caller, in.Path)
+	if err != nil {
+		return CallsOutput{}, err
+	}
+	calls, gone, anyGone, err := s.store.servedCalls(ctx, path.String(), in.Service, callsMost)
+	if err != nil {
+		s.log.LogAttrs(ctx, 0, "calls", slogErr(err))
+		return CallsOutput{}, service.Errorf(service.Unavailable, "the store cannot be read")
+	}
+	out := CallsOutput{Calls: make([]ServedCall, 0, len(calls))}
+	if anyGone {
+		out.RowsAfter = instant(gone)
+	}
+	for _, c := range calls {
+		out.Calls = append(out.Calls, ServedCall{
+			Path: relative(caller, c.caller), Service: c.name, Endpoint: c.endpoint[strings.LastIndexByte(c.endpoint, '/')+1:],
+			TraceID: c.traceID, SpanID: c.spanID, Start: instant(c.start), DurationNS: c.duration, Error: c.failed,
 		})
 	}
 	return out, nil

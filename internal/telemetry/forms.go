@@ -245,8 +245,8 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 				}
 				for _, kv := range members(sp, "attributes") {
 					if t.name == otlp.ConnectionSpanName {
-						if kv["key"] == otlp.ServerPathAttr {
-							t.facts = serverPath(kv)
+						if f, ok := connectionFact(kv); ok {
+							t.facts = append(t.facts, f)
 							continue
 						}
 					}
@@ -312,8 +312,10 @@ func startSpans(sig signal, resources []any, at int64) []tracedSpan {
 				}
 				for _, kv := range members(rec, "attributes") {
 					switch kv["key"] {
-					case otlp.ServerPathAttr:
-						t.facts = serverPath(kv)
+					case otlp.ServerPathAttr, connectionServiceAttr:
+						if f, ok := connectionFact(kv); ok {
+							t.facts = append(t.facts, f)
+						}
 					case otlp.ParentSpanAttr:
 						t.parent, _ = hexID(text(object(kv["value"])), 16)
 					case service.TraceByAttr:
@@ -349,17 +351,34 @@ func hexID(v any, digits int) (string, bool) {
 	return strings.ToLower(s), true
 }
 
-// serverPathKey is the key in the column facts of the path to which the Linker
-// handed a connection: the facts of a span of the system hold no key of
-// sealab's own.
-const serverPathKey = "server.path"
+// The keys in the column facts of a connection's span or record: the path to
+// which the Linker handed the connection, and the name by which the caller
+// holds the service. The facts of a span of the system hold no key of sealab's
+// own, so neither key starts with "sealab.".
+const (
+	serverPathKey = "server.path"
+	callerNameKey = "caller.name"
+)
 
-// serverPath returns the fact of the attribute otlp.ServerPathAttr, and none
-// for a value that is no path.
-func serverPath(kv map[string]any) []service.Fact {
-	p, err := service.ParseRealmPath(text(object(kv["value"])))
-	if err != nil {
-		return nil
+// connectionServiceAttr is the Linker's attribute of the name by which the
+// caller of a connection holds the service.
+const connectionServiceAttr = "sealab.service"
+
+// connectionFact returns the fact of an attribute of the Linker's connection:
+// otlp.ServerPathAttr, or connectionServiceAttr. It returns false for any other
+// attribute, and for a value that is no path or that the column facts cannot
+// hold.
+func connectionFact(kv map[string]any) (service.Fact, bool) {
+	switch kv["key"] {
+	case otlp.ServerPathAttr:
+		p, err := service.ParseRealmPath(text(object(kv["value"])))
+		if err == nil {
+			return service.Fact{Key: serverPathKey, Value: p.String()}, true
+		}
+	case connectionServiceAttr:
+		if name := text(object(kv["value"])); name != "" && len(name) <= maxSpanName && !strings.ContainsAny(name, ",=") {
+			return service.Fact{Key: callerNameKey, Value: name}, true
+		}
 	}
-	return []service.Fact{{Key: serverPathKey, Value: p.String()}}
+	return service.Fact{}, false
 }

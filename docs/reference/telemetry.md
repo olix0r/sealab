@@ -125,7 +125,7 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
   Below a scope the service reads nothing, and everything passes, with one exception.
   From an export of the speaker `system` it removes the attribute `sealab.server.path` of each span and log record, after it reads them.
   The attribute is the path of the server of a connection, which can name ids above the caller's realm.
-  The row of the connection's span keeps the path, and `Trace` does not give it.
+  The row of the connection's span keeps the path and the name by which the caller holds the service, and `Trace` gives neither.
 - It puts the spans of a task in the task's trace.
   The rule is for an export of traces or of logs whose speaker is `task` and whose call carries a valid `Traceparent`: its trace T, which is the task's trace unless the program named another, and its span S, which the Linker names for the call of the export and of which the Linker sends no span.
   An export with no such header, an export of the system (the Linker's own), and an export of metrics do not change.
@@ -318,8 +318,13 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A row stays open for good when its span never comes: the Linker dropped it, or stopped before it sent it; for a task, `List` says whether it runs.
   The row keeps its place in the order of `Trace` when the span takes it, because the Linker's span starts at the time of the record; a span that starts at another time moves the row, and a reader of `Trace` in parts whose cursor is past one of its two places sees it twice or not at all.
   A span stays when its export goes; under the bound of the rows it goes.
+- **The spans of servers.** The table `served` holds each span of a server that counts for the caller of its connection, by the rule of "The model calls", with or without the facts of a model call.
+  A row holds the caller, the name by which the caller holds the service, and the trace as the sender gave it, so the span is in the trace of the call also when the intake moved it.
+  A span that comes before the Linker's record of its connection waits in the table with no caller, and the record gives it one or removes it.
+  A span is one row by its speaker, the path that sent it, its trace id as sent and its span id.
+  `Trace` and `Calls` read the table, and it goes with the rows of its export.
   A million spans with a name of 26 bytes and no link take 263 MiB of the database, with its two indexes; a row can hold up to 799 bytes of links more.
-- **The bound of the rows.** The model calls, the calls that wait and the spans have one bound for the whole store, `--max-rows-bytes`, 1 GiB by default (`internal/telemetry/rows.go`).
+- **The bound of the rows.** The model calls, the calls that wait, the spans and the spans of servers have one bound for the whole store, `--max-rows-bytes`, 1 GiB by default (`internal/telemetry/rows.go`).
   The size of a row is the bytes of its text, counted once for the table and once for each index that holds it, and an overhead for its numbers and its places in the indexes: 30 bytes for a row of `counted`, and 100 bytes for each other row.
   So it is near the bytes that the row takes in the file: in a new store, within a tenth for a span and a model call of a short path and of a path of 145 bytes, the deepest that a realm path reaches; after rounds of trim and insert, a span of ids alone at a path of 145 bytes takes about 11.5 % more than it counts.
   The table `arrival`, one entry for each export with rows, is outside the count: about 21 bytes for each export.
@@ -342,7 +347,7 @@ That is a way to debug, and no interface: the tables change with no notice.
 
 ## The read service
 
-The read service states the protocol `sealab.olix0r.net/telemetry/v1`, the constant `telemetry.ReadProtocol`, and serves three endpoints.
+The read service states the protocol `sealab.olix0r.net/telemetry/v1`, the constant `telemetry.ReadProtocol`, and serves four endpoints.
 A caller reads its own path and what is below it, and nothing else.
 A path in a question and in an answer is below the caller's own: `/` is the caller, and `/k3v9x2ma` is the caller's realm or task of that id.
 So a caller learns no id above itself, and the root reads each path from the root.
@@ -371,6 +376,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   Each member but `speaker`, `path`, `span_id`, `name`, `start` and `duration_ns` is absent when it is empty.
   `open` is true for the row of the record of the start of a task or of a connection: the span before its end comes, with `duration_ns` 0 (see "The store").
   The answer has `rows_after` when rows went under the bound of the rows: the time of the latest export whose rows went; a span of an export that the service took up to it can be gone, and a span that came twice goes with its first export.
+  A span with the name `sealab.connection` has no `facts`.
   `facts` is on a span of the speaker `system` alone, and holds the facts that the service of the call stated, as the Linker wrote them on its span; it is absent for a span of the speaker `task`, for the span of a task's life, and for a span with none.
   `label` and `realm_name` are on the span of a task's life, of the speaker `system` alone (see "The store").
   `links` holds `trace_id` and `span_id` of each span that the span links to: first those that its sender chose, in its sender's order, then the link that the intake adds to a span that it moved (see "The intake").
@@ -381,6 +387,9 @@ So a task that holds the name reads what it sent itself, and the root is the one
   `speaker` says who stated the span: `task` for a span that a program of the path sent, and `system` for a span that the Linker stated of a call that the path made.
   A span of the speaker `system` is the system's word in a part alone: "The Linker's spans" says which fields the caller of the call chose.
   At the root of the host, a caller of the host's socket states the speaker `system` too.
+  The answer holds also each span of a server that counts for a connection of a path that the caller can read (see "The store").
+  A caller that can read the server's path reads it as a span of the speaker `task` at that path.
+  Any other caller reads it with the speaker `server`, the path that made the connection, and no facts, and never reads the server's path.
   A trace of which the caller can read no span gives an empty list, as a trace that the service does not know does.
   A sender chooses the ids of its spans, so two paths can state one `span_id` in one trace, and so can a task and the system in one path, and an answer then holds each: a span is one by its path, its speaker and its id together.
   A reader that builds a tree keys a span by the three, and takes a parent in another path as the sender's word.
@@ -394,6 +403,16 @@ So a task that holds the name reads what it sent itself, and the root is the one
   sealab service call /telemetry/read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
   ```
   The top span of a session names the Linker's span of the `Spawn` or the `Run` as its parent, and the answer holds that span, with the speaker `system`, when the caller can read the path of the caller of that call (see "The Linker's spans").
+- **`Calls`** returns the newest calls that the servers of connections state of a service that a path and the paths below it hold.
+  Its input has `service`, the name by which the callers hold the service, and `path`, which is optional.
+  Its answer has `calls`, the oldest first and at most 1000, and `rows_after` as `Trace` has it.
+  A call has `path`, the path that made the connection, `service`, `endpoint`, `trace_id`, `span_id`, `start`, `duration_ns` and `error`, which is absent when false.
+  `endpoint` is the part of the name of the server's span after its last `/`.
+  A server states no status and no count of bytes, so a call has none.
+  A call that the Linker relays is not in the answer: the Linker states it with a span of its own, which `Follow` gives.
+  ```
+  sealab service call /telemetry/read/Calls '{"service":"model"}'
+  ```
 - **`Follow`** gives each export after a cursor, as it comes, until the caller ends the call, or, with `once`, until it has given what the service held when the call began.
   Its body is a JSON object with `path`, `signals`, a list of `traces`, `metrics` and `logs`, `cursor`, `last` and `once`, each optional.
   `last` is a whole number from 1 to 10,000.

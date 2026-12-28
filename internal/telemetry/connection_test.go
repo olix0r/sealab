@@ -113,12 +113,16 @@ func linkedCall(id, connection int, marked bool, start time.Time, model string) 
 		`"attributes":[{"key":"gen_ai.response.model","value":{"stringValue":"` + model + `"}},{"key":"gen_ai.usage.output_tokens","value":{"stringValue":"3"}}]}`
 }
 
+// servedName is the attribute of the Linker's statements of a connection that
+// holds the name by which the caller holds the service.
+const servedName = `{"key":"sealab.service","value":{"stringValue":"model"}}`
+
 // The Linker's two statements of the connection span 1, which starts at noon:
 // the record of its begin, and its span after 10 seconds. Each names server as
 // the path to which the Linker handed the connection.
 func connectionBegins(t *testing.T, h http.Handler, caller, server string) {
 	t.Helper()
-	record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}}]}]}]}]}`,
+	record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}},`+servedName+`]}]}]}]}`,
 		otlp.ConnectionStartedEvent, traceA, spanID(1), noon.UnixNano(), otlp.ServerPathAttr, server)
 	if code := exportWith(h, caller, "Logs", "application/json", record, "", service.SpeakerSystem); code != http.StatusOK {
 		t.Fatalf("the record of the begin: %d", code)
@@ -133,7 +137,7 @@ func connectionEnds(t *testing.T, h http.Handler, caller, server string) {
 // connectionEndsAs is connectionEnds for the connection span id.
 func connectionEndsAs(t *testing.T, h http.Handler, id int, caller, server string) {
 	t.Helper()
-	span := fmt.Sprintf(`{"traceId":%q,"spanId":%q,"name":%q,"kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}}]}`,
+	span := fmt.Sprintf(`{"traceId":%q,"spanId":%q,"name":%q,"kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}},`+servedName+`]}`,
 		traceA, spanID(id), otlp.ConnectionSpanName, noon.UnixNano(), noon.Add(10*time.Second).UnixNano(), otlp.ServerPathAttr, server)
 	if w := exportAs(h, caller, tracesOf(span), service.SpeakerSystem); w.Code != http.StatusOK {
 		t.Fatalf("the span of the connection: %d %s", w.Code, w.Body)

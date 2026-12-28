@@ -93,6 +93,9 @@ const (
 	// states as its own with service.SpeakerHeader.
 	speakerTask   = "task"
 	speakerSystem = "system"
+	// speakerServer is the speaker of an answer of Trace alone: a span of the
+	// server of a connection, which the caller reads at its own path.
+	speakerServer = "server"
 )
 
 // signal is one signal of OTLP.
@@ -345,7 +348,7 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 		if start <= 0 {
 			start = at
 		}
-		_, ok, err := connectionOf(ctx, s.store.r, tracedSpan{connection: link, start: start}, path)
+		_, _, ok, err := connectionOf(ctx, s.store.r, tracedSpan{connection: link, start: start}, path)
 		if err != nil {
 			s.log.Warn("the connection of a span was not read", "error", err)
 		}
