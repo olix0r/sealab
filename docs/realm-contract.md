@@ -1444,6 +1444,7 @@ Five service names are read as five of the paths:
   The host's `List` without `realm` gives the volumes that the host offers first, and then those of every realm. With `realm`, and from a task, it gives no volume that the host offers.
   While the Runner cannot list the volumes, the host's `List` and `Show` with `realm` answer without a `directory`, and without `realm` they answer `unavailable`.
   Each entry has its `owner`, the owner's name from the caller's realm down, and none when the owner is the caller's realm or the host. A holder is named so too.
+  `List` and `Show` name a held holder with `held`, but none whose record does not parse.
 - `/sys/volume/Remove` removes a volume. It removes no file of a directory of the host that the volume is made of.
   It refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
   A held realm counts, and the message marks it `(held)`, but one whose record does not parse does not count.

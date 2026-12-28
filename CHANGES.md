@@ -16,6 +16,7 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 While the Linker holds a realm, it refuses an exact `Bind` above it that takes away a bind or an attribute that the held realm holds, as it refuses to remove a volume or a word.
 While the Linker holds a daemon or a task, it refuses to remove a word of an image, a network or a device that the daemon or the task names.
+`/sys/volume/List` and `Show` name each held holder of a volume, and mark it as held.
 
 ### Do
 

@@ -216,3 +216,34 @@ func taskRuns(l *Linker, id string) bool {
 	defer l.mu.Unlock()
 	return l.realms[id] != nil
 }
+
+// List and Show of the volumes name each held realm that holds a volume, and
+// mark it as held.
+func TestVolumeListAndShowNameAHeldHolder(t *testing.T) {
+	fr := newFakeRunner()
+	fr.volumes = []string{"host.src"}
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"a","bind":`+spawning+`}`)
+	callOK(t, root, volumeSvc+"/New", `{"realm":"a","name":"notes"}`)
+	h := newNamed(t, root, `{"name":"h","volumes":["host.src/ws:src:ro"]}`)
+	k := newNamed(t, root, `{"name":"a/k","volumes":["notes:n"]}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, h, map[string]any{"name": "Bad Name"})
+	putRecord(t, l, k, map[string]any{"name": "Bad Name"})
+	root = rootCaller(relink(t, fr, l, nil))
+	src := `{"name":"host.src","realms":[{"realm":"` + h + `","name":"src","mode":"ro","part":"ws","held":true}]}`
+	notes := `{"name":"notes","owner":"a","realms":[{"realm":"a/` + k + `","name":"n","mode":"rw","held":true}]}`
+	for call, want := range map[[2]string]string{
+		{"Show", `{"name":"host.src"}`}:          src,
+		{"Show", `{"name":"notes","realm":"a"}`}: notes,
+		{"List", `{}`}:                           `{"volumes":[` + src + `,` + notes + `]}`,
+	} {
+		got := mustCall(t, root, "POST", volumeSvc+"/"+call[0], call[1])
+		if strings.TrimSpace(string(got.body)) != want {
+			t.Errorf("%s %s answers %s, want %s", call[0], call[1], got.body, want)
+		}
+	}
+}

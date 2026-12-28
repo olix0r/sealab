@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"io"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -228,5 +231,26 @@ func TestVolumeNewGivesARealmADirectoryOfTheHost(t *testing.T) {
 		if code != 0 || strings.Contains(out+errb, "operator") || strings.Contains(out, "DIRECTORY") {
 			t.Errorf("%v in a task of the owner: %d %s%s", args, code, out, errb)
 		}
+	}
+}
+
+// volume list and volume show mark a holder that the Linker holds.
+func TestVolumeVerbsMarkAHeldHolder(t *testing.T) {
+	dir := t.TempDir()
+	h := &testHost{root: filepath.Join(dir, "root.sock")}
+	const volume = `{"name":"team.src","realms":[{"realm":"dev","name":"src","mode":"rw"},{"realm":"qa","name":"src","mode":"ro","held":true}]}`
+	t.Cleanup(serveFor(t, h.root, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/List") {
+			io.WriteString(w, `{"volumes":[`+volume+`]}`)
+			return
+		}
+		io.WriteString(w, volume)
+	})))
+	if out, want := h.must(t, "volume", "list"), "VOLUME    OWNER  REALMS\nteam.src  -      dev,qa (held)\n"; out != want {
+		t.Errorf("volume list:\n%s\nwant:\n%s", out, want)
+	}
+	if out, want := h.must(t, "volume", "show", "team.src"), "volume team.src\n\nREALM      NAME  MODE  PART\ndev        src   rw    -\nqa (held)  src   ro    -\n"; out != want {
+		t.Errorf("volume show:\n%s\nwant:\n%s", out, want)
 	}
 }

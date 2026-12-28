@@ -31,7 +31,20 @@ type heldVolume struct {
 		Name  string `json:"name"`
 		Mode  string `json:"mode"`
 		Part  string `json:"part"`
+		Held  bool   `json:"held"`
 	} `json:"realms"`
+}
+
+// holders returns the name of each holder of v, marked when it is held.
+func (v *heldVolume) holders() []string {
+	var out []string
+	for _, r := range v.Realms {
+		if r.Held {
+			r.Realm += " (held)"
+		}
+		out = append(out, r.Realm)
+	}
+	return out
 }
 
 // volumeName reads the one NAME of a verb that takes one.
@@ -68,8 +81,9 @@ func printVolume(w io.Writer, v *heldVolume) error {
 		return err
 	}
 	var rows [][]string
-	for _, r := range v.Realms {
-		rows = append(rows, []string{r.Realm, r.Name, r.Mode, dash(r.Part)})
+	holders := v.holders()
+	for i, r := range v.Realms {
+		rows = append(rows, []string{holders[i], r.Name, r.Mode, dash(r.Part)})
 	}
 	return table(w, 0, []string{"REALM", "NAME", "MODE", "PART"}, rows)
 }
@@ -113,11 +127,7 @@ func volumeList(c *client, a *args) error {
 		}
 		var rows [][]string
 		for _, v := range out.Volumes {
-			var realms []string
-			for _, r := range v.Realms {
-				realms = append(realms, r.Realm)
-			}
-			row := []string{v.Name, dash(v.Owner), dash(strings.Join(realms, ","))}
+			row := []string{v.Name, dash(v.Owner), dash(strings.Join(v.holders(), ","))}
 			if dirs {
 				row = append(row, dash(v.Directory))
 			}

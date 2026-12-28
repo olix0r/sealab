@@ -100,6 +100,7 @@ The name is a service name of at most 48 bytes that does not start with `sealab`
 `new` answers `already_exists` when the host offers the name.
 `volume list` gives each volume with its owner and the realms directly below the host that hold it.
 `volume show` gives each such realm with its name for the volume, its mode and its part.
+Both mark a held realm with `(held)`, and name none whose record does not parse.
 `volume remove` refuses with `invalid_argument` while such a realm holds the volume, and the message names the realms: remove the realms first.
 A realm that holds a part of the volume holds the volume.
 It also removes a volume that an operator's unit or a person made: give the value of its label `sealab.volume`, such as `main.src`.
