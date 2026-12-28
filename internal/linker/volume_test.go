@@ -37,6 +37,15 @@ func showVolumes(t *testing.T, c caller, ref string) []volumeEntry {
 	return shown.Volumes
 }
 
+// Show with no realm gives the host the volumes that it offers.
+func TestShowOfTheCallersRealmGivesTheHostItsVolumes(t *testing.T) {
+	l, _ := newTestLinker(t, volumeRunner("team.src"), nil)
+	var out struct{ Volumes []volumeEntry }
+	raw, _ := json.Marshal(callOK(t, rootCaller(l), realmSvc+"/Show", `{}`))
+	json.Unmarshal(raw, &out)
+	wantVolumes(t, "Show of the host", out.Volumes, []volumeEntry{{Source: "team.src"}})
+}
+
 func wantVolumes[V any](t *testing.T, what string, got, want []V) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {

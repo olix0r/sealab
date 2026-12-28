@@ -144,6 +144,20 @@ func TestABindWaitsForATaskThatReachesThePathThroughTheRealmBetween(t *testing.T
 	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
 }
 
+// A task does not wait either when the longer bind of the realm between takes a
+// path below the added one, and the task binds that path.
+func TestABindDoesNotWaitForATaskThatALongerBindBelowTheAddedPathTakes(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	f.realms(t, "svc")
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/m":"./svc","/set":"./svc"}}`)
+	newNamed(t, root, `{"name":"z","bind":["/m","/set"]}`)
+	newNamed(t, root, `{"name":"z/f","bind":{"/m":"/m","/m/x/y":"/set"}}`)
+	newNamed(t, root, `{"name":"z/f/k","bind":{"/v":"/m/x/y"}}`)
+	f.taskIn(t, "z/f/k")
+	bindTaken(t, root, `{"realm":"z","bind":{"/m/x":"/set"}}`)
+}
+
 // Show of a task says that its names are local.
 func TestShowOfATaskSaysThatItsNamesAreLocal(t *testing.T) {
 	f := newServeFixture(t)

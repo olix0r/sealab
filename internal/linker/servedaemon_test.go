@@ -569,7 +569,8 @@ func TestARestoreRefusesAnInwardTargetOfAnotherForm(t *testing.T) {
 }
 
 // An exact Bind drops an inward name with the empty target only when no daemon
-// of the realm serves it and no realm directly below holds it.
+// of the realm serves it and no realm directly below holds it. A stopped daemon
+// serves its name, so the name stays in the record.
 func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -584,12 +585,18 @@ func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.
 		c:   {"services": map[string]string{"e2": "e2"}},
 	})
 	root = rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`","`+RealmService+`"]}`)
 	got := nameList(showOf(t, root, "a"))
 	for name, want := range map[string]bool{"e1": true, "e2": true, "e3": false} {
 		if slices.Contains(got, name) != want {
 			t.Errorf("after the exact Bind a holds %v: %s kept is %v, want %v", got, name, !want, want)
 		}
+	}
+	// Show lists a served name with or without its record. A task's own Show
+	// gives this source, while the daemon is stopped, only for a kept one.
+	task := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a","image":"img"}`)))
+	if e := nameEntryOf(t, shown(t, task, ""), "e1"); e["source"] != NothingServes {
+		t.Errorf("the task sees e1 as %v, want the source %q", e, NothingServes)
 	}
 }
 
