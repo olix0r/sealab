@@ -580,3 +580,20 @@ func attrValue(sp map[string]any, key string) map[string]any {
 	}
 	return nil
 }
+
+// The span of the life of a task that a removal of its realm ends is from the
+// start of the task to the removal, by the Linker's clock.
+func TestTheSpanOfALifeThatARemovalEndsEndsByTheLinkersClock(t *testing.T) {
+	clk := newFakeClock()
+	g := newTraceRigMore(t, "", make(chan sent, 256), func(c *Config) { c.clock = clk })
+	id, _ := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
+	trace, parent, span := g.lifeOf(t, id)
+	path := g.pathOf(t, id)
+	from := clk.Now()
+	clk.advance(time.Hour)
+	callOK(t, rootCaller(g.l), realmSvc+"/Remove", `{"realm":"dev"}`)
+	sp := g.wantLife(t, "a task that a removal ended", id, path, trace, parent, span, "removed", "", "", service.TraceByLinker, false)
+	if got, to := nanos(t, sp, "startTimeUnixNano"), nanos(t, sp, "endTimeUnixNano"); !got.Equal(from) || !to.Equal(from.Add(time.Hour)) {
+		t.Errorf("the span of the life is from %v to %v, want from %v to %v", got, to, from, from.Add(time.Hour))
+	}
+}
