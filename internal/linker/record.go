@@ -1108,8 +1108,9 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 	// that ended ends with it: it is not served.
 	l.mu.Lock()
 	if parent != nil && parent.closing || l.closed {
+		gone := l.parentGoneLocked(parent)
 		l.mu.Unlock()
-		return nil, l.parentGoneLocked(parent), nil
+		return nil, gone, nil
 	}
 	if parent != nil && parent.ended {
 		ended = true

@@ -1063,3 +1063,42 @@ func TestARestoreStatesTheLimitsOfARealmThatTheRunnerLists(t *testing.T) {
 		showOf(t, rootCaller(l2), "dev/sub")
 	}
 }
+
+// A restore of a task below a realm that is being removed reads the realm's
+// state under Linker.mu. The race detector holds this: without -race, the test
+// holds the reason alone.
+func TestARestoreBelowAClosingRealmReadsItUnderTheLock(t *testing.T) {
+	l, _ := newTestLinker(t, newFakeRunner(), nil)
+	top := newNamed(t, rootCaller(l), `{"name":"top"}`)
+	l.mu.Lock()
+	parent := l.realms[top]
+	parent.closing = true
+	l.mu.Unlock()
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			l.mu.Lock()
+			parent.closing = true
+			l.mu.Unlock()
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-stopped
+		l.mu.Lock()
+		parent.closing = false
+		l.mu.Unlock()
+	}()
+	for range 100 {
+		c, reason, err := l.restoreTask(record{ID: "task1", Parent: top, Inherits: true}, parent, runner.Task{ID: "task1", State: runner.StateRunning})
+		if c != nil || err != nil || reason != top+" is removed" {
+			t.Fatalf("restoreTask answered %v, %q, %v", c, reason, err)
+		}
+	}
+}
