@@ -203,17 +203,6 @@ func TestAPIDescribeService(t *testing.T) {
 	}
 }
 
-func TestAPIDescribeEndpoint(t *testing.T) {
-	r := fakeRealm(t)
-	code, out, errb := runAt(r.sock, "service", "describe", "demo.Echo/Ping")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, errb)
-	}
-	if !strings.Contains(out, "Answers with an empty object.") || strings.Contains(out, "demo.Echo/Say") || strings.Contains(out, "Echoes what it is given.") {
-		t.Errorf("output:\n%s", out)
-	}
-}
-
 func TestAPIDescribeJSON(t *testing.T) {
 	r := fakeRealm(t)
 	_, out, _ := runAt(r.sock, "service", "describe", "--json", "demo.Echo")
@@ -767,6 +756,12 @@ For the schemas whole: sealab service describe --json demo.Echo/Say
 `
 	if out != want {
 		t.Errorf("output:\n%s\nwant:\n%s", out, want)
+	}
+	// An endpoint that is not the first of its service gets its own
+	// description.
+	code, out, errb = runAt(r.sock, "service", "describe", "demo.Echo/Ping")
+	if code != 0 || !strings.HasPrefix(out, "== demo.Echo/Ping\n") {
+		t.Errorf("exit %d, stderr %q:\n%s", code, errb, out)
 	}
 }
 

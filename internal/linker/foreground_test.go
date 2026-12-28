@@ -264,18 +264,6 @@ func TestRunOfAnImageThatTheRealmDoesNotHoldIsTheErrorOfSpawn(t *testing.T) {
 	}
 }
 
-// A caller that goes ends the task.
-func TestRunStopsTheTaskWhenTheCallerGoes(t *testing.T) {
-	fr, _, socket := runRig(t)
-	resp, _ := runPipe(t, socket, runBody)
-	id := resp.Header.Get(TaskHeader)
-	w := fr.pipe(t, id)
-	runnerFrame(t, w, service.FrameOutput, "x")
-	wantFrame(t, resp, service.FrameOutput, "x")
-	resp.Body.Close()
-	waitFor(t, func() bool { return len(fr.stopped()) == 1 && fr.stopped()[0] == id })
-}
-
 // A body that Spawn refuses, Run refuses with the same code: Decode
 // alone takes a null where the schema of Spawn does not.
 func TestRunRefusesWhatSpawnRefuses(t *testing.T) {

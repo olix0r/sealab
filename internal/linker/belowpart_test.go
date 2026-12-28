@@ -83,7 +83,7 @@ func TestAPartThatIsNoPartOfAPathDoesNotReachAServer(t *testing.T) {
 }
 
 // The first part below a service of the host or of the system is an endpoint
-// name.
+// name, which has no hyphen and no dot.
 func TestAHyphenDirectlyBelowAServiceOfTheHostOrTheSystemIsRefused(t *testing.T) {
 	f := newBelowFixture(t)
 	drainSpans(t, f)
@@ -92,7 +92,7 @@ func TestAHyphenDirectlyBelowAServiceOfTheHostOrTheSystemIsRefused(t *testing.T)
 		got = append(got, r.URL.Path)
 		io.WriteString(w, r.URL.Path)
 	}))
-	for _, path := range []string{"/" + serviceA + "/my-app", "/" + serviceA + "/my-app/Press", "/sys/task/my-app", "/sys/realm/a-b-c"} {
+	for _, path := range []string{"/" + serviceA + "/my-app", "/" + serviceA + "/my-app/Press", "/" + serviceA + "/a.b", "/sys/task/my-app", "/sys/realm/a-b-c"} {
 		a := mustCall(t, f.root, "POST", path, `{}`)
 		var e struct{ Code, Message string }
 		json.Unmarshal(a.body, &e)
@@ -106,18 +106,6 @@ func TestAHyphenDirectlyBelowAServiceOfTheHostOrTheSystemIsRefused(t *testing.T)
 	for _, path := range []string{"/" + serviceA + "/my-app/1", "/sys/task/my-app/1"} {
 		a := mustCall(t, f.root, "POST", realmSvc+"/Explain", `{"path":"`+path+`"}`)
 		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-	}
-}
-
-// A service of the system answers a path that it lacks as the Linker does, so
-// the check of its first part shows on badEndpoint alone.
-func TestTheFirstPartBelowAServiceOfTheSystemIsAnEndpointName(t *testing.T) {
-	for part, want := range map[string]bool{"Run": false, "my-app": true, "a.b": true} {
-		for _, target := range []string{TaskService, RealmService, serviceA} {
-			if got := badEndpoint([]string{"x", part}, found{used: 1, below: []string{part}, target: target}); got != want {
-				t.Errorf("badEndpoint of %s below %s is %v, want %v", part, target, got, want)
-			}
-		}
 	}
 }
 
