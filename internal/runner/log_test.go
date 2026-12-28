@@ -17,49 +17,10 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// The logger's name is not a realm's: no Runner takes it for a unit of a task,
-// so no listing, no watch and no stop of a stem takes it for one.
-func TestTheNameOfALoggerIsNoRealmsUnit(t *testing.T) {
-	for _, n := range []names{{}, {base: "sealabother"}} {
-		name := n.logger("ab12")
-		if name != n.baseName()+"-log-ab12.service" {
-			t.Errorf("the logger's name is %q", name)
-		}
-		if n.owns(name) {
-			t.Errorf("%+v owns %q", n, name)
-		}
-		if _, _, ok := n.parseUnit(name); ok {
-			t.Errorf("%+v parses %q as a unit of a realm", n, name)
-		}
-		for _, p := range append(n.patterns(service.RootPath()), n.ofID("ab12")...) {
-			if ok, _ := filepath.Match(p, name); ok {
-				t.Errorf("the pattern %q matches %q", p, name)
-			}
-		}
-	}
-}
-
-// logged is a manager whose task a runs until the test sets over, and whose
-// loggers are loaded until the test sets gone.
-type logged struct {
-	*endable
-	gone atomic.Bool
-}
-
-func (m *logged) List(ctx context.Context, patterns ...string) ([]Unit, error) {
-	if len(patterns) == 1 && strings.HasSuffix(patterns[0], "log-a.service") {
-		if m.gone.Load() {
-			return nil, nil
-		}
-		return []Unit{{Name: patterns[0], Active: "active"}}, nil
-	}
-	return m.endable.List(ctx, patterns...)
-}
-
 // logRunner returns a Runner whose task a has its files in the directory out.
-func logRunner(t *testing.T, limit int64) (r *Runner, m *logged, sock, out string) {
+func logRunner(t *testing.T, limit int64) (r *Runner, m *endable, sock, out string) {
 	t.Helper()
-	m = &logged{endable: &endable{fakeManager: newFake()}}
+	m = &endable{fakeManager: newFake()}
 	out = t.TempDir()
 	r = &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
 	m.add("/a", "sealab task", "active")
@@ -130,11 +91,10 @@ func follow(t *testing.T, sock, body string) (*http.Response, func(want string))
 	}
 }
 
-// wantCleanEnd ends the task and its logger, and wants a clean end after rest.
-func wantCleanEnd(t *testing.T, m *logged, resp *http.Response, rest string) {
+// wantCleanEnd ends the task, and wants a clean end after rest.
+func wantCleanEnd(t *testing.T, m *endable, resp *http.Response, rest string) {
 	t.Helper()
 	m.end()
-	m.gone.Store(true)
 	if got, err := io.ReadAll(resp.Body); err != nil || string(got) != rest {
 		t.Fatalf("the rest %q and %v, want %q and a clean end", got, err, rest)
 	}
@@ -173,7 +133,7 @@ func TestTheEndOfALogThatStartsInTheMiddleOfALine(t *testing.T) {
 	}
 }
 
-// A block that the logger frees while the Runner reads the end reads as zeros,
+// A block that sealab-tether frees while the Runner reads the end reads as zeros,
 // and no byte of it is in the answer.
 func TestTheEndOfALogDropsWhatWasFreedWhileItWasRead(t *testing.T) {
 	atTheNextRead := freeingReads(t)
@@ -248,7 +208,7 @@ func TestOutputOfStderrOfATaskOutsideTheScopeIsNotFound(t *testing.T) {
 }
 
 // A follow of stderr sends the end, then what the file gains, and ends cleanly
-// once the task has ended and the logger's unit is gone.
+// once the task has ended.
 func TestAFollowOfStderrReadsAsTheFileGrows(t *testing.T) {
 	_, m, sock, out := logRunner(t, 0)
 	appendLog(t, out, "a.log", "one\ntwo\n")
@@ -256,37 +216,15 @@ func TestAFollowOfStderrReadsAsTheFileGrows(t *testing.T) {
 	read("two\n")
 	appendLog(t, out, "a.log", "three\n")
 	read("three\n")
-	// The task has ended, and the logger still writes what the pipe held.
-	m.end()
-	time.Sleep(5 * followPoll)
-	appendLog(t, out, "a.log", "four\n")
-	read("four\n")
-	m.gone.Store(true)
 	wantCleanEnd(t, m, resp, "")
 }
 
-// A follow that starts before the logger made its file reads the file from its
-// start.
+// A follow that starts before the log has a file reads the file from its start.
 func TestAFollowOfStderrOfALogWithNoFileReadsItFromTheStart(t *testing.T) {
 	_, m, sock, out := logRunner(t, 0)
 	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
 	appendLog(t, out, "a.log", "late\n")
 	read("late\n")
-	wantCleanEnd(t, m, resp, "")
-}
-
-// A follow of the log of a task that ended goes on while the logger's unit is
-// listed as active, and ends when the unit is gone.
-func TestAFollowOfStderrOfAnEndedTaskEndsWhenTheLoggerIsGone(t *testing.T) {
-	_, m, sock, out := logRunner(t, 0)
-	m.end()
-	appendLog(t, out, "a.log", "one\n")
-	resp, read := follow(t, sock, `{"id":"a","stream":"stderr","follow":true}`)
-	read("one\n")
-	// Some polls of the follow pass while the unit is listed.
-	time.Sleep(5 * followPoll)
-	appendLog(t, out, "a.log", "two\n")
-	read("two\n")
 	wantCleanEnd(t, m, resp, "")
 }
 
@@ -399,8 +337,7 @@ func TestTheSweepTakesTheLogsOfNoTask(t *testing.T) {
 	}
 }
 
-// A logger appends to the file that it finds, so no task starts over the log of
-// an earlier task of its id.
+// No task starts over the log or the facts of an earlier task of its id.
 func TestAStartOverALeftOverLogIsRefused(t *testing.T) {
 	for _, name := range []string{"ab12.log", "ab12.facts"} {
 		f := newFake()
@@ -410,5 +347,56 @@ func TestAStartOverALeftOverLogIsRefused(t *testing.T) {
 		appendLog(t, out, name, "earlier\n")
 		w := call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, nil)
 		wantCode(t, w, service.AlreadyExists)
+	}
+}
+
+// runsUnit is a manager in which the unit of the name runs, also after every
+// task has ended.
+type runsUnit struct {
+	*endable
+	name string
+}
+
+func (m runsUnit) List(ctx context.Context, patterns ...string) ([]Unit, error) {
+	if slices.Equal(patterns, []string{m.name}) {
+		return []Unit{{Name: m.name, Active: "active"}}, nil
+	}
+	return m.endable.List(ctx, patterns...)
+}
+
+// A follow of a log ends with its task. A unit of another form that still runs
+// below the realm, such as one of the two names here, says nothing of the log.
+func TestAFollowOfALogReadsNoUnitOfAnotherForm(t *testing.T) {
+	for _, c := range []struct{ stream, file, unit string }{
+		{"stderr", "a.log", "sealab-log-a.service"},
+		{"tether", "a.facts", "sealab-tetherlog-a.service"},
+	} {
+		t.Run(c.stream, func(t *testing.T) {
+			r, m, sock, out := logRunner(t, 0)
+			r.Manager = runsUnit{m, c.unit}
+			appendLog(t, out, c.file, "ready\n")
+			resp, read := follow(t, sock, `{"id":"a","stream":"`+c.stream+`","follow":true}`)
+			appendLog(t, out, c.file, "one\n")
+			if c.stream == "stderr" {
+				read("ready\n")
+			}
+			read("one\n")
+			m.end()
+			done := make(chan error, 1)
+			go func() {
+				_, err := io.ReadAll(resp.Body)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("the follow ended with %v, want a clean end", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Errorf("the follow goes on after the end of its task")
+				resp.Body.Close()
+				<-done
+			}
+		})
 	}
 }

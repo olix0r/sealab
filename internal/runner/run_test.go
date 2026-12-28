@@ -138,14 +138,11 @@ func TestARunnerThatStartsAfterATetherDiedGivesTheReasonTether(t *testing.T) {
 	}
 }
 
-// A follow of the log of a task with no logger ends when the task's unit has
+// A follow of the log of a task that Start made ends when the task's unit has
 // ended.
 func TestAFollowOfTheLogOfATaskOfOneUnitEndsWithTheUnit(t *testing.T) {
 	r, m, _, out := logRunner(t, 0)
 	r.SealabTether = "/opt/sealab-tether"
-	// The manager of logRunner holds a logger of a loaded until gone, and this
-	// task has none.
-	m.gone.Store(true)
 	if err := os.Mkdir(filepath.Join(r.Realms, "b"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +157,7 @@ func TestAFollowOfTheLogOfATaskOfOneUnitEndsWithTheUnit(t *testing.T) {
 	wantCleanEnd(t, m, resp, "")
 }
 
-// The pidfile and the mark of the form go with the task's other files: at its
+// The pidfile and the mark <id>.run go with the task's other files: at its
 // removal, and in the sweep of the output directory.
 func TestTheFilesOfATaskOfOneUnitGoWithIt(t *testing.T) {
 	r, h, f, out := runRunner(t, 0, "ab12", "cd34")

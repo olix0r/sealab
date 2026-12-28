@@ -323,29 +323,6 @@ func TestTheUnitHasTheTextOfItsRows(t *testing.T) {
 	}
 }
 
-// Neither name of the units of a task's tethers is a realm's, so no listing of tasks, no
-// watch and no stop of a stem takes one for a task.
-func TestTheNamesOfATethersUnitsAreNoRealmsUnits(t *testing.T) {
-	for _, n := range []names{{}, {base: "sealabother"}} {
-		for name, want := range map[string]string{n.tether("ab12"): "-tether-ab12.service", n.tetherLogger("ab12"): "-tetherlog-ab12.service"} {
-			if name != n.baseName()+want {
-				t.Errorf("the name is %q, want %q", name, n.baseName()+want)
-			}
-			if n.owns(name) {
-				t.Errorf("%+v owns %q", n, name)
-			}
-			if _, _, ok := n.parseUnit(name); ok {
-				t.Errorf("%+v parses %q as a unit of a realm", n, name)
-			}
-			for _, p := range append(n.patterns(service.RootPath()), n.ofID("ab12")...) {
-				if ok, _ := filepath.Match(p, name); ok {
-					t.Errorf("the pattern %q matches %q", p, name)
-				}
-			}
-		}
-	}
-}
-
 // tethersLeft makes the files that sealab-tether leaves of the network of the task id.
 func tethersLeft(t *testing.T, output, id string) []string {
 	t.Helper()
@@ -406,8 +383,8 @@ func TestAStartRefusesAnIDWhoseTethersAreNotYetRemoved(t *testing.T) {
 	}
 }
 
-// The facts of a task are the file of the logger of its tethers. They are read
-// as the log is, and the line "ready" of a log stays.
+// The facts of a task are the file that sealab-tether writes of its tethers.
+// They are read as the log is, and the line "ready" of a log stays.
 func TestOutputOfTheTetherStreamGivesTheFactsAsTheLogIsRead(t *testing.T) {
 	_, _, sock, out := logRunner(t, 100)
 	appendLog(t, out, "a.facts", "ready\nopen a\nrefuse b\n")
@@ -456,7 +433,7 @@ func TestTheFactsHaveTheReadersOfTheLog(t *testing.T) {
 	}
 }
 
-// A task that had no tether has no logger of facts, and so no facts.
+// A task that had no tether has no file of facts, and so no facts.
 func TestOutputOfTheTetherStreamOfATaskWithNoneIsEmpty(t *testing.T) {
 	_, _, sock, _ := logRunner(t, 0)
 	if got := answerOf(t, sock, `{"id":"a","stream":"tether"}`); got != "" {

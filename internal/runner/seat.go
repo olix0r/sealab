@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -20,8 +23,15 @@ import (
 // byte. The unit's standard error is the file of the log too, so it holds what
 // podman says at a start that fails, and what sealab-tether says. With tethers it
 // also makes the task's network in the file of the network, and writes its
-// facts into <id>.facts. A signal that ends it says that it did not carry the
-// task to its end, so such a task has the mark <id>.run (run.go).
+// facts into <id>.facts. The empty file <id>.run says that a signal that ends
+// the unit's main process is a failure of sealab-tether, also to a Runner that
+// starts later.
+
+const (
+	// The range of a bound that sealab-tether takes for a stream.
+	minKeep = 4 << 10
+	maxKeep = 1 << 30
+)
 
 // notifyScript is the script of the shell that stands before podman on the
 // line of a task of one unit.
@@ -95,4 +105,39 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 		)
 	}
 	return append(env, tetherForEnv(in)...)
+}
+
+// leavesPid returns the line of podman of a task whose monitor gets no notify
+// socket from podman. The monitor writes its pid to pidfile, which podman
+// reads.
+func leavesPid(argv []string, pidfile string) []string {
+	i := slices.Index(argv, "--sdnotify=conmon")
+	argv[i] = "--sdnotify=ignore"
+	return slices.Insert(argv, i+1, "--conmon-pidfile="+pidfile)
+}
+
+// runNames returns the paths of the pidfile and of the mark <id>.run of the
+// task id.
+func (o *outputs) runNames(id string) []string {
+	p, ok := o.path(id)
+	if !ok {
+		return nil
+	}
+	return []string{p + pidSuffix, p + runSuffix}
+}
+
+// createRun makes the empty file of the log of a new task, its mark <id>.run
+// and each file of more, each with mode 0600. It returns the path of
+// the log. sealab-tether makes none of these files.
+func (o *outputs) createRun(id string, more ...string) (string, error) {
+	log, _ := o.logPath(id, StreamStderr)
+	mark, _ := o.path(id)
+	for _, p := range append([]string{log, mark + runSuffix}, more...) {
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return "", err
+		}
+		f.Close()
+	}
+	return log, nil
 }

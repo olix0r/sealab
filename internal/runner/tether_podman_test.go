@@ -33,7 +33,7 @@ const (
 )
 
 // testProgram returns the program sealab-tether that SEALAB_TEST_TETHER names,
-// which each task of a test on the host needs, for its unit or for its logger, and skips without
+// which each task of a test on the host needs, for its unit, and skips without
 // one.
 func testProgram(t *testing.T) string {
 	t.Helper()
@@ -60,26 +60,11 @@ func (e *podmanEnv) takes(t *testing.T, texts ...string) {
 }
 
 // assertTetherGone fails the test when anything of the task and of its tethers
-// remains: what assertNothingLeft looks for, the unit of its network, the two
-// loggers, and the files of its tethers and of the output.
+// remains: what assertNothingLeft looks for, and the files of its tethers and
+// of the output.
 func (e *podmanEnv) assertTetherGone(t *testing.T, id string, c container) {
 	t.Helper()
 	e.assertNothingLeft(t, id, c)
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		listed, err := e.m.listed(testContext(t), e.names.tether(id), e.names.logger(id), e.names.tetherLogger(id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(listed) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Errorf("units of the tethers are still loaded: %+v", listed)
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 	for _, f := range []string{e.r.tetherPath(id), e.r.tetherPath(id) + tetherLock, filepath.Join(e.output, id), filepath.Join(e.output, id+logSuffix), filepath.Join(e.output, id+factsSuffix)} {
 		if _, err := os.Lstat(f); !os.IsNotExist(err) {
 			t.Errorf("the file %s of a removed task: %v", f, err)
@@ -93,7 +78,7 @@ func (e *podmanEnv) remove(t *testing.T, id string) {
 	call(t, e.h, "/"+WriteService+"/Remove", `{"id":"`+id+`"}`, &struct{}{})
 }
 
-// logAfterAWhile is the log of the task once its logger has had a second to
+// logAfterAWhile is the log of the task once sealab-tether has had a second to
 // take each line, so that a line that must not be there has had its time.
 func (e *podmanEnv) logAfterAWhile(t *testing.T, id string) string {
 	t.Helper()

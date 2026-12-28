@@ -506,7 +506,7 @@ func (r *Runner) Services() []service.Service {
 						"The Runner keeps at most %[1]d bytes of stdout, the first bytes, and drops and counts the bytes after them: a result is whole, or its count of dropped bytes is above 0 and it is cut. The log of a task is what it wrote to standard error, as it wrote it, and the host keeps the last %[3]d bytes of it. The answer of stderr is the end of the log: its last bytes, at most %[1]d. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. An answer of stdout has the header %[2]s: the position of the first byte of the answer, the from that the call gave, 0 when absent, and the dropped bytes lie after the answer. It and Content-Length come from one look at the file. An answer of stderr has no such header. Get and List give the bytes that the Runner keeps of stdout as output_kept and the bytes that it dropped as output_dropped, from a look of their own; none depends on from or on stream. "+
 						"With from, the answer of stdout starts at that byte, counted as the header %[2]s counts, with follow and without it. A from from the limit to the size gives an empty answer, and the header gives that from. A from beyond the size of stdout is the error invalid_argument, whose message says that the output is shorter than the caller's count; a caller that has seen more bytes than the stream now holds knows that the task truncated it. A from above 0 for stderr or tether is the error invalid_argument, whose message says that from counts the bytes of stdout alone. "+
 						"With follow false, Output returns the retained bytes of the requested stream at the start of the call. Once standard output reaches its limit, later writes add no bytes to its retained prefix. A task that has ended gives the same, also after a Stop, until someone removes it; a Remove removes the output with the task. "+
-						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each byte that the log gains, until the task has ended and the log is whole; a follow that falls behind what the host keeps of the log jumps to the first byte that is kept. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream then ends, for stderr and tether once the log is whole. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
+						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each byte that the log gains, until the task has ended; a follow that falls behind what the host keeps of the log jumps to the first byte that is kept. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream then ends. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
 						"Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is above 0 for stderr or tether, lines is below 0 or above 0 for stdout, or the id is not 1 to 32 lower-case letters and digits; not_found when no task in the scope has the id, which is the same answer for a task outside the scope as for an id that no task has; internal when the output cannot be read.",
 						r.outputs().limit, OutputDroppedHeader, LogKeep),
 					Call: service.Stream(http.HandlerFunc(r.output)),
@@ -629,9 +629,6 @@ func (r *Runner) Services() []service.Service {
 //	sealab-realm-a-b.slice       the slice of the realm /a/b
 //	sealab-realm-a-b.service     the unit of the task of /a/b
 //	sealab-task-b                the container of the task b
-//	sealab-log-b.service         the logger of the task b, when it has one
-//	sealab-tether-b.service      the unit of the network of the task b
-//	sealab-tetherlog-b.service   the logger of that network's facts
 //
 // A Runner lists, watches and clears every unit and container of its own
 // names as its own, and takes no other. The methods of names are the only
@@ -679,23 +676,8 @@ func (n names) realmVolume(id, name string) string {
 	return n.baseName() + "-rvol-" + id + "-" + strings.ReplaceAll(name, ".", "-")
 }
 
-// logger returns the name of the unit of the task id's logger. It starts with
-// the base and "-log-", and never with realmPrefix, so that owns, parseUnit,
-// patterns and ofID take it for no realm's unit. It is in the slice of the
-// task's realm, so a stop of that slice stops it, after the task's unit.
-func (n names) logger(id string) string { return n.baseName() + "-log-" + id + serviceSuffix }
-
-// tether returns the name of the unit that holds the task id's network, and
-// tetherLogger that of the logger of what it prints on standard output. Like
-// logger's, neither starts with realmPrefix.
-func (n names) tether(id string) string { return n.baseName() + "-tether-" + id + serviceSuffix }
-
-func (n names) tetherLogger(id string) string {
-	return n.baseName() + "-tetherlog-" + id + serviceSuffix
-}
-
 // once returns a new name for a unit that does one job and ends. Its part job
-// keeps it apart from the pattern of each realm and the name of each logger.
+// keeps it apart from the pattern of each realm.
 func (n names) once(job string) string {
 	return n.baseName() + "-" + job + "-" + strings.ToLower(rand.Text()) + serviceSuffix
 }
@@ -2079,12 +2061,11 @@ func decimalFraction(thousandths uint64) string {
 // the container's pid namespace reaches its pid 1 only when pid 1 handles
 // it, and a container that systemd kills leaves its record in podman.
 //
-// systemd gives the stop commands the unit's standard output and standard
-// error, which are backed by the task's two files, or, for a detached task, by
-// the journal and the file of the task's standard error. podman rm prints the
-// container's name, and a warning when it has to kill. Under systemd-cat, both
-// go to the journal, as stopIdentifier, and the task's files hold what the task
-// printed.
+// systemd gives the stop commands the unit's standard output, which is the
+// journal, and its standard error, which is the file of the task's log. podman
+// rm prints the container's name, and a warning when it has to kill. Under
+// systemd-cat, both go to the journal, as stopIdentifier, and the task's files
+// hold what the task printed.
 func (r *Runner) podmanStopArgs(id string) []string {
 	argv := []string{
 		r.Podman, "rm", "--force", "--ignore", "--volumes",

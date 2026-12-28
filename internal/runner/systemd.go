@@ -419,8 +419,8 @@ func (s *Systemd) serviceInt32(ctx context.Context, path dbus.ObjectPath, name s
 // it, and then clears every failed state, so that nothing of the subtree
 // remains loaded. The subtree is every unit named stem.slice, stem.service or
 // stem-*: every unit of a task or of a realm below is named by its realm path.
-// A logger has a name of its own (see names.logger). The stop of the slice
-// stops it too.
+// The stop of the slice also stops a unit of another name in it, which Stop
+// neither lists nor resets.
 //
 // One StopUnit of the slice queues a stop job for every unit below it, and
 // systemd runs them at once: a stop of three tasks at three depths takes as
@@ -519,8 +519,7 @@ func (s *Systemd) Stop(ctx context.Context, stem string) error {
 // or running, and waits until none is, within ctx. Between two listings, it
 // sleeps until await's channel says that one is due. The subtree's services are
 // stem.service and every service named stem-*: every unit of a task below a
-// realm's slice is named by its realm path. A logger ends with the writers of
-// its pipe, and StopServices does not ask for its stop. It leaves the slices, and every service
+// realm's slice is named by its realm path. It leaves the slices, and every service
 // that fails, loaded: a task that a stop ended stays readable, with its exit
 // status, until Stop of its slice resets it.
 //
