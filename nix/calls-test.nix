@@ -318,7 +318,7 @@ pkgs.testers.runNixOSTest {
         measure("2 view service model", sealab("view service --json --realm work model 2>&1 || true"))
 
     with subtest("3: a restart of the Linker under a stream"):
-        id = detached(f'python3 -I -c "$(cat ${client})" stream 25')
+        id = detached('python3 -I -c "$(cat ${client})" stream 25')
         host.wait_until_succeeds("su - sealab -c " + shlex.quote(ENV + f"sealab task output --realm work {id} | grep -q streaming"), timeout=60)
         time.sleep(5)
         sh("systemctl --user restart sealab-linker.service")
