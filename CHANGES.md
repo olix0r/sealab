@@ -25,6 +25,7 @@ The Linker writes no line "call" for such a call, and promises the server no bou
 ### Do
 
 Install the `sealab-tether` of this version, restart the Linker and the Runner, and start each server again with an image of this version: an older tether or image keeps the calls on the relay, and nothing says so.
+A task that started before the install has the older tether, so its own calls stay on the relay until it starts again.
 Give `/telemetry/write` to the realm of each server whose calls you want in the views, and start its task again.
 Where a bridge joins two hosts, update the borrowing host first: an older Linker refuses a description with `first_line`.
 
@@ -37,6 +38,7 @@ A task that runs then has no socket of a name until it starts again, and a task 
 Then remove the flag, or the whole unit file before `sealab host install`, which refuses a changed one, because the older Linker does not start with the flag.
 Install the older version with its `sealab-tether`, and restart the Linker and the Runner.
 Build or pull the images of the older version, also your own, and start each server and service of the host again: until then, the older Linker refuses the description of a server that reads the first line.
+Where a bridge joins two hosts, take the lending host back first, for the same reason.
 Without the first step, a call of a running task on the socket of a name ends after 10 seconds, until the task starts again.
 The older telemetry service opens the store of this version, and `Usage` keeps the calls that the servers stated.
 

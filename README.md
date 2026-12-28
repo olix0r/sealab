@@ -60,7 +60,7 @@ sealab adds names and boundaries, and leaves the rest where it is.
 - A service of the host is a unit that you install, start and stop yourself, but for the telemetry service, which `sealab host install` installs and starts. `sealab host unit` prints such a unit, and sealab finds the service by its socket. A program in a realm can also serve a name.
 
 Two units of sealab's own do the work.
-The *Linker* decides who reaches what: it serves the socket of each task, and it has no network and cannot start a program itself.
+The *Linker* decides who reaches what: it serves the sockets of each task, and it has no network and cannot start a program itself.
 The *Runner* starts and stops the tasks, and no task can reach it.
 
 ## What sealab does not do

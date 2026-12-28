@@ -153,10 +153,13 @@ A task whose `sealab-tether` serves no calls has `sealab.sock` alone, and the Li
 ### `--calls=false`
 
 `sealab linker --calls=false` turns the calls through the tether off.
-The flag goes on the line `Exec=linker` of `sealab-linker.container`, and no option of the module of Nix and no flag of `sealab host install` sets it.
-`sealab host install` refuses a unit file that changed since it wrote it.
+The flag goes at the end of the line `Exec=linker` of `~/.config/containers/systemd/sealab-linker.container`: then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-linker`.
+`sealab host install` has no flag for it, and refuses a unit file that changed since it wrote it: take the flag out before you run it, and put it in again after.
+The module of Nix has no option for it: put a copy of the unit file in place of its link, and change the copy.
+On NixOS, each run of `sealab-apply.service`, also at a boot, puts the link back, and the next restart of the Linker turns the calls on again.
+With home-manager, remove the copy before the next switch.
 
-With `--calls=false`, the Linker connects to no tether, and no start of a task gives one.
+With `--calls=false`, the Linker connects to no tether, and a task that starts then gets no socket of a name.
 At its start it removes the sockets of the names of each task of its records, so each running task calls by `sealab.sock` with no new start.
 A connection that a server holds goes on until it ends, also after an unbind of its name, because this Linker keeps no copy of it.
 The server's library ends one with no call in progress after 30 seconds, and one with a call that stands still after 15 minutes: `sealab.py` and the package `service` alike.

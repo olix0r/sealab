@@ -162,7 +162,7 @@ A realm needs no name for this: the Linker makes a span of each such call that i
 - `/sys/task/Run` and `/sys/task/Spawn` make a span, from every caller: the task that they start has that span above its own.
   A call of an endpoint of a service of the host, or of a server, makes a span when a realm or a task makes the call and the Linker relays it.
   A connection that the Linker hands to a server makes one span, `sealab.connection`, and a log record of its begin, `sealab.connection.started`. The server states each call on it (`docs/realm-contract.md`, "The span of a call on a handed connection").
-  From the host's socket it makes a span too, in the path `/`.
+  A call of such an endpoint from the host's socket makes a span too, in the path `/`.
   A call of `/telemetry/read` from the host's socket makes none, and the service that the name leads to decides, not the name that the caller used: `sealab top` polls the read service there, so its reads would fill the store that it reads.
   A call of the Linker's own endpoints from the host's socket makes none either, as `sealab top` polls `/sys/realm` and `/sys/task` there too: only `Run` and `Spawn` make a span.
   Every other call of the system's own services makes none, so a view that polls `List` adds nothing, and a call of `/telemetry/write` makes none, so an export makes no span of itself.

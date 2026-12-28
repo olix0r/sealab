@@ -47,7 +47,7 @@ These words have a meaning of their own in the documents.
 | volume | A directory on the host's disk that a realm has under a name. | [volumes.md](reference/volumes.md) |
 | maker | The host, or a task of a realm above that holds `/sys/realm`: only it binds, removes and runs in a realm. | [tasks.md](reference/tasks.md) |
 | harness | The program that runs a model as an agent, such as Claude Code. | [agents.md](reference/agents.md) |
-| Linker | The part of sealab that decides who reaches what, and serves each task's socket. | [realm-contract.md](realm-contract.md) |
+| Linker | The part of sealab that decides who reaches what, and serves each task's sockets. | [realm-contract.md](realm-contract.md) |
 | Runner | The part of sealab that starts and stops the tasks. | [host.md](reference/host.md) |
 | unit | What systemd starts and stops, such as the transient unit of a task. | [tasks.md](reference/tasks.md) |
 | trace | The spans that have one trace id. | [telemetry.md](reference/telemetry.md) |

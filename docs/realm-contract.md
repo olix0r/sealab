@@ -973,7 +973,7 @@ A server learns the ids of the caller's path below the lowest realm that holds b
 A server also gets the parts of a right side that goes on below it, and can say them in an answer.
 The Linker itself gives them to a maker alone: a task's `Explain` stops at its maker's bind with `above`.
 
-Everything else of a service passes through the Linker unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
+Everything else of a service reaches the caller unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
 A service of the host that names itself there tells the task that name, and the Linker cannot stop it.
 A service of the host is trusted not to name itself where that matters, as "What a service does" asks, and the Linker does not check it.
 
