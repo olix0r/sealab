@@ -301,7 +301,9 @@ The command does these, and each step leaves what is there:
 
 1. It loads the image of `dev-image` into podman, when podman lacks it, as `localhost/sealab-dev:HASH`, where HASH is the hash of the store path of the program that writes the image.
    It also gives the image the tag `localhost/sealab-dev:dev`.
-2. It gives the root the word `dev` for `localhost/sealab-dev:HASH`, and the realm `sealab` the word `dev`.
+2. It gives the root the word `dev` for `localhost/sealab-dev:dev`, and the realm `sealab` the word `dev`.
+   The word names the tag `dev` and not HASH: each commit changes the image, because the binary `sealab` in it holds the commit, and the Linker refuses a new source for a word while a task runs in a realm that holds it.
+   A task that runs keeps its image, and the next task takes the new one.
 3. It makes the volume `src.TRACK`, which `sealab` owns.
 4. For a new realm, it makes the directory `TRACK` of the volume `trace`, through a realm `sealab/TRACK-setup` that it removes.
 5. It applies the text of `nix/work-env.json` to the realm `sealab`, with `sealab realm apply` and no `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
@@ -321,17 +323,14 @@ The command ends with 3 when something stays different, and names it:
 - While a task runs in the realm `sealab/TRACK` or in a realm below it, the Linker takes no change of the realm that takes a thing away, so the realm stays as it is.
 - While a realm below `sealab/TRACK` holds a thing that the text takes away, such as the word `agent` or the volume `gomod`, the Linker refuses the change, also when no task runs.
   The realms `work` and `review` of an earlier team are such realms: when their reports are read, remove each with `sealab realm remove sealab/TRACK/work` and `sealab realm remove sealab/TRACK/review`.
-- While a task runs in a realm that holds the word `dev`, the word keeps its old image.
-  Each commit changes the image, because the binary `sealab` in it holds the commit.
 
 Run the command again when those tasks have ended and those realms are gone.
 
-To go back to an older image, give the older tag the tag `:dev` again, and the root the word:
+To go back to an older image, give the older tag the tag `:dev` again:
 
 ```
 podman images localhost/sealab-dev
 podman tag localhost/sealab-dev:OLD localhost/sealab-dev:dev
-sealab realm bind --image dev=localhost/sealab-dev:OLD
 ```
 
 The next run of `work-env` moves both to the image of its checkout.

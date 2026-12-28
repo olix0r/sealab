@@ -45,15 +45,18 @@ if ! podman image exists "$image"; then
 fi
 podman tag "$image" "$latest"
 
-# A realm below the root takes an image by a word of the root alone. The Linker
-# refuses a new source for a word while a task runs in a realm that holds it:
-# the rest goes on with the old image.
+# A realm below the root takes an image by a word of the root alone. The word
+# names the tag dev, which moves to each new image, and not the tag of a
+# content: each commit changes the image, and the Linker refuses a new source
+# for a word while a task runs in a realm that holds it. A task that runs keeps
+# the image it started with; the next task takes the new one. The tag of the
+# content stays, so that an older image can take the tag dev again.
 keep() {
-  echo "work-env: the word dev stays on its old image; run this again when no task runs in a realm that holds it" >&2
+  echo "work-env: the realm sealab lacks the word dev; run this again when no task runs in it" >&2
   status=3
 }
-if [ "$(sealab realm show --json | jq -r '.images[]? | select(.image == "dev") | .source')" != "$image" ]; then
-  sealab realm bind --image "dev=$image" || keep
+if [ "$(sealab realm show --json | jq -r '.images[]? | select(.image == "dev") | .source')" != "$latest" ]; then
+  sealab realm bind --image "dev=$latest" || keep
 fi
 if [ "$(sealab realm show sealab --json | jq -r '.images[]? | select(.image == "dev") | .given')" != dev ]; then
   sealab realm bind sealab --image dev || keep
