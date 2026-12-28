@@ -36,7 +36,7 @@ No run with systemd and podman has taken the measures below.
 - A send of the Linker that does not go within a second ends the control connection.
 - The Linker keeps the record of each open connection beside the control sockets, with the cookie and the peer of its socket.
   It ends each record that the tether gives no copy of.
-- A name of more than 102 bytes has no socket, because the path of a unix socket holds at most 107 bytes.
+- A name of more than 85 bytes has no socket, because `/run/sealab/call/NAME.sock` would pass the 107 bytes that the address of a unix socket holds.
   A task reaches it by `sealab.sock`.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.

@@ -60,12 +60,12 @@ const (
 	// callsVersion is the version of the records of a control connection:
 	// tether/src/wire.rs.
 	callsVersion = 1
-	// maxCallName is the most bytes of a name that has a socket, at the
-	// relative path NAME.sock in the directory of the sockets. A record holds
-	// more, and the tether ends the connection at a name that no record holds:
-	// MAX_CALL_NAME of tether/src/wire.rs. A task reaches a longer name by
-	// sealab.sock.
-	maxCallName = maxSocketPath - len(".sock")
+	// maxCallName is the most bytes of a name that has a socket: the task
+	// connects at realmMount/call/NAME.sock, and an address holds that path
+	// whole. A record holds more, and the tether ends the connection at a name
+	// that no record holds: MAX_CALL_NAME of tether/src/wire.rs. A task
+	// reaches a longer name by sealab.sock.
+	maxCallName = maxSocketPath - len(realmMount+"/"+callName+"/"+".sock")
 	// newSocket is the name under which the Linker makes a socket, before its
 	// rename to the socket's own. No name's socket or directory is this one:
 	// a part of a name starts with no dot.

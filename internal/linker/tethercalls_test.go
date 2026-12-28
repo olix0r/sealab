@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -702,18 +703,40 @@ func TestAServerThatEndsAtOnceGivesNoOtherFileThroughTheTether(t *testing.T) {
 	}
 }
 
-// A realm can hold a bind whose name is too long for a socket, or for a record
-// of the control socket. The task has no socket of that name, and keeps each
-// other one.
+// A realm can hold a bind whose name is too long for a socket's address in
+// the task, /run/sealab/call/NAME.sock, or for a record of the control socket.
+// The task has no socket of that name, keeps each other one, and reaches the
+// name by sealab.sock. The longest name of a socket has 85 bytes.
 func TestABindTooLongForASocketLeavesTheOthersThroughTheTether(t *testing.T) {
 	// The long names sort before each other one, so the Linker gives them
-	// first. The longest that a socket takes has 102 bytes.
-	part := strings.Repeat("a", 47)
+	// first.
+	part := strings.Repeat("a", 40)
 	past := part + "/" + part + "/" + part
-	most := part + "/" + part + "/" + strings.Repeat("a", 6)
-	x := newCallsFixture(t, map[string]string{"/" + past: "/" + serviceA, "/" + most: "/" + serviceA, "/" + most + "a": "/" + serviceA})
+	most := part + "/" + part + "/" + strings.Repeat("a", 3)
+	over := most + "a"
+	x := newCallsFixture(t, map[string]string{"/" + past: "/" + serviceA, "/" + most: "/" + serviceA, "/" + over: "/" + serviceA})
 	socket := x.socket(t, "model")
 	x.socket(t, most)
+	if _, err := os.Lstat(filepath.Join(x.dir, x.task, callName, over+".sock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a name of 86 bytes has a socket: %v", err)
+	}
+	if got := mustCall(t, socketCaller(socketOf(x.dir, x.task)), "POST", "/"+over+"/Echo", `{"a":1}`); got.status != http.StatusOK {
+		t.Errorf("the name of 86 bytes answers %d on sealab.sock: %s", got.status, got.body)
+	}
+	// The task's path of the socket of 85 bytes, at a link of as many bytes
+	// as /run/sealab/call.
+	link := fmt.Sprintf("/tmp/sc%09d", os.Getpid())
+	if err := os.Symlink(filepath.Join(x.dir, x.task, callName), link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+	inTask := link + "/" + most + ".sock"
+	if len(inTask) != len("/run/sealab/call/"+most+".sock") || len(inTask) != 107 {
+		t.Fatalf("the path has %d bytes, want 107", len(inTask))
+	}
+	if got := mustCall(t, socketCaller(inTask), "POST", "/Echo", `{"a":1}`); got.status != http.StatusOK {
+		t.Errorf("the name of 85 bytes answers %d on its socket: %s", got.status, got.body)
+	}
 	_, body := ask(t, socket, "/Messages")
 	close(x.rest)
 	if _, err := io.ReadAll(body); err != nil {

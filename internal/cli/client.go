@@ -55,9 +55,9 @@ const maxSocketAddress = 107
 // /NAME/ENDPOINT on the realm socket. A task can have a socket for NAME
 // alone, call/NAME.sock beside the realm socket, which takes /ENDPOINT; see
 // docs/notes/calls-proto.md. A connection there that goes to a service
-// outlives a restart of the Linker. The Linker makes such a socket also where
-// its path is too long to connect to. A GET stays on the realm socket: the
-// descriptions and the list of names are the Linker's.
+// outlives a restart of the Linker. A path that is too long to connect to
+// names no socket. A GET stays on the realm socket: the descriptions and the
+// list of names are the Linker's.
 func nameSocket(socket, path string) (string, string) {
 	i := strings.LastIndexByte(path, '/')
 	if i <= 0 {
