@@ -22,9 +22,9 @@ type Service struct{ Path, Name, Protocol string }
 
 // The services of the system that a client looks up. Each has a name of today.
 var (
-	Realm          = Service{"/sys/realm", "sealab.realm", linker.RealmProtocol}
-	Task           = Service{"/sys/task", "sealab.task", linker.TaskProtocol}
-	Volume         = Service{"/sys/volume", "sealab.volume", linker.VolumeProtocol}
+	Realm          = Service{"/sys/realm", linker.RealmService, linker.RealmProtocol}
+	Task           = Service{"/sys/task", linker.TaskService, linker.TaskProtocol}
+	Volume         = Service{"/sys/volume", linker.VolumeService, linker.VolumeProtocol}
 	TelemetryWrite = Service{"/telemetry/write", host.TelemetryWriteName, otlp.Protocol}
 	TelemetryRead  = Service{"/telemetry/read", host.TelemetryReadName, readapi.Protocol}
 )
