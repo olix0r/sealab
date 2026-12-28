@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: an exact `Bind` keeps what a held realm holds
+
+### New
+
+While the Linker holds a realm, it refuses an exact `Bind` above it that takes away a bind or an attribute that the held realm holds, as it refuses to remove a volume or a word.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
 ## 2026-12-28: the Runner knows one form of a task
 
 ### New

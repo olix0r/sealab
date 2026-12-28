@@ -279,7 +279,7 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if err := l.checkHoldersLocked(x, b, t, had.bound, bound, had.tethers, w.tethers); err != nil {
 		return nil, err
 	}
-	if err := l.checkHeldRealmsLocked(x, b, t, nil, had.tethers, w.tethers); err != nil {
+	if err := l.checkHeldRealmsLocked(x, b, t, nil, had.tethers, w.tethers, nil, nil); err != nil {
 		return nil, err
 	}
 	// A realm that is held is not among those above, and keeps its binds.
@@ -416,7 +416,7 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		if err := l.checkHoldersLocked(nil, nil, t, nil, nil, old.tethers, w.tethers); err != nil {
 			return nil, err
 		}
-		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, old.tethers, w.tethers); err != nil {
+		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, old.tethers, w.tethers, nil, nil); err != nil {
 			return nil, err
 		}
 		below = map[*child]*held{nil: {heldWords: w}}
@@ -553,12 +553,15 @@ func heldName(owner, b *child, r record) string {
 }
 
 // checkHeldRealmsLocked refuses a change of x, or of the root for a nil x,
-// that takes away a word of t, a volume of volumes or a tether that a held
-// realm directly below takes: the realm would not restore after it. before and
-// after are the tethers of x. It reads no bind: an unbind reads the binds of
-// held realms in lostBelow.
+// that takes away a word of t, a volume of volumes, a tether, a bind or an
+// attribute that a held realm directly below takes: the realm would not
+// restore after it. before and after are the tethers of x. had and next are
+// the held sets of x before and after, for the binds and the attributes. They
+// are nil for an unbind, which takes no attribute and reads the binds of held
+// realms in lostBelow, and for the root, whose names go all the same and which
+// holds each attribute.
 // The caller holds l.mu.
-func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, before, after map[string]string) error {
+func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, before, after map[string]string, had, next *held) error {
 	var holders []string
 	for _, r := range l.heldRealmsLocked(x) {
 		holds := takes(x, r, t, before, after)
@@ -566,6 +569,9 @@ func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, b
 			if source, _, _ := splitSource(v.Source); slices.Contains(volumes, source) {
 				holds = append(holds, "--mount "+v.Name)
 			}
+		}
+		if had != nil {
+			holds = append(holds, takesNames(r, had, next)...)
 		}
 		if len(holds) > 0 {
 			holders = append(holders, heldName(x, b, r)+" "+strings.Join(holds, " "))
@@ -576,6 +582,30 @@ func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, b
 	}
 	slices.Sort(holders)
 	return service.Errorf(service.InvalidArgument, "a held realm below would lose what it holds through the realm above, and no unbind reaches it: %s", strings.Join(holders, "; "))
+}
+
+// takesNames returns what the record r of a realm directly below takes of the
+// binds and the attributes that had holds and next does not, each as the flag
+// and the name of the realm.
+func takesNames(r record, had, next *held) []string {
+	var holds []string
+	services, attrs := TakeOldName(r.Services, r.Attrs)
+	for _, name := range services.names() {
+		to := services[name]
+		// As boundNames.read reads a right side.
+		if _, ok := had.bound[to]; !ok {
+			to = todayKey(to)
+		}
+		if !isLocal(to) && holdsGiven(had.bound, to) && !holdsGiven(next.bound, to) {
+			holds = append(holds, "--bind /"+name)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(attrs)) {
+		if had.attrs[key] == attrs[key] && next.attrs[key] != attrs[key] {
+			holds = append(holds, "--attr "+key+"="+attrs[key])
+		}
+	}
+	return holds
 }
 
 // lostTo returns what a change of the words old to next takes away.

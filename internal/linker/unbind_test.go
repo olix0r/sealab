@@ -736,9 +736,9 @@ func holdByReconcile(t *testing.T, fr *fakeRunner, l *Linker, id string) {
 	}
 }
 
-// A realm that a later check holds keeps a bind above it from an unbind that
-// names the realm, but not from an exact Bind that names the realm.
-func TestUnbindKeepsABindThatARealmHeldByAReconcileHolds(t *testing.T) {
+// A realm that a later check holds keeps a bind above it from an unbind and
+// from an exact Bind that name the realm.
+func TestUnbindAndAnExactBindKeepABindThatARealmHeldByAReconcileHolds(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
@@ -749,9 +749,11 @@ func TestUnbindKeepsABindThatARealmHeldByAReconcileHolds(t *testing.T) {
 	if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
 		t.Errorf("a refused call left the record %v, want %v", got, kept)
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","exact":true,"bind":[],"images":{"img":"img"}}`)
-	if got, _ := readRecordMap(t, l, top)["services"].(map[string]any); len(got) != 0 {
-		t.Errorf("after the exact Bind the record of top holds the services %v, want none", got)
+	got := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","exact":true,"bind":[],"images":{"img":"img"}}`)
+	wantCodeOf(t, got, http.StatusBadRequest, service.InvalidArgument)
+	wantSays(t, string(got.body), "top/low --bind /"+serviceA)
+	if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
+		t.Errorf("a refused Bind left the record %v, want %v", got, kept)
 	}
 }
 

@@ -517,7 +517,7 @@ func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
 		return nil, err
 	}
 	rec.Images, rec.Networks, rec.Devices, rec.Tethers = next.images, next.networks, next.devices, next.tethers
-	if err := l.checkHeldRealmsLocked(nil, nil, lostTo(old, next), nil, old.tethers, next.tethers); err != nil {
+	if err := l.checkHeldRealmsLocked(nil, nil, lostTo(old, next), nil, old.tethers, next.tethers, nil, nil); err != nil {
 		return nil, err
 	}
 	// A word that is added changes no realm below. A tether that is added
@@ -762,11 +762,11 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			dropped = append(dropped, v.Name)
 		}
 	}
-	had := x.held.load().heldWords
-	if err := l.checkHeldRealmsLocked(x, b, lostTo(had, w), dropped, had.tethers, w.tethers); err != nil {
+	had, next := x.held.load(), newHeldSet(bound, w, volumes...).withAttrs(rec.Attrs).load()
+	if err := l.checkHeldRealmsLocked(x, b, lostTo(had.heldWords, w), dropped, had.tethers, w.tethers, had, next); err != nil {
 		return change{}, err
 	}
-	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, w, volumes...).withAttrs(rec.Attrs).load()}, added: boundNames{}}
+	ch := change{rec: rec, held: map[*child]*held{x: next}, added: boundNames{}}
 	for name, to := range rec.Services {
 		if _, ok := x.rec.Services[name]; !ok {
 			ch.added[name] = to

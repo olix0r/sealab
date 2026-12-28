@@ -372,6 +372,7 @@ A daemon persists with its realm, and a task does not.
   That line names in `strays` each realm and each task that the start would have removed, by its path of ids, the top-most first and at most 10, and counts the others in `rest`; it names no volume.
   No new realm or task gets the id of a realm that a record names above it and that has no record.
   While the Linker holds a realm, it refuses to take from the realm above it, or from the root, a volume, a word or a tether that the held realm takes.
+  It also refuses to take a bind or an attribute from the realm above it.
   It cannot read what a record that does not parse takes, so it refuses no removal for that realm: before you remove a volume or a word, look in the journal for `held` with the reason `its record does not parse`.
   To retire a held realm, the operator stops the Linker, removes the record of the realm and of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
   A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.

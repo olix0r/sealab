@@ -845,7 +845,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A change that moves a bind, or takes one away, is refused too when a path that a realm below holds leads to a server or a set before it, and to neither after it.
   A source can lend a path below a set that leads to neither: such a path refuses no change.
   A realm below that a `New` is making follows too.
-  A realm directly below that is held does not follow. A change that takes away a volume, a word or a tether that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse, which refuses no change.
+  A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether, a bind or an attribute that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse, which refuses no change.
   A New is refused with `unavailable`, and makes nothing, when a realm above it, at any depth, or the root changed after New read it, and before the new realm began.
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
   A call with `unbind` takes no other member ("A removal from a realm").

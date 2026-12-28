@@ -1,6 +1,7 @@
 package linker
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"strings"
@@ -19,6 +20,9 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 	cardRoot, card := `"devices":{"card":"`+gpu+`"}`, `,"devices":{"card":"card"}`
 	llmRoot := `"tethers":{"/providers/anthropic":"` + anthropicOut + `"}`
 	llm, lent := `,"tethers":{"/llm":"/providers/anthropic"}`, `,"tethers":{"/llm":"/llm"}`
+	more := `["` + RealmService + `","` + TaskService + `","` + serviceA + `"]`
+	bare := `{"realm":"a","exact":true,"bind":` + spawning + `,"volumes":["host.src:src"],` + words + `}`
+	facts := "," + factsAttrs
 	for name, c := range map[string]struct {
 		realm, call, body, want string
 		// held is the maker of the held realm: "a", or "" for the host.
@@ -26,6 +30,10 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 		// root is what the root is given. The held realm takes takes, and
 		// the realm a, when it is the maker, takes lends.
 		root, lends, takes string
+		// binds are the binds of the maker, spawning when empty.
+		binds string
+		// record is set in the record of the held realm.
+		record map[string]any
 	}{
 		"a volume of the host":      {call: volumeSvc + "/Remove", body: `{"name":"host.src"}`, want: "%s (held)"},
 		"a volume of a realm":       {held: "a", call: volumeSvc + "/Remove", body: `{"realm":"a","name":"notes"}`, want: "a/%s (held)"},
@@ -42,6 +50,10 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 		"an exact Bind of devices":         {held: "a", root: cardRoot, lends: card, takes: card, call: realmSvc + "/Bind", body: keep, want: "a/%s --device card"},
 		"an exact Bind of tethers":         {held: "a", root: llmRoot, lends: llm, takes: lent, call: realmSvc + "/Bind", body: keep, want: "a/%s --tether /llm"},
 		"an exact Bind of a root's tether": {root: llmRoot, takes: llm, call: realmSvc + "/Bind", body: `{"exact":true,"images":{"i":"localhost/i","img":"localhost/img","img2":"localhost/img2"}}`, want: "%s --tether /llm"},
+
+		"an exact Bind of binds":                        {held: "a", binds: more, takes: `,"bind":["` + serviceA + `"]`, call: realmSvc + "/Bind", body: bare, want: "a/%s --bind /" + serviceA},
+		"an exact Bind of attributes":                   {held: "a", lends: facts, takes: facts, call: realmSvc + "/Bind", body: bare, want: "a/%s --attr sealab.telemetry/facts=enabled"},
+		"an exact Bind of an attribute by its old name": {held: "a", lends: facts, record: map[string]any{"services": map[string]string{OldFactsName: OldFactsName}}, call: realmSvc + "/Bind", body: bare, want: "a/%s --attr sealab.telemetry/facts=enabled"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fr := newFakeRunner()
@@ -56,7 +68,8 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 				// A realm that is served takes no word that the case takes away.
 				taken = `"images":{"img2":"img2"}`
 			}
-			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"volumes":["host.src:src"],`+taken+c.lends+`}`)
+			binds := cmp.Or(c.binds, spawning)
+			newNamed(t, root, `{"name":"a","bind":`+binds+`,"volumes":["host.src:src"],`+taken+c.lends+`}`)
 			callOK(t, root, volumeSvc+"/New", `{"realm":"a","name":"notes"}`)
 			body := `{"name":"h","volumes":["host.src:src"],` + words + c.takes + `}`
 			if c.held == "a" {
@@ -67,6 +80,7 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 				t.Fatal(err)
 			}
 			putRecord(t, l, h, map[string]any{"name": "Bad Name"})
+			putRecord(t, l, h, c.record)
 			l2 := relink(t, fr, l, nil)
 			root = rootCaller(l2)
 			if got := mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"`+h+`"}`); got.status == http.StatusOK {
