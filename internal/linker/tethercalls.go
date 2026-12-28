@@ -483,6 +483,19 @@ func (t *taskCalls) reconcile() {
 	t.mu.Unlock()
 }
 
+// removeSockets removes the file of each socket of the task, so that a caller
+// that finds none calls by sealab.sock: a tether of another version takes no
+// socket from this Linker, and nobody else serves them. The tether closes its
+// listening ends by itself.
+func (t *taskCalls) removeSockets() {
+	t.names.Lock()
+	defer t.names.Unlock()
+	dir := filepath.Join(t.c.dir, callName)
+	for name := range socketNames(dir) {
+		os.Remove(filepath.Join(dir, name+".sock"))
+	}
+}
+
 // socketNames returns the name of each socket below dir, the directory of the
 // sockets of a task.
 func socketNames(dir string) map[string]bool {
@@ -552,6 +565,7 @@ func (t *taskCalls) run() {
 		}
 		if errors.Is(err, errOtherVersion) {
 			t.l.log.Warn("a tether speaks another version, and the Linker leaves it", slog.String("realm", t.c.id))
+			t.removeSockets()
 			return
 		}
 		t.l.log.Warn("the connection to a tether ended", slog.String("realm", t.c.id), slog.Any("error", err))
@@ -627,7 +641,7 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 		t.control, t.holds = nil, nil
 		t.mu.Unlock()
 	}()
-	version := binary.BigEndian.AppendUint32([]byte{recordVersion}, callsVersion)
+	version := binary.BigEndian.AppendUint32([]byte{recordVersion}, t.l.version)
 	if err := t.send(control, version, -1); err != nil {
 		return err
 	}
@@ -666,7 +680,7 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 			said[string(buf[1:n])] = true
 			continue
 		}
-		if n == 5 && buf[0] == recordTetherVersion && fd < 0 && binary.BigEndian.Uint32(buf[1:5]) != callsVersion {
+		if n == 5 && buf[0] == recordTetherVersion && fd < 0 && binary.BigEndian.Uint32(buf[1:5]) != t.l.version {
 			return errOtherVersion
 		}
 		if n < 5 {

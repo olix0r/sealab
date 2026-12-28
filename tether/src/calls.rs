@@ -6,6 +6,8 @@
 //! its start, before the runtime, and takes the ends there. While the task
 //! runs, the Linker hands it the end of a name that comes, and says when a
 //! name goes. To each Linker the tether says first each name that it holds.
+//! For a Linker of another version it closes each listening end, and ends
+//! each connection that waits for a Linker.
 //! With
 //! `SEALAB_TETHER_CALLS`, it listens at that path, in a directory that no task
 //! mounts: a later Linker connects there, and so does the Linker of a start
@@ -387,13 +389,16 @@ impl Calls {
                     self.tell();
                 }
                 // A Linker of another version learns this one, and leaves the
-                // tether.
+                // tether. The tether holds no socket after it, so that the
+                // task calls by `sealab.sock` and waits for no Linker.
                 Ok(FromLinker::Version { .. }) => {
                     let version = ToLinker::Version {
                         version: CALLS_VERSION,
                     };
                     let _ = sys::send_now_with(linker.as_fd(), &version.encode(), &[]);
                     say("the Linker speaks another version");
+                    self.names.clear();
+                    self.conns.retain(|conn| conn.far.is_some());
                     return self.lose();
                 }
                 Ok(FromLinker::Name { name }) if self.greeted && passed.len() == 1 => {

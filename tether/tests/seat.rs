@@ -1857,6 +1857,48 @@ fn a_tether_takes_no_socket_from_a_linker_of_another_version() {
     exited_saying(&test, 0, "sealab: the Linker speaks another version\n");
 }
 
+/// A Linker of another version removes the files of the sockets, and the task
+/// calls by `sealab.sock`. The tether closes its listening ends, and ends at
+/// once each connection that waits for a Linker. A connection that was handed
+/// goes on.
+#[test]
+fn a_linker_of_another_version_ends_the_sockets_of_a_running_task() {
+    let test = Test::new("calls-other");
+    let linker = test.calls(&["model"]);
+    let mut handed = test.open("model");
+    let (_, id, _, _) = linker.record();
+    let (mut service, _copy) = linker.hand(id);
+    handed.write_all(b"ask").unwrap();
+    read_exact(&mut service, b"ask");
+    let mut waits = test.open("model");
+    let (kind, _, _, _) = linker.record();
+    assert_eq!(kind, 1);
+    drop(linker);
+
+    let other = record_socket();
+    other
+        .connect(&socket2::SockAddr::unix(test.path("control.sock")).unwrap())
+        .unwrap();
+    other.send(&[1, 0, 0, 0, 2]).unwrap();
+    let began = Instant::now();
+    read_end(&mut waits);
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "the connection that waits ended after {:?}",
+        began.elapsed()
+    );
+    // The file of the socket stays here, and nothing listens at it.
+    let path = test.path("call").join("model.sock");
+    until(
+        || UnixStream::connect(&path).is_err(),
+        || "the tether listens on".into(),
+    );
+    handed.write_all(b"on").unwrap();
+    read_exact(&mut service, b"on");
+    File::create(test.path("go")).unwrap();
+    exited_saying(&test, 0, "sealab: the Linker speaks another version\n");
+}
+
 #[test]
 fn a_connection_of_a_task_waits_for_a_linker() {
     let test = Test::new("calls-wait");

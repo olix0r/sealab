@@ -294,6 +294,8 @@ type Config struct {
 	// reconciling, when not nil, runs when a change of a task's names has read
 	// what the Linker knows of its tether. Tests set it.
 	reconciling func()
+	// version replaces callsVersion when it is not zero.
+	version uint32
 	// noWatch keeps the Linker from watching the Runner, so that a test
 	// ends tasks with reconcile alone. waitHold and watchPause replace
 	// the constants of those names when they are not zero.
@@ -441,6 +443,9 @@ type Linker struct {
 	// Config.reconciling.
 	beforeHandOver func()
 	reconciling    func()
+	// version is what the Linker says to a tether: Config.version, or
+	// callsVersion.
+	version uint32
 	// serveCalls counts the open calls into each served name. Its own lock
 	// guards it, so that the end of a call never waits for mu.
 	serveCalls serveCalls
@@ -814,6 +819,7 @@ func New(cfg Config) (*Linker, error) {
 		watchPause:   above0(cfg.watchPause, watchPause),
 	}
 	l.beforeHandOver, l.reconciling = cfg.beforeHandOver, cfg.reconciling
+	l.version = cmp.Or(cfg.version, callsVersion)
 	if l.maxRealms+l.maxEnded > runner.MaxListTasks {
 		return nil, fmt.Errorf("linker: a cap of %d live realms and tasks with %d ended tasks passes the %d tasks that the Runner lists; the greatest cap is %d", l.maxRealms, l.maxEnded, runner.MaxListTasks, runner.MaxListTasks-l.maxEnded)
 	}

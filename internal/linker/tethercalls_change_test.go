@@ -773,3 +773,36 @@ func TestATaskWithMoreConnectionsThanTheLineHoldsOutlivesARestartThroughTheTethe
 		t.Errorf("the connection to the tether ended %d times", n)
 	}
 }
+
+// A Linker that finds a tether of another version removes the socket files of
+// the task, and the tether closes its listening ends. The task then calls each
+// name by sealab.sock.
+func TestALinkerOfAnotherVersionLeavesATaskItsRealmSocketThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	socket := x.socket(t, "model")
+	// A second name of the file of the socket, which no Linker removes: it
+	// answers a connect while the tether listens.
+	link := filepath.Join(shortDir(t), "model.sock")
+	if err := os.Link(socket, link); err != nil {
+		t.Fatal(err)
+	}
+	old := x.more
+	x.more = func(c *Config) {
+		old(c)
+		c.version = callsVersion + 1
+	}
+	x.restart(t, nil)
+	eventually(t, "no socket of the name", func() bool { return isGone(socket) })
+	eventually(t, "the tether's listening end to close", func() bool {
+		conn, err := net.Dial("unix", link)
+		if err == nil {
+			conn.Close()
+		}
+		return errors.Is(err, unix.ECONNREFUSED)
+	})
+	_, body := ask(t, socketOf(x.dir, x.task), "/model/Messages")
+	close(x.rest)
+	if _, err := io.ReadAll(body); err != nil {
+		t.Fatal(err)
+	}
+}

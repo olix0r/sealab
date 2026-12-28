@@ -20,6 +20,10 @@ No run with systemd and podman has taken the measures below.
   So a task that started with it starts again: its sockets of names lead nowhere.
 - Each control connection starts with the Linker's word of its version.
   A tether of another version answers with its own and ends the connection, and the Linker leaves that tether.
+  The Linker removes that task's socket files, and the tether closes its listening ends and ends at once each connection that waits for a Linker.
+  The task then calls each name by `sealab.sock`.
+  A connection that an earlier Linker handed goes on.
+  This is a bridge for the case alone: an install with a Linker of another version still starts each such task again.
 - A task of a tether with no control connection has `sealab.sock` alone, so the first install of the road starts no task again.
 - The Linker makes one socket for each name, below `/run/sealab/call`, and hands the tether its listening end.
 - A name that comes while the task runs has its socket then.
