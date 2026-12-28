@@ -1590,12 +1590,17 @@ fn send_with(socket: i32, bytes: &[u8], fd: i32) {
 impl Test {
     /// Starts the tether of a task with calls, which waits for `go`.
     fn seat_with_calls(&self) -> Seat {
+        seat(self.command_with_calls())
+    }
+
+    /// The command of that tether.
+    fn command_with_calls(&self) -> Command {
         self.task(&format!("{GO}; echo late"));
         let mut command = self.command(&self.line());
         command
             .env("SEALAB_TETHER_CALLS", self.path("control.sock"))
             .env("SEALAB_TETHER_LINKER", self.path("linker.sock"));
-        seat(command)
+        command
     }
 
     /// A started task with the sockets of `names`, and its Linker.
@@ -1671,6 +1676,31 @@ fn the_tether_serves_the_sockets_that_the_linker_hands_it_and_copies_each_connec
     read_end(&mut task);
     drop(copy);
     test.end();
+}
+
+#[test]
+fn an_attached_task_with_calls_has_a_connection_for_its_frames_and_one_for_its_calls() {
+    let test = Test::new("calls-attached");
+    let listener = Records::listen(&test);
+    let (seat, mut caller) = attached_by(&test, test.command_with_calls());
+    let linker = Records::accept(&listener);
+    linker.asked();
+    linker.give(&test, "model");
+    linker.done();
+    seat.started(&test);
+    let pid = tether(&test).to_string();
+    until(|| filters(&pid) > filters("self"), || "no filter".into());
+
+    let mut task = test.open("model");
+    let (kind, id, name, _) = linker.record();
+    assert_eq!((kind, name.as_str()), (1, "model"));
+    let (mut service, _copy) = linker.hand(id);
+    task.write_all(b"ask").unwrap();
+    read_exact(&mut service, b"ask");
+    test.end();
+    let sent = caller.all();
+    assert_eq!(sent.ended, [true, true]);
+    assert_eq!(sent.streams[0], b"late\n");
 }
 
 #[test]
