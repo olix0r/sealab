@@ -2194,6 +2194,7 @@ pub mod tests {
     use crate::decide::{HOST_NAME, OLD_HOST_NAME};
     use crate::flow::Limits;
     use crate::join::tests::pair;
+    use crate::resolver::tests::Nameserver;
     use std::io::Read;
     use std::net::{TcpListener, UdpSocket};
 
@@ -2203,6 +2204,8 @@ pub mod tests {
         /// The gate's end of the socket to the opener, until a gate takes it.
         pub gate: Option<Chan>,
         facts: std::path::PathBuf,
+        opener: Arc<Opener>,
+        _nameserver: Option<Nameserver>,
     }
 
     pub fn bench(set: &str, tag: &str) -> Bench {
@@ -2214,7 +2217,7 @@ pub mod tests {
     }
 
     /// A bench with this nameserver behind.
-    pub fn bench_at(set: &str, tag: &str, nameserver: SocketAddr) -> Bench {
+    pub fn bench_at(set: &str, tag: &str, nameserver: Nameserver) -> Bench {
         bench_with(set, tag, nameserver, Limits::default(), Vec::new(), None)
     }
 
@@ -2235,7 +2238,9 @@ pub mod tests {
     /// the function that comes with it. The queue of events fills meanwhile.
     pub fn bench_stalled(set: &str, tag: &str, claimed: Vec<Socket>) -> (Bench, impl FnOnce()) {
         let nameserver = resolver::tests::nameserver(resolver::tests::script);
-        let (bench, opener) = bench_made(set, tag, nameserver, Limits::default(), claimed, None);
+        let (mut bench, opener) =
+            bench_made(set, tag, nameserver.0, Limits::default(), claimed, None);
+        bench._nameserver = Some(nameserver);
         // `serve` starts no thread for the flows and the claimed ports when
         // it finds no queue.
         let events = lock(&opener.evented).take().unwrap();
@@ -2253,12 +2258,13 @@ pub mod tests {
     fn bench_with(
         set: &str,
         tag: &str,
-        nameserver: SocketAddr,
+        nameserver: Nameserver,
         limits: Limits,
         claimed: Vec<Socket>,
         most: Option<usize>,
     ) -> Bench {
-        let (bench, opener) = bench_made(set, tag, nameserver, limits, claimed, most);
+        let (mut bench, opener) = bench_made(set, tag, nameserver.0, limits, claimed, most);
+        bench._nameserver = Some(nameserver);
         thread::spawn(move || opener.serve());
         bench
     }
@@ -2300,6 +2306,8 @@ pub mod tests {
         let bench = Bench {
             gate: Some(gate),
             facts,
+            opener: Arc::clone(&opener),
+            _nameserver: None,
         };
         (bench, opener)
     }
@@ -2387,8 +2395,16 @@ pub mod tests {
     }
 
     impl Drop for Bench {
+        /// Ends each thread of the bench, and of a gate that it serves.
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.facts);
+            let opener = &self.opener;
+            for chan in [&*opener.gate, &opener.mover, &opener.resolver] {
+                let _ = SockRef::from(chan).shutdown(std::net::Shutdown::Both);
+            }
+            if !thread::panicking() {
+                alone(opener);
+            }
         }
     }
 
@@ -3071,7 +3087,7 @@ pub mod tests {
 
     /// A nameserver that gives `rcode` and these addresses for each name, the
     /// family of the question alone.
-    fn gives(rcode: u8, addrs: Vec<IpAddr>) -> SocketAddr {
+    fn gives(rcode: u8, addrs: Vec<IpAddr>) -> Nameserver {
         use crate::dns::tests::{answer, record};
         resolver::tests::nameserver(move |question, query| {
             let records: Vec<Vec<u8>> = addrs
@@ -3412,6 +3428,10 @@ pub mod tests {
         // for questions wait in their sends. The reader answers "busy" to
         // each further question, and must not wait with them.
         let bench = bench("out tls to public:443", "flood");
+        // The test holds most places for questions. The few that stay are
+        // enough to fill the socket, and cost the process few threads.
+        let held = MAX_QUESTIONS - 16;
+        bench.opener.questions.fetch_add(held, Ordering::SeqCst);
         let chan = bench.chan();
         socket2::SockRef::from(chan)
             .set_write_timeout(Some(Duration::from_secs(10)))
@@ -4190,9 +4210,13 @@ pub mod tests {
         let bench = bench_flows(&set, "in-half", Limits::default(), sockets, Some(4));
         // Two idle peers hold the half of the bound. The third is reset.
         let mut idle = Vec::new();
+        let mut waiting = Vec::new();
         for _ in 0..2 {
             idle.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
-            assert!(matches!(bench.recv_big(), Down::InTcp { .. }));
+            let Down::InTcp { id, .. } = bench.recv_big() else {
+                panic!("no request for the peer");
+            };
+            waiting.push(id);
         }
         assert_eq!(refused_at(port), io::ErrorKind::ConnectionReset);
         let refusal = &bench.facts_of("refuse", 1)[0];
@@ -4208,6 +4232,10 @@ pub mod tests {
                 port: out,
             });
             assert_eq!(bench.recv_big(), Down::Go { id });
+        }
+        // No gate connects to the task for the idle peers.
+        for id in waiting {
+            bench.send(Up::InNone { id });
         }
     }
 
@@ -4377,6 +4405,9 @@ pub mod tests {
         }
         // The opening holds one socket, and two records wait for it.
         assert!(closed >= 37, "{closed} of 40 sockets closed");
+        // The connect that waits ends with the listener: the kernel's next
+        // try of it meets a reset.
+        drop(listener);
     }
 
     #[test]

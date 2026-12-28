@@ -1243,6 +1243,9 @@ mod tests {
         let gate = Arc::new(Gate::new(gate_end));
         // A socket of datagrams stands for the log socket of the kernel.
         let (kernel, log) = Socket::pair(Domain::UNIX, Type::DGRAM, None).unwrap();
+        // The kernel's log has no end. This one ends the thread that reads it
+        // when it rests, with an error.
+        log.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         gate.refusals(crate::refused::Log::of(log.into())).unwrap();
         let tcp = v4(6, [1, 1, 1, 1], 0, 0, &ports(22));
         let udp = v4(17, [9, 9, 9, 9], 0, 0, &ports(123));
@@ -1261,6 +1264,7 @@ mod tests {
             let addr = addr.parse().unwrap();
             assert_eq!(up(&opener), Up::Refused { addr, packet });
         }
+        crate::opener::tests::alone(&gate);
     }
 
     #[test]
@@ -1975,6 +1979,7 @@ mod tests {
     /// Passes each record between a gate and an opener. The gate of a test
     /// binds an address of loopback for the far end of a flow, which no
     /// allowance reaches. The opener reads the address of the host there.
+    /// An end of the opener is an end of the gate's records.
     fn between(gate: Chan, opener: Chan) {
         let (gate, opener) = (Arc::new(gate), Arc::new(opener));
         let (up, down) = (Arc::clone(&opener), Arc::clone(&gate));
@@ -1994,6 +1999,7 @@ mod tests {
             while let Ok(Some((len, _))) = opener.recv_big(&mut buf) {
                 down.send(&buf[..len]).unwrap();
             }
+            let _ = socket2::SockRef::from(&*down).shutdown(std::net::Shutdown::Both);
         });
     }
 
