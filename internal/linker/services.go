@@ -757,7 +757,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 	if err != nil {
 		return realmOutput{}, err
 	}
-	if err := checkEnv(in.Env); err != nil {
+	if err := checkEnv("a realm", in.Env); err != nil {
 		return realmOutput{}, err
 	}
 	if err := checkWorkdir(in.Workdir); err != nil {
@@ -1432,7 +1432,7 @@ func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin 
 	if in.Label != "" && !validNamePart(in.Label) {
 		return nil, service.Errorf(service.InvalidArgument, "%q is not a label: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", in.Label, maxNamePart)
 	}
-	if err := checkEnv(in.Env); err != nil {
+	if err := checkEnv("a task", in.Env); err != nil {
 		return nil, err
 	}
 	if err := checkWorkdir(in.Workdir); err != nil {

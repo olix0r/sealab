@@ -548,7 +548,7 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, in daemonNewInput
 	if in.Image == "" {
 		return daemonOutput{}, service.Errorf(service.InvalidArgument, "a daemon needs an image")
 	}
-	if err := checkEnv(in.Env); err != nil {
+	if err := checkEnv("a task", in.Env); err != nil {
 		return daemonOutput{}, err
 	}
 	if err := checkWorkdir(in.Workdir); err != nil {

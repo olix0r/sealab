@@ -103,7 +103,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	if in.Bind, err = in.Bind.read(x.held.has, l.heldSetOf(x.parent).has); err != nil {
 		return realmOutput{}, err
 	}
-	if err := checkEnv(in.Env); err != nil {
+	if err := checkEnv("a realm", in.Env); err != nil {
 		return realmOutput{}, err
 	}
 	if err := checkWorkdir(in.Workdir); err != nil {
@@ -700,7 +700,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	}
 	if err := cmp.Or(
 		rec.Services.checkCount(ownedCount(rec.Own, starting)),
-		checkEnv(rec.Env),
+		checkEnv("a realm", rec.Env),
 		checkWorkdir(rec.Workdir),
 		rec.Services.check(),
 		runner.CheckProcessesMax(rec.ProcessesMax),

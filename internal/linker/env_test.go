@@ -104,6 +104,9 @@ func TestAnEnvironmentIsCheckedAtNew(t *testing.T) {
 		raw, _ := json.Marshal(env)
 		a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"dev","env":`+string(raw)+`}`)
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+		if !strings.Contains(string(a.body), "a realm has at most") {
+			t.Errorf("%s: New answered %s", what, a.body)
+		}
 		if strings.Contains(string(a.body), "0bad") {
 			t.Errorf("%s: the refusal %s checked a key before the bound", what, a.body)
 		}
@@ -189,7 +192,7 @@ func TestShowGivesTheArgsEnvAndWorkdirThatTheStartGave(t *testing.T) {
 }
 
 // Spawn and Run refuse the variables of a task over a bound of a daemon's,
-// with the message of NewDaemon, and start nothing.
+// with the message of NewDaemon, and start nothing. The message says "a task".
 func TestATaskOverTheBoundOfItsEnvironmentIsRefused(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
@@ -199,8 +202,9 @@ func TestATaskOverTheBoundOfItsEnvironmentIsRefused(t *testing.T) {
 	for i := range maxEnv + 1 {
 		many[fmt.Sprintf("K%d", i)] = "x"
 	}
+	newNamed(t, rootCaller(l), `{"name":"r"}`)
 	started := len(fr.started())
-	const want = "at most 64 environment variables, of at most 32768 bytes in their names and values"
+	const want = "a task has at most 64 environment variables, of at most 32768 bytes in their names and values"
 	for what, env := range map[string]map[string]string{"too many": many, "too big": {"BIG": strings.Repeat("x", maxEnvBytes)}} {
 		raw, _ := json.Marshal(env)
 		body := `{"image":"img","env":` + string(raw) + `}`
@@ -208,6 +212,10 @@ func TestATaskOverTheBoundOfItsEnvironmentIsRefused(t *testing.T) {
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 		if !strings.Contains(string(a.body), want) {
 			t.Errorf("%s: Spawn answered %s", what, a.body)
+		}
+		a = mustCall(t, rootCaller(l), "POST", taskSvc+"/NewDaemon", `{"name":"d","realm":"r","image":"img","env":`+string(raw)+`}`)
+		if !strings.Contains(string(a.body), want) {
+			t.Errorf("%s: NewDaemon answered %s", what, a.body)
 		}
 		resp := runCall(t, socket, strings.NewReader(body+"\n"))
 		got, _ := io.ReadAll(resp.Body)
