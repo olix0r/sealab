@@ -76,7 +76,7 @@ func (s *Service) ReadServices() []service.Service {
 		Description: "Reads the telemetry that the tasks of the caller's realm and of the realms below it sent. " +
 			"A caller reads its own path and what is below it, and nothing else: each path in a question and in an answer is below the caller's own, so / is the caller. " +
 			"A task's own path has nothing below it, so a task reads what it sent itself. " +
-			"The service keeps the exports up to a bound and removes the oldest first, and keeps the model calls and the spans that it read out of them up to a bound of their own, above which the rows of the exports that it took first go.",
+			"The service keeps the exports up to a bound and removes the oldest first, and keeps the model calls, the calls that wait for the record of their connection, and the spans that it read out of them up to a bound of their own, above which the rows of the exports that it took first go.",
 		Endpoints: []service.Endpoint{
 			{
 				Name: "Usage",

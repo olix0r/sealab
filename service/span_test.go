@@ -234,3 +234,29 @@ func TestTheSpansThatWaitHaveABound(t *testing.T) {
 		t.Errorf("Close took %v, want about %v", d, spanDrain)
 	}
 }
+
+// A stop sends the spans that wait, before Close returns.
+func TestAStopSendsTheSpansThatWait(t *testing.T) {
+	stub := newTelemetryStub(t)
+	stub.hold = make(chan struct{})
+	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	spans.send([]byte("first"))
+	within(t, "first try", func() bool { return len(stub.got()) == 1 })
+	// So many that a sender that only picks between a span and the stop does
+	// not send them all by chance.
+	const waiting = 40
+	for range waiting {
+		spans.send([]byte("more"))
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		spans.Close()
+	}()
+	<-spans.stop
+	close(stub.hold)
+	<-closed
+	if got := len(stub.got()); got != 1+waiting {
+		t.Errorf("the service got %d spans, want %d", got, 1+waiting)
+	}
+}

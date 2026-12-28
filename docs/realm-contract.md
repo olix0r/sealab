@@ -1799,7 +1799,9 @@ The value `/` is the host, which reads a description or calls a name that the ro
 The Linker reads the `Sealab-Facts` of a server's answer when the realm of the daemon or the task that serves the call holds the attribute `sealab.telemetry/facts` at the call, and else it reads none.
 The facts that it reads go to the caller too ("What the Linker does").
 A bridge is a caller at the lending host and a server at the borrowing host, so the facts cross it.
-When the realm lacks the attribute, the caller gets no trailer.
+When the realm lacks the attribute, the caller of a call that the Linker relays gets no trailer.
+On a connection that the Linker handed to the server, the Linker reads no trailer, and the caller gets the answer as the server wrote it, with its `Sealab-Facts`, also when the realm lacks the attribute.
+The count of such a call comes from the span that the server sends, which needs no attribute ("The span of a call on a handed connection").
 That realm is the one at the end of the path of the inward name.
 The caller's realm, a realm on the way and the realm that holds the name of the service do not count.
 A name of the root, a lent name, an inward name and a path lead to the same facts of the same server.
@@ -1862,7 +1864,8 @@ These rules bind every service, whatever its format.
   A fact names no person and holds no content of the call or of the answer: the telemetry service keeps it, and gives it to the caller's realm and to a realm above it.
   The Linker checks the form of a fact, and not what it says.
   A service that passes on the answer of another service of its own host passes no `Sealab-Facts`, or the tokens count twice: once on the span of its call of that service, and once on the span of the call that it answers.
-  The facts of a server count only when the realm of its daemon or task holds the attribute `sealab.telemetry/facts` ("A call into a served name").
+  The Linker takes the facts of a server's trailer only when the realm of its daemon or task holds the attribute `sealab.telemetry/facts` ("A call into a served name").
+  On a connection that the Linker handed to a server, the server states the facts in a span of its own ("The span of a call on a handed connection").
 
 ## The convention of sealab's own services
 

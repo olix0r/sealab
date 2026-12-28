@@ -327,8 +327,8 @@ type keptSpan struct {
 type store struct {
 	w, r     *sql.DB
 	maxBytes int64
-	// maxRows bounds the sum of the sizes of the rows of model calls and of
-	// spans.
+	// maxRows bounds the sum of the sizes of the rows of model calls, of the
+	// calls that wait and of spans.
 	maxRows int64
 
 	// putting holds one put from its first read of total to its write of
