@@ -144,6 +144,10 @@ type serviceRead struct {
 	// gone says that the realm is removed.
 	gone bool
 	err  error
+	// served are the calls that Calls gave, and haveServed says that it gave
+	// an answer.
+	served     []intoCall
+	haveServed bool
 }
 
 // serviceView is the view of a service: its facts above, and below them one
@@ -164,6 +168,11 @@ type serviceView struct {
 	inHold bool
 	status *statusBar
 	root   *tview.Flex
+
+	// served holds the keys of the calls of the last answer of Calls, which is
+	// read on the application's goroutine alone: an answer gives each call
+	// that it gave before, and only the new ones join the view.
+	served map[intoKey]bool
 
 	// pend holds the calls that Follow gave since the last tick.
 	pendMu sync.Mutex
@@ -269,6 +278,14 @@ func (sv *serviceView) readService(last serviceRead) serviceRead {
 	if r.facts, r.gone, r.err = sv.c.factsOf(sv.ctx, r.snap, sv.realm, sv.name); r.err != nil || r.gone {
 		return r
 	}
+	// The host's view holds no name of a server: a connection states the name
+	// by which its caller holds it.
+	if sv.realm != "" && r.snap.reader != "" && r.facts.path != "" {
+		if r.served, r.err = sv.c.servedCalls(sv.ctx, r.snap.reader, r.facts.path, sv.name); r.err != nil {
+			return r
+		}
+		r.haveServed = true
+	}
 	if to := cmp.Or(r.facts.to, sv.hostName(r.facts)); !r.haveRead && to != "" {
 		if d := sv.c.describe(sv.ctx, to); d.why == "" {
 			r.read, r.at, r.haveRead = d, to, true
@@ -342,8 +359,28 @@ func (sv *serviceView) takeService(r serviceRead) {
 	}
 	sv.fillHold()
 	sv.fillHead()
+	if r.haveServed {
+		sv.takeServed(r.served)
+	}
 	sv.fill(false)
 	sv.fillStatus()
+}
+
+// takeServed adds the calls of an answer of Calls that the answer before did
+// not give.
+func (sv *serviceView) takeServed(calls []intoCall) {
+	given := map[intoKey]bool{}
+	var added []intoCall
+	for _, c := range calls {
+		given[c.key()] = true
+		if !sv.served[c.key()] {
+			added = append(added, c)
+		}
+	}
+	sv.served = given
+	if len(added) > 0 {
+		sv.add(added)
+	}
 }
 
 // theSet returns the path of the set that the name is, or "".
@@ -722,6 +759,13 @@ func ReadService(ctx context.Context, socket string, v rex.View, last int) (*Ser
 	err = c.follow(ctx, snap.reader, f.path, "", maxExports, true, func(fl followLine) { calls = append(calls, callsInto(fl, f.path, v.ID)...) })
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, failed(err)
+	}
+	if v.Realm != "" {
+		served, err := c.servedCalls(ctx, snap.reader, f.path, v.ID)
+		if err != nil {
+			return nil, failed(err)
+		}
+		calls = append(calls, served...)
 	}
 	calls, rows.Omitted = newestCalls(calls, cmp.Or(last, defaultRows))
 	callers := callersOf(snap)

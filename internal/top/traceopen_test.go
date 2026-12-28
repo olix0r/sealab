@@ -215,3 +215,31 @@ func TestAFollowOfARunningTaskStartsAgainAfterACut(t *testing.T) {
 		return len(c) >= 2 && c[0] == "" && c[1] == "c"
 	})
 }
+
+// A server's span, which Trace gives at the path of the caller, has its export
+// under the server's path: the view does not say that the store lost the
+// attributes of one of an ended task, and its line has the color of a call.
+func TestAServersSpanOfAnEndedTaskIsNoLostSpan(t *testing.T) {
+	spans := driverTrace()
+	server := -1
+	for i, s := range spans {
+		if s.Path == w2Path && s.SpanID == sid(20+101) {
+			spans[i].Speaker, spans[i].Name, server = "server", "model/Ask", i
+		}
+	}
+	if server < 0 {
+		t.Fatal("the trace has no span to make the server's")
+	}
+	h := traceHost(spans)
+	h.byPath = map[string][]string{w2Path: {exportLine(w2Path), `{}`}}
+	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, sid(20+101))
+	wait(t, sim, "model/Ask")
+	key(sim, tcell.KeyEnter, 0)
+	wait(t, sim, "speaker", "server")
+	time.Sleep(500 * time.Millisecond)
+	screenLacks(t, sim, "no longer holds")
+	tv := &traceView{traceData: &traceData{}}
+	if r, ok := tv.roleOf(tline{s: &tspan{key: spanKey{speaker: "server"}, name: "model/Ask"}}); !ok || r != roleTool {
+		t.Errorf("the line of a server's span has the role %v, %t", r, ok)
+	}
+}

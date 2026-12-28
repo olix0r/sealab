@@ -78,6 +78,9 @@ type host struct {
 	// trace, when set, answers Trace: it gets the input and gives the
 	// answer. traced lists the input of each call.
 	trace func(in readapi.TraceInput) readapi.TraceOutput
+	// calls, when set, answers Calls, and else the read service has no such
+	// endpoint.
+	calls func(in readapi.CallsInput) readapi.CallsOutput
 	// failTrace makes Trace answer an error, and failTraces does so for the
 	// traces that it names.
 	failTrace  bool
@@ -217,6 +220,10 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		json.NewEncoder(w).Encode(h.trace(in))
+	case h.read != "" && h.calls != nil && r.URL.Path == "/"+h.read+"/Calls":
+		var in readapi.CallsInput
+		json.Unmarshal(body, &in)
+		json.NewEncoder(w).Encode(h.calls(in))
 	case h.read != "" && r.URL.Path == "/"+h.read+"/Follow":
 		h.followed = append(h.followed, string(body))
 		var asked struct {

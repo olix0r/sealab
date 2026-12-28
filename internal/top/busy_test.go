@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // export makes the export of one resource with the speaker and the spans,
@@ -79,5 +81,14 @@ func TestWithNoReadServiceTheTreeStartsNoFollow(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if f := h.follows(); len(f) != 0 {
 		t.Errorf("Follows: %q", f)
+	}
+}
+
+// The span of a connection is no work of the Linker: it lasts as long as the
+// connection, whose bytes the Linker never reads.
+func TestTheSpanOfAConnectionIsNoCallOfTheLinker(t *testing.T) {
+	got := callsIn(export("system", [3]any{otlp.ConnectionSpanName, noon, noon.Add(time.Minute)}, [3]any{"model/Ask", noon, noon.Add(time.Second)}))
+	if len(got) != 1 || got[0].end.Sub(got[0].start) != time.Second {
+		t.Errorf("callsIn gives %v, want the call alone", got)
 	}
 }

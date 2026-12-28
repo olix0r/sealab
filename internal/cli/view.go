@@ -125,6 +125,8 @@ realm. Then comes a line for each call into the name from the realm and below,
 the newest last, at most 200. Enter on a call opens its trace, o the task that
 called, and d the task that serves the name, for a daemon its task that starts
 or runs; Alt opens right, Ctrl in a tab. NAME is a name that the realm holds.
+A call by a task's tether, which the server states, shows no status and no
+bytes, and shows with --realm alone.
 With no --realm, on the host's socket, it shows the calls into the host's
 service NAME, or into the name NAME that the root binds, from every realm, at
 "/". Calls of /sys/realm, /sys/version, /sys/volume or /telemetry/write make

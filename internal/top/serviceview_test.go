@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,6 +126,52 @@ func TestTheViewOfAServiceShowsItsFactsAndItsCalls(t *testing.T) {
 	}
 	if got := h.lasts(); !reflect.DeepEqual(got, []int{maxExports}) {
 		t.Errorf("Follow asked for last %v, want [%d]", got, maxExports)
+	}
+}
+
+// served is a call that the server of a connection states, which starts ms
+// after noon and lasts 700 milliseconds.
+func served(path, span string, ms int) readapi.ServedCall {
+	return readapi.ServedCall{Path: path, Service: "bsky.read", Endpoint: "Timeline", TraceID: traceA, SpanID: span,
+		Start: noon.Add(time.Duration(ms) * time.Millisecond).Format(time.RFC3339Nano), DurationNS: int64(700 * time.Millisecond)}
+}
+
+// A call by a tether, which Calls gives, is a line with the columns of a
+// relayed call, with "-" for the status and the bytes that no one states, and
+// the connection is no line. A read that gives a call again adds none, and a
+// call that comes later joins.
+func TestTheViewOfAServiceShowsTheCallsThatServersState(t *testing.T) {
+	h := serviceHost()
+	connection := callSpan(traceA, sid(9), "bsky.read", "Tunnel", 200, 1, 1, 80000, 10)
+	connection = strings.Replace(connection, `"name":"bsky.read/Tunnel"`, `"name":"sealab.connection"`, 1)
+	h.byPath[callRealmPath] = append(h.byPath[callRealmPath], speakerLine("system", leadPath, connection))
+	var mu sync.Mutex
+	calls := []readapi.ServedCall{served(leadPath, sid(20), 30000)}
+	var asked []readapi.CallsInput
+	h.calls = func(in readapi.CallsInput) readapi.CallsOutput {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, in)
+		return readapi.CallsOutput{Calls: slices.Clone(calls)}
+	}
+	sim := serviceScreen(t, h, teamService)
+	wait(t, sim, clockSec(30000), "lead", "Timeline", "-", "0.7s", "-", "-")
+	wait(t, sim, "4 calls")
+	screenLacks(t, sim, "Tunnel")
+	waitFor(t, "a second read of Calls", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(asked) > 1
+	})
+	mu.Lock()
+	calls = append(calls, served(callerTwoPath, sid(21), 130000))
+	mu.Unlock()
+	wait(t, sim, clockSec(130000), "tttt0002", "Timeline")
+	wait(t, sim, "5 calls")
+	mu.Lock()
+	defer mu.Unlock()
+	if want := (readapi.CallsInput{Service: "bsky.read", Path: callRealmPath}); asked[0] != want {
+		t.Errorf("Calls was asked %+v, want %+v", asked[0], want)
 	}
 }
 
