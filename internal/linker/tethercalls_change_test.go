@@ -322,3 +322,66 @@ func TestARestoreOfAnEndedTaskEndsItsRecordsThroughTheTether(t *testing.T) {
 		t.Errorf("the records of the ended task stay: %v", err)
 	}
 }
+
+// A server can bind its socket before the Runner's Start of its task returns. A
+// connection to it has the server's path in its record all the same.
+func TestAServerWhoseStartHasNotReturnedTakesAConnectionThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	// The start of the next task waits, and no tether starts for it.
+	started, release := make(chan string, 1), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	x.fr.mu.Lock()
+	x.fr.onStart = func(in runner.StartInput) error {
+		started <- in.ID
+		<-release
+		return nil
+	}
+	x.fr.mu.Unlock()
+	daemon := callOK(t, rootCaller(x.l), taskSvc+"/NewDaemon", `{"name":"two","realm":"svc","image":"img","args":["run"],"serve":["early"]}`)["id"].(string)
+	task := <-started
+	socket := filepath.Join(x.dir, task, serveName, "early.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("the daemon %s: %v", daemon, err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if err := os.Chmod(socket, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan net.Conn, 1)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			r := bufio.NewReader(conn)
+			line, err := r.ReadString('\n')
+			if !strings.HasPrefix(line, "GET ") {
+				served <- conn
+				return
+			}
+			for line != "\r\n" && err == nil {
+				line, err = r.ReadString('\n')
+			}
+			io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"first_line\":1}")
+			conn.Close()
+		}
+	}()
+	c := callsOf(x.l, x.task)
+	eventually(t, "the name of the daemon", func() bool { return c.c.held.has("early") })
+	// The task has no socket of the name before a later change of them, so the
+	// test asks as the tether does.
+	if call, below, ok := c.server("early"); !ok {
+		t.Fatal("the name leads to no server that reads the first line")
+	} else {
+		c.handToService(nil, 1, "early", call, below)
+	}
+	select {
+	case conn := <-served:
+		conn.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server got no connection")
+	}
+	x.waitRecords(t, 1)
+}

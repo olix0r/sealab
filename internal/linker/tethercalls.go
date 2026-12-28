@@ -648,6 +648,22 @@ func (t *taskCalls) open(control *net.UnixConn, id uint32, name string) {
 	}
 }
 
+// taskPath returns the path of the task id, which can be one whose start has
+// not returned: a server binds its socket before that.
+func (l *Linker) taskPath(id string) sealabservice.RealmPath {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c := l.realms[id]; c != nil {
+		return c.path
+	}
+	for c := range l.launching {
+		if c.id == id {
+			return c.path
+		}
+	}
+	return sealabservice.RealmPath{}
+}
+
 // handToService connects to the server, writes the first line, and hands the
 // connection to the tether. It reports false when it did not, and the Linker
 // then serves the connection itself, which gives the reason as an answer.
@@ -663,12 +679,7 @@ func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string,
 		return false
 	}
 	defer conn.Close()
-	l.mu.Lock()
-	var server sealabservice.RealmPath
-	if s := l.realms[call.task]; s != nil {
-		server = s.path
-	}
-	l.mu.Unlock()
+	server := l.taskPath(call.task)
 
 	// The span of the connection is below the span of the task's life, in the
 	// task's trace.
