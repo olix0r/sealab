@@ -716,6 +716,8 @@ It differs from the Anthropic service as follows:
   At most 256 spans wait, and a stop waits at most 2 seconds for them.
   A span above the bound, or one that no try sends, is lost, and a line of the log says so.
   Such a connection ends when no byte moves on it for 15 minutes.
+  The Linker hands a connection to the server of a name alone.
+  So a unit of the host, which runs in no realm, gets none: it stays on the relay, because its span sender has no road to the telemetry service.
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 
