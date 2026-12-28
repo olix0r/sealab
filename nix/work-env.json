@@ -5,8 +5,10 @@
     "@TRACK@": {
       "bind": [
         "/anthropic",
+        "/antigravity",
         "/git",
         "/model/anthropic",
+        "/model/antigravity",
         "/sys/realm",
         "/sys/task",
         "/telemetry/write"

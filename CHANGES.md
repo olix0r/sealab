@@ -10,6 +10,24 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: `agy` runs in the realm of a track of work
+
+### New
+
+The realm that `nix run .#work-env -- TRACK` makes holds `/antigravity` and `/model/antigravity`, so a task of it can run `agy` as it runs `claude`.
+It does not hold `/model/openai`, so `codex` finds no service there.
+
+### Do
+
+Nothing, unless you work on sealab's code in a track.
+See that the realm `sealab` holds `/antigravity` and `/model/antigravity`, with `sealab realm show sealab`.
+Then run `nix run .#work-env -- TRACK` again for each track.
+
+### Going back
+
+Run `nix run .#work-env -- TRACK` in a checkout of the older version, while no task runs in the realm of the track or below it.
+A realm below the track that holds `/antigravity` or `/model/antigravity` must go first, because the Linker refuses to take a name from a realm while a realm below it holds that name.
+
 ## v0.1.0-rc.2, 2026-12-28
 
 ## 2026-12-27: a stop and a follow of a task wait for systemd's signals
