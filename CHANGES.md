@@ -10,6 +10,8 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## v0.1.0-rc.2, 2026-12-28
+
 ## 2026-12-27: a stop and a follow of a task wait for systemd's signals
 
 ### New
