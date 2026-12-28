@@ -1763,16 +1763,18 @@ impl Opener {
         Ok(())
     }
 
-    /// Reads the gate's records until the gate is gone, and then ends each
-    /// thread that it started.
+    /// Reads the gate's records until the gate is gone, and then ends the
+    /// threads that wait for a peer, a flow or the resolver.
     pub fn serve(self: &Arc<Self>) -> io::Result<()> {
         let served = self.read_gate();
         self.end();
         served
     }
 
-    /// Wakes each thread of `read_gate` that waits for something other than
-    /// the gate. Each holds the opener, so none ends by the drop of a sender.
+    /// Wakes the threads of `read_gate` that last as long as the opener. Each
+    /// holds the opener, so none ends by the drop of a sender. The thread that
+    /// sends to the gate ends when the opener is dropped, and a thread of one
+    /// opening ends at the time limit of its wait.
     fn end(&self) {
         self.over.store(true, Ordering::SeqCst);
         for (_, listener) in lock(&self.listeners).iter() {

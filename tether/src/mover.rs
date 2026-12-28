@@ -64,7 +64,7 @@ pub fn serve(opener: Chan) -> io::Result<()> {
     serve_with(opener, Limits::default())
 }
 
-/// It ends each flow as it returns.
+/// `serve` with these limits. It ends each flow as it returns.
 pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
     let flows: Arc<Flows> = Arc::default();
     let served = read_opener(Arc::new(opener), &flows, limits);

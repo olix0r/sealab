@@ -546,9 +546,9 @@ fn start_seat(dir: &TrialDir, opts: &Opts, stdout: &Path, stderr: &Path, script:
 
 /// A line of a script that waits until `file` holds `size` bytes.
 ///
-/// The seat reads a pipe, and returns from a write of the task before it reads
-/// the bytes. It reads them in parts of any length. A task that must see the
-/// seat take its bytes asks the file.
+/// A write of the task returns before the seat reads the bytes from the pipe,
+/// and the seat reads them in parts of any length. A task that must know that
+/// the seat has taken its bytes asks the file.
 fn wait_for_size(file: &str, size: u64) -> String {
     format!("until [ $(wc -c < {file}) -ge {size} ]; do sleep 0.01; done\n")
 }
