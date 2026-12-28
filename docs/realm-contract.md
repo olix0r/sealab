@@ -845,7 +845,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A change that moves a bind, or takes one away, is refused too when a path that a realm below holds leads to a server or a set before it, and to neither after it.
   A source can lend a path below a set that leads to neither: such a path refuses no change.
   A realm below that a `New` is making follows too.
-  A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether, a bind or an attribute that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse, which refuses no change.
+  A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether, a bind or an attribute that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse or holds the intent to remove, which refuses no change.
   A daemon or a task that is held keeps each word of an image, a network and a device that it names, but for one whose record says that the task ended, or holds the intent to remove, or does not parse.
   A change that takes away such a word is refused with `invalid_argument`, and the message names the daemon or the task and its realm.
   A New is refused with `unavailable`, and makes nothing, when a realm above it, at any depth, or the root changed after New read it, and before the new realm began.
@@ -930,6 +930,7 @@ It stands alone in its call, with `realm` or without: another member, `exact` in
   A bind that a held realm needs refuses the call, and the message names the path and not the realm.
   A word or a tether that such a realm needs refuses the call too, and the message names the realm, by its id when the name in its record does not have the form of a name.
   A held realm whose record does not parse refuses no call.
+  A held realm whose record holds the intent to remove refuses no call either: the operator asked for its removal.
   A held daemon or task keeps the words that it names, as "A change of a realm" says.
 - The other rules of a change of a realm hold too: a realm at any depth below that would lose something, the volume service without the realm service, and more than 64 rules of tethers in a realm refuse the call.
 
@@ -1444,10 +1445,10 @@ Five service names are read as five of the paths:
   The host's `List` without `realm` gives the volumes that the host offers first, and then those of every realm. With `realm`, and from a task, it gives no volume that the host offers.
   While the Runner cannot list the volumes, the host's `List` and `Show` with `realm` answer without a `directory`, and without `realm` they answer `unavailable`.
   Each entry has its `owner`, the owner's name from the caller's realm down, and none when the owner is the caller's realm or the host. A holder is named so too.
-  `List` and `Show` name a held holder with `held`, but none whose record does not parse.
+  `List` and `Show` name a held holder with `held`, but none whose record does not parse or holds the intent to remove.
 - `/sys/volume/Remove` removes a volume. It removes no file of a directory of the host that the volume is made of.
   It refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
-  A held realm counts, and the message marks it `(held)`, but one whose record does not parse does not count.
+  A held realm counts, and the message marks it `(held)`, but one whose record does not parse or holds the intent to remove does not count.
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `/sys/volume` names no service other than `/sys/realm`, which a realm holds with it, and gives no size and no content of a volume.

@@ -217,6 +217,23 @@ func taskRuns(l *Linker, id string) bool {
 	return l.realms[id] != nil
 }
 
+// A held realm whose record holds the intent to remove keeps nothing: the
+// operator asked for its removal.
+func TestAHeldRealmThatIsBeingRemovedKeepsNothing(t *testing.T) {
+	fr := newFakeRunner()
+	fr.volumes = []string{"host.src"}
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	h := newNamed(t, root, `{"name":"h","volumes":["host.src:src"]}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, h, map[string]any{"closing": true})
+	setParent(fr, h, "zzzzzzzz")
+	root = rootCaller(relink(t, fr, l, nil))
+	callOK(t, root, volumeSvc+"/Remove", `{"name":"host.src"}`)
+}
+
 // List and Show of the volumes name each held realm that holds a volume, and
 // mark it as held.
 func TestVolumeListAndShowNameAHeldHolder(t *testing.T) {
