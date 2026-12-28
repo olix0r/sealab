@@ -196,8 +196,18 @@ func upgradeDash(t *testing.T, stdin string, args ...string) (int, string, strin
 func TestSkillUpgradeDashPrintsAnEntryInTheMiddleThatTheListLacks(t *testing.T) {
 	_, changes, _ := run("skill", "changes")
 	parts := strings.Split(changes, "\n## ")
-	missed, _, _ := strings.Cut(parts[3], "\n")
-	old := strings.Join(append(parts[:3:3], parts[4:]...), "\n## ")
+	// The entry in the middle is the second dated heading after the first: a
+	// heading of a version names no entry.
+	i, dated := 0, 0
+	for i = 1; i < len(parts); i++ {
+		if strings.HasPrefix(parts[i], "20") {
+			if dated++; dated == 3 {
+				break
+			}
+		}
+	}
+	missed, _, _ := strings.Cut(parts[i], "\n")
+	old := strings.Join(append(parts[:i:i], parts[i+1:]...), "\n## ")
 	code, out, errb := upgradeDash(t, old)
 	if code != 0 || errb != "" || !strings.HasPrefix(out, upgradeSteps) || !strings.Contains(out, "Your list lacks 1 entry of this binary.") {
 		t.Fatalf("exit %d, stderr %q:\n%s", code, errb, out)
