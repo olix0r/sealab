@@ -1094,11 +1094,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - The host holds at most 512 ended tasks in all. When one more task ends, the ended task of the host that ended first is removed, in whatever realm it is. A `Spawn` is not refused for this bound.
 - An ended task that stays does not count toward the cap on live realms and tasks. Its removal counts toward the cap from the moment that it begins until the Runner confirms it.
 - A task prints into two pipes of its `sealab-tether`, which does not wait for the Runner and keeps each bound while the Runner is down.
-- A task that an earlier Runner started keeps its form.
-  Where such a task appends to its file of `stdout` itself, nothing bounds the file: it grows until the task ends or is stopped, so such a task that prints fast can fill the host's disk.
-  This is a known limit.
-  Its logger, where it has one, ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
-  This is seen on systemd 259.
+- The Runner reads and follows that one form of a task, and has no rule of its own for a task of an earlier form.
+  A removal of a realm stops and removes each unit below the realm.
 
 ### What a caller reads after a task's end
 
@@ -1124,8 +1121,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Show` gives in `tethers` what the task started with ("A realm's tethers").
 - The Runner keeps at most 1 MiB of `stdout` by default, and an answer of `stderr` without `follow` holds at most as much; the host can set another limit with `sealab runner --output-limit BYTES`.
   `stdout` is the task's result: the Runner keeps its first bytes, and drops and counts the bytes after them, so that a result is whole or known to be cut.
-  `stderr` is the task's log: the task's `sealab-tether`, or a logger of the task's own, writes it to a file of the host, and the file keeps the last 16 MiB.
-  Either runs in the slice of the task's realm, so its work counts toward the limits of the realm.
+  `stderr` is the task's log: the task's `sealab-tether` writes it to a file of the host, and the file keeps the last 16 MiB.
+  It runs in the slice of the task's realm, so its work counts toward the limits of the realm.
   The host keeps at most 1 GiB of `stdout`, whatever limit it sets.
   `Output` of `stderr` gives the end of the log: its last bytes, as the task wrote them, at most the limit.
   When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than the limit shows its end.
@@ -1150,10 +1147,10 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Output` with `follow` true is a stream that ends after the task's end.
   It sends the bytes that the Runner keeps when it starts, from the byte that `from` names, and each byte that the task prints after, and not a byte that the Runner dropped.
   For `stdout`, that is no byte at or past the limit: a follow of `stdout` past the limit moves no byte until the task ends.
-  For `stderr`, it sends the end of the log, and then each byte that the log gains until the task has ended and the log is whole.
+  For `stderr`, it sends the end of the log, and then each byte that the log gains until the task has ended.
   A follow of `stderr` that falls behind what the file keeps jumps to the first byte that is kept.
   A follow of `stdout` ends after the task ends and the caller receives the remaining kept bytes.
-  The log is whole when what writes it has ended: the task's unit, and its logger where it has one.
+  The log is whole when the task has ended.
   It does not give the exit status: a client asks `Show` or `Wait` after the stream's end.
 - `Output` of `stdout` takes `from`, a count of bytes from the start of the stream, counted as the header `Output-Dropped` counts, with `follow` and without it.
   The answer starts at that byte.

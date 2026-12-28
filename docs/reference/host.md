@@ -71,17 +71,9 @@ A task that still runs 10 seconds after that SIGTERM gets SIGKILL from its `seal
 
 ## A task that an earlier Runner started
 
-A task that an earlier Runner started keeps the units that it has, and is read, followed, stopped and removed as before.
-Such a task can have `conmon` beside it, and `podman run` as the first process of its unit, or `sealab-tether run`.
-The Runner opened its file of standard output with `O_APPEND` and handed the descriptor to the task's unit, and systemd gives it to each command of the unit.
-podman's log driver `passthrough` hands it to the container, so the stream reaches its file in the order of its writes.
-It can have loggers, `sealab-log-ID.service` for its log and `sealab-tetherlog-ID.service` for the facts of its tethers, each in the slice of its realm.
-A logger runs `sealab-tether log --keep 16777216 FILE` with a pipe as its standard input.
-It appends each byte to FILE, with mode 0600, and frees the blocks before the last 16 MiB.
-It ends by itself when the pipe has no writer left, and what it says goes to the journal: `journalctl --user -u sealab-log-ID` shows it.
-It can also have a unit for its network, `sealab-tether-ID.service`, in its slice.
-The file of a task that appends to its own standard output belongs to a sub-uid of the host user when the task's user is not root.
-The files that `sealab-tether` writes belong to the host user.
+The Runner makes, reads and follows one form of a task, that of "A task".
+It reads no log, no result and no state of a task of another form by a rule of its own, so what it answers about one that still runs can be incomplete.
+A unit of another form that still runs below a realm is stopped and removed with its slice, as every unit below a slice is.
 
 ## The files of a task's tethers
 
@@ -95,14 +87,12 @@ The size of `<id>` is the count of every byte that the task printed on standard 
 One limit binds the file and the answer of the log, 1 MiB by default and at most 1 GiB: `sealab runner --output-limit BYTES` changes the figure.
 `<id>` is the task's result, and keeps its first bytes, and the bytes after them are dropped and counted, so that a result is whole or known to be cut.
 `sealab-tether` writes no byte past the bound that it got, at least 4096 bytes, and the Runner counts and sends its own limit of the file.
-Nothing bounds the file of a task that an earlier Runner started and that appends to it: the Runner counts and sends the kept prefix alone, and the file grows until the task ends or is stopped.
-Such a task that prints without end can fill the disk, so stop it.
 The log is the file `<id>.log`, and `Output` of `stderr` gives its end: its last bytes, at most the limit, from the first line that begins among them.
 With a `lines` above 0, it gives at most that many last lines, so that `task list` reads the last 64 lines of each log, enough to pass over blank ones, and not the whole end; a `lines` of 0 sets no bound on lines.
 The Runner reads the file itself, from the first byte that `lseek` with `SEEK_DATA` gives.
 The host keeps the last 16 MiB of each log until the task is removed.
 A Runner with a larger limit than the one that bounded a file keeps no byte of a hole: the kept prefix of `<id>` ends at its first hole.
-Every other task has a `sealab-tether` that holds its bound, whether the Runner runs or not.
+Each task has a `sealab-tether` that holds its bound, whether the Runner runs or not.
 
 ## The end of a file
 

@@ -10,6 +10,29 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: the Runner knows one form of a task
+
+### New
+
+Changed: the Runner reads and follows one form of a task, the one unit of systemd that each start makes.
+It has no rule of its own for a task of an earlier form, so what it answers about one that still runs can be incomplete.
+A removal of a realm still stops and removes each unit below the realm.
+No task that this version starts differs from before.
+
+### Do
+
+From `v0.1.0-rc.1` or `v0.1.0-rc.2`: nothing more.
+Each task that those versions start is of this form, so a daemon that runs goes on through the install.
+
+From a version older than `v0.1.0-rc.1`: install when no task other than a daemon's runs.
+`sealab host install` does not see to this: it refuses only while a `sealab task run` without `--detach` runs.
+Each daemon must start again after the install.
+
+### Going back
+
+Install the older version, and restart the Runner.
+A task that this version started is the one unit that it was before, so the older Runner reads, follows, stops and removes it.
+
 ## 2026-12-28: a track of work may use 16 GiB of memory
 
 ### New
