@@ -291,6 +291,9 @@ type Config struct {
 	// beforeHandOver, when not nil, runs before the Linker sends a tether the
 	// connection to a service. Tests set it.
 	beforeHandOver func()
+	// reconciling, when not nil, runs when a change of a task's names has read
+	// what the Linker knows of its tether. Tests set it.
+	reconciling func()
 	// noWatch keeps the Linker from watching the Runner, so that a test
 	// ends tasks with reconcile alone. waitHold and watchPause replace
 	// the constants of those names when they are not zero.
@@ -434,8 +437,10 @@ type Linker struct {
 	// resolve is paths.Resolve, which says where a call goes down. A test sets
 	// another, to see that the Linker goes where the answer says.
 	resolve func(*paths.Realm, []string, paths.Path) paths.Answer
-	// beforeHandOver is Config.beforeHandOver.
+	// beforeHandOver is Config.beforeHandOver, and reconciling is
+	// Config.reconciling.
 	beforeHandOver func()
+	reconciling    func()
 	// serveCalls counts the open calls into each served name. Its own lock
 	// guards it, so that the end of a call never waits for mu.
 	serveCalls serveCalls
@@ -808,7 +813,7 @@ func New(cfg Config) (*Linker, error) {
 		waitHold:     above0(cfg.waitHold, waitHold),
 		watchPause:   above0(cfg.watchPause, watchPause),
 	}
-	l.beforeHandOver = cfg.beforeHandOver
+	l.beforeHandOver, l.reconciling = cfg.beforeHandOver, cfg.reconciling
 	if l.maxRealms+l.maxEnded > runner.MaxListTasks {
 		return nil, fmt.Errorf("linker: a cap of %d live realms and tasks with %d ended tasks passes the %d tasks that the Runner lists; the greatest cap is %d", l.maxRealms, l.maxEnded, runner.MaxListTasks, runner.MaxListTasks-l.maxEnded)
 	}
@@ -1021,6 +1026,16 @@ func (l *Linker) Close() error {
 	}
 	l.closed = true
 	all := slices.Collect(maps.Values(l.realms))
+	calls := l.allLocked()
+	l.mu.Unlock()
+
+	// The calls of the tasks stop while the Linker holds each realm: with a
+	// realm gone, a name leads nowhere, and a change of names would cut a
+	// connection that goes on.
+	for _, c := range calls {
+		l.stopCalls(c, false)
+	}
+	l.mu.Lock()
 	clear(l.realms)
 	l.mu.Unlock()
 
@@ -1030,7 +1045,6 @@ func (l *Linker) Close() error {
 	l.cascade.Wait()
 	for _, c := range all {
 		c.stopServing()
-		l.stopCalls(c, false)
 	}
 	if l.watcher != nil {
 		l.watcher.close()

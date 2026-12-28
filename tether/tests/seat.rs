@@ -1514,6 +1514,15 @@ impl Records {
         self.0.send(&[4]).unwrap();
     }
 
+    /// The tether says each name that it holds, in the order that it took
+    /// them.
+    fn holds(&self, names: &[&str]) {
+        for name in names {
+            let (bytes, passed) = first_record(self.0.as_raw_fd());
+            assert_eq!((bytes, passed.len()), ([&[5], name.as_bytes()].concat(), 0));
+        }
+    }
+
     /// The tether has handed a copy of each open connection.
     fn kept(&self) {
         let (bytes, passed) = first_record(self.0.as_raw_fd());
@@ -1673,6 +1682,7 @@ fn the_tether_serves_the_sockets_that_the_linker_hands_it_and_copies_each_connec
     // request for the sockets, which the tether holds.
     drop(linker);
     let again = Records::connect(&test);
+    again.holds(&["model", "sys/task"]);
     let (kind, held, name, passed) = again.record();
     assert_eq!((kind, held, name.as_str()), (2, id, "sys/task"));
     assert_eq!(passed.len(), 1);
@@ -1757,6 +1767,7 @@ fn a_linker_that_goes_during_the_start_leaves_the_tether_for_the_next() {
     first.give(&test, "model");
     drop(first);
     let next = Records::connect(&test);
+    next.holds(&["model"]);
     next.asked();
     // The next makes the socket anew, and the tether takes its end in place of
     // the first.
@@ -1826,8 +1837,15 @@ fn a_tether_takes_no_socket_from_a_linker_of_another_version() {
     let (other, _) = listener.accept().expect("the tether did not connect");
     other.set_read_timeout(Some(WAIT)).unwrap();
     other.send(&[1, 0, 0, 0, 2]).unwrap();
-    // It asks for nothing, and ends the connection.
+    // It says its own version, asks for nothing, and ends the connection.
     let mut buf = [0u8; 8];
+    let said = (&other).read(&mut buf).unwrap();
+    assert_eq!(
+        buf[..said],
+        [6, 0, 0, 0, 1],
+        "the tether said {:?}",
+        &buf[..said]
+    );
     let ended = (&other).read(&mut buf).unwrap();
     assert_eq!(ended, 0, "the tether said {:?}", &buf[..ended]);
     drop(listener);
@@ -1836,11 +1854,7 @@ fn a_tether_takes_no_socket_from_a_linker_of_another_version() {
     linker.done();
     seat.started(&test);
     File::create(test.path("go")).unwrap();
-    exited_saying(
-        &test,
-        0,
-        "sealab: the Linker sent a record that the tether does not take\n",
-    );
+    exited_saying(&test, 0, "sealab: the Linker speaks another version\n");
 }
 
 #[test]
@@ -1851,7 +1865,8 @@ fn a_connection_of_a_task_waits_for_a_linker() {
     task.write_all(b"early").unwrap();
     std::thread::sleep(Duration::from_secs(1));
     let linker = Records::connect(&test);
-    // With no open connection, the end of the copies comes first.
+    // With no open connection, the end of the copies comes after the names.
+    linker.holds(&["model"]);
     linker.kept();
     let (_, id, _, _) = linker.record();
     let (mut service, _copy) = linker.hand(id);
@@ -1869,5 +1884,48 @@ fn a_connection_of_a_task_waits_for_a_linker() {
         (Duration::from_secs(9)..Duration::from_secs(15)).contains(&waited),
         "a new connection waited {waited:?}, want 10 s"
     );
+    test.end();
+}
+
+/// A Linker that does not read for a time finds each record on the same
+/// connection: the tether waits in no send, and ends no connection for one that
+/// does not go.
+#[test]
+fn a_linker_that_reads_late_gets_one_record_of_each_connection() {
+    // More than the line holds, which is about 278 records.
+    const OPEN: usize = 400;
+    let test = Test::new("calls-full");
+    let linker = test.calls(&["model"]);
+    let _tasks: Vec<_> = (0..OPEN).map(|_| test.open("model")).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let mut ids: Vec<u32> = (0..OPEN)
+        .map(|_| {
+            let (kind, id, name, _) = linker.record();
+            assert_eq!((kind, name.as_str()), (1, "model"));
+            id
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), OPEN);
+    test.end();
+}
+
+#[test]
+fn a_connection_that_a_linker_gives_nothing_ends_at_its_bound() {
+    let test = Test::new("calls-unanswered");
+    let linker = test.calls(&["model"]);
+    let started = Instant::now();
+    let mut task = test.open("model");
+    let (_, id, _, _) = linker.record();
+    read_end(&mut task);
+    let waited = started.elapsed();
+    assert!(
+        (Duration::from_secs(9)..Duration::from_secs(15)).contains(&waited),
+        "the connection waited {waited:?}, want 10 s"
+    );
+    // A connection that comes for it after all ends for both holders.
+    let (mut service, _copy) = linker.hand(id);
+    read_end(&mut service);
     test.end();
 }

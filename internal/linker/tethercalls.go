@@ -4,12 +4,15 @@ package linker
 // Config.Calls, each task has one socket for each name that its realm holds and
 // that is short enough for a socket, below call in its directory. The Linker
 // makes them, and the task's tether holds their listening ends. They follow the
-// names that the realm holds while the task runs. The tether of a
-// new task connects to the Linker at its start, and the Linker gives it the
-// ends there, before the task runs. A Linker that starts later listens for the
-// tether and connects once to its control socket. It connects there again when
-// a control connection ends. The Linker hands over one open connection for
-// each connection of the task:
+// names that the realm holds while the task runs: at each control connection
+// the tether says each name that it holds, so a change that came with no
+// control connection, also before a restart, reaches the tether at the next.
+// The tether of a new task connects to the Linker at its start, and the Linker
+// gives it the ends there, before the task runs. A Linker that starts later
+// listens for the tether and connects once to its control socket. It connects
+// there again when a control connection ends, but for a tether of another
+// version, which it leaves. It waits in no send to a tether. The Linker hands
+// over one open connection for each connection of the task:
 //
 //   - to a service that reads the first line, after the Linker wrote the line:
 //     the Linker then reads no byte of it, and keeps a copy;
@@ -35,7 +38,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -81,11 +83,24 @@ const (
 	recordDone    = 4
 	recordGone    = 5
 
-	recordOpen  = 1
-	recordHave  = 2
-	recordStart = 3
-	recordKept  = 4
+	recordOpen          = 1
+	recordHave          = 2
+	recordStart         = 3
+	recordKept          = 4
+	recordHeld          = 5
+	recordTetherVersion = 6
 )
+
+// maxHeldNames is the most names that a tether holds: MAX_NAMES of
+// tether/src/calls.rs.
+const maxHeldNames = 256
+
+// sendWait is the bound of one send to a tether.
+const sendWait = time.Second
+
+// errOtherVersion is the end of a control connection of a tether that says
+// another version than callsVersion.
+var errOtherVersion = errors.New("the tether speaks another version")
 
 // reconnectPause is the least time between two connections of a Linker to the
 // control socket of one tether.
@@ -124,7 +139,11 @@ type taskCalls struct {
 	// guards it then.
 	ln *net.UnixListener
 
-	// mu guards what follows, and each write of control.
+	// sending is held for one write of control, whose deadline is that
+	// write's.
+	sending sync.Mutex
+
+	// mu guards what follows.
 	mu      sync.Mutex
 	control *net.UnixConn
 	// copies holds, by the cookie of its socket, the Linker's copy of each
@@ -137,15 +156,14 @@ type taskCalls struct {
 	// serves itself.
 	relays  map[string]selfServed
 	stopped bool
-	// synced says that the tether of control has the socket of each name that
-	// it asked for, so that a new one can follow.
-	synced bool
-	// changed wakes follow after a change of the held names, and dirty says
-	// that the sockets have not followed the last one. followed closes when
-	// follow returns. names is held while the sockets of the names change.
+	// holds holds each name whose listening end the tether of control has. It
+	// is nil until that tether has said its names, or has its sockets.
+	holds map[string]bool
+	// changed wakes follow after a change of the held names, or of holds.
+	// followed closes when follow returns. names is held while the sockets of
+	// the names change.
 	changed  chan struct{}
 	followed chan struct{}
-	dirty    atomic.Bool
 	names    sync.Mutex
 }
 
@@ -366,7 +384,6 @@ func (l *Linker) namesChangedLocked() {
 
 // change wakes follow. It does not wait.
 func (t *taskCalls) change() {
-	t.dirty.Store(true)
 	select {
 	case t.changed <- struct{}{}:
 	default:
@@ -389,17 +406,20 @@ func (t *taskCalls) follow() {
 
 // reconcile cuts each connection that the Linker handed to a server that its
 // name leads to no more. It removes the socket of each name that the task holds
-// no more, and ends the connections that it serves for it. It makes the socket
-// of each new name when the tether can take it, and else does that at the next
-// control connection.
+// no more, and ends the connections that it serves for it. When the tether of
+// the control connection has said what it holds, it tells the tether to drop
+// each name that the task holds no more, and makes the socket of each name that
+// the tether or the directory lacks.
 func (t *taskCalls) reconcile() {
 	t.names.Lock()
 	defer t.names.Unlock()
-	t.dirty.Store(false)
 	t.mu.Lock()
-	control, synced := t.control, t.synced
+	control, holds := t.control, maps.Clone(t.holds)
 	copies := slices.Collect(maps.Values(t.copies))
 	t.mu.Unlock()
+	if t.l.reconciling != nil {
+		t.l.reconciling()
+	}
 	for _, h := range copies {
 		if h.record.Server != "" && !t.leads(h.record) {
 			t.cut(h)
@@ -425,16 +445,23 @@ func (t *taskCalls) reconcile() {
 		if ok {
 			r.close()
 		}
-		// A tether that does not take this holds a socket that has no file.
-		t.send(control, append([]byte{recordGone}, name...), -1)
 	}
-	for name := range held {
-		if have[name] {
+	// The tether's word of what it holds wakes follow again.
+	if holds == nil {
+		return
+	}
+	for name := range holds {
+		if held[name] {
 			continue
 		}
-		if !synced {
-			t.dirty.Store(true)
+		if t.send(control, append([]byte{recordGone}, name...), -1) != nil {
 			return
+		}
+		delete(holds, name)
+	}
+	for name := range held {
+		if holds[name] && have[name] {
+			continue
 		}
 		fd, err := listenName(dir, name)
 		if err != nil {
@@ -445,10 +472,15 @@ func (t *taskCalls) reconcile() {
 		unix.Close(fd)
 		if err != nil {
 			os.Remove(filepath.Join(dir, name+".sock"))
-			t.dirty.Store(true)
 			return
 		}
+		holds[name] = true
 	}
+	t.mu.Lock()
+	if t.control == control {
+		t.holds = holds
+	}
+	t.mu.Unlock()
 }
 
 // socketNames returns the name of each socket below dir, the directory of the
@@ -466,15 +498,13 @@ func socketNames(dir string) map[string]bool {
 	return names
 }
 
-// tetherHasSockets records that the tether of control has its sockets, and
-// lets follow do what waited for that.
-func (t *taskCalls) tetherHasSockets() {
+// tetherHolds records the names that the tether of the control connection
+// holds, and has follow bring them into line with the realm's.
+func (t *taskCalls) tetherHolds(names map[string]bool) {
 	t.mu.Lock()
-	t.synced = true
+	t.holds = names
 	t.mu.Unlock()
-	if t.dirty.Load() {
-		t.change()
-	}
+	t.change()
 }
 
 // drop forgets each copy, after it cuts each connection when cut is set. A
@@ -507,8 +537,9 @@ func (t *taskCalls) end(h *handed, stated bool) {
 }
 
 // run serves this Linker's connections with the tether, one at a time. When a
-// connection ends and the task lives, it connects to the tether again, once for
-// each end, and no more often than once in reconnectPause.
+// connection ends, it connects to the tether again, once for each end, and no
+// more often than once in reconnectPause, until the task's calls stop. It
+// leaves a tether of another version, whose task keeps its one socket.
 func (t *taskCalls) run() {
 	defer close(t.done)
 	control, err := t.connect()
@@ -519,17 +550,15 @@ func (t *taskCalls) run() {
 		if t.ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, errOtherVersion) {
+			t.l.log.Warn("a tether speaks another version, and the Linker leaves it", slog.String("realm", t.c.id))
+			return
+		}
 		t.l.log.Warn("the connection to a tether ended", slog.String("realm", t.c.id), slog.Any("error", err))
 		select {
 		case <-t.ctx.Done():
 			return
 		case <-time.After(time.Until(began.Add(reconnectPause))):
-		}
-		t.l.mu.Lock()
-		ended := t.c.ended
-		t.l.mu.Unlock()
-		if ended {
-			return
 		}
 		control, err = t.dial()
 	}
@@ -595,15 +624,16 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
-		t.control, t.synced = nil, false
+		t.control, t.holds = nil, nil
 		t.mu.Unlock()
 	}()
 	version := binary.BigEndian.AppendUint32([]byte{recordVersion}, callsVersion)
 	if err := t.send(control, version, -1); err != nil {
 		return err
 	}
-	// The sockets go to a tether that asks for them, once.
-	given := false
+	// The sockets go to a tether that asks for them, once. said holds each
+	// name that the tether says it holds.
+	given, said := false, map[string]bool{}
 	buf := make([]byte, 512)
 	oob := make([]byte, unix.CmsgSpace(4))
 	for {
@@ -619,16 +649,25 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 		}
 		if n == 1 && buf[0] == recordStart && fd < 0 && !given {
 			given = true
-			if err := t.give(control); err != nil {
+			names, err := t.give(control)
+			if err != nil {
 				return err
 			}
-			t.tetherHasSockets()
+			maps.Copy(names, said)
+			t.tetherHolds(names)
 			continue
 		}
 		if n == 1 && buf[0] == recordKept && fd < 0 {
 			t.kept(before)
-			t.tetherHasSockets()
+			t.tetherHolds(maps.Clone(said))
 			continue
+		}
+		if n > 1 && buf[0] == recordHeld && fd < 0 && len(said) < maxHeldNames {
+			said[string(buf[1:n])] = true
+			continue
+		}
+		if n == 5 && buf[0] == recordTetherVersion && fd < 0 && binary.BigEndian.Uint32(buf[1:5]) != callsVersion {
+			return errOtherVersion
 		}
 		if n < 5 {
 			if fd >= 0 {
@@ -653,11 +692,13 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 
 // give makes the socket of each name that the task's realm holds, and hands the
 // tether its listening end. A socket that was there under a name is replaced:
-// the tether that asks holds none. A name with no socket is left out.
-func (t *taskCalls) give(control *net.UnixConn) error {
+// the tether that asks takes the new end. A name with no socket is left out. It
+// returns the names that it gave.
+func (t *taskCalls) give(control *net.UnixConn) (map[string]bool, error) {
 	t.names.Lock()
 	defer t.names.Unlock()
 	dir := filepath.Join(t.c.dir, callName)
+	given := map[string]bool{}
 	for _, name := range t.c.held.load().names {
 		if len(name) > maxCallName {
 			t.l.log.Warn("a name is too long for a socket of its own", slog.String("realm", t.c.id), slog.String("service", name))
@@ -671,10 +712,11 @@ func (t *taskCalls) give(control *net.UnixConn) error {
 		err = t.send(control, append([]byte{recordName}, name...), fd)
 		unix.Close(fd)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		given[name] = true
 	}
-	return t.send(control, []byte{recordDone}, -1)
+	return given, t.send(control, []byte{recordDone}, -1)
 }
 
 // listenName makes the socket NAME.sock of name below dir, with a directory for
@@ -732,18 +774,29 @@ func listenName(dir, name string) (int, error) {
 }
 
 // send writes one record to the tether on control, with fd when it is not
-// negative. A control connection that has ended takes none.
+// negative. A control connection that has ended takes none, and one that does
+// not take the record within sendWait ends. It holds no lock that stopCalls
+// takes, whose close of control ends the wait.
 func (t *taskCalls) send(control *net.UnixConn, record []byte, fd int) error {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.control != control || control == nil {
+	current := control != nil && t.control == control
+	t.mu.Unlock()
+	if !current {
 		return net.ErrClosed
 	}
 	var oob []byte
 	if fd >= 0 {
 		oob = unix.UnixRights(fd)
 	}
-	_, _, err := t.control.WriteMsgUnix(record, oob, nil)
+	t.sending.Lock()
+	defer t.sending.Unlock()
+	err := control.SetWriteDeadline(time.Now().Add(sendWait))
+	if err == nil {
+		_, _, err = control.WriteMsgUnix(record, oob, nil)
+	}
+	if err != nil {
+		control.Close()
+	}
 	return err
 }
 

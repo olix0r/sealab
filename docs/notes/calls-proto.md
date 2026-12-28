@@ -17,7 +17,8 @@ No run with systemd and podman has taken the measures below.
 - `sealab linker --calls` turns the road on.
 - A Linker without `--calls` connects to no tether.
   So a task that started with it starts again: its sockets of names lead nowhere.
-- Each control connection starts with the Linker's word of its version, and a tether ends a connection of another version.
+- Each control connection starts with the Linker's word of its version.
+  A tether of another version answers with its own and ends the connection, and the Linker leaves that tether.
 - A task of a tether with no control connection has `sealab.sock` alone, so the first install of the road starts no task again.
 - The Linker makes one socket for each name, below `/run/sealab/call`, and hands the tether its listening end.
 - A name that comes while the task runs has its socket then.
@@ -27,6 +28,11 @@ No run with systemd and podman has taken the measures below.
 - The tether connects to the Linker at its start, before the runtime, and takes the ends there, so each socket is in place before the task's first process runs.
 - The tether also listens at a control socket, where a Linker that starts later connects once, and connects again when a control connection ends, no more often than once in a second.
 - A tether with no Linker at its start tries its connect again for 10 seconds, takes a Linker that connects to its control socket in that time, and then fails the start.
+- At each control connection the tether says each name that it holds.
+  The Linker then makes each socket that the realm holds and the tether lacks, and tells the tether to drop each that the realm has lost.
+- The tether waits in no send, and holds at most one unsent record for each connection of its task.
+  A connection of the task that has no connection from the Linker within 10 seconds ends.
+- A send of the Linker that does not go within a second ends the control connection.
 - The Linker keeps the record of each open connection beside the control sockets, with the cookie and the peer of its socket.
   It ends each record that the tether gives no copy of.
 - A name of more than 102 bytes has no socket, because the path of a unix socket holds at most 107 bytes.

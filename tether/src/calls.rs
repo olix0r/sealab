@@ -5,7 +5,8 @@
 //! `SEALAB_TETHER_LINKER`, the tether connects to the Linker at that path at
 //! its start, before the runtime, and takes the ends there. While the task
 //! runs, the Linker hands it the end of a name that comes, and says when a
-//! name goes. With
+//! name goes. To each Linker the tether says first each name that it holds.
+//! With
 //! `SEALAB_TETHER_CALLS`, it listens at that path, in a directory that no task
 //! mounts: a later Linker connects there, and so does the Linker of a start
 //! that found none, while the tether tries its own connect again. To a later
@@ -13,6 +14,10 @@
 //! the name, takes one open connection back, and copies bytes both ways. It
 //! reads no byte of a call. After its start it connects to nothing, and it
 //! makes no socket.
+//!
+//! The tether waits in no send, and ends no connection of a Linker for one
+//! that does not go. What it has not said stands in the state of its names and
+//! connections, at most one record for each, and goes when the line takes it.
 //!
 //! The wait of the start is in `Plan::start`. All after it runs in the seat's
 //! one thread, from the seat's `poll`.
@@ -22,12 +27,12 @@
 use crate::sys;
 use crate::wire::{FromLinker, ToLinker, CALLS_VERSION, MAX_CALL_NAME};
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long a new connection of the task waits while no Linker is connected,
-/// and how long a start waits for the sockets.
+/// How long a new connection of the task waits for the connection that the
+/// Linker gives, and how long a start waits for the sockets.
 const LINKER_WAIT: Duration = Duration::from_secs(10);
 
 /// The time between two tries of a start to connect to its Linker.
@@ -121,12 +126,21 @@ struct Conn {
     task: OwnedFd,
     /// The connection that the Linker gave.
     far: Option<OwnedFd>,
-    /// The Linker that has been asked, by its count.
-    asked: u32,
-    /// Since when no Linker has been there for this connection.
-    alone: Instant,
+    /// The Linker that knows of this connection, by its count: it has the
+    /// `Open` or the `Have` of it.
+    told: u32,
+    /// When the task opened the connection.
+    since: Instant,
     up: Half,
     down: Half,
+}
+
+/// The socket of one name.
+struct Name {
+    name: String,
+    listener: OwnedFd,
+    /// The Linker that knows that the tether holds it.
+    told: u32,
 }
 
 /// What a descriptor of the `poll` is.
@@ -146,9 +160,13 @@ pub struct Calls {
     greeted: bool,
     /// A Linker has given each socket of the start.
     ready: bool,
-    /// Counts the Linkers, from 1. A connection that has asked none holds 0.
+    /// Counts the Linkers, from 1. What no Linker knows of holds 0.
     linkers: u32,
-    names: Vec<(String, OwnedFd)>,
+    /// The Linker that has the `Start` or the `Kept` of this tether.
+    told_end: u32,
+    /// A record waits for the line to take it.
+    full: bool,
+    names: Vec<Name>,
     conns: Vec<Conn>,
     next: u32,
     slots: Vec<Slot>,
@@ -196,6 +214,8 @@ impl Plan {
             greeted: false,
             ready: false,
             linkers: 1,
+            told_end: 0,
+            full: false,
             names: Vec::new(),
             conns: Vec::new(),
             next: 1,
@@ -251,11 +271,12 @@ impl Calls {
         };
         add(&self.control, libc::POLLIN, Slot::Control);
         if let Some(linker) = &self.linker {
-            add(linker, libc::POLLIN, Slot::Linker);
+            let room = if self.full { libc::POLLOUT } else { 0 };
+            add(linker, libc::POLLIN | room, Slot::Linker);
         }
         if self.conns.len() < MAX_CONNS {
-            for (at, (_, listener)) in self.names.iter().enumerate() {
-                add(listener, libc::POLLIN, Slot::Name(at));
+            for (at, name) in self.names.iter().enumerate() {
+                add(&name.listener, libc::POLLIN, Slot::Name(at));
             }
         }
         for (at, conn) in self.conns.iter().enumerate() {
@@ -269,13 +290,10 @@ impl Calls {
         }
     }
 
-    /// The time until which a connection waits for a Linker, when one does.
+    /// The time until which a connection waits for the Linker, when one does.
     pub fn deadline(&self) -> Option<Instant> {
-        if self.greeted {
-            return None;
-        }
         let waiting = self.conns.iter().filter(|conn| conn.far.is_none());
-        waiting.map(|conn| conn.alone + LINKER_WAIT).min()
+        waiting.map(|conn| conn.since + LINKER_WAIT).min()
     }
 
     /// Takes what has come, by the events of the descriptors that `watch`
@@ -323,15 +341,13 @@ impl Calls {
         for at in accepts {
             self.take(at);
         }
-        self.ask();
+        self.tell();
     }
 
-    /// Ends each connection that has waited too long for a Linker.
+    /// Ends each connection that has waited too long for the Linker.
     pub fn expire(&mut self, now: Instant) {
-        if !self.greeted {
-            self.conns
-                .retain(|conn| conn.far.is_some() || now < conn.alone + LINKER_WAIT);
-        }
+        self.conns
+            .retain(|conn| conn.far.is_some() || now < conn.since + LINKER_WAIT);
     }
 
     /// Takes a Linker that connects. It takes the place of one before.
@@ -348,13 +364,9 @@ impl Calls {
     }
 
     fn lose(&mut self) {
-        if self.linker.take().is_some() && self.greeted {
-            let now = Instant::now();
-            for conn in &mut self.conns {
-                conn.alone = now;
-            }
-        }
+        self.linker = None;
         self.greeted = false;
+        self.full = false;
     }
 
     /// Reads the records of the Linker.
@@ -370,7 +382,20 @@ impl Calls {
                 return self.lose();
             }
             match FromLinker::decode(&buf[..length]) {
-                Ok(FromLinker::Version { version }) if version == CALLS_VERSION => self.greet(),
+                Ok(FromLinker::Version { version }) if version == CALLS_VERSION => {
+                    self.greeted = true;
+                    self.tell();
+                }
+                // A Linker of another version learns this one, and leaves the
+                // tether.
+                Ok(FromLinker::Version { .. }) => {
+                    let version = ToLinker::Version {
+                        version: CALLS_VERSION,
+                    };
+                    let _ = sys::send_now_with(linker.as_fd(), &version.encode(), &[]);
+                    say("the Linker speaks another version");
+                    return self.lose();
+                }
                 Ok(FromLinker::Name { name }) if self.greeted && passed.len() == 1 => {
                     if let Some(listener) = passed.pop() {
                         self.hold(name, listener);
@@ -380,8 +405,15 @@ impl Calls {
                 Ok(FromLinker::Gone { name }) if self.greeted => self.release(&name),
                 Ok(FromLinker::Conn { id }) if self.greeted && passed.len() == 1 => {
                     let conn = self.conns.iter_mut().find(|conn| conn.id == id);
-                    if let Some(conn) = conn.filter(|conn| conn.far.is_none()) {
-                        conn.far = passed.pop();
+                    match conn.filter(|conn| conn.far.is_none()) {
+                        Some(conn) => conn.far = passed.pop(),
+                        // The connection of the task has ended. The Linker's
+                        // copy holds this one open until a shutdown.
+                        None => {
+                            if let Some(far) = passed.pop() {
+                                sys::shutdown(far.as_fd(), libc::SHUT_RDWR);
+                            }
+                        }
                     }
                 }
                 _ => {
@@ -392,51 +424,28 @@ impl Calls {
         }
     }
 
-    /// Asks a Linker that has said its version for the sockets of a start, or
-    /// hands it a copy of each open connection and says that it has each.
-    fn greet(&mut self) {
-        self.greeted = true;
-        let Some(linker) = &self.linker else {
-            return;
-        };
-        // Before the sockets have come, the task has no connection.
-        if !self.ready {
-            if sys::send_now_with(linker.as_fd(), &ToLinker::Start.encode(), &[]).is_err() {
-                self.lose();
-            }
-            return;
-        }
-        for conn in &self.conns {
-            if let Some(far) = &conn.far {
-                let record = ToLinker::Have {
-                    id: conn.id,
-                    name: conn.name.clone(),
-                };
-                if sys::send_now_with(linker.as_fd(), &record.encode(), &[far.as_fd()]).is_err() {
-                    return self.lose();
-                }
-            }
-        }
-        if sys::send_now_with(linker.as_fd(), &ToLinker::Kept.encode(), &[]).is_err() {
-            self.lose();
-        }
-    }
-
     /// Holds the listening end of the socket of `name`. A newer end takes the
     /// place of one before: a Linker that takes over a start makes each socket
     /// anew, and the file leads to the newest.
     fn hold(&mut self, name: String, listener: OwnedFd) {
-        if let Some((_, held)) = self.names.iter_mut().find(|(held, _)| *held == name) {
-            *held = listener;
+        // The Linker that gives it knows of it.
+        let told = self.linkers;
+        if let Some(held) = self.names.iter_mut().find(|held| held.name == name) {
+            held.listener = listener;
+            held.told = told;
         } else if self.names.len() < MAX_NAMES {
-            self.names.push((name, listener));
+            self.names.push(Name {
+                name,
+                listener,
+                told,
+            });
         }
     }
 
     /// Closes the listening end of the socket of `name`, and each connection
     /// that waits for the Linker. The Linker ends each one that it handed.
     fn release(&mut self, name: &str) {
-        self.names.retain(|(held, _)| held != name);
+        self.names.retain(|held| held.name != name);
         self.conns
             .retain(|conn| conn.name != name || conn.far.is_some());
     }
@@ -447,7 +456,7 @@ impl Calls {
             return;
         }
         // A record of the Linker in the same turn can have taken a name.
-        let Some((name, listener)) = self.names.get(at) else {
+        let Some(Name { name, listener, .. }) = self.names.get(at) else {
             return;
         };
         match sys::accept(listener.as_fd()) {
@@ -457,8 +466,8 @@ impl Calls {
                     name: name.clone(),
                     task,
                     far: None,
-                    asked: 0,
-                    alone: Instant::now(),
+                    told: 0,
+                    since: Instant::now(),
                     up: Half::default(),
                     down: Half::default(),
                 });
@@ -469,25 +478,63 @@ impl Calls {
         }
     }
 
-    /// Asks the Linker for each connection that it has not been asked for.
-    fn ask(&mut self) {
+    /// Sends a Linker that has said its version what it does not know of, as
+    /// far as the line takes it: each name, a copy of each open connection,
+    /// the end of those or the request for the sockets of a start, and each
+    /// connection that waits.
+    fn tell(&mut self) {
+        self.full = false;
         if !self.greeted {
             return;
         }
         let Some(linker) = &self.linker else {
             return;
         };
-        for conn in &mut self.conns {
-            if conn.far.is_none() && conn.asked != self.linkers {
-                let record = ToLinker::Open {
-                    id: conn.id,
-                    name: conn.name.clone(),
-                };
-                if sys::send_now_with(linker.as_fd(), &record.encode(), &[]).is_err() {
-                    return self.lose();
-                }
-                conn.asked = self.linkers;
+        let linkers = self.linkers;
+        // A record that does not go stays untold. A connection that is broken
+        // is one that `hear` finds ended.
+        let mut send = |record: ToLinker, pass: &[BorrowedFd<'_>]| {
+            let sent = sys::send_now_with(linker.as_fd(), &record.encode(), pass);
+            if let Err(error) = &sent {
+                self.full = error.kind() == io::ErrorKind::WouldBlock;
             }
+            sent.is_ok()
+        };
+        for held in self.names.iter_mut().filter(|held| held.told != linkers) {
+            let name = held.name.clone();
+            if !send(ToLinker::Held { name }, &[]) {
+                return;
+            }
+            held.told = linkers;
+        }
+        for conn in self.conns.iter_mut().filter(|conn| conn.told != linkers) {
+            let Some(far) = &conn.far else {
+                continue;
+            };
+            let (id, name) = (conn.id, conn.name.clone());
+            if !send(ToLinker::Have { id, name }, &[far.as_fd()]) {
+                return;
+            }
+            conn.told = linkers;
+        }
+        if self.told_end != linkers {
+            // Before the sockets have come, the task has no connection.
+            let record = if self.ready {
+                ToLinker::Kept
+            } else {
+                ToLinker::Start
+            };
+            if !send(record, &[]) {
+                return;
+            }
+            self.told_end = linkers;
+        }
+        for conn in self.conns.iter_mut().filter(|conn| conn.told != linkers) {
+            let (id, name) = (conn.id, conn.name.clone());
+            if !send(ToLinker::Open { id, name }, &[]) {
+                return;
+            }
+            conn.told = linkers;
         }
     }
 }

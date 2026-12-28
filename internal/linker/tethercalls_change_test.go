@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -107,7 +109,23 @@ func TestWithTheSwitchOffATaskHasNoSocketOfItsCallsThroughTheTether(t *testing.T
 	f.fr.mu.Unlock()
 	root := rootCaller(f.l)
 	newNamed(t, root, `{"name":"svc","bind":{"/`+serviceA+`":"/`+serviceA+`"}}`)
-	before := recordSockets(t)
+	// A socket of records that is not of the task is no concern of this test.
+	other, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: filepath.Join(sockets, "probe"), Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := recordSockets(t, sockets, f.dir); n != 1 {
+		t.Fatalf("the sockets of records below the Linker's directories are %d, want the probe", n)
+	}
+	ln.Close()
+	t.Cleanup(func() {
+		unix.Close(other[0])
+		unix.Close(other[1])
+	})
 	task := spawnIn(t, root, `{"realm":"svc","image":"img"}`)
 	check := func(when string) {
 		t.Helper()
@@ -120,8 +138,8 @@ func TestWithTheSwitchOffATaskHasNoSocketOfItsCallsThroughTheTether(t *testing.T
 		if _, err := os.Stat(filepath.Join(f.dir, task, callName)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s: the task has a directory of sockets: %v", when, err)
 		}
-		if n := recordSockets(t); n != before {
-			t.Errorf("%s: the host has %d sockets of records, and had %d before the task", when, n, before)
+		if n := recordSockets(t, sockets, f.dir); n != 0 {
+			t.Errorf("%s: the task has %d sockets of records", when, n)
 		}
 	}
 	check("at the start")
@@ -129,17 +147,19 @@ func TestWithTheSwitchOffATaskHasNoSocketOfItsCallsThroughTheTether(t *testing.T
 	check("after a restart")
 }
 
-// recordSockets counts the unix sockets of records, SOCK_SEQPACKET, that the
-// network namespace holds: a control socket is one, and each end of a control
-// connection. The seat lets no one read its descriptors.
-func recordSockets(t *testing.T) (n int) {
+// recordSockets counts the unix sockets of records, SOCK_SEQPACKET, with a
+// path below one of dirs, which are the Linker's own: a control socket is one,
+// and each accepted end of a control connection. The seat lets no one read its
+// descriptors.
+func recordSockets(t *testing.T, dirs ...string) (n int) {
 	t.Helper()
 	data, err := os.ReadFile("/proc/net/unix")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if f := strings.Fields(line); len(f) > 6 && f[4] == "0005" {
+		f := strings.Fields(line)
+		if len(f) == 8 && f[4] == "0005" && slices.ContainsFunc(dirs, func(dir string) bool { return strings.HasPrefix(f[7], dir+"/") }) {
 			n++
 		}
 	}
@@ -650,4 +670,106 @@ func TestALinkerSpeaksWithNoTetherBeforeEachRecordIsRestoredThroughTheTether(t *
 		t.Errorf("the restore restored %d records", restored)
 	}
 	eventually(t, "the calls of the task after the restore", func() bool { return callsOf(x.l, x.task) != nil })
+}
+
+// A Linker that starts again tells each tether the names that the realm holds
+// now: a name that came has its socket, and a name that went has none.
+func TestARestartedLinkerFollowsTheNamesThatChangedThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, map[string]string{"/drop": "/" + serviceA})
+	x.socket(t, "drop")
+	id := svcID(t, x)
+	if err := x.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := readRecordMap(t, x.l, id)
+	bound := rec["services"].(map[string]any)
+	bound["late"] = bound["drop"]
+	delete(bound, "drop")
+	writeRecordMap(t, x.l, id, rec)
+	x.l = relink(t, x.fr, x.l, x.config)
+	dir := filepath.Join(x.dir, x.task, callName)
+	eventually(t, "the socket of the name that came", func() bool { return !isGone(filepath.Join(dir, "late.sock")) })
+	eventually(t, "no socket of the name that went", func() bool { return isGone(filepath.Join(dir, "drop.sock")) })
+	if got := mustCall(t, socketCaller(filepath.Join(dir, "late.sock")), "POST", "/Echo", `{"a":1}`); got.status != http.StatusOK {
+		t.Errorf("the new name's socket answers %d %s", got.status, got.body)
+	}
+}
+
+// A Linker that closes stops its part in each task's calls while it still
+// holds the realms: a change of names that it takes then cuts no connection.
+func TestALinkerThatClosesCutsNoConnectionThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	_, body := ask(t, x.socket(t, "model"), "/Messages")
+	x.waitRecords(t, 1)
+	c := callsOf(x.l, x.task)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				c.change()
+			}
+		}
+	}()
+	x.restart(t, nil)
+	close(stop)
+	<-stopped
+	close(x.rest)
+	rest, err := io.ReadAll(body)
+	if err != nil || !strings.HasSuffix(string(rest), "data: {\"type\":\"message_stop\"}\n\n") {
+		t.Errorf("after the restart the stream ends with %q, %v", rest, err)
+	}
+}
+
+// A task can hold more connections than the line of a control connection, about
+// 278 records. Its tether hands each to a Linker that starts again, also when
+// the Linker does not read for a time.
+func TestATaskWithMoreConnectionsThanTheLineHoldsOutlivesARestartThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil, func(c *Config) { c.MaxConnections = 1000 })
+	socket, idle := x.socket(t, "model"), x.socket(t, serviceA)
+	// The tether gives its copies in the order of the task's connections.
+	_, first := ask(t, socket, "/Messages")
+	for range 400 {
+		var conn net.Conn
+		// The queue of the socket can be full for a moment.
+		eventually(t, "a connection", func() bool {
+			var err error
+			conn, err = net.Dial("unix", idle)
+			return err == nil
+		})
+		t.Cleanup(func() { conn.Close() })
+	}
+	_, last := ask(t, socket, "/Messages")
+	x.waitRecords(t, 2)
+	// The next Linker waits at the first copy of a connection to a service,
+	// which it counts, while the tether gives the rest.
+	var once sync.Once
+	if err := x.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	x.l = relink(t, x.fr, x.l, func(c *Config) {
+		x.config(c)
+		c.restored = func(l *Linker, _ string) {
+			once.Do(func() {
+				l.serveCalls.mu.Lock()
+				time.AfterFunc(time.Second, l.serveCalls.mu.Unlock)
+			})
+		}
+	})
+	eventually(t, "the copies of the two connections", func() bool { return copiesOf(x.l, x.task) == 2 })
+	close(x.rest)
+	for _, r := range []*bufio.Reader{first, last} {
+		if rest, err := io.ReadAll(r); err != nil || !strings.HasSuffix(string(rest), "data: {\"type\":\"message_stop\"}\n\n") {
+			t.Errorf("after the restart a stream ends with %q, %v", rest, err)
+		}
+	}
+	if got := mustCall(t, socketCaller(idle), "POST", "/Echo", `{"a":1}`); got.status != http.StatusOK {
+		t.Errorf("a new connection answers %d %s", got.status, got.body)
+	}
+	if n := strings.Count(x.log.String(), "the connection to a tether ended"); n != 0 {
+		t.Errorf("the connection to the tether ended %d times", n)
+	}
 }

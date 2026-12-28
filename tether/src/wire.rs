@@ -666,6 +666,10 @@ pub enum ToLinker {
     Start,
     /// A `Have` of each open connection has come before this record.
     Kept,
+    /// The tether holds the listening end of the socket of `name`.
+    Held { name: String },
+    /// The tether speaks `version`, and not the one that the Linker said.
+    Version { version: u32 },
 }
 
 /// A name of a socket: parts of letters, digits, `.`, `_` and `-`, with `/`
@@ -716,6 +720,8 @@ impl ToLinker {
             ToLinker::Have { id, name } => (2, id, name),
             ToLinker::Start => return vec![3],
             ToLinker::Kept => return vec![4],
+            ToLinker::Held { name } => return [&[5], name.as_bytes()].concat(),
+            ToLinker::Version { version } => return [&[6][..], &version.to_be_bytes()].concat(),
         };
         let mut out = vec![kind];
         out.extend_from_slice(&id.to_be_bytes());
