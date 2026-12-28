@@ -1,7 +1,7 @@
 //! The end of a stream, in one file of a bounded size.
 //!
 //! The file only grows, and its size is the count of the bytes that it took.
-//! `Tail` frees the whole blocks before the last BYTES bytes, so those stand at
+//! `Tail` frees the whole blocks before the last `keep` bytes, so those stand at
 //! their own places, and `SEEK_DATA` from 0 finds where they start. A reader
 //! needs no index. A log that renames or truncates its file has a moment in
 //! which it can lose the end of a stream, so this one does neither.
@@ -15,7 +15,7 @@ use crate::sys;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// The least and the most bytes that a file keeps.
@@ -99,9 +99,9 @@ impl Log {
     }
 }
 
-/// Opens a file for appending, and makes it for its owner alone.
-pub fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
-    options.append(true).mode(0o600).open(path)
+/// Opens a file for appending. It makes no file: the path must exist.
+pub fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new().append(true).open(path)
 }
 
 /// Says on standard error what failed, the first time alone. Standard error
@@ -178,6 +178,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
     use std::path::PathBuf;
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -197,7 +198,12 @@ mod tests {
     /// Takes `input` in reads of `CHUNK` into the file at `path`, and gives what
     /// the tail says.
     fn take(path: &Path, bytes: u64, punch: Punch, input: &[u8]) -> String {
-        let file = open(OpenOptions::new().create(true), path).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .unwrap();
+        let file = open(path).unwrap();
         let mut errors = Vec::new();
         let mut tail = Tail::new(file, path, bytes, punch, &mut errors);
         for read in input.chunks(CHUNK) {
@@ -278,7 +284,7 @@ mod tests {
             got[..length].to_vec()
         };
         let mut first = reader();
-        let file = open(&mut OpenOptions::new(), &path).unwrap();
+        let file = open(&path).unwrap();
         let mut errors = Vec::new();
         let mut tail = Tail::new(file, &path, BYTES, sys::punch_hole, &mut errors);
         tail.take(b"first", &mut errors);

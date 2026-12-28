@@ -294,8 +294,7 @@ fn keep(name: &str) -> Result<u64, String> {
 }
 
 fn open(path: &Path) -> Result<File, String> {
-    log::open(&mut OpenOptions::new(), path)
-        .map_err(|error| format!("cannot open {}: {error}", path.display()))
+    log::open(path).map_err(|error| format!("cannot open {}: {error}", path.display()))
 }
 
 /// The variables of the network: all four, or none.
