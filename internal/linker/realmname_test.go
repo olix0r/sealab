@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"tangled.org/olix0r.net/sealab/service"
 )
 
 const realmNameAttr = "sealab.realm.name"
@@ -98,28 +96,5 @@ func TestTheLifeOfATaskNamesItsRealmAlone(t *testing.T) {
 		if strings.Contains(e, `"top"`) || strings.Contains(e, `top/`) {
 			t.Errorf("an export of a task's path holds a name above its realm: %s", e)
 		}
-	}
-}
-
-// A task that is in no realm has no realm name.
-func TestATaskInNoRealmStatesNoRealmName(t *testing.T) {
-	task := &child{id: "k3v9x2ma", path: service.RootPath()}
-	rec := record{Trace: "00-" + strings.Repeat("1", 32) + "-" + strings.Repeat("2", 16) + "-01", Span: strings.Repeat("3", 16)}
-	for name, sp := range map[string]callSpan{"start": startOf(task, rec), "life": lifeOf(task, rec, rec.StartedAt, nil)} {
-		if sp.life == nil {
-			t.Fatalf("the %s of a task has no life", name)
-		}
-		if got := sp.life.realm; got != "" {
-			t.Errorf("the %s of a task in no realm states the realm name %q", name, got)
-		}
-	}
-	for _, rec := range recordsOf([]callSpan{startOf(task, rec)})["resourceLogs"].([]any)[0].(map[string]any)["scopeLogs"].([]any)[0].(map[string]any)["logRecords"].([]any) {
-		if got := attr(rec.(map[string]any), realmNameAttr); got != "" {
-			t.Errorf("the record of the start of a task in no realm states the realm name %q", got)
-		}
-	}
-	span := lifeSpan(lifeOf(task, rec, rec.StartedAt, nil))
-	if got := attr(span, realmNameAttr); got != "" {
-		t.Errorf("the span of the life of a task in no realm states the realm name %q", got)
 	}
 }

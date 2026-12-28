@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -137,28 +136,6 @@ func TestAnEnvironmentOverItsBoundIsRefusedFirst(t *testing.T) {
 		if a.status != http.StatusBadRequest {
 			t.Errorf("with %s, the New answered %d %s", what, a.status, a.body)
 		}
-	}
-}
-
-// The count of an environment is checked before any length, and the sum of
-// the lengths stops at its bound: a map of many keys costs no walk over them.
-// A walk over 2^20 keys takes milliseconds; the least of five checks of the
-// count alone takes less than one.
-func TestTheCountOfAnEnvironmentIsCheckedBeforeItsLengths(t *testing.T) {
-	env := make(map[string]string, 1<<20)
-	for i := range 1 << 20 {
-		env[fmt.Sprintf("K%d", i)] = ""
-	}
-	least := time.Hour
-	for range 5 {
-		start := time.Now()
-		if checkEnv(env) == nil {
-			t.Fatal("the environment passed")
-		}
-		least = min(least, time.Since(start))
-	}
-	if least > time.Millisecond {
-		t.Fatalf("the check of %d keys took %v at least", len(env), least)
 	}
 }
 

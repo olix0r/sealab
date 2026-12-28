@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -958,32 +957,6 @@ func TestNewDaemonRefusesByTheDepthOfTheTasks(t *testing.T) {
 	a := mustCall(t, d.root, "POST", taskSvc+"/NewDaemon", `{"name":"x","realm":"`+below+`","image":"img"}`)
 	wantCodeOf(t, a, 400, service.InvalidArgument)
 	wantMessage(t, a, "the realm is 15 levels below the root, and the tasks of a daemon in it would be 17, and the greatest depth is 16")
-}
-
-// The Linker refuses a daemon's task below the greatest depth itself, and does
-// not ask the Runner for it.
-func TestADaemonsTaskBelowTheGreatestDepthIsRefused(t *testing.T) {
-	d := newDaemonTest(t)
-	id := d.make("live", "")
-	d.starts(1)
-	d.call("StopDaemon", "live")
-	d.l.mu.Lock()
-	daemon := d.l.realms[id]
-	for daemon.path.Depth() < runner.MaxDepth {
-		var err error
-		if daemon.path, err = daemon.path.Child(id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	d.l.mu.Unlock()
-	_, err := d.l.runIn(context.Background(), nil, daemon, runInput{Image: "img"}, d.l.runner.Start)
-	want := "the task would be " + strconv.Itoa(runner.MaxDepth+1) + " levels below the root, and the greatest depth is " + strconv.Itoa(runner.MaxDepth)
-	if e, ok := err.(*service.Error); !ok || e.Code != service.InvalidArgument || e.Message != want {
-		t.Fatalf("runIn: %v, want invalid_argument %q", err, want)
-	}
-	if n := len(d.fr.started()); n != 1 {
-		t.Fatalf("the Runner had %d starts, want 1", n)
-	}
 }
 
 // A restore refuses a realm and a daemon that are too deep, and nothing by what

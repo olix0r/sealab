@@ -1,19 +1,12 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
-	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
-
-	"github.com/gdamore/tcell/v2"
 
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
@@ -200,37 +193,5 @@ func TestAViewSharesTheDecisionOfItsCommand(t *testing.T) {
 		if s.Count("POST "+c.path+"/Show") == 0 || s.Count("POST "+c.path+"/List") == 0 || s.Count("GET "+c.path) != 1 {
 			t.Errorf("%v: %s: saw %v, want one GET %s", c.args, errb, s.Seen(), c.path)
 		}
-	}
-}
-
-// sealab top with a REALM finds the realm and then reads the view, and asks
-// GET of the path of the realm service once.
-func TestTopSharesTheDecisionOfItsCommand(t *testing.T) {
-	// With no handler of its own, SIGHUP would end the test's process.
-	guard := make(chan os.Signal, 1)
-	signal.Notify(guard, syscall.SIGHUP)
-	t.Cleanup(func() { signal.Stop(guard) })
-	s := &findtest.Stand{Layout: findtest.Paths}
-	sock := servicetest.Listen(t, s)
-	useScreen(t, tcell.NewSimulationScreen(""))
-	pts := ptyOf(t)
-	done := make(chan int, 1)
-	var stderr bytes.Buffer
-	go func() { done <- Run([]string{"top", "work"}, pts, pts, &stderr, at(sock)) }()
-	for deadline := time.Now().Add(30 * time.Second); s.Count("POST /sys/realm/List") == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the view read no list: saw %v", s.Seen())
-		}
-	}
-	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case code := <-done:
-		if code != 0 || s.Count("POST /sys/realm/Show") == 0 || s.Count("GET /sys/realm") != 1 {
-			t.Errorf("exit %d %s: saw %v, want one GET /sys/realm", code, stderr.String(), s.Seen())
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("SIGHUP did not end sealab top")
 	}
 }

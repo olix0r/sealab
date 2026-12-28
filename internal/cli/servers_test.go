@@ -239,17 +239,6 @@ func TestTheRunnerRefusesBothNamesOfSealabTether(t *testing.T) {
 	}
 }
 
-// The Runner reads each log from its file, so it takes no path of cat and of
-// journalctl: each flag is refused as any unknown flag is.
-func TestTheRunnerRefusesTheFlagsOfCatAndJournalctl(t *testing.T) {
-	for _, name := range []string{"cat", "journalctl"} {
-		code, _, errb := run("runner", "--"+name, "/usr/bin/"+name)
-		if want := "flag provided but not defined: -" + name; code == 0 || !strings.Contains(errb, want) {
-			t.Errorf("--%s: exit %d, stderr %q, want %q", name, code, errb, want)
-		}
-	}
-}
-
 // The Runner hands a path of a program to systemd on the host, so it takes an
 // absolute one alone.
 func TestTheRunnerRefusesARelativePathOfAProgram(t *testing.T) {

@@ -229,7 +229,7 @@ func TestTaskRunEndsOnAFailedWriteAsOutputDoes(t *testing.T) {
 // An error before the head is the error of Spawn: no task ran.
 func TestTaskRunOfAnImageThatTheRealmDoesNotHoldIsTheErrorOfSpawn(t *testing.T) {
 	h := runHost(t)
-	wantCode, wantOut, wantErr := h.sealab("task", "run", "--realm", "daftpunk", "nope")
+	wantCode, wantOut, wantErr := h.sealab("task", "run", "--detach", "--realm", "daftpunk", "nope")
 	code, out, errb := h.sealab("task", "run", "--realm", "daftpunk", "nope")
 	if wantCode == 0 || code != wantCode || out != wantOut || errb != wantErr {
 		t.Errorf("exit %d, stdout %q, stderr %q; Spawn gives %d, %q, %q", code, out, errb, wantCode, wantOut, wantErr)

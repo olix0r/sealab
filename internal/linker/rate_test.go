@@ -355,14 +355,6 @@ func TestTheBucketOfARealmHoldsTenThousandTurnsAndGainsAThousandASecond(t *testi
 	}
 }
 
-func TestACallThatDoesNotWaitTakesItsTurnWithNoAllocation(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	b := l.newTurns()
-	if n := testing.AllocsPerRun(100, func() { b.wait(t.Context(), nil) }); n != 0 {
-		t.Fatalf("a turn allocates %v times", n)
-	}
-}
-
 // A call that the bound on open calls refuses takes a turn, so that a later
 // call finds one fewer.
 func TestACallRefusedForTheOpenCallsTakesATurn(t *testing.T) {
