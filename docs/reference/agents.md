@@ -192,7 +192,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   Any other exception, and an answer that is not a `dict`, gets `internal` with the message `the endpoint failed`.
   The traceback goes to standard error, and not to the caller.
 - Each connection has its own thread, so calls on different connections run at once, and calls on one connection run one after the other.
-  A connection that waits 30 seconds for a read is closed, so a sender that stalls holds a thread for no longer.
+  A connection that waits 30 seconds for a read is closed, so a connection with no call in progress, and a sender that stalls, hold a thread for no longer.
   The socket listens with a backlog of 256, the most that the Linker allows to be open into one name.
   A call runs in a `span` named for the endpoint, a child of the trace context in the header `traceparent` of the call, else of `TRACEPARENT`.
 - `sealab.caller()` in the function gives the realm path of the caller as a string, the value of `Sealab-Realm` ("A call into a served name" in the contract).
@@ -200,6 +200,13 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - The socket takes a request that the Linker relays, and also a connection that the Linker hands over, whose first line gives the caller and the trace of the task ([calls-proto](../notes/calls-proto.md)).
   On such a connection the line gives `sealab.caller()`, whatever a header `Sealab-Realm` says, each path starts at the endpoint, and a request with no valid `traceparent`, or with two, takes the trace of the line.
   A connection whose first line is not one of sealab gets no answer.
+- The module states no facts, so it says `first_line` in each case.
+  The Linker records a connection that it hands over, and no call on it.
+- On such a connection, a call whose function runs for 15 minutes ends the connection with no answer.
+  The function runs on.
+- On such a connection, the module refuses each path that the Linker's relay refuses, with `not_found` or with status 400.
+- The module refuses a request of HTTP/0.9.
+  The error has the code 400 in its body, because HTTP/0.9 has no status line.
 - On a request that the Linker relays, the module refuses with `invalid_argument` no header `Sealab-Realm`, more than one, or a value that is no realm path, as "What a service does" in the contract asks.
 
 ## The agent image
@@ -729,7 +736,7 @@ A kind has one call or more, and each call is a path of the provider with the en
 A call has the method POST, unless its entry states another.
 A call with a `Part` ends its path in `/`, and the rest of the request's path is an ID: the call reaches the endpoint with the query `Part=ID`, followed by the request's own query.
 An ID that is empty or holds `/` or `..` is no call.
-Every call reaches the realm socket as a POST, whatever its own method.
+Every call goes out as a POST, whatever its own method.
 What is the provider's own is the paths of the calls, the path of the client's warm-up, when it has one, and the form of an error.
 The general parts take these from the entry: they name no provider, and the word of an endpoint in a message is the entry's.
 A further kind is one entry; it needs a handler of its own only when its wire is not a call of a method and a path that an entry states.
@@ -800,7 +807,9 @@ A kind whose client sends no warm-up has none.
    - It has the same name as the first proxy: it leaves the address of the first, and serves the kinds that the first one does not.
    - It has another name than the first proxy: its listen fails, because a call that went to the first proxy would reach the first proxy's service and not the one that this proxy chose.
    A listen that fails follows the rule of the selection: for a kind that is required or whose variable is set it is an error before the command starts, and for another kind one line on standard error names the address, and the command runs.
-4. It maps each path of the table to `POST /NAME/ENDPOINT` on the realm socket, with its query, where `NAME` is the realm's name of the kind.
+4. It maps each path of the table to `POST /NAME/ENDPOINT`, with its query, where `NAME` is the realm's name of the kind.
+   The call goes to `call/NAME.sock` beside the realm socket, as `/ENDPOINT`, when a socket is there, and else to the realm socket.
+   The proxy looks for that socket at each call.
    It finds the realm socket as the command line does: a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` when it exists, else the host's socket below `XDG_RUNTIME_DIR`.
    For `tinker`, it maps `GET /api/v1/get_server_capabilities?<query>` to `POST /NAME/GetServerCapabilities?<query>` and `GET /api/v1/samplers/ID?<query>` to `POST /NAME/Samplers?id=ID&<query>`.
    The proxy passes the query as it is, and the service decides which query an endpoint takes.

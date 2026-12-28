@@ -255,6 +255,21 @@ A part below the endpoint of a call through the Linker is any part that is not e
 `service.Rest` gives its bytes as the caller sent them.
 The Linker answers `not_found` for a path with a `%`, so an id with other characters goes in the query or in the body.
 
+A service can take a connection that the Linker hands to it, in place of the Linker's relay.
+It sets `Service.FirstLine`, and serves on the wrap that `service.ReadFirstLine` returns.
+The Linker writes the first line of such a connection, and reads no byte of it.
+So the Linker records the connection and no call on it.
+A service that states no facts sets `FirstLine` in each case.
+A service that states facts sets it only where it can send the span of each call: it gives `ReadFirstLine` a `SpanSender`, and sets `FirstLine` only when `SpanSender.Reaches` is true.
+The package holds these rules on such a connection:
+
+- The wait for the head of a request, the first line with it, and the wait for the next request end after 30 seconds.
+  This bound holds also for a relayed connection of the same server.
+- A connection on which no byte moves either way ends after the time that `ReadFirstLine` takes, such as `service.StillBound`, which is 15 minutes.
+- A path that the relay refuses is refused: one with an empty part, `.` or `..`, or with `%`, a space or a control character in a part.
+  It gets `not_found`, or status 400 from Go's server.
+  `service/testdata/paths.json` holds the paths that the tests of the relay and of both libraries try.
+
 A service in Go offers an endpoint in another format with `service.Stream`.
 The endpoint has a name and a description and no schema.
 Its handler learns the caller with `service.Scope`, as every handler does, and reads the body and writes the answer itself.

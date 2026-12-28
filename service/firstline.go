@@ -6,11 +6,13 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"tangled.org/olix0r.net/sealab/internal/hop"
 )
@@ -37,8 +39,14 @@ const (
 const ConnectionLinkAttr = "sealab.connection"
 
 // StillBound is the time after which a connection with a first line, on which
-// no byte has moved either way, ends.
+// no byte has moved either way, ends. In a call, no other bound ends it.
 const StillBound = 15 * time.Minute
+
+// idleBound bounds the wait for the head of a request, the first line with it,
+// and the wait for the next request. It is short, unlike StillBound, so that
+// connections with no call do not hold a realm's places under the bound on
+// open connections. Tests set it.
+var idleBound = 30 * time.Second
 
 // Connection is what the first line of a connection says of each request on it.
 type Connection struct {
@@ -98,13 +106,17 @@ func ConnectionOf(ctx context.Context) (Connection, bool) {
 // connection, and returns the wrap of its listener for ServeUnixWith. On a
 // connection with a first line, the caller, the service and the trace of each
 // request come from the line: a header that says who called means nothing, and
-// the path starts at the endpoint. Such a connection ends when no byte moves
-// either way for still. Handler sends the span of each call of such a
+// the path starts at the endpoint: a target that the Linker's relay refuses
+// gets not_found. Such a connection ends when no byte moves either way for
+// still. Handler sends the span of each call of such a
 // connection through spans, and none when spans is nil. A connection with no
 // line is the Linker's relay, and its requests pass as they are. A service that
 // calls it says in its description that it reads the first line: see
-// Service.FirstLine. It sets srv.Handler and srv.ConnContext, and leaves
-// srv.Handler's own rules to it.
+// Service.FirstLine. On each connection of srv, of either form, the wait for
+// the head of a request and the wait for the next request end after 30 seconds,
+// or after a shorter srv.ReadHeaderTimeout or srv.IdleTimeout. It sets
+// srv.Handler, srv.ConnContext, these two bounds and
+// srv.DisableGeneralOptionsHandler, and leaves srv.Handler's own rules to it.
 func ReadFirstLine(srv *http.Server, still time.Duration, spans *SpanSender) func(net.Listener) net.Listener {
 	h := srv.Handler
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,13 +125,47 @@ func ReadFirstLine(srv *http.Server, still time.Duration, spans *SpanSender) fun
 			h.ServeHTTP(w, r)
 			return
 		}
+		if !handedTarget(r.URL) {
+			WriteError(w, Errorf(NotFound, "not found"))
+			return
+		}
 		r = c.line.request(r)
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), spanSenderKey{}, spans)))
 	})
+	bound := func(d time.Duration) time.Duration {
+		if d <= 0 || d > idleBound {
+			return idleBound
+		}
+		return d
+	}
+	srv.ReadHeaderTimeout, srv.IdleTimeout = bound(srv.ReadHeaderTimeout), bound(srv.IdleTimeout)
+	// Go answers "OPTIONS *" with 200 before the handler sees it.
+	srv.DisableGeneralOptionsHandler = true
 	srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, firstConnKey{}, c)
 	}
 	return func(ln net.Listener) net.Listener { return &firstListener{ln, still} }
+}
+
+// handedTarget reports whether the Linker's relay takes the path of u, which a
+// task wrote on a handed connection: "/", or parts after a "/" of which none is
+// empty, "." or "..", and none holds "%", a space or a control character. A path
+// with no "/" at its start would go on from the part of the line. The rule is
+// that of splitPath and restPart in internal/linker, and testdata/paths.json
+// holds the two together.
+func handedTarget(u *url.URL) bool {
+	path := u.EscapedPath()
+	// EscapedPath writes a "%" of its own for some bytes, such as "|", that
+	// the request has as they are.
+	if u.RawPath != "" && u.RawPath == u.Path {
+		path = u.RawPath
+	}
+	rest, ok := strings.CutPrefix(path, "/")
+	return ok && (rest == "" || !slices.ContainsFunc(strings.Split(rest, "/"), func(p string) bool {
+		return p == "" || p == "." || p == ".." || strings.ContainsFunc(p, func(c rune) bool {
+			return c == '%' || c == ' ' || unicode.IsControl(c)
+		})
+	}))
 }
 
 // request returns r as the service's own handler reads it: the caller in

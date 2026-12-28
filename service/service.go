@@ -11,6 +11,13 @@
 // least program that serves a name. Package servicetest checks a service in
 // its tests.
 //
+// A service can take a connection that the Linker hands to it, in place of the
+// Linker's relay: see Service.FirstLine and ReadFirstLine. The Linker then
+// records the connection and no call on it. So a service that states no facts
+// sets FirstLine in each case, and one that states facts sets it only where it
+// can send the span of each call (SpanSender.Reaches). ReadFirstLine bounds
+// such a connection, and refuses on it each path that the relay refuses.
+//
 // The names of this package can change until the module has a first version.
 package service
 

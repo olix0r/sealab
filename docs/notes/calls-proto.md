@@ -45,7 +45,7 @@ No run with systemd and podman has taken the measures below.
 - The Linker hands a connection to a served name whose server says `first_line` in its own description, and not in one that the Linker of another realm passes on.
   It serves each other connection itself, as it serves `sealab.sock`.
 - The package `service` and `sealab.py` take a first line and a relayed call on one socket.
-- The package `service` sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes.
+- The package `service` sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes, and a wait for the next request after 30 seconds.
 - The llama service reads the first line, and writes the trailer for its caller, as for a relayed call.
   It says `first_line` only when its realm holds `/telemetry/write` at its start, so that the span of each call has a road.
 - The telemetry service counts that span for the caller.

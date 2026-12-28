@@ -2,10 +2,12 @@ package sealab
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +191,121 @@ func TestServeRefusesAChunkOfANegativeSize(t *testing.T) {
 	defer resp.Body.Close()
 	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 400 || decode(t, string(b))["code"] != "invalid_argument" {
 		t.Errorf("%d %s", resp.StatusCode, b)
+	}
+}
+
+// service/testdata/paths.json is the one list of the paths that the Linker's
+// relay passes and refuses, each as a task writes it on a handed connection.
+// The module refuses each that the relay refuses.
+func TestServeTakesThePathsThatTheRelayTakes(t *testing.T) {
+	data, err := os.ReadFile("../../service/testdata/paths.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []struct {
+		Path   string
+		Passes bool
+	}
+	if err := json.Unmarshal(data, &paths); err != nil {
+		t.Fatal(err)
+	}
+	s := serve(t, ``)
+	for _, c := range paths {
+		h := s.hand(t, "sealab-call 1 /aaaa graph - "+lineTrace+"\n")
+		status, _ := h.ask(t, "POST", c.Path, "")
+		if refused := status == 400 || status == 404; c.Passes && status != 200 || !c.Passes && !refused {
+			t.Errorf("%q answers %d, and passes is %t", c.Path, status, c.Passes)
+		}
+	}
+}
+
+// A target that does not start with "/" would go on from the part of the line,
+// past what the caller's bind names.
+func TestServeRefusesATargetThatIsNoPath(t *testing.T) {
+	s := serve(t, ``)
+	h := s.hand(t, "sealab-call 1 /aaaa graph Re "+lineTrace+"\n")
+	if status, body := h.ask(t, "POST", "st/a", ""); status != 404 {
+		t.Errorf("%d %s", status, body)
+	}
+}
+
+// http.server takes a request of HTTP/0.9, which has no header.
+func TestServeRefusesARequestOfHTTP09(t *testing.T) {
+	s := serve(t, ``)
+	for _, line := range []string{"sealab-call 1 /aaaa graph - " + lineTrace + "\n", ""} {
+		for _, request := range []string{"GET /graph\r\n\r\n", "GET /graph HTTP/0.9\r\n\r\n", "POST  /graph/Who HTTP/1.1\r\n\r\n"} {
+			h := s.hand(t, line+request)
+			got, err := io.ReadAll(h.r)
+			if err != nil {
+				t.Errorf("%q: %v", line+request, err)
+			}
+			if !strings.Contains(string(got), "400") || strings.Contains(string(got), `"caller"`) || strings.Contains(string(got), `"service"`) {
+				t.Errorf("%q: answered %q", line+request, got)
+			}
+		}
+	}
+	if log := s.log(); strings.Contains(log, "Traceback") {
+		t.Errorf("the program wrote %s", log)
+	}
+}
+
+// The calls on one connection run one after the other, in their order.
+func TestServeRunsTheCallsOfAConnectionInOrder(t *testing.T) {
+	s := serve(t, ``)
+	line := "sealab-call 1 /aaaa graph - " + lineTrace + "\n"
+	h := s.hand(t, line)
+	request := func(endpoint string) string {
+		return "POST /" + endpoint + " HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}"
+	}
+	io.WriteString(h, request("Block")+request("Who"))
+	h.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if b, err := h.r.Peek(1); err == nil {
+		t.Fatalf("an answer %q before the first call ended", b)
+	}
+	if status, body := s.hand(t, line).ask(t, "POST", "/Release", ""); status != 200 {
+		t.Fatalf("Release: %d %s", status, body)
+	}
+	// A reader keeps the error of its deadline: read the answers anew.
+	h.SetReadDeadline(time.Now().Add(10 * time.Second))
+	h.r = bufio.NewReader(h.Conn)
+	for _, want := range []string{"blocked", "caller"} {
+		resp, err := http.ReadResponse(h.r, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		if _, ok := decode(t, string(b))[want]; !ok {
+			t.Errorf("the answer is %s, want the one with %q", b, want)
+		}
+	}
+}
+
+// A connection with no call in progress ends after _CONN_TIMEOUT.
+func TestServeEndsAHandedConnectionWithNoCall(t *testing.T) {
+	s := serve(t, ``, "CONN_TIMEOUT=1")
+	line := "sealab-call 1 /aaaa graph - " + lineTrace + "\n"
+	for _, after := range []string{"", "POST /Who HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}"} {
+		h := s.hand(t, line+after)
+		if _, err := io.ReadAll(h.r); err != nil {
+			t.Errorf("after %q the connection does not end: %v", after, err)
+		}
+	}
+}
+
+// A call in which no byte passes ends after _STILL_TIMEOUT, though its
+// function runs on.
+func TestServeEndsAHandedCallThatStandsStill(t *testing.T) {
+	s := serve(t, ``, "STILL_TIMEOUT=1")
+	h := s.hand(t, "sealab-call 1 /aaaa graph - "+lineTrace+"\n")
+	io.WriteString(h, "POST /Block HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}")
+	got, err := io.ReadAll(h.r)
+	if err != nil || len(got) != 0 {
+		t.Errorf("the connection reads %q, %v, want its end with no answer", got, err)
+	}
+	// The function ends, and its answer goes nowhere with no traceback.
+	s.hand(t, "sealab-call 1 /aaaa graph - "+lineTrace+"\n").ask(t, "POST", "/Release", "")
+	time.Sleep(300 * time.Millisecond)
+	if log := s.log(); strings.Contains(log, "Traceback") {
+		t.Errorf("the program wrote %s", log)
 	}
 }
