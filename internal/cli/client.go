@@ -20,8 +20,9 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The transport of the command line: one request on one realm socket, as
-// docs/realm-contract.md, "Requests", defines it.
+// The transport of the command line: one request on one realm socket, or on
+// the socket of a name beside it, as docs/realm-contract.md, "Requests",
+// defines it.
 
 // containerSocket is where a client inside a container finds its realm.
 var containerSocket = "/run/sealab/sealab.sock"
@@ -44,6 +45,32 @@ func socketPath(getenv Getenv) (string, error) {
 		return filepath.Join(v, hostSocketTail), nil
 	}
 	return "", failf("unavailable", "no socket: neither SEALAB_SOCKET nor XDG_RUNTIME_DIR is set, and %s does not exist", containerSocket)
+}
+
+// maxSocketAddress is the most bytes of the path of a unix socket that a
+// process can connect to.
+const maxSocketAddress = 107
+
+// nameSocket returns the socket and the path of a POST of path, which is
+// /NAME/ENDPOINT on the realm socket. A task can have a socket for NAME
+// alone, call/NAME.sock beside the realm socket, which takes /ENDPOINT; see
+// docs/notes/calls-proto.md. A connection there that goes to a service
+// outlives a restart of the Linker. The Linker makes such a socket also where
+// its path is too long to connect to. A GET stays on the realm socket: the
+// descriptions and the list of names are the Linker's.
+func nameSocket(socket, path string) (string, string) {
+	i := strings.LastIndexByte(path, '/')
+	if i <= 0 {
+		return socket, path
+	}
+	own := filepath.Join(filepath.Dir(socket), "call", path[1:i]+".sock")
+	if len(own) > maxSocketAddress {
+		return socket, path
+	}
+	if info, err := os.Stat(own); err != nil || info.Mode()&os.ModeSocket == 0 {
+		return socket, path
+	}
+	return own, path[i:]
 }
 
 // maxAnswer bounds an answer that a client reads.
@@ -165,8 +192,8 @@ func redirected(socket string, resp *http.Response) error {
 	return nil
 }
 
-// doContext sends one request on the unix socket and returns the body of a
-// 200 answer; any other answer is an *apiError. timeout, when above 0, bounds
+// doContext sends one request on the unix socket, or a POST on the socket of
+// its name (see nameSocket), and returns the body of a 200 answer; any other answer is an *apiError. timeout, when above 0, bounds
 // the whole request: a request that the server holds needs a timeout longer
 // than the hold.
 func doContext(ctx context.Context, timeout time.Duration, socket, method, path string, body []byte) ([]byte, error) {
@@ -174,7 +201,11 @@ func doContext(ctx context.Context, timeout time.Duration, socket, method, path 
 	if body != nil {
 		r = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://sealab"+path, r)
+	to := path
+	if method == http.MethodPost {
+		socket, to = nameSocket(socket, path)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://sealab"+to, r)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +264,8 @@ func errorOf(answer []byte) *apiError {
 const maxErrorPeek = 64 << 10
 
 // callStream calls an endpoint without schemas: it sends src as the body, or
-// no body when src is nil, and copies the answer to stdout as it arrives. It
+// no body when src is nil, on the socket of its name when there is one (see
+// nameSocket), and copies the answer to stdout as it arrives. It
 // holds neither, so neither has a limit. It says that the body is JSON when
 // holdsJSON finds it so. An answer other than 200 that is an error in the
 // shape of docs/realm-contract.md, "Errors", is an *apiError; any other is
@@ -245,7 +277,8 @@ func callStream(ctx context.Context, socket, path string, src *bodySource, stdou
 	if src != nil {
 		body, length = src.r, src.length
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+path, body)
+	socket, to := nameSocket(socket, path)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+to, body)
 	if err != nil {
 		return err
 	}
