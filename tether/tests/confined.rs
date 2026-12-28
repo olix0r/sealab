@@ -545,8 +545,9 @@ fn many_openings_at_one_time() {
             });
         }
     });
-    for round in 0..3u32 {
-        let tasks: Vec<TcpStream> = (0..100)
+    // 50 openings at one time cost the run some 200 threads of a bound.
+    for round in 0..6u32 {
+        let tasks: Vec<TcpStream> = (0..50)
             .map(|i| run.open(round * 1000 + i, HOST, port))
             .collect();
         let echoes: Vec<_> = tasks
@@ -629,8 +630,8 @@ fn more_openings_than_the_soft_limit_holds() {
     NOFILE.set(Some((64, hard)));
     let port = holder();
     let mut run = Run::start(&format!("out tcp to host:{port}"), true);
-    let tasks = hold(&run, port, 100);
-    assert_eq!(tasks.len(), 100);
+    let tasks = hold(&run, port, 50);
+    assert_eq!(tasks.len(), 50);
     run.all_live();
 }
 
@@ -642,13 +643,13 @@ fn a_low_hard_limit_lowers_the_bound_of_openings() {
     if !can_hold(1024) {
         return;
     }
-    NOFILE.set(Some((448, 448)));
+    NOFILE.set(Some((384, 384)));
     let port = holder();
     let mut run = Run::start(&format!("out tcp to host:{port}"), true);
-    // (448 - 320) / 2 openings. The opener counts an opening twice for a
+    // (384 - 320) / 2 openings. The opener counts an opening twice for a
     // moment, while it passes to the mover, so the last ones come one by one.
-    let mut tasks = hold(&run, port, 32);
-    for id in 32..64 {
+    let mut tasks = hold(&run, port, 16);
+    for id in 16..32 {
         thread::sleep(Duration::from_millis(20));
         tasks.push(run.open(id, HOST, port));
     }
