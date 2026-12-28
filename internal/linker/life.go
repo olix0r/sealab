@@ -579,6 +579,13 @@ func (l *Linker) belowTasksLocked(c *child) []*child {
 // logs its end with attrs. c stays.
 func (l *Linker) closeTask(c *child, reason string, attrs ...any) {
 	l.stopCalls(c, true)
+	// The tether of the task made its control socket, and nothing else removes
+	// it.
+	if l.controls != "" {
+		if err := os.Remove(l.controlPath(c.id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			l.log.Error("a task's control socket did not go", slog.String("realm", c.id), slog.Any("error", err))
+		}
+	}
 	if err := c.close(); err != nil {
 		l.log.Error("a task's socket did not close", slog.String("realm", c.id), slog.Any("error", err))
 		return

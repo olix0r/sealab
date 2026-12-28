@@ -9,8 +9,12 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -176,7 +180,9 @@ type callsFixture struct {
 	rest             chan struct{}
 }
 
-func newCallsFixture(t *testing.T) *callsFixture {
+// newCallsFixture makes the fixture. binds are the binds of svc beside those
+// that it always holds, and mods change the Linker's Config.
+func newCallsFixture(t *testing.T, binds map[string]string, mods ...func(*Config)) *callsFixture {
 	t.Helper()
 	bin := theTether(t)
 	usage, err := telemetry.New(telemetry.Config{Name: host.TelemetryWriteName, ReadName: usageService, Dir: t.TempDir()})
@@ -189,10 +195,19 @@ func newCallsFixture(t *testing.T) *callsFixture {
 	f.more = func(c *Config) {
 		c.Calls, c.SocketDir = true, sockets
 		c.Services.(*fakeHost).put(usageService, service.Handler(usage.ReadServices()...))
+		for _, mod := range mods {
+			mod(c)
+		}
 	}
 	f.l, f.dir = newTestLinker(t, f.fr, f.config)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"svc","bind":["`+serviceA+`","`+host.TelemetryWriteName+`"]}`)
+	held := map[string]string{"/" + serviceA: "/" + serviceA, "/" + host.TelemetryWriteName: "/" + host.TelemetryWriteName}
+	maps.Copy(held, binds)
+	bind, err := json.Marshal(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newNamed(t, root, `{"name":"svc","bind":`+string(bind)+`}`)
 	f.daemon = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"svc","image":"img","args":["run"],"serve":["model"]}`)["id"].(string)
 	x := &callsFixture{serveFixture: f, rest: make(chan struct{})}
 	serveDir := f.serveDir(t, f.daemon)
@@ -303,7 +318,7 @@ func (x *callsFixture) usageOf(t *testing.T, path string, calls float64) map[str
 // the tether to the service. The Linker reads none of it, the service's span
 // counts for the task, and the stream lives through a restart of the Linker.
 func TestACallGoesToAServiceThroughTheTetherAndOutlivesTheLinker(t *testing.T) {
-	x := newCallsFixture(t)
+	x := newCallsFixture(t, nil)
 	socket := x.socket(t, "model")
 	_, body := ask(t, socket, "/Messages")
 	path := "/" + realmOfTask(t, x.l, x.task) + "/" + x.task
@@ -333,7 +348,7 @@ func TestACallGoesToAServiceThroughTheTetherAndOutlivesTheLinker(t *testing.T) {
 // A name of a task that is a service of the host leads to the Linker, which
 // relays each call as on the task's one socket.
 func TestACallOfAHostServiceThroughTheTetherIsTheRelays(t *testing.T) {
-	x := newCallsFixture(t)
+	x := newCallsFixture(t, nil)
 	own := socketCaller(socketOf(x.dir, x.task))
 	want := mustCall(t, own, "POST", "/"+serviceA+"/Echo", `{"a":1}`)
 	got := mustCall(t, socketCaller(x.socket(t, serviceA)), "POST", "/Echo", `{"a":1}`)
@@ -345,7 +360,7 @@ func TestACallOfAHostServiceThroughTheTetherIsTheRelays(t *testing.T) {
 // A name that leads to no server has the answer of the Linker on its own
 // socket, the same as on the task's one socket.
 func TestANameThatLeadsToNothingAnswersThroughTheTether(t *testing.T) {
-	x := newCallsFixture(t)
+	x := newCallsFixture(t, nil)
 	socket := x.socket(t, "model")
 	// The daemon's socket of the name goes, so nothing serves it.
 	if err := os.Remove(filepath.Join(x.dir, x.daemonTask, serveName, "model.sock")); err != nil {
@@ -355,5 +370,130 @@ func TestANameThatLeadsToNothingAnswersThroughTheTether(t *testing.T) {
 	got := mustCall(t, socketCaller(socket), "POST", "/Messages", `{}`)
 	if want.status != http.StatusServiceUnavailable || got.status != want.status || string(got.body) != string(want.body) {
 		t.Errorf("the name's socket answers %d %s, and the task's one socket %d %s", got.status, got.body, want.status, want.body)
+	}
+}
+
+// A server can end its connection as soon as it has the first line. The
+// Linker then releases its copy while it still has to hand the connection to
+// the tether, and the number of the copy can name another file by then. The
+// tether gets the connection to the server, and no other file.
+func TestAServerThatEndsAtOnceGivesNoOtherFileThroughTheTether(t *testing.T) {
+	var x *callsFixture
+	var others []int
+	t.Cleanup(func() {
+		for _, fd := range others {
+			syscall.Close(fd)
+		}
+	})
+	x = newCallsFixture(t, nil, func(c *Config) {
+		c.beforeHandOver = func() {
+			// The Linker releases the call after it closes its copy.
+			open := func() int {
+				x.l.serveCalls.mu.Lock()
+				defer x.l.serveCalls.mu.Unlock()
+				return len(x.l.serveCalls.open)
+			}
+			for deadline := time.Now().Add(5 * time.Second); open() > 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Error("the Linker did not see the end of the server's connection")
+					return
+				}
+			}
+			// Other files take each number that is free, the copy's too.
+			for range 8 {
+				pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				others = append(others, pair[0], pair[1])
+				for _, fd := range pair {
+					syscall.Write(fd, []byte("another file"))
+				}
+			}
+		}
+	})
+	// A server in the place of the model service: it reads the first line and
+	// ends the connection.
+	socket := filepath.Join(x.dir, x.daemonTask, serveName, "model.sock")
+	if err := os.Remove(socket); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if err := os.Chmod(socket, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			r := bufio.NewReader(conn)
+			if line, err := r.ReadString('\n'); err == nil && strings.HasPrefix(line, "GET ") {
+				io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"first_line\":1}")
+				// The end of the request is read, so that the close resets nothing.
+				for line != "\r\n" && err == nil {
+					line, err = r.ReadString('\n')
+				}
+			}
+			conn.Close()
+		}
+	}()
+	conn, err := net.Dial("unix", x.socket(t, "model"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	got, err := io.ReadAll(conn)
+	if err != nil || len(got) != 0 {
+		t.Errorf("the task reads %q, %v from a server that sent nothing and ended", got, err)
+	}
+}
+
+// A realm can hold a bind whose name is too long for a socket, or for a record
+// of the control socket. The task has no socket of that name, and keeps each
+// other one.
+func TestABindTooLongForASocketLeavesTheOthersThroughTheTether(t *testing.T) {
+	// The long names sort before each other one, so the Linker gives them
+	// first. The longest that a socket takes has 102 bytes.
+	part := strings.Repeat("a", 47)
+	past := part + "/" + part + "/" + part
+	most := part + "/" + part + "/" + strings.Repeat("a", 6)
+	x := newCallsFixture(t, map[string]string{"/" + past: "/" + serviceA, "/" + most: "/" + serviceA, "/" + most + "a": "/" + serviceA})
+	socket := x.socket(t, "model")
+	x.socket(t, most)
+	_, body := ask(t, socket, "/Messages")
+	close(x.rest)
+	if _, err := io.ReadAll(body); err != nil {
+		t.Fatal(err)
+	}
+	log := x.log.String()
+	if n := strings.Count(log, "a name is too long for a socket of its own"); n != 2 || strings.Contains(log, "the connection to a tether ended") {
+		t.Errorf("the log says %d times that a name is too long, want 2, and no lost tether:\n%.2000s", n, log)
+	}
+}
+
+// The control socket of a task goes when the task closes.
+func TestATaskThatEndsLeavesNoControlSocketThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	x.socket(t, "model")
+	control := x.l.controlPath(x.task)
+	if _, err := os.Stat(control); err != nil {
+		t.Fatal(err)
+	}
+	callOK(t, rootCaller(x.l), taskSvc+"/Stop", `{"task":"`+x.task+`"}`)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(control); errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the control socket %s stays", control)
+		}
 	}
 }

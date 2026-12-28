@@ -288,6 +288,9 @@ type Config struct {
 	// cutWait replaces endAfterCut.
 	aliveEvery time.Duration
 	cutWait    time.Duration
+	// beforeHandOver, when not nil, runs before the Linker sends a tether the
+	// connection to a service. Tests set it.
+	beforeHandOver func()
 	// noWatch keeps the Linker from watching the Runner, so that a test
 	// ends tasks with reconcile alone. waitHold and watchPause replace
 	// the constants of those names when they are not zero.
@@ -422,6 +425,8 @@ type Linker struct {
 	// resolve is paths.Resolve, which says where a call goes down. A test sets
 	// another, to see that the Linker goes where the answer says.
 	resolve func(*paths.Realm, []string, paths.Path) paths.Answer
+	// beforeHandOver is Config.beforeHandOver.
+	beforeHandOver func()
 	// serveCalls counts the open calls into each served name. Its own lock
 	// guards it, so that the end of a call never waits for mu.
 	serveCalls serveCalls
@@ -773,6 +778,7 @@ func New(cfg Config) (*Linker, error) {
 		waitHold:     above0(cfg.waitHold, waitHold),
 		watchPause:   above0(cfg.watchPause, watchPause),
 	}
+	l.beforeHandOver = cfg.beforeHandOver
 	if l.maxRealms+l.maxEnded > runner.MaxListTasks {
 		return nil, fmt.Errorf("linker: a cap of %d live realms and tasks with %d ended tasks passes the %d tasks that the Runner lists; the greatest cap is %d", l.maxRealms, l.maxEnded, runner.MaxListTasks, runner.MaxListTasks-l.maxEnded)
 	}

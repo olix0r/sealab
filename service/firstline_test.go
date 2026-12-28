@@ -24,6 +24,9 @@ func TestOneSocketTakesAFirstLineAndARelayedCall(t *testing.T) {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, lined := ConnectionOf(r.Context())
 		io.WriteString(w, strings.Join([]string{r.URL.Path, r.Header.Get(ScopeHeader), r.Header.Get(TraceHeader), map[bool]string{true: "line", false: "relay"}[lined]}, " "))
+		if state := r.Header.Get(TraceStateHeader); state != "" {
+			io.WriteString(w, " "+state)
+		}
 	})}
 	go srv.Serve(ReadFirstLine(srv, 300*time.Millisecond)(ln))
 	t.Cleanup(func() { srv.Close() })
@@ -63,6 +66,13 @@ func TestOneSocketTakesAFirstLineAndARelayedCall(t *testing.T) {
 	}
 	if got, _, _ := send(line + get("/Messages", TraceHeader+": "+own)); got != "/model/Messages /ab/cd "+own+" line" {
 		t.Errorf("a call with a line and a trace of its own reads %q", got)
+	}
+	// A state with no trace of the client's own belongs to no trace.
+	if got, _, _ := send(line + get("/Messages", TraceStateHeader+": v=client")); got != "/model/Messages /ab/cd "+linked+" line" {
+		t.Errorf("a call with a state and no trace reads %q", got)
+	}
+	if got, _, _ := send(line + get("/Messages", TraceHeader+": "+own, TraceStateHeader+": v=client")); got != "/model/Messages /ab/cd "+own+" line v=client" {
+		t.Errorf("a call with a trace and its state reads %q", got)
 	}
 	if got, _, _ := send(get("/model/Messages", ScopeHeader+": /ef")); got != "/model/Messages /ef  relay" {
 		t.Errorf("a relayed call reads %q", got)

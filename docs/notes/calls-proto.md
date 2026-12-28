@@ -5,7 +5,8 @@ It is not for `main`.
 
 The question: for one real call of a model, does `sealab top` show the same calls, tokens and model for a task by the new road as by the relay, and does the call live through a restart of the Linker?
 
-The answer by the tests is yes.
+By the tests, a call by the new road gives `Usage` the right count, model and tokens, and the call lives through a restart of the Linker.
+No test makes the same call by the relay, so the comparison of the two roads waits for the measures.
 `tethercalls_test.go` in `internal/linker` runs the real `sealab-tether`, Linker, llama service and telemetry service.
 A test plays podman, the Runner is a fake, and a stand-in is the llama.cpp server.
 A streamed call outlives a restart of the Linker, and `Usage` gives the caller one call with the model and both counts of tokens.
@@ -15,6 +16,7 @@ No run with systemd and podman has taken the measures below.
 
 - `sealab linker --calls` turns the road on.
 - The tether listens at a control socket and holds one socket for each name, below `/run/sealab/call`.
+- A name of more than 102 bytes has no socket, because the path of a unix socket holds at most 107 bytes.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
 - The package `service` takes a first line and a relayed call on one socket.
@@ -53,7 +55,7 @@ By the tether, the Linker states a span of the connection, and the service state
 Measure 1 counts the rows of one task with one road at a time.
 Measures 4 and 5 alternate the two roads and state the number of processors.
 The 1 GB of measure 5 is a flood: the model sends as fast as the task reads.
-The row of 0 names on `main` has a Linker without `--calls`.
+Each row of measure 6 on `main` has a Linker without `--calls`.
 
 ## What the confinement of the seat gains
 
@@ -62,7 +64,7 @@ A seat with them gains these calls in its seccomp filter, in `seat_calls` of `co
 
 | Call | Bound by the filter |
 |---|---|
-| `socket` | the family `AF_UNIX` |
+| `socket` | the family `AF_UNIX` and the type `SOCK_STREAM` |
 | `bind`, `listen`, `accept4`, `fchmod`, `shutdown` | none |
 | `mkdirat` | below the directory of the sockets, by its descriptor |
 | `recvmsg` | none |

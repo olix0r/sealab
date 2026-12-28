@@ -325,12 +325,18 @@ fn keeper(stops: &[Option<u32>], kills_too: Option<u32>) -> Vec<Rule> {
 /// unix sockets that listen below the directory `dir`, the connections of the
 /// Linker and of the task, and the descriptors that pass between the two.
 /// Landlock keeps the sockets below `dir`: a filter reads no address.
+///
+/// Each new socket is a stream. Landlock does not stop a datagram that
+/// `sendmsg` sends to a path, and a filter cannot read that path.
 fn seat_calls(dir: u32) -> [Rule; 11] {
     let now = NOSIGNAL | DONTWAIT;
     [
         Rule::When(
             libc::SYS_socket,
-            vec![vec![Arg::Int(0, libc::AF_UNIX as u32)]],
+            vec![vec![
+                Arg::Int(0, libc::AF_UNIX as u32),
+                Arg::Bits(1, !TYPE_FLAGS, libc::SOCK_STREAM as u32),
+            ]],
         ),
         Rule::Any(libc::SYS_bind),
         Rule::Any(libc::SYS_listen),
@@ -867,6 +873,30 @@ pub mod tests {
         assert_eq!(kept(seat, 0), None);
         // The gate needs its own, and its start fails without it.
         assert_eq!(kept(Who::Gate, 0), Some(sys::CAP_NET_ADMIN));
+    }
+
+    #[test]
+    fn a_seat_with_calls_makes_a_stream_socket_of_unix_alone() {
+        let seat = Who::Seat {
+            task: 100,
+            up: None,
+            exit: 4,
+            attached: false,
+            calls: Some(5),
+        };
+        let unix = libc::AF_UNIX as u64;
+        for kind in 0..=15 {
+            for flags in [0, TYPE_FLAGS as u64] {
+                let expected = match kind == libc::SOCK_STREAM as u64 {
+                    true => ALLOW,
+                    false => KILL,
+                };
+                let args = [unix, kind | flags, 0];
+                assert_eq!(action(seat, libc::SYS_socket, &args), expected, "{args:?}");
+            }
+        }
+        let inet = [libc::AF_INET as u64, libc::SOCK_STREAM as u64, 0];
+        assert_eq!(action(seat, libc::SYS_socket, &inet), KILL);
     }
 
     #[test]

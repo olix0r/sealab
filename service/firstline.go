@@ -126,6 +126,7 @@ func (c Connection) request(r *http.Request) *http.Request {
 	// trace of its task, below the Linker's span of the connection.
 	if _, ok := ParseTraceParent(r.Header.Values(TraceHeader)); !ok {
 		r.Header.Set(TraceHeader, c.Trace.String())
+		r.Header.Del(TraceStateHeader)
 	}
 	prefix := "/" + c.Service
 	if c.Below != "" {

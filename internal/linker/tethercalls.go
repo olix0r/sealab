@@ -1,10 +1,11 @@
 package linker
 
 // A task's calls through its tether: docs/notes/calls-proto.md. With
-// Config.Calls, each task has one socket for each name that its realm holds,
-// below call in its directory. The task's tether holds them. The Linker
-// connects to the tether's control socket, gives it the names, and hands over
-// one open connection for each connection of the task:
+// Config.Calls, each task has one socket for each name that its realm holds and
+// that is short enough for a socket, below call in its directory. The task's
+// tether holds them. The Linker connects to the tether's control socket, gives
+// it the names, and hands over one open connection for each connection of the
+// task:
 //
 //   - to a service that reads the first line, after the Linker wrote the line:
 //     the Linker then reads no byte of it, and keeps a copy;
@@ -13,6 +14,7 @@ package linker
 //     answer for a name that leads to nothing.
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -45,6 +47,11 @@ const (
 	// callsVersion is the version of the records of the control socket:
 	// tether/src/wire.rs.
 	callsVersion = 1
+	// maxCallName is the most bytes of a name whose socket the tether can
+	// bind, at the relative path NAME.sock. A record holds more, and the
+	// tether ends the connection at a name that no record holds:
+	// MAX_CALL_NAME of tether/src/wire.rs.
+	maxCallName = maxSocketPath - len(".sock")
 	// controlRetry is the pause between two tries of a control socket.
 	controlRetry = 100 * time.Millisecond
 	// describeFirstLine bounds the read of a server's description.
@@ -94,6 +101,9 @@ type taskCalls struct {
 	// servers holds the server of each of them.
 	servers []*http.Server
 	stopped bool
+	// tooLong holds each name that the Linker left out and said so. run alone
+	// uses it.
+	tooLong map[string]bool
 }
 
 // handed is one connection that the Linker handed to a service.
@@ -112,7 +122,7 @@ func (l *Linker) startCalls(c *child) {
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	t := &taskCalls{l: l, c: c, ctx: ctx, stop: stop, done: make(chan struct{}), copies: map[uint32]*handed{}, relays: map[string]*pipeListener{}}
+	t := &taskCalls{l: l, c: c, ctx: ctx, stop: stop, done: make(chan struct{}), copies: map[uint32]*handed{}, relays: map[string]*pipeListener{}, tooLong: map[string]bool{}}
 	c.calls = t
 	go t.run()
 }
@@ -202,6 +212,13 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 		return err
 	}
 	for _, name := range t.c.held.load().names {
+		if len(name) > maxCallName {
+			if !t.tooLong[name] {
+				t.tooLong[name] = true
+				t.l.log.Warn("a name is too long for a socket of its own", slog.String("realm", t.c.id), slog.String("service", name))
+			}
+			continue
+		}
 		if err := t.send(append([]byte{recordName}, name...), -1); err != nil {
 			return err
 		}
@@ -371,7 +388,15 @@ func (t *taskCalls) handToService(id uint32, name string, call *serverCall, belo
 		release()
 		return false
 	}
-	if err := t.send(binary.BigEndian.AppendUint32([]byte{recordConn}, id), copied); err != nil {
+	if l.beforeHandOver != nil {
+		l.beforeHandOver()
+	}
+	// The tether gets the descriptor of conn, which stays open until this
+	// returns. The watcher can close copied at any time from keep on, and the
+	// number can then name another file.
+	var sendErr error
+	err = withFD(conn, func(fd int) { sendErr = t.send(binary.BigEndian.AppendUint32([]byte{recordConn}, id), fd) })
+	if cmp.Or(err, sendErr) != nil {
 		// The tether did not get it: the Linker's copy is the last one.
 		t.forget(id, h)
 		return false
@@ -517,20 +542,25 @@ func (p *pipeListener) Close() error {
 
 func (p *pipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "relay", Net: "unix"} }
 
-// dupConn returns a second descriptor of the socket of c.
-func dupConn(c net.Conn) (int, error) {
+// withFD calls f with the descriptor of c, which stays open until f returns.
+func withFD(c net.Conn, f func(fd int)) error {
 	u, ok := c.(*net.UnixConn)
 	if !ok {
-		return -1, errors.New("the connection is no unix socket")
+		return errors.New("the connection is no unix socket")
 	}
 	raw, err := u.SyscallConn()
 	if err != nil {
-		return -1, err
+		return err
 	}
+	return raw.Control(func(s uintptr) { f(int(s)) })
+}
+
+// dupConn returns a second descriptor of the socket of c.
+func dupConn(c net.Conn) (int, error) {
 	fd := -1
 	var dupErr error
-	if err := raw.Control(func(s uintptr) {
-		fd, dupErr = unix.FcntlInt(s, unix.F_DUPFD_CLOEXEC, 0)
+	if err := withFD(c, func(s int) {
+		fd, dupErr = unix.FcntlInt(uintptr(s), unix.F_DUPFD_CLOEXEC, 0)
 	}); err != nil {
 		return -1, err
 	}
