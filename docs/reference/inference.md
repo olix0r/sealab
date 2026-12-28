@@ -712,6 +712,10 @@ It differs from the Anthropic service as follows:
 - It has a second endpoint, `Decide`, which the protocol does not cover (see "Decide").
 - It reads the first line of a connection.
   For a call on such a connection it states the trailer as for any call, which the caller reads and no Linker does, and also sends a span with the facts through `/telemetry/write` of its realm.
+  The package `service` sends the span apart from the call, one span at a time, and tries each at most 3 times.
+  At most 256 spans wait, and a stop waits at most 2 seconds for them.
+  A span above the bound, or one that no try sends, is lost, and a line of the log says so.
+  Such a connection ends when no byte moves on it for 15 minutes.
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 

@@ -20,7 +20,8 @@ No run with systemd and podman has taken the measures below.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
 - The package `service` takes a first line and a relayed call on one socket.
-- The llama service reads the first line, sends a span for each call, and writes the trailer for its caller, as for a relayed call.
+  It sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes.
+- The llama service reads the first line, and writes the trailer for its caller, as for a relayed call.
 - The telemetry service counts that span for the caller.
 - The proxy of a task takes the socket of its model when the task has it.
 
@@ -151,7 +152,6 @@ The span of that connection stays open, and the server can then count calls for 
 - The Linker keeps a server's word `first_line` for as long as it runs.
 - The span of a server that is a task goes to the server's trace when it comes before the record of its connection.
   The call still counts for the caller, and `Trace` does not show the span in the caller's trace.
-- The llama service sends each span in a goroutine of its own, with no bound and no second try.
 - The record of a begin costs one export in the path of each connection.
 - Only a served name moves.
   A service of the host stays on the relay.

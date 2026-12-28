@@ -113,7 +113,7 @@ func Serve(ctx context.Context, log *slog.Logger, s *Service, svc, socket string
 	if !s.moved {
 		return service.ServeAt(ctx, socket, svc, srv)
 	}
-	wrap := service.ReadFirstLine(srv, service.StillBound)
+	wrap := service.ReadFirstLine(srv, service.StillBound, s.spans)
 	if socket == "" {
 		return service.ServeNamedWith(ctx, svc, srv, wrap)
 	}

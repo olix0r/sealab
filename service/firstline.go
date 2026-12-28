@@ -95,11 +95,13 @@ func ConnectionOf(ctx context.Context) (Connection, bool) {
 // connection with a first line, the caller, the service and the trace of each
 // request come from the line: a header that says who called means nothing, and
 // the path starts at the endpoint. Such a connection ends when no byte moves
-// either way for still. A connection with no line is the Linker's relay, and
-// its requests pass as they are. A service that calls it says in its
-// description that it reads the first line: see Service.FirstLine. It sets
-// srv.Handler and srv.ConnContext, and leaves srv.Handler's own rules to it.
-func ReadFirstLine(srv *http.Server, still time.Duration) func(net.Listener) net.Listener {
+// either way for still. Handler sends the span of each call of such a
+// connection through spans, and none when spans is nil. A connection with no
+// line is the Linker's relay, and its requests pass as they are. A service that
+// calls it says in its description that it reads the first line: see
+// Service.FirstLine. It sets srv.Handler and srv.ConnContext, and leaves
+// srv.Handler's own rules to it.
+func ReadFirstLine(srv *http.Server, still time.Duration, spans *SpanSender) func(net.Listener) net.Listener {
 	h := srv.Handler
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := r.Context().Value(firstConnKey{}).(*firstConn)
@@ -107,7 +109,8 @@ func ReadFirstLine(srv *http.Server, still time.Duration) func(net.Listener) net
 			h.ServeHTTP(w, r)
 			return
 		}
-		h.ServeHTTP(w, c.line.request(r))
+		r = c.line.request(r)
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), spanSenderKey{}, spans)))
 	})
 	srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, firstConnKey{}, c)

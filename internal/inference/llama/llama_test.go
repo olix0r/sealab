@@ -486,3 +486,51 @@ func TestAMovedServiceWritesOneAnswerForBothRoads(t *testing.T) {
 		}
 	}
 }
+
+// The llama service sends, through the telemetry service of its realm, one span
+// for a call of a handed connection, with the count of the call and the link to
+// the Linker's span of the connection, and none for a relayed call.
+func TestAHandedCallOfTheLlamaServiceSendsItsCount(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ll")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	realm := filepath.Join(dir, "r.sock")
+	ln, err := net.Listen("unix", realm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exports := make(chan string, 4)
+	telemetry := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		exports <- r.URL.Path + " " + string(b)
+	})}
+	go telemetry.Serve(ln)
+	t.Cleanup(func() { telemetry.Close() })
+	s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"model":"llama-test","usage":{"input_tokens":20,"output_tokens":9}}`)
+	}), func(c *inference.Config) { c.Moved, c.SpanSocket = true, realm })
+	lined, relayed := serveMoved(t, s)
+	ask(t, relayed, "/main.llama/Messages")
+	ask(t, lined, "/Messages")
+	select {
+	case got := <-exports:
+		for _, want := range []string{
+			"/telemetry/write/Traces ", `"name":"main.llama/Messages"`, `"spanId":"` + connectionTrace.SpanID + `"`, `"key":"sealab.connection"`,
+			`{"key":"gen_ai.response.model","value":{"stringValue":"llama-test"}}`, `{"key":"gen_ai.usage.output_tokens","value":{"stringValue":"9"}}`,
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the export lacks %s: %s", want, got)
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no span came")
+	}
+	s.Close()
+	if n := len(exports); n != 0 {
+		t.Errorf("%d more spans came, want none for the relayed call", n)
+	}
+}
