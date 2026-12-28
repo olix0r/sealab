@@ -97,20 +97,24 @@ CREATE TABLE IF NOT EXISTS model_call(
   trace_id    TEXT NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS model_call_sum ON model_call(path, model, at, seq, input, output, cache_read, cache_write);
 CREATE INDEX IF NOT EXISTS model_call_seq ON model_call(seq);
--- counted holds the key of each row of model_call: the path that sent the
--- span of the call, and the ids of the span as sent. A sender that tries
--- again delivers a span more than once: see insertCall.
+-- counted holds the key of each row of model_call: the speaker and the path
+-- that sent the span of the call, and the ids of the span as sent. A sender
+-- that tries again delivers a span more than once: see insertCall. The
+-- speaker is a part of the key for the reason that it is a part of
+-- span_trace.
 CREATE TABLE IF NOT EXISTS counted(
   seq      INTEGER NOT NULL,
+  speaker  TEXT NOT NULL,
   path     TEXT NOT NULL,
   trace_id TEXT NOT NULL,
   span_id  TEXT NOT NULL) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS counted_key ON counted(path, trace_id, span_id);
+CREATE UNIQUE INDEX IF NOT EXISTS counted_key ON counted(speaker, path, trace_id, span_id);
 CREATE INDEX IF NOT EXISTS counted_seq ON counted(seq);
 -- waiting holds each model call of a server's span that came before the
 -- Linker's record of its connection: see connectionOf.
 CREATE TABLE IF NOT EXISTS waiting(
   seq         INTEGER NOT NULL,
+  speaker     TEXT NOT NULL,
   path        TEXT NOT NULL,
   link_trace  TEXT NOT NULL,
   link_span   TEXT NOT NULL,
@@ -542,7 +546,7 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 				if ok {
 					counted, caller = sp, to
 				} else {
-					size, err := wait(ctx, tx, seq, path, sp.connection, c)
+					size, err := wait(ctx, tx, seq, speaker, path, sp.connection, c)
 					if err != nil {
 						return err
 					}
@@ -551,7 +555,7 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 			}
 		}
 		if c, ok := callOf(counted); ok {
-			size, err := insertCall(ctx, tx, seq, k, caller, c)
+			size, err := insertCall(ctx, tx, seq, speaker, k, caller, c)
 			if err != nil {
 				return err
 			}
@@ -703,7 +707,7 @@ func handedTo(conn tracedSpan, path string, at int64) bool {
 // connection comes, and returns the size of its row. It keeps none, and
 // returns 0, when link names no connection, or names one whose record the
 // store holds: the rule has then failed for it.
-func wait(ctx context.Context, tx *sql.Tx, seq int64, path string, link spanLink, c modelCall) (int64, error) {
+func wait(ctx context.Context, tx *sql.Tx, seq int64, speaker, path string, link spanLink, c modelCall) (int64, error) {
 	if link == (spanLink{}) {
 		return 0, nil
 	}
@@ -712,11 +716,11 @@ func wait(ctx context.Context, tx *sql.Tx, seq int64, path string, link spanLink
 		link.traceID, link.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&known); err != nil || known {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO waiting(seq, path, link_trace, link_span, at, model, input, output, cache_read, cache_write, trace_id, span_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		seq, path, link.traceID, link.spanID, c.at, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID, c.spanID); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO waiting(seq, speaker, path, link_trace, link_span, at, model, input, output, cache_read, cache_write, trace_id, span_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		seq, speaker, path, link.traceID, link.spanID, c.at, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID, c.spanID); err != nil {
 		return 0, err
 	}
-	return waitingSize(key(path), link, c), nil
+	return waitingSize(speaker, key(path), link, c), nil
 }
 
 // countWaiting takes the calls that wait for the connection whose span conn,
@@ -726,11 +730,11 @@ func wait(ctx context.Context, tx *sql.Tx, seq int64, path string, link spanLink
 // calls that waited.
 func countWaiting(ctx context.Context, tx *sql.Tx, seq int64, caller string, conn tracedSpan) (counted, left int64, err error) {
 	type waiting struct {
-		id, seq int64
-		path    string
-		c       modelCall
+		id, seq       int64
+		speaker, path string
+		c             modelCall
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT rowid, seq, path, at, model, input, output, cache_read, cache_write, trace_id, span_id FROM waiting WHERE link_trace = ? AND link_span = ?",
+	rows, err := tx.QueryContext(ctx, "SELECT rowid, seq, speaker, path, at, model, input, output, cache_read, cache_write, trace_id, span_id FROM waiting WHERE link_trace = ? AND link_span = ?",
 		conn.traceID, conn.spanID)
 	if err != nil {
 		return 0, 0, err
@@ -739,7 +743,7 @@ func countWaiting(ctx context.Context, tx *sql.Tx, seq int64, caller string, con
 	var all []waiting
 	for rows.Next() {
 		var w waiting
-		if err := rows.Scan(&w.id, &w.seq, &w.path, &w.c.at, &w.c.model, &w.c.input, &w.c.output, &w.c.cacheRead, &w.c.cacheWrite, &w.c.traceID, &w.c.spanID); err != nil {
+		if err := rows.Scan(&w.id, &w.seq, &w.speaker, &w.path, &w.c.at, &w.c.model, &w.c.input, &w.c.output, &w.c.cacheRead, &w.c.cacheWrite, &w.c.traceID, &w.c.spanID); err != nil {
 			return 0, 0, err
 		}
 		all = append(all, w)
@@ -748,7 +752,7 @@ func countWaiting(ctx context.Context, tx *sql.Tx, seq int64, caller string, con
 		return 0, 0, err
 	}
 	for _, w := range all {
-		size := waitingSize(key(w.path), spanLink{traceID: conn.traceID, spanID: conn.spanID}, w.c)
+		size := waitingSize(w.speaker, key(w.path), spanLink{traceID: conn.traceID, spanID: conn.spanID}, w.c)
 		if _, err := tx.ExecContext(ctx, "DELETE FROM waiting WHERE rowid = ?", w.id); err != nil {
 			return 0, 0, err
 		}
@@ -759,7 +763,7 @@ func countWaiting(ctx context.Context, tx *sql.Tx, seq int64, caller string, con
 		if !handedTo(conn, w.path, w.c.at) {
 			continue
 		}
-		n, err := insertCall(ctx, tx, seq, key(w.path), caller, w.c)
+		n, err := insertCall(ctx, tx, seq, w.speaker, key(w.path), caller, w.c)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -769,11 +773,12 @@ func countWaiting(ctx context.Context, tx *sql.Tx, seq int64, caller string, con
 }
 
 // insertCall keeps the call c of the path with the key k, of the export seq,
-// whose span the path with the key from sent, and returns the size of its
-// rows. It keeps none, and returns 0, when the store holds a call of that
-// span: a span counts once, by the path that sent it and its ids.
-func insertCall(ctx context.Context, tx *sql.Tx, seq int64, from, k string, c modelCall) (int64, error) {
-	res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO counted(seq, path, trace_id, span_id) VALUES(?, ?, ?, ?)", seq, from, c.traceID, c.spanID)
+// whose span the speaker at the path with the key from sent, and returns the
+// size of its rows. It keeps none, and returns 0, when the store holds a call
+// of that span: a span counts once, by its speaker, the path that sent it and
+// its ids.
+func insertCall(ctx context.Context, tx *sql.Tx, seq int64, speaker, from, k string, c modelCall) (int64, error) {
+	res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO counted(seq, speaker, path, trace_id, span_id) VALUES(?, ?, ?, ?, ?)", seq, speaker, from, c.traceID, c.spanID)
 	if err != nil {
 		return 0, err
 	}
@@ -782,7 +787,7 @@ func insertCall(ctx context.Context, tx *sql.Tx, seq int64, from, k string, c mo
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO model_call(seq, at, path, model, input, output, cache_read, cache_write, trace_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		seq, c.at, k, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID)
-	return callSize(k, c) + countedSize(from, c), err
+	return callSize(k, c) + countedSize(speaker, from, c), err
 }
 
 // sum is one row of Usage: the model calls of one path and one model.

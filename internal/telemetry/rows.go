@@ -61,16 +61,16 @@ func callSize(k string, c modelCall) int64 {
 }
 
 // countedSize returns the size of the row that holds the key of the model
-// call c, whose span the path with the key from sent. counted_key holds all
-// of it.
-func countedSize(from string, c modelCall) int64 {
-	return int64(2*(len(from)+len(c.traceID)+len(c.spanID))) + countedOverhead
+// call c, whose span the speaker at the path with the key from sent.
+// counted_key holds all of it.
+func countedSize(speaker, from string, c modelCall) int64 {
+	return int64(2*(len(speaker)+len(from)+len(c.traceID)+len(c.spanID))) + countedOverhead
 }
 
 // waitingSize returns the size of the row of a call that waits, of the path
 // key k, for the connection that link names. waiting_link holds the link.
-func waitingSize(k string, link spanLink, c modelCall) int64 {
-	return int64(len(k)+len(c.model)+len(c.traceID)+len(c.spanID)+2*(len(link.traceID)+len(link.spanID))) + callOverhead
+func waitingSize(speaker, k string, link spanLink, c modelCall) int64 {
+	return int64(len(speaker)+len(k)+len(c.model)+len(c.traceID)+len(c.spanID)+2*(len(link.traceID)+len(link.spanID))) + callOverhead
 }
 
 // trimRows removes the rows of the exports before seq that arrived first,

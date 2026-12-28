@@ -67,33 +67,33 @@ func countedSizes(t *testing.T, f *fixture) (counted, kept map[int64]int64) {
 		counted[seq] += callSize(k, c)
 	}
 	rows.Close()
-	rows, err = f.s.store.r.Query("SELECT seq, path, trace_id, span_id FROM counted")
+	rows, err = f.s.store.r.Query("SELECT seq, speaker, path, trace_id, span_id FROM counted")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
 		var seq int64
-		var from string
+		var speaker, from string
 		var c modelCall
-		if err := rows.Scan(&seq, &from, &c.traceID, &c.spanID); err != nil {
+		if err := rows.Scan(&seq, &speaker, &from, &c.traceID, &c.spanID); err != nil {
 			t.Fatal(err)
 		}
-		counted[seq] += countedSize(from, c)
+		counted[seq] += countedSize(speaker, from, c)
 	}
 	rows.Close()
-	rows, err = f.s.store.r.Query("SELECT seq, path, link_trace, link_span, model, trace_id, span_id FROM waiting")
+	rows, err = f.s.store.r.Query("SELECT seq, speaker, path, link_trace, link_span, model, trace_id, span_id FROM waiting")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
 		var seq int64
-		var path string
+		var speaker, path string
 		var link spanLink
 		var c modelCall
-		if err := rows.Scan(&seq, &path, &link.traceID, &link.spanID, &c.model, &c.traceID, &c.spanID); err != nil {
+		if err := rows.Scan(&seq, &speaker, &path, &link.traceID, &link.spanID, &c.model, &c.traceID, &c.spanID); err != nil {
 			t.Fatal(err)
 		}
-		counted[seq] += waitingSize(key(path), link, c)
+		counted[seq] += waitingSize(speaker, key(path), link, c)
 	}
 	rows.Close()
 	rows, err = f.s.store.r.Query("SELECT seq, bytes FROM arrival WHERE bytes != 0")

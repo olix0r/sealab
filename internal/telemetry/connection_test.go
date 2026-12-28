@@ -195,7 +195,7 @@ func TestAServiceAtTheHostsSocketIsNamedByTheRootPath(t *testing.T) {
 }
 
 // A sender that tries again delivers a span more than once, and the row of a
-// model call is one for each path that sent it, trace id and span id. The join
+// model call is one for each speaker, path that sent it, trace id and span id. The join
 // of traces moves a span that comes before the record of its connection, and
 // leaves the same span where it is after it, so the key is of the trace as
 // sent.
@@ -219,8 +219,8 @@ func TestASpanThatComesAgainAfterItsConnectionIsOneCall(t *testing.T) {
 	}
 }
 
-// Each part of the key holds two spans apart: the path that sent them, the
-// trace id and the span id. A sender chooses its ids, so two servers can
+// Each of the path that sent them, the trace id and the span id holds two
+// spans apart. A sender chooses its ids, so two servers can
 // state the same ones.
 func TestSpansThatShareAPartOfTheKeyAreTwoCalls(t *testing.T) {
 	h, _, _ := newService(t, nil)
@@ -237,5 +237,49 @@ func TestSpansThatShareAPartOfTheKeyAreTwoCalls(t *testing.T) {
 	sendSpans(t, h, "/svc/s2", linkedCall(2, 8, true, noon.Add(time.Second), "counts"))
 	if got := usageCalls(t, h); !slices.Equal(got, []string{"/ab/t1 counts 3", "/cd/t2 counts 1"}) {
 		t.Errorf("Usage gives %q, want the call of the second server too", got)
+	}
+}
+
+// The speaker is a part of the key of a counted call. A task knows the ids of
+// a span of the Linker's at its own path, and a span that it sends with them
+// takes nothing from the Linker's call, whether it counts for another path or
+// for nobody.
+func TestATasksSpanWithTheIdsOfTheLinkersSpanLeavesTheLinkersCall(t *testing.T) {
+	// The Linker's span of a relayed call that the path /svc/s1 made.
+	own := linkedCall(2, 7, false, noon.Add(time.Second), "of-the-linker")
+	linker := func(t *testing.T, h http.Handler) {
+		t.Helper()
+		if w := exportAs(h, "/svc/s1", tracesOf(own), service.SpeakerSystem); w.Code != http.StatusOK {
+			t.Fatalf("the Linker's span: %d %s", w.Code, w.Body)
+		}
+	}
+	task := func(marked bool) func(*testing.T, http.Handler) {
+		return func(t *testing.T, h http.Handler) {
+			t.Helper()
+			sendSpans(t, h, "/svc/s1", linkedCall(2, 1, marked, noon.Add(time.Second), "of-the-task"))
+		}
+	}
+	for name, c := range map[string]struct {
+		marked bool
+		want   []string
+	}{
+		"a span that counts for nobody":     {false, []string{"/svc/s1 of-the-linker 1"}},
+		"a span that counts for its caller": {true, []string{"/ab/t1 of-the-task 1", "/svc/s1 of-the-linker 1"}},
+	} {
+		for order, sends := range map[string][]func(*testing.T, http.Handler){
+			"the task first":   {task(c.marked), linker},
+			"the Linker first": {linker, task(c.marked)},
+		} {
+			t.Run(name+", "+order, func(t *testing.T) {
+				h, _, _ := newService(t, nil)
+				connectionEnds(t, h, "/ab/t1", "/svc/s1")
+				for _, send := range sends {
+					send(t, h)
+				}
+				if got := usageCalls(t, h); !slices.Equal(got, c.want) {
+					t.Errorf("Usage gives %q, want %q", got, c.want)
+				}
+			})
+		}
 	}
 }
