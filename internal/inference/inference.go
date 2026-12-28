@@ -287,7 +287,9 @@ type Config struct {
 	// service.ReadFirstLine. For a call of such a connection, package service
 	// also sends a span with the facts of the call, through the telemetry
 	// service of its realm: the Linker reads no trailer there, and the caller
-	// does.
+	// does. A service with an endpoint that states a count says first_line,
+	// and so gets such connections, only when its realm holds that service at
+	// the start.
 	Moved bool
 	// SpanSocket is the realm socket through which the spans go, and
 	// service.RealmSocket when empty.
@@ -310,6 +312,8 @@ type Service struct {
 	moved                      bool
 	// spans sends the spans of the calls, and is nil unless moved.
 	spans *service.SpanSender
+	// firstLine says first_line in the description: see Config.Moved.
+	firstLine bool
 	// mu guards the counts of the calls in progress and accountID.
 	mu      sync.Mutex
 	calls   int
@@ -413,6 +417,12 @@ func New(c Config) (*Service, error) {
 	// After every check, so that a service that New refuses has no sender.
 	if c.Moved {
 		s.spans = service.NewSpanSender(c.SpanSocket, c.Log)
+		// The Linker counts a relayed call by its trailer, and a handed one by
+		// its span alone.
+		states := slices.ContainsFunc(p.Endpoints, func(e Endpoint) bool { return e.Count != 0 })
+		if s.firstLine = !states || s.spans.Reaches(); !s.firstLine {
+			c.Log.Warn("the realm holds no /telemetry/write: the service stays on the relay")
+		}
 	}
 	return s, nil
 }
@@ -617,7 +627,7 @@ func (s *Service) Services() []service.Service {
 		Protocol:    s.provider.Protocol,
 		Description: s.provider.Description,
 		Endpoints:   endpoints,
-		FirstLine:   s.moved,
+		FirstLine:   s.firstLine,
 	}}
 }
 

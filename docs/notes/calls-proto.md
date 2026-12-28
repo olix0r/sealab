@@ -43,6 +43,7 @@ No run with systemd and podman has taken the measures below.
 - The package `service` and `sealab.py` take a first line and a relayed call on one socket.
 - The package `service` sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes.
 - The llama service reads the first line, and writes the trailer for its caller, as for a relayed call.
+  It says `first_line` only when its realm holds `/telemetry/write` at its start, so that the span of each call has a road.
 - The telemetry service counts that span for the caller.
 - The proxy of a task takes the socket of its model when the task has it.
 - The command `sealab` and `sealab.py` take the socket of a name for each call, when the task has it.

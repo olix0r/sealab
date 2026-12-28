@@ -716,8 +716,11 @@ It differs from the Anthropic service as follows:
   At most 256 spans wait, and a stop waits at most 2 seconds for them.
   A span above the bound, or one that no try sends, is lost, and a line of the log says so.
   Such a connection ends when no byte moves on it for 15 minutes.
-  The Linker hands a connection to the server of a name alone.
-  So a unit of the host, which runs in no realm, gets none: it stays on the relay, because its span sender has no road to the telemetry service.
+  The Linker hands a connection to the server of a name alone, and only to a server whose description says `first_line`.
+  The service says it only when its realm holds `/telemetry/write` for writing, which the service asks once, at its start.
+  Else it stays on the relay, where the Linker counts each call by its trailer: a handed connection with no road for the span would lose the count.
+  A service that states no facts says `first_line` in each case.
+  So a unit of the host, which runs in no realm, gets none: it stays on the relay.
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 
@@ -747,12 +750,15 @@ As a daemon of a realm, the program takes no `--socket`, and the realm holds the
 ```
 bin/sealab realm bind --image llama=localhost/sealab-svc-llama:dev --device gpu=nvidia.com/gpu=all
 bin/sealab volume new llama.models --dir /srv/models
-bin/sealab realm new llama --image svc=llama --attr sealab.telemetry/facts=enabled --device gpu --memory 16G \
-  --volume llama.models:models:ro
+bin/sealab realm new llama --image svc=llama --attr sealab.telemetry/facts=enabled --bind /telemetry/write \
+  --device gpu --memory 16G --volume llama.models:models:ro
 bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --name llama \
   -- --model /vol/models/m.gguf --device CUDA0
 bin/sealab realm bind --bind llama=llama/llama
 ```
+
+The realm holds `/telemetry/write`, so that the service can send the spans of the calls on the connections that the Linker hands over.
+Without it, the service stays on the relay.
 
 To give Claude Code this model, bind the service at the path of its kind: `--bind /model/anthropic=/llama`.
 

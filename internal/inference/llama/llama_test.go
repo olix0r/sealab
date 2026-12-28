@@ -3,6 +3,7 @@ package llama
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -503,6 +504,9 @@ func TestAHandedCallOfTheLlamaServiceSendsItsCount(t *testing.T) {
 	}
 	exports := make(chan string, 4)
 	telemetry := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			return // the start's question whether the realm holds the name
+		}
 		b, _ := io.ReadAll(r.Body)
 		exports <- r.URL.Path + " " + string(b)
 	})}
@@ -532,5 +536,92 @@ func TestAHandedCallOfTheLlamaServiceSendsItsCount(t *testing.T) {
 	s.Close()
 	if n := len(exports); n != 0 {
 		t.Errorf("%d more spans came, want none for the relayed call", n)
+	}
+}
+
+// describe returns the description of the service of s.
+func describe(t *testing.T, s *inference.Service) map[string]any {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/main.llama", nil)
+	r.Header.Set(service.ScopeHeader, "/")
+	service.Handler(s.Services()...).ServeHTTP(w, r)
+	var d map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+		t.Fatalf("the description %q: %v", w.Body, err)
+	}
+	return d
+}
+
+// realmThatAnswers serves a realm socket that answers each request with
+// status, and returns its path.
+func realmThatAnswers(t *testing.T, status int, asked chan<- string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ll")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "r.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.Method + " " + r.URL.Path
+		w.WriteHeader(status)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return path
+}
+
+// A service that moved states its facts by a span, so it says first_line only
+// where its realm holds the telemetry service for writing, and else stays on
+// the relay, where the Linker counts it. A service that states no facts says
+// first_line in each case.
+func TestAServiceWithFactsMovesOnlyWhereItCanSendItsSpans(t *testing.T) {
+	for name, c := range map[string]struct {
+		status  int
+		facts   bool
+		moves   bool
+		noRealm bool
+	}{
+		"facts, and the realm holds the name":      {status: http.StatusOK, facts: true, moves: true},
+		"facts, and the telemetry service is down": {status: http.StatusServiceUnavailable, facts: true, moves: true},
+		"facts, and the realm lacks the name":      {status: http.StatusNotFound, facts: true},
+		"facts, and there is no realm":             {noRealm: true, facts: true},
+		"no facts, and the realm lacks the name":   {status: http.StatusNotFound, moves: true},
+		"no facts, and there is no realm":          {noRealm: true, moves: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked := make(chan string, 8)
+			realm := "/nonexistent"
+			if !c.noRealm {
+				realm = realmThatAnswers(t, c.status, asked)
+			}
+			s := start(t, http.NotFoundHandler(), func(cfg *inference.Config) {
+				cfg.Moved, cfg.SpanSocket = true, realm
+				if !c.facts {
+					cfg.Provider.Endpoints = slices.Clone(cfg.Provider.Endpoints)
+					for i := range cfg.Provider.Endpoints {
+						cfg.Provider.Endpoints[i].Count = 0
+					}
+				}
+			})
+			for range 2 {
+				if got := describe(t, s)["first_line"]; (got == 1.0) != c.moves {
+					t.Errorf("first_line is %v, and the service moves: %v", got, c.moves)
+				}
+			}
+			// Decided once, at the start of the service.
+			var got []string
+			for len(asked) > 0 {
+				got = append(got, <-asked)
+			}
+			if c.facts && !c.noRealm && !slices.Equal(got, []string{"GET /telemetry/write"}) {
+				t.Errorf("the service asked its realm %q, want one GET /telemetry/write", got)
+			}
+		})
 	}
 }

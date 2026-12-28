@@ -1888,7 +1888,7 @@ A description is a JSON object with three required members, and two more, `proto
 - `endpoints`: a list, which is `[]` when the service has none.
 
 The member `protocol` says what the service speaks to its clients, a reference of an owner, a name and a version (see "Requests").
-The member `first_line` is `1` for a service that reads the first line of a connection (`docs/notes/calls-proto.md`).
+A service that states the member `first_line` as `1` reads the first line of a connection (`docs/notes/calls-proto.md`).
 
 Each entry of `endpoints` has these members:
 

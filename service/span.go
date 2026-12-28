@@ -24,8 +24,12 @@ const (
 
 var spanWaits = [...]time.Duration{200 * time.Millisecond, time.Second}
 
-// spanURL names the telemetry service that a realm holds under telemetry/write.
-const spanURL = "http://sealab/telemetry/write/Traces"
+// telemetryURL names the telemetry service that a realm holds under
+// telemetry/write, and spanURL its endpoint for spans.
+const (
+	telemetryURL = "http://sealab/telemetry/write"
+	spanURL      = telemetryURL + "/Traces"
+)
 
 // SpanSender sends the span of each call of a connection with a first line: see
 // ReadFirstLine. The Linker reads no byte of such a call, so the service states
@@ -64,6 +68,22 @@ func NewSpanSender(socket string, log *slog.Logger) *SpanSender {
 	}
 	go s.run()
 	return s
+}
+
+// Reaches reports whether the realm of the sender holds the telemetry service
+// for writing: the realm socket answers for the name, and not with not_found.
+// A telemetry service that is down is held all the same.
+func (s *SpanSender) Reaches() bool {
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, telemetryURL, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode != http.StatusNotFound
 }
 
 // Close sends the spans that wait, for at most 2 seconds, and drops the rest.
