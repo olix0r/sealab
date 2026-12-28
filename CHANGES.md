@@ -10,19 +10,30 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
-## 2026-12-27: a release has its list of parts in CycloneDX
+## 2026-12-27: the images of a release are on `ghcr.io`, and its list of parts is CycloneDX
 
 ### New
 
+A release has its images on `ghcr.io`, as `ghcr.io/olix0r/NAME:VERSION`: `sealab`, `sealab-bridge`, and the telemetry, Anthropic, OpenAI, Antigravity and items services.
+The file `images.txt` of a release names the digest of each image, and `SHA256SUMS` holds the sum of `images.txt`.
+The archive `sealab-VERSION-linux-amd64.tar.gz` still holds the images of sealab and the telemetry service, so `sealab host install` needs no registry.
 The file `sealab-VERSION.cdx.json` of a release lists each program with its modules or crates, in the format CycloneDX 1.6, which scanners read.
+`docs/reference/releasing.md` says how to check a file and an image of a release.
 
 ### Do
 
+In place of `install.sh --image NAME` and `podman load`, run `podman pull ghcr.io/olix0r/NAME:VERSION`, where VERSION is the version that `sealab version` prints.
+Then write the unit of the service again with that name, as in `sealab host unit anthropic --image ghcr.io/olix0r/sealab-svc-anthropic:VERSION`, with the other options as before.
 A program that read `modules.txt` reads `sealab-VERSION.cdx.json`.
 
 ### Stop using
 
-The file `modules.txt`, which a release no longer has.
+The option `--image` of `install.sh`, which now ends with an error, and the files `NAME-VERSION-linux-amd64.oci.tar` and `modules.txt`, which a release no longer has.
+
+### Going back
+
+`v0.1.0-rc.1` has no image on `ghcr.io`: for each service but the telemetry service, whose image `sealab host install` loads, get `NAME-v0.1.0-rc.1-linux-amd64.oci.tar` from the files of that release, compare its sum with `SHA256SUMS`, and run `podman load -i` with it.
+The unit of each such service then names `localhost/NAME:v0.1.0-rc.1`.
 
 ## 2026-12-27: the flake builds `sealab-dev`, the image for work on sealab
 

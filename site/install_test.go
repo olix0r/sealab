@@ -83,8 +83,6 @@ func installed(version string) []string {
 
 func mainName(version string) string { return "sealab-" + version + "-linux-amd64.tar.gz" }
 
-func imageName(name, version string) string { return name + "-" + version + "-linux-amd64.oci.tar" }
-
 // releases is a stand-in for the releases of the repository.
 type releases struct {
 	mu     sync.Mutex
@@ -112,9 +110,7 @@ func serve(t *testing.T) *releases {
 	r := &releases{files: map[string][]byte{}, latest: v1, held: make(chan struct{})}
 	for _, v := range []string{v1, v2, "v0.3.0-rc.1"} {
 		r.add(v, map[string][]byte{
-			mainName(v):                          archive(t, members(v)),
-			imageName("sealab-svc-anthropic", v): []byte("anthropic of " + v),
-			imageName("sealab-bridge", v):        []byte("bridge of " + v),
+			mainName(v): archive(t, members(v)),
 		})
 	}
 	done := make(chan struct{})
@@ -331,9 +327,6 @@ func TestAFreshInstallPutsEachFileBelowThePrefix(t *testing.T) {
 	if line := `export PATH="` + h.prefix + `/bin:$PATH"`; !strings.Contains(out, line) {
 		t.Errorf("no line %q in:\n%s", line, out)
 	}
-	if strings.Contains(out, "podman load") {
-		t.Errorf("a load line with no --image:\n%s", out)
-	}
 }
 
 func TestThePrefixCanBeGivenAndABinInPATHNeedsNoLine(t *testing.T) {
@@ -352,12 +345,12 @@ func TestThePrefixCanBeGivenAndABinInPATHNeedsNoLine(t *testing.T) {
 
 func TestASecondRunChangesNothing(t *testing.T) {
 	h := newHost(t, serve(t))
-	h.install("--version", v1, "--image", "sealab-bridge")
+	h.install("--version", v1)
 	before := h.snapshot()
-	out := h.install("--version", v1, "--image", "sealab-bridge")
+	out := h.install("--version", v1)
 	h.wantSame(before)
 	h.wantNoLeftovers()
-	if !strings.Contains(out, "already") || !strings.Contains(out, "podman load") {
+	if !strings.Contains(out, "already") {
 		t.Errorf("output:\n%s", out)
 	}
 }
@@ -386,10 +379,10 @@ func TestASecondRunPutsBackAFileThatDiffers(t *testing.T) {
 
 func TestAnotherVersionReplacesTheProgramsAndKeepsTheArchives(t *testing.T) {
 	h := newHost(t, serve(t))
-	h.install("--version", v1, "--image", "sealab-bridge")
+	h.install("--version", v1)
 	h.install("--version", v2)
 	h.wantVersion(v2)
-	for _, name := range []string{"sealab.oci.tar", "telemetry.oci.tar", imageName("sealab-bridge", v1)} {
+	for _, name := range []string{"sealab.oci.tar", "telemetry.oci.tar"} {
 		if _, err := os.Stat(h.prefix + "/share/sealab/" + v1 + "/" + name); err != nil {
 			t.Error(err)
 		}
@@ -419,21 +412,6 @@ func TestAPrereleaseNeedsItsVersion(t *testing.T) {
 	h.wantSame(map[string]string{})
 	h.install("--version", "v0.3.0-rc.1")
 	h.wantVersion("v0.3.0-rc.1")
-}
-
-func TestAnImageGetsItsArchiveAndItsLoadLine(t *testing.T) {
-	h := newHost(t, serve(t))
-	out := h.install("--version", v1, "--image", "sealab-svc-anthropic", "--image", "sealab-bridge")
-	for name, body := range map[string]string{"sealab-svc-anthropic": "anthropic", "sealab-bridge": "bridge"} {
-		file := h.prefix + "/share/sealab/" + v1 + "/" + imageName(name, v1)
-		got, err := os.ReadFile(file)
-		if err != nil || string(got) != body+" of "+v1 {
-			t.Error(file, string(got), err)
-		}
-		if line := `podman load -i "` + file + `"` + "\n"; !strings.Contains(out, line) {
-			t.Errorf("no line %q in:\n%s", line, out)
-		}
-	}
 }
 
 func TestADryRunWritesNothing(t *testing.T) {
@@ -498,7 +476,6 @@ func TestARunThatCannotInstallChangesNothing(t *testing.T) {
 			}
 		}
 	}
-	image := []string{"--version", v2, "--image", "sealab-bridge"}
 	cases := []struct {
 		name  string
 		setup func(*host)
@@ -506,14 +483,12 @@ func TestARunThatCannotInstallChangesNothing(t *testing.T) {
 		says  string
 	}{
 		{name: "the sum of the archive differs", setup: func(h *host) { h.r.files[v2+"/"+mainName(v2)] = archive(h.t, members("other")) }, says: "sum differs"},
-		{name: "the sum of an image differs", setup: func(h *host) { h.r.files[v2+"/"+imageName("sealab-bridge", v2)] = []byte("other") }, args: image, says: "sum differs"},
 		{name: "SHA256SUMS does not name the archive", setup: func(h *host) { h.r.add(v2, map[string][]byte{"other": nil}) }, says: "SHA256SUMS does not name " + mainName(v2)},
-		{name: "SHA256SUMS does not name the image", args: []string{"--version", v2, "--image", "sealab-svc-none"}, says: "SHA256SUMS does not name " + imageName("sealab-svc-none", v2)},
 		{name: "the download of the archive ends early", setup: func(h *host) { h.r.cut = mainName(v2) }, says: "cannot get"},
 		{name: "the download of the sums ends early", setup: func(h *host) { h.r.cut = "SHA256SUMS" }, says: "cannot get"},
 		{name: "no such version", args: []string{"--version", "v9.9.9"}, says: "cannot get"},
 		{name: "no form of a version", args: []string{"--version", "v1/../.."}, says: "not a version"},
-		{name: "an image name with a path", args: []string{"--version", v2, "--image", "../x"}, says: "not a name of an image"},
+		{name: "an option for an image", args: []string{"--version", v2, "--image", "sealab-bridge"}, says: "unknown argument --image"},
 		{name: "another system", setup: uname("Darwin", "x86_64"), says: "Linux on x86-64 alone"},
 		{name: "another processor", setup: uname("Linux", "aarch64"), says: "Linux on x86-64 alone"},
 		{name: "a name above the prefix", setup: main(member{name: "../evil"}), says: "leaves the prefix"},

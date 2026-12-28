@@ -1,6 +1,6 @@
 # A release
 
-Two commands make and check the files of a release for `linux/amd64`.
+Two commands make and check the files and the images of a release for `linux/amd64`.
 
 ## The build image
 
@@ -29,14 +29,20 @@ Two runs of one commit, in one build of the image, are meant to give the same `S
 | File | Holds |
 |---|---|
 | `sealab-VERSION-linux-amd64.tar.gz` | `bin/sealab`, `bin/sealab-tether`, `bin/sealab-bridge`, `share/sealab/VERSION/sealab.oci.tar`, `share/sealab/VERSION/telemetry.oci.tar`, and the licenses in `share/doc/sealab/` |
-| `sealab-svc-anthropic-VERSION-linux-amd64.oci.tar`, `sealab-svc-openai-VERSION-linux-amd64.oci.tar`, `sealab-svc-antigravity-VERSION-linux-amd64.oci.tar`, `sealab-svc-items-VERSION-linux-amd64.oci.tar`, `sealab-bridge-VERSION-linux-amd64.oci.tar` | one image each |
 | `sealab-svc-git-VERSION-linux-amd64.tar.gz` | `sealab-svc-git` and its licenses |
 | `sealab-VERSION.cdx.json` | the list of parts, in the format CycloneDX 1.6: each binary with its modules or crates, their versions and sums |
+| `images.txt` | the digest of each image's manifest, one line for each as `HEX  NAME` |
 | `install.sh` | the copy of `site/install.sh` |
 | `SHA256SUMS` | the sum of each file above |
 
+`OUT/images/` holds the images, which are no files of the release:
+`images/sealab.oci.tar`, `images/sealab-svc-telemetry.oci.tar`, `images/sealab-svc-anthropic.oci.tar`, `images/sealab-svc-openai.oci.tar`, `images/sealab-svc-antigravity.oci.tar`, `images/sealab-svc-items.oci.tar` and `images/sealab-bridge.oci.tar`.
+The main archive holds the bytes of the first two, so an install needs no registry.
+A release has each image on `ghcr.io`, as `ghcr.io/olix0r/NAME:VERSION`, with no tag `latest`.
+
 An image is from scratch and holds its program, and `THIRD-PARTY`, the licenses of what is in the program; that of `sealab` also has the files of `images/sealab/Containerfile`.
 No image holds a file of certificate authorities, so a service that calls a provider needs the host's bundle in its container; the program `sealab-bridge` holds its own authorities.
+Each image has the labels `org.opencontainers.image.source`, `org.opencontainers.image.version` and `org.opencontainers.image.revision`.
 `podman load -i FILE` gives the name `localhost/NAME:VERSION`.
 
 The git service needs git and the client of SSH, so it has no image: an image of your own holds it, such as this one, which nobody has tried.
@@ -48,7 +54,33 @@ COPY sealab-svc-git /usr/local/bin/sealab-svc-git
 ENTRYPOINT ["/usr/local/bin/sealab-svc-git"]
 ```
 
-## Check
+## Publish
+
+A tag `v*` that is pushed starts `.github/workflows/release.yml`.
+It builds, and compares the sum of `SHA256SUMS` with that in the tag's message.
+It then pushes each image to `ghcr.io`, fails when the registry gives another digest than `images.txt`, attests the files, the images and the list of parts, and publishes the release last.
+Run a failed job again.
+A run by hand builds only.
+
+A release relies on three settings of the repository:
+
+- Immutable releases, which must be on before the tag.
+- Dependabot alerts.
+- Private vulnerability reporting, which `SECURITY.md` names.
+
+GitHub starts each new package private.
+After the first release with a new image, the operator makes the package of that image public by hand, once.
+
+## Check a file and an image of a release
+
+```
+gh attestation verify FILE --repo olix0r/sealab
+gh attestation verify oci://ghcr.io/olix0r/NAME:VERSION --repo olix0r/sealab
+```
+
+`FILE` is a file of the release, and `NAME` that of an image.
+
+## Look for vulnerabilities
 
 Run `release/check OUT` in the same image with a network, in the checkout of the release.
 Its answer changes with the day, so it is no file of the release:
@@ -57,7 +89,7 @@ Its answer changes with the day, so it is no file of the release:
 podman run --rm -v "$PWD:/src:ro" -v "$OUT:/out:ro" localhost/sealab-release:dev /src/release/check /out
 ```
 
-It runs `govulncheck` on each Go binary, and asks `api.osv.dev` for the advisories of RustSec on `bridge/Cargo.lock` and `tether/Cargo.lock`.
+It runs `govulncheck` on each Go binary of the files and the images, and asks `api.osv.dev` for the advisories of RustSec on `bridge/Cargo.lock` and `tether/Cargo.lock`.
 It fails for a Go vulnerability that a binary calls, and for each vulnerability of a crate that a binary holds.
 It says whether SQLite in the telemetry service is the newest release, and does not fail for that.
 

@@ -10,7 +10,7 @@ The documents that this page names are in [`docs/reference/`](https://github.com
 Each way needs Linux 6.12 or later, systemd with a user manager for your user, rootless podman with Quadlet, sub-ids for your user in `/etc/subuid` and `/etc/subgid`, and a file system such as ext4, XFS, Btrfs or tmpfs for `$XDG_STATE_HOME`, by default `~/.local/state`.
 sealab runs on a host with systemd 259 and podman 5.7, and older versions are not tested.
 - With home-manager: Nix with flakes, a flake of home-manager, `ip` for a task with a network, and, but for NixOS, `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir` and `/bin/sh`.
-- With a Nix profile: Nix with `nix-command` and `flakes`, those four paths, and `ip` for a service or a task with a network. "An agent with a model" runs the script, so it also needs x86-64, `curl`, `tar`, `gzip`, `sha256sum` and coreutils. NixOS takes "With home-manager".
+- With a Nix profile: Nix with `nix-command` and `flakes`, those four paths, and `ip` for a service or a task with a network. "An agent with a model" takes an image of the release, so it also needs x86-64. NixOS takes "With home-manager".
 - With the script: x86-64, those four paths, `curl`, `tar`, `gzip`, `sha256sum` and coreutils, `ip` for a service or a task with a network, and `nft` and `ip` for a tether.
 
 ## With home-manager
@@ -77,17 +77,16 @@ Through a pipe, give the options after `sh -s --`, as in `curl -fsSL https://sea
 |---|---|
 | `--version VERSION` | Takes this version, such as `v0.1.0`, in place of the newest that is no prerelease. A prerelease, such as `v0.1.0-rc.1`, needs it |
 | `--prefix DIR` | Puts the files below DIR |
-| `--image NAME` | Gets the archive of an image too, and prints its `podman load` line. Give it once for each: `sealab-svc-anthropic`, `sealab-svc-openai`, `sealab-svc-antigravity`, `sealab-svc-items` or `sealab-bridge` |
 | `--dry-run` | Downloads and checks, prints each file that it would write, and writes nothing below the prefix |
 
 ## An agent with a model
 This section is for a Nix profile and for the script: "With home-manager" has its own agent.
 A *service* on the host holds your API key, so the agent reaches the model and never sees the key.
-Set `V` to the tag of your release, and `P` to `~/.local` with the script, or to `~/sealab-images` with a Nix profile.
+The release has an image of the service on `ghcr.io`, of the same version as its sealab.
+Set `V` to the version of the installed sealab, and get the image:
 ```
-V=v0.1.0 P=~/.local
-curl -fsSL https://sealab.olix0r.net/install.sh | sh -s -- --version $V --prefix $P --image sealab-svc-anthropic
-podman load -i $P/share/sealab/$V/sealab-svc-anthropic-$V-linux-amd64.oci.tar
+V=$(sealab version | sed -n 's/^version *//p')
+podman pull ghcr.io/olix0r/sealab-svc-anthropic:$V
 ```
 Place the key: the second command waits for it, so paste it and press Enter.
 ```
@@ -96,7 +95,7 @@ install -d -m 700 ~/.config/sealab/secrets/anthropic
 ```
 Then start the service, which needs the host's certificate authorities, by default in `/etc/ssl/certs/ca-certificates.crt`:
 ```
-sealab host unit anthropic --image localhost/sealab-svc-anthropic:$V \
+sealab host unit anthropic --image ghcr.io/olix0r/sealab-svc-anthropic:$V \
   --secret ~/.config/sealab/secrets/anthropic --network \
   > ~/.config/containers/systemd/sealab-svc-anthropic.container
 systemctl --user daemon-reload
@@ -138,7 +137,7 @@ nix profile upgrade --refresh sealab
 sealab skill upgrade - < ~/sealab-changes   # do what a Do part asks before the restart
 sealab host install --dry-run
 sealab host install                         # --no-telemetry as at the install; if it puts the old units back: nix profile rollback
-# each service: its new image and unit, as "An agent with a model" does with the new V, and restart in place of start
+# each service: its new image and unit, as "An agent with a model" does, and restart in place of start
 ```
 ### With the script
 ```
@@ -148,7 +147,7 @@ curl -fsSL https://sealab.olix0r.net/install.sh | sh    # with your --prefix, an
 sealab skill upgrade - < ~/sealab-changes   # do what a Do part asks before the restart
 sealab host install --dry-run
 sealab host install                         # --no-telemetry as at the install; if it puts the old units back: "The way back"
-# each service: its new image and unit, as "An agent with a model" does with the new V, and restart in place of start
+# each service: its new image and unit, as "An agent with a model" does, and restart in place of start
 ```
 ## The way back
 Only the newer version knows the steps back, so each way asks it first, with the list that "Upgrade" kept.
@@ -168,14 +167,14 @@ sealab skill upgrade - < ~/sealab-changes
 nix profile history                         # a rollback takes back the last change of the whole profile
 nix profile rollback
 sealab host install
-# each service: "An agent with a model" with V=OLD, and restart in place of start
+# each service: its image and unit, as "An agent with a model" does, and restart in place of start
 ```
 ### With the script
 ```
 sealab skill upgrade - < ~/sealab-changes
 curl -fsSL https://sealab.olix0r.net/install.sh | sh -s -- --version OLD    # with your --prefix
 sealab host install
-# each service: "An agent with a model" with V=OLD, and restart in place of start
+# each service: its image and unit, as "An agent with a model" does, and restart in place of start
 ```
 ## Uninstall
 Remove each realm first: `sealab realm list` lists them, and `sealab realm remove NAME` removes one.
@@ -195,7 +194,7 @@ systemctl --user stop sealab-svc-anthropic.service && rm ~/.config/containers/sy
 sealab host uninstall
 systemctl --user daemon-reload && systemctl --user stop sealab.slice
 nix profile remove sealab
-rm -rf ~/sealab-images $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state
+rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state
 ```
 ### With the script
 ```

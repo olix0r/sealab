@@ -54,29 +54,54 @@ func goProgram(t *testing.T, mark string) []byte {
 	return append(data, mark...)
 }
 
-// releaseOf is a directory with the archives of a release: an image in the main
-// archive, an image alone and the archive of the git service.
+// ociImage is an oci-archive of an image whose one layer holds the program, and
+// the digest of its manifest.
+func ociImage(t *testing.T, name string, program []byte) ([]byte, string) {
+	t.Helper()
+	blobs := map[string][]byte{"index.json": []byte("{}")}
+	add := func(data []byte) string {
+		sum := fmt.Sprintf("%x", sha256.Sum256(data))
+		blobs["blobs/sha256/"+sum] = data
+		return sum
+	}
+	layer := add(gzipped(tarball(t, map[string][]byte{name: program})))
+	manifest := add([]byte(`{"layers":[{"digest":"sha256:` + layer + `"}]}`))
+	return tarball(t, blobs), manifest
+}
+
+// releaseOf is a directory with a release: its archives, with an image in the
+// main one, images.txt and the images that it names.
 func releaseOf(t *testing.T, mark map[string]string) string {
 	t.Helper()
 	program := func(name string) []byte { return goProgram(t, "\n"+name+" "+mark[name]+"\n") }
-	image := func(name string) []byte {
-		return tarball(t, map[string][]byte{"index.json": []byte("{}"), "blobs/sha256/aa": gzipped(tarball(t, map[string][]byte{name: program(name)}))})
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "images"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var list strings.Builder
+	var telemetry []byte
+	for _, name := range []string{"sealab-svc-anthropic", "sealab-svc-openai", "sealab-svc-antigravity", "sealab-svc-items", "sealab-svc-telemetry"} {
+		data, digest := ociImage(t, name, program(name))
+		if name == "sealab-svc-telemetry" {
+			telemetry = data
+		}
+		if err := os.WriteFile(filepath.Join(dir, "images", name+".oci.tar"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&list, "%s  %s\n", digest, name)
 	}
 	files := map[string][]byte{
 		"sealab-v1-linux-amd64.tar.gz": gzipped(tarball(t, map[string][]byte{
 			"bin/sealab":                        program("sealab"),
 			"bin/sealab-tether":                 []byte("\x7fELF of Rust"),
-			"share/sealab/v1/telemetry.oci.tar": image("sealab-svc-telemetry"),
+			"share/sealab/v1/telemetry.oci.tar": telemetry,
 		})),
 		"sealab-svc-git-v1-linux-amd64.tar.gz": gzipped(tarball(t, map[string][]byte{"sealab-svc-git": program("sealab-svc-git")})),
+		"images.txt":                           []byte(list.String()),
 		"sealab-v1.cdx.json": []byte(`{"dependencies":[
 			{"ref":"sealab-tether","dependsOn":["pkg:cargo/libc@0.2.0"]},
 			{"ref":"sealab-svc-telemetry","dependsOn":["pkg:golang/github.com/mattn/go-sqlite3@v1.0.0"]}]}`),
 	}
-	for _, name := range []string{"sealab-svc-anthropic", "sealab-svc-openai", "sealab-svc-antigravity", "sealab-svc-items"} {
-		files[name+"-v1-linux-amd64.oci.tar"] = image(name)
-	}
-	dir := t.TempDir()
 	var sums strings.Builder
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
@@ -218,6 +243,20 @@ func dropSum(dir, word string) error {
 	return os.WriteFile(dir+"/SHA256SUMS", []byte(strings.Join(kept, "")), 0o644)
 }
 
+// addSum writes a file of the release, and its line of SHA256SUMS.
+func addSum(dir, name string, data []byte) error {
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dir+"/SHA256SUMS", os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "%x  %s\n", sha256.Sum256(data), name)
+	return err
+}
+
 // A release that lacks a binary, or whose file is not that of the sums, is not
 // the release that was checked.
 func TestCheckRefusesAnotherRelease(t *testing.T) {
@@ -226,11 +265,38 @@ func TestCheckRefusesAnotherRelease(t *testing.T) {
 		want   string
 	}{
 		"a changed file": {func(dir string) error { return os.WriteFile(dir+"/sealab-v1.cdx.json", nil, 0o644) }, "sealab-v1.cdx.json is not the file of SHA256SUMS"},
+		"another image": {func(dir string) error {
+			data, _ := ociImage(t, "sealab-svc-items", []byte("other"))
+			return os.WriteFile(dir+"/images/sealab-svc-items.oci.tar", data, 0o644)
+		}, "sealab-svc-items: no blob"},
+		"a changed layer": {func(dir string) error {
+			path := dir + "/images/sealab-svc-items.oci.tar"
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			// The first byte of the gzip of the layer's program.
+			data[bytes.Index(data, []byte{0x1f, 0x8b})+20] ^= 1
+			return os.WriteFile(path, data, 0o644)
+		}, "sealab-svc-items: no blob"},
 		"no list of parts": {func(dir string) error {
 			return dropSum(dir, "cdx.json")
 		}, "no file *.cdx.json"},
 		"a missing binary": {func(dir string) error {
-			return dropSum(dir, "items")
+			list, err := os.ReadFile(dir + "/images.txt")
+			if err != nil {
+				return err
+			}
+			var kept []string
+			for _, line := range strings.SplitAfter(string(list), "\n") {
+				if !strings.Contains(line, "items") {
+					kept = append(kept, line)
+				}
+			}
+			if err := dropSum(dir, "images.txt"); err != nil {
+				return err
+			}
+			return addSum(dir, "images.txt", []byte(strings.Join(kept, "")))
 		}, "no Go binary sealab-svc-items"},
 	} {
 		dir := releaseOf(t, nil)

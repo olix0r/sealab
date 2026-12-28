@@ -1,6 +1,6 @@
-// Command pack writes the files of a release from the programs that
-// release/build compiled (docs/reference/releasing.md). The same input gives
-// the same bytes: each file of an archive has the time of the commit, a fixed
+// Command pack writes the files and the images of a release from the programs
+// that release/build compiled (docs/reference/releasing.md). The same input
+// gives the same bytes: each file of an archive has the time of the commit, a fixed
 // mode, no owner, and its place by name.
 package main
 
@@ -41,8 +41,9 @@ type toolchain struct {
 }
 
 type input struct {
-	Version string
-	Time    time.Time
+	// Version, Revision and Time are those of the commit.
+	Version, Revision string
+	Time              time.Time
 	// Binaries are those of programs.
 	Binaries []binary
 	// Files are the files of the checkout that a release holds, by their names.
@@ -101,15 +102,16 @@ func packed(data []byte) ([]byte, error) {
 
 // ociArchive is an oci-archive of one image from scratch: one layer of the
 // files, one config and one manifest, with the name localhost/NAME:VERSION.
-// podman load keeps the digest of its manifest.
-func ociArchive(name, version, user string, files []file, when time.Time) ([]byte, error) {
+// podman load keeps the digest of its manifest, and so does a copy to a
+// registry that preserves digests. The second result is that digest, in hex.
+func ociArchive(name, version, revision, user string, files []file, when time.Time) ([]byte, string, error) {
 	plain, err := tarball(files, when)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	layer, err := packed(plain)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	blobs := []file{{name: "blobs/", mode: 0o755}, {name: "blobs/sha256/", mode: 0o755}}
 	// add makes a blob of data and gives its descriptor.
@@ -118,7 +120,12 @@ func ociArchive(name, version, user string, files []file, when time.Time) ([]byt
 		blobs = append(blobs, file{name: "blobs/sha256/" + sum, mode: 0o644, data: data})
 		return map[string]any{"mediaType": "application/vnd.oci.image." + kind, "digest": "sha256:" + sum, "size": len(data)}
 	}
-	run := map[string]any{"Entrypoint": []string{"/" + name}, "WorkingDir": "/"}
+	run := map[string]any{"Entrypoint": []string{"/" + name}, "WorkingDir": "/", "Labels": map[string]string{
+		// GitHub ties a package of ghcr.io to the repository by this one.
+		"org.opencontainers.image.source":   "https://github.com/olix0r/sealab",
+		"org.opencontainers.image.version":  version,
+		"org.opencontainers.image.revision": revision,
+	}}
 	if user != "" {
 		run["User"] = user
 	}
@@ -139,7 +146,8 @@ func ociArchive(name, version, user string, files []file, when time.Time) ([]byt
 	blobs = append(blobs,
 		file{name: "index.json", mode: 0o644, data: marshal(map[string]any{"schemaVersion": 2, "manifests": []any{manifest}})},
 		file{name: "oci-layout", mode: 0o644, data: []byte(`{"imageLayoutVersion":"1.0.0"}`)})
-	return tarball(blobs, when)
+	data, err := tarball(blobs, when)
+	return data, strings.TrimPrefix(manifest["digest"].(string), "sha256:"), err
 }
 
 var (
@@ -277,8 +285,8 @@ func cyclonedx(binaries []binary, version string, when time.Time) []byte {
 	return append(data, '\n')
 }
 
-// pack writes the files of the release into out. It writes none when it fails to
-// make one.
+// pack writes into out the files of the release, and below images/ the images.
+// It writes none when it fails to make one.
 func pack(in input, out string) error {
 	binaries := slices.Clone(in.Binaries)
 	slices.SortFunc(binaries, func(a, b binary) int { return cmp.Compare(a.Name, b.Name) })
@@ -304,9 +312,12 @@ func pack(in input, out string) error {
 		fail = cmp.Or(fail, err)
 		return data
 	}
+	images, digests := map[string][]byte{}, map[string]string{}
 	image := func(name, user string, files ...file) []byte {
 		files = append(files, file{name: name, mode: 0o755, data: programData[name]})
-		return archive(ociArchive(name, in.Version, user, files, in.Time))
+		data, digest, err := ociArchive(name, in.Version, in.Revision, user, files, in.Time)
+		images[name], digests[name] = archive(data, err), digest
+		return data
 	}
 	targz := func(files []file) []byte {
 		return archive(packed(archive(tarball(files, in.Time))))
@@ -350,6 +361,18 @@ func pack(in input, out string) error {
 		main = append(main, file{name: "bin/" + name, mode: 0o755, data: programData[name]})
 	}
 
+	for _, name := range []string{"sealab-svc-anthropic", "sealab-svc-openai", "sealab-svc-antigravity", "sealab-svc-items"} {
+		image(name, "", alone(name))
+	}
+	// The bridge takes datagrams from any sender, so it is not the root of its
+	// container (images/bridge/Containerfile).
+	image("sealab-bridge", "1000:1000", alone("sealab-bridge"))
+	// The line of each image has the form of one of sha256sum.
+	var list bytes.Buffer
+	for _, name := range slices.Sorted(maps.Keys(digests)) {
+		fmt.Fprintf(&list, "%s  %s\n", digests[name], name)
+	}
+
 	suffix := "-" + in.Version + "-" + arch
 	release := map[string][]byte{
 		"sealab" + suffix + ".tar.gz": targz(main),
@@ -359,14 +382,9 @@ func pack(in input, out string) error {
 			static("UNLICENSE", 0o644, "UNLICENSE"),
 		}),
 		"sealab-" + in.Version + ".cdx.json": cyclonedx(binaries, in.Version, in.Time),
+		"images.txt":                         list.Bytes(),
 		"install.sh":                         read(in.Files["install.sh"]),
 	}
-	for _, name := range []string{"sealab-svc-anthropic", "sealab-svc-openai", "sealab-svc-antigravity", "sealab-svc-items"} {
-		release[name+suffix+".oci.tar"] = image(name, "", alone(name))
-	}
-	// The bridge takes datagrams from any sender, so it is not the root of its
-	// container (images/bridge/Containerfile).
-	release["sealab-bridge"+suffix+".oci.tar"] = image("sealab-bridge", "1000:1000", alone("sealab-bridge"))
 	if fail != nil {
 		return fail
 	}
@@ -383,6 +401,14 @@ func pack(in input, out string) error {
 	release["SHA256SUMS"] = sums.Bytes()
 	for _, name := range append(names, "SHA256SUMS") {
 		if err := os.WriteFile(filepath.Join(out, name), release[name], 0o644); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(filepath.Join(out, "images"), 0o755); err != nil {
+		return err
+	}
+	for name, data := range images {
+		if err := os.WriteFile(filepath.Join(out, "images", name+".oci.tar"), data, 0o644); err != nil {
 			return err
 		}
 	}
@@ -488,8 +514,8 @@ func toolchains(goroot, rustdoc, musl string, glibc []string) []toolchain {
 
 // gather reads the input of a release: the programs in bin, and beside each
 // program of Rust the files NAME.tree and NAME.json of Cargo. The working
-// directory is the checkout. The version and the time are those that Go gives
-// sealab, which are what "sealab version" prints.
+// directory is the checkout. The version, the commit and the time are those
+// that Go gives sealab, which are what "sealab version" prints.
 func gather(bin, modcache, goroot, rustdoc, musl string, glibc []string) (input, error) {
 	in := input{Files: map[string]string{
 		"sealab.py":        "images/sealab/sealab.py",
@@ -522,7 +548,7 @@ func gather(bin, modcache, goroot, rustdoc, musl string, glibc []string) (input,
 			}
 			b.Deps = goDeps(info, modcache)
 			if name == "sealab" {
-				if in.Version, in.Time, err = stamp(info); err != nil {
+				if in.Version, in.Revision, in.Time, err = stamp(info); err != nil {
 					return in, err
 				}
 			}
@@ -532,25 +558,29 @@ func gather(bin, modcache, goroot, rustdoc, musl string, glibc []string) (input,
 	return in, nil
 }
 
-// stamp is the version and the time of the commit that Go gives a binary.
-func stamp(info *debug.BuildInfo) (string, time.Time, error) {
+// stamp is the version of the commit that Go gives a binary, with its hash and
+// its time.
+func stamp(info *debug.BuildInfo) (string, string, time.Time, error) {
 	var when time.Time
+	var revision string
 	for _, s := range info.Settings {
 		switch {
+		case s.Key == "vcs.revision":
+			revision = s.Value
 		case s.Key == "vcs.time":
 			t, err := time.Parse(time.RFC3339, s.Value)
 			if err != nil {
-				return "", when, err
+				return "", "", when, err
 			}
 			when = t
 		case s.Key == "vcs.modified" && s.Value == "true":
-			return "", when, fmt.Errorf("sealab is of a tree with changes")
+			return "", "", when, fmt.Errorf("sealab is of a tree with changes")
 		}
 	}
-	if v := info.Main.Version; v == "" || v == "(devel)" || when.IsZero() {
-		return "", when, fmt.Errorf("sealab holds no version and date of a commit")
+	if v := info.Main.Version; v == "" || v == "(devel)" || revision == "" || when.IsZero() {
+		return "", "", when, fmt.Errorf("sealab holds no version and date of a commit")
 	}
-	return info.Main.Version, when, nil
+	return info.Main.Version, revision, when, nil
 }
 
 func main() {

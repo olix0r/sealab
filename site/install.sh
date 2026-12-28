@@ -9,20 +9,13 @@ main() {
 	set -eu
 	releases=${SEALAB_RELEASES:-https://github.com/olix0r/sealab/releases}
 	releases=${releases%/}
-	version='' prefix='' images='' dry=''
+	version='' prefix='' dry=''
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--version) value "$@"; version=$2; shift ;;
 		--prefix) value "$@"; prefix=$2; shift ;;
-		--image)
-			value "$@"
-			# The name is a part of a path.
-			case $2 in *[!a-z0-9-]*) die "--image $2: not a name of an image" ;; esac
-			images="$images $2"
-			shift
-			;;
 		--dry-run) dry=1 ;;
-		*) die "unknown argument $1; usage: install.sh [--version VERSION] [--prefix DIR] [--image NAME]... [--dry-run]" ;;
+		*) die "unknown argument $1; usage: install.sh [--version VERSION] [--prefix DIR] [--dry-run]" ;;
 		esac
 		shift
 	done
@@ -55,27 +48,13 @@ main() {
 		newest
 	fi
 	archive=sealab-$version-linux-amd64.tar.gz
-	files=$archive
-	for image in $images; do
-		files="$files $image-$version-linux-amd64.oci.tar"
-	done
-	# No download starts before SHA256SUMS names each file.
-	for file in $files; do
-		sum_of "$file" >/dev/null
-	done
-	for file in $files; do
-		get "$releases/download/$version/$file" "$file"
-		sum=$(sha256sum <"$tmp/$file")
-		[ "${sum%% *}" = "$(sum_of "$file")" ] || die "$file: the sum differs from that in SHA256SUMS"
-	done
+	# No download starts before SHA256SUMS names the archive.
+	sum_of "$archive" >/dev/null
+	get "$releases/download/$version/$archive" "$archive"
+	sum=$(sha256sum <"$tmp/$archive")
+	[ "${sum%% *}" = "$(sum_of "$archive")" ] || die "$archive: the sum differs from that in SHA256SUMS"
 
 	unpack
-	for image in $images; do
-		file=$image-$version-linux-amd64.oci.tar
-		mv "$tmp/$file" "$tmp/x/share/sealab/$version/$file"
-		printf '%s\n' "share/sealab/$version/$file" >>"$tmp/files"
-	done
-
 	: >"$tmp/change"
 	while IFS= read -r name; do
 		[ ! -d "$prefix/$name" ] || die "$prefix/$name is a directory"
@@ -91,9 +70,6 @@ main() {
 	replace
 
 	[ -s "$tmp/change" ] || echo "sealab $version is already in $prefix"
-	for image in $images; do
-		echo "podman load -i \"$prefix/share/sealab/$version/$image-$version-linux-amd64.oci.tar\""
-	done
 	case :$PATH: in
 	*:"$prefix/bin":*) ;;
 	*) echo "$prefix/bin is not in PATH; add it: export PATH=\"$prefix/bin:\$PATH\"" ;;

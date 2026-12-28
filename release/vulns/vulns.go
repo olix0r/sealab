@@ -1,6 +1,6 @@
 // Command vulns is release/check: it looks for the vulnerabilities of the files
 // of a release (docs/reference/releasing.md). It reads each binary out of the
-// archives, so what it judges is what a person gets.
+// archives and the images, so what it judges is what a person gets.
 package main
 
 import (
@@ -132,6 +132,72 @@ func files(dir string) (map[string][]byte, error) {
 		out[name] = data
 	}
 	return out, nil
+}
+
+// layers are those of the image in an oci-archive whose manifest has the sum
+// digest. It takes each blob by its sum, so they are what a registry gives for
+// that digest.
+func layers(archive []byte, digest string) ([][]byte, error) {
+	blobs := map[string][]byte{}
+	for r := tar.NewReader(bytes.NewReader(archive)); ; {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if blobs[h.Name], err = io.ReadAll(r); err != nil {
+			return nil, err
+		}
+	}
+	blob := func(sum string) ([]byte, error) {
+		data, ok := blobs["blobs/sha256/"+sum]
+		if !ok || fmt.Sprintf("%x", sha256.Sum256(data)) != sum {
+			return nil, fmt.Errorf("no blob with the sum %s", sum)
+		}
+		return data, nil
+	}
+	data, err := blob(digest)
+	if err != nil {
+		return nil, err
+	}
+	var manifest struct{ Layers []struct{ Digest string } }
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, err
+	}
+	var out [][]byte
+	for _, l := range manifest.Layers {
+		data, err := blob(strings.TrimPrefix(l.Digest, "sha256:"))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, data)
+	}
+	return out, nil
+}
+
+// images adds to release the layers of each image that its images.txt names.
+// The images are below images/ of dir.
+func images(dir string, release map[string][]byte) error {
+	for _, line := range strings.Split(strings.TrimSpace(string(release["images.txt"])), "\n") {
+		digest, name, ok := strings.Cut(line, "  ")
+		if !ok || name != filepath.Base(name) {
+			return fmt.Errorf("images.txt has the line %q", line)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "images", name+".oci.tar"))
+		if err != nil {
+			return err
+		}
+		found, err := layers(data, digest)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		for i, layer := range found {
+			release[fmt.Sprintf("images/%s/%d", name, i)] = layer
+		}
+	}
+	return nil
 }
 
 // checkGo runs govulncheck on each Go binary, and gives those that call a
@@ -335,6 +401,9 @@ func (c checker) checkSQLite(holds map[string][]string, w io.Writer) {
 func (c checker) check(dir string, w io.Writer) error {
 	release, err := files(dir)
 	if err != nil {
+		return err
+	}
+	if err := images(dir, release); err != nil {
 		return err
 	}
 	holds, err := holders(release)

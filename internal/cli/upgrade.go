@@ -24,9 +24,9 @@ const askVersionWait = 10 * time.Second
 const upgradeSteps = `# Upgrade sealab
 
 An installed binary does not know the changes of a newer one: get the new one, and ask that one.
-On the host, as the user of sealab, do these steps.
-The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + ` or ` + "`go`" + `.
-When the first line of ` + "`~/.config/containers/systemd/sealab-linker.container`" + ` says that ` + "`sealab host install`" + ` wrote it, take "From a Nix profile" for ` + "`nix`" + `, and "From the files of a release" for ` + "`go`" + `.
+On the host, as sealab's user, do these steps.
+The line ` + "`built by`" + ` of ` + "`sealab version`" + ` says ` + "`nix`" + `, ` + "`release`" + ` or ` + "`go`" + `.
+When the first line of ` + "`~/.config/containers/systemd/sealab-linker.container`" + ` says that ` + "`sealab host install`" + ` wrote it, take "From a Nix profile" for ` + "`nix`" + `, and else "From the files of a release".
 Else take "With Nix", for ` + "`nix`" + `, and "By hand" for ` + "`go`" + `.
 
 Before you change anything:
@@ -50,15 +50,14 @@ A step back: with the older binary's list in FILE, do the Going back parts that 
 
 ## From the files of a release
 
-For an install of ` + "`sealab host install`" + `.
-
 1. Note OLD, the version that ` + "`sealab version`" + ` prints, and keep the list: ` + "`sealab skill changes > FILE`" + `.
-2. Get the new files: ` + "`curl -fsSLO https://github.com/olix0r/sealab/releases/latest/download/install.sh`" + `, then ` + "`sh install.sh`" + `, with ` + "`--prefix`" + ` as at the install, and ` + "`--version VERSION`" + ` for a release candidate. For each image that you got with ` + "`--image`" + `, give it again, and run the ` + "`podman load`" + ` line that it prints.
+2. Get the new files: ` + "`curl -fsSLO https://github.com/olix0r/sealab/releases/latest/download/install.sh`" + `, then ` + "`sh install.sh`" + `, with ` + "`--prefix`" + ` as at the install, and ` + "`--version VERSION`" + ` for a release candidate.
 3. Run ` + "`sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart.
 4. Run ` + "`sealab host install --dry-run`" + `, then ` + "`sealab host install`" + `, with ` + "`--no-telemetry`" + ` when the install has no telemetry service. When it puts the old units back, run ` + "`sh install.sh --version OLD`" + ` too.
 5. Do "The daemons", below, and what is left of the Do parts.
+6. For each service that runs an image of a release, but for the telemetry service, which ` + "`sealab host install`" + ` updates, run ` + "`podman pull ghcr.io/olix0r/NAME:VERSION`" + `, with the VERSION that ` + "`sealab version`" + ` now prints, write its unit again with ` + "`sealab host unit`" + `, run ` + "`systemctl --user daemon-reload`" + `, and restart it.
 
-A step back: first run the newer ` + "`sealab skill upgrade - < FILE`" + ` with the older list, and do its Going back parts, from the newest to the oldest. Then run ` + "`sh install.sh --version OLD`" + ` and ` + "`sealab host install`" + `. Before you get a version with no ` + "`sealab host install`" + `, run ` + "`sealab host uninstall`" + `.
+A step back: first run the newer ` + "`sealab skill upgrade - < FILE`" + ` with the older list, and do its Going back parts, from the newest to the oldest. Then run ` + "`sh install.sh --version OLD`" + ` and ` + "`sealab host install`" + `, and step 6 with OLD: for ` + "`v0.1.0-rc.1`" + `, see Going back. Before you get a version with no ` + "`sealab host install`" + `, run ` + "`sealab host uninstall`" + `.
 
 ## From a Nix profile
 
@@ -79,7 +78,7 @@ In the checkout.
 9. For each service of the host, print its unit with ` + "`bin/sealab host unit`" + `, with the options that its file shows, to a new file, and compare the two. When they are the same, keep the file: a new image needs the restart alone. Else take the new one, with what you added, such as ` + "`MemoryMax=`" + `.
 10. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-runner sealab-linker`" + `, and restart each service of the host with a new image or unit. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
 11. Do "The daemons", below.
-12. Do the rest of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` show what they showed before, but for what a Do part changes.
+12. Do the rest of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` change only as the Do parts say.
 
 ### A step back
 

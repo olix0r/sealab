@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime/debug"
 	"slices"
@@ -35,7 +36,7 @@ func madeUp(t *testing.T, dir string) input {
 	write(t, filepath.Join(dir, "mod/LICENSE"), "license of the module\n")
 	write(t, filepath.Join(dir, "mod/PATENTS"), "patents of the module\n")
 	write(t, filepath.Join(dir, "crate/LICENSE-MIT"), "license of the crate\n")
-	in := input{Version: "v0.1.0", Time: time.Unix(1_800_000_000, 0), Files: map[string]string{}}
+	in := input{Version: "v0.1.0", Revision: "0123abcd", Time: time.Unix(1_800_000_000, 0), Files: map[string]string{}}
 	for _, name := range programs {
 		b := binary{Name: name, Path: write(t, filepath.Join(dir, "bin", name), "program "+name+"\n")}
 		if name == "sealab-tether" || name == "sealab-bridge" {
@@ -117,13 +118,8 @@ func TestTheFilesOfARelease(t *testing.T) {
 		got = append(got, f.Name())
 	}
 	want := []string{
-		"SHA256SUMS", "install.sh",
-		"sealab-bridge-v0.1.0-linux-amd64.oci.tar",
-		"sealab-svc-anthropic-v0.1.0-linux-amd64.oci.tar",
-		"sealab-svc-antigravity-v0.1.0-linux-amd64.oci.tar",
+		"SHA256SUMS", "images", "images.txt", "install.sh",
 		"sealab-svc-git-v0.1.0-linux-amd64.tar.gz",
-		"sealab-svc-items-v0.1.0-linux-amd64.oci.tar",
-		"sealab-svc-openai-v0.1.0-linux-amd64.oci.tar",
 		"sealab-v0.1.0-linux-amd64.tar.gz",
 		"sealab-v0.1.0.cdx.json",
 	}
@@ -132,7 +128,8 @@ func TestTheFilesOfARelease(t *testing.T) {
 	}
 
 	var sums strings.Builder
-	for _, name := range want[1:] {
+	// The directory images is no file of the release.
+	for _, name := range want[2:] {
 		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(read(t, filepath.Join(out, name))), name)
 	}
 	if got := string(read(t, filepath.Join(out, "SHA256SUMS"))); got != sums.String() {
@@ -170,6 +167,49 @@ func TestTheFilesOfARelease(t *testing.T) {
 
 	if got := string(read(t, filepath.Join(out, "install.sh"))); got != "file install.sh\n" {
 		t.Errorf("got install.sh %q", got)
+	}
+}
+
+// images.txt names each image of images/ by the digest of its manifest, and
+// the main archive holds the bytes of two of them.
+func TestTheListOfImages(t *testing.T) {
+	out := t.TempDir()
+	if err := pack(madeUp(t, t.TempDir()), out); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(filepath.Join(out, "images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	var list strings.Builder
+	for _, f := range files {
+		got = append(got, f.Name())
+		index := entries(t, read(t, filepath.Join(out, "images", f.Name())))["index.json"].text
+		var parsed struct{ Manifests []struct{ Digest string } }
+		if err := json.Unmarshal([]byte(index), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&list, "%s  %s\n", strings.TrimPrefix(parsed.Manifests[0].Digest, "sha256:"), strings.TrimSuffix(f.Name(), ".oci.tar"))
+	}
+	want := []string{"sealab-bridge.oci.tar", "sealab-svc-anthropic.oci.tar", "sealab-svc-antigravity.oci.tar",
+		"sealab-svc-items.oci.tar", "sealab-svc-openai.oci.tar", "sealab-svc-telemetry.oci.tar", "sealab.oci.tar"}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("got the images %q, want %q", got, want)
+	}
+	// The lines are in the order of the names, which is not that of the files.
+	lines := strings.SplitAfter(list.String(), "\n")
+	lines = lines[:len(lines)-1]
+	slices.SortFunc(lines, func(a, b string) int { return strings.Compare(strings.Fields(a)[1], strings.Fields(b)[1]) })
+	if got, want := string(read(t, filepath.Join(out, "images.txt"))), strings.Join(lines, ""); got != want {
+		t.Errorf("got images.txt\n%s\nwant\n%s", got, want)
+	}
+	main := entries(t, read(t, filepath.Join(out, "sealab-v0.1.0-linux-amd64.tar.gz")))
+	for archived, name := range map[string]string{"sealab.oci.tar": "sealab.oci.tar", "telemetry.oci.tar": "sealab-svc-telemetry.oci.tar"} {
+		if main["share/sealab/v0.1.0/"+archived].text != string(read(t, filepath.Join(out, "images", name))) {
+			t.Errorf("the main archive has other bytes of %s", name)
+		}
 	}
 }
 
@@ -326,30 +366,32 @@ func TestTheImages(t *testing.T) {
 	if err := pack(madeUp(t, t.TempDir()), out); err != nil {
 		t.Fatal(err)
 	}
-	main := entries(t, read(t, filepath.Join(out, "sealab-v0.1.0-linux-amd64.tar.gz")))
-	separate := func(n string) []byte { return read(t, filepath.Join(out, n+"-v0.1.0-linux-amd64.oci.tar")) }
 	for _, c := range []struct {
-		data          []byte
-		name, program string
-		user          any
+		name string
+		user any
 	}{
-		{[]byte(main["share/sealab/v0.1.0/telemetry.oci.tar"].text), "sealab-svc-telemetry", "sealab-svc-telemetry", nil},
-		{separate("sealab-svc-anthropic"), "sealab-svc-anthropic", "sealab-svc-anthropic", nil},
-		{separate("sealab-svc-openai"), "sealab-svc-openai", "sealab-svc-openai", nil},
-		{separate("sealab-svc-antigravity"), "sealab-svc-antigravity", "sealab-svc-antigravity", nil},
-		{separate("sealab-svc-items"), "sealab-svc-items", "sealab-svc-items", nil},
-		{separate("sealab-bridge"), "sealab-bridge", "sealab-bridge", "1000:1000"},
-		{[]byte(main["share/sealab/v0.1.0/sealab.oci.tar"].text), "sealab", "sealab", nil},
+		{"sealab-svc-telemetry", nil},
+		{"sealab-svc-anthropic", nil},
+		{"sealab-svc-openai", nil},
+		{"sealab-svc-antigravity", nil},
+		{"sealab-svc-items", nil},
+		{"sealab-bridge", "1000:1000"},
+		{"sealab", nil},
 	} {
-		name, config, files := image(t, c.data)
+		name, config, files := image(t, read(t, filepath.Join(out, "images", c.name+".oci.tar")))
 		if want := "localhost/" + c.name + ":v0.1.0"; name != want {
 			t.Errorf("got the name %q, want %q", name, want)
 		}
 		run := config["config"].(map[string]any)
-		if got := fmt.Sprint(run["Entrypoint"]); got != "[/"+c.program+"]" || run["User"] != c.user {
+		if got := fmt.Sprint(run["Entrypoint"]); got != "[/"+c.name+"]" || run["User"] != c.user {
 			t.Errorf("%s: got the entry point %s and the user %v", c.name, got, run["User"])
 		}
-		if e := files[c.program]; e.text != "program "+c.program+"\n" || e.mode != 0o755 {
+		labels := map[string]any{"org.opencontainers.image.source": "https://github.com/olix0r/sealab",
+			"org.opencontainers.image.version": "v0.1.0", "org.opencontainers.image.revision": "0123abcd"}
+		if !reflect.DeepEqual(run["Labels"], labels) {
+			t.Errorf("%s: got the labels %v, want %v", c.name, run["Labels"], labels)
+		}
+		if e := files[c.name]; e.text != "program "+c.name+"\n" || e.mode != 0o755 {
 			t.Errorf("%s: got the program %+v", c.name, e)
 		}
 		// The bridge is of crates and musl, the telemetry service of Go and
@@ -505,15 +547,17 @@ func TestTheToolchainsHoldTheLicensesOfGlibc(t *testing.T) {
 func TestTheVersionIsThatOfTheCommit(t *testing.T) {
 	info := func(version, when, modified string) *debug.BuildInfo {
 		return &debug.BuildInfo{Main: debug.Module{Version: version}, Settings: []debug.BuildSetting{
-			{Key: "vcs.time", Value: when}, {Key: "vcs.modified", Value: modified}}}
+			{Key: "vcs.revision", Value: "0123abcd"}, {Key: "vcs.time", Value: when}, {Key: "vcs.modified", Value: modified}}}
 	}
 	const when = "2026-12-26T19:17:46Z"
-	v, at, err := stamp(info("v0.1.0-rc.1", when, "false"))
-	if err != nil || v != "v0.1.0-rc.1" || at.Format(time.RFC3339) != when {
-		t.Errorf("got %q, %v and %v", v, at, err)
+	v, revision, at, err := stamp(info("v0.1.0-rc.1", when, "false"))
+	if err != nil || v != "v0.1.0-rc.1" || revision != "0123abcd" || at.Format(time.RFC3339) != when {
+		t.Errorf("got %q, %q, %v and %v", v, revision, at, err)
 	}
-	for _, bad := range []*debug.BuildInfo{info("(devel)", when, "false"), info("v0.1.0+dirty", when, "true"), {Main: debug.Module{Version: "v0.1.0"}}} {
-		if v, _, err := stamp(bad); err == nil {
+	noCommit := info("v0.1.0", when, "false")
+	noCommit.Settings = noCommit.Settings[1:]
+	for _, bad := range []*debug.BuildInfo{info("(devel)", when, "false"), info("v0.1.0+dirty", when, "true"), noCommit, {Main: debug.Module{Version: "v0.1.0"}}} {
+		if v, _, _, err := stamp(bad); err == nil {
 			t.Errorf("%+v: got the version %q", bad, v)
 		}
 	}
@@ -533,7 +577,16 @@ func TestThePageNamesEachFile(t *testing.T) {
 	main := entries(t, read(t, filepath.Join(out, "sealab-v0.1.0-linux-amd64.tar.gz")))
 	want := names(main)
 	for _, f := range files {
-		want = append(want, f.Name())
+		if !f.IsDir() {
+			want = append(want, f.Name())
+		}
+	}
+	images, err := os.ReadDir(filepath.Join(out, "images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range images {
+		want = append(want, "images/"+f.Name())
 	}
 	for _, name := range want {
 		// The licenses are one directory there.

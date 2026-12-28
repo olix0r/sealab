@@ -1,7 +1,7 @@
 #!/bin/sh
-# release/build OUT writes the files of a release of this checkout into OUT
-# (docs/reference/releasing.md). It runs in the image of images/release, with no
-# network, and writes nothing into the checkout.
+# release/build OUT writes the files and the images of a release of this
+# checkout into OUT (docs/reference/releasing.md). It runs in the image of
+# images/release, with no network, and writes nothing into the checkout.
 set -eu
 
 die() {
