@@ -1325,13 +1325,14 @@ pub fn kill(pid: u32, signal: c_int) {
     unsafe { libc::kill(pid as libc::pid_t, signal) };
 }
 
-/// Asks the kernel whether this process may signal `pid`. It sends no signal.
 /// Ends the reading direction of a socket. A thread that waits in `accept`
-/// or in a receive of it wakes. It sends no packet and names no address.
+/// or in a receive of it wakes. A TCP listener stops listening, and the
+/// kernel resets each connection that waits for its `accept`.
 pub fn wake(socket: &impl AsFd) {
     let _ = socket2::SockRef::from(socket).shutdown(std::net::Shutdown::Read);
 }
 
+/// Asks the kernel whether this process may signal `pid`. It sends no signal.
 #[cfg(test)]
 pub fn may_signal(pid: u32) -> io::Result<()> {
     // SAFETY: the call takes integers alone, and signal 0 is no signal.
