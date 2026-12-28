@@ -1747,6 +1747,7 @@ It cannot tell whether an answer that it relays has an end, so such a call has 1
 A cut answer never reads as whole.
 Every other call of the host's socket ends by itself, and has the grace of the stop.
 A call of a task that the Linker relays or answers itself is cut when the Linker ends, and a call on a connection that it handed to a server goes on.
+A call of `Run` whose connection the task's `sealab-tether` holds goes on too, from each socket ("The call that carries a task").
 
 It writes one log line for each request that reaches these rules: realm, service, endpoint and the final status.
 The service and the endpoint in that line are the path that reaches the server, with no `/` first, and the endpoint that the client asked for. They do not say that such a service exists.

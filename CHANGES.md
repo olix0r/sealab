@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: the bytes of `task run` pass no Linker
+
+### New
+
+A `sealab task run` without `--detach` asks `/sys/task/Run` for its connection, and `Run` answers `101` to a caller that asks, when the Linker runs with calls.
+The bytes of such a task pass its `sealab-tether` and no Linker, so a restart of the Linker ends no such task, also when the next Linker runs with `--calls=false`.
+The bytes of a call that a server passes on, such as a bridge, still pass each Linker on the way, and a restart of one of them ends the task.
+A caller that leaves ends such a task as `exited` or `failed`, not `stopped`.
+`task run` can return before `task show` holds the end of the task.
+
+### Do
+
+A script that reads the end of a task after `sealab task run`, or removes that task, runs `sealab task wait` of it first.
+
 ## 2026-12-28: a task's calls go by its tether to the service
 
 ### New

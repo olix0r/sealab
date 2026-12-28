@@ -73,6 +73,9 @@ With a Linker that runs with `--calls`, as by default, the Linker makes no such 
 `SEALAB_TETHER_CALLER` holds the path at which the tether connects to the Linker at its start, and the Linker hands the tether a connection there, before the task can start.
 For a `task run` that asks for its connection, as the command of this version does, it is the connection of the call itself.
 The bytes of the task then pass no Linker, and a restart of the Linker ends no such task, also when the next Linker runs with `--calls=false`.
+The bytes pass the task's `sealab-tether`, and also the caller's when the caller is a task that calls on the socket of the name.
+A caller that leaves gives the task SIGTERM, and the task ends as `exited` or `failed`, not `stopped`.
+The Linker's span of that call ends with the task, or earlier at a stop of the Linker, which the task outlives.
 For each other caller it is one end of a pair, and the Linker relays the other end as it relays the socket above, so a restart of the Linker ends the task.
 
 ## A task that an earlier Runner started

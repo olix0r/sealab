@@ -48,7 +48,8 @@ This note holds the points of the design that are not settled, each as a questio
 
 - **A call that a server refuses before an endpoint runs** has no span, so no view shows it, and a relayed one is in the views.
   Does the server state it?
-- **A lost record of a connection.** A full queue of the Linker, or a stop of it, drops the record of a connection's begin, and the server's spans of that connection then count for no caller.
+- **A lost record of a connection.** A full queue of the Linker, or a stop of it, drops the record of a connection's begin, and the server's spans of that connection then count for the caller only when the Linker's span of the connection comes, at its end.
+  When that span is lost too, or a Linker with `--calls=false` starts before the end, they count for no caller.
   Does the Linker keep the record until the telemetry service takes it?
 - **The bounds of a task's sockets.** Each socket of a name has its own bound of connections that the Linker serves, so a task's bound grows with its names.
   Does a task get one bound for all?
