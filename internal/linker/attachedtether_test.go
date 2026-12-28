@@ -358,14 +358,48 @@ func askedRunPassesBothTethers(t *testing.T, off bool) {
 }
 
 // A start that fails after the 101 gives the runtime's words, and the status
-// that the Runner holds.
+// that the Runner holds. The tether says what the caller has of them, and the
+// Linker sends the rest alone: the words once, and one empty frame for each
+// stream, which ends that stream.
 func TestAnAskedRunOfAStartThatFailsGivesTheWordsAndTheStatus(t *testing.T) {
 	x := newAttachRig(t, "true\n", "echo no such command >&2; exit 127\n")
 	c := askRun(t, x.socket, input(""))
 	id := c.switched(t)
-	_, log, status := c.rest(t)
-	if !strings.Contains(log, "no such command") {
+	// rest joins the streams and takes a frame after the end of one, so each
+	// frame is read here.
+	log := ""
+	ends := map[byte]int{}
+	var status taskOutput
+	for status.State == "" {
+		kind, payload, err := service.ReadFrame(c.br)
+		if err != nil {
+			t.Fatalf("after the log %q: %v", log, err)
+		}
+		switch kind {
+		case service.FrameOutput, service.FrameLog:
+			if ends[kind] > 0 {
+				t.Errorf("a frame of kind %d with %q after the end of its stream", kind, payload)
+			}
+			if kind == service.FrameLog {
+				log += string(payload)
+			}
+			if len(payload) == 0 {
+				ends[kind]++
+			}
+		case service.FrameStatus:
+			if err := json.Unmarshal(payload, &status); err != nil {
+				t.Fatal(err)
+			}
+		case service.FrameAlive:
+		default:
+			t.Fatalf("a frame of kind %d with %q", kind, payload)
+		}
+	}
+	if log != "no such command\n" {
 		t.Errorf("the log %q", log)
+	}
+	if ends[service.FrameOutput] != 1 || ends[service.FrameLog] != 1 {
+		t.Errorf("%d ends of the output and %d of the log, want one of each", ends[service.FrameOutput], ends[service.FrameLog])
 	}
 	wantTaskEnd(t, status, "failed", 127)
 	if status.ID != id {
