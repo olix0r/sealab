@@ -12,6 +12,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{RwLock, RwLockReadGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,44 @@ static MANY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     MANY.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Each run reads it, and `can_run` writes it: the threads that `can_run` starts
+/// can use the whole bound of processes, so no run lives beside them.
+static RUNS: RwLock<()> = RwLock::new(());
+
+/// Says whether the system gives the threads of `openings` openings: the mover
+/// takes two for each, and the rest of a test takes less than 64. It says false
+/// where a bound of processes, such as a realm's, is lower. A test cannot read
+/// such a bound, which can stand above its own cgroup, so it starts the threads.
+fn can_run(openings: usize) -> bool {
+    let need = 2 * openings + 64;
+    // A write that waits would stop a test that holds a run and starts another.
+    let _runs = loop {
+        match RUNS.try_write() {
+            Ok(guard) => break guard,
+            Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    let end = RwLock::new(());
+    let made = thread::scope(|scope| {
+        let hold = end.write().unwrap();
+        let made = (0..need)
+            .take_while(|_| {
+                thread::Builder::new()
+                    .stack_size(64 * 1024)
+                    .spawn_scoped(scope, || drop(end.read()))
+                    .is_ok()
+            })
+            .count();
+        drop(hold);
+        made
+    });
+    if made < need {
+        eprintln!("skip: the system gives {made} threads more, and the test needs {need}: see the bound of processes, such as a realm's");
+    }
+    made == need
 }
 
 thread_local! {
@@ -146,6 +185,7 @@ struct Run {
     mover: Child,
     opener: Child,
     facts: PathBuf,
+    _runs: RwLockReadGuard<'static, ()>,
 }
 
 impl Run {
@@ -167,6 +207,7 @@ impl Run {
         env: &[(&str, String)],
         claimed: &[Socket],
     ) -> (Run, PathBuf) {
+        let runs = RUNS.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         let tag = format!(
             "{}-{}",
             std::process::id(),
@@ -236,6 +277,7 @@ impl Run {
                 mover,
                 opener,
                 facts,
+                _runs: runs,
             },
             lines,
         )
@@ -622,7 +664,7 @@ fn can_hold(need: u64) -> bool {
 #[test]
 fn more_openings_than_the_soft_limit_holds() {
     let _one = one_at_a_time();
-    if !can_hold(16_384) {
+    if !can_hold(16_384) || !can_run(600) {
         return;
     }
     let (_, hard) = nofile();
@@ -639,7 +681,8 @@ fn more_openings_than_the_soft_limit_holds() {
 #[test]
 fn a_low_hard_limit_lowers_the_bound_of_openings() {
     let _one = one_at_a_time();
-    if !can_hold(4096) {
+    // The bound of openings below, and one more that takes the place of one.
+    if !can_hold(4096) || !can_run(353) {
         return;
     }
     NOFILE.set(Some((1024, 1024)));
