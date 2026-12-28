@@ -1553,15 +1553,13 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 			}
 		}
 		start := runner.StartInput{ID: id, Image: in.Image, Network: network, Tethers: texts, Devices: devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: held.volumes}
-		// For a reader of the host's process list. An older Runner refuses a
-		// member that it does not know, so a start with no tethers has none.
-		if len(texts) > 0 {
-			who := c.label
-			if who == "" && holder.isDaemon() {
-				who = holder.part
-			}
-			start.TetherFor = strings.TrimPrefix(x.fullName()+" "+cmp.Or(who, id), " ")
+		// For a reader of the host's process list, where each task has rows of
+		// its sealab-tether, with tethers or with none.
+		who := c.label
+		if who == "" && holder.isDaemon() {
+			who = holder.part
 		}
+		start.TetherFor = strings.TrimPrefix(x.fullName()+" "+cmp.Or(who, id), " ")
 		err := begin(ctx, holder.realmPath(), start)
 		if isNotFound(err) {
 			// The Linker holds each realm and task on the path live, as

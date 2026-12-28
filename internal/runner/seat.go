@@ -86,14 +86,13 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	if in.Caller != "" {
 		env = append(env, callerVariable+in.Caller)
 	}
-	if len(in.Tethers) == 0 {
-		return env
+	if len(in.Tethers) > 0 {
+		facts, _ := r.outputs().logPath(in.ID, StreamTether)
+		env = append(env,
+			"SEALAB_TETHER_ALLOW="+JoinRules(in.Tethers),
+			"SEALAB_TETHER_AT="+r.tetherPath(in.ID),
+			"SEALAB_TETHER_FACTS="+facts, "SEALAB_TETHER_FACTS_KEEP="+strconv.Itoa(LogKeep),
+		)
 	}
-	facts, _ := r.outputs().logPath(in.ID, StreamTether)
-	env = append(env,
-		"SEALAB_TETHER_ALLOW="+JoinRules(in.Tethers),
-		"SEALAB_TETHER_AT="+r.tetherPath(in.ID),
-		"SEALAB_TETHER_FACTS="+facts, "SEALAB_TETHER_FACTS_KEEP="+strconv.Itoa(LogKeep),
-	)
 	return append(env, tetherForEnv(in)...)
 }

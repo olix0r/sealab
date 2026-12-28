@@ -1164,7 +1164,7 @@ func TestSpawnGivesTheRunnerTheInputAndNoMount(t *testing.T) {
 	if _, ok := service.ParseTraceParent([]string{trace}); !ok {
 		t.Fatalf("the Runner received %s %q, want a trace context", service.TraceEnv, trace)
 	}
-	want := runner.StartInput{ID: id, Image: "localhost/img", Args: []string{"sh", "-c", "x"}, Env: map[string]string{"K": "V", service.TraceEnv: trace}, Label: ptr("one")}
+	want := runner.StartInput{ID: id, Image: "localhost/img", Args: []string{"sh", "-c", "x"}, Env: map[string]string{"K": "V", service.TraceEnv: trace}, Label: ptr("one"), TetherFor: "a one"}
 	if !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("the Runner received %+v, want %+v", got[0], want)
 	}

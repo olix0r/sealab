@@ -290,10 +290,10 @@ func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 	}
 }
 
-// The text of what a network serves is for a reader of a process list, and it
-// comes from a user. The task's unit has it printable and short, in its
-// environment alone, and no start stops for it.
-func TestTheUnitHasTheTextOfWhatItsNetworkServes(t *testing.T) {
+// The text of what a task serves is for a reader of a process list, and it
+// comes from a user. The unit of a task, with tethers or with none, has it
+// printable and short, in its environment alone, and no start stops for it.
+func TestTheUnitHasTheTextOfItsRows(t *testing.T) {
 	for name, c := range map[string]struct{ given, want string }{
 		"good":    {"svc/git git", "svc/git git"},
 		"odd":     {`a "b" 'c' \d 100% %h $e`, `a "b" 'c' \d 100% %h $e`},
@@ -301,23 +301,25 @@ func TestTheUnitHasTheTextOfWhatItsNetworkServes(t *testing.T) {
 		"long":    {strings.Repeat("x", 200), strings.Repeat("x", 128)},
 		"empty":   {"", ""},
 	} {
-		t.Run(name, func(t *testing.T) {
-			bus, r := tetherStart(t)
-			in := tetherInput
-			in.TetherFor = c.given
-			if w := startWithTethers(t, r, in); w.Code != http.StatusOK {
-				t.Fatalf("Start answered %d %s", w.Code, w.Body)
-			}
-			env, _ := prop(bus.callOf(t, "sealab-realm-ab12.service").props, "Environment").([]string)
-			got := slices.DeleteFunc(slices.Clone(env), func(v string) bool { return !strings.HasPrefix(v, "SEALAB_TETHER_FOR=") })
-			var want []string
-			if c.want != "" {
-				want = []string{"SEALAB_TETHER_FOR=" + c.want}
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("the unit has %q, want %q", got, want)
-			}
-		})
+		for kind, tethers := range map[string][]string{"net": tetherInput.Tethers, "bare": nil} {
+			t.Run(name+" "+kind, func(t *testing.T) {
+				bus, r := tetherStart(t)
+				in := tetherInput
+				in.Tethers, in.TetherFor = tethers, c.given
+				if w := startWithTethers(t, r, in); w.Code != http.StatusOK {
+					t.Fatalf("Start answered %d %s", w.Code, w.Body)
+				}
+				env, _ := prop(bus.callOf(t, "sealab-realm-ab12.service").props, "Environment").([]string)
+				got := slices.DeleteFunc(slices.Clone(env), func(v string) bool { return !strings.HasPrefix(v, "SEALAB_TETHER_FOR=") })
+				var want []string
+				if c.want != "" {
+					want = []string{"SEALAB_TETHER_FOR=" + c.want}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("the unit has %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
 

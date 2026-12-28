@@ -88,8 +88,8 @@ func TestTheTaskOfADaemonHasTheTethers(t *testing.T) {
 	}
 }
 
-// A start with tethers says what its network serves: the path of the realm,
-// then the task's label, or its id when it has none.
+// A start says what its task serves: the path of the realm, then the task's
+// label, or its id when it has none.
 func TestAStartWithTethersSaysWhatItServes(t *testing.T) {
 	fr, l, root := tetherStartTest(t)
 	says := func(what, want string) {
@@ -112,18 +112,21 @@ func TestAStartWithTethersSaysWhatItServes(t *testing.T) {
 }
 
 // A realm with no tether starts its tasks with a body that has no member
-// tethers, and no member tether_for, which an older Runner refuses.
+// tethers. It says what each task serves, as each start does.
 func TestAStartOfARealmWithNoTetherHasNoMemberTethers(t *testing.T) {
 	fr, _, root := tetherStartTest(t)
 	newWords(t, root, `{"name":"plain","networks":{"inet":"inet"}}`, "img")
 	for _, body := range []string{`{"realm":"plain","image":"img"}`, `{"realm":"plain","image":"img","network":"inet"}`} {
-		spawnIn(t, root, body)
+		id := spawnIn(t, root, body)
 		starts := fr.started()
+		if got, want := starts[len(starts)-1].TetherFor, "plain "+id; got != want {
+			t.Errorf("%s: the Runner got %q, want %q", body, got, want)
+		}
 		got, err := json.Marshal(starts[len(starts)-1])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(got), `"tethers"`) || strings.Contains(string(got), `"tether_for"`) {
+		if strings.Contains(string(got), `"tethers"`) {
 			t.Errorf("%s: the Runner got %s", body, got)
 		}
 	}

@@ -14,13 +14,13 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 ### New
 
-Each process of `sealab-tether` that serves a task with tethers shows what it serves in a process list, such as that of `ps`.
-For the task `driver` of the realm `sealab/arb`, the main process of the task's unit shows `sealab-tether sealab/arb driver`.
+Each process of `sealab-tether` that serves a task shows what it serves in a process list, such as that of `ps`.
+For the task `driver` of the realm `sealab/arb`, the main process of the task's unit shows `sealab-tether sealab/arb driver`, also when the task has no tether.
 The process of its network shows `sealab-tether sealab/arb driver: network: ` and then the rules, and the four processes below it show `sealab-tether sealab/arb driver: gate`, and `opener`, `resolver` and `mover` in place of `gate`.
 The rules stand in one row alone.
 A row is for a reader, and `/proc/PID/exe` still names the program.
 A task that started before the update keeps its old rows until it ends.
-When the caller of an attached task leaves, the task's log has the line `sealab: the call ended; the task is stopped`.
+When the caller of an attached task leaves, the task's log has the line `sealab: the call ended; the task is stopped`, unless a stop of the task reached `sealab-tether` first.
 
 ## 2026-12-27: the images of a release are on `ghcr.io`, and its list of parts is CycloneDX
 

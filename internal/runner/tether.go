@@ -61,10 +61,10 @@ func tetherOptions() []string {
 	}
 }
 
-// servedMost bounds the bytes of the text of what a network serves.
+// servedMost bounds the bytes of the text of what a task serves.
 const servedMost = 128
 
-// served returns the text of what a network serves as sealab-tether takes it:
+// served returns the text of what a task serves as sealab-tether takes it:
 // printable ASCII of at most servedMost bytes. The text comes from a user and
 // is for a reader alone, so no text stops a start.
 func served(text string) string {
@@ -77,9 +77,9 @@ func served(text string) string {
 	return string(b)
 }
 
-// tetherForEnv is the variable that says what the network of in serves, or
-// nothing. It is a variable and no option: an older sealab-tether refuses an
-// option that it does not know, and ignores a variable.
+// tetherForEnv is the variable that says what the task in serves, or nothing.
+// It is a variable and no option: an older sealab-tether refuses an option that
+// it does not know, and ignores a variable.
 func tetherForEnv(in StartInput) []string {
 	if text := served(in.TetherFor); text != "" {
 		return []string{"SEALAB_TETHER_FOR=" + text}

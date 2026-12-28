@@ -51,7 +51,8 @@ A network that does not start fails the start of the task.
 A process list, such as that of `ps`, shows one short row for each process of a task's `sealab-tether`.
 The unit's main process shows `sealab-tether TEXT`, `sealab-tether up` shows `sealab-tether TEXT: network: ` and then the rules, and the four processes below it show `sealab-tether TEXT: gate`, and `opener`, `resolver` and `mover` in place of `gate`.
 TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
-A task with no tether has no TEXT, and its row is `sealab-tether`.
+A row that is longer than the arguments of its process is cut to them, so a long TEXT can cut the rules.
+A task with no tether has the one row of its main process.
 
 ## An attached task
 
@@ -62,7 +63,7 @@ The Linker makes the socket before it asks the Runner for the start, takes one c
 It writes each part of a stream to its file first, and then sends it to the Linker, and it takes the task's standard input from there.
 No byte of the task passes through the Runner, so a restart of the Runner ends no attached task.
 When the connection ends before the task, as at a restart of the Linker, the task gets SIGTERM, and `sealab-tether` writes on into the files.
-The task's log then says `sealab: the call ended; the task is stopped`.
+The task's log then says `sealab: the call ended; the task is stopped`, unless a stop of the task reached `sealab-tether` first.
 A task that still runs 10 seconds after that SIGTERM gets SIGKILL from its `sealab-tether`.
 
 ## A task that an earlier Runner started

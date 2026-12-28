@@ -344,7 +344,7 @@ func TestTaskRunCanExpressNoMountOrCapabilityAndNoNetworkOrDeviceOfTheHost(t *te
 	json.Unmarshal(b, &members)
 	for k := range members {
 		switch k {
-		case "id", "image", "args", "env", "label", "memory_max", "processes_max":
+		case "id", "image", "args", "env", "label", "memory_max", "processes_max", "tether_for":
 		default:
 			t.Errorf("the start has the member %s", k)
 		}
