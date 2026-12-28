@@ -10,11 +10,12 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
-## 2026-12-28: `realm list --realm` keeps `tethered`
+## 2026-12-28: `realm list --realm` keeps `tethered`, and a closed pipe ends `view` with 141
 
 ### New
 
 `sealab realm list --realm NAME --json` gives `tethered`, as `sealab realm list --json` does.
+A command of `view` exits 141 and prints no error when standard output closes before it writes the id of a pane or its rows, where it gave `internal` and status 1.
 
 ### Going back
 
