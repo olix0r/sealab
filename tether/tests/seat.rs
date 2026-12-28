@@ -687,8 +687,8 @@ fn a_line_that_it_does_not_take_is_status_2_and_nothing_starts() {
 }
 
 /// It is believed that podman asks its monitor for its version before it takes
-/// it, and reads the first line alone. `sealab host install` asks for the line
-/// of the caller, which no `conmon` prints.
+/// it, and reads the first line alone. `sealab host install` asks for the lines
+/// of the caller and of the calls, which no `conmon` prints.
 #[test]
 fn it_says_a_version_of_the_monitor() {
     let out = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
@@ -698,7 +698,7 @@ fn it_says_a_version_of_the_monitor() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         out.stdout,
-        b"conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n"
+        b"conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n"
     );
 }
 

@@ -109,6 +109,9 @@ const (
 	// monitorLine is the line of "sealab-tether --version" that names the
 	// variable of the caller of an attached task.
 	monitorLine = "caller: SEALAB_TETHER_CALLER"
+	// callsLine is the line of it that names the version of the calls:
+	// CALLS_VERSION of tether/src/wire.rs.
+	callsLine = "calls: 1"
 )
 
 // units are the units that an install owns, in the order of their starts: the
@@ -376,20 +379,25 @@ func (h *Host) tether() string {
 }
 
 // checkTether checks that the program at tether is a sealab-tether that the
-// Runner can use as podman's monitor. A conmon, and a sealab-tether that
-// carries no attached task, say a version of conmon too, so the check asks for
-// the line that neither says.
+// Runner can use as podman's monitor, and that serves the calls of this
+// version. A conmon, and an older sealab-tether, say a version of conmon too,
+// so the check asks for the lines that they do not say.
 func (h *Host) checkTether(ctx context.Context, tether string, bad func(string, ...any)) {
 	if !host.Executable(tether) {
 		bad("no program %s: the files of a release hold it beside sealab", tether)
 		return
 	}
 	out, err := h.Run(ctx, tether, "--version")
-	switch {
-	case err != nil:
+	if err != nil {
 		bad("the Runner cannot use %s: \"%s --version\" fails: %v", tether, tether, err)
-	case !slices.Contains(strings.Split(out, "\n"), monitorLine):
-		bad("the Runner cannot use %s as the monitor of podman: \"%s --version\" lacks the line %q: take the sealab-tether of this version, which the files of a release hold beside sealab", tether, tether, monitorLine)
+		return
+	}
+	lines := strings.Split(out, "\n")
+	for _, line := range []string{monitorLine, callsLine} {
+		if !slices.Contains(lines, line) {
+			bad("the Runner cannot use %s as the monitor of podman: \"%s --version\" lacks the line %q: take the sealab-tether of this version, which the files of a release hold beside sealab", tether, tether, line)
+			return
+		}
 	}
 }
 

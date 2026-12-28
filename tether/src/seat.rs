@@ -48,10 +48,11 @@ use std::time::{Duration, Instant};
 
 /// What `--version` says. The first line has the form of `conmon`'s. It is
 /// believed that podman takes no monitor without it, or with a version that is
-/// too old, and reads no further. `sealab host install` asks for the second
-/// line, which says that the tether connects to the caller of an attached
-/// task.
-pub const VERSION: &str = "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n";
+/// too old, and reads no further. `sealab host install` asks for the other
+/// two lines: the second says that the tether connects to the caller of an
+/// attached task, and the third names the version of its calls,
+/// `CALLS_VERSION` of `wire`.
+pub const VERSION: &str = "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n";
 
 /// The names of the variables that say what the line does not: the table of
 /// "What the seat does" in `docs/reference.md`, which a test holds to this
@@ -840,7 +841,9 @@ mod tests {
         let (least, most) = (log::KEEP.start(), log::KEEP.end());
         let ready = std::str::from_utf8(Ready::LINE).unwrap();
         let ready = ready.strip_suffix('\n').unwrap();
-        let version = VERSION.lines().collect::<Vec<_>>().join("` and `");
+        let lines: Vec<&str> = VERSION.lines().collect();
+        let (last, first) = lines.split_last().unwrap();
+        let version = format!("{}` and `{last}", first.join("`, `"));
         assert_eq!(MOST % (1 << 20), 0, "the reference states whole MiB");
         let input = MOST >> 20;
         for part in [
@@ -850,10 +853,16 @@ mod tests {
             format!("| {STDIN} | the caller | bytes of standard input, at most {input} MiB;"),
             format!("printable ASCII of at most {TEXT_MOST} bytes"),
             format!("waits for the line `{ready}`."),
-            format!("prints two lines, `{version}`."),
+            format!("prints three lines, `{version}`."),
         ] {
             assert!(text.contains(&part), "the reference lacks: {part}");
         }
+    }
+
+    #[test]
+    fn the_version_names_the_version_of_the_calls() {
+        let line = format!("calls: {}", crate::wire::CALLS_VERSION);
+        assert!(VERSION.lines().any(|l| l == line), "{VERSION:?}");
     }
 
     #[test]

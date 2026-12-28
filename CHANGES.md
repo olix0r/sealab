@@ -23,6 +23,7 @@ A caller that leaves ends such a task as `exited` or `failed`, not `stopped`.
 ### Do
 
 Install the `sealab-tether` of this version with the Linker: with an older one, each `sealab task run` without `--detach` fails, unless the Linker runs with `--calls=false`.
+`sealab host install` refuses a `sealab-tether` whose `--version` lacks the line `calls: 1`, such as that of v0.1.0-rc.3.
 A script that reads the end of a task after `sealab task run`, or removes that task, runs `sealab task wait` of it first.
 
 ## 2026-12-28: a task's calls go by its tether to the service

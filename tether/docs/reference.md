@@ -35,9 +35,10 @@ With a network, `up` and the four processes of `up` run below it.
 podman --conmon /path/to/sealab-tether run --detach --cgroups=split --sdnotify=ignore --log-driver=passthrough --conmon-pidfile FILE …
 ```
 
-`sealab-tether --version` prints two lines, `conmon version 2.1.13` and `caller: SEALAB_TETHER_CALLER`.
+`sealab-tether --version` prints three lines, `conmon version 2.1.13`, `caller: SEALAB_TETHER_CALLER` and `calls: 1`.
 It is believed that podman asks its monitor for its version, takes no monitor without the first line, and reads no further.
 `sealab host install` asks for the second line: a `conmon` does not print it, and neither does a `sealab-tether` that carries no attached task.
+It asks for the third line too, which names the version of the records between the tether and the Linker: a `sealab-tether` of another version of the calls does not print it.
 podman starts `sealab-tether --api-version 1 -c ID -r RUNTIME -b BUNDLE -p CONTAINER_PIDFILE --exit-dir DIR --conmon-pidfile FILE …`, with two pipes whose numbers are in `_OCI_STARTPIPE` and `_OCI_SYNCPIPE`.
 `sealab-tether` takes the seat when its first word is `--api-version`.
 It knows which options of `conmon` 2.1.13 take a value, each also as `--name=VALUE`.
