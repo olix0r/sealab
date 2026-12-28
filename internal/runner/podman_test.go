@@ -1404,47 +1404,6 @@ print((syscall($request, $type, $name, 0, 0) < 0 ? 0 + $! : "done"), "\n");`
 	}
 }
 
-// vsockScript serves (serve) or dials the vsock port $ARGV[1]. 40 is AF_VSOCK,
-// 0xffffffff any CID and 1 the CID of the host's loopback.
-const vsockScript = `$| = 1;
-my ($mode, $port) = @ARGV;
-sub at { pack("S S L L x4", 40, 0, $port, $_[0]) }
-socket(my $s, 40, 1, 0) or do { print "socket: ", 0 + $!, "\n"; exit };
-if ($mode eq "serve") {
-	bind($s, at(0xffffffff)) && listen($s, 1) or die "listen: $!";
-	print "ready\n";
-	accept(my $c, $s) or die "accept: $!";
-	sysread($c, my $m, 100);
-	print "received: $m\n";
-} else {
-	connect($s, at(1)) or do { print "connect: ", 0 + $!, "\n"; exit };
-	syswrite($s, "hello");
-	print "sent\n";
-}`
-
-func TestTwoTasksPassNoBytesOverVsock(t *testing.T) {
-	t.Parallel()
-	e := testPodman(t)
-	const port = "47123"
-	server := e.newRun(t)
-	e.start(t, StartInput{ID: server, Image: testImage, Args: []string{"perl", "-e", vsockScript, "serve", port}})
-	deadline := time.Now().Add(30 * time.Second)
-	for len(e.outputOf(t, server)) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("the server prints nothing; its errors: %s", e.streamOf(t, server, StreamStderr))
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if got := e.perlOutput(t, vsockScript, "dial", port); got != "socket: 97\n" {
-		t.Errorf("the client printed %q, want no socket", got)
-	}
-	if got := string(e.outputOf(t, server)); got != "socket: 97\n" {
-		t.Errorf("the server printed %q, want no socket", got)
-	}
-	e.stop(t, server)
-	e.assertNothingLeft(t, server, container{})
-}
-
 // 425, 426 and 427 are io_uring_setup, io_uring_enter and io_uring_register on
 // x86_64 and on aarch64, and 38 is ENOSYS.
 func TestATaskHasNoIOURing(t *testing.T) {

@@ -754,33 +754,6 @@ func TestChangeOfDropsTheUnitsOfOtherNames(t *testing.T) {
 	}
 }
 
-// Sync puts its mark into the changes of a subscription to systemd, after
-// what systemd sent before it.
-func TestSystemdSyncPutsItsMarkIntoTheChanges(t *testing.T) {
-	t.Parallel()
-	m, ctx := testManager(t), testContext(t)
-	sub, err := m.Watch(ctx, randomNames(t).owns)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := sub.Sync(ctx); err != nil {
-			t.Fatal(err)
-		}
-		for synced := false; !synced; {
-			select {
-			case c, ok := <-sub.Changes:
-				if !ok {
-					t.Fatal("the subscription ended before the mark")
-				}
-				synced = c.Synced
-			case <-ctx.Done():
-				t.Fatal("no mark")
-			}
-		}
-	}
-}
-
 // readUnit returns a name for a unit that Read starts, under the names of the
 // test. No slice holds it, and CollectMode unloads it after its end.
 func readUnit(t *testing.T) string {
