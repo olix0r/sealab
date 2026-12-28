@@ -146,7 +146,7 @@ Without `--open`, and without a terminal or with one that does not start, it end
 The tree reads `List` of `/sys/realm` and `List` of `/sys/task` with `usage`, and `Usage` of the read service.
 The view makes the share of a processor from two reads of `cpu_usec`, and shows none for a first read or for a counter that went down.
 It reads at most 1000 parts of one answer of `Usage`; past that it shows no calls, and says why.
-The calls and the tokens are those that the inference service counted on the Linker's spans; a harness's own count is in no sum.
+The calls and the tokens are those that the inference service counted; a harness's own count is in no sum.
 The view learns the caller's task from the member `realm` of `GET /`.
 The tree starts one `Follow` for its mark (see "The mark"), and no other: a view reads `Follow` of the read service.
 The view of a realm or of the host starts one `Follow` of its path with `last` set to 1,000, so it reads the newest exports and not the oldest that the store keeps, and it gets from them the traces that it shows.
@@ -420,10 +420,10 @@ The caller is the label of the task, and else its id; the host's socket is `host
 The calls that the Linker relayed are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
 A call that reaches an endpoint on a connection that the Linker handed to the service is a span that the server states, and the view reads those by `Calls` with the lists, each 2 seconds (see `telemetry.md`, "The read service").
 A call on such a connection that the server refuses before an endpoint runs, such as one of an unknown endpoint, has no span, and the view does not show it.
-The status and the bytes of such a call are the server's word: the status is what the server says that it answered.
+The status and the bytes of a call that the server states are the server's word: the status is what the server says that it answered.
 Of a relayed call, the status is what the Linker saw.
 What the server's span does not state shows as `-`.
-At the path `/`, the view finds such a call by the host's name of the service, as it finds a relayed one.
+At the path `/`, the view finds a call that the server states by the host's name of the service, as it finds a relayed one.
 For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
 The Linker makes no span of a call of `/sys/realm`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
 Of a relayed call, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.

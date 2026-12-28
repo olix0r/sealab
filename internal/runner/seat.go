@@ -50,6 +50,8 @@ const (
 	// caller.
 	callerVariable = "SEALAB_TETHER_CALLER="
 	forVariable    = "SEALAB_TETHER_FOR="
+	callsVariable  = "SEALAB_TETHER_CALLS="
+	linkerVariable = "SEALAB_TETHER_LINKER="
 )
 
 // notifyScript is the script of the shell that stands before podman on the
@@ -115,7 +117,7 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	// With the sockets of the task's calls, sealab-tether takes them from the
 	// Linker at CallsLinker, and listens at Calls for a later one.
 	if in.Calls != "" {
-		env = append(env, "SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_LINKER="+in.CallsLinker)
+		env = append(env, callsVariable+in.Calls, linkerVariable+in.CallsLinker)
 	}
 	if len(in.Tethers) > 0 {
 		facts, _ := r.outputs().logPath(in.ID, StreamTether)

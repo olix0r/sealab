@@ -44,6 +44,17 @@ This note holds the points of the design that are not settled, each as a questio
 - **A cut follow of the log,** asked again, gives the end of the log again.
   Does a follow resume at a count of bytes of the log?
 
+## A call through the tether
+
+- **A call that a server refuses before an endpoint runs** has no span, so no view shows it, and a relayed one is in the views.
+  Does the server state it?
+- **A lost record of a connection.** A full queue of the Linker, or a stop of it, drops the record of a connection's begin, and the server's spans of that connection then count for no caller.
+  Does the Linker keep the record until the telemetry service takes it?
+- **The bounds of a task's sockets.** Each socket of a name has its own bound of connections that the Linker serves, so a task's bound grows with its names.
+  Does a task get one bound for all?
+- **A service of the host** stays on the relay.
+  Does the Linker hand a connection to one?
+
 ## Telemetry
 
 - **What one sender makes the service keep.** The exports have one bound for the host, the rows have one, and the Linker's queue of spans is one for all callers.

@@ -1,5 +1,5 @@
-# The measures of a task's calls through its tether, on one machine of NixOS:
-# docs/notes/calls-proto.md. The Linker runs with calls, so a task has two
+# The measures of a task's calls through its tether, on one machine of NixOS.
+# The Linker runs with calls, so a task has two
 # roads to one model service: `main`, the call on the task's one socket, which
 # the Linker relays, and `branch`, the call on the socket of the name, which
 # the tether hands to the service. The model is a stand-in: it speaks the
@@ -7,7 +7,8 @@
 # as the last message asks.
 #
 # `nix build -L .#checks.x86_64-linux.calls` runs it, and needs KVM. Each
-# measure is a line of the log that starts with MEASURE.
+# measure is a line of the log that starts with MEASURE, and its number is that
+# of its subtest.
 { self, pkgs }:
 let
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};

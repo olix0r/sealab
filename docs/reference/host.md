@@ -134,6 +134,38 @@ A record that the start holds is no refusal, because the Linker starts.
 The check does not see what a start meets after its reads: a Runner that does not list its tasks, a directory that cannot be made or changed, and a socket that cannot be bound.
 No refusal of a record needs the Runner: the start asks the Runner before it checks the realms, and a realm that fails a check is held.
 
+## The sockets of a task's calls
+
+A task's `sealab-tether` holds a socket at `/run/sealab/call/NAME.sock` for each name of its realm, and the Linker makes them (`docs/realm-contract.md`, "The socket").
+The command `sealab`, `sealab.py` and the proxy call on the socket of a name when the task has it, and else on `sealab.sock`.
+A name of more than 85 bytes has no socket.
+At a connection of the task, the Linker hands the tether one open connection.
+When the name leads to a daemon or a task whose description says `first_line`, the connection goes to it, after the Linker wrote the first line, and the Linker reads no byte of it.
+Else the Linker serves the connection itself, as it serves `sealab.sock`: a service of the host, a service of the system, a set, a server with no `first_line`, a server that is the socket of another realm, and a name that leads to nothing.
+A connection that the Linker serves itself has, for each socket of a name, its own bound of open connections and of open calls ("The caps of the Linker").
+A connection that goes to a server goes on through a restart of the Linker, and the next Linker takes a copy of it from the tether.
+A connection of the task that gets no connection from the Linker within 10 seconds ends, such as one that the task opens while no Linker runs.
+The tether connects to the Linker at its start, before the task runs, and a start fails when no Linker takes it within 10 seconds.
+The Linker and the tethers speak over sockets below `$XDG_RUNTIME_DIR/sealab/linker/calls`, which no task mounts, and the Linker keeps there the record of each open connection to a server.
+A Linker removes the sockets of the names of a task whose tether speaks another version than the Linker's, and the task calls by `sealab.sock`.
+A task whose `sealab-tether` serves no calls has `sealab.sock` alone, and the Linker says nothing of it.
+
+### `--calls=false`
+
+`sealab linker --calls=false` turns the calls through the tether off.
+The flag goes at the end of the line `Exec=linker` of `~/.config/containers/systemd/sealab-linker.container`: then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-linker`.
+`sealab host install` has no flag for it, and refuses a unit file that changed since it wrote it: take the flag out before you run it, and put it in again after.
+The module of Nix has no option for it: put a copy of the unit file in place of its link, and change the copy.
+On NixOS, each run of `sealab-apply.service`, also at a boot, puts the link back, and the next restart of the Linker turns the calls on again.
+With home-manager, remove the copy before the next switch.
+
+With `--calls=false`, the Linker connects to no tether, and a task that starts then gets no socket of a name.
+At its start it removes the sockets of the names of each task of its records, so each running task calls by `sealab.sock` with no new start.
+A connection that a server holds goes on until it ends, also after an unbind of its name, because this Linker keeps no copy of it.
+The server's library ends one with no call in progress after 30 seconds, and one with a call that stands still after 15 minutes: `sealab.py` and the package `service` alike.
+The Linker states no end of such a connection, so its span stays open.
+A task that ran while calls were off has no socket of a name until it starts again, also after a Linker with calls starts.
+
 ## The caps of the Linker
 
 The Linker caps the live realms and tasks and the starts in flight: `sealab linker --max-realms` (default 128) and `--max-starts` (default 8).
@@ -155,6 +187,7 @@ A call above the bound gets `unavailable`.
 The Linker writes one line "calls refused" each time a socket reaches that bound.
 The Linker also bounds the rate of the calls of the tasks of one realm together: 10,000 calls at once, and 1,000 a second after that.
 A call above that waits until its turn (`docs/realm-contract.md`, "The caps").
+A call on a connection that the Linker handed to a server is not under this bound.
 The unit passes none of the three flags, so the defaults hold.
 
 ## The Runner's socket

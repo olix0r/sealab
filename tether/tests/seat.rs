@@ -1447,7 +1447,7 @@ fn the_tether_shows_its_row_in_place_of_its_line() {
 }
 
 /// The records between the tether and the Linker of a task's calls. The test
-/// stands for the Linker of docs/notes/calls-proto.md.
+/// stands for the Linker of a task's calls.
 struct Records(socket2::Socket);
 
 fn record_socket() -> socket2::Socket {

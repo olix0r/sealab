@@ -1,6 +1,7 @@
 package linker
 
-// A task's calls through its tether: docs/notes/calls-proto.md. With
+// A task's calls through its tether: docs/reference/host.md, "The sockets of
+// a task's calls". With
 // Config.Calls, each task has one socket for each name that its realm holds and
 // that is short enough for a socket, below call in its directory. The Linker
 // makes them, and the task's tether holds their listening ends. They follow the

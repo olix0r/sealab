@@ -56,12 +56,14 @@ The caller says the rest in variables, which podman passes on to the tether and 
 | `SEALAB_TETHER_AT` | the file of the network |
 | `SEALAB_TETHER_FACTS`, `SEALAB_TETHER_FACTS_KEEP` | the file of the facts and its bound, with the rules of the file of standard error |
 | `SEALAB_TETHER_CALLER` | the unix stream socket of the caller of an attached task: see "The caller of an attached task" |
+| `SEALAB_TETHER_CALLS`, `SEALAB_TETHER_LINKER` | the path of the control socket that the tether makes for a later Linker, and the path of the socket where the Linker takes the tether at its start |
 | `SEALAB_TETHER_FOR` | what the tether serves, for its rows in a process list: see "The processes" |
 
 The first three rows are needed.
 A bound is a whole number of bytes from 4096 to 1073741824.
 The variables of the network, from `SEALAB_TETHER_ALLOW` to `SEALAB_TETHER_FACTS_KEEP`, come all together, for a task with a network, or not at all.
 `SEALAB_TETHER_CALLER` comes for an attached task alone.
+`SEALAB_TETHER_CALLS` and `SEALAB_TETHER_LINKER` come both, for a task with a socket for each name of its realm, or not at all.
 Each file exists before the start: the tether makes none of them.
 The files of standard output and of the facts are empty.
 The file of standard error may hold bytes, and other writers append to it.
@@ -75,14 +77,14 @@ The start:
 1. The tether reads one byte from the start pipe.
 2. It forks. The first process exits 0. The second stays, in a new session, as a child subreaper, and holds back its signals.
 3. It writes its pid into the file of `--conmon-pidfile`.
-4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. For an attached task it connects to the socket of the caller.
+4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. For an attached task it connects to the socket of the caller. For a task with sockets of calls it then listens at its control socket, connects to the Linker, and takes the listening end of each socket.
 5. With a network, it starts itself as `up --allow TEXT --facts /dev/stdout --at FILE`, with a pipe as standard output and its own standard error as standard error, and waits for the line `ready`. An `up` that ends, or closes its standard output, before that line fails the start.
 6. It runs `RUNTIME [--systemd-cgroup, with -s] RUNTIME-ARG… create --bundle BUNDLE --pid-file CONTAINER_PIDFILE ID` with its own standard input, and two pipes as standard output and standard error. An attached task gets a third pipe as standard input, and not that of the tether.
 7. It reads the task's pid from CONTAINER_PIDFILE. Then it sends `MAINPID=PID`, with its own pid, and `READY=1` in one datagram to the notify socket, and waits on a barrier, as `sd_notify_barrier` does, until systemd has taken that datagram.
 8. It writes `{"data": PID}`, with the task's pid, and a newline to the sync pipe. podman then starts the task.
 9. It confines itself. It starts no program after step 6.
 
-No step of the start has a bound of its own: the start timeout of the unit bounds them all.
+The wait for the Linker in step 4 ends after 10 seconds, and the start then fails. No other step of the start has a bound of its own: the start timeout of the unit bounds them all.
 A step from 3 to 8 that fails ends the start: the tether says why in one line on its standard error, writes `{"data": -1, "message": TEXT}` to the sync pipe, and exits 1.
 TEXT is what that line says after `sealab: `.
 When the runtime fails, TEXT ends with the last 4096 bytes at most that the runtime wrote on its standard error.
@@ -115,6 +117,7 @@ Landlock lets the tether write, make and remove files below the directory of `--
 The seccomp list also permits `openat` to make a file, and `renameat2`, both in that directory alone.
 It permits `kill` for SIGTERM to the task and to `up`, and for SIGKILL to the tether.
 For an attached task it also permits SIGKILL to the task.
+For a task with sockets of calls it also permits `accept4`, `recvmsg`, `shutdown`, `sendmsg` with the flags `MSG_NOSIGNAL` and `MSG_DONTWAIT` alone, and `recvfrom` and `sendto` with a null address.
 The connection to the caller is open before the confinement, and needs no right beside those.
 
 ### The files of the seat

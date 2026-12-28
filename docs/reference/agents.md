@@ -73,7 +73,7 @@ The module finds it at the first such call of a process, for each socket.
 Each call opens one connection, reads the whole answer and closes it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
 A call of `NAME` goes to `call/NAME.sock` beside that socket, with the path from the endpoint on, when a socket is there and its path is at most 107 bytes.
-A task has such sockets, but not with a Linker that runs with `--calls=false` ([calls-proto](../notes/calls-proto.md)).
+A task has such sockets, but not with a Linker that runs with `--calls=false` ([the sockets of a task's calls](host.md#the-sockets-of-a-tasks-calls)).
 `GET` stays on the socket above.
 It does not take the host's socket below `XDG_RUNTIME_DIR`, as the command line does.
 A failed call raises `sealab.Error`, with the members `code`, `message` and `status`, and `str()` gives `CODE: MESSAGE`.
@@ -197,7 +197,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   A call runs in a `span` named for the endpoint, a child of the trace context in the header `traceparent` of the call, else of `TRACEPARENT`.
 - `sealab.caller()` in the function gives the realm path of the caller as a string, the value of `Sealab-Realm` ("A call into a served name" in the contract).
   It gives `None` outside a call and in a thread that the function starts.
-- The socket takes a request that the Linker relays, and also a connection that the Linker hands over, whose first line gives the caller and the trace of the task ([calls-proto](../notes/calls-proto.md)).
+- The socket takes a request that the Linker relays, and also a connection that the Linker hands over, whose first line gives the caller and the trace of the task ([the span of a call on a handed connection](../realm-contract.md#the-span-of-a-call-on-a-handed-connection)).
   On such a connection the line gives `sealab.caller()`, whatever a header `Sealab-Realm` says, each path starts at the endpoint, and a request with no valid `traceparent`, or with two, takes the trace of the line.
   A connection whose first line is not one of sealab gets no answer.
   The span of each call on such a connection links the Linker's span of the connection, and states `http.response.status_code`, `http.request.body.size` and `http.response.body.size`.
@@ -816,7 +816,7 @@ A kind whose client sends no warm-up has none.
    It finds the realm socket as the command line does: a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` when it exists, else the host's socket below `XDG_RUNTIME_DIR`.
    For `tinker`, it maps `GET /api/v1/get_server_capabilities?<query>` to `POST /NAME/GetServerCapabilities?<query>` and `GET /api/v1/samplers/ID?<query>` to `POST /NAME/Samplers?id=ID&<query>`.
    The proxy passes the query as it is, and the service decides which query an endpoint takes.
-   The body and the answer pass as they arrive, through the Linker's own relay, which holds at most 32 KiB of either.
+   The body and the answer pass as they arrive, through the code of the Linker's relay, which holds at most 32 KiB of either.
    The end-to-end headers pass both ways.
    The hop-by-hop headers pass neither way, and no header of the request whose name starts with `Sealab-`, in any case of letters, passes.
    The address of `anthropic` answers `HEAD /api/hello`, exactly, with 200.
