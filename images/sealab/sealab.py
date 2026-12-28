@@ -635,8 +635,14 @@ _DRAIN_BYTES = 4 * _MAX_BODY
 # The time that a read of a connection may wait, so that a sender that stalls
 # holds a thread for no longer.
 _CONN_TIMEOUT = 30.0
-# The Linker opens a connection for each call, up to 256 open calls into one name.
+# The Linker opens a connection for each call that it relays and for each that
+# it hands to the name, up to 256 open into one name.
 _BACKLOG = 256
+# The first line of a connection that the Linker hands to a name gives the
+# caller of each of its requests, as service/firstline.go has it:
+# sealab-call 1 CALLER SERVICE BELOW TRACEPARENT
+_FIRST_WORD = b"sealab-call "
+_MAX_FIRST_LINE = 4 << 10
 
 
 class Endpoint:
@@ -688,6 +694,18 @@ class Endpoint:
         return d
 
 
+def _first_line(line):
+    """(caller, the path before each path, trace header) of the first line
+    LINE, or None for a line that is not one."""
+    words = line[len(_FIRST_WORD):-1].decode("utf-8", "surrogateescape").split(" ")
+    if len(line) > _MAX_FIRST_LINE or not line.endswith(b"\n") or len(words) != 5 or words[0] != "1":
+        return None
+    _, who, service, below, trace = words
+    if _REALM_PATH.fullmatch(who) is None or not service or not below or _parse_trace(trace) is None:
+        return None
+    return who, "/" + service + ("" if below == "-" else "/" + below), trace
+
+
 def caller():
     """Give the realm path of the caller, in a function that serve calls.
 
@@ -719,6 +737,10 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     part. Each call runs in its own thread, in a span named for the
     endpoint, a child of the trace context of the header traceparent.
 
+    The description says first_line: the name takes a connection that the
+    Linker hands to it, whose first line gives the caller and the path before
+    each path, and also a request that the Linker relays.
+
     A function that raises Error answers that error, but the code unknown and
     any code outside the table of "Errors" answer internal. Any other exception
     answers internal with no detail, and its traceback goes to standard error.
@@ -746,7 +768,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             raise ValueError("%r is not the name of an endpoint" % (key,))
         if not isinstance(ep, Endpoint):
             raise TypeError("the endpoint %s is not an Endpoint" % key)
-    described = {"service": name, "description": description}
+    described = {"service": name, "description": description, "first_line": 1}
     if protocol is not None:
         described["protocol"] = protocol
     described["endpoints"] = [ep._described(key) for key, ep in endpoints.items()]
@@ -758,7 +780,37 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         def log_message(self, *args):
             pass
 
+        # A first line is the first line of its connection, and no later one.
+        _fresh, _line = True, None
+
         def parse_request(self):
+            """Take the first line of a connection, and then each request."""
+            if self._fresh and self.raw_requestline.startswith(_FIRST_WORD):
+                self._line = _first_line(self.raw_requestline)
+                if self._line is None:
+                    self.close_connection = True
+                    return False
+                self.raw_requestline = self.rfile.readline(65537)
+            self._fresh = False
+            if not self._parse_path():
+                return False
+            if self._line is not None:
+                self._take_line(*self._line)
+            return True
+
+        def _take_line(self, who, prefix, trace):
+            """Make the request the one that the Linker would relay."""
+            self.path = prefix if self.path == "/" else prefix + self.path
+            del self.headers["Sealab-Realm"]
+            self.headers["Sealab-Realm"] = who
+            # The client's trace when it brought exactly one valid context,
+            # else the trace of its task.
+            sent = self.headers.get_all("traceparent") or []
+            if len(sent) != 1 or _parse_trace(sent[0]) is None:
+                del self.headers["traceparent"]
+                self.headers["traceparent"] = trace
+
+        def _parse_path(self):
             """Read the path as UTF-8, with each of its bytes."""
             words = self.raw_requestline.split(b" ")
             if len(words) != 3 or words[1].isascii():
