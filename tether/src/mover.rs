@@ -64,9 +64,17 @@ pub fn serve(opener: Chan) -> io::Result<()> {
     serve_with(opener, Limits::default())
 }
 
+/// It ends each flow as it returns.
 pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
-    let opener = Arc::new(opener);
     let flows: Arc<Flows> = Arc::default();
+    let served = read_opener(Arc::new(opener), &flows, limits);
+    for held in lock(&flows).values() {
+        flow::end(&held.watch, &held.task);
+    }
+    served
+}
+
+fn read_opener(opener: Arc<Chan>, flows: &Arc<Flows>, limits: Limits) -> io::Result<()> {
     // The two threads of a pair come from here, and stay for the next pair.
     let pool = Pool::new(64 * 1024);
     while let Some((bytes, mut fds)) = opener.recv()? {
@@ -77,14 +85,14 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
             Ok(ToMover::Flow { id, by_task }) => (id, Some(by_task)),
             Ok(ToMover::Evict { inward }) => {
                 let none = FromMover::NoFlow { inward }.encode();
-                if !evict(&flows, inward) && opener.send_plain(&none).is_err() {
+                if !evict(flows, inward) && opener.send_plain(&none).is_err() {
                     return Ok(());
                 }
                 continue;
             }
             Ok(ToMover::End { id }) => {
                 // A flow that ended by itself has reported already.
-                if let Some(held) = lock(&flows).get(&id) {
+                if let Some(held) = lock(flows).get(&id) {
                     flow::end(&held.watch, &held.task);
                 }
                 continue;
@@ -110,7 +118,7 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
         let started = if let Some(by_task) = flow {
             let (task, far) = (Arc::new(Socket::from(task)), Socket::from(far));
             let watch = Arc::new(Watch::new());
-            lock(&flows).insert(
+            lock(flows).insert(
                 id,
                 Held {
                     watch: Arc::clone(&watch),
@@ -118,7 +126,7 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
                     inward: !by_task,
                 },
             );
-            let held = Arc::clone(&flows);
+            let held = Arc::clone(flows);
             let started = thread::Builder::new().stack_size(64 * 1024).spawn(move || {
                 let flowed = flow::copy(&task, &far, by_task, &watch, limits);
                 // The sockets close before the report: the opener counts
@@ -138,7 +146,7 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
                 );
             });
             if started.is_err() {
-                lock(&flows).remove(&id);
+                lock(flows).remove(&id);
             }
             started.map(drop)
         } else {
@@ -346,6 +354,33 @@ mod tests {
         }
         let ended = moved(&opener);
         assert_eq!((ended.id, ended.replaced), (6, false));
+    }
+
+    #[test]
+    fn a_mover_that_loses_the_opener_ends_its_flows() {
+        use crate::flow::tests::pair as udp_pair;
+        let (opener, mover) = Chan::pair().unwrap();
+        let served = thread::spawn(move || serve(mover));
+        let (_task, inner_task) = udp_pair();
+        let (_far, inner_far) = udp_pair();
+        opener
+            .send_with(
+                &ToMover::Flow {
+                    id: 1,
+                    by_task: true,
+                }
+                .encode(),
+                &[inner_task.as_fd(), inner_far.as_fd()],
+            )
+            .unwrap();
+        // The opener sends no more, and still reads the reports.
+        let opener_end = socket2::SockRef::from(&opener);
+        opener_end.shutdown(std::net::Shutdown::Write).unwrap();
+        opener_end
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        assert!(served.join().unwrap().is_ok());
+        assert_eq!(moved(&opener).id, 1);
     }
 
     #[test]

@@ -10,6 +10,13 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: `sealab-tether` ends its threads when their peer is gone
+
+### New
+
+Changed: the opener and the gate of `sealab-tether` end the threads that wait for the task or a peer when the process that they serve is gone, and the mover ends its UDP flows.
+Each process ends at that moment as before, so what a task sees is the same.
+
 ## 2026-12-28: a held task keeps the tethers that it started with
 
 ### New

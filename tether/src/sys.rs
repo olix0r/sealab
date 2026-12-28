@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io;
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
@@ -1326,6 +1326,12 @@ pub fn kill(pid: u32, signal: c_int) {
 }
 
 /// Asks the kernel whether this process may signal `pid`. It sends no signal.
+/// Ends the reading direction of a socket. A thread that waits in `accept`
+/// or in a receive of it wakes. It sends no packet and names no address.
+pub fn wake(socket: &impl AsFd) {
+    let _ = socket2::SockRef::from(socket).shutdown(std::net::Shutdown::Read);
+}
+
 #[cfg(test)]
 pub fn may_signal(pid: u32) -> io::Result<()> {
     // SAFETY: the call takes integers alone, and signal 0 is no signal.

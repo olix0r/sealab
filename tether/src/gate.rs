@@ -25,8 +25,8 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -131,6 +131,8 @@ pub struct Gate {
     /// The datagrams that the socket of a peer's flow took from the listener.
     strays: SyncSender<Stray>,
     strayed: Mutex<Option<Receiver<Stray>>>,
+    /// Set when the opener is gone: each thread that waits on a socket ends.
+    over: AtomicBool,
     /// Held while a thread makes the flow of one datagram, so two threads
     /// make no two flows for one pair.
     making: Mutex<()>,
@@ -241,6 +243,7 @@ impl Gate {
             queue,
             strays,
             strayed: Mutex::new(Some(strayed)),
+            over: AtomicBool::new(false),
             making: Mutex::default(),
             dns_port: 53,
             transparent: true,
@@ -321,6 +324,9 @@ impl Gate {
             let stream = match listener.accept() {
                 Ok((stream, _)) => stream,
                 Err(_) => {
+                    if self.over.load(Ordering::SeqCst) {
+                        return;
+                    }
                     // No descriptor is free. One frees when a connection passes on.
                     thread::sleep(Duration::from_millis(50));
                     continue;
@@ -500,6 +506,9 @@ impl Gate {
         loop {
             let Ok((len, Some(from), Some(to))) = sys::recv_with_dst(socket.as_fd(), &mut buf)
             else {
+                if self.over.load(Ordering::SeqCst) {
+                    return;
+                }
                 thread::sleep(Duration::from_millis(1));
                 continue;
             };
@@ -797,28 +806,52 @@ impl Gate {
         Ok(())
     }
 
-    /// Serves the island until the opener is gone.
+    /// Serves the island until the opener is gone, and then ends the threads
+    /// of the island's sockets and of the sweep.
     pub fn serve(self: &Arc<Self>, listeners: Listeners) -> io::Result<()> {
-        for listener in listeners.tcp {
-            let me = Arc::clone(self);
+        let tcp: Vec<_> = listeners.tcp.into_iter().map(Arc::new).collect();
+        let udp: Vec<_> = listeners.udp.into_iter().map(Arc::new).collect();
+        // The drop of `_sweeping` ends the thread of the sweep at once.
+        let (_sweeping, swept) = mpsc::channel::<()>();
+        let served = self.read_opener(&tcp, &udp, swept);
+        self.over.store(true, Ordering::SeqCst);
+        tcp.iter().for_each(sys::wake);
+        udp.iter().for_each(sys::wake);
+        served
+    }
+
+    /// Starts the threads of the island's sockets, and reads the opener's
+    /// records until the opener is gone.
+    fn read_opener(
+        self: &Arc<Self>,
+        tcp: &[Arc<TcpListener>],
+        udp: &[Arc<Socket>],
+        swept: Receiver<()>,
+    ) -> io::Result<()> {
+        for listener in tcp {
+            let (me, listener) = (Arc::clone(self), Arc::clone(listener));
             thread::Builder::new().spawn(move || me.accept(&listener))?;
         }
-        for socket in listeners.udp {
-            let me = Arc::clone(self);
+        for socket in udp {
+            let (me, socket) = (Arc::clone(self), Arc::clone(socket));
             thread::Builder::new().spawn(move || me.datagrams(&socket))?;
         }
         if let Some(strayed) = lock(&self.strayed).take() {
-            let me = Arc::clone(self);
+            // This thread holds no gate while it waits: the queue's sender
+            // goes with the last holder, and the thread ends.
+            let gate = Arc::downgrade(self);
             thread::Builder::new().spawn(move || {
                 for (from, to, data) in strayed {
+                    let Some(me) = gate.upgrade() else { return };
                     me.flow(from, to, &data);
                 }
             })?;
         }
         let me = Arc::clone(self);
-        thread::Builder::new().spawn(move || loop {
-            thread::sleep(SWEEP_EACH);
-            me.sweep(Instant::now());
+        thread::Builder::new().spawn(move || {
+            while swept.recv_timeout(SWEEP_EACH) == Err(RecvTimeoutError::Timeout) {
+                me.sweep(Instant::now());
+            }
         })?;
         let mut buf = Vec::new();
         while let Some((len, _)) = self.opener.recv_big(&mut buf)? {
@@ -996,6 +1029,25 @@ mod tests {
             })
         });
         (bench, tcp_at, udp_at)
+    }
+
+    #[test]
+    fn serve_ends_each_thread_of_the_gate_with_the_opener() {
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let gate = Arc::new(Gate::new(gate_end));
+        let listeners = Listeners {
+            tcp: vec![TcpListener::bind("127.0.0.1:0").unwrap()],
+            udp: vec![Socket::from(UdpSocket::bind("127.0.0.1:0").unwrap())],
+        };
+        let me = Arc::clone(&gate);
+        let served = thread::spawn(move || me.serve(listeners));
+        drop(opener);
+        served.join().unwrap().unwrap();
+        crate::opener::tests::alone(&gate);
+        // The thread that sends to the opener ends with the gate.
+        let to_opener = Arc::clone(&gate.opener);
+        drop(gate);
+        crate::opener::tests::alone(&to_opener);
     }
 
     #[test]

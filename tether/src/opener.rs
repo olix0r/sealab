@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -198,6 +198,8 @@ struct Waiting {
 /// What the thread of the flows acts on. One thread holds each UDP flow, so
 /// each event meets the state that the events before it left.
 enum Event {
+    /// The gate is gone: the thread of the flows ends.
+    Over,
     /// The task sends the first datagram of a flow. The island's socket of
     /// the flow came with the gate's record.
     Out {
@@ -326,7 +328,7 @@ pub struct Opener {
     next_request: AtomicU32,
     /// The claimed TCP listeners with their ports, until `serve` starts a
     /// thread for each.
-    listeners: Mutex<Vec<(u16, TcpListener)>>,
+    listeners: Mutex<Vec<(u16, Arc<TcpListener>)>>,
     /// The claimed UDP sockets, by port and family.
     claimed: HashMap<(u16, bool), Arc<Socket>>,
     /// The addresses of the host at the start of the opener, for the filter
@@ -334,6 +336,8 @@ pub struct Opener {
     hosts: Vec<IpAddr>,
     /// The number of the interface by which a datagram of the host arrives.
     lo: u32,
+    /// Set when the gate is gone: each thread that waits on a socket ends.
+    over: AtomicBool,
     /// The events for the thread of the flows, and the other end of that
     /// queue until `serve` starts the thread.
     events: SyncSender<Event>,
@@ -446,6 +450,7 @@ impl Opener {
             claimed: HashMap::new(),
             hosts: Vec::new(),
             lo: sys::LOOPBACK,
+            over: AtomicBool::new(false),
             events,
             evented: Mutex::new(Some(evented)),
             closed: Mutex::default(),
@@ -814,7 +819,7 @@ impl Opener {
         for socket in sockets {
             let (proto, addr) = claim::read(&socket)?;
             if proto != Proto::Udp {
-                lock(&self.listeners).push((addr.port(), socket.into()));
+                lock(&self.listeners).push((addr.port(), Arc::new(socket.into())));
                 continue;
             }
             let (level, with_dst) = if addr.is_ipv6() {
@@ -973,9 +978,12 @@ impl Opener {
     /// Accepts each connection of a claimed port, and checks its peer. A
     /// stranger gets a reset before the opener reads a byte, and so does a
     /// peer over the bound of openings.
-    fn accepts(self: &Arc<Self>, port: u16, listener: TcpListener) {
+    fn accepts(self: &Arc<Self>, port: u16, listener: &TcpListener) {
         loop {
             let Ok((far, peer)) = listener.accept() else {
+                if self.over.load(Ordering::SeqCst) {
+                    return;
+                }
                 // No descriptor is free. One frees when an opening closes.
                 thread::sleep(Duration::from_millis(50));
                 continue;
@@ -1093,6 +1101,9 @@ impl Opener {
         let mut buf = vec![0u8; MAX_DATAGRAM];
         loop {
             let Ok((len, Some(peer), at)) = sys::recv_with_dst(socket.as_fd(), &mut buf) else {
+                if self.over.load(Ordering::SeqCst) {
+                    return;
+                }
                 thread::sleep(Duration::from_millis(1));
                 continue;
             };
@@ -1522,6 +1533,8 @@ impl Opener {
             self.forget(flows, opening);
         }
         match event {
+            // The loop of the thread takes this one.
+            Event::Over => {}
             Event::Out {
                 id,
                 from,
@@ -1676,6 +1689,7 @@ impl Opener {
         let mut swept = Instant::now();
         loop {
             match events.recv_timeout(SWEEP_EACH) {
+                Ok(Event::Over) => return,
                 Ok(event) => self.event(&mut flows, event),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -1749,8 +1763,31 @@ impl Opener {
         Ok(())
     }
 
-    /// Reads the gate's records until the gate is gone.
+    /// Reads the gate's records until the gate is gone, and then ends each
+    /// thread that it started.
     pub fn serve(self: &Arc<Self>) -> io::Result<()> {
+        let served = self.read_gate();
+        self.end();
+        served
+    }
+
+    /// Wakes each thread of `read_gate` that waits for something other than
+    /// the gate. Each holds the opener, so none ends by the drop of a sender.
+    fn end(&self) {
+        self.over.store(true, Ordering::SeqCst);
+        for (_, listener) in lock(&self.listeners).iter() {
+            sys::wake(listener);
+        }
+        for socket in self.claimed.values() {
+            sys::wake(socket);
+        }
+        // The reading direction alone: an end of the socket would end the
+        // resolver's process before this one.
+        sys::wake(&self.resolver);
+        let _ = self.events.send(Event::Over);
+    }
+
+    fn read_gate(self: &Arc<Self>) -> io::Result<()> {
         if let Some(queued) = lock(&self.queued).take() {
             let gate = Arc::clone(&self.gate);
             thread::Builder::new().spawn(move || {
@@ -1764,9 +1801,9 @@ impl Opener {
         if let Some(events) = lock(&self.evented).take() {
             let me = Arc::clone(self);
             thread::Builder::new().spawn(move || me.flows(events))?;
-            for (port, listener) in lock(&self.listeners).drain(..) {
-                let me = Arc::clone(self);
-                thread::Builder::new().spawn(move || me.accepts(port, listener))?;
+            for (port, listener) in lock(&self.listeners).iter() {
+                let (me, port, listener) = (Arc::clone(self), *port, Arc::clone(listener));
+                thread::Builder::new().spawn(move || me.accepts(port, &listener))?;
             }
             for ((port, _), socket) in &self.claimed {
                 let (me, port, socket) = (Arc::clone(self), *port, Arc::clone(socket));
@@ -2357,6 +2394,46 @@ pub mod tests {
 
     fn name(text: &str) -> Name {
         Name::parse(text).unwrap()
+    }
+
+    /// Waits for the threads that hold `held` to end.
+    #[track_caller]
+    pub fn alone<T>(held: &Arc<T>) {
+        for _ in 0..1000 {
+            if Arc::strong_count(held) == 1 {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{} threads do not end", Arc::strong_count(held) - 1);
+    }
+
+    #[test]
+    fn serve_ends_each_thread_of_the_opener_with_the_gate() {
+        let (set, sockets, _, _) =
+            claimed(|port, _| format!("in tcp {port} from host; in udp {port} from host"));
+        let (gate, opener_side) = Chan::pair().unwrap();
+        let (to_resolver, _resolver) = Chan::pair().unwrap();
+        let (to_mover, _mover) = Chan::pair().unwrap();
+        let mut opener = Opener::new(
+            Set::parse(&set).unwrap(),
+            opener_side,
+            to_resolver,
+            vec!["127.0.0.1:53".parse().unwrap()],
+            to_mover,
+            Facts::new(std::fs::File::create("/dev/null").unwrap()),
+        );
+        opener.claim(sockets).unwrap();
+        let opener = Arc::new(opener);
+        let me = Arc::clone(&opener);
+        let served = thread::spawn(move || me.serve());
+        drop(gate);
+        served.join().unwrap().unwrap();
+        alone(&opener);
+        // The thread that sends to the gate ends with the opener.
+        let to_gate = Arc::clone(&opener.gate);
+        drop(opener);
+        alone(&to_gate);
     }
 
     #[test]
