@@ -664,6 +664,7 @@ type (
 	describedService struct {
 		Service     string              `json:"service"`
 		Protocol    json.RawMessage     `json:"protocol"`
+		FirstLine   json.RawMessage     `json:"first_line"`
 		Description string              `json:"description"`
 		Endpoints   []describedEndpoint `json:"endpoints"`
 	}
@@ -683,6 +684,7 @@ type (
 	listedService struct {
 		Service     string              `json:"service"`
 		Protocol    string              `json:"protocol,omitempty"`
+		FirstLine   json.RawMessage     `json:"first_line,omitempty"`
 		Server      bool                `json:"server,omitempty"`
 		Description string              `json:"description"`
 		Endpoints   []describedEndpoint `json:"endpoints"`
@@ -701,6 +703,9 @@ type (
 // it, and grants no right to call. The protocol of a server is what its
 // task states, and the entry says "server": true to mark that a task serves
 // the name.
+//
+// A service may state first_line, as the number 1 alone: see saysFirstLine.
+// The entry carries it, and the caller of a description does nothing with it.
 //
 // A server can be the socket of another realm, such as that of another host,
 // whose service and server speak of its own side. The check reads neither
@@ -757,6 +762,9 @@ func checkDescription(own, as string, body []byte, below, server bool) (json.Raw
 			return nil, errors.New("its protocol is not a protocol: an owner, a name and a version, such as anthropic.com/messages/v1")
 		}
 	}
+	if d.FirstLine != nil && !saysFirstLine(d.FirstLine) {
+		return nil, errors.New("its first_line is not the number 1")
+	}
 	if !isText(members.Description) {
 		return nil, errors.New("it has no description")
 	}
@@ -800,11 +808,16 @@ func checkDescription(own, as string, body []byte, below, server bool) (json.Raw
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(listedService{Service: as, Protocol: protocol, Server: server, Description: d.Description, Endpoints: d.Endpoints}); err != nil {
+	if err := enc.Encode(listedService{Service: as, Protocol: protocol, FirstLine: d.FirstLine, Server: server, Description: d.Description, Endpoints: d.Endpoints}); err != nil {
 		return nil, errors.New("it cannot be encoded")
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
+
+// saysFirstLine reports whether raw, the member first_line of a description,
+// says that the service reads the first line of a connection: it is the number
+// 1, written so.
+func saysFirstLine(raw json.RawMessage) bool { return string(raw) == "1" }
 
 // isText reports whether raw is a JSON string. An absent member and a null
 // one are not: Decode leaves both as "", and a description is required.

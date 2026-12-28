@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -478,6 +479,12 @@ func TestANameThatComesOrGoesAddsOrTakesItsSocketThroughTheTether(t *testing.T) 
 // the line.
 func firstLineStandIn(t *testing.T, x *callsFixture, daemon, name string) {
 	t.Helper()
+	describingStandIn(t, x, daemon, name, `{"first_line":1}`)
+}
+
+// describingStandIn is a firstLineStandIn that describes itself as answer.
+func describingStandIn(t *testing.T, x *callsFixture, daemon, name, answer string) {
+	t.Helper()
 	socket := filepath.Join(x.serveDir(t, daemon), name+".sock")
 	os.Remove(socket)
 	ln, err := net.Listen("unix", socket)
@@ -514,7 +521,7 @@ func firstLineStandIn(t *testing.T, x *callsFixture, daemon, name string) {
 				for line != "\r\n" && err == nil {
 					line, err = r.ReadString('\n')
 				}
-				io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"first_line\":1}")
+				fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(answer), answer)
 				conn.Close()
 			}()
 		}
@@ -804,5 +811,20 @@ func TestALinkerOfAnotherVersionLeavesATaskItsRealmSocketThroughTheTether(t *tes
 	close(x.rest)
 	if _, err := io.ReadAll(body); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The Linker hands a connection only to a server whose description states the
+// member first_line, spelled so, as the number 1.
+func TestOnlyFirstLineAsTheNumberOneTakesAConnection(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	c := callsOf(x.l, x.task)
+	for i, answer := range []string{`{"first_line":1}`, `{"First_Line":1}`, `{"first_line":"1"}`, `{"first_line":1.0}`, `{"first_line":2}`, `{}`} {
+		name := fmt.Sprintf("s%d", i)
+		describingStandIn(t, x, x.daemonOf(t, name, name), name, answer)
+		eventually(t, "the name "+name, func() bool { return c.c.held.has(name) })
+		if _, _, ok := c.server(name); ok != (i == 0) {
+			t.Errorf("a server that describes itself as %s takes a connection: %v", answer, ok)
+		}
 	}
 }

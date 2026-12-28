@@ -854,14 +854,14 @@ func (l *Linker) readsFirstLine(ctx context.Context, call *serverCall, caller se
 		return false
 	}
 	defer resp.Body.Close()
-	var d struct {
-		FirstLine int `json:"first_line"`
-	}
+	// A map takes a member name byte for byte, as checkDescription does.
+	var d map[string]json.RawMessage
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&d) != nil {
 		return false
 	}
-	l.firstLines.Store(key, d.FirstLine == 1)
-	return d.FirstLine == 1
+	says := saysFirstLine(d["first_line"])
+	l.firstLines.Store(key, says)
+	return says
 }
 
 // open hands the tether one connection for the task's connection id to name,
