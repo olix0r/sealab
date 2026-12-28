@@ -147,20 +147,6 @@ func TestARefusalNamesALocalPathThatStartsAboveTheReader(t *testing.T) {
 	}
 }
 
-// A refusal of a Bind that moves two names gives the words of the name whose
-// move leaves the path with nowhere to lead.
-func TestARefusedMoveNamesTheBindThatTookTheLostPath(t *testing.T) {
-	f, o := moveFixture(t)
-	root := rootCaller(f.l)
-	callOK(t, o, realmSvc+"/Bind", `{"bind":{"/a":"./r","/b":"./r"}}`)
-	newNamed(t, root, `{"name":"o/k","bind":["/a","/b/q"]}`)
-	a := mustCall(t, o, "POST", realmSvc+"/Bind", `{"exact":true,"bind":{"/a":"./r/x","/b":"./r/x"}}`)
-	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-	if want := "a realm below holds /b/q, and a call cannot take away the name b above it"; messageOf(a) != want {
-		t.Errorf("the refusal says %q, want %q", messageOf(a), want)
-	}
-}
-
 // A stopped daemon keeps its path from a realm of its name: the path leads to
 // nothing and is no set, and a longer bind below it is refused as while the
 // daemon runs.

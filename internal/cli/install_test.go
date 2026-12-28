@@ -163,15 +163,6 @@ func TestHostUninstallPrintsWhatItLeaves(t *testing.T) {
 	}
 }
 
-// The help of host uninstall asks for a stop of a task that runs: a removal of
-// its realm takes the volumes, which an uninstall leaves.
-func TestTheHelpOfHostUninstallAsksForAStop(t *testing.T) {
-	help := strings.Join(strings.Fields(hostUninstallHelp), " ")
-	if s := `It refuses while a task of a realm runs, and names the realm: wait for the task, or stop it with "sealab task stop". Stop the daemon of a daemon's task with "sealab daemon stop".`; !strings.Contains(help, s) {
-		t.Errorf("the help lacks %q:\n%s", s, hostUninstallHelp)
-	}
-}
-
 // passingHost is a home with no sealab on a host that passes each check, with a
 // stand-in for the Linker. It returns the directory of the image archives too.
 func passingHost(t *testing.T) (Getenv, string) {

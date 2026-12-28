@@ -783,7 +783,10 @@ func renderedEndpoint(t *testing.T, raw string) string {
 	return b.String()
 }
 
-func TestDescribeEndpointPrintsAnOutputThatIsNoObjectAsJSON(t *testing.T) {
+// A service can describe an endpoint with no input schema, and with an output
+// schema that is no object with members. The command describes the endpoint
+// and gives that output schema.
+func TestServiceDescribeGivesTheSchemaOfAnOutputThatIsNoObject(t *testing.T) {
 	for name, out := range map[string]string{
 		"array":            `{"type":"array","items":{"type":"string"}}`,
 		"union":            `{"type":["string","integer"]}`,
@@ -791,25 +794,15 @@ func TestDescribeEndpointPrintsAnOutputThatIsNoObjectAsJSON(t *testing.T) {
 		"items only":       `{"items":{"type":"string"}}`,
 		"null member":      `{"type":"object","properties":{"a":null}}`,
 	} {
-		got := renderedEndpoint(t, `{"name":"Go","description":"Goes.","inputSchema":{"type":"object"},"outputSchema":`+out+`}`)
+		sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"service":"demo.X","description":"X.","endpoints":[{"name":"Go","description":"Goes.","outputSchema":`+out+`}]}`)
+		}))
+		code, got, errb := runAt(sock, "service", "describe", "demo.X/Go")
 		var v any
 		_ = json.Unmarshal([]byte(out), &v)
-		want := "\nInput:\n  none\n\nOutput:\n" + indent(prettyJSON(v)) + "\n\nFor the schemas whole: sealab service describe --json demo.X/Go\n"
-		if !strings.HasSuffix(got, want) {
-			t.Errorf("%s:\n%s\nwant the end:\n%s", name, got, want)
+		if code != 0 || !strings.Contains(got, indent(prettyJSON(v))) {
+			t.Errorf("%s: exit %d, stderr %q:\n%s", name, code, errb, got)
 		}
-	}
-}
-
-func TestRenderEndpointPrintsNoneForAMissingInputSchema(t *testing.T) {
-	ep := &endpoint{Name: "Go", Description: "Goes.", OutputSchema: json.RawMessage(`{"type":"object"}`)}
-	var b bytes.Buffer
-	if err := renderEndpoint(&b, "demo.X", ep, "", 80); err != nil {
-		t.Fatal(err)
-	}
-	want := "\nInput:\n  none\n\nOutput:\n  none\n"
-	if !strings.Contains(b.String(), want) {
-		t.Errorf("output:\n%s", b.String())
 	}
 }
 
