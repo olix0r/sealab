@@ -279,7 +279,7 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if err := l.checkHoldersLocked(x, b, t, had.bound, bound, had.tethers, w.tethers); err != nil {
 		return nil, err
 	}
-	// A realm that a restore held is not among those above, and keeps its binds.
+	// A realm that is held is not among those above, and keeps its binds.
 	if to, ok := l.lostBelow(x, had.bound, bound); ok {
 		return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
 	}
@@ -426,7 +426,7 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		if err := l.checkHoldersLocked(x, x, t, old.bound, bound, nil, nil); err != nil {
 			return nil, err
 		}
-		// A realm that a restore held has no record to name.
+		// A realm that is held is not served, so the message names the path alone.
 		if to, ok := l.lostBelow(x, old.bound, bound); ok {
 			return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
 		}

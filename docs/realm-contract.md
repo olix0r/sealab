@@ -923,7 +923,7 @@ It stands alone in its call, with `realm` or without: another member, `exact` in
   It gives no right that a `Bind` with `exact` does not give.
 - A realm directly below that would lose what it holds refuses the call with `invalid_argument`, but a name of the root goes also while a realm holds it.
   The message names each such realm and each left side or word to take away there first.
-  Of a realm that a restart held, the call sees the binds alone: one that the realm needs refuses the call, and the message names the path and not the realm.
+  Of a realm that is held, the call sees the binds alone: one that the realm needs refuses the call, and the message names the path and not the realm.
   A word or a tether that such a realm needs can go, and the realm then stays held.
 - The other rules of a change of a realm hold too: a realm at any depth below that would lose something, the volume service without the realm service, and more than 64 rules of tethers in a realm refuse the call.
 

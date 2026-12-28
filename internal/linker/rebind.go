@@ -983,7 +983,7 @@ func subsetOf[M ~map[string]string](a, b M) bool {
 
 // servedIn returns the names that the daemons and tasks of the realm x serve,
 // sorted: those of each daemon that is in l.realms, of each task that is there
-// or is starting and has not ended, and of each that a restore held. A task
+// or is starting and has not ended, and of each that is held. A task
 // serves from the accept of its start, and a start that fails takes its names
 // away, but for a name that a realm directly below holds. A daemon that is
 // starting serves nothing yet: a start that fails must leave no name in a held
@@ -1026,7 +1026,7 @@ func (l *Linker) takenLocked(x *child) []string {
 }
 
 // rightsBelow returns the right sides of the binds of each realm directly below
-// x, whether the realm is served or a restore held it. The caller holds l.mu.
+// x, whether the realm is served or held. The caller holds l.mu.
 func (l *Linker) rightsBelow(x *child) []string {
 	out := slices.Clone(x.heldHolds)
 	for _, d := range l.allLocked() {

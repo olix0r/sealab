@@ -649,6 +649,27 @@ func TestRemoveDaemonKeepsANameThatAHeldRealmBelowHolds(t *testing.T) {
 	}
 }
 
+// A realm that a later check of the Runner's list holds still holds its names,
+// as one that a restore held does.
+func TestRemoveDaemonKeepsANameThatARealmHeldByAReconcileHolds(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "inbox"))
+	c := newNamed(t, root, `{"name":"a/c","bind":["inbox"]}`)
+	setParent(f.fr, c, "zzzzzzzz")
+	if err := f.l.reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"a/c"}`); got.status == http.StatusOK {
+		t.Fatalf("the realm below another parent is served: %s", got.body)
+	}
+	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a"}`)
+	own, _ := readRecordMap(t, f.l, f.a)["own"].(map[string]any)
+	if v, ok := own["inbox"]; !ok || v != "" {
+		t.Errorf("the record of a holds the inward names %v, want inbox with the empty target", own)
+	}
+}
+
 // A realm below that binds a name while a serving daemon is in the Runner's
 // Make binds a name that nothing serves, when the Make fails. The realm holds no
 // name of a daemon that is starting.

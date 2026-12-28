@@ -529,15 +529,16 @@ type child struct {
 	// for a realm and a task.
 	run *daemonRun
 	// heldServe are the names that the daemons and tasks of a realm serve and
-	// that a restore held with their records: no child stands for such a one, and
+	// that are held with their records, by a restore or a later check: no child
+	// stands for such a one, and
 	// the realm keeps its names. It is nil for anything but a realm, and
 	// guarded by Linker.mu.
 	heldServe []string
 	// heldLocal are those that are local: see record.Local.
 	heldLocal []string
 	// heldHolds are the names that the realms directly below a realm hold and
-	// that a restore held with their records: no child stands for such a
-	// realm, and a daemon or a task of the realm that serves one of the names
+	// that are held with their records, by a restore or a later check: no child
+	// stands for such a realm, and a daemon or a task of the realm that serves one of the names
 	// keeps it when the daemon or the task goes. It is nil for anything but a
 	// realm, and guarded by Linker.mu.
 	heldHolds []string
@@ -1194,6 +1195,10 @@ func (l *Linker) hold(c *child, run runner.Task) {
 		// restore.
 		c.parent.hold(rec)
 		l.refreshHeldLocked(c.parent)
+	}
+	if c.isRealm() && c.parent.isRealm() {
+		// A realm that is held holds its names still, as after a restore.
+		c.parent.heldHolds = slices.AppendSeq(c.parent.heldHolds, maps.Values(rec.Services))
 	}
 	// A child below c whose own New or Run has not returned finds c closing
 	// when it lands, and removes itself.

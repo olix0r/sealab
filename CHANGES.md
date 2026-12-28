@@ -10,6 +10,25 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: a realm keeps the names that a held realm below holds, also without a restart
+
+### New
+
+The Linker can hold a realm while it runs, as when the Runner lists the realm below another parent than its record names.
+The realm above then counts the names that the held realm holds, as it does after a restart.
+A removal of the daemon or the task that serves such a name leaves the name, which nothing serves.
+A `Bind` with `unbind` that would take such a name away is refused, and so is a `Bind` with `exact` and no `realm` from a task of the realm above.
+A `Bind` with `realm` and `exact` can still take away a name that the maker bound.
+Before, such a removal or such a `Bind` dropped the name, and a restart did not bring it back.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
 ## 2026-12-28: a process list names `sealab-tether` and a task once
 
 ### New
