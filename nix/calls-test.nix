@@ -314,7 +314,7 @@ pkgs.testers.runNixOSTest {
             view = json.loads(sealab(f"view task --json --realm work {id}"))
             measure(f"2 {road}, view task", "\n".join(json.dumps(row) for row in view["spans"]))
             for trace in sorted({row["trace_id"] for row in view["spans"] if "trace_id" in row}):
-                measure(f"2 {road}, Trace {trace}", sealab(f"service call telemetry/read/Trace trace_id={trace} 2>&1 || true"))
+                measure(f"2 {road}, Trace {trace}", sealab(f"service call /telemetry/read/Trace trace_id={trace} 2>&1 || true"))
         measure("2 view service model", sealab("view service --json --realm work model 2>&1 || true"))
 
     with subtest("3: a restart of the Linker under a stream"):
