@@ -11,10 +11,10 @@ use common::{bytes, without_landlock};
 use proptest::prelude::*;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener, UnixStream};
-use std::net::Shutdown;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -112,9 +112,7 @@ impl Fixture {
         if auto_systemd {
             let sock = UnixDatagram::bind(dir.join("systemd")).unwrap();
             sock.set_read_timeout(Some(WAIT)).unwrap();
-            std::thread::spawn(move || {
-                while recv_datagram(&sock).is_some() {}
-            });
+            std::thread::spawn(move || while recv_datagram(&sock).is_some() {});
         }
         Self { dir }
     }
@@ -256,7 +254,12 @@ impl SeatHandle {
     fn expect_started(&self, f: &Fixture) -> i32 {
         let msg = self.recv_json(f);
         let pid: i32 = f.text("task.pid").trim().parse().unwrap();
-        assert_eq!(msg, serde_json::json!({ "data": pid }), "journal={}", f.text("journal"));
+        assert_eq!(
+            msg,
+            serde_json::json!({ "data": pid }),
+            "journal={}",
+            f.text("journal")
+        );
         pid
     }
 
@@ -305,7 +308,10 @@ fn spawn_seat(mut cmd: Command, send_start_byte: bool, close_sync_early: bool) -
     let (tx, rx) = mpsc::channel();
     if !close_sync_early {
         std::thread::spawn(move || {
-            for line in BufReader::new(File::from(sync_r)).lines().map_while(Result::ok) {
+            for line in BufReader::new(File::from(sync_r))
+                .lines()
+                .map_while(Result::ok)
+            {
                 let _ = tx.send(line);
             }
         });
@@ -525,7 +531,9 @@ enum SigtermAt {
     BeforeUpReady,
     DuringRuntime,
     DuringBarrier,
-    WhileRunning { extra_signals: bool },
+    WhileRunning {
+        extra_signals: bool,
+    },
     DuringPipeDrain,
 }
 
@@ -586,7 +594,9 @@ fn model_seat_outcome(
                     why_contains: "the network of this task ended, so the task ends",
                 };
             }
-            UpBehavior::Normal | UpBehavior::DieDuringPipeDrain | UpBehavior::IgnoreSigtermAfterPipes => {}
+            UpBehavior::Normal
+            | UpBehavior::DieDuringPipeDrain
+            | UpBehavior::IgnoreSigtermAfterPipes => {}
         }
     }
     let _ = has_network;
@@ -612,9 +622,9 @@ fn model_seat_outcome(
         SigtermAt::None | SigtermAt::DuringPipeDrain => Some(0),
         #[cfg(debug_assertions)]
         SigtermAt::BeforeUpReady => Some(1),
-        SigtermAt::DuringRuntime
-        | SigtermAt::DuringBarrier
-        | SigtermAt::WhileRunning { .. } => Some(1),
+        SigtermAt::DuringRuntime | SigtermAt::DuringBarrier | SigtermAt::WhileRunning { .. } => {
+            Some(1)
+        }
     };
     ExpectedSeatOutcome::CleanExit {
         status,
@@ -627,10 +637,18 @@ fn verify_refused(f: &Fixture, handle: &SeatHandle, why: &str) {
     let msg = handle.expect_refused(f);
     assert!(msg.contains(why), "expected {why:?} in {msg:?}");
     let end = f.wait_seat();
-    assert_eq!(end.code(), Some(1), "expected exit 1, got {end:?}; journal={}", f.text("journal"));
+    assert_eq!(
+        end.code(),
+        Some(1),
+        "expected exit 1, got {end:?}; journal={}",
+        f.text("journal")
+    );
     let own = f.own_lines();
     assert_eq!(own.len(), 1, "expected 1 sealab line, got {own:?}");
-    assert!(msg.starts_with(&own[0]["sealab: ".len()..]), "msg={msg:?} own={own:?}");
+    assert!(
+        msg.starts_with(&own[0]["sealab: ".len()..]),
+        "msg={msg:?} own={own:?}"
+    );
     assert!(f.exit_file().is_none(), "exit file created on failed start");
 }
 
@@ -658,18 +676,39 @@ fn start_step1_pipe_failures_grid() {
 
     // 1b. Missing / bad / std fd numbers in _OCI_STARTPIPE and _OCI_SYNCPIPE -> exit 2.
     for var in ["_OCI_STARTPIPE", "_OCI_SYNCPIPE"] {
-        for bad in [None, Some(""), Some("abc"), Some("-1"), Some("0"), Some("1"), Some("2"), Some("999")] {
+        for bad in [
+            None,
+            Some(""),
+            Some("abc"),
+            Some("-1"),
+            Some("0"),
+            Some("1"),
+            Some("2"),
+            Some("999"),
+        ] {
             let f = Fixture::new("bad-oci-pipe");
             f.task("true");
             let mut cmd = f.command(&f.line());
             // Set the other variable to an open pipe fd so we test `var` in isolation.
             let (r, w) = io::pipe().unwrap();
-            let other_fd = if var == "_OCI_STARTPIPE" { w.as_raw_fd() } else { r.as_raw_fd() };
-            let other_var = if var == "_OCI_STARTPIPE" { "_OCI_SYNCPIPE" } else { "_OCI_STARTPIPE" };
+            let other_fd = if var == "_OCI_STARTPIPE" {
+                w.as_raw_fd()
+            } else {
+                r.as_raw_fd()
+            };
+            let other_var = if var == "_OCI_STARTPIPE" {
+                "_OCI_SYNCPIPE"
+            } else {
+                "_OCI_STARTPIPE"
+            };
             cmd.env(other_var, other_fd.to_string());
             match bad {
-                None => { cmd.env_remove(var); }
-                Some(v) => { cmd.env(var, v); }
+                None => {
+                    cmd.env_remove(var);
+                }
+                Some(v) => {
+                    cmd.env(var, v);
+                }
             }
             // SAFETY: fcntl is async-signal-safe.
             unsafe {
@@ -682,7 +721,12 @@ fn start_step1_pipe_failures_grid() {
             }
             let status = cmd.status().unwrap();
             drop((r, w));
-            assert_eq!(status.code(), Some(2), "var={var} bad={bad:?} journal={}", f.text("journal"));
+            assert_eq!(
+                status.code(),
+                Some(2),
+                "var={var} bad={bad:?} journal={}",
+                f.text("journal")
+            );
             let own = f.own_lines();
             assert_eq!(own.len(), 1, "var={var} bad={bad:?} own={own:?}");
             assert!(!f.path("seat.pid").exists());
@@ -753,7 +797,10 @@ fn start_step4_env_files_exitdir_landlock_grid() {
     }
 
     // Missing stdout / stderr files (tether creates none).
-    for (var, name) in [("SEALAB_TETHER_STDOUT", "stdout"), ("SEALAB_TETHER_STDERR", "stderr")] {
+    for (var, name) in [
+        ("SEALAB_TETHER_STDOUT", "stdout"),
+        ("SEALAB_TETHER_STDERR", "stderr"),
+    ] {
         let f = Fixture::new("missing-file");
         f.task("true");
         fs::remove_file(f.path(name)).unwrap();
@@ -843,7 +890,10 @@ fn start_steps6_to_8_failures_grid() {
         let h = spawn_seat(f.command(&f.line()), true, false);
         let msg = h.expect_refused(&f);
         assert!(msg.ends_with("TAIL"), "msg={msg:?}");
-        assert!(!msg.contains("external-noise"), "external writer leaked into runtime msg");
+        assert!(
+            !msg.contains("external-noise"),
+            "external writer leaked into runtime msg"
+        );
         assert_eq!(f.wait_seat().code(), Some(1));
     }
 
@@ -982,10 +1032,18 @@ fn task_end_status_orphans_and_exit_files_grid() {
             unreachable!();
         };
         let actual = f.wait_seat();
-        assert_eq!(actual.code(), Some(status), "case={end_kind:?} journal={}", f.text("journal"));
+        assert_eq!(
+            actual.code(),
+            Some(status),
+            "case={end_kind:?} journal={}",
+            f.text("journal")
+        );
         assert_eq!(f.text("journal"), "");
         assert_eq!(f.exit_file().as_deref(), Some(status.to_string().as_str()));
-        assert!(!f.path(&format!("exits/.{ID}")).exists(), "leftover temp exit file");
+        assert!(
+            !f.path(&format!("exits/.{ID}")).exists(),
+            "leftover temp exit file"
+        );
         assert_eq!(f.text("stdout"), "ok\n");
     }
 }
@@ -1004,7 +1062,10 @@ fn sigterm_phase_injection_grid() {
         f.task(&counting_task);
         f.before(": > in_rt; until [ -e rt_go ]; do sleep 0.01; done");
         let h = spawn_seat(f.command(&f.line()), true, false);
-        until(|| f.path("in_rt").exists(), || "runtime did not start".into());
+        until(
+            || f.path("in_rt").exists(),
+            || "runtime did not start".into(),
+        );
         send_sig(f.seat_pid(), libc::SIGTERM);
         File::create(f.path("rt_go")).unwrap();
         h.expect_started(&f);
@@ -1057,7 +1118,10 @@ fn sigterm_phase_injection_grid() {
         // Release barrier.
         drop(p2);
         h.expect_started(&f);
-        until(|| f.text("terms") == "got_term\n", || format!("terms={:?}", f.text("terms")));
+        until(
+            || f.text("terms") == "got_term\n",
+            || format!("terms={:?}", f.text("terms")),
+        );
         File::create(f.path("go")).unwrap();
         let expected = model_seat_outcome(
             false,
@@ -1067,7 +1131,9 @@ fn sigterm_phase_injection_grid() {
             #[cfg(debug_assertions)]
             UpBehavior::Normal,
         );
-        let ExpectedSeatOutcome::CleanExit { status, .. } = expected else { unreachable!() };
+        let ExpectedSeatOutcome::CleanExit { status, .. } = expected else {
+            unreachable!()
+        };
         assert_eq!(f.wait_seat().code(), Some(status));
         assert_eq!(f.text("stdout"), "up\ncount=1\n");
         assert_eq!(f.exit_file().as_deref(), Some("11"));
@@ -1083,7 +1149,13 @@ fn sigterm_phase_injection_grid() {
         let pid = f.seat_pid();
         send_sig(pid, libc::SIGTERM);
         until(|| f.text("terms") == "got_term\n", || "no term".into());
-        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGUSR1, libc::SIGUSR2] {
+        for sig in [
+            libc::SIGTERM,
+            libc::SIGINT,
+            libc::SIGHUP,
+            libc::SIGUSR1,
+            libc::SIGUSR2,
+        ] {
             send_sig(pid, sig);
         }
         std::thread::sleep(Duration::from_millis(80));
@@ -1231,7 +1303,10 @@ fn network_up_lifecycle_and_death_matrix() {
             false,
         );
         h.expect_started(&f);
-        until(|| f.text("stdout") == "from-task\n", || "no task stdout".into());
+        until(
+            || f.text("stdout") == "from-task\n",
+            || "no task stdout".into(),
+        );
         File::create(f.path("kill_up")).unwrap();
         let end = f.wait_seat();
         assert_eq!(end.signal(), Some(libc::SIGKILL));
@@ -1270,7 +1345,12 @@ fn network_up_lifecycle_and_death_matrix() {
         std::thread::sleep(Duration::from_millis(120));
         drop(held);
         let end = f.wait_seat();
-        assert_eq!(end.code(), Some(5), "end={end:?} journal={}", f.text("journal"));
+        assert_eq!(
+            end.code(),
+            Some(5),
+            "end={end:?} journal={}",
+            f.text("journal")
+        );
         assert_eq!(f.exit_file().as_deref(), Some("5"));
         assert_eq!(f.text("journal"), "");
         assert!(f.text("facts").contains("{\"ev\":\"bye\"}\n"));
@@ -1694,8 +1774,14 @@ fn duplicate_oci_start_and_sync_pipe_refused_with_exit_2() {
     );
     let own = f.own_lines();
     assert_eq!(own.len(), 1, "expected 1 sealab line, got {own:?}");
-    assert!(!f.path("seat.pid").exists(), "seat forked despite duplicate pipe fd");
-    assert!(!f.path("argv").exists(), "runtime ran despite duplicate pipe fd");
+    assert!(
+        !f.path("seat.pid").exists(),
+        "seat forked despite duplicate pipe fd"
+    );
+    assert!(
+        !f.path("argv").exists(),
+        "runtime ran despite duplicate pipe fd"
+    );
 }
 
 /// If `up` closes its standard output without printing `ready\n`
@@ -1734,8 +1820,14 @@ fn up_closing_stdout_without_ready_fails_start_and_stops_up() {
     assert_eq!(end.code(), Some(1), "journal={}", f.text("journal"));
     let own = f.own_lines();
     assert_eq!(own.len(), 1, "{own:?}");
-    until(|| f.path("up_stopped").exists(), || "up did not receive SIGTERM on failed start".into());
-    assert!(!f.path("argv").exists(), "runtime must not run when up never reached ready");
+    until(
+        || f.path("up_stopped").exists(),
+        || "up did not receive SIGTERM on failed start".into(),
+    );
+    assert!(
+        !f.path("argv").exists(),
+        "runtime must not run when up never reached ready"
+    );
     assert_eq!(f.text("facts"), "half\n");
 }
 
@@ -1750,7 +1842,11 @@ fn sigterm_immediately_on_conmon_pidfile_does_not_kill_seat() {
         f.task("trap ': > stopped; exit 0' TERM; until [ -e go ] || [ ! -e task ]; do sleep 0.01; done");
 
         let fifo = f.path("seat.pid");
-        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
 
         // SAFETY: prctl takes integers alone.
         assert_eq!(

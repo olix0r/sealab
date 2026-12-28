@@ -187,7 +187,9 @@ pub struct Moved {
 pub enum FromMover {
     Moved(Moved),
     /// The answer to a `ToMover::Evict` that found no flow to end.
-    NoFlow { inward: bool },
+    NoFlow {
+        inward: bool,
+    },
 }
 
 impl FromMover {

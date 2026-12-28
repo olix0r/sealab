@@ -243,8 +243,7 @@ fn datagram(socket: &UnixDatagram) -> (String, Vec<OwnedFd>) {
     message.msg_control = control.as_mut_ptr().cast();
     message.msg_controllen = std::mem::size_of_val(&control) as _;
     // SAFETY: `message` points at `iov` and `control`, which outlive the call.
-    let length =
-        unsafe { libc::recvmsg(socket.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
+    let length = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
     assert!(length >= 0, "no datagram: {}", io::Error::last_os_error());
     let mut passed = Vec::new();
     // SAFETY: the kernel has written the headers that these calls walk, and each
@@ -313,7 +312,11 @@ fn exited(test: &Test, status: i32) {
 /// The same after the end of the caller's connection while the task ran, of
 /// which the tether says one line.
 fn exited_left(test: &Test, status: i32) {
-    exited_saying(test, status, "sealab: the call ended; the task is stopped\n");
+    exited_saying(
+        test,
+        status,
+        "sealab: the call ended; the task is stopped\n",
+    );
 }
 
 fn exited_saying(test: &Test, status: i32, said: &str) {
@@ -334,7 +337,10 @@ fn exited_saying_one_of(test: &Test, status: i32, said: &[&str]) {
     let end = ended(test);
     assert_eq!(end.code(), Some(status), "{end}: {}", test.text("journal"));
     let journal = test.text("journal");
-    assert!(said.contains(&journal.as_str()), "the journal says {journal:?}");
+    assert!(
+        said.contains(&journal.as_str()),
+        "the journal says {journal:?}"
+    );
     let files: Vec<_> = fs::read_dir(test.path("exits"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
@@ -945,7 +951,10 @@ fn an_up_that_ignores_the_stop_ends_the_tether_after_5_seconds() {
     seat.started(&test);
     let start = Instant::now();
     File::create(test.path("go")).unwrap();
-    killed(&test, "the facts of the network did not end within 5 seconds");
+    killed(
+        &test,
+        "the facts of the network did not end within 5 seconds",
+    );
     let took = start.elapsed();
     signal(test.text("up.pid").trim().parse().unwrap(), libc::SIGKILL);
     assert!(took >= Duration::from_secs(5), "{took:?}");
@@ -1184,9 +1193,7 @@ struct Sent {
 
 impl Linker {
     fn send(&mut self, kind: u8, bytes: &[u8]) {
-        self.0
-            .write_all(&header(kind, bytes.len() as u32))
-            .unwrap();
+        self.0.write_all(&header(kind, bytes.len() as u32)).unwrap();
         self.0.write_all(bytes).unwrap();
     }
 
@@ -1467,10 +1474,7 @@ fn a_failed_start_ends_the_connection_of_an_attached_task() {
 
 #[test]
 fn a_frame_that_the_tether_cannot_read_ends_the_connection() {
-    for (name, head) in [
-        ("kind", header(9, 0)),
-        ("length", header(5, (1 << 20) + 1)),
-    ] {
+    for (name, head) in [("kind", header(9, 0)), ("length", header(5, (1 << 20) + 1))] {
         let test = Test::new(&format!("frame-{name}"));
         test.task(&stopped());
         let (seat, mut linker) = attached(&test);

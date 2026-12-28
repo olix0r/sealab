@@ -426,8 +426,14 @@ mod tests {
             (&["--at", "/run/.."], "names no file"),
             (&["--at", "/run/island.lock"], "that of a lock"),
             (&["--at=/x"], "no option of \"sealab-tether up\""),
-            (&["--at", "/x", "--no-confine"], "no option of \"sealab-tether up\""),
-            (&["--at", "/x", "--", "podman"], "no option of \"sealab-tether up\""),
+            (
+                &["--at", "/x", "--no-confine"],
+                "no option of \"sealab-tether up\"",
+            ),
+            (
+                &["--at", "/x", "--", "podman"],
+                "no option of \"sealab-tether up\"",
+            ),
             (
                 &["--at", "/x", "--allow", "out https to example.com"],
                 "Write: out tls to example.com:443",
@@ -445,7 +451,10 @@ mod tests {
         let (at, path) = (dir.join("island"), dir.join("island.lock"));
         let lock = Lock::take(&at).unwrap();
         let error = Lock::take(&at).err().expect("two holders");
-        assert!(error.contains("another \"sealab-tether up\" holds"), "{error}");
+        assert!(
+            error.contains("another \"sealab-tether up\" holds"),
+            "{error}"
+        );
         assert!(!error.contains('\n') && path.exists());
         // The path itself is not touched, and no program that this process
         // starts gets the descriptor.

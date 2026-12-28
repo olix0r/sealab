@@ -937,7 +937,8 @@ mod tests {
         };
         for named in [Some("a.ex.test"), None] {
             let (mut task, accepted) = pair();
-            task.write_all(&crate::hello::tests::ech_hello(named)).unwrap();
+            task.write_all(&crate::hello::tests::ech_hello(named))
+                .unwrap();
             let found = read_hello(&accepted);
             let says =
                 |set: &str| decide(&Set::parse(set).unwrap(), &opening, Some(&found), &Model);

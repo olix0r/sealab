@@ -280,7 +280,9 @@ mod tests {
         assert_eq!(far.recv(&mut buf).unwrap(), 4);
         far.send(b"pong!").unwrap();
         assert_eq!(task.recv(&mut buf).unwrap(), 5);
-        opener.send(&ToMover::Evict { inward: false }.encode()).unwrap();
+        opener
+            .send(&ToMover::Evict { inward: false }.encode())
+            .unwrap();
         assert_eq!(
             moved(&opener),
             Moved {
@@ -292,9 +294,13 @@ mod tests {
             }
         );
         // The next order ends flow 3, and then flow 1 with its count.
-        opener.send(&ToMover::Evict { inward: false }.encode()).unwrap();
+        opener
+            .send(&ToMover::Evict { inward: false }.encode())
+            .unwrap();
         assert_eq!(moved(&opener).id, 3);
-        opener.send(&ToMover::Evict { inward: false }.encode()).unwrap();
+        opener
+            .send(&ToMover::Evict { inward: false }.encode())
+            .unwrap();
         assert_eq!(
             moved(&opener),
             Moved {

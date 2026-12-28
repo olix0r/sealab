@@ -904,10 +904,7 @@ pub fn wait<const N: usize>(
     });
     // Up to a whole millisecond, so the wait does not end before the limit.
     let limit = limit.map_or(-1, |limit| {
-        limit
-            .as_nanos()
-            .div_ceil(1_000_000)
-            .min(c_int::MAX as u128) as c_int
+        limit.as_nanos().div_ceil(1_000_000).min(c_int::MAX as u128) as c_int
     });
     // SAFETY: `fds` holds `N` entries on this stack, and the count says so.
     let ready = unsafe { libc::poll(fds.as_mut_ptr(), N as libc::nfds_t, limit) };

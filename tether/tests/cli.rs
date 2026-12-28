@@ -2,8 +2,8 @@
 
 use std::io::Write;
 use std::os::fd::OwnedFd;
-use std::os::unix::process::CommandExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -72,7 +72,10 @@ fn check_prints_the_normal_text() {
     let line = "out tls to api.example.com:443; in udp 4433 from 203.0.113.0/24; out tcp to 192.0.2.7:22; out tcp to [2001:db8::7]:1-65535\n";
     assert_eq!(stdout(&out), line);
     // The printed line is a set, and a request with the same print.
-    assert_eq!(stdout(&tether(&["check", "--allow", line.trim_end()])), line);
+    assert_eq!(
+        stdout(&tether(&["check", "--allow", line.trim_end()])),
+        line
+    );
     assert_eq!(stdout(&tether(&["check", "--allow", line])), line);
     // One option holds a set, with a semicolon between two
     // allowances, and several options add up.
@@ -176,7 +179,10 @@ fn check_refuses_a_second_text_for_one_meaning() {
         assert_eq!(out.status.code(), Some(2), "{text:?}");
         assert!(out.stdout.is_empty(), "{text:?}");
         let error = stderr(&out);
-        assert!(error.starts_with("sealab-tether: allowance 1: \""), "{error}");
+        assert!(
+            error.starts_with("sealab-tether: allowance 1: \""),
+            "{error}"
+        );
         assert_eq!(error.lines().count(), 1, "{error}");
     }
 }
@@ -380,8 +386,10 @@ fn up_refuses_a_command_with_the_status_of_a_wrong_usage() {
 
 /// `sealab-tether up` at a new directory, with the island's path in it.
 fn up_in(tag: &str, args: &[&str], prepare: impl FnOnce(&Path)) -> (Output, PathBuf) {
-    let dir =
-        std::env::temp_dir().join(format!("sealab-tether-test-{}-cli-{tag}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "sealab-tether-test-{}-cli-{tag}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("island");
@@ -499,8 +507,10 @@ fn a_fifo_with_no_reader_ends_the_start_with_one_line() {
         eprintln!("skip: this test needs root of a user namespace");
         return;
     }
-    let dir =
-        std::env::temp_dir().join(format!("sealab-tether-test-{}-cli-fifo", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "sealab-tether-test-{}-cli-fifo",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (fifo, path) = (dir.join("fifo"), dir.join("island"));
@@ -531,8 +541,10 @@ fn a_start_that_fails_ends_when_nobody_reads_standard_error() {
         eprintln!("skip: this test needs root of a user namespace with no capability");
         return;
     }
-    let dir =
-        std::env::temp_dir().join(format!("sealab-tether-test-{}-cli-full", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "sealab-tether-test-{}-cli-full",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("island");
@@ -571,7 +583,10 @@ fn a_path_that_another_up_holds_is_refused_and_nothing_changes() {
     });
     let said = stderr(&out);
     assert_eq!(out.status.code(), Some(3), "{said}");
-    assert!(said.contains("another \"sealab-tether up\" holds"), "{said}");
+    assert!(
+        said.contains("another \"sealab-tether up\" holds"),
+        "{said}"
+    );
     assert_eq!(said.lines().count(), 1, "{said}");
     assert!(path.exists() && lock_of(&path).exists() && out.stdout.is_empty());
     drop(held);
@@ -601,8 +616,10 @@ fn a_signal_at_any_moment_of_a_start_leaves_nothing() {
         eprintln!("skip: this test needs root of a user namespace with no capability");
         return;
     }
-    let dir =
-        std::env::temp_dir().join(format!("sealab-tether-test-{}-cli-moments", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "sealab-tether-test-{}-cli-moments",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("island");
@@ -738,7 +755,12 @@ fn up_shows_its_rules_in_its_row() {
             Some(RULES),
             format!("sealab-tether sealab/arb driver: network: {RULES}"),
         ),
-        (None, None, Some(RULES), format!("sealab-tether: network: {RULES}")),
+        (
+            None,
+            None,
+            Some(RULES),
+            format!("sealab-tether: network: {RULES}"),
+        ),
         (
             None,
             Some(long.as_str()),
@@ -780,7 +802,11 @@ fn up_shows_its_rules_in_its_row() {
             None => command.env_remove("SEALAB_TETHER_FOR"),
         };
         let room = room(arg0, &command);
-        shows(&mut command, room, &row.as_bytes()[..row.len().min(room - 1)]);
+        shows(
+            &mut command,
+            room,
+            &row.as_bytes()[..row.len().min(room - 1)],
+        );
     }
     let _ = std::fs::remove_file(program);
 }
