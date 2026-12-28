@@ -103,7 +103,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	if in.Bind, err = in.Bind.read(x.held.has, l.heldSetOf(x.parent).has); err != nil {
 		return realmOutput{}, err
 	}
-	if err := checkEnv(in.Env); err != nil {
+	if err := checkEnv("a realm", in.Env); err != nil {
 		return realmOutput{}, err
 	}
 	if err := checkWorkdir(in.Workdir); err != nil {
@@ -517,6 +517,9 @@ func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
 		return nil, err
 	}
 	rec.Images, rec.Networks, rec.Devices, rec.Tethers = next.images, next.networks, next.devices, next.tethers
+	if err := l.checkHeldRealmsLocked(nil, nil, lostTo(old, next), nil, old.tethers, next.tethers, nil, nil); err != nil {
+		return nil, err
+	}
 	// A word that is added changes no realm below. A tether that is added
 	// below a prefix does.
 	if next.extends(old) && maps.Equal(old.tethers, next.tethers) {
@@ -697,7 +700,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	}
 	if err := cmp.Or(
 		rec.Services.checkCount(ownedCount(rec.Own, starting)),
-		checkEnv(rec.Env),
+		checkEnv("a realm", rec.Env),
 		checkWorkdir(rec.Workdir),
 		rec.Services.check(),
 		runner.CheckProcessesMax(rec.ProcessesMax),
@@ -753,7 +756,17 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if err != nil {
 		return change{}, err
 	}
-	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, w, volumes...).withAttrs(rec.Attrs).load()}, added: boundNames{}}
+	var dropped []string
+	for _, v := range x.rec.Volumes {
+		if !slices.ContainsFunc(rec.Volumes, func(o volume) bool { return o.Name == v.Name }) {
+			dropped = append(dropped, v.Name)
+		}
+	}
+	had, next := x.held.load(), newHeldSet(bound, w, volumes...).withAttrs(rec.Attrs).load()
+	if err := l.checkHeldRealmsLocked(x, b, lostTo(had.heldWords, w), dropped, had.tethers, w.tethers, had, next); err != nil {
+		return change{}, err
+	}
+	ch := change{rec: rec, held: map[*child]*held{x: next}, added: boundNames{}}
 	for name, to := range rec.Services {
 		if _, ok := x.rec.Services[name]; !ok {
 			ch.added[name] = to
@@ -983,7 +996,7 @@ func subsetOf[M ~map[string]string](a, b M) bool {
 
 // servedIn returns the names that the daemons and tasks of the realm x serve,
 // sorted: those of each daemon that is in l.realms, of each task that is there
-// or is starting and has not ended, and of each that a restore held. A task
+// or is starting and has not ended, and of each that is held. A task
 // serves from the accept of its start, and a start that fails takes its names
 // away, but for a name that a realm directly below holds. A daemon that is
 // starting serves nothing yet: a start that fails must leave no name in a held
@@ -1026,7 +1039,7 @@ func (l *Linker) takenLocked(x *child) []string {
 }
 
 // rightsBelow returns the right sides of the binds of each realm directly below
-// x, whether the realm is served or a restore held it. The caller holds l.mu.
+// x, whether the realm is served or held. The caller holds l.mu.
 func (l *Linker) rightsBelow(x *child) []string {
 	out := slices.Clone(x.heldHolds)
 	for _, d := range l.allLocked() {

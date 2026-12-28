@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -34,29 +35,21 @@ const (
 	// command that waits stopGrace before it kills ends on its own.
 	stopStepTimeout = stopGrace + 5*time.Second
 
-	// tetherStepTimeout bounds each step of the stop of a network's unit,
-	// which begins when the task's unit has ended: SIGTERM, SIGKILL, the
-	// command after the end, and SIGTERM and SIGKILL to what remains. sealab-tether
-	// ends within two seconds of SIGTERM.
-	tetherStepTimeout = 5 * time.Second
-
-	// loggerStepTimeout bounds each step of the stop of a logger's unit, which
-	// begins when the units that write its pipe have ended: the wait for the
-	// end of its input, and SIGKILL.
-	loggerStepTimeout = 2 * time.Second
-
 	// stopTimeout bounds the wait for the units of a slice to leave their
-	// active states and to unload. It is longer than the six steps that
-	// stopStepTimeout bounds, the five of tetherStepTimeout and the two of
-	// loggerStepTimeout, so that a unit ends before the wait does, even
-	// when every step times out. The units below a slice stop at once, so
-	// the bound does not grow with their number.
+	// active states and to unload. It is longer than the six steps of a task's
+	// unit that stopStepTimeout bounds, so that the unit ends before the wait
+	// does, even when every step times out. The units below a slice stop at
+	// once, so the bound does not grow with their number.
 	stopTimeout = 2 * time.Minute
 
 	// StopTimeout is the longest that one Stop takes after systemd has
 	// accepted it: the wait for the unit to end, and the reset. A caller
 	// that gives up on a Stop sooner leaves the unit's end unobserved.
 	StopTimeout = stopTimeout
+
+	// StopStepTimeout is stopStepTimeout, for the Linker: a task's end can
+	// wait for two such steps, one for each run of the Stop command.
+	StopStepTimeout = stopStepTimeout
 
 	// cldExited is the ExecMainCode of a process that exited, as opposed to
 	// one that a signal ended.
@@ -71,14 +64,31 @@ type Systemd struct {
 	// its unit mounts the host's at another path.
 	Cgroup string
 
-	// mu guards heard and waits.
+	// mu guards heard, waits, root and ends.
 	mu sync.Mutex
+	// root is the control group of the manager, or empty before Usage has
+	// read it.
+	root string
+	// ends holds, by the name of each failed service that List reads or has
+	// read, the end of one run of the unit.
+	ends map[string]*keptEnd
 	// heard holds, for the connection of each live subscription of Watch,
 	// the owns that Watch was given.
 	heard map[*dbus.Conn]func(unit string) bool
 	// waits holds the stem of each stop that waits, by the channel that
 	// await gave it.
 	waits map[chan struct{}]string
+}
+
+// keptEnd is the end of one run of a unit. end puts it in ends before it asks
+// systemd, and writes into that same value. A Start of the name takes it out of
+// ends, so an end that is read across a Start is kept for no run.
+type keptEnd struct {
+	// read says that systemd has given the end.
+	read bool
+	// status is the exit status of the main process, or nil when a signal
+	// ended it.
+	status *int
 }
 
 // DefaultCgroup is the cgroup tree of a process that is in no container.
@@ -230,20 +240,20 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if len(cmd.Argv) == 0 {
 		return errors.New("empty argument list")
 	}
-	access := "all"
-	if cmd.NotifyMain {
-		access = "main"
-	}
+	// The unit starts again, so an end that List kept or now reads for the
+	// name is not its end.
+	s.mu.Lock()
+	delete(s.ends, unit)
+	s.mu.Unlock()
 	props := []property{
 		{"Description", dbus.MakeVariant(description)},
 		{"Slice", dbus.MakeVariant(slice)},
 		{"ExecStartEx", dbus.MakeVariant(newExecCommand(cmd.Argv, false))},
 		// The unit is activating until a process of the unit reports that
 		// it is ready. "all" accepts that report from a process other than
-		// the one that ExecStart started, and "main" from the main process
-		// alone.
+		// the one that ExecStart started.
 		{"Type", dbus.MakeVariant("notify")},
-		{"NotifyAccess", dbus.MakeVariant(access)},
+		{"NotifyAccess", dbus.MakeVariant("all")},
 		// systemd leaves the sub-cgroups that ExecStart makes to it, and
 		// still kills every process in them when the unit ends.
 		{"Delegate", dbus.MakeVariant(true)},
@@ -261,60 +271,8 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if cmd.Files > 0 {
 		props = append(props, openFiles(cmd.Files)...)
 	}
-	if cmd.NotifyMain {
-		props = append(props,
-			property{"StandardOutput", dbus.MakeVariant("journal")},
-			property{"StandardError", dbus.MakeVariant("journal")},
-		)
-	}
-	if cmd.Output != "" || cmd.Stdout != nil {
-		// systemd keeps each descriptor until the unit ends and gives it
-		// to each command of the unit: the descriptor of Command.Output
-		// as standard output, or Command.Stdout when it is set. When
-		// Stderr is empty, both streams go to standard output. The file is
-		// open with O_APPEND, so every write lands at the end, in the order
-		// of the writes, and the size of the file counts every byte.
-		//
-		// The path must not go to systemd instead, as "append:" in a unit
-		// file: systemd would open the path again for each command, as the
-		// host user. crun gives a container's standard streams to the
-		// container's user, so a task whose user is not root owns its file,
-		// with mode 0600, and a task of any user can set any mode on it.
-		// The stop commands would then fail to start, a clean exit would
-		// be a failure, and podman would keep the container's record. No
-		// mode that the Runner sets survives the task.
-		var fd dbus.UnixFD
-		if cmd.Stdout != nil {
-			// A pipe: the task's writes need it in blocking mode, which
-			// Fd sets, for a full non-blocking pipe fails a write.
-			fd = dbus.UnixFD(cmd.Stdout.Fd())
-		} else {
-			f, err := os.OpenFile(cmd.Output, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-			if err != nil {
-				return fmt.Errorf("the output of %s: %w", unit, err)
-			}
-			// godbus sends the descriptor with the call, and systemd takes a
-			// copy of its own, so this one closes after the call.
-			defer f.Close()
-			fd = dbus.UnixFD(f.Fd())
-		}
-		// systemd gives a unit with a descriptor for standard output alone
-		// that descriptor as standard error too (see Ask), so both are
-		// always set.
-		errFD := fd
-		if cmd.Stderr != nil {
-			errFD = dbus.UnixFD(cmd.Stderr.Fd())
-		}
-		props = append(props,
-			property{"StandardOutputFileDescriptor", dbus.MakeVariant(fd)},
-			property{"StandardErrorFileDescriptor", dbus.MakeVariant(errFD)},
-		)
-	} else if cmd.Stderr != nil {
+	if cmd.Stderr != nil {
 		props = append(props, property{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stderr.Fd()))})
-	}
-	if cmd.Stdin != nil {
-		// A pipe, which Fd puts in blocking mode: the task's reads need it.
-		props = append(props, property{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stdin.Fd()))})
 	}
 	if len(cmd.Stop) > 0 {
 		props = append(props,
@@ -327,102 +285,16 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 			property{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(cmd.Stop, true))},
 		)
 	}
-	aux := []auxUnit{}
-	after := cmd.After
-	if i := cmd.Tethers; i != nil {
-		// Wants and not BindsTo or Requires: with one of those, a network
-		// that does not start leaves a unit that never runs. systemd unloads
-		// that unit, and the Runner reads a slice with no unit as a task
-		// that exited with status 0.
-		props = append(props,
-			property{"Wants", dbus.MakeVariant([]string{i.Name})},
-		)
-		after = append(slices.Clone(after), i.Name)
-		aux = append(aux, auxUnit{i.Name, tetherProperties(slice, i, cmd.After)})
-	}
-	if len(after) > 0 {
-		props = append(props, property{"After", dbus.MakeVariant(after)})
-	}
-	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, aux).Err
-	if isDBusError(err, errUnitExists) {
-		return ErrExists
-	}
-	return err
-}
-
-// exitStatuses is the value of a property such as SuccessExitStatus (D-Bus
-// type (aiai)): the statuses and the signals.
-type exitStatuses struct {
-	Statuses, Signals []int32
-}
-
-// openFiles bounds the open descriptors of each process of a unit at n.
-func openFiles(n uint64) []property {
-	return []property{{"LimitNOFILE", dbus.MakeVariant(n)}, {"LimitNOFILESoft", dbus.MakeVariant(n)}}
-}
-
-// tetherProperties are the properties of the unit of the network i in slice.
-// The unit starts after the units after, and stops before them.
-func tetherProperties(slice string, i *TetherUnit, after []string) []property {
-	props := []property{
-		{"Description", dbus.MakeVariant("sealab holds the network of a task")},
-		{"Slice", dbus.MakeVariant(slice)},
-		{"ExecStartEx", dbus.MakeVariant(newExecCommand(i.Argv, false))},
-		{"Type", dbus.MakeVariant("notify")},
-		{"NotifyAccess", dbus.MakeVariant("all")},
-		// The network ends with its task: no unit but the task's wants it.
-		{"StopWhenUnneeded", dbus.MakeVariant(true)},
-		{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(i.StopPost, true))},
-		// The unit unloads also when it fails: the task's unit holds how the
-		// task ended.
-		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
-		// "podman unshare" ends with status 1 at a stop.
-		{"SuccessExitStatus", dbus.MakeVariant(exitStatuses{[]int32{1}, []int32{}})},
-		// A stop of the slice ends the task and then its network, both within
-		// stopTimeout.
-		{"TimeoutStopUSec", dbus.MakeVariant(uint64(tetherStepTimeout / time.Microsecond))},
-		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stdout.Fd()))},
-		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stderr.Fd()))},
-	}
-	props = append(props, openFiles(tetherFiles)...)
-	// As the variables of a Command, each value is taken as it is.
-	if len(i.Env) > 0 {
-		props = append(props, property{"Environment", dbus.MakeVariant(i.Env)})
-	}
-	if len(after) > 0 {
-		props = append(props, property{"After", dbus.MakeVariant(after)})
-	}
-	return props
-}
-
-// StartLogger starts a transient service in slice that runs argv with input as
-// its standard input. What argv prints goes to the journal, under the unit. The
-// unit ends by itself when every end of writing of the pipe is closed, and
-// CollectMode then unloads it, also after a failure. systemd takes a copy of
-// input, so the caller may close it after StartLogger returns.
-//
-// A stop sends SIGCONT, which ends nothing, so the unit goes on to the end of
-// its input, and SIGKILL loggerStepTimeout later, when a copy of the pipe's end
-// of writing is still open. The task's unit and its network's unit have After=
-// for this one, so a stop of the slice ends them first.
-func (s *Systemd) StartLogger(ctx context.Context, unit, slice string, argv []string, input *os.File) error {
-	props := []property{
-		{"Description", dbus.MakeVariant("sealab logs a task")},
-		{"Slice", dbus.MakeVariant(slice)},
-		{"ExecStartEx", dbus.MakeVariant(newExecCommand(argv, false))},
-		{"Type", dbus.MakeVariant("exec")},
-		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
-		{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(input.Fd()))},
-		{"StandardOutput", dbus.MakeVariant("journal")},
-		{"StandardError", dbus.MakeVariant("journal")},
-		{"KillSignal", dbus.MakeVariant(int32(syscall.SIGCONT))},
-		{"TimeoutStopUSec", dbus.MakeVariant(uint64(loggerStepTimeout / time.Microsecond))},
-	}
 	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, []auxUnit{}).Err
 	if isDBusError(err, errUnitExists) {
 		return ErrExists
 	}
 	return err
+}
+
+// openFiles bounds the open descriptors of each process of a unit at n.
+func openFiles(n uint64) []property {
+	return []property{{"LimitNOFILE", dbus.MakeVariant(n)}, {"LimitNOFILESoft", dbus.MakeVariant(n)}}
 }
 
 // maxAsk bounds what Ask reads of a command's standard output.
@@ -523,22 +395,20 @@ func (s *Systemd) listed(ctx context.Context, patterns ...string) ([]listedUnit,
 
 // List returns the loaded units that match one of the glob patterns, in one
 // call. A failed service whose main process exited carries its exit status.
+// List reads that end once, and keeps it while the listings of the unit's name
+// show it failed: it does not change until the unit starts again.
 func (s *Systemd) List(ctx context.Context, patterns ...string) ([]Unit, error) {
 	listed, err := s.listed(ctx, patterns...)
 	if err != nil {
 		return nil, err
 	}
 	units := make([]Unit, 0, len(listed))
+	failed := map[string]bool{}
 	for _, l := range listed {
-		u := Unit{Name: l.Name, Description: l.Description, Active: l.Active, Job: l.JobType, Path: string(l.Path)}
+		u := Unit{Name: l.Name, Description: l.Description, Active: l.Active, Job: l.JobType}
 		if l.Active == "failed" && strings.HasSuffix(l.Name, serviceSuffix) {
-			code, err := s.serviceInt32(ctx, l.Path, "ExecMainCode")
-			if err == nil && code == cldExited {
-				var status int32
-				status, err = s.serviceInt32(ctx, l.Path, "ExecMainStatus")
-				c := int(status)
-				u.ExitCode = &c
-			}
+			failed[l.Name] = true
+			u.ExitCode, err = s.end(ctx, l.Name, l.Path)
 			switch {
 			case isDBusError(err, errUnknownObj):
 				// The unit was unloaded between the calls.
@@ -549,7 +419,59 @@ func (s *Systemd) List(ctx context.Context, patterns ...string) ([]Unit, error) 
 		}
 		units = append(units, u)
 	}
+	s.forget(patterns, failed)
 	return units, nil
+}
+
+// end is the exit status of the main process of the failed service name at
+// path, or nil when that process did not exit. It keeps what it reads, but for
+// an ExecMainCode of 0, with which systemd has recorded no end.
+func (s *Systemd) end(ctx context.Context, name string, path dbus.ObjectPath) (*int, error) {
+	s.mu.Lock()
+	entry := s.ends[name]
+	if entry == nil {
+		if s.ends == nil {
+			s.ends = map[string]*keptEnd{}
+		}
+		entry = &keptEnd{}
+		s.ends[name] = entry
+	}
+	kept := *entry
+	s.mu.Unlock()
+	if kept.read {
+		return kept.status, nil
+	}
+	code, err := s.serviceInt32(ctx, path, "ExecMainCode")
+	if err != nil || code == 0 {
+		return nil, err
+	}
+	var status *int
+	if code == cldExited {
+		n, err := s.serviceInt32(ctx, path, "ExecMainStatus")
+		if err != nil {
+			return nil, err
+		}
+		c := int(n)
+		status = &c
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	*entry = keptEnd{read: true, status: status}
+	return status, nil
+}
+
+// forget drops each kept end of a name that one of the patterns matches and
+// that is not in failed.
+func (s *Systemd) forget(patterns []string, failed map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.ends, func(name string, _ *keptEnd) bool {
+		return !failed[name] && slices.ContainsFunc(patterns, func(p string) bool {
+			// The patterns of names hold no separator and no bad form.
+			ok, _ := filepath.Match(p, name)
+			return ok
+		})
+	})
 }
 
 // serviceInt32 reads a property of type int32 of a service unit.
@@ -571,8 +493,8 @@ func (s *Systemd) serviceInt32(ctx context.Context, path dbus.ObjectPath, name s
 // it, and then clears every failed state, so that nothing of the subtree
 // remains loaded. The subtree is every unit named stem.slice, stem.service or
 // stem-*: every unit of a task or of a realm below is named by its realm path.
-// A logger has a name of its own (see names.logger). The stop of the slice
-// stops it too.
+// The stop of the slice also stops a unit of another name in it, which Stop
+// neither lists nor resets.
 //
 // One StopUnit of the slice queues a stop job for every unit below it, and
 // systemd runs them at once: a stop of three tasks at three depths takes as
@@ -671,8 +593,7 @@ func (s *Systemd) Stop(ctx context.Context, stem string) error {
 // or running, and waits until none is, within ctx. Between two listings, it
 // sleeps until await's channel says that one is due. The subtree's services are
 // stem.service and every service named stem-*: every unit of a task below a
-// realm's slice is named by its realm path. A logger ends with the writers of
-// its pipe, and StopServices does not ask for its stop. It leaves the slices, and every service
+// realm's slice is named by its realm path. It leaves the slices, and every service
 // that fails, loaded: a task that a stop ended stays readable, with its exit
 // status, until Stop of its slice resets it.
 //

@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io;
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
@@ -142,6 +142,9 @@ pub fn send_now_with(
 /// The most descriptors that one record carries: the two sockets of an opening.
 pub const MAX_PASSED: usize = 2;
 
+/// The flags of `send`.
+pub const SEND: c_int = libc::MSG_NOSIGNAL;
+
 /// Sends one record with `sendmsg`, and with it each descriptor of `pass`.
 pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: &[BorrowedFd<'_>]) -> io::Result<()> {
     send_flags(sock, bytes, pass, 0)
@@ -188,7 +191,7 @@ fn send_flags(
     loop {
         // SAFETY: `msg` points at `iov` and `control`, which live to the end of
         // this function, and `iov` points at `bytes`. The kernel reads them only.
-        let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, libc::MSG_NOSIGNAL | flags) };
+        let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, SEND | flags) };
         if sent < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -203,6 +206,9 @@ fn send_flags(
     }
 }
 
+/// The flags of `send_plain`.
+pub const SEND_PLAIN: c_int = libc::MSG_NOSIGNAL;
+
 /// Sends one record with `sendto` and a null address. A process whose filter
 /// refuses `sendmsg` sends each record so.
 pub fn send_plain(sock: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
@@ -214,7 +220,7 @@ pub fn send_plain(sock: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
                 sock.as_raw_fd(),
                 bytes.as_ptr().cast(),
                 bytes.len(),
-                libc::MSG_NOSIGNAL,
+                SEND_PLAIN,
             )
         };
         if sent < 0 {
@@ -370,6 +376,9 @@ pub fn drop_datagram(sock: BorrowedFd<'_>) -> io::Result<Option<SocketAddr>> {
     }
 }
 
+/// The flags of `send_datagram`.
+pub const SEND_DATAGRAM: c_int = libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT;
+
 /// Sends one datagram with `sendmsg`: to `to`, or to the socket's own peer.
 /// The opener's filter has `sendmsg` and no `sendto`.
 pub fn send_datagram(sock: BorrowedFd<'_>, bytes: &[u8], to: Option<SocketAddr>) -> io::Result<()> {
@@ -389,13 +398,7 @@ pub fn send_datagram(sock: BorrowedFd<'_>, bytes: &[u8], to: Option<SocketAddr>)
     // SAFETY: `msg` points at `iov` and at the address in `to`, which live to
     // the end of this function, and `iov` points at `bytes`. The kernel reads
     // them only.
-    let sent = unsafe {
-        libc::sendmsg(
-            sock.as_raw_fd(),
-            &msg,
-            libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
-        )
-    };
+    let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, SEND_DATAGRAM) };
     if sent < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -817,15 +820,17 @@ pub fn lock(file: BorrowedFd<'_>) -> io::Result<bool> {
     }
 }
 
+/// The mode with which `punch_hole` frees blocks.
+pub const PUNCH: c_int = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
+
 /// Frees the whole blocks of `length` bytes at `at`, and keeps the size of the
 /// file.
 pub fn punch_hole(file: BorrowedFd<'_>, at: u64, length: u64) -> io::Result<()> {
-    let mode = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
     // SAFETY: the call takes no pointer.
     check(unsafe {
         libc::fallocate(
             file.as_raw_fd(),
-            mode,
+            PUNCH,
             at as libc::off_t,
             length as libc::off_t,
         )
@@ -1026,10 +1031,7 @@ pub fn wait<const N: usize>(
     });
     // Up to a whole millisecond, so the wait does not end before the limit.
     let limit = limit.map_or(-1, |limit| {
-        limit
-            .as_nanos()
-            .div_ceil(1_000_000)
-            .min(c_int::MAX as u128) as c_int
+        limit.as_nanos().div_ceil(1_000_000).min(c_int::MAX as u128) as c_int
     });
     // SAFETY: `fds` holds `N` entries on this stack, and the count says so.
     let ready = unsafe { libc::poll(fds.as_mut_ptr(), N as libc::nfds_t, limit) };
@@ -1448,6 +1450,13 @@ pub const SIGKILL: c_int = libc::SIGKILL;
 pub fn kill(pid: u32, signal: c_int) {
     // SAFETY: the call takes integers alone. A pid that is gone gives an error.
     unsafe { libc::kill(pid as libc::pid_t, signal) };
+}
+
+/// Ends the reading direction of a socket. A thread that waits in `accept`
+/// or in a receive of it wakes. A TCP listener stops listening, and the
+/// kernel resets each connection that waits for its `accept`.
+pub fn wake(socket: &impl AsFd) {
+    let _ = socket2::SockRef::from(socket).shutdown(std::net::Shutdown::Read);
 }
 
 /// Asks the kernel whether this process may signal `pid`. It sends no signal.

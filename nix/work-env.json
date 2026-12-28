@@ -34,7 +34,7 @@
         "OTEL_TRACES_EXPORTER": "otlp"
       },
       "workdir": "/vol/src",
-      "memory_max": 8589934592,
+      "memory_max": 17179869184,
       "processes_max": 1024,
       "cpu_max": 8000
     }

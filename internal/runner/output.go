@@ -29,21 +29,12 @@ import (
 // tethers it writes the facts to <id>.facts too. The Runner writes none of
 // these bytes and takes no byte of a task.
 //
-// A task that an earlier Runner started can have another form, and this Runner
-// reads its files too. A "sealab-tether run" writes the same two files
-// (run.go). In each other such form the standard error goes through a pipe to
-// the task's logger, a second unit that appends it to <id>.log and bounds that
-// file (log.go), and either the task appends to its result itself or its
-// Runner appended what it took from a pipe.
-//
 // The limit binds <id>: the result is its first limit bytes. sealab-tether
 // writes no byte of it past the bound that it got, the limit rounded up to a
 // block, so the file has a hole from there, and the Runner counts and sends its
 // own limit of it. The file's size counts the bytes printed on standard output.
-// Nothing bounds the file to which a task of an earlier Runner appends itself:
-// the Runner gives its first limit bytes alone, and the file grows until the
-// task ends or is stopped. No order between the two streams is kept. The same
-// limit bounds the bytes that the end of a log holds.
+// No order between the two streams is kept. The same limit bounds the bytes that
+// the end of a log holds.
 //
 // The Runner keeps nothing of this in memory that a restart would lose: the
 // size, the kept bytes and the dropped count all come from the file. A task
@@ -55,9 +46,8 @@ import (
 // last look at the file. A follow of stderr reads the file of the log as it grows.
 // Both share one check of the task's end per task. The Runner keeps no state
 // for a follow beyond that check, so a stop or a restart of the Runner ends
-// it, and a new follow of stdout starts where its caller's from says. A
-// follow promises an exact output for a task that only appends to its file: a
-// file that shrinks where the follow sees it cuts the follow, and a file that
+// it, and a new follow of stdout starts where its caller's from says. A file
+// that shrinks where the follow sees it cuts the follow, and a file that
 // shrinks and grows again between two looks is not seen.
 //
 // The directory must be on a disk. On a tmpfs, the pages of the file are
@@ -78,19 +68,11 @@ import (
 // unique on the host, so this matters only if an id came back; then no
 // answer or count of an earlier task reaches the file of a later one.
 //
-// Where a task of an earlier Runner appends to its result itself, crun gives the file to the user
-// of the container, so the file of a task whose user is not root belongs to a
-// sub-uid of the host user, with mode 0600, and any task can change the mode of
-// its own file. The files that sealab-tether writes stay the host user's. The Runner reads and
-// removes the file as root of podman's user namespace, in its container, where
-// every sub-uid is mapped and the mode does not bind it. A Runner that runs as
-// the host user outside that namespace cannot read such a file, and Get and
-// Output of the task then answer internal.
-//
 // The directory belongs to the Runner's user and has mode 0700; see
-// CheckOutput. No task mounts it: a task holds only the open file of its own
-// output, or the pipes of its loggers or of sealab-tether. Whoever can write into the directory as the host user can already
-// do all that the Runner can, so the Runner checks the directory once, at its
+// CheckOutput. No task mounts it, and the container holds pipes to
+// sealab-tether and no file of the directory, so each file stays the host
+// user's. Whoever can write into the directory as the host user can already do
+// all that the Runner can, so the Runner checks the directory once, at its
 // start, and trusts it after that.
 
 const (
@@ -109,9 +91,8 @@ const (
 	maxOutputBody = 4 << 10
 
 	stoppedSuffix = ".stopped"
-	// The files of a task whose unit has sealab-tether as its main process: the
-	// file where the task's monitor leaves its pid, and the empty mark that
-	// says so.
+	// The file where the task's monitor leaves its pid, and the empty mark that
+	// says that sealab-tether is the main process of the task's unit.
 	pidSuffix = ".pid"
 	runSuffix = ".run"
 
@@ -235,8 +216,8 @@ func (o *outputs) tetherNames(id string) []string {
 // new task while an answer or a removal may still act on it.
 func (o *outputs) create(id string) (string, error) {
 	// A removal of the files of a task's tethers or logs that failed is tried
-	// again, and must not reach those of a later task. A logger also appends
-	// to the file that it finds.
+	// again, and must not reach those of a later task. sealab-tether would
+	// also write into a file that it finds.
 	for _, name := range slices.Concat(o.tetherNames(id), o.logNames(id), o.runNames(id)) {
 		if _, err := os.Lstat(name); err == nil {
 			return "", errLeftOver
@@ -733,8 +714,8 @@ func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 // logFile.tail gives it. a is the open file <id>, which checks the scope as for
 // stdout and keys the check of the task's end, and no byte of it is sent.
 // Without follow, the answer is the tail with its length. With follow, it is
-// the tail and then each byte that the log gains, with no length, until the log
-// can grow no more.
+// the tail and then each byte that the log gains, with no length, until the task
+// has ended.
 func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, l logFile, path service.RealmPath, follow bool, lines int64) {
 	ctx, stop := r.ev().bind(req.Context())
 	defer stop()
@@ -770,7 +751,7 @@ func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, 
 		w.Write(data)
 	}
 	http.NewResponseController(w).Flush()
-	if err := a.followLog(ctx, w, l, f, off, r.logGrows(ctx, end, l.unit)); err != nil {
+	if err := a.followLog(ctx, w, l, f, off, end.ended); err != nil {
 		// As for stdout, any end but the log's own cuts the answer.
 		panic(http.ErrAbortHandler)
 	}

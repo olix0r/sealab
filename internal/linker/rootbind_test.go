@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // rootFixture has the realm svc directly below the root, with a daemon that
@@ -349,7 +350,8 @@ func TestTheNamesOfTheRootCountTowardTheBound(t *testing.T) {
 
 // A Bind of the root that cannot list the host's services is refused, and
 // changes nothing. One that is recorded answers with no error, also when the
-// host's volumes, or its services, cannot be listed then.
+// host's volumes, its services or the protocols cannot be read then, and the
+// log says which of them the answer lacks.
 func TestARootBindAnswersAsItsRecordSays(t *testing.T) {
 	f := newRootFixture(t)
 	if err := f.l.Close(); err != nil {
@@ -365,6 +367,12 @@ func TestARootBindAnswersAsItsRecordSays(t *testing.T) {
 		c.Runner = unlistedVolumes{c.Runner, &noVolumes}
 	})
 	root := rootCaller(f.l)
+	wantLacks := func(what string) {
+		t.Helper()
+		if len(logLines(t, f.log, "the answer of a change lacks the "+what)) != 1 {
+			t.Errorf("no one line says that the answer lacks the %s: %s", what, f.log.String())
+		}
+	}
 	lists.Store(0)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`), http.StatusServiceUnavailable, "unavailable")
 	lists.Store(100)
@@ -372,6 +380,7 @@ func TestARootBindAnswersAsItsRecordSays(t *testing.T) {
 	noVolumes.Store(true)
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
 	noVolumes.Store(false)
+	wantLacks("volumes, which could not be listed")
 	// The Bind reads one list before its record, and the answer reads the next.
 	lists.Store(1)
 	if got := nameList(callOK(t, root, realmSvc+"/Bind", `{"bind":{"adm":"svc/other"}}`)); len(got) != 0 {
@@ -380,6 +389,15 @@ func TestARootBindAnswersAsItsRecordSays(t *testing.T) {
 	if own := rootOwn(t, f.l); len(own) != 2 {
 		t.Errorf("the record of the root holds %v", own)
 	}
+	wantLacks("names, which could not be listed")
+	lists.Store(100)
+	// No place for descriptions is free, so no protocol can be read.
+	f.l.root.describeTimeout = 50 * time.Millisecond
+	for range maxDescribing {
+		f.l.root.describing <- struct{}{}
+	}
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"usr":"svc/other"}}`)
+	wantLacks("protocols, which could not be read")
 }
 
 // unlistedHost is a host whose services can be listed left times more.

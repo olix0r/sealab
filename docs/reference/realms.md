@@ -411,7 +411,8 @@ sealab sets one variable in a task, `TRACEPARENT`: the trace of the call that st
 A maker that gives a trace context in that variable chooses the trace of each task of the realm.
 `sealab` and the module `sealab` for Python send the `TRACEPARENT` of their environment on each call, so the calls of a traced program are in its trace.
 `sealab task show` prints the id of the trace in the line `trace`.
-These send no trace context: `git-remote-sealab`, the proxy's own reads of the realm socket, which are `GET /model`, `GET /telemetry/write` and `GET /`, and the view `sealab top`.
+These send no trace context: `git-remote-sealab`, the proxy's own reads of the realm socket, which are `GET /model`, `GET /telemetry/write` and `GET /`, and the calls with which `sealab top` and a command of `sealab view` read what the view shows.
+The call with which `sealab top REALM` finds its realm sends the trace context.
 podman sets `container` and `HOSTNAME`, and a variable of the realm's, as one of the task's `--env`, passes over them.
 
 ## A realm's working directory
@@ -495,6 +496,7 @@ A call takes all that it names or nothing, and it refuses a key that the realm d
 It is refused while something uses what it takes: a word that a daemon or a running task names, a tether that a running task has, and a bind while something runs that reaches it.
 With no NAME, a name waits for no task.
 A realm below that would lose what it holds refuses it, and the message says what to unbind there first; but a name of the root goes also while a realm holds it.
+No unbind reaches a held realm, daemon or task: to take away what it holds, retire it first (see `docs/reference/tasks.md`, "A reboot").
 So a removal goes from the deepest realm up, and on the host the root is last.
 
 The answer says where a path leads now when a longer bind goes and a shorter one gives it.

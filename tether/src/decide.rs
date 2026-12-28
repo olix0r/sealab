@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::allow::{holds_v4, is_public, Allowance, End, Place, Proto, Set};
+use crate::allow::{is_public, Allowance, End, Place, Proto, Set};
 use crate::name::Name;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -191,13 +191,7 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
                 why = why.max(Why::NotPublic);
                 continue;
             }
-            // A prefix that is wider than a range that holds an IPv4 address
-            // still leaves that range out: the IPv4 prefix states it.
-            (Class::Other, End::Place(Place::Prefix(prefix)))
-                if prefix.contains(addr) && !holds_v4(addr) =>
-            {
-                Some(addr)
-            }
+            (Class::Other, End::Place(Place::Prefix(prefix))) if prefix.admits(addr) => Some(addr),
             (Class::Other, End::Name(_) | End::Below(_)) => None,
             _ => continue,
         };
@@ -337,7 +331,7 @@ pub fn keeps(set: &Set, addr: IpAddr, world: &dyn World) -> bool {
     is_public(addr)
         || set.0.iter().any(|allowance| {
             matches!(allowance, Allowance::Out(out)
-                if matches!(&out.to, End::Place(Place::Prefix(p)) if p.contains(addr) && !holds_v4(addr)))
+                if matches!(&out.to, End::Place(Place::Prefix(p)) if p.admits(addr)))
                 && !is_dns_alone(allowance)
         })
 }
@@ -402,10 +396,7 @@ pub fn admit(
                     Place::Host => on_host(),
                     Place::Public => is_public(peer) && !on_host(),
                     Place::Prefix(prefix) => {
-                        prefix.contains(peer)
-                            && !holds_v4(peer)
-                            && !peer.is_unspecified()
-                            && !on_host()
+                        prefix.admits(peer) && !peer.is_unspecified() && !on_host()
                     }
                 }
         }

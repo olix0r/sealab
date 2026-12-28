@@ -21,10 +21,10 @@ use std::os::unix::net::UnixStream;
 /// The kinds of the frames of the two streams, and of standard input.
 pub const STDOUT: u8 = 1;
 pub const STDERR: u8 = 2;
-const STDIN: u8 = 5;
+pub const STDIN: u8 = 5;
 
 /// The most bytes of a frame of standard input.
-const MOST: u32 = 1 << 20;
+pub const MOST: u32 = 1 << 20;
 
 /// The bytes of a kind and a length.
 const HEADER: usize = 5;

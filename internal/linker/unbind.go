@@ -279,7 +279,10 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if err := l.checkHoldersLocked(x, b, t, had.bound, bound, had.tethers, w.tethers); err != nil {
 		return nil, err
 	}
-	// A realm that a restore held is not among those above, and keeps its binds.
+	if err := l.checkHeldRealmsLocked(x, b, t, nil, had.tethers, w.tethers, nil, nil); err != nil {
+		return nil, err
+	}
+	// A realm that is held is not among those above, and keeps its binds.
 	if to, ok := l.lostBelow(x, had.bound, bound); ok {
 		return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
 	}
@@ -413,6 +416,9 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		if err := l.checkHoldersLocked(nil, nil, t, nil, nil, old.tethers, w.tethers); err != nil {
 			return nil, err
 		}
+		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, old.tethers, w.tethers, nil, nil); err != nil {
+			return nil, err
+		}
 		below = map[*child]*held{nil: {heldWords: w}}
 		if err := l.resolveBelow(nil, nil, below); err != nil {
 			return nil, err
@@ -426,7 +432,7 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		if err := l.checkHoldersLocked(x, x, t, old.bound, bound, nil, nil); err != nil {
 			return nil, err
 		}
-		// A realm that a restore held has no record to name.
+		// A realm that is held is not served, so the message names the path alone.
 		if to, ok := l.lostBelow(x, old.bound, bound); ok {
 			return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
 		}
@@ -480,27 +486,7 @@ func (l *Linker) checkHoldersLocked(x, b *child, t taken, had, bound map[string]
 				holds = append(holds, "--bind /"+name)
 			}
 		}
-		for _, k := range t.words() {
-			for _, word := range slices.Sorted(maps.Keys(k.of(d.rec))) {
-				from := k.of(d.rec)[word]
-				if x == nil {
-					var lent bool
-					if from, lent = strings.CutPrefix(from, rootToken); !lent {
-						continue
-					}
-				}
-				if slices.Contains(k.words, from) {
-					holds = append(holds, "--"+k.kind.one+" "+word)
-				}
-			}
-		}
-		if len(t.tethers) > 0 {
-			for _, left := range slices.Sorted(maps.Keys(d.rec.Tethers)) {
-				if givesTether(before, d.rec.Tethers, left) && !givesTether(after, d.rec.Tethers, left) {
-					holds = append(holds, "--tether "+left)
-				}
-			}
-		}
+		holds = append(holds, takes(x, d.rec, t, before, after)...)
 		if len(holds) > 0 {
 			holders = append(holders, d.nameFrom(b)+" "+strings.Join(holds, " "))
 		}
@@ -510,6 +496,180 @@ func (l *Linker) checkHoldersLocked(x, b *child, t taken, had, bound map[string]
 	}
 	slices.Sort(holders)
 	return service.Errorf(service.InvalidArgument, "a realm below would lose what it holds through the realm above. Run sealab realm unbind first for each of these: %s", strings.Join(holders, "; "))
+}
+
+// takes returns what the record r of a realm directly below x, or below the
+// root for a nil x, takes of the words of t and of the tethers that before
+// gives and after does not, each as the flag and the word of the realm.
+func takes(x *child, r record, t taken, before, after map[string]string) []string {
+	var holds []string
+	for _, k := range t.words() {
+		for _, word := range slices.Sorted(maps.Keys(k.of(r))) {
+			from := k.of(r)[word]
+			if x == nil {
+				var lent bool
+				if from, lent = strings.CutPrefix(from, rootToken); !lent {
+					continue
+				}
+			}
+			if slices.Contains(k.words, from) {
+				holds = append(holds, "--"+k.kind.one+" "+word)
+			}
+		}
+	}
+	if len(t.tethers) > 0 {
+		for _, left := range slices.Sorted(maps.Keys(r.Tethers)) {
+			if givesTether(before, r.Tethers, left) && !givesTether(after, r.Tethers, left) {
+				holds = append(holds, "--tether "+left)
+			}
+		}
+	}
+	return holds
+}
+
+// heldRealmsLocked returns the records of the held realms directly below
+// owner, or below the root for a nil owner. The caller holds l.mu.
+func (l *Linker) heldRealmsLocked(owner *child) []record {
+	var out []record
+	for _, r := range l.heldRealms {
+		if r.Parent == owner.name() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// heldName writes the held realm of r, directly below owner, as the base b
+// writes it. A record whose name is no name gives the realm's id.
+func heldName(owner, b *child, r record) string {
+	name := r.Name
+	if !validNamePart(name) {
+		name = r.ID
+	}
+	if above := owner.nameFrom(b); above != "" {
+		name = above + "/" + name
+	}
+	return name
+}
+
+// checkHeldRealmsLocked refuses a change of x, or of the root for a nil x,
+// that takes away a word of t, a volume of volumes, a tether, a bind or an
+// attribute that a held realm directly below takes: the realm would not
+// restore after it. It refuses too one that takes away a word of t that a held
+// daemon or task at or below x names, or a tether that such a task started
+// with and that its realm gives before the call with the same text. before and
+// after are the tethers of x. had and next are the held sets
+// of x before and after, for the binds and the attributes. They are nil for an
+// unbind, which takes no attribute and reads the binds of held realms in
+// lostBelow, and for the root, whose names go all the same and which holds each
+// attribute.
+// The caller holds l.mu.
+func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, before, after map[string]string, had, next *held) error {
+	var holders []string
+	for _, r := range l.heldRealmsLocked(x) {
+		holds := takes(x, r, t, before, after)
+		for _, v := range r.Volumes {
+			if source, _, _ := splitSource(v.Source); slices.Contains(volumes, source) {
+				holds = append(holds, "--mount "+v.Name)
+			}
+		}
+		if had != nil {
+			holds = append(holds, takesNames(r, had, next)...)
+		}
+		if len(holds) > 0 {
+			holders = append(holders, heldName(x, b, r)+" "+strings.Join(holds, " "))
+		}
+	}
+	for _, s := range l.heldServers {
+		// A realm that went since takes its daemons and tasks with it.
+		if l.realms[s.realm.id] != s.realm || s.realm.closing {
+			continue
+		}
+		var holds []string
+		for _, word := range namedWords(&child{parent: s.realm, rec: s.rec}, x, t) {
+			holds = append(holds, "--"+word)
+		}
+		// lostTether reads the records from the task's realm up to x. The
+		// record of a daemon holds no tether.
+		if len(t.tethers) > 0 && x.realmPath().Contains(s.realm.path) {
+			// A change of a text does not wait for a held task, so only a path
+			// that the realm gives before the call with the task's text counts.
+			// A realm whose tethers do not resolve gives none.
+			given, _ := tethersThrough(s.realm, x, before)
+			have := maps.Clone(s.rec.Tethers)
+			maps.DeleteFunc(have, func(path, text string) bool {
+				now, ok := given[path]
+				return !ok || now != text
+			})
+			if path, lost := lostTether(s.realm, x, have, after); lost {
+				holds = append(holds, "--tether "+path)
+			}
+		}
+		if len(holds) > 0 {
+			holders = append(holders, heldServerName(s, b)+" "+strings.Join(holds, " "))
+		}
+	}
+	if len(holders) == 0 {
+		return nil
+	}
+	slices.Sort(holders)
+	return service.Errorf(service.InvalidArgument, "a held realm, daemon or task below would lose what it holds through the realm above, and no unbind reaches it: %s", strings.Join(holders, "; "))
+}
+
+// heldServerName writes the held daemon or task of s as the base b writes its
+// realm. A daemon whose name is no name is written by its id.
+func heldServerName(s heldServer, b *child) string {
+	in := " in the realm " + s.realm.nameFrom(b)
+	if s.rec.IsDaemon {
+		name := s.rec.Name
+		if !validNamePart(name) {
+			name = s.rec.ID
+		}
+		return "the daemon " + name + in
+	}
+	var label string
+	if s.rec.Label != nil && *s.rec.Label != "" {
+		label = " (label " + *s.rec.Label + ")"
+	}
+	return "the task " + s.rec.ID + label + in
+}
+
+// takesNames returns what the record r of a realm directly below takes of the
+// binds and the attributes that had holds and next does not, each as the flag
+// and the name of the realm.
+func takesNames(r record, had, next *held) []string {
+	var holds []string
+	services, attrs := TakeOldName(r.Services, r.Attrs)
+	for _, name := range services.names() {
+		to := services[name]
+		// As boundNames.read reads a right side.
+		if _, ok := had.bound[to]; !ok {
+			to = todayKey(to)
+		}
+		if !isLocal(to) && holdsGiven(had.bound, to) && !holdsGiven(next.bound, to) {
+			holds = append(holds, "--bind /"+name)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(attrs)) {
+		if had.attrs[key] == attrs[key] && next.attrs[key] != attrs[key] {
+			holds = append(holds, "--attr "+key+"="+attrs[key])
+		}
+	}
+	return holds
+}
+
+// lostTo returns what a change of the words old to next takes away.
+func lostTo(old, next heldWords) taken {
+	gone := func(old, next map[string]string) []string {
+		var out []string
+		for _, key := range slices.Sorted(maps.Keys(old)) {
+			if _, ok := next[key]; !ok {
+				out = append(out, key)
+			}
+		}
+		return out
+	}
+	return taken{images: gone(old.images, next.images), networks: gone(old.networks, next.networks), devices: gone(old.devices, next.devices), tethers: gone(old.tethers, next.tethers)}
 }
 
 // wordThrough returns the word of x, or of the root for a nil x, through which
@@ -533,17 +693,18 @@ func wordThrough(r, x *child, word string, of func(record) map[string]string) st
 	return word
 }
 
-// usedWord returns the first word that the call takes away from x and that the
+// namedWords returns each word that the call takes away from x and that the
 // task or daemon d names, as "network inet".
-func usedWord(d, x *child, t taken) (string, bool) {
+func namedWords(d, x *child, t taken) []string {
+	var out []string
 	for _, k := range t.words() {
 		for _, word := range k.named(d.rec) {
 			if through := wordThrough(d.inRealm(), x, word, k.of); word != "" && slices.Contains(k.words, through) {
-				return k.kind.one + " " + through, true
+				out = append(out, k.kind.one+" "+through)
 			}
 		}
 	}
-	return "", false
+	return out
 }
 
 // lostTether returns the first path of have that the realm r does not hold
@@ -588,12 +749,12 @@ func (l *Linker) checkUsersLocked(x, b *child, t taken, had map[string]paths.Bin
 	}
 	slices.SortFunc(daemons, func(a, b *child) int { return strings.Compare(a.id, b.id) })
 	for _, d := range append(l.liveTasksLocked(x), daemons...) {
-		if word, ok := usedWord(d, x, t); ok {
+		if words := namedWords(d, x, t); len(words) > 0 {
 			fix := "stop it"
 			if d.isDaemon() {
 				fix = "remove it with daemon remove"
 			}
-			return nil, service.Errorf(service.InvalidArgument, "%s names the %s: unbind takes a word only when no task or daemon names it; %s", in(d), word, fix)
+			return nil, service.Errorf(service.InvalidArgument, "%s names the %s: unbind takes a word only when no task or daemon names it; %s", in(d), words[0], fix)
 		}
 	}
 	note := &unboundOutput{}

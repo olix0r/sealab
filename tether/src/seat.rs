@@ -50,6 +50,36 @@ use std::time::{Duration, Instant};
 /// task.
 pub const VERSION: &str = "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n";
 
+/// The names of the variables that say what the line does not: the table of
+/// "What the seat does" in `docs/reference.md`, which a test holds to this
+/// block.
+pub mod var {
+    macro_rules! block {
+        ($($(#[$doc:meta])* $name:ident = $text:literal;)*) => {
+            $($(#[$doc])* pub const $name: &str = $text;)*
+            /// Each name of the block.
+            #[cfg(test)]
+            pub const ALL: &[&str] = &[$($name),*];
+        };
+    }
+
+    block! {
+        STDOUT = "SEALAB_TETHER_STDOUT";
+        STDOUT_KEEP = "SEALAB_TETHER_STDOUT_KEEP";
+        STDERR = "SEALAB_TETHER_STDERR";
+        STDERR_KEEP = "SEALAB_TETHER_STDERR_KEEP";
+        NOTIFY = "SEALAB_TETHER_NOTIFY";
+        ALLOW = "SEALAB_TETHER_ALLOW";
+        AT = "SEALAB_TETHER_AT";
+        FACTS = "SEALAB_TETHER_FACTS";
+        FACTS_KEEP = "SEALAB_TETHER_FACTS_KEEP";
+        CALLER = "SEALAB_TETHER_CALLER";
+        /// What the island serves, such as the realm and the name of its task,
+        /// for a reader of a process list.
+        FOR = "SEALAB_TETHER_FOR";
+    }
+}
+
 /// How long the facts have to end after the task.
 const NETWORK_WAIT: Duration = Duration::from_secs(5);
 
@@ -265,18 +295,12 @@ fn keep(name: &str) -> Result<u64, String> {
 }
 
 fn open(path: &Path) -> Result<File, String> {
-    log::open(&mut OpenOptions::new(), path)
-        .map_err(|error| format!("cannot open {}: {error}", path.display()))
+    log::open(path).map_err(|error| format!("cannot open {}: {error}", path.display()))
 }
 
 /// The variables of the network: all four, or none.
 fn network() -> Result<Option<Network>, String> {
-    let names = [
-        "SEALAB_TETHER_ALLOW",
-        "SEALAB_TETHER_AT",
-        "SEALAB_TETHER_FACTS",
-        "SEALAB_TETHER_FACTS_KEEP",
-    ];
+    let names = [var::ALLOW, var::AT, var::FACTS, var::FACTS_KEEP];
     if names.iter().all(|name| std::env::var_os(name).is_none()) {
         return Ok(None);
     }
@@ -300,7 +324,7 @@ struct Start {
 /// Connects to the caller of an attached task, and gives the task's end of the
 /// pipe of its standard input. A task with no caller is not attached.
 fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
-    let Some(path) = std::env::var_os("SEALAB_TETHER_CALLER") else {
+    let Some(path) = std::env::var_os(var::CALLER) else {
         return Ok(None);
     };
     Caller::connect(&path).map(Some).map_err(|error| {
@@ -433,14 +457,14 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         format!("cannot write the pidfile {name}: {error}")
     })?;
 
-    let stderr_path = PathBuf::from(variable("SEALAB_TETHER_STDERR")?);
+    let stderr_path = PathBuf::from(variable(var::STDERR)?);
     let stderr = open(&stderr_path)?;
-    let stderr_keep = keep("SEALAB_TETHER_STDERR_KEEP")?;
-    let stdout_path = PathBuf::from(variable("SEALAB_TETHER_STDOUT")?);
+    let stderr_keep = keep(var::STDERR_KEEP)?;
+    let stdout_path = PathBuf::from(variable(var::STDOUT)?);
     let stdout = open(&stdout_path)?;
-    let stdout_keep = keep("SEALAB_TETHER_STDOUT_KEEP")?;
+    let stdout_keep = keep(var::STDOUT_KEEP)?;
     let network = network()?;
-    let notify = variable("SEALAB_TETHER_NOTIFY")?;
+    let notify = variable(var::NOTIFY)?;
     // A kernel that cannot confine starts no task.
     confine::supported()?;
     // Before the end of the start: a Linker connects as soon as the Runner's
@@ -650,9 +674,7 @@ fn hold(
             let bound = if !streams.ended() {
                 // A pipe that the tether does not read cannot end.
                 let late = "a pipe did not end within 2 seconds of the task's process";
-                pipes_bound
-                    .filter(|_| !streams.full())
-                    .map(|at| (at, late))
+                pipes_bound.filter(|_| !streams.full()).map(|at| (at, late))
             } else {
                 let bound = *facts_bound.get_or_insert_with(|| {
                     if let Some(up) = up {
@@ -743,6 +765,50 @@ pub fn main(args: &[OsString]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    fn reference() -> String {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/reference.md");
+        fs::read_to_string(file).unwrap()
+    }
+
+    #[test]
+    fn the_reference_has_the_variables_of_the_seat_and_no_other() {
+        let text = reference();
+        let section = text.split_once("\n## What the seat does\n").unwrap().1;
+        let section = section.split("\n#").next().unwrap();
+        // The names in backticks in the first column.
+        let table: BTreeSet<&str> = section
+            .lines()
+            .filter(|line| line.starts_with("| `"))
+            .flat_map(|row| row.split('|').nth(1).unwrap().split('`').skip(1).step_by(2))
+            .collect();
+        assert_eq!(table, var::ALL.iter().copied().collect());
+    }
+
+    #[test]
+    fn the_reference_states_the_numbers_and_the_lines_of_the_seat() {
+        use crate::caller::{MOST, STDERR, STDIN, STDOUT};
+        use crate::processes::TEXT_MOST;
+        let text = reference();
+        let (least, most) = (log::KEEP.start(), log::KEEP.end());
+        let ready = std::str::from_utf8(Ready::LINE).unwrap();
+        let ready = ready.strip_suffix('\n').unwrap();
+        let version = VERSION.lines().collect::<Vec<_>>().join("` and `");
+        assert_eq!(MOST % (1 << 20), 0, "the reference states whole MiB");
+        let input = MOST >> 20;
+        for part in [
+            format!("A bound is a whole number of bytes from {least} to {most}."),
+            format!("| {STDOUT} | the tether | bytes of standard output,"),
+            format!("| {STDERR} | the tether | bytes of standard error,"),
+            format!("| {STDIN} | the caller | bytes of standard input, at most {input} MiB;"),
+            format!("printable ASCII of at most {TEXT_MOST} bytes"),
+            format!("waits for the line `{ready}`."),
+            format!("prints two lines, `{version}`."),
+        ] {
+            assert!(text.contains(&part), "the reference lacks: {part}");
+        }
+    }
 
     #[test]
     fn ready_is_a_whole_line_however_the_reads_cut_it() {

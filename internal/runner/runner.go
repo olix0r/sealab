@@ -146,8 +146,6 @@ type Unit struct {
 	Description string
 	// Active is systemd's ActiveState.
 	Active string
-	// Path is the unit's object path on the bus, as systemd lists it.
-	Path string
 	// Job is the type of the unit's queued job, such as "start", or empty
 	// when no job is queued. A unit stays inactive after Start until its
 	// start job runs.
@@ -169,52 +167,16 @@ type Command struct {
 	// when nothing is left to end. When it is empty, signals alone end the
 	// unit.
 	Stop []string
-	// Output is the absolute path of a file that the unit appends its
-	// standard output to. Every command of the unit writes there, Stop too.
-	// When it is empty, the unit's output goes to systemd's default, the
-	// journal.
-	Output string
-	// Stdout, when it is set, is the unit's standard output in place of the
-	// file of Output. The unit's end of the pipe is a copy that the manager
-	// takes: the caller may close Stdout after Start returns.
-	Stdout *os.File
-	// Stderr, when it is set, is the unit's standard error, and Stdin, when
-	// it is set, is the unit's standard input. Each is a pipe's end, or for
-	// Stderr a file that is open for appending, and the manager takes a copy
-	// of it as it does of Stdout. When Stderr is empty, standard error goes
-	// where standard output goes.
-	Stderr, Stdin *os.File
-	// Tethers, when it is set, is a second unit that the same call of the
-	// manager makes, in the same slice. The command's unit starts after it is
-	// ready or has failed.
-	Tethers *TetherUnit
-	// After names the units that start before the unit and stop after it.
-	After []string
-	// NotifyMain says that the first process of Argv stays as the unit's main
-	// process, reports that the service is ready by itself, and writes the
-	// task's files. The unit takes the report from that process alone, and its
-	// standard output and standard error are the journal: Output, Stdout,
-	// Stderr and After are then empty.
-	NotifyMain bool
+	// Stderr, when it is set, is the unit's standard error, a file that is open
+	// for appending. The manager takes a copy of it: the caller may close
+	// Stderr after Start returns. When it is nil, the unit's standard error
+	// goes to systemd's default, the journal.
+	Stderr *os.File
 	// Env holds the variables of the unit, each as NAME=VALUE.
 	Env []string
 	// Files, when it is above 0, bounds the open descriptors of each process
 	// of the unit.
 	Files uint64
-}
-
-// TetherUnit is the unit that holds a task's network. It stops once no unit
-// wants it.
-type TetherUnit struct {
-	Name string
-	// Argv starts the service. The unit is activating until it reports with
-	// sd_notify that it is ready. StopPost runs after every end of the unit,
-	// and its failure counts for nothing.
-	Argv, StopPost []string
-	// Env holds the variables of the unit, each as NAME=VALUE.
-	Env []string
-	// Stdout and Stderr are the unit's ends of pipes, as of Command.
-	Stdout, Stderr *os.File
 }
 
 // Slice is what the Runner sets on a slice when it makes it. A zero limit is
@@ -399,7 +361,7 @@ type Task struct {
 	OutputKept    int64   `json:"output_kept" jsonschema:"The number of bytes of the task's standard output that the Runner keeps: the first bytes that the task printed on standard output, up to the Runner's limit. It is the count that the Runner keeps, and not the size of one answer of Output. For a task that still runs, the count of now."`
 	OutputDropped int64   `json:"output_dropped" jsonschema:"The number of bytes that the task printed on standard output after the kept bytes, which the Runner dropped. Above 0, the end of the output is missing, and the result is cut. The kept and the dropped bytes together are every byte that the task printed on standard output."`
 	MemoryBytes   *uint64 `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the task's unit now, in bytes: their own pages and the pages of files that they map, without the cache of files. A memory limit counts more: that cache, the files in /tmp and the kernel's own memory. The kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together. Present while the task is running and for a realm with no task, when the host gives it; absent otherwise, with no error."`
-	CPUUsec       *uint64 `json:"cpu_usec,omitempty" jsonschema:"The processor time that the task's unit has used since it started, in microseconds, as the kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together, counted from the time the realm was made. Present while the task is running and for a realm with no task, when systemd gives it; absent otherwise, with no error."`
+	CPUUsec       *uint64 `json:"cpu_usec,omitempty" jsonschema:"The processor time that the task's unit has used since it started, in microseconds, as the kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together, counted from the time the realm was made. Present while the task is running and for a realm with no task, when the host gives it; absent otherwise, with no error."`
 }
 
 // StartInput is the body of Start. It has no member for a path to mount or for
@@ -454,12 +416,12 @@ type idInput struct {
 }
 
 type listInput struct {
-	Usage bool `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from systemd, two calls for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
+	Usage bool `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from the host's cgroup tree, two files for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
 }
 
 type getInput struct {
 	ID    string `json:"id" jsonschema:"The id of a task, or of a realm with no task: 1 to 32 lower-case letters and digits."`
-	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from systemd, two calls for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
+	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from the host's cgroup tree, two files for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
 }
 
 type startOutput struct {
@@ -543,7 +505,7 @@ func (r *Runner) Services() []service.Service {
 						"The Runner keeps at most %[1]d bytes of stdout, the first bytes, and drops and counts the bytes after them: a result is whole, or its count of dropped bytes is above 0 and it is cut. The log of a task is what it wrote to standard error, as it wrote it, and the host keeps the last %[3]d bytes of it. The answer of stderr is the end of the log: its last bytes, at most %[1]d. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. An answer of stdout has the header %[2]s: the position of the first byte of the answer, the from that the call gave, 0 when absent, and the dropped bytes lie after the answer. It and Content-Length come from one look at the file. An answer of stderr has no such header. Get and List give the bytes that the Runner keeps of stdout as output_kept and the bytes that it dropped as output_dropped, from a look of their own; none depends on from or on stream. "+
 						"With from, the answer of stdout starts at that byte, counted as the header %[2]s counts, with follow and without it. A from from the limit to the size gives an empty answer, and the header gives that from. A from beyond the size of stdout is the error invalid_argument, whose message says that the output is shorter than the caller's count; a caller that has seen more bytes than the stream now holds knows that the task truncated it. A from above 0 for stderr or tether is the error invalid_argument, whose message says that from counts the bytes of stdout alone. "+
 						"With follow false, Output returns the retained bytes of the requested stream at the start of the call. Once standard output reaches its limit, later writes add no bytes to its retained prefix. A task that has ended gives the same, also after a Stop, until someone removes it; a Remove removes the output with the task. "+
-						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each byte that the log gains, until the task has ended and the log is whole; a follow that falls behind what the host keeps of the log jumps to the first byte that is kept. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream then ends, for stderr and tether once the log is whole. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
+						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each byte that the log gains, until the task has ended; a follow that falls behind what the host keeps of the log jumps to the first byte that is kept. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream then ends. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
 						"Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is above 0 for stderr or tether, lines is below 0 or above 0 for stdout, or the id is not 1 to 32 lower-case letters and digits; not_found when no task in the scope has the id, which is the same answer for a task outside the scope as for an id that no task has; internal when the output cannot be read.",
 						r.outputs().limit, OutputDroppedHeader, LogKeep),
 					Call: service.Stream(http.HandlerFunc(r.output)),
@@ -666,9 +628,6 @@ func (r *Runner) Services() []service.Service {
 //	sealab-realm-a-b.slice       the slice of the realm /a/b
 //	sealab-realm-a-b.service     the unit of the task of /a/b
 //	sealab-task-b                the container of the task b
-//	sealab-log-b.service         the logger of the task b, when it has one
-//	sealab-tether-b.service      the unit of the network of the task b
-//	sealab-tetherlog-b.service   the logger of that network's facts
 //
 // A Runner lists, watches and clears every unit and container of its own
 // names as its own, and takes no other. The methods of names are the only
@@ -716,23 +675,8 @@ func (n names) realmVolume(id, name string) string {
 	return n.baseName() + "-rvol-" + id + "-" + strings.ReplaceAll(name, ".", "-")
 }
 
-// logger returns the name of the unit of the task id's logger. It starts with
-// the base and "-log-", and never with realmPrefix, so that owns, parseUnit,
-// patterns and ofID take it for no realm's unit. It is in the slice of the
-// task's realm, so a stop of that slice stops it, after the task's unit.
-func (n names) logger(id string) string { return n.baseName() + "-log-" + id + serviceSuffix }
-
-// tether returns the name of the unit that holds the task id's network, and
-// tetherLogger that of the logger of what it prints on standard output. Like
-// logger's, neither starts with realmPrefix.
-func (n names) tether(id string) string { return n.baseName() + "-tether-" + id + serviceSuffix }
-
-func (n names) tetherLogger(id string) string {
-	return n.baseName() + "-tetherlog-" + id + serviceSuffix
-}
-
 // once returns a new name for a unit that does one job and ends. Its part job
-// keeps it apart from the pattern of each realm and the name of each logger.
+// keeps it apart from the pattern of each realm.
 func (n names) once(job string) string {
 	return n.baseName() + "-" + job + "-" + strings.ToLower(rand.Text()) + serviceSuffix
 }
@@ -2124,12 +2068,11 @@ func decimalFraction(thousandths uint64) string {
 // the container's pid namespace reaches its pid 1 only when pid 1 handles
 // it, and a container that systemd kills leaves its record in podman.
 //
-// systemd gives the stop commands the unit's standard output and standard
-// error, which are backed by the task's two files, or, for a detached task, by
-// the journal and the file of the task's standard error. podman rm prints the
-// container's name, and a warning when it has to kill. Under systemd-cat, both
-// go to the journal, as stopIdentifier, and the task's files hold what the task
-// printed.
+// systemd gives the stop commands the unit's standard output, which is the
+// journal, and its standard error, which is the file of the task's log. podman
+// rm prints the container's name, and a warning when it has to kill. Under
+// systemd-cat, both go to the journal, as stopIdentifier, and the task's files
+// hold what the task printed.
 func (r *Runner) podmanStopArgs(id string) []string {
 	argv := []string{
 		r.Podman, "rm", "--force", "--ignore", "--volumes",

@@ -364,9 +364,10 @@ when no running task has it, and each daemon whose next task has other tethers
 is named. With NAME, a bind goes only when nothing runs that
 reaches its path; with no NAME, a name waits for no task. A realm below that
 would lose what it holds refuses the call, and the message says what to unbind
-there first; but a name of the root goes also while a realm holds it. With no
-NAME, it takes a name that the task's realm made, with --bind alone, or on the
-host a name, a word or a tether of the root. A call asks the Runner nothing.
+there first; but a name of the root goes also while a realm holds it. No unbind
+reaches a realm, a daemon or a task that the Linker holds: retire it first. With
+no NAME, it takes a name that the task's realm made, with --bind alone, or on
+the host a name, a word or a tether of the root. A call asks the Runner nothing.
 
 Examples:
   sealab realm unbind team --image base
@@ -920,6 +921,8 @@ the caller's realm and of each realm below it that the caller made. On the
 host, it lists the volumes that the host offers, and then those of every realm,
 with the column DIRECTORY when a volume is made of a directory of the host.
 With --realm, it lists the volumes of that realm and of each realm below it.
+A realm that the Linker holds is marked (held), and one whose record does not
+parse or holds the intent to remove is not shown.
 
 Examples:
   sealab volume list
@@ -940,6 +943,8 @@ caller's own, and each realm directly below the owner that holds the volume,
 with the realm's name for it, its mode, rw or ro, and the part that each holds,
 or -. Without --realm, the volume is one of the caller's realm, and on the host
 one that the host offers, with the directory of the host that it is made of.
+A realm that the Linker holds is marked (held), and one whose record does not
+parse or holds the intent to remove is not shown.
 
 Examples:
   sealab volume show main.src
@@ -956,9 +961,11 @@ Options:
 	volumeRemoveHelp = `Remove a volume, with its files.
 
 The command refuses while a realm directly below the owner holds the volume or
-a part of it: remove the realm first. It prints "volume NAME removed". Without
---realm, the volume is one of the caller's realm, and on the host one that the
-host offers. The files of a volume made with --dir stay in their directory.
+a part of it: remove the realm first. A realm that the Linker holds counts too,
+but for one whose record does not parse or holds the intent to remove, and the
+operator retires it. It prints "volume NAME removed". Without --realm, the
+volume is one of the caller's realm, and on the host one that the host offers.
+The files of a volume made with --dir stay in their directory.
 
 Examples:
   sealab volume remove main.src

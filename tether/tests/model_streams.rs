@@ -68,7 +68,11 @@ fn fail_syscall(command: &mut Command, syscall_nr: i64, errno: i32) {
     };
     let mut filter = [
         insn(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
-        insn(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, syscall_nr as u32),
+        insn(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            1,
+            syscall_nr as u32,
+        ),
         insn(
             libc::BPF_RET | libc::BPF_K,
             0,
@@ -310,8 +314,8 @@ impl TailModel {
         assert!(self.free_failing);
         let meta = fs::metadata(file).unwrap();
         let total_input = self.stream.len() as u64;
-        let would_trigger_free =
-            total_input.saturating_sub(self.keep) / self.block * self.block >= self.freed + FREE_MIN;
+        let would_trigger_free = total_input.saturating_sub(self.keep) / self.block * self.block
+            >= self.freed + FREE_MIN;
 
         if would_trigger_free {
             assert_eq!(
@@ -332,7 +336,10 @@ impl TailModel {
                 self.block
             );
         } else {
-            assert_eq!(tether_stderr, "", "unexpected warning before free threshold");
+            assert_eq!(
+                tether_stderr, "",
+                "unexpected warning before free threshold"
+            );
             assert_eq!(meta.len(), total_input);
         }
 
@@ -360,6 +367,9 @@ struct Opts {
     fsize_limit: Option<u64>,
     /// `fallocate` gives `EOPNOTSUPP`.
     deny_free: bool,
+    /// The size that the file of standard output has after each chunk. The
+    /// task waits for it before it writes on.
+    stdout_sizes: Vec<u64>,
 }
 
 /// A seat whose start has succeeded.
@@ -397,11 +407,13 @@ impl Seat {
 /// files of the streams.
 fn start_seat(dir: &TrialDir, opts: &Opts, stdout: &Path, stderr: &Path, script: &str) -> Seat {
     static STARTS: AtomicU64 = AtomicU64::new(0);
-    let notify_path = dir.join(&format!("notify.{}", STARTS.fetch_add(1, Ordering::Relaxed)));
+    let notify_path = dir.join(&format!(
+        "notify.{}",
+        STARTS.fetch_add(1, Ordering::Relaxed)
+    ));
     let exits_dir = dir.join("exits");
     fs::create_dir_all(&exits_dir).unwrap();
-    // The shell of the runtime reaps no task that runs for a while.
-    fs::write(dir.join("task"), format!("sleep 0.05\n{script}")).unwrap();
+    fs::write(dir.join("task"), script).unwrap();
 
     // Minimal systemd stub that accepts MAINPID+READY and closes BARRIER fd.
     let sock = UnixDatagram::bind(&notify_path).unwrap();
@@ -458,7 +470,14 @@ fn start_seat(dir: &TrialDir, opts: &Opts, stdout: &Path, stderr: &Path, script:
     if opts.fsize_limit.is_some() {
         // The runtime raises its limit, for the files that it writes.
         let raise = format!("ulimit -f unlimited; exec sh '{RUNTIME}' \"$0\" \"$@\"");
-        cmd.args(["-r", "/bin/sh", "--runtime-arg", "-c", "--runtime-arg", &raise]);
+        cmd.args([
+            "-r",
+            "/bin/sh",
+            "--runtime-arg",
+            "-c",
+            "--runtime-arg",
+            &raise,
+        ]);
     } else {
         cmd.args(["-r", RUNTIME]);
     }
@@ -508,7 +527,10 @@ fn start_seat(dir: &TrialDir, opts: &Opts, stdout: &Path, stderr: &Path, script:
     let mut line = String::new();
     BufReader::new(sync_r).read_line(&mut line).unwrap();
     let msg: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert!(msg["data"].as_i64().is_some_and(|pid| pid > 0), "seat failed: {msg}");
+    assert!(
+        msg["data"].as_i64().is_some_and(|pid| pid > 0),
+        "seat failed: {msg}"
+    );
 
     let pid = fs::read_to_string(dir.join("seat.pid"))
         .unwrap()
@@ -522,9 +544,19 @@ fn start_seat(dir: &TrialDir, opts: &Opts, stdout: &Path, stderr: &Path, script:
     }
 }
 
+/// A line of a script that waits until `file` holds `size` bytes.
+///
+/// A write of the task returns before the seat reads the bytes from the pipe,
+/// and the seat reads them in parts of any length. A task that must know that
+/// the seat has taken its bytes asks the file.
+fn wait_for_size(file: &str, size: u64) -> String {
+    format!("until [ $(wc -c < {file}) -ge {size} ]; do sleep 0.01; done\n")
+}
+
 /// Runs a seat whose task writes `stdout_chunks` and `stderr_chunks`, and then
-/// another writer appends `external` to the file of standard error. The two
-/// files of the streams are those of `dir`, with what they hold.
+/// another writer appends `external` to the file of standard error, after the
+/// seat has appended the task's bytes. The two files of the streams are those
+/// of `dir`, with what they hold.
 fn run_seat_streams(
     dir: &TrialDir,
     opts: &Opts,
@@ -535,13 +567,20 @@ fn run_seat_streams(
     let stdout = dir.join("stdout");
     let stderr = dir.join("stderr");
     for file in [&stdout, &stderr] {
-        OpenOptions::new().create(true).append(true).open(file).unwrap();
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .unwrap();
     }
     // Write chunk files so the shell task emits exact binary bytes in separate writes.
     let mut script = String::new();
     for (i, chunk) in stdout_chunks.iter().enumerate() {
         fs::write(dir.join(&format!("out.{i}")), chunk).unwrap();
         script.push_str(&format!("cat out.{i}\n"));
+        if let Some(&size) = opts.stdout_sizes.get(i) {
+            script.push_str(&wait_for_size("stdout", size));
+        }
     }
     for (i, chunk) in stderr_chunks.iter().enumerate() {
         fs::write(dir.join(&format!("err.{i}")), chunk).unwrap();
@@ -550,6 +589,9 @@ fn run_seat_streams(
     if !external.is_empty() {
         // External writer appends directly to stderr file (bypassing pipe).
         fs::write(dir.join("ext.bin"), external).unwrap();
+        let held = fs::metadata(&stderr).unwrap().len();
+        let task: usize = stderr_chunks.iter().map(Vec::len).sum();
+        script.push_str(&wait_for_size("stderr", held + task as u64));
         script.push_str("cat ext.bin >> stderr\n");
     }
     start_seat(dir, opts, &stdout, &stderr, &script).end()
@@ -635,15 +677,20 @@ fn stdout_fsize_failure_grid_refines_model() {
         let c3 = bytes(4096, 30 + limit);
         let chunks = vec![c1, c2, c3];
 
+        // Where the seat's reads end decides where a refused resize leaves
+        // the size, so the task writes a chunk after the one before is in.
         let mut model = StdoutModel::new(keep, block, Some(limit));
+        let mut stdout_sizes = Vec::new();
         for c in &chunks {
             model.write_chunk(c);
+            stdout_sizes.push(model.written_size);
         }
 
         let opts = Opts {
             stdout_keep: keep,
             stderr_keep: 65536,
             fsize_limit: Some(limit),
+            stdout_sizes,
             ..Opts::default()
         };
         let (status, journal) = run_seat_streams(&dir, &opts, &chunks, &[], b"");
@@ -757,7 +804,11 @@ fn seat_stderr_external_writers_grid_refines_model() {
 fn a_failed_write_of_stdout_is_never_tried_again() {
     let dir = TrialDir::new("fifo-contrast");
     let fifo = dir.join("fifo");
-    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    assert!(Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
 
     let open_reader = |p: &Path| {
         OpenOptions::new()
@@ -780,7 +831,10 @@ fn a_failed_write_of_stdout_is_never_tried_again() {
         let mut got = Vec::new();
         let mut buf = [0u8; 64];
         while got.len() < expected.len() {
-            assert!(Instant::now() < deadline, "got {got:?} expected {expected:?}");
+            assert!(
+                Instant::now() < deadline,
+                "got {got:?} expected {expected:?}"
+            );
             match r.read(&mut buf) {
                 Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
                 _ => std::thread::sleep(Duration::from_millis(5)),
@@ -840,9 +894,10 @@ fn a_failed_write_of_stdout_is_never_tried_again() {
     let mut probe = [0u8; 16];
     let got = r2.read(&mut probe);
     assert!(
-        matches!(got, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock) || matches!(got, Ok(0)),
+        matches!(got, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock)
+            || matches!(got, Ok(0)),
         "stdout wrote after latching failure: {got:?} {:?}",
-        &probe
+        probe
     );
 
     File::create(&step3).unwrap();
@@ -1057,5 +1112,9 @@ fn seat_preexisting_full_stderr_without_free_appends_nothing() {
         .lines()
         .filter(|l| l.starts_with("sealab: cannot free blocks"))
         .collect();
-    assert_eq!(warnings.len(), 1, "expected 1 free-failure warning, got {warnings:?}");
+    assert_eq!(
+        warnings.len(),
+        1,
+        "expected 1 free-failure warning, got {warnings:?}"
+    );
 }

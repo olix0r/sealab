@@ -9,19 +9,21 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// maxEnv and maxEnvBytes bound the environment of a realm: the record holds
-// it, and each start of a task of the realm gives it to the Runner.
+// maxEnv and maxEnvBytes bound the environment of a realm, of a daemon and of
+// a task: the record holds it, and a start gives it to the Runner.
 // TestTheServicesGiveTheirNumbers keeps them equal to the prose.
 const (
 	maxEnv      = 64
 	maxEnvBytes = 32 << 10
 )
 
-// checkEnv refuses the environment of a new realm. It refuses one over the
+// checkEnv refuses the environment of a realm, of a daemon or of a task, and
+// the refusal of one over the bounds names it by whose. It refuses one over the
 // bounds before it reads a key, the count before any length, so that no check
-// after it costs more than a realm's environment does. A key has the rule of
-// a task's, and a value holds no NUL: no task could start with one.
-func checkEnv(env map[string]string) error {
+// after it costs more than an environment within them does. A key has the rule
+// of the name of a variable, and a value holds no NUL: no task could start
+// with one.
+func checkEnv(whose string, env map[string]string) error {
 	n := 0
 	if len(env) <= maxEnv {
 		for k, v := range env {
@@ -31,7 +33,7 @@ func checkEnv(env map[string]string) error {
 		}
 	}
 	if len(env) > maxEnv || n > maxEnvBytes {
-		return service.Errorf(service.InvalidArgument, "a realm has at most %d environment variables, of at most %d bytes in their names and values", maxEnv, maxEnvBytes)
+		return service.Errorf(service.InvalidArgument, "%s has at most %d environment variables, of at most %d bytes in their names and values", whose, maxEnv, maxEnvBytes)
 	}
 	for k, v := range env {
 		if !runner.ValidEnvName(k) {

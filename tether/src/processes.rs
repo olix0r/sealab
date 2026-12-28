@@ -7,6 +7,7 @@ use crate::allow::Set;
 use crate::claim::Claims;
 use crate::island::Families;
 use crate::resolver;
+use crate::seat::var;
 use crate::sys::{self, Pass};
 use crate::wire::Chan;
 use std::ffi::OsStr;
@@ -273,14 +274,10 @@ impl Running {
     }
 }
 
-/// The variable that says what the island serves, such as the realm and the
-/// name of its task, for a reader of a process list.
-const TETHER_FOR: &str = "SEALAB_TETHER_FOR";
+/// The most bytes of the text of `var::FOR`.
+pub const TEXT_MOST: usize = 128;
 
-/// The most bytes of the text of `TETHER_FOR`.
-const TEXT_MOST: usize = 128;
-
-/// The row of one process in a process list: the text of `TETHER_FOR`, then the
+/// The row of one process in a process list: the text of `var::FOR`, then the
 /// part of the tether that the process is. The seat has no part. Anybody can set
 /// that variable, so a text that is not printable ASCII of `TEXT_MOST` bytes at
 /// most is left out. No code reads a row.
@@ -303,18 +300,18 @@ fn row(text: Option<&OsStr>, part: Option<&str>) -> String {
 /// Shows the row of this process in place of its arguments, as `sys::set_row`
 /// says.
 pub fn show_row(part: Option<&str>) {
-    sys::set_row(row(std::env::var_os(TETHER_FOR).as_deref(), part).as_bytes());
+    sys::set_row(row(std::env::var_os(var::FOR).as_deref(), part).as_bytes());
 }
 
 /// Starts one process with its descriptors. The numbers follow `args` on its
 /// command line, after the word that says whether it confines itself.
 fn process(name: &str, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
-    let text = std::env::var_os(TETHER_FOR);
+    let text = std::env::var_os(var::FOR);
     process_of(&std::env::current_exe()?, text.as_deref(), name, args, fds)
 }
 
 /// Starts `program` as one process of sealab-tether. Its `argv[0]` is its row,
-/// with the text of `TETHER_FOR`: the process shows it in place of its
+/// with the text of `var::FOR`: the process shows it in place of its
 /// arguments.
 fn process_of(
     program: &Path,
@@ -806,7 +803,7 @@ pub mod tests {
     }
 
     /// The row that `process_of` gives a process as its `argv[0]`, with the
-    /// text of `TETHER_FOR`, without the name of the process. The program is the
+    /// text of `var::FOR`, without the name of the process. The program is the
     /// shell, so the name is the script that it runs, which writes lines until
     /// its pipe is full or closed. A first byte says that it runs, so its
     /// command line is there to read.
@@ -815,14 +812,8 @@ pub mod tests {
         let script = std::env::temp_dir().join(script);
         std::fs::write(&script, "while echo >&2; do :; done\n").unwrap();
         let name = script.to_str().unwrap();
-        let mut child = process_of(
-            Path::new("/bin/sh"),
-            text.map(OsStr::new),
-            name,
-            &[],
-            &[],
-        )
-        .unwrap();
+        let mut child =
+            process_of(Path::new("/bin/sh"), text.map(OsStr::new), name, &[], &[]).unwrap();
         let mut said = child.stderr.take().unwrap();
         said.read_exact(&mut [0]).unwrap();
         let line = std::fs::read(format!("/proc/{}/cmdline", child.id())).unwrap();
@@ -963,16 +954,16 @@ pub mod tests {
 
     #[test]
     fn the_reference_states_the_most_threads_of_each_process() {
-        use crate::{gate, opener, resolver};
+        use crate::{limits, opener, resolver};
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/reference.md");
         let text = std::fs::read_to_string(file).unwrap();
-        let openings = opener::MAX_CONNECTIONS;
+        let openings = limits::MAX_CONNECTIONS;
         // The threads that live as long as the process, and then the bound of
         // each kind that comes and goes.
         for (name, most) in [
             // `obey`, the sends, the log, two `accept`, two `datagrams`, the
             // strays and the sweep; a look and a connect for a peer.
-            ("gate", 9 + 2 * gate::MAX_WAITING),
+            ("gate", 9 + 2 * openings),
             // `serve`, `closes`, the sends, `answers` and `flows`; the pool,
             // and the connections of peers.
             (

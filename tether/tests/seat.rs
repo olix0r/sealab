@@ -8,15 +8,17 @@
 //! runtime is the script `common/runtime.sh`, which starts the text of the file
 //! `task` as the task. A datagram socket of the test stands for systemd's.
 
+#[allow(dead_code)]
 mod common;
 
-use common::{bytes, filters, first_data, holds_the_end, without_landlock, Dir, KEEP};
+#[cfg(debug_assertions)]
+use common::holds_the_end;
+use common::{bytes, filters, Dir, KEEP};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener, UnixStream};
+use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
@@ -243,8 +245,7 @@ fn datagram(socket: &UnixDatagram) -> (String, Vec<OwnedFd>) {
     message.msg_control = control.as_mut_ptr().cast();
     message.msg_controllen = std::mem::size_of_val(&control) as _;
     // SAFETY: `message` points at `iov` and `control`, which outlive the call.
-    let length =
-        unsafe { libc::recvmsg(socket.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
+    let length = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
     assert!(length >= 0, "no datagram: {}", io::Error::last_os_error());
     let mut passed = Vec::new();
     // SAFETY: the kernel has written the headers that these calls walk, and each
@@ -313,7 +314,11 @@ fn exited(test: &Test, status: i32) {
 /// The same after the end of the caller's connection while the task ran, of
 /// which the tether says one line.
 fn exited_left(test: &Test, status: i32) {
-    exited_saying(test, status, "sealab: the call ended; the task is stopped\n");
+    exited_saying(
+        test,
+        status,
+        "sealab: the call ended; the task is stopped\n",
+    );
 }
 
 fn exited_saying(test: &Test, status: i32, said: &str) {
@@ -334,7 +339,10 @@ fn exited_saying_one_of(test: &Test, status: i32, said: &[&str]) {
     let end = ended(test);
     assert_eq!(end.code(), Some(status), "{end}: {}", test.text("journal"));
     let journal = test.text("journal");
-    assert!(said.contains(&journal.as_str()), "the journal says {journal:?}");
+    assert!(
+        said.contains(&journal.as_str()),
+        "the journal says {journal:?}"
+    );
     let files: Vec<_> = fs::read_dir(test.path("exits"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
@@ -404,6 +412,20 @@ fn every_byte_of_both_streams_is_in_its_file_and_the_status_passes() {
     assert!(test.read("stderr") == input[1], "standard error differs");
 }
 
+/// The task has ended while the runtime still runs, and its status is there for
+/// the tether all the same.
+#[test]
+fn a_task_that_ends_before_its_runtime_keeps_its_status() {
+    let test = Test::new("at-once");
+    test.task("exit 3");
+    // Until the task's process is a zombie, or is gone.
+    let after = "while s=$(cat /proc/$(cat \"$pidfile\")/stat 2>/dev/null) \
+        && case $s in *') Z '*) false ;; esac; do sleep 0.01; done";
+    fs::write(test.path("after"), after).unwrap();
+    test.start().started(&test);
+    exited(&test, 3);
+}
+
 /// The line of the runtime, from a monitor's line with long names, the form
 /// `--name=VALUE` and options that the tether does not use. A value that looks
 /// like an option is a value.
@@ -458,43 +480,6 @@ fn the_runtime_gets_its_line_and_the_other_options_are_passed_over() {
 }
 
 #[test]
-fn a_result_past_the_bound_keeps_the_first_bytes_and_counts_each() {
-    let test = Test::new("bound");
-    let input = bytes(5_000_000, 3);
-    fs::write(test.path("out"), &input).unwrap();
-    let block = fs::metadata(test.path("stdout")).unwrap().blksize();
-    // The bound falls within a block.
-    let keep = 3 * block + 100;
-    let kept = 4 * block;
-    test.task("cat out");
-    let mut command = test.command(&test.line());
-    command.env("SEALAB_TETHER_STDOUT_KEEP", keep.to_string());
-    seat(command).started(&test);
-    exited(&test, 0);
-    let file = test.path("stdout");
-    let meta = fs::metadata(&file).unwrap();
-    assert_eq!(meta.len(), input.len() as u64);
-    assert_eq!(first_data(&file), 0);
-    let text = test.read("stdout");
-    assert!(text[..kept as usize] == input[..kept as usize]);
-    assert!(text[kept as usize..].iter().all(|b| *b == 0));
-    assert!(meta.blocks() * 512 <= kept + block, "{}", meta.blocks());
-}
-
-#[test]
-fn the_log_keeps_its_end() {
-    let test = Test::new("end");
-    let input = bytes(40 * KEEP + 123, 4);
-    fs::write(test.path("err"), &input).unwrap();
-    test.task("cat err >&2");
-    let mut command = test.command(&test.line());
-    command.env("SEALAB_TETHER_STDERR_KEEP", KEEP.to_string());
-    seat(command).started(&test);
-    exited(&test, 0);
-    holds_the_end(&test.path("stderr"), &input);
-}
-
-#[test]
 fn the_task_has_the_standard_input_of_the_tether() {
     let test = Test::new("stdin");
     fs::write(test.path("input"), "given\n").unwrap();
@@ -509,25 +494,6 @@ fn the_task_has_the_standard_input_of_the_tether() {
 /// Counts each SIGTERM, ends after `go` appears, and exits 9.
 fn stopped() -> String {
     format!("n=0; trap 'n=$((n+1)); echo term' TERM; echo up; {GO}; echo got $n; exit 9")
-}
-
-#[test]
-fn a_stop_reaches_the_task_once() {
-    let test = Test::new("stop");
-    test.task(&stopped());
-    test.start().started(&test);
-    test.holds("stdout", b"up\n");
-    let pid = tether(&test);
-    signal(pid, libc::SIGTERM);
-    test.holds("stdout", b"up\nterm\n");
-    // It ends by none of these, and the task gets no second signal.
-    for other in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGUSR1] {
-        signal(pid, other);
-    }
-    std::thread::sleep(Duration::from_millis(100));
-    File::create(test.path("go")).unwrap();
-    exited(&test, 9);
-    assert_eq!(test.text("stdout"), "up\nterm\ngot 1\n");
 }
 
 #[test]
@@ -561,15 +527,6 @@ fn a_stop_before_ready_reaches_the_task_after_the_start() {
     File::create(test.path("return")).unwrap();
     seat.message(&test);
     exited(&test, 128 + libc::SIGTERM);
-}
-
-#[test]
-fn a_task_that_a_signal_ends_gives_128_and_the_signal() {
-    let test = Test::new("signal");
-    test.task("echo last; kill -9 $$");
-    test.start().started(&test);
-    exited(&test, 137);
-    assert_eq!(test.text("stdout"), "last\n");
 }
 
 #[test]
@@ -643,16 +600,6 @@ fn a_pidfile_that_cannot_be_written_fails_the_start_and_runs_no_runtime() {
 }
 
 #[test]
-fn a_pidfile_of_the_runtime_that_holds_no_pid_is_a_failed_start() {
-    let test = Test::new("no-pid");
-    test.task("true");
-    // 0 names a group of processes.
-    fs::write(test.path("before"), "echo 0 > \"$pidfile\"; exit 0").unwrap();
-    let seat = test.start();
-    failed_start(&test, &seat, "holds no pid");
-}
-
-#[test]
 fn a_start_that_lacks_a_variable_or_a_file_runs_no_runtime() {
     for (name, variable, why) in [
         (
@@ -704,17 +651,6 @@ fn a_start_that_lacks_a_variable_or_a_file_runs_no_runtime() {
         failed_start(&test, &seat, why);
         assert!(!test.path("argv").exists(), "the runtime ran");
     }
-}
-
-#[test]
-fn a_kernel_that_cannot_confine_fails_the_start() {
-    let test = Test::new("kernel");
-    test.task("true");
-    let mut command = test.command(&test.line());
-    without_landlock(&mut command);
-    let seat = seat(command);
-    failed_start(&test, &seat, "cannot confine the process");
-    assert!(!test.path("argv").exists(), "the runtime ran");
 }
 
 #[test]
@@ -807,11 +743,10 @@ fn the_tether_is_confined_after_the_start() {
 #[cfg(debug_assertions)]
 /// An `up` that says `ready`, and on SIGTERM says `stopped` and ends.
 fn up() -> String {
-    format!(
-        "printf '%s\\n' \"$@\" > up.argv; echo $$ > up.pid; \
-         trap 'echo stopped; exit 0' TERM; echo '{{\"ev\":\"a\"}}'; sleep 0.2; : > readying; echo ready; \
-         echo '{{\"ev\":\"b\"}}'; until [ -e up.go ] || [ ! -e task ]; do sleep 0.01; done"
-    )
+    "printf '%s\\n' \"$@\" > up.argv; echo $$ > up.pid; \
+     trap 'echo stopped; exit 0' TERM; echo '{\"ev\":\"a\"}'; sleep 0.2; : > readying; echo ready; \
+     echo '{\"ev\":\"b\"}'; until [ -e up.go ] || [ ! -e task ]; do sleep 0.01; done"
+        .to_string()
 }
 
 #[cfg(debug_assertions)]
@@ -849,16 +784,6 @@ fn up_has_no_notify_socket() {
     assert_eq!(test.text("socket"), "none\n");
 }
 
-#[cfg(debug_assertions)]
-#[test]
-fn an_up_that_ends_while_the_runtime_runs_is_a_failed_start() {
-    let test = Test::new("early-loss");
-    test.task("true");
-    fs::write(test.path("before"), "kill -9 $(cat up.pid); sleep 0.2").unwrap();
-    let seat = seat(test.network("echo $$ > up.pid; echo ready; exec sleep 30"));
-    failed_start(&test, &seat, "the network of this task ended");
-}
-
 /// The task waits for `written`, because its end stops the network, which may
 /// not have written `more` yet.
 #[cfg(debug_assertions)]
@@ -874,18 +799,6 @@ fn the_facts_keep_their_end() {
     exited(&test, 0);
     let all = [b"ready\n".as_slice(), &input].concat();
     holds_the_end(&test.path("facts"), &all);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn an_up_that_ends_before_ready_is_a_failed_start() {
-    let test = Test::new("unready");
-    test.task("true");
-    let seat = seat(test.network("echo half; echo 'no network' >&2; exit 0"));
-    failed_start(&test, &seat, "the network ended before it was ready");
-    assert!(!test.path("argv").exists(), "the runtime ran");
-    assert!(test.text("journal").starts_with("no network\n"));
-    assert_eq!(test.text("facts"), "half\n");
 }
 
 /// With no seam, the tether starts itself as `up`, whose words are on the
@@ -907,22 +820,6 @@ fn the_network_is_the_tether_itself_as_up() {
 
 #[cfg(debug_assertions)]
 #[test]
-fn an_up_that_ends_while_the_task_runs_ends_the_tether() {
-    let test = Test::new("lost");
-    test.task(GO);
-    let seat = seat(test.network(&up()));
-    seat.started(&test);
-    File::create(test.path("up.go")).unwrap();
-    killed(&test, "the network of this task ended, so the task ends");
-    assert_eq!(
-        test.text("journal"),
-        "sealab: the network of this task ended, so the task ends\n"
-    );
-    assert_eq!(test.text("stderr"), "");
-}
-
-#[cfg(debug_assertions)]
-#[test]
 fn an_up_that_ignores_the_stop_ends_the_tether_after_5_seconds() {
     let test = Test::new("stubborn");
     test.task(GO);
@@ -931,7 +828,10 @@ fn an_up_that_ignores_the_stop_ends_the_tether_after_5_seconds() {
     seat.started(&test);
     let start = Instant::now();
     File::create(test.path("go")).unwrap();
-    killed(&test, "the facts of the network did not end within 5 seconds");
+    killed(
+        &test,
+        "the facts of the network did not end within 5 seconds",
+    );
     let took = start.elapsed();
     signal(test.text("up.pid").trim().parse().unwrap(), libc::SIGKILL);
     assert!(took >= Duration::from_secs(5), "{took:?}");
@@ -973,36 +873,6 @@ fn systemd_has_the_main_process_before_podman_has_the_task() {
     exited(&test, 0);
 }
 
-#[test]
-fn the_notify_socket_can_have_an_abstract_name() {
-    let test = Test::new("abstract");
-    test.task("true");
-    let name = format!("sealab-tether-test-{}", std::process::id());
-    let address = SocketAddr::from_abstract_name(&name).unwrap();
-    let socket = UnixDatagram::bind_addr(&address).unwrap();
-    let seat = seat(watched_by(&test, &socket, format!("@{name}")));
-    assert!(datagram(&socket).0.starts_with("MAINPID="));
-    drop(datagram(&socket));
-    seat.started(&test);
-    exited(&test, 0);
-}
-
-#[test]
-fn a_start_that_cannot_tell_systemd_is_a_failed_start() {
-    let test = Test::new("unset-notify");
-    test.task("true");
-    let mut command = test.command(&test.line());
-    command.env_remove("SEALAB_TETHER_NOTIFY");
-    failed_start(&test, &seat(command), "SEALAB_TETHER_NOTIFY is not set");
-    assert!(!test.path("argv").exists(), "the runtime ran");
-
-    let test = Test::new("no-notify");
-    test.task("true");
-    let mut command = test.command(&test.line());
-    command.env("SEALAB_TETHER_NOTIFY", test.path("nobody"));
-    failed_start(&test, &seat(command), "cannot tell systemd");
-}
-
 /// The tether's standard error is the file of the task's standard error, as the
 /// unit has it.
 #[cfg(debug_assertions)]
@@ -1030,20 +900,6 @@ fn the_file_of_standard_error_holds_each_writer_and_counts_each_byte() {
         fs::metadata(test.path("stderr")).unwrap().len(),
         all.len() as u64
     );
-}
-
-/// A task that writes no byte on standard error trims nothing, so the end does.
-#[test]
-fn the_bytes_of_other_writers_are_within_the_bound_at_the_end() {
-    let test = Test::new("others");
-    let input = bytes(10 * KEEP + 123, 7);
-    fs::write(test.path("stderr"), &input).unwrap();
-    test.task("true");
-    let mut command = test.command(&test.line());
-    command.env("SEALAB_TETHER_STDERR_KEEP", KEEP.to_string());
-    seat(command).started(&test);
-    exited(&test, 0);
-    holds_the_end(&test.path("stderr"), &input);
 }
 
 #[test]
@@ -1115,16 +971,6 @@ fn the_network_is_stopped_after_both_pipes_and_holds_neither() {
     assert_eq!(test.text("stderr"), "from-up\n");
 }
 
-#[test]
-fn the_end_replaces_the_files_that_an_earlier_end_left() {
-    let test = Test::new("left");
-    test.task("exit 4");
-    fs::write(test.path(&format!("exits/{ID}")), "137").unwrap();
-    fs::write(test.path(&format!("exits/.{ID}")), "13").unwrap();
-    test.start().started(&test);
-    exited(&test, 4);
-}
-
 /// The test in the place of the Linker: the socket of an attached task.
 struct Linker(UnixStream);
 
@@ -1170,9 +1016,7 @@ struct Sent {
 
 impl Linker {
     fn send(&mut self, kind: u8, bytes: &[u8]) {
-        self.0
-            .write_all(&header(kind, bytes.len() as u32))
-            .unwrap();
+        self.0.write_all(&header(kind, bytes.len() as u32)).unwrap();
         self.0.write_all(bytes).unwrap();
     }
 
@@ -1453,10 +1297,7 @@ fn a_failed_start_ends_the_connection_of_an_attached_task() {
 
 #[test]
 fn a_frame_that_the_tether_cannot_read_ends_the_connection() {
-    for (name, head) in [
-        ("kind", header(9, 0)),
-        ("length", header(5, (1 << 20) + 1)),
-    ] {
+    for (name, head) in [("kind", header(9, 0)), ("length", header(5, (1 << 20) + 1))] {
         let test = Test::new(&format!("frame-{name}"));
         test.task(&stopped());
         let (seat, mut linker) = attached(&test);

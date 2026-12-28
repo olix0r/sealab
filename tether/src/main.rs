@@ -24,6 +24,7 @@ mod gate;
 mod hello;
 mod island;
 mod join;
+mod limits;
 mod log;
 #[cfg(feature = "misbehave")]
 mod misbehave;

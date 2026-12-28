@@ -247,13 +247,14 @@ type volumeHolder struct {
 	Name  string `json:"name" jsonschema:"The realm's name for the volume."`
 	Mode  string `json:"mode" jsonschema:"rw, or ro for read-only, as the realm holds the volume."`
 	Part  string `json:"part,omitempty" jsonschema:"The path of the directory that the realm holds, when it holds a part of the volume. Absent when it holds the whole. A realm that holds two parts has two entries."`
+	Held  bool   `json:"held,omitempty" jsonschema:"true when a restart or a check holds the realm: it is served no more, and only the operator retires it. Absent otherwise."`
 }
 
 type volumeOutput struct {
 	Name      string         `json:"name" jsonschema:"The name of the volume."`
 	Owner     string         `json:"owner,omitempty" jsonschema:"The name of the realm that owns the volume, from the caller's realm down, as the caller writes it. Absent when the caller's realm owns it, and for a volume that the host offers."`
 	Directory string         `json:"directory,omitempty" jsonschema:"The directory of the host whose files the volume has. Absent for any other volume, and only the host reads it."`
-	Realms    []volumeHolder `json:"realms" jsonschema:"Each realm directly below the owner that holds the volume, sorted by the realm's name. It is empty when none holds it."`
+	Realms    []volumeHolder `json:"realms" jsonschema:"Each realm directly below the owner that holds the volume, a held realm included, but for one whose record does not parse or holds the intent to remove, sorted by the realm's name. It is empty when none holds it."`
 }
 
 type volumeListOutput struct {
@@ -287,7 +288,7 @@ func (l *Linker) volumeService(self *child) service.Service {
 			},
 			{
 				Name:        "List",
-				Description: "Lists the volumes of a scope, each with its owner and the realms directly below the owner that hold it. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. The list holds the volumes that the scope's realm owns, then those of each realm below it that the caller made, sorted by the realm's name from the caller's realm, each realm's volumes sorted by name. On the host without realm, the volumes that the host offers come first, and then those of every realm. Only the host gets the directory that a volume is made of, if there is one, and with realm the answer lacks it while the directories cannot be read. A holder is named from the caller's realm down. With realm, and in a realm, the call lists no volume of the host. Errors: not_found when the caller made no realm of that name or id; unavailable when the host's volumes cannot be listed now.",
+				Description: "Lists the volumes of a scope, each with its owner and the realms directly below the owner that hold it, a held realm marked with held, but one whose record does not parse or holds the intent to remove. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. The list holds the volumes that the scope's realm owns, then those of each realm below it that the caller made, sorted by the realm's name from the caller's realm, each realm's volumes sorted by name. On the host without realm, the volumes that the host offers come first, and then those of every realm. Only the host gets the directory that a volume is made of, if there is one, and with realm the answer lacks it while the directories cannot be read. A holder is named from the caller's realm down. With realm, and in a realm, the call lists no volume of the host. Errors: not_found when the caller made no realm of that name or id; unavailable when the host's volumes cannot be listed now.",
 				Examples: []service.Example{{
 					Input:  `{}`,
 					Output: `{"volumes":[{"name":"main.cache","realms":[]},{"name":"main.keys","directory":"/srv/keys","realms":[]},{"name":"main.src","realms":[{"realm":"dev","name":"src","mode":"rw"}]},{"name":"notes","owner":"dev","realms":[]}]}`,
@@ -301,7 +302,7 @@ func (l *Linker) volumeService(self *child) service.Service {
 			},
 			{
 				Name:        "Show",
-				Description: "Shows one volume of a scope: its owner, and each realm directly below the owner that holds it, sorted by the realm's name, with the realm's name for the volume, its mode, and the part that it holds, if it holds one. Only the host gets the directory that the volume is made of, if there is one, and with realm the answer lacks it while the directories cannot be read. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A holder is named from the caller's realm down. Errors: not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now.",
+				Description: "Shows one volume of a scope: its owner, and each realm directly below the owner that holds it, sorted by the realm's name, with the realm's name for the volume, its mode, and the part that it holds, if it holds one, and held for a held realm, but it gives no held realm whose record does not parse or holds the intent to remove. Only the host gets the directory that the volume is made of, if there is one, and with realm the answer lacks it while the directories cannot be read. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A holder is named from the caller's realm down. Errors: not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now.",
 				Examples: []service.Example{{
 					Input:  `{"name":"main.src"}`,
 					Output: `{"name":"main.src","realms":[{"realm":"dev","name":"src","mode":"rw"},{"realm":"review","name":"src","mode":"ro"}]}`,
@@ -315,7 +316,7 @@ func (l *Linker) volumeService(self *child) service.Service {
 			},
 			{
 				Name:        "Remove",
-				Description: "Removes a volume of a scope, with its files. The files of a volume that the host made of a directory of its own stay in that directory. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A volume that a realm directly below the owner holds, whole or a part of it, stays: remove the realm first. In a realm, the realm drops the name first, and then the volume goes: a volume that cannot be removed stays with no name, and the removal of the realm removes it, or a New of the name and a Remove after it. A volume that is already gone counts as removed. Errors: invalid_argument when a realm directly below the owner holds the volume, and the message names the realms from the caller's realm down; not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now, and when sealab is restarting; internal when the volume cannot be removed or the change cannot be recorded.",
+				Description: "Removes a volume of a scope, with its files. The files of a volume that the host made of a directory of its own stay in that directory. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A volume that a realm directly below the owner holds, whole or a part of it, stays: remove the realm first. A held realm counts too, and the message marks it (held): the operator retires it. A held realm whose record does not parse or holds the intent to remove does not count. In a realm, the realm drops the name first, and then the volume goes: a volume that cannot be removed stays with no name, and the removal of the realm removes it, or a New of the name and a Remove after it. A volume that is already gone counts as removed. Errors: invalid_argument when a realm directly below the owner holds the volume, and the message names the realms from the caller's realm down; not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now, and when sealab is restarting; internal when the volume cannot be removed or the change cannot be recorded.",
 				Examples: []service.Example{{
 					Input:  `{"name":"main.cache"}`,
 					Output: `{}`,
@@ -354,20 +355,26 @@ func (l *Linker) volumeScope(caller *child, ref string) (*child, error) {
 }
 
 // holdersLocked returns each realm directly below owner, or below the root
-// for a nil owner, that holds the volume name, a realm that is starting
-// included, sorted by the realm's name as the base b writes it.
-// The caller holds l.mu.
+// for a nil owner, that holds the volume name, a realm that is starting and a
+// held realm included, sorted by the realm's name as the base b writes it. A
+// removal reads the held ones too: it would leave such a realm unable to
+// restore. The caller holds l.mu.
 func (l *Linker) holdersLocked(owner, b *child, name string) []volumeHolder {
 	out := []volumeHolder{}
-	for _, c := range l.allLocked() {
-		if !c.isRealm() || c.parent != owner {
-			continue
-		}
-		for _, v := range c.rec.Volumes {
+	add := func(realm string, held bool, volumes []volume) {
+		for _, v := range volumes {
 			if source, part, _ := splitSource(v.Source); source == name {
-				out = append(out, volumeHolder{Realm: c.nameFrom(b), Name: v.Name, Mode: v.Mode, Part: part})
+				out = append(out, volumeHolder{Realm: realm, Name: v.Name, Mode: v.Mode, Part: part, Held: held})
 			}
 		}
+	}
+	for _, c := range l.allLocked() {
+		if c.isRealm() && c.parent == owner {
+			add(c.nameFrom(b), false, c.rec.Volumes)
+		}
+	}
+	for _, r := range l.heldRealmsLocked(owner) {
+		add(heldName(owner, b, r), true, r.Volumes)
 	}
 	slices.SortFunc(out, func(a, b volumeHolder) int { return cmp.Compare(a.Realm, b.Realm) })
 	return out
@@ -386,6 +393,9 @@ func (l *Linker) holders(b *child, name string) []volumeHolder {
 func holdersError(held []volumeHolder, name string) error {
 	var realms []string
 	for _, h := range held {
+		if h.Held {
+			h.Realm += " (held)"
+		}
 		realms = append(realms, h.Realm)
 	}
 	return service.Errorf(service.InvalidArgument, "the realms %s hold the volume %s", strings.Join(slices.Compact(realms), ", "), name)
@@ -621,7 +631,10 @@ func (l *Linker) removeVolume(ctx context.Context, caller *child, in volumeNameI
 	if !slices.Contains(offered, volumeEntry{Source: in.Name}) {
 		return struct{}{}, noVolume(in.Name)
 	}
-	if held := l.holders(b, in.Name); len(held) > 0 {
+	l.mu.Lock()
+	held := l.holdersLocked(nil, b, in.Name)
+	l.mu.Unlock()
+	if len(held) > 0 {
 		return struct{}{}, holdersError(held, in.Name)
 	}
 	cctx, cancel := context.WithTimeout(ctx, l.callTimeout)

@@ -10,6 +10,174 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: `sealab-tether` ends its threads when their peer is gone
+
+### New
+
+Changed: the opener and the gate of `sealab-tether` end the threads that wait for the task or a peer when the process that they serve is gone, and the mover ends its UDP flows.
+Each process ends at that moment as before, so what a task sees is the same.
+
+## 2026-12-28: a held task keeps the tethers that it started with
+
+### New
+
+While the Linker holds a task that has not ended, it refuses to remove a tether that the task started with, as it refuses to remove a word that the task names, while the task's realm gives the path with the text that the task started with.
+
+A held realm, daemon or task whose record does not parse, or holds the intent to remove, keeps nothing, and `/sys/volume/List` and `Show` name it as no holder.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
+## 2026-12-28: the Runner uses less of the processor at rest
+
+### New
+
+Changed: a listing of the Runner costs fewer calls to systemd, so the Runner uses less of the processor at rest, also while `sealab top` is open.
+What the Runner answers is the same, but for a Runner that does not see the cgroup tree of your user manager: it gives no processor time, as it gives no memory.
+The unit that `sealab host install` writes mounts that tree.
+
+## 2026-12-28: a held realm, daemon and task keep more of what they hold
+
+### New
+
+While the Linker holds a realm, it refuses an exact `Bind` of the realm above it that takes away a bind or an attribute that the held realm holds, as it refuses to remove a volume or a word; a name of the root goes all the same.
+While the Linker holds a daemon, or a task that has not ended, it refuses to remove a word of an image, a network or a device that the daemon or the task names.
+`/sys/volume/List` and `Show` name each held holder of a volume, and mark it as held.
+The refusal of too many variables for a task says "a task has at most", where it said "a realm has at most".
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
+## 2026-12-28: the Runner knows one form of a task
+
+### New
+
+Changed: the Runner reads and follows one form of a task, the one unit of systemd that each start makes.
+It has no rule of its own for a task of an earlier form, so what it answers about one that still runs can be incomplete.
+A removal of a realm still stops and removes each unit below the realm.
+No task that this version starts differs from before.
+
+### Do
+
+From `v0.1.0-rc.1` or `v0.1.0-rc.2`: nothing more.
+Each task that those versions start is of this form, so a daemon that runs goes on through the install.
+
+From a version older than `v0.1.0-rc.1`: install when no task other than a daemon's runs.
+`sealab host install` does not see to this: it refuses only while a `sealab task run` without `--detach` runs.
+Each daemon must start again after the install.
+
+### Going back
+
+Install the older version, and restart the Runner.
+A task that this version started is the one unit that it was before, so the older Runner reads, follows, stops and removes it.
+
+## 2026-12-28: a track of work may use 16 GiB of memory
+
+### New
+
+The realm that `nix run .#work-env -- TRACK` makes may use 16 GiB of memory, where it could use 8 GiB.
+A team of a driver, a worker and a reviewer that each build the Rust of `sealab-tether` reached 8 GiB, and the kernel ended its agents.
+
+### Do
+
+Nothing, unless you work on sealab's code in a track.
+Then run `nix run .#work-env -- TRACK` again for each track, while no task runs in it.
+
+### Going back
+
+Run `nix run .#work-env -- TRACK` in a checkout of the older version, while no task runs in the realm of the track.
+
+## 2026-12-28: the Linker keeps what a held realm holds, and bounds the variables of a task
+
+### New
+
+While the Linker holds a realm, at a restore or at a later check, it refuses to remove a volume, a word of an image, a network or a device, or a tether that the held realm holds, as it does for a live realm.
+A held realm whose record does not parse keeps nothing: the Linker cannot read what it takes, and takes the removal.
+The Linker refuses a `Spawn` or a `Run` whose variables are over the bound of a daemon's, with the same message: at most 64 variables, of at most 32768 bytes in their names and values.
+The refusal of `NewDaemon` for a long word that is no image of the realm stays whole, also for a word of characters that are quoted with escapes.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
+## 2026-12-28: `realm list --realm` keeps `tethered`, and a closed pipe ends `view` and `top` with 141
+
+### New
+
+`sealab realm list --realm NAME --json` gives `tethered`, as `sealab realm list --json` does.
+`sealab top` sends the trace context of its caller with the call that finds its REALM, as other commands do.
+`sealab top` with `--open` exits 141 when standard output is a closed pipe, where the signal SIGPIPE could end it.
+A command of `view` exits 141 and prints no error when standard output closes before it writes the id of a pane or its rows, where it gave `internal` and status 1.
+
+### Going back
+
+Install the older version.
+
+## 2026-12-28: `Run` waits longer for the end of a task whose connection was cut
+
+### New
+
+When the connection between the Linker and the `sealab-tether` of a task of `Run` is cut, the Linker waits for the Runner to give the end of the task.
+The wait is now longer than the two stop steps of the Runner that can come before that end.
+Before, the wait was as long as the two steps, so a slow stop could end the answer with an error frame in place of the status.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
+## 2026-12-28: the refusal of a word that is no image of the realm stays whole
+
+### New
+
+The refusal of a word that the realm's images lack names the images that the realm holds.
+When the names do not fit in the message of an error, the message names as many as fit, and says how many it leaves out.
+Before, the message of `NewDaemon` was cut.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
+## 2026-12-28: a realm keeps the names that a held realm below holds, also without a restart
+
+### New
+
+The Linker can hold a realm while it runs, as when the Runner lists the realm below another parent than its record names.
+The realm above then counts the names that the held realm holds, as it does after a restart.
+A removal of the daemon or the task that serves such a name leaves the name, which nothing serves.
+A `Bind` with `unbind` that would take such a name away is refused, and so is a `Bind` with `exact` and no `realm` from a task of the realm above.
+A `Bind` with `realm` and `exact` can still take away a name that the maker bound.
+Before, such a removal or such a `Bind` dropped the name, and a restart did not bring it back.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
 ## 2026-12-28: a process list names `sealab-tether` and a task once
 
 ### New

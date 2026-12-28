@@ -132,9 +132,12 @@ func runTop(rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Get
 		io.WriteString(stdout, topViewHelp)
 		return 0
 	}
+	// As in runNoun: a closed standard output is a status and not a signal,
+	// and each call carries the trace context.
+	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	c := &client{ctx: find.With(ctx), cmd: &topCommand, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	c := &client{ctx: find.With(withTraceParent(ctx, getenv)), cmd: &topCommand, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
 	return report(showTop(c, a), a.json, usageOf(topViewHelp), stdout, stderr)
 }
 

@@ -162,7 +162,7 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	caFile := fs.String("ca-file", host.CAFile, "the absolute path of the host's bundle of certificate authorities, which a task with a network or with tethers gets, read-only, at "+runner.CAPath+"; with --ca-file=, no task gets one")
 	rasta := fs.String("rasta", "", "the earlier name of --sealab-tether")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
-	cgroup := fs.String("cgroup", runner.DefaultCgroup, "the directory of the host's cgroup tree, where the Runner reads the memory of a task and of a realm; without the tree, it gives no memory")
+	cgroup := fs.String("cgroup", runner.DefaultCgroup, "the directory of the host's cgroup tree, where the Runner reads the memory and the processor time of a task and of a realm; without the tree, it gives neither")
 	if err := parse(fs, args, stdout); err != nil {
 		return fail(err)
 	}

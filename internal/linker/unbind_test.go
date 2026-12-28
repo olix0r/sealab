@@ -725,3 +725,61 @@ func TestUnbindOfATetherNamesARunningDaemonWhoseNextTaskHasFewer(t *testing.T) {
 		t.Errorf("the Runner stopped %v", fr.stops)
 	}
 }
+
+// holdByReconcile has the Runner list the realm id below another parent, so
+// that the next check of its list holds the realm.
+func holdByReconcile(t *testing.T, fr *fakeRunner, l *Linker, id string) {
+	t.Helper()
+	setParent(fr, id, "zzzzzzzz")
+	if err := l.reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A realm that a later check holds keeps a bind above it from an unbind and
+// from an exact Bind that name the realm.
+func TestUnbindAndAnExactBindKeepABindThatARealmHeldByAReconcileHolds(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	top := newNamed(t, root, `{"name":"top","bind":["`+serviceA+`"]}`)
+	holdByReconcile(t, fr, l, newNamed(t, root, `{"name":"top/low","bind":["`+serviceA+`"]}`))
+	kept := readRecordMap(t, l, top)
+	wantSays(t, unbindRefused(t, root, "top", `{"bind":["/`+serviceA+`"]}`, http.StatusBadRequest, service.InvalidArgument), "a realm below holds the name "+serviceA+",")
+	if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
+		t.Errorf("a refused call left the record %v, want %v", got, kept)
+	}
+	got := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","exact":true,"bind":[],"images":{"img":"img"}}`)
+	wantCodeOf(t, got, http.StatusBadRequest, service.InvalidArgument)
+	wantSays(t, string(got.body), "top/low --bind /"+serviceA)
+	if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
+		t.Errorf("a refused Bind left the record %v, want %v", got, kept)
+	}
+}
+
+// A call of a realm's own task does not take away an inward name that a realm
+// which a later check holds binds.
+func TestABindOfAnOwnTaskKeepsANameThatARealmHeldByAReconcileHolds(t *testing.T) {
+	for name, body := range map[string]string{
+		"unbind": `{"unbind":{"bind":["/x"]}}`,
+		"exact":  `{"exact":true,"bind":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fr := newFakeRunner()
+			l, dir := newTestLinker(t, fr, nil)
+			root := rootCaller(l)
+			top := newNamed(t, root, `{"name":"top","bind":["/sys/realm"]}`)
+			newNamed(t, root, `{"name":"top/set"}`)
+			inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"img"}`)))
+			callOK(t, inside, realmSvc+"/Bind", `{"bind":{"x":"./set"}}`)
+			holdByReconcile(t, fr, l, newNamed(t, root, `{"name":"top/low","bind":["x"]}`))
+			kept := readRecordMap(t, l, top)
+			a := mustCall(t, inside, "POST", realmSvc+"/Bind", body)
+			wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+			wantSays(t, messageOf(a), "a realm below holds the name x,")
+			if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
+				t.Errorf("a refused call left the record %v, want %v", got, kept)
+			}
+		})
+	}
+}

@@ -548,7 +548,7 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, in daemonNewInput
 	if in.Image == "" {
 		return daemonOutput{}, service.Errorf(service.InvalidArgument, "a daemon needs an image")
 	}
-	if err := checkEnv(in.Env); err != nil {
+	if err := checkEnv("a task", in.Env); err != nil {
 		return daemonOutput{}, err
 	}
 	if err := checkWorkdir(in.Workdir); err != nil {
@@ -627,12 +627,9 @@ func imageOf(x *child, word string) (string, error) {
 	if full, ok := images[word]; ok {
 		return full, nil
 	}
-	list := "none"
-	if len(images) > 0 {
-		list = strings.Join(slices.Sorted(maps.Keys(images)), ", ")
-	}
+	list := imageList(images)
 	if !validNamePart(word) {
-		return "", service.Errorf(service.InvalidArgument, "%.256q is no word of the realm's images: a daemon runs an image by the realm's word; its images: %s", word, list)
+		return "", service.Errorf(service.InvalidArgument, "%s is no word of the realm's images: a daemon runs an image by the realm's word; its images: %s", quotedImage(word), list)
 	}
 	return "", service.Errorf(service.NotFound, "the realm holds no image %s; its images: %s", word, list)
 }

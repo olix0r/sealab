@@ -395,7 +395,7 @@ func showView(c *client, v rex.View, p place) error {
 		} else {
 			_, err = fmt.Fprintln(c.stdout, pane)
 		}
-		return err
+		return c.write(err)
 	}
 	screen, err := newScreen()
 	if err != nil {
@@ -449,7 +449,7 @@ func printRows(c *client, socket string, v rex.View, last int) error {
 		return failf("internal", "the rows are no JSON: %v", err)
 	}
 	_, err = fmt.Fprintf(c.stdout, "%s\n", b)
-	return err
+	return c.write(err)
 }
 
 // viewTask shows the view of a task, or with --open opens it in a pane of Rex.

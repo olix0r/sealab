@@ -278,12 +278,13 @@ const NOSIGNAL: u32 = libc::MSG_NOSIGNAL as u32;
 const DONTWAIT: u32 = libc::MSG_DONTWAIT as u32;
 
 /// `sendto` with a null address: the socket's own peer gets the bytes. The
-/// flags are `MSG_NOSIGNAL`, and with `may_not_wait` also `MSG_DONTWAIT`.
+/// flags are those of `sys::send_plain`, and with `may_not_wait` also
+/// `MSG_DONTWAIT`.
 fn send_to_peer(may_not_wait: bool) -> Rule {
     let flags = if may_not_wait {
-        Arg::Bits(3, !DONTWAIT, NOSIGNAL)
+        Arg::Bits(3, !DONTWAIT, sys::SEND_PLAIN as u32)
     } else {
-        Arg::Int(3, NOSIGNAL)
+        Arg::Int(3, sys::SEND_PLAIN as u32)
     };
     Rule::When(libc::SYS_sendto, vec![vec![Arg::Null(4), flags]])
 }
@@ -307,10 +308,7 @@ fn keeper(stops: &[Option<u32>], kills_too: Option<u32>) -> Vec<Rule> {
         // The free of blocks, and no other change of them.
         Rule::When(
             libc::SYS_fallocate,
-            vec![vec![Arg::Int(
-                1,
-                (libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE) as u32,
-            )]],
+            vec![vec![Arg::Int(1, sys::PUNCH as u32)]],
         ),
         // The size of the file of the result.
         Rule::Any(libc::SYS_ftruncate),
@@ -367,7 +365,7 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             Rule::Any(libc::SYS_recvfrom),
             Rule::Any(libc::SYS_recvmsg),
             // Each record for the opener.
-            Rule::When(libc::SYS_sendmsg, vec![vec![Arg::Int(2, NOSIGNAL)]]),
+            Rule::When(libc::SYS_sendmsg, vec![vec![Arg::Int(2, sys::SEND as u32)]]),
             // An answer and a datagram for the task, with no flag, and the
             // alert of a refusal, which the standard library writes with
             // `MSG_NOSIGNAL`.
@@ -401,7 +399,10 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             // A record, which waits, and a datagram of a flow, which does not.
             Rule::When(
                 libc::SYS_sendmsg,
-                vec![vec![Arg::Bits(2, !DONTWAIT, NOSIGNAL)]],
+                vec![
+                    vec![Arg::Int(2, sys::SEND as u32)],
+                    vec![Arg::Int(2, sys::SEND_DATAGRAM as u32)],
+                ],
             ),
             Rule::Any(libc::SYS_getsockname),
             Rule::Any(libc::SYS_getpeername),

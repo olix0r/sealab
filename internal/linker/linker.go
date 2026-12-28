@@ -362,6 +362,14 @@ type Linker struct {
 	// rootHeld says that the record of the root did not restore: it stays, and
 	// no Bind writes over it. restoreRoot alone sets it.
 	rootHeld bool
+	// heldRealms are the records of the realms that are held, by a restore or
+	// a later check. No child stands for such a realm, and the realm above, or
+	// the root, keeps what it takes: see checkHeldRealmsLocked. It is guarded
+	// by mu. A record that does not parse is not among them.
+	heldRealms []record
+	// heldServers are the daemons and tasks that are held, by a restore or a
+	// later check, and have not ended: see holdWords. It is guarded by mu.
+	heldServers []heldServer
 	// hidden holds each name that the root binds and that noteHidden logged.
 	// It is guarded by mu.
 	hidden map[string]bool
@@ -549,15 +557,16 @@ type child struct {
 	// for a realm and a task.
 	run *daemonRun
 	// heldServe are the names that the daemons and tasks of a realm serve and
-	// that a restore held with their records: no child stands for such a one, and
+	// that are held with their records, by a restore or a later check: no child
+	// stands for such a one, and
 	// the realm keeps its names. It is nil for anything but a realm, and
 	// guarded by Linker.mu.
 	heldServe []string
 	// heldLocal are those that are local: see record.Local.
 	heldLocal []string
 	// heldHolds are the names that the realms directly below a realm hold and
-	// that a restore held with their records: no child stands for such a
-	// realm, and a daemon or a task of the realm that serves one of the names
+	// that are held with their records, by a restore or a later check: no child
+	// stands for such a realm, and a daemon or a task of the realm that serves one of the names
 	// keeps it when the daemon or the task goes. It is nil for anything but a
 	// realm, and guarded by Linker.mu.
 	heldHolds []string
@@ -569,6 +578,26 @@ type child struct {
 	stopOnce  sync.Once
 	closeOnce sync.Once
 	closeErr  error
+}
+
+// heldServer is the record of a held daemon or task, and the realm that it is
+// in. No child stands for it.
+type heldServer struct {
+	realm *child
+	rec   record
+}
+
+// holdWords keeps the record r of a daemon or a task that is held below p, a
+// realm, a daemon or a task, so that the words that it names stay, and the
+// tethers that a task started with: see checkHeldRealmsLocked. The caller holds
+// l.mu.
+func (l *Linker) holdWords(p *child, r record) {
+	if p != nil && !p.isRealm() {
+		p = p.inRealm()
+	}
+	if p.isRealm() {
+		l.heldServers = append(l.heldServers, heldServer{p, r})
+	}
 }
 
 // hold keeps in the realm c the names that the held record r serves. The
@@ -1228,14 +1257,24 @@ func (l *Linker) hold(c *child, run runner.Task) {
 	c.closing = true
 	l.kickLocked(c)
 	rec := c.rec
+	if c.isRealm() {
+		l.heldRealms = append(l.heldRealms, rec)
+	}
 	if l.realms[c.id] == c {
 		delete(l.realms, c.id)
+	}
+	if !c.isRealm() && !c.ended {
+		l.holdWords(c.parent, rec)
 	}
 	if !c.isRealm() && !c.ended && c.parent.isRealm() && len(rec.Serve) > 0 {
 		// A daemon or a task that is held keeps its names in its realm, as after a
 		// restore.
 		c.parent.hold(rec)
 		l.refreshHeldLocked(c.parent)
+	}
+	if c.isRealm() && c.parent.isRealm() {
+		// A realm that is held holds its names still, as after a restore.
+		c.parent.heldHolds = slices.AppendSeq(c.parent.heldHolds, maps.Values(rec.Services))
 	}
 	// A child below c whose own New or Run has not returned finds c closing
 	// when it lands, and removes itself.

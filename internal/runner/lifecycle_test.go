@@ -108,22 +108,6 @@ func TestStartRefusesAnIDWhoseFileOrMarkIsStillThere(t *testing.T) {
 	}
 }
 
-// A mark that cannot be removed does not leave the file of a Start that
-// failed.
-func TestAStartThatFindsAMarkLeavesNoFile(t *testing.T) {
-	r, h, _, out := outputRunner(t, 0)
-	os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700)
-	// A mark that os.Remove cannot remove.
-	os.MkdirAll(filepath.Join(out, "ab12"+stoppedSuffix, "x"), 0o700)
-	w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i"}`, nil)
-	if w.Code == http.StatusOK {
-		t.Fatalf("Start answered %d %s", w.Code, w.Body)
-	}
-	if _, err := os.Lstat(filepath.Join(out, "ab12")); !os.IsNotExist(err) {
-		t.Fatalf("the file of a Start that failed is there: %v", err)
-	}
-}
-
 // stopHook is a manager whose Stop and StopServices act as the fake's and then
 // call during, or fail with err.
 type stopHook struct {

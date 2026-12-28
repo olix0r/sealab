@@ -402,7 +402,10 @@ mod tests {
                 .iter()
                 .filter(|fact| fact["ev"] == "left-out")
                 .map(|fact| {
-                    assert_eq!((&fact["dir"], &fact["proto"]), (&many.into(), &"udp".into()));
+                    assert_eq!(
+                        (&fact["dir"], &fact["proto"]),
+                        (&many.into(), &"udp".into())
+                    );
                     fact["count"].as_u64().unwrap()
                 })
                 .sum();

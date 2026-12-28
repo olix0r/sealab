@@ -20,6 +20,7 @@ use crate::decide::{
 use crate::dns;
 use crate::facts::Facts;
 use crate::join::{prepare, reset};
+use crate::limits::{openings, MAX_CONNECTIONS, OPENER_HELLO_WAIT, OPENER_IN_WAIT};
 use crate::name::Name;
 use crate::netlink::Routes;
 use crate::pool::Pool;
@@ -32,21 +33,17 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long the gate has for the hello, and then for the socket.
-const HELLO_WAIT: Duration = Duration::from_secs(15);
+/// How long the gate has to pass the task's socket after the opener's `Go`.
 const SOCKET_WAIT: Duration = Duration::from_secs(5);
 /// How long a host of the outside has to accept a connection.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 
-/// How long the gate has to connect to the task for a peer. The gate's own
-/// limit is shorter.
-const IN_WAIT: Duration = Duration::from_secs(12);
 /// How long the gate has to pass the island's socket of a peer's UDP flow.
 const IN_FLOW_WAIT: Duration = Duration::from_secs(5);
 /// How often the opener drops the datagrams of strangers that wait on the
@@ -73,22 +70,13 @@ const EVICT_WAIT: Duration = Duration::from_millis(200);
 /// record is dropped, and a socket that came with it closes.
 const MAX_LATER: usize = 2;
 
-/// The most openings between the gate's record and the mover's close, and the
-/// most questions at one time. A gate that asks for more gets refusals.
-pub const MAX_CONNECTIONS: usize = 4096;
+/// The most questions at one time. A gate that asks for more gets refusals.
 pub const MAX_QUESTIONS: usize = 256;
-/// The descriptors of a process beside those of its openings: its own
-/// sockets, and one socket for each question that waits.
-const SPARE: u64 = MAX_QUESTIONS as u64 + 64;
-
-/// The most openings at one time that a process with this limit of open
-/// descriptors holds. An opening costs the mover two descriptors, and the
-/// opener two until the mover has them.
-pub fn openings(limit: u64) -> usize {
-    MAX_CONNECTIONS.min((limit.saturating_sub(SPARE) / 2) as usize)
-}
 /// The time that one question of a task has in all.
 const QUESTION_TIME: Duration = Duration::from_secs(5);
+/// The longest wait for one lookup. A question that shares an exchange waits
+/// this long for the first asker, which has `QUESTION_TIME`.
+pub const LOOKUP_WAIT: Duration = QUESTION_TIME.saturating_add(Duration::from_millis(500));
 /// The most refusals and answers of the reader that wait for their send.
 const MAX_QUEUED: usize = 4096;
 
@@ -210,6 +198,8 @@ struct Waiting {
 /// What the thread of the flows acts on. One thread holds each UDP flow, so
 /// each event meets the state that the events before it left.
 enum Event {
+    /// The gate is gone: the thread of the flows ends.
+    Over,
     /// The task sends the first datagram of a flow. The island's socket of
     /// the flow came with the gate's record.
     Out {
@@ -338,7 +328,7 @@ pub struct Opener {
     next_request: AtomicU32,
     /// The claimed TCP listeners with their ports, until `serve` starts a
     /// thread for each.
-    listeners: Mutex<Vec<(u16, TcpListener)>>,
+    listeners: Mutex<Vec<(u16, Arc<TcpListener>)>>,
     /// The claimed UDP sockets, by port and family.
     claimed: HashMap<(u16, bool), Arc<Socket>>,
     /// The addresses of the host at the start of the opener, for the filter
@@ -346,6 +336,8 @@ pub struct Opener {
     hosts: Vec<IpAddr>,
     /// The number of the interface by which a datagram of the host arrives.
     lo: u32,
+    /// Set when the gate is gone: each thread that waits on a socket ends.
+    over: AtomicBool,
     /// The events for the thread of the flows, and the other end of that
     /// queue until `serve` starts the thread.
     events: SyncSender<Event>,
@@ -458,6 +450,7 @@ impl Opener {
             claimed: HashMap::new(),
             hosts: Vec::new(),
             lo: sys::LOOPBACK,
+            over: AtomicBool::new(false),
             events,
             evented: Mutex::new(Some(evented)),
             closed: Mutex::default(),
@@ -502,9 +495,8 @@ impl Opener {
             }
         };
         if let Some(answer) = shared {
-            // The first has `QUESTION_TIME`, and tells each other at its end.
-            let wait = QUESTION_TIME + Duration::from_millis(500);
-            return answer.recv_timeout(wait).ok().flatten();
+            // The first tells each other at its end.
+            return answer.recv_timeout(LOOKUP_WAIT).ok().flatten();
         }
         let answer = self.exchange(name, qtype);
         for other in lock(&self.asking).remove(&key).unwrap_or_default() {
@@ -684,7 +676,7 @@ impl Opener {
         let mut verdict = decide(&self.set, &opening, None, &world);
         if verdict == Verdict::NeedHello {
             let _ = self.gate.send(&Down::NeedHello { id }.encode());
-            verdict = match later.recv_timeout(HELLO_WAIT) {
+            verdict = match later.recv_timeout(OPENER_HELLO_WAIT) {
                 Ok(Later::Hello(found)) => {
                     let second = decide(&self.set, &opening, Some(&found), &world);
                     hello = Some(found);
@@ -827,7 +819,7 @@ impl Opener {
         for socket in sockets {
             let (proto, addr) = claim::read(&socket)?;
             if proto != Proto::Udp {
-                lock(&self.listeners).push((addr.port(), socket.into()));
+                lock(&self.listeners).push((addr.port(), Arc::new(socket.into())));
                 continue;
             }
             let (level, with_dst) = if addr.is_ipv6() {
@@ -986,9 +978,12 @@ impl Opener {
     /// Accepts each connection of a claimed port, and checks its peer. A
     /// stranger gets a reset before the opener reads a byte, and so does a
     /// peer over the bound of openings.
-    fn accepts(self: &Arc<Self>, port: u16, listener: TcpListener) {
+    fn accepts(self: &Arc<Self>, port: u16, listener: &TcpListener) {
         loop {
             let Ok((far, peer)) = listener.accept() else {
+                if self.over.load(Ordering::SeqCst) {
+                    return;
+                }
                 // No descriptor is free. One frees when an opening closes.
                 thread::sleep(Duration::from_millis(50));
                 continue;
@@ -1064,7 +1059,7 @@ impl Opener {
             port,
         };
         let _ = self.gate.send(&request.encode());
-        let fd = match later.recv_timeout(IN_WAIT) {
+        let fd = match later.recv_timeout(OPENER_IN_WAIT) {
             Ok(Later::Sock(fd)) if is_ip(&fd, Type::STREAM) => Some(fd),
             _ => None,
         };
@@ -1106,6 +1101,9 @@ impl Opener {
         let mut buf = vec![0u8; MAX_DATAGRAM];
         loop {
             let Ok((len, Some(peer), at)) = sys::recv_with_dst(socket.as_fd(), &mut buf) else {
+                if self.over.load(Ordering::SeqCst) {
+                    return;
+                }
                 thread::sleep(Duration::from_millis(1));
                 continue;
             };
@@ -1535,6 +1533,8 @@ impl Opener {
             self.forget(flows, opening);
         }
         match event {
+            // The loop of the thread takes this one.
+            Event::Over => {}
             Event::Out {
                 id,
                 from,
@@ -1689,6 +1689,7 @@ impl Opener {
         let mut swept = Instant::now();
         loop {
             match events.recv_timeout(SWEEP_EACH) {
+                Ok(Event::Over) => return,
                 Ok(event) => self.event(&mut flows, event),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -1762,8 +1763,33 @@ impl Opener {
         Ok(())
     }
 
-    /// Reads the gate's records until the gate is gone.
+    /// Reads the gate's records until the gate is gone, and then ends the
+    /// threads that wait for a peer, a flow or the resolver.
     pub fn serve(self: &Arc<Self>) -> io::Result<()> {
+        let served = self.read_gate();
+        self.end();
+        served
+    }
+
+    /// Wakes the threads of `read_gate` that last as long as the opener. Each
+    /// holds the opener, so none ends by the drop of a sender. The thread that
+    /// sends to the gate ends when the opener is dropped, and a thread of one
+    /// opening ends at the time limit of its wait.
+    fn end(&self) {
+        self.over.store(true, Ordering::SeqCst);
+        for (_, listener) in lock(&self.listeners).iter() {
+            sys::wake(listener);
+        }
+        for socket in self.claimed.values() {
+            sys::wake(socket);
+        }
+        // The reading direction alone: an end of the socket would end the
+        // resolver's process before this one.
+        sys::wake(&self.resolver);
+        let _ = self.events.send(Event::Over);
+    }
+
+    fn read_gate(self: &Arc<Self>) -> io::Result<()> {
         if let Some(queued) = lock(&self.queued).take() {
             let gate = Arc::clone(&self.gate);
             thread::Builder::new().spawn(move || {
@@ -1777,9 +1803,9 @@ impl Opener {
         if let Some(events) = lock(&self.evented).take() {
             let me = Arc::clone(self);
             thread::Builder::new().spawn(move || me.flows(events))?;
-            for (port, listener) in lock(&self.listeners).drain(..) {
-                let me = Arc::clone(self);
-                thread::Builder::new().spawn(move || me.accepts(port, listener))?;
+            for (port, listener) in lock(&self.listeners).iter() {
+                let (me, port, listener) = (Arc::clone(self), *port, Arc::clone(listener));
+                thread::Builder::new().spawn(move || me.accepts(port, &listener))?;
             }
             for ((port, _), socket) in &self.claimed {
                 let (me, port, socket) = (Arc::clone(self), *port, Arc::clone(socket));
@@ -2170,6 +2196,7 @@ pub mod tests {
     use crate::decide::{HOST_NAME, OLD_HOST_NAME};
     use crate::flow::Limits;
     use crate::join::tests::pair;
+    use crate::resolver::tests::Nameserver;
     use std::io::Read;
     use std::net::{TcpListener, UdpSocket};
 
@@ -2179,6 +2206,8 @@ pub mod tests {
         /// The gate's end of the socket to the opener, until a gate takes it.
         pub gate: Option<Chan>,
         facts: std::path::PathBuf,
+        opener: Arc<Opener>,
+        _nameserver: Option<Nameserver>,
     }
 
     pub fn bench(set: &str, tag: &str) -> Bench {
@@ -2190,7 +2219,7 @@ pub mod tests {
     }
 
     /// A bench with this nameserver behind.
-    pub fn bench_at(set: &str, tag: &str, nameserver: SocketAddr) -> Bench {
+    pub fn bench_at(set: &str, tag: &str, nameserver: Nameserver) -> Bench {
         bench_with(set, tag, nameserver, Limits::default(), Vec::new(), None)
     }
 
@@ -2211,7 +2240,9 @@ pub mod tests {
     /// the function that comes with it. The queue of events fills meanwhile.
     pub fn bench_stalled(set: &str, tag: &str, claimed: Vec<Socket>) -> (Bench, impl FnOnce()) {
         let nameserver = resolver::tests::nameserver(resolver::tests::script);
-        let (bench, opener) = bench_made(set, tag, nameserver, Limits::default(), claimed, None);
+        let (mut bench, opener) =
+            bench_made(set, tag, nameserver.0, Limits::default(), claimed, None);
+        bench._nameserver = Some(nameserver);
         // `serve` starts no thread for the flows and the claimed ports when
         // it finds no queue.
         let events = lock(&opener.evented).take().unwrap();
@@ -2229,12 +2260,13 @@ pub mod tests {
     fn bench_with(
         set: &str,
         tag: &str,
-        nameserver: SocketAddr,
+        nameserver: Nameserver,
         limits: Limits,
         claimed: Vec<Socket>,
         most: Option<usize>,
     ) -> Bench {
-        let (bench, opener) = bench_made(set, tag, nameserver, limits, claimed, most);
+        let (mut bench, opener) = bench_made(set, tag, nameserver.0, limits, claimed, most);
+        bench._nameserver = Some(nameserver);
         thread::spawn(move || opener.serve());
         bench
     }
@@ -2276,6 +2308,8 @@ pub mod tests {
         let bench = Bench {
             gate: Some(gate),
             facts,
+            opener: Arc::clone(&opener),
+            _nameserver: None,
         };
         (bench, opener)
     }
@@ -2363,13 +2397,61 @@ pub mod tests {
     }
 
     impl Drop for Bench {
+        /// Ends each thread of the bench, and of a gate that it serves.
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.facts);
+            let opener = &self.opener;
+            for chan in [&*opener.gate, &opener.mover, &opener.resolver] {
+                let _ = SockRef::from(chan).shutdown(std::net::Shutdown::Both);
+            }
+            if !thread::panicking() {
+                alone(opener);
+            }
         }
     }
 
     fn name(text: &str) -> Name {
         Name::parse(text).unwrap()
+    }
+
+    /// Waits for the threads that hold `held` to end.
+    #[track_caller]
+    pub fn alone<T>(held: &Arc<T>) {
+        for _ in 0..1000 {
+            if Arc::strong_count(held) == 1 {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{} threads do not end", Arc::strong_count(held) - 1);
+    }
+
+    #[test]
+    fn serve_ends_each_thread_of_the_opener_with_the_gate() {
+        let (set, sockets, _, _) =
+            claimed(|port, _| format!("in tcp {port} from host; in udp {port} from host"));
+        let (gate, opener_side) = Chan::pair().unwrap();
+        let (to_resolver, _resolver) = Chan::pair().unwrap();
+        let (to_mover, _mover) = Chan::pair().unwrap();
+        let mut opener = Opener::new(
+            Set::parse(&set).unwrap(),
+            opener_side,
+            to_resolver,
+            vec!["127.0.0.1:53".parse().unwrap()],
+            to_mover,
+            Facts::new(std::fs::File::create("/dev/null").unwrap()),
+        );
+        opener.claim(sockets).unwrap();
+        let opener = Arc::new(opener);
+        let me = Arc::clone(&opener);
+        let served = thread::spawn(move || me.serve());
+        drop(gate);
+        served.join().unwrap().unwrap();
+        alone(&opener);
+        // The thread that sends to the gate ends with the opener.
+        let to_gate = Arc::clone(&opener.gate);
+        drop(opener);
+        alone(&to_gate);
     }
 
     #[test]
@@ -3007,14 +3089,14 @@ pub mod tests {
 
     /// A nameserver that gives `rcode` and these addresses for each name, the
     /// family of the question alone.
-    fn gives(rcode: u8, addrs: Vec<IpAddr>) -> SocketAddr {
+    fn gives(rcode: u8, addrs: Vec<IpAddr>) -> Nameserver {
         use crate::dns::tests::{answer, record};
         resolver::tests::nameserver(move |question, query| {
             let records: Vec<Vec<u8>> = addrs
                 .iter()
-                .filter_map(|addr| match addr {
-                    IpAddr::V4(a) => Some((dns::A, a.octets().to_vec())),
-                    IpAddr::V6(a) => Some((dns::AAAA, a.octets().to_vec())),
+                .map(|addr| match addr {
+                    IpAddr::V4(a) => (dns::A, a.octets().to_vec()),
+                    IpAddr::V6(a) => (dns::AAAA, a.octets().to_vec()),
                 })
                 .filter(|(kind, _)| *kind == question.qtype)
                 .map(|(kind, data)| record(&[0xc0, 12], kind, 60, &data))
@@ -3348,6 +3430,10 @@ pub mod tests {
         // for questions wait in their sends. The reader answers "busy" to
         // each further question, and must not wait with them.
         let bench = bench("out tls to public:443", "flood");
+        // The test holds most places for questions. The few that stay are
+        // enough to fill the socket, and cost the process few threads.
+        let held = MAX_QUESTIONS - 16;
+        bench.opener.questions.fetch_add(held, Ordering::SeqCst);
         let chan = bench.chan();
         socket2::SockRef::from(chan)
             .set_write_timeout(Some(Duration::from_secs(10)))
@@ -4126,9 +4212,13 @@ pub mod tests {
         let bench = bench_flows(&set, "in-half", Limits::default(), sockets, Some(4));
         // Two idle peers hold the half of the bound. The third is reset.
         let mut idle = Vec::new();
+        let mut waiting = Vec::new();
         for _ in 0..2 {
             idle.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
-            assert!(matches!(bench.recv_big(), Down::InTcp { .. }));
+            let Down::InTcp { id, .. } = bench.recv_big() else {
+                panic!("no request for the peer");
+            };
+            waiting.push(id);
         }
         assert_eq!(refused_at(port), io::ErrorKind::ConnectionReset);
         let refusal = &bench.facts_of("refuse", 1)[0];
@@ -4144,6 +4234,10 @@ pub mod tests {
                 port: out,
             });
             assert_eq!(bench.recv_big(), Down::Go { id });
+        }
+        // No gate connects to the task for the idle peers.
+        for id in waiting {
+            bench.send(Up::InNone { id });
         }
     }
 
@@ -4189,14 +4283,20 @@ pub mod tests {
             claimed(|port, _| format!("in udp {port} from host; out udp to host:{far_port}"));
         // At a low bound each new peer replaces one, and few sockets are open.
         let bench = bench_flows(&set, "in-many", Limits::default(), sockets, Some(20));
+        // A record comes at once. The wait is what a peer with none costs, and
+        // the 300 peers together cost 30 seconds at most.
         socket2::SockRef::from(bench.chan())
-            .set_read_timeout(Some(Duration::from_secs(1)))
+            .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
-        for _ in 0..300 {
-            let peer = far_side().0;
+        // Each peer keeps its socket. The kernel can give the port of a closed
+        // one to the next peer, whose datagram then goes on the flow that
+        // lives, and no record comes.
+        let peers: Vec<UdpSocket> = (0..300).map(|_| far_side().0).collect();
+        for peer in &peers {
             peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
-            // A slow machine may refuse a peer at the bound, and no record
-            // comes then: the next peer follows.
+            // The opener refuses a peer at the bound while each flow already
+            // waits for its end: no record comes then, and the next peer
+            // follows.
             let mut buf = Vec::new();
             while let Ok(Some((len, _))) = bench.chan().recv_big(&mut buf) {
                 if let Down::InUdp { id, .. } = Down::decode(&buf[..len]).unwrap() {
@@ -4313,6 +4413,9 @@ pub mod tests {
         }
         // The opening holds one socket, and two records wait for it.
         assert!(closed >= 37, "{closed} of 40 sockets closed");
+        // The connect that waits ends with the listener: the kernel's next
+        // try of it meets a reset.
+        drop(listener);
     }
 
     #[test]

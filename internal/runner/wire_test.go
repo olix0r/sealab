@@ -20,11 +20,11 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// wireBus stands in for the user manager's bus. It answers what a Start and a
-// stop ask of systemd, and keeps each StartTransientUnit as it came over the
-// socket, so that a test holds the whole call: every property and every
-// descriptor. A test sets the units that a listing gives, and sends their
-// signals.
+// wireBus stands in for the user manager's bus. It answers what a Start, a
+// stop, a listing and a Usage ask of systemd, and keeps each StartTransientUnit
+// as it came over the socket, so that a test holds the whole call: every
+// property and every descriptor. A test sets the units that a listing gives,
+// and sends their signals.
 type wireBus struct {
 	mu    sync.Mutex
 	calls []wireCall
@@ -42,6 +42,16 @@ type wireBus struct {
 	// before, when set, runs before the reply of each call, with its
 	// member. A listing is then made, and the counts of seen hold the call.
 	before func(member string)
+	// held, when set, is asked for each call, with its member. The reply of
+	// a call for which it returns a channel goes out when that channel
+	// closes, and the bus answers other calls until then.
+	held func(member string) <-chan struct{}
+	// gets names the property of each Get but the one of Sync's mark.
+	gets []string
+	// cgroup is the control group of the manager. ends holds the
+	// ExecMainCode and the ExecMainStatus of each unit, by its object path.
+	cgroup string
+	ends   map[dbus.ObjectPath][2]int32
 	conns  []*net.UnixConn
 	wmu    sync.Mutex
 }
@@ -242,7 +252,7 @@ func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 		b.subscribed = append(b.subscribed, conn)
 		b.mu.Unlock()
 	case "Get":
-		body = []any{dbus.MakeVariant("259")}
+		body = []any{b.get(msg)}
 	case "StartTransientUnit":
 		b.mu.Lock()
 		b.calls = append(b.calls, wireCall{msg.Body[0].(string), msg.Body[1].(string), msg.Body[2].([][]any), msg.Body[3].([][]any)})
@@ -252,7 +262,7 @@ func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 		return fmt.Errorf("a call of %v", member)
 	}
 	b.mu.Lock()
-	before := b.before
+	before, held := b.before, b.held
 	b.mu.Unlock()
 	if before != nil {
 		before(member)
@@ -265,7 +275,48 @@ func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 	if len(body) > 0 {
 		reply.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(body...))
 	}
+	if held != nil {
+		if release := held(member); release != nil {
+			go func() {
+				<-release
+				b.send(conn, reply)
+			}()
+			return nil
+		}
+	}
 	return b.send(conn, reply)
+}
+
+// get answers one Get of a property.
+func (b *wireBus) get(msg *dbus.Message) dbus.Variant {
+	property := msg.Body[1].(string)
+	if property == "Version" {
+		return dbus.MakeVariant("259")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.gets = append(b.gets, property)
+	end := b.ends[msg.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)]
+	switch property {
+	case "ControlGroup":
+		return dbus.MakeVariant(b.cgroup)
+	case "CPUUsageNSec":
+		return dbus.MakeVariant(uint64(1000))
+	case "ExecMainCode":
+		return dbus.MakeVariant(end[0])
+	case "ExecMainStatus":
+		return dbus.MakeVariant(end[1])
+	}
+	return dbus.MakeVariant("")
+}
+
+// asked returns the count of Gets since the last asked.
+func (b *wireBus) asked() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(b.gets)
+	b.gets = nil
+	return n
 }
 
 func (b *wireBus) send(conn *net.UnixConn, msg *dbus.Message) error {
@@ -319,6 +370,23 @@ func (b *wireBus) set(units ...listedUnit) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.units = units
+}
+
+// setCgroup sets the control group of the manager.
+func (b *wireBus) setCgroup(group string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cgroup = group
+}
+
+// setEnd sets the ExecMainCode and the ExecMainStatus of the unit at path.
+func (b *wireBus) setEnd(path dbus.ObjectPath, code, status int32) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ends == nil {
+		b.ends = map[dbus.ObjectPath][2]int32{}
+	}
+	b.ends[path] = [2]int32{code, status}
 }
 
 // seen returns the counts of the listings, the StopUnits and the subscribers.

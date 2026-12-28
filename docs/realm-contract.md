@@ -757,6 +757,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   On a host that mounts the image `sealab`, `/run/sealab-bin` stands before the value of `PATH`, and `/run/sealab-bin/python` before that of `PYTHONPATH`.
 - A name of a variable is ASCII letters, digits and `_`, with no digit first, and a value holds no NUL byte. A realm has at most 64 variables, of at most 32768 bytes in their names and values.
   A call over either bound gets `invalid_argument`.
+  The same rules and bounds hold for the own `env` of a `Spawn`, a `Run` or a `NewDaemon`.
   `Bind` checks the merged set.
   A call that breaks a rule gets `invalid_argument`.
 - A realm below gets none of the variables of the realm above: its maker gives its own.
@@ -844,6 +845,11 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A change that moves a bind, or takes one away, is refused too when a path that a realm below holds leads to a server or a set before it, and to neither after it.
   A source can lend a path below a set that leads to neither: such a path refuses no change.
   A realm below that a `New` is making follows too.
+  A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether, a bind or an attribute that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse or holds the intent to remove, which refuses no change.
+  A daemon or a task that is held keeps each word of an image, a network and a device that it names, but for one whose record says that the task ended, or holds the intent to remove, or does not parse, and for a task below a daemon or a task whose record is missing or does not parse.
+  A held task keeps each tether that it started with too, with the same exceptions, while its realm gives the path with the text that the task started with.
+  A call that changes the text of such a tether, and takes no tether away, is taken, and the held task keeps that path no more.
+  A change that takes away such a word or tether is refused with `invalid_argument`, and the message names the daemon or the task and its realm.
   A New is refused with `unavailable`, and makes nothing, when a realm above it, at any depth, or the root changed after New read it, and before the new realm began.
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
   A call with `unbind` takes no other member ("A removal from a realm").
@@ -923,8 +929,11 @@ It stands alone in its call, with `realm` or without: another member, `exact` in
   It gives no right that a `Bind` with `exact` does not give.
 - A realm directly below that would lose what it holds refuses the call with `invalid_argument`, but a name of the root goes also while a realm holds it.
   The message names each such realm and each left side or word to take away there first.
-  Of a realm that a restart held, the call sees the binds alone: one that the realm needs refuses the call, and the message names the path and not the realm.
-  A word or a tether that such a realm needs can go, and the realm then stays held.
+  A bind that a held realm needs refuses the call, and the message names the path and not the realm.
+  A word or a tether that such a realm needs refuses the call too, and the message names the realm, by its id when the name in its record does not have the form of a name.
+  A held realm whose record does not parse refuses no call.
+  A held realm whose record holds the intent to remove refuses no call either: the operator asked for its removal.
+  A held daemon or task keeps the words that it names, and a held task the tethers that it started with, as "A change of a realm" says.
 - The other rules of a change of a realm hold too: a realm at any depth below that would lose something, the volume service without the realm service, and more than 64 rules of tethers in a realm refuse the call.
 
 The call is refused with `invalid_argument` while something uses what it takes away, and the message names one user.
@@ -1091,11 +1100,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - The host holds at most 512 ended tasks in all. When one more task ends, the ended task of the host that ended first is removed, in whatever realm it is. A `Spawn` is not refused for this bound.
 - An ended task that stays does not count toward the cap on live realms and tasks. Its removal counts toward the cap from the moment that it begins until the Runner confirms it.
 - A task prints into two pipes of its `sealab-tether`, which does not wait for the Runner and keeps each bound while the Runner is down.
-- A task that an earlier Runner started keeps its form.
-  Where such a task appends to its file of `stdout` itself, nothing bounds the file: it grows until the task ends or is stopped, so such a task that prints fast can fill the host's disk.
-  This is a known limit.
-  Its logger, where it has one, ends when the task's unit ends, also when the task failed, because systemd closes its copy of the pipe then.
-  This is seen on systemd 259.
+- The Runner reads and follows that one form of a task, and has no rule of its own for a task of an earlier form.
+  A removal of a realm stops and removes each unit below the realm.
 
 ### What a caller reads after a task's end
 
@@ -1121,8 +1127,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Show` gives in `tethers` what the task started with ("A realm's tethers").
 - The Runner keeps at most 1 MiB of `stdout` by default, and an answer of `stderr` without `follow` holds at most as much; the host can set another limit with `sealab runner --output-limit BYTES`.
   `stdout` is the task's result: the Runner keeps its first bytes, and drops and counts the bytes after them, so that a result is whole or known to be cut.
-  `stderr` is the task's log: the task's `sealab-tether`, or a logger of the task's own, writes it to a file of the host, and the file keeps the last 16 MiB.
-  Either runs in the slice of the task's realm, so its work counts toward the limits of the realm.
+  `stderr` is the task's log: the task's `sealab-tether` writes it to a file of the host, and the file keeps the last 16 MiB.
+  It runs in the slice of the task's realm, so its work counts toward the limits of the realm.
   The host keeps at most 1 GiB of `stdout`, whatever limit it sets.
   `Output` of `stderr` gives the end of the log: its last bytes, as the task wrote them, at most the limit.
   When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than the limit shows its end.
@@ -1135,7 +1141,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   `memory_bytes` is the processes' own pages and the pages of files that they map.
   It leaves out the cache of files, which the kernel takes back when it needs the memory and which stays with a realm after its tasks end.
   A memory limit counts that cache too, and the files of a task's `/tmp` and the kernel's own memory, so a realm can reach its limit with a lower `memory_bytes`.
-  The host reads them for that call, two reads of systemd and one file for each running task, so a caller that does not show them leaves `usage` out.
+  The host reads them for that call, two files of the cgroup tree for each running task, so a caller that does not show them leaves `usage` out.
   `List` and `Show` of `/sys/task` without `usage`, and `Wait`, give neither.
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
   `List` of `/sys/realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.
@@ -1147,10 +1153,10 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Output` with `follow` true is a stream that ends after the task's end.
   It sends the bytes that the Runner keeps when it starts, from the byte that `from` names, and each byte that the task prints after, and not a byte that the Runner dropped.
   For `stdout`, that is no byte at or past the limit: a follow of `stdout` past the limit moves no byte until the task ends.
-  For `stderr`, it sends the end of the log, and then each byte that the log gains until the task has ended and the log is whole.
+  For `stderr`, it sends the end of the log, and then each byte that the log gains until the task has ended.
   A follow of `stderr` that falls behind what the file keeps jumps to the first byte that is kept.
   A follow of `stdout` ends after the task ends and the caller receives the remaining kept bytes.
-  The log is whole when what writes it has ended: the task's unit, and its logger where it has one.
+  The log is whole when the task has ended.
   It does not give the exit status: a client asks `Show` or `Wait` after the stream's end.
 - `Output` of `stdout` takes `from`, a count of bytes from the start of the stream, counted as the header `Output-Dropped` counts, with `follow` and without it.
   The answer starts at that byte.
@@ -1441,8 +1447,10 @@ Five service names are read as five of the paths:
   The host's `List` without `realm` gives the volumes that the host offers first, and then those of every realm. With `realm`, and from a task, it gives no volume that the host offers.
   While the Runner cannot list the volumes, the host's `List` and `Show` with `realm` answer without a `directory`, and without `realm` they answer `unavailable`.
   Each entry has its `owner`, the owner's name from the caller's realm down, and none when the owner is the caller's realm or the host. A holder is named so too.
+  `List` and `Show` name a held holder with `held`, but none whose record does not parse or holds the intent to remove.
 - `/sys/volume/Remove` removes a volume. It removes no file of a directory of the host that the volume is made of.
   It refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
+  A held realm counts, and the message marks it `(held)`, but one whose record does not parse or holds the intent to remove does not count.
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `/sys/volume` names no service other than `/sys/realm`, which a realm holds with it, and gives no size and no content of a volume.

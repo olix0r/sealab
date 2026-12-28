@@ -272,3 +272,27 @@ func TestViewRealmJSONCallsFollowOnceWithLast(t *testing.T) {
 		t.Errorf("Follow was called as %q", h.followed)
 	}
 }
+
+// A view that prints and ends, with its rows or with the id of its pane, ends
+// on a closed standard output as every command does, with 141 and no error.
+func TestViewEndsWith141OnAClosedStandardOutput(t *testing.T) {
+	withProgram(t)
+	h := newRowsHost(t)
+	rex := rextest.New(t, "").Getenv(testBlock)
+	env := func(k string) (string, bool) {
+		if k == "SEALAB_SOCKET" {
+			return h.socket, true
+		}
+		return rex(k)
+	}
+	for _, args := range [][]string{
+		{"view", "trace", "--json", jsonTraceA},
+		{"view", "realm", "--open", "tab", "team"},
+		{"view", "realm", "--open", "tab", "--json", "team"},
+	} {
+		var errb bytes.Buffer
+		if code := Run(args, strings.NewReader(""), brokenWriter{}, &errb, env); code != 141 || errb.Len() != 0 {
+			t.Errorf("%v: exit %d, stderr %q, want 141 and no error", args, code, errb.String())
+		}
+	}
+}

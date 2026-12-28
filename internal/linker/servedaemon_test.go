@@ -569,7 +569,8 @@ func TestARestoreRefusesAnInwardTargetOfAnotherForm(t *testing.T) {
 }
 
 // An exact Bind drops an inward name with the empty target only when no daemon
-// of the realm serves it and no realm directly below holds it.
+// of the realm serves it and no realm directly below holds it. A stopped daemon
+// serves its name, so the name stays in the record.
 func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -584,12 +585,18 @@ func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.
 		c:   {"services": map[string]string{"e2": "e2"}},
 	})
 	root = rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`","`+RealmService+`"]}`)
 	got := nameList(showOf(t, root, "a"))
 	for name, want := range map[string]bool{"e1": true, "e2": true, "e3": false} {
 		if slices.Contains(got, name) != want {
 			t.Errorf("after the exact Bind a holds %v: %s kept is %v, want %v", got, name, !want, want)
 		}
+	}
+	// Show lists a served name with or without its record. A task's own Show
+	// gives this source, while the daemon is stopped, only for a kept one.
+	task := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a","image":"img"}`)))
+	if e := nameEntryOf(t, shown(t, task, ""), "e1"); e["source"] != NothingServes {
+		t.Errorf("the task sees e1 as %v, want the source %q", e, NothingServes)
 	}
 }
 
@@ -641,6 +648,27 @@ func TestRemoveDaemonKeepsANameThatAHeldRealmBelowHolds(t *testing.T) {
 	root = rootCaller(f.l)
 	if got := mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"a/c"}`); got.status == http.StatusOK {
 		t.Fatalf("the realm with a bad name restores: %s", got.body)
+	}
+	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a"}`)
+	own, _ := readRecordMap(t, f.l, f.a)["own"].(map[string]any)
+	if v, ok := own["inbox"]; !ok || v != "" {
+		t.Errorf("the record of a holds the inward names %v, want inbox with the empty target", own)
+	}
+}
+
+// A realm that a later check of the Runner's list holds still holds its names,
+// as one that a restore held does.
+func TestRemoveDaemonKeepsANameThatARealmHeldByAReconcileHolds(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "inbox"))
+	c := newNamed(t, root, `{"name":"a/c","bind":["inbox"]}`)
+	setParent(f.fr, c, "zzzzzzzz")
+	if err := f.l.reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"a/c"}`); got.status == http.StatusOK {
+		t.Fatalf("the realm below another parent is served: %s", got.body)
 	}
 	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a"}`)
 	own, _ := readRecordMap(t, f.l, f.a)["own"].(map[string]any)

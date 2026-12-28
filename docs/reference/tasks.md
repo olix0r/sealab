@@ -371,7 +371,13 @@ A daemon persists with its realm, and a task does not.
   A start that holds a record removes nothing that no record names, and logs "a record is held, so the start removes nothing that no record names": the records between a held realm and a realm above it may be gone, and then the Runner's removal of the realm above would take the volumes that the held realm owns.
   That line names in `strays` each realm and each task that the start would have removed, by its path of ids, the top-most first and at most 10, and counts the others in `rest`; it names no volume.
   No new realm or task gets the id of a realm that a record names above it and that has no record.
-  To retire a held realm, the operator stops the Linker, removes the record of the realm and of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
+  While the Linker holds a realm, it refuses to take from the realm above it, or from the root, a volume, a word or a tether that the held realm takes.
+  It also refuses to take a bind or an attribute from the realm above it.
+  A held daemon or task that has not ended keeps each word of an image, a network and a device that it names, from each realm above it and from the root.
+  A held task that has not ended keeps each tether that it started with, in the same way, until a `realm bind` gives the path another text.
+  The Linker cannot read what a record that does not parse takes, so it refuses no removal for that realm: before you remove a volume or a word, look in the journal for `held` with the reason `its record does not parse`.
+  A held realm whose record holds the intent to remove keeps nothing either: the operator asked for its removal.
+  To retire a held realm, daemon or task, the operator stops the Linker, removes its record and that of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
   A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.
   A held realm whose slice is gone, as after a reboot, leaves each volume that it owns, `sealab-rvol-ID-NAME` with each `.` of NAME written as `-`, which the operator removes with `podman volume rm`.
 - **The record of a task with tethers** holds in `tethers` each path that the task started with, with its text, and `Show` of `/sys/task` gives it.

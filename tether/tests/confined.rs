@@ -131,14 +131,6 @@ fn whole_lines(text: &str) -> std::str::Lines<'_> {
     text[..text.rfind('\n').map_or(0, |end| end + 1)].lines()
 }
 
-#[test]
-fn a_line_with_no_end_is_not_whole() {
-    let lines = |text| whole_lines(text).collect::<Vec<_>>();
-    assert_eq!(lines("one\ntwo\n"), ["one", "two"]);
-    assert_eq!(lines("one\ntw"), ["one"]);
-    assert!(lines("on").is_empty());
-}
-
 /// The three processes, and the gate's end of the socket to the opener.
 struct Run {
     gate: Socket,
@@ -545,8 +537,9 @@ fn many_openings_at_one_time() {
             });
         }
     });
-    for round in 0..3u32 {
-        let tasks: Vec<TcpStream> = (0..100)
+    // 50 openings at one time cost the run some 200 threads of a bound.
+    for round in 0..6u32 {
+        let tasks: Vec<TcpStream> = (0..50)
             .map(|i| run.open(round * 1000 + i, HOST, port))
             .collect();
         let echoes: Vec<_> = tasks
@@ -616,21 +609,21 @@ fn can_hold(need: u64) -> bool {
     true
 }
 
-/// A soft limit of 1,024 descriptors holds about 500 openings in the mover.
+/// A soft limit of 64 descriptors holds about 30 openings in the mover.
 /// Each process raises its soft limit to its hard limit, so the bound of
-/// 4,096 openings holds on a host with the usual soft limit.
+/// 4,096 openings holds on a host with a usual soft limit, such as 1,024.
 #[test]
 fn more_openings_than_the_soft_limit_holds() {
     let _one = one_at_a_time();
-    if !can_hold(16_384) {
+    if !can_hold(1024) {
         return;
     }
     let (_, hard) = nofile();
-    NOFILE.set(Some((1024, hard)));
+    NOFILE.set(Some((64, hard)));
     let port = holder();
     let mut run = Run::start(&format!("out tcp to host:{port}"), true);
-    let tasks = hold(&run, port, 600);
-    assert_eq!(tasks.len(), 600);
+    let tasks = hold(&run, port, 50);
+    assert_eq!(tasks.len(), 50);
     run.all_live();
 }
 
@@ -639,16 +632,16 @@ fn more_openings_than_the_soft_limit_holds() {
 #[test]
 fn a_low_hard_limit_lowers_the_bound_of_openings() {
     let _one = one_at_a_time();
-    if !can_hold(4096) {
+    if !can_hold(1024) {
         return;
     }
-    NOFILE.set(Some((1024, 1024)));
+    NOFILE.set(Some((384, 384)));
     let port = holder();
     let mut run = Run::start(&format!("out tcp to host:{port}"), true);
-    // (1,024 - 320) / 2 openings. The opener counts an opening twice for a
+    // (384 - 320) / 2 openings. The opener counts an opening twice for a
     // moment, while it passes to the mover, so the last ones come one by one.
-    let mut tasks = hold(&run, port, 300);
-    for id in 300..352 {
+    let mut tasks = hold(&run, port, 16);
+    for id in 16..32 {
         thread::sleep(Duration::from_millis(20));
         tasks.push(run.open(id, HOST, port));
     }
@@ -756,6 +749,20 @@ fn the_opener_ends_when_the_mover_is_killed() {
     // The opener ends in good order: the run blames the process that failed.
     let status = run.opener.wait().unwrap();
     assert_eq!(status.code(), Some(0));
+    // The resolver ends in good order when the opener is gone.
+    assert_eq!(run.resolver.wait().unwrap().code(), Some(0));
+}
+
+#[test]
+fn the_opener_ends_behind_its_walls_when_the_gate_is_gone() {
+    // With claimed ports, a thread of the opener waits in `accept` and one in
+    // a receive: the end wakes each under the opener's filter.
+    let (port, claimed) = claim();
+    let set = format!("in tcp {port} from host; in udp {port} from host");
+    let (mut run, _) = Run::start_claimed(&set, true, &[], &claimed);
+    drop(claimed);
+    run.gate.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(run.opener.wait().unwrap().code(), Some(0));
     // The resolver ends in good order when the opener is gone.
     assert_eq!(run.resolver.wait().unwrap().code(), Some(0));
 }

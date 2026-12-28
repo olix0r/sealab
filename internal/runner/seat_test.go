@@ -77,8 +77,8 @@ func wantEmptyFiles(t *testing.T, paths ...string) {
 
 // A detached task with no tethers has one unit: podman, with sealab-tether in
 // the place of its monitor. The Runner makes the files of both streams and the
-// mark of the form first, and no logger. The unit's standard error is the file
-// of the task's standard error.
+// mark <id>.run first. The unit's standard error is the file of the task's
+// standard error.
 func TestADetachedTaskWithNoTethersIsOneUnitWithTheTetherAsMonitor(t *testing.T) {
 	r, h, f, out := runRunner(t, 0, "ab12")
 	f.keepStderr = true
@@ -225,11 +225,10 @@ func TestTheFilesOfATaskWithTethersGoWithIt(t *testing.T) {
 }
 
 // Output of the stream tether reads the file of the facts that the program
-// writes, with no logger, and a follow ends with the task's unit.
+// writes.
 func TestOutputOfTheFactsOfATaskOfOneUnit(t *testing.T) {
-	r, m, _, out := logRunner(t, 0)
+	r, _, _, out := logRunner(t, 0)
 	r.SealabTether = "/opt/sealab-tether"
-	m.gone.Store(true)
 	if err := os.Mkdir(filepath.Join(r.Realms, "b"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +365,7 @@ func TestAnAttachedTaskIsTheUnitOfTheSeatWithItsCaller(t *testing.T) {
 				t.Fatalf("made %q, want %q", f.order, want)
 			}
 			got := f.started[unit]
-			if i := slices.Index(got.Env, "SEALAB_TETHER_CALLER="+caller); i < 0 || got.Argv[5] != "--conmon" || got.Stdin != nil || got.Stdout != nil {
+			if i := slices.Index(got.Env, "SEALAB_TETHER_CALLER="+caller); i < 0 || got.Argv[5] != "--conmon" {
 				t.Errorf("the unit is %+v, want the seat's with the caller", got)
 			}
 			if !slices.Contains(got.Env, "SEALAB_TETHER_STDOUT="+filepath.Join(out, "ab12")) {

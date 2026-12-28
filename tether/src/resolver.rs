@@ -169,22 +169,33 @@ pub mod tests {
         assert!(nameservers("nameserver \u{0}\n\u{feff}nameserver 1.1.1.1").is_empty());
     }
 
+    /// The thread of a scripted nameserver, which the drop of this ends.
+    pub struct Nameserver(pub SocketAddr);
+
+    impl Drop for Nameserver {
+        fn drop(&mut self) {
+            // A datagram with no byte is no question: it ends the thread.
+            let end = UdpSocket::bind("127.0.0.1:0").unwrap();
+            end.send_to(&[], self.0).unwrap();
+        }
+    }
+
     /// A nameserver on loopback that answers each question with `script`.
     pub fn nameserver(
         script: impl Fn(&dns::Question, &[u8]) -> Vec<Vec<u8>> + Send + 'static,
-    ) -> SocketAddr {
+    ) -> Nameserver {
         nameserver_from(move |_, question, query| script(question, query))
     }
 
     /// A nameserver whose script also gets the address that asks.
     pub fn nameserver_from(
         script: impl Fn(SocketAddr, &dns::Question, &[u8]) -> Vec<Vec<u8>> + Send + 'static,
-    ) -> SocketAddr {
+    ) -> Nameserver {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         thread::spawn(move || {
             let mut buf = [0u8; 2048];
-            while let Ok((len, from)) = socket.recv_from(&mut buf) {
+            while let Ok((len @ 1.., from)) = socket.recv_from(&mut buf) {
                 let query = &buf[..len];
                 let question = dns::parse_question(query).unwrap();
                 for reply in script(from, &question, query) {
@@ -192,7 +203,7 @@ pub mod tests {
                 }
             }
         });
-        addr
+        Nameserver(addr)
     }
 
     /// The addresses of `ok.test`, a chain for `www.test`, and no other name.
@@ -240,7 +251,7 @@ pub mod tests {
     fn asks_and_reads() {
         let server = nameserver(script);
         assert_eq!(
-            asks(server, "ok.test"),
+            asks(server.0, "ok.test"),
             Answer {
                 rcode: 0,
                 ttl: 60,
@@ -251,10 +262,10 @@ pub mod tests {
             }
         );
         assert_eq!(
-            asks(server, "www.test").addrs,
+            asks(server.0, "www.test").addrs,
             vec!["93.184.216.35".parse::<IpAddr>().unwrap()]
         );
-        assert_eq!(asks(server, "no.test").rcode, dns::NXDOMAIN);
+        assert_eq!(asks(server.0, "no.test").rcode, dns::NXDOMAIN);
     }
 
     #[test]
@@ -282,7 +293,7 @@ pub mod tests {
                 answer(query, 0, &[record(own, dns::A, 60, &[93, 184, 216, 34])]),
             ]
         });
-        let got = asks(server, "ok.test");
+        let got = asks(server.0, "ok.test");
         assert_eq!(got.addrs, vec!["93.184.216.34".parse::<IpAddr>().unwrap()]);
     }
 
@@ -295,7 +306,7 @@ pub mod tests {
             script(question, query)
         });
         for _ in 0..8 {
-            assert_eq!(asks(server, "abcdefgh.test").rcode, dns::NXDOMAIN);
+            assert_eq!(asks(server.0, "abcdefgh.test").rcode, dns::NXDOMAIN);
         }
         let mut seen = seen.lock().unwrap().clone();
         assert!(seen
@@ -309,8 +320,20 @@ pub mod tests {
 
     #[test]
     fn a_failing_nameserver_gets_one_question() {
-        let failing = nameserver(|_, query| vec![answer(query, dns::SERVFAIL, &[])]);
-        assert_eq!(asks(failing, "ok.test").rcode, dns::SERVFAIL);
+        let count = Arc::new(AtomicUsize::new(0));
+        let counts = Arc::clone(&count);
+        let failing = nameserver(move |question, query| {
+            if question.name.as_ref().map(Name::as_str) != Some("ok.test") {
+                return vec![answer(query, dns::NXDOMAIN, &[])];
+            }
+            counts.fetch_add(1, Ordering::SeqCst);
+            vec![answer(query, dns::SERVFAIL, &[])]
+        });
+        assert_eq!(asks(failing.0, "ok.test").rcode, dns::SERVFAIL);
+        // The nameserver reads in order: once it answers this question, it
+        // has counted each one before it.
+        assert_eq!(asks(failing.0, "no.test").rcode, dns::NXDOMAIN);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -326,7 +349,7 @@ pub mod tests {
         };
         // A question with no socket gets no answer.
         opener.send(&ask.encode()).unwrap();
-        let socket = socket_to(server).unwrap();
+        let socket = socket_to(server.0).unwrap();
         opener.send_with(&ask.encode(), &[socket.as_fd()]).unwrap();
         let (bytes, _) = opener.recv().unwrap().unwrap();
         assert_eq!(

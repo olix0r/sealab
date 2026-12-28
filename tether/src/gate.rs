@@ -13,6 +13,10 @@ use crate::dns::{self, NoQuestion, Question};
 use crate::hello::{self, Found};
 use crate::island::{self, Families, Listeners};
 use crate::join::reset;
+use crate::limits::{
+    openings, GATE_CONNECTION_AGE, GATE_HELLO_WAIT, GATE_IN_WAIT, GATE_QUESTION_AGE,
+    MAX_CONNECTIONS,
+};
 use crate::refused::Log;
 use crate::sys;
 use crate::wire::{Chan, Down, Up, MAX_DATAGRAM};
@@ -21,38 +25,26 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long a task has to send its ClientHello, and how often the gate
-/// looks for it in that time. Each look reads all bytes that wait, so the
-/// count bounds the work that one connection costs the gate.
-const HELLO_WAIT: Duration = Duration::from_secs(10);
+/// The most looks for a ClientHello within `GATE_HELLO_WAIT`. Each look reads
+/// all bytes that wait, so the count bounds the work that one connection costs
+/// the gate.
 const MAX_LOOKS: u32 = 40;
 /// The longest nap between two looks.
 const LONGEST_NAP: Duration = Duration::from_millis(250);
-
-/// The most connections, and the most questions, that wait for the opener.
-/// A task that opens more gets a reset, or no answer.
-pub const MAX_WAITING: usize = 4096;
 
 /// The most records that wait for the thread that sends to the opener. The
 /// reader of the opener's records never waits for a send: with a full queue,
 /// it drops the record and resets the connection.
 const MAX_QUEUED: usize = 4096;
 
-/// How long a connection, and a question, waits for the opener's word. The
-/// opener answers each within its own limits, which are shorter. An answer
-/// that a full queue dropped never comes, and the entry ends here.
-const CONNECTION_AGE: Duration = Duration::from_secs(60);
-const QUESTION_AGE: Duration = Duration::from_secs(30);
 const SWEEP_EACH: Duration = Duration::from_secs(5);
 
-/// How long the task has to accept a connection of a peer.
-const IN_WAIT: Duration = Duration::from_secs(10);
 /// How long the gate drops the datagrams of a flow that the opener refused.
 /// After it, a datagram of the task asks the opener again.
 const REFUSED_FOR: Duration = Duration::from_secs(5);
@@ -132,12 +124,15 @@ enum Queued {
 
 pub struct Gate {
     opener: Arc<Chan>,
-    /// The most connections, and the most questions, that wait at one time.
+    /// The most connections, and the most questions, that wait for the opener
+    /// at one time. A task that opens more gets a reset, or no answer.
     most: usize,
     queue: SyncSender<Queued>,
     /// The datagrams that the socket of a peer's flow took from the listener.
     strays: SyncSender<Stray>,
     strayed: Mutex<Option<Receiver<Stray>>>,
+    /// Set when the opener is gone: each thread that waits on a socket ends.
+    over: AtomicBool,
     /// Held while a thread makes the flow of one datagram, so two threads
     /// make no two flows for one pair.
     making: Mutex<()>,
@@ -173,7 +168,7 @@ pub fn read_hello(stream: &TcpStream) -> Hello {
 
 /// Gives what the first bytes are, and the count of its looks.
 fn look(stream: &TcpStream) -> (Hello, u32) {
-    let deadline = Instant::now() + HELLO_WAIT;
+    let deadline = Instant::now() + GATE_HELLO_WAIT;
     let mut buf = vec![0u8; hello::MAX];
     let mut seen = 0;
     let mut nap = Duration::from_millis(1);
@@ -244,10 +239,11 @@ impl Gate {
         let (strays, strayed) = mpsc::sync_channel(MAX_STRAYS);
         Gate {
             opener,
-            most: MAX_WAITING,
+            most: MAX_CONNECTIONS,
             queue,
             strays,
             strayed: Mutex::new(Some(strayed)),
+            over: AtomicBool::new(false),
             making: Mutex::default(),
             dns_port: 53,
             transparent: true,
@@ -328,6 +324,9 @@ impl Gate {
             let stream = match listener.accept() {
                 Ok((stream, _)) => stream,
                 Err(_) => {
+                    if self.over.load(Ordering::SeqCst) {
+                        return;
+                    }
                     // No descriptor is free. One frees when a connection passes on.
                     thread::sleep(Duration::from_millis(50));
                     continue;
@@ -487,7 +486,7 @@ impl Gate {
     fn connect_in(&self, id: u32, peer: SocketAddr, port: u16) {
         let connected = self.socket_as(Type::STREAM, peer).and_then(|socket| {
             // The kernel bounds a blocking connect by this limit.
-            socket.set_write_timeout(Some(IN_WAIT))?;
+            socket.set_write_timeout(Some(GATE_IN_WAIT))?;
             socket.connect(&self.task_at(peer, port).into())?;
             socket.set_write_timeout(None)?;
             Ok(socket)
@@ -507,6 +506,9 @@ impl Gate {
         loop {
             let Ok((len, Some(from), Some(to))) = sys::recv_with_dst(socket.as_fd(), &mut buf)
             else {
+                if self.over.load(Ordering::SeqCst) {
+                    return;
+                }
                 thread::sleep(Duration::from_millis(1));
                 continue;
             };
@@ -749,7 +751,8 @@ impl Gate {
         let mut old = Vec::new();
         {
             let mut connections = lock(&self.connections);
-            let aged = |since: &Instant| now.saturating_duration_since(*since) >= CONNECTION_AGE;
+            let aged =
+                |since: &Instant| now.saturating_duration_since(*since) >= GATE_CONNECTION_AGE;
             let ids: Vec<u32> = connections
                 .iter()
                 .filter(|(_, held)| match held {
@@ -771,7 +774,7 @@ impl Gate {
         }
         old.into_iter().for_each(reset);
         lock(&self.questions)
-            .retain(|_, asked| now.saturating_duration_since(asked.since) < QUESTION_AGE);
+            .retain(|_, asked| now.saturating_duration_since(asked.since) < GATE_QUESTION_AGE);
         let mut flows = lock(&self.flows);
         let Flows { by_pair, by_id } = &mut *flows;
         by_pair.retain(|_, flow| {
@@ -803,28 +806,52 @@ impl Gate {
         Ok(())
     }
 
-    /// Serves the island until the opener is gone.
+    /// Serves the island until the opener is gone, and then ends the threads
+    /// of the island's sockets and of the sweep.
     pub fn serve(self: &Arc<Self>, listeners: Listeners) -> io::Result<()> {
-        for listener in listeners.tcp {
-            let me = Arc::clone(self);
+        let tcp: Vec<_> = listeners.tcp.into_iter().map(Arc::new).collect();
+        let udp: Vec<_> = listeners.udp.into_iter().map(Arc::new).collect();
+        // The drop of `_sweeping` ends the thread of the sweep at once.
+        let (_sweeping, swept) = mpsc::channel::<()>();
+        let served = self.read_opener(&tcp, &udp, swept);
+        self.over.store(true, Ordering::SeqCst);
+        tcp.iter().for_each(sys::wake);
+        udp.iter().for_each(sys::wake);
+        served
+    }
+
+    /// Starts the threads of the island's sockets, and reads the opener's
+    /// records until the opener is gone.
+    fn read_opener(
+        self: &Arc<Self>,
+        tcp: &[Arc<TcpListener>],
+        udp: &[Arc<Socket>],
+        swept: Receiver<()>,
+    ) -> io::Result<()> {
+        for listener in tcp {
+            let (me, listener) = (Arc::clone(self), Arc::clone(listener));
             thread::Builder::new().spawn(move || me.accept(&listener))?;
         }
-        for socket in listeners.udp {
-            let me = Arc::clone(self);
+        for socket in udp {
+            let (me, socket) = (Arc::clone(self), Arc::clone(socket));
             thread::Builder::new().spawn(move || me.datagrams(&socket))?;
         }
         if let Some(strayed) = lock(&self.strayed).take() {
-            let me = Arc::clone(self);
+            // This thread holds no gate while it waits: the queue's sender
+            // goes with the last holder, and the thread ends.
+            let gate = Arc::downgrade(self);
             thread::Builder::new().spawn(move || {
                 for (from, to, data) in strayed {
+                    let Some(me) = gate.upgrade() else { return };
                     me.flow(from, to, &data);
                 }
             })?;
         }
         let me = Arc::clone(self);
-        thread::Builder::new().spawn(move || loop {
-            thread::sleep(SWEEP_EACH);
-            me.sweep(Instant::now());
+        thread::Builder::new().spawn(move || {
+            while swept.recv_timeout(SWEEP_EACH) == Err(RecvTimeoutError::Timeout) {
+                me.sweep(Instant::now());
+            }
         })?;
         let mut buf = Vec::new();
         while let Some((len, _)) = self.opener.recv_big(&mut buf)? {
@@ -868,7 +895,7 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     ready.write_all(b"g").map_err(|e| e.to_string())?;
     drop(ready);
     let mut gate = Gate::new(opener);
-    gate.most = crate::opener::openings(limit);
+    gate.most = openings(limit);
     let gate = Arc::new(gate);
     gate.refusals(log).map_err(|e| e.to_string())?;
     gate.serve(listeners).map_err(|e| e.to_string())
@@ -943,7 +970,8 @@ mod tests {
         };
         for named in [Some("a.ex.test"), None] {
             let (mut task, accepted) = pair();
-            task.write_all(&crate::hello::tests::ech_hello(named)).unwrap();
+            task.write_all(&crate::hello::tests::ech_hello(named))
+                .unwrap();
             let found = read_hello(&accepted);
             let says =
                 |set: &str| decide(&Set::parse(set).unwrap(), &opening, Some(&found), &Model);
@@ -1001,6 +1029,25 @@ mod tests {
             })
         });
         (bench, tcp_at, udp_at)
+    }
+
+    #[test]
+    fn serve_ends_each_thread_of_the_gate_with_the_opener() {
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let gate = Arc::new(Gate::new(gate_end));
+        let listeners = Listeners {
+            tcp: vec![TcpListener::bind("127.0.0.1:0").unwrap()],
+            udp: vec![Socket::from(UdpSocket::bind("127.0.0.1:0").unwrap())],
+        };
+        let me = Arc::clone(&gate);
+        let served = thread::spawn(move || me.serve(listeners));
+        drop(opener);
+        served.join().unwrap().unwrap();
+        crate::opener::tests::alone(&gate);
+        // The thread that sends to the opener ends with the gate.
+        let to_opener = Arc::clone(&gate.opener);
+        drop(gate);
+        crate::opener::tests::alone(&to_opener);
     }
 
     #[test]
@@ -1196,6 +1243,9 @@ mod tests {
         let gate = Arc::new(Gate::new(gate_end));
         // A socket of datagrams stands for the log socket of the kernel.
         let (kernel, log) = Socket::pair(Domain::UNIX, Type::DGRAM, None).unwrap();
+        // The kernel's log has no end. This one ends the thread that reads it
+        // when it rests, with an error.
+        log.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         gate.refusals(crate::refused::Log::of(log.into())).unwrap();
         let tcp = v4(6, [1, 1, 1, 1], 0, 0, &ports(22));
         let udp = v4(17, [9, 9, 9, 9], 0, 0, &ports(123));
@@ -1214,6 +1264,7 @@ mod tests {
             let addr = addr.parse().unwrap();
             assert_eq!(up(&opener), Up::Refused { addr, packet });
         }
+        crate::opener::tests::alone(&gate);
     }
 
     #[test]
@@ -1234,7 +1285,7 @@ mod tests {
         let (found, looks) = look(&accepted);
         assert_eq!(found, Hello::Absent);
         assert!(looks <= MAX_LOOKS, "{looks}");
-        assert!(started.elapsed() <= HELLO_WAIT + Duration::from_secs(1));
+        assert!(started.elapsed() <= GATE_HELLO_WAIT + Duration::from_secs(1));
         drop(writer.join().unwrap());
     }
 
@@ -1272,7 +1323,8 @@ mod tests {
         let now = Instant::now();
         lock(&gate.connections).insert(1, Held::Waiting(accepted, now, true));
         lock(&gate.connections).insert(2, Held::Looking(now, true));
-        lock(&gate.connections).insert(3, Held::Waiting(looked_at, now + CONNECTION_AGE, true));
+        lock(&gate.connections)
+            .insert(3, Held::Waiting(looked_at, now + GATE_CONNECTION_AGE, true));
         let question = dns::parse_question(&dns::tests::question(1, &[b"a", b"test"], dns::A));
         let from: SocketAddr = "127.0.0.1:9".parse().unwrap();
         lock(&gate.questions).insert(
@@ -1284,10 +1336,10 @@ mod tests {
                 since: now,
             },
         );
-        gate.sweep(now + QUESTION_AGE - Duration::from_secs(1));
+        gate.sweep(now + GATE_QUESTION_AGE - Duration::from_secs(1));
         assert_eq!(lock(&gate.connections).len(), 3);
         assert_eq!(lock(&gate.questions).len(), 1);
-        gate.sweep(now + CONNECTION_AGE);
+        gate.sweep(now + GATE_CONNECTION_AGE);
         // The old connection is reset, the look ends in a reset, and the
         // young connection stays.
         assert!(lock(&gate.questions).is_empty());
@@ -1927,6 +1979,7 @@ mod tests {
     /// Passes each record between a gate and an opener. The gate of a test
     /// binds an address of loopback for the far end of a flow, which no
     /// allowance reaches. The opener reads the address of the host there.
+    /// An end of the opener is an end of the gate's records.
     fn between(gate: Chan, opener: Chan) {
         let (gate, opener) = (Arc::new(gate), Arc::new(opener));
         let (up, down) = (Arc::clone(&opener), Arc::clone(&gate));
@@ -1946,6 +1999,7 @@ mod tests {
             while let Ok(Some((len, _))) = opener.recv_big(&mut buf) {
                 down.send(&buf[..len]).unwrap();
             }
+            let _ = socket2::SockRef::from(&*down).shutdown(std::net::Shutdown::Both);
         });
     }
 

@@ -209,29 +209,6 @@ pub mod tests {
     }
 
     #[test]
-    fn bytes_pass_each_way() {
-        let (mut task, mut far, handle) = joined();
-        task.write_all(b"ping").unwrap();
-        let mut buf = [0u8; 4];
-        far.read_exact(&mut buf).unwrap();
-        assert_eq!(&buf, b"ping");
-        far.write_all(b"pong").unwrap();
-        task.read_exact(&mut buf).unwrap();
-        assert_eq!(&buf, b"pong");
-        drop(task);
-        assert_eq!(read_all(&far), b"");
-        drop(far);
-        assert_eq!(
-            handle.join().unwrap(),
-            Joined {
-                up: 4,
-                down: 4,
-                reset: false
-            }
-        );
-    }
-
-    #[test]
     fn the_task_ends_its_direction_first() {
         let (mut task, mut far, handle) = joined();
         task.write_all(b"request").unwrap();

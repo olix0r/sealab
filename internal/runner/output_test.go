@@ -66,9 +66,8 @@ func sequence(from, n int64) []byte {
 	return b
 }
 
-// The unit of an attached task with tethers appends to no file: the Runner
-// writes the result. A detached one has its file from sealab-tether. Both have
-// the file first, empty, and run the stop commands under systemd-cat.
+// The file of a task's result is there, empty, before sealab-tether writes it,
+// and the stop command runs under systemd-cat.
 func TestStartMakesAnEmptyOutputFileAndStopRunsUnderSystemdCat(t *testing.T) {
 	r, h, f, out := outputRunner(t, 0)
 	r.SystemdCat, r.SealabTether = "/usr/bin/systemd-cat", "/opt/sealab-tether"

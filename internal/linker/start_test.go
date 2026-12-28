@@ -268,6 +268,7 @@ func TestTheServicesGiveTheirNumbers(t *testing.T) {
 	for _, e := range task.Endpoints {
 		switch e.Name {
 		case "Spawn":
+			want("env of Spawn", e.InputSchema.Properties["env"].Description, fmt.Sprintf("At most %d variables, of at most %d bytes", maxEnv, maxEnvBytes))
 			want("label", e.InputSchema.Properties["label"].Description, fmt.Sprintf("at most %d bytes", maxNamePart))
 			want("workdir", e.InputSchema.Properties["workdir"].Description, runner.WorkdirRule)
 		case "Wait":

@@ -2,8 +2,10 @@ package linker
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -672,4 +674,76 @@ func TestABindMovesToAPathOfTheSameStoppedDaemon(t *testing.T) {
 	f.taskIn(t, "team")
 	refused(t, root, `{"realm":"team","bind":{"/p":"/set/s"}}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"team","bind":{"/p":"/set/q"}}`)
+}
+
+// A Bind whose limits the Runner refuses does not take, and it holds back no
+// later Bind that changes a limit of the realm.
+func TestABindWhoseLimitsFailHoldsBackNoLaterOne(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"r"}`)
+	setLimitErr := func(err error) {
+		fr.mu.Lock()
+		defer fr.mu.Unlock()
+		fr.limitErr = err
+	}
+	setLimitErr(errors.New("no slice"))
+	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"r","cpu_max":2500}`); a.status == http.StatusOK {
+		t.Fatalf("the Bind answers %d %s, want a failure", a.status, a.body)
+	}
+	setLimitErr(nil)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"r","cpu_max":2500}`)
+}
+
+// A Bind sets its limits with no lock held. What another Bind sets in that time
+// stays.
+func TestABindKeepsWhatAnotherBindSetsWhileItSetsItsLimits(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"r"}`)
+	var once sync.Once
+	fr.onLimit = func(runner.LimitInput) {
+		once.Do(func() { callOK(t, root, realmSvc+"/Bind", `{"realm":"r","env":{"A":"b"}}`) })
+	}
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"r","cpu_max":2500}`)
+	if env, _ := showOf(t, root, "r")["env"].(map[string]any); env["A"] != "b" {
+		t.Errorf("Show gives the env %v, want A=b", env)
+	}
+}
+
+// The log of the names that a task binds in its own realm names the realm.
+func TestTheLogOfABindOfTheCallersRealmNamesTheRealm(t *testing.T) {
+	log := &lockedBuffer{}
+	l, dir := newTestLinker(t, newFakeRunner(), logTo(log))
+	root := rootCaller(l)
+	id := newNamed(t, root, `{"name":"r","bind":["`+RealmService+`"]}`)
+	newNamed(t, root, `{"name":"r/below","bind":["`+RealmService+`"]}`)
+	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"r","image":"img"}`)))
+	callOK(t, task, realmSvc+"/Bind", `{"bind":{"low":"./below"}}`)
+	lines := logLines(t, log, "names bound")
+	if len(lines) != 1 || lines[0]["realm"] != id || lines[0]["name"] != "r" {
+		t.Errorf("the log lines are %v, want one with the realm %s of the name r", lines, id)
+	}
+}
+
+// The answer of a Bind that cannot be recorded gives no cause, so the log gives
+// the realm and the cause.
+func TestABindThatCannotBeRecordedLogsTheCause(t *testing.T) {
+	log, store := &lockedBuffer{}, &refusing{ops: []string{"write"}}
+	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
+		logTo(log)(c)
+		store.config(c)
+	})
+	root := rootCaller(l)
+	id := newNamed(t, root, `{"name":"r"}`)
+	store.on.Store(true)
+	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"r","env":{"A":"b"}}`); a.status == http.StatusOK {
+		t.Fatalf("the Bind answers %d %s, want a failure", a.status, a.body)
+	}
+	lines := logLines(t, log, "a Bind cannot be recorded")
+	if len(lines) != 1 || lines[0]["realm"] != id || lines[0]["error"] == nil {
+		t.Errorf("the log lines are %v, want one with the realm %s and the error", lines, id)
+	}
 }

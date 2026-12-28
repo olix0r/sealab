@@ -374,7 +374,7 @@ func below(all []*child, x *child, part string) *child {
 // servers returns the daemon that the tree has for name in the realm x: a live
 // one when a daemon or a task serves the name there, and else a stopped one for
 // a stopped daemon. With starting, a daemon that is starting counts. A daemon
-// or a task that a restore held is stopped. The caller holds l.mu.
+// or a task that is held is stopped. The caller holds l.mu.
 func servers(all []*child, launching map[*child]bool, x *child, name string, starting bool) []paths.Daemon {
 	found, live := false, false
 	for _, d := range all {

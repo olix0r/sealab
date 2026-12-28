@@ -16,16 +16,13 @@ import (
 )
 
 // The log of a task, and the facts of its tethers, are each a file that
-// sealab-tether writes: the program of a task of one unit writes it itself
-// (seat.go, run.go), and the logger of a task of an earlier Runner appends to
-// it. The log of a task of seat.go is also the standard error of its unit, so
-// podman appends to it too. The size of the file is the count of the bytes that it took.
-// sealab-tether frees whole blocks before the last LogKeep bytes, so the kept
-// bytes stand at their own places, and SEEK_DATA finds the first of them. To
-// read the bytes, the Runner needs the file alone: its path,
-// its size and its first kept byte. A follow also asks systemd for the
-// logger's unit, to learn whether the log can still grow; a task of one unit
-// has none.
+// sealab-tether writes (seat.go). The file of the log is also the standard
+// error of the task's unit, so podman appends to it too. The size of the file
+// is the count of the bytes that it took. sealab-tether frees whole blocks
+// before the last LogKeep bytes, so the kept bytes stand at their own places,
+// and SEEK_DATA finds the first of them. To read the bytes, the Runner needs
+// the file alone: its path, its size and its first kept byte. The log is whole
+// when the task has ended, so a follow asks only that.
 
 const (
 	// LogKeep is the number of bytes of each log that the host keeps.
@@ -66,9 +63,8 @@ func (o *outputs) logNames(id string) []string {
 
 // logFile is one log of a task.
 type logFile struct {
-	// unit is the logger that writes the file at path. path is "" for a
-	// Runner with no directory.
-	unit, path string
+	// path is "" for a Runner with no directory.
+	path string
 	// head is a first line of the file that is no part of the log, or "".
 	head string
 }
@@ -77,10 +73,10 @@ type logFile struct {
 // error of its processes, or the facts of its tethers. sealab-tether says the
 // line "ready" first, which is no fact.
 func (r *Runner) logOf(id, stream string) logFile {
-	l := logFile{unit: r.names.logger(id)}
+	var l logFile
 	l.path, _ = r.outputs().logPath(id, stream)
 	if stream == StreamTether {
-		l.unit, l.head = r.names.tetherLogger(id), "ready\n"
+		l.head = "ready\n"
 	}
 	return l
 }
@@ -202,36 +198,12 @@ func lastLines(b []byte, n int64) []byte {
 	return b[end+1:]
 }
 
-// logGrows returns the one question that a follow of a log asks: whether the
-// log that the logger unit writes can still grow. It can until the task has
-// ended and the unit no longer runs. The logger ends by itself, when its pipe
-// has no writer left, so the question has no time bound. A task of one unit has
-// no logger: no unit of the name is listed, and its log is whole when its own
-// unit has ended.
-func (r *Runner) logGrows(ctx context.Context, end *ending, unit string) func() (bool, error) {
-	return func() (bool, error) {
-		ended, err := end.ended()
-		if err != nil || !ended {
-			return true, err
-		}
-		units, err := r.Manager.List(ctx, unit)
-		if err != nil {
-			return false, err
-		}
-		for _, u := range units {
-			if u.Active != "inactive" && u.Active != "failed" {
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-}
-
 // followLog writes to w each byte of the log from off, as the file grows, until
-// grows says that it cannot, or ctx ends. f is the open file, or nil while the
-// log has none; followLog closes it. A follow whose offset is below the first
-// kept byte jumps to it.
-func (a *answer) followLog(ctx context.Context, w http.ResponseWriter, l logFile, f *os.File, off int64, grows func() (bool, error)) error {
+// ended says that the task has ended and the follow has read the file to its
+// size, or until ctx ends. f is the open file, or nil while the log has none;
+// followLog closes it. A follow whose offset is below the first kept byte jumps
+// to it.
+func (a *answer) followLog(ctx context.Context, w http.ResponseWriter, l logFile, f *os.File, off int64, ended func() (bool, error)) error {
 	defer func() {
 		if f != nil {
 			f.Close()
@@ -284,15 +256,15 @@ func (a *answer) followLog(ctx context.Context, w http.ResponseWriter, l logFile
 				continue
 			}
 		}
-		// grows said that the log was whole before this last look.
+		// The task had ended before this last look.
 		if over {
 			return nil
 		}
-		more, err := grows()
-		if err != nil {
+		var err error
+		if over, err = ended(); err != nil {
 			return err
 		}
-		if over = !more; over {
+		if over {
 			continue
 		}
 		select {

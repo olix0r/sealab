@@ -281,6 +281,7 @@ func (f *fakeRunner) CheckTethers(_ context.Context, texts []string) error {
 }
 
 // Make makes a realm with no run, which List gives as open, as the Runner
+// does. It refuses a realm below one that it does not hold, as the Runner
 // does.
 func (f *fakeRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {
 	f.mu.Lock()
@@ -295,6 +296,11 @@ func (f *fakeRunner) Make(_ context.Context, scope service.RealmPath, in runner.
 	f.makes = append(f.makes, in)
 	if f.makeErr != nil {
 		return f.makeErr
+	}
+	for q, ok := scope, !scope.IsRoot(); ok; q, ok = q.Parent() {
+		if a, has := f.runs[q.Last()]; !q.IsRoot() && (!has || a.err != nil) {
+			return service.Errorf(service.NotFound, "the caller's realm is not live")
+		}
 	}
 	if f.refused[in.ID] {
 		return service.Errorf(service.InvalidArgument, "the fake refuses to make %s", in.ID)

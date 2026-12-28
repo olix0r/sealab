@@ -126,6 +126,7 @@ pub fn read(socket: &Socket) -> io::Result<(Proto, SocketAddr)> {
 pub mod tests {
     use super::*;
     use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::time::{Duration, Instant};
 
     fn set(text: &str) -> Set {
         Set::parse(text).unwrap()
@@ -139,6 +140,21 @@ pub mod tests {
             if UdpSocket::bind(("0.0.0.0", port)).is_ok() {
                 return port;
             }
+        }
+    }
+
+    /// Runs `take` until it passes, and gives what it binds. Other tests of
+    /// this binary start processes, and a child holds a copy of each open
+    /// socket until its `exec`. So a port can stay in use for a moment after
+    /// the drop of its socket.
+    fn released<T, E: std::fmt::Debug>(mut take: impl FnMut() -> Result<T, E>) -> T {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            match take() {
+                Ok(taken) => return taken,
+                Err(error) => assert!(Instant::now() < end, "{error:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -156,10 +172,9 @@ pub mod tests {
     #[test]
     fn a_claim_holds_each_address_of_the_host() {
         let port = free_port();
-        let claims = claim(&set(&format!(
-            "in tcp {port} from host; in udp {port} from host; in tcp {port} from public"
-        )))
-        .unwrap();
+        let text =
+            format!("in tcp {port} from host; in udp {port} from host; in tcp {port} from public");
+        let claims = released(|| claim(&set(&text)));
         // One claim for each protocol, on one address of each family.
         assert!(claims.0.len() == 2 || claims.0.len() == 4);
         let mut found = Vec::new();
@@ -184,20 +199,20 @@ pub mod tests {
             format!("in tcp {port} from host"),
             format!("in udp {port} from public"),
         ] {
-            let first = claim(&set(&text)).unwrap();
+            let first = released(|| claim(&set(&text)));
             let error = claim(&set(&text)).err().expect("a second claim passes");
             assert!(error.contains(&format!("port {port} ")), "{error}");
             assert!(error.contains("in use"), "{error}");
             // The other protocol of the same number is another port.
             drop(first);
-            assert!(claim(&set(&text)).is_ok());
+            released(|| claim(&set(&text)));
         }
         // A program of the host that holds the port refuses the claim too,
         // on one address of the host alone.
-        let held = UdpSocket::bind(("127.0.0.1", port)).unwrap();
+        let held = released(|| UdpSocket::bind(("127.0.0.1", port)));
         assert!(claim(&set(&format!("in udp {port} from host"))).is_err());
         drop(held);
-        let held = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let held = released(|| TcpListener::bind(("127.0.0.1", port)));
         assert!(claim(&set(&format!("in tcp {port} from host"))).is_err());
         drop(held);
     }
@@ -210,7 +225,7 @@ pub mod tests {
         // bound without the option, and that bind fails.
         let port = free_port();
         let text = format!("in udp {port} from host");
-        let first = claim(&set(&text)).unwrap();
+        let first = released(|| claim(&set(&text)));
         let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
         for claimed in &first.0 {
             claimed.set_reuse_port(true).unwrap();

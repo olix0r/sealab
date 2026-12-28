@@ -126,7 +126,8 @@ func TestASpawnOfAFullNameIsRefusedAndNamesTheImages(t *testing.T) {
 // A refusal of a long full name quotes a cut of the name, says so, and still
 // ends with the sorted list of the words, below the cut of WriteError: the
 // complete list of a realm with the most images of 20 bytes, and with words of
-// the longest form as many as fit and the count of the rest.
+// the longest form as many as fit and the count of the rest. NewDaemon
+// refuses as Spawn does.
 func TestASpawnOfALongNameIsRefusedWithTheList(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
@@ -144,18 +145,25 @@ func TestASpawnOfALongNameIsRefusedWithTheList(t *testing.T) {
 		if size == maxNamePart {
 			list = strings.Join(words[:31], ", ") + " and 33 more"
 		}
-		// Control characters are the widest once quoted.
-		for _, name := range []string{"localhost/" + strings.Repeat("a", 4000), strings.Repeat("\x00", 4000), strings.Repeat("é", 2000)} {
-			req, _ := json.Marshal(map[string]string{"realm": realm, "image": name})
-			a := mustCall(t, root, "POST", taskSvc+"/Spawn", string(req))
-			wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-			var e service.Error
-			json.Unmarshal(a.body, &e)
-			if want := "; its images: " + list; !strings.HasSuffix(e.Message, want) {
-				t.Fatalf("the message ends %q, want the suffix %q", e.Message[max(0, len(e.Message)-80):], want)
-			}
-			if !strings.Contains(e.Message, "cut") {
-				t.Fatalf("the message does not say that the name was cut: %q", e.Message[:200])
+		// Control characters are the widest once quoted, byte for byte, and
+		// U+E0001 is the widest character: it is four bytes, and ten quoted.
+		for _, name := range []string{"localhost/" + strings.Repeat("a", 4000), strings.Repeat("\x00", 4000), strings.Repeat("é", 2000), strings.Repeat("\U000e0001", 256)} {
+			for _, endpoint := range []string{"Spawn", "NewDaemon"} {
+				in := map[string]string{"realm": realm, "image": name}
+				if endpoint == "NewDaemon" {
+					in["name"] = "d"
+				}
+				req, _ := json.Marshal(in)
+				a := mustCall(t, root, "POST", taskSvc+"/"+endpoint, string(req))
+				wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+				var e service.Error
+				json.Unmarshal(a.body, &e)
+				if want := "; its images: " + list; !strings.HasSuffix(e.Message, want) {
+					t.Fatalf("the message ends %q, want the suffix %q", e.Message[max(0, len(e.Message)-80):], want)
+				}
+				if !strings.Contains(e.Message, "cut") {
+					t.Fatalf("the message does not say that the name was cut: %q", e.Message[:200])
+				}
 			}
 		}
 	}
@@ -355,4 +363,29 @@ func TestASpawnFromATaskReadsTheImagesOfTheTargetRealm(t *testing.T) {
 	a := mustCall(t, inside, "POST", taskSvc+"/Spawn", `{"realm":"sub","image":"c"}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 	wantMessage(t, a, "the realm holds no image c; its images: a")
+}
+
+// The refusal of a daemon's word that the realm lacks ends as that of Spawn:
+// with as many words as fit and the count of the rest, below the cut of
+// WriteError.
+func TestANewDaemonOfAMissingImageIsRefusedWithAWholeList(t *testing.T) {
+	l, _ := newTestLinker(t, newFakeRunner(), nil)
+	root := rootCaller(l)
+	words := make([]string, maxImages)
+	images := map[string]string{}
+	for i := range words {
+		words[i] = fmt.Sprintf("w%02d", i) + strings.Repeat("x", maxNamePart-3)
+		images[words[i]] = "img"
+	}
+	body, _ := json.Marshal(map[string]any{"name": "wide", "images": images})
+	newNamed(t, root, string(body))
+	list := strings.Join(words[:31], ", ") + " and 33 more"
+	a := mustCall(t, root, "POST", taskSvc+"/NewDaemon", `{"realm":"wide","name":"d","image":"nope"}`)
+	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
+	wantMessage(t, a, "the realm holds no image nope; its images: "+list)
+	a = mustCall(t, root, "POST", taskSvc+"/NewDaemon", `{"realm":"wide","name":"d","image":"`+strings.Repeat("A", 4000)+`"}`)
+	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+	if want := "; its images: " + list; !strings.HasSuffix(messageOf(a), want) {
+		t.Fatalf("the message ends %q, want the suffix %q", messageOf(a)[max(0, len(messageOf(a))-80):], want)
+	}
 }

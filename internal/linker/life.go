@@ -862,7 +862,7 @@ func (l *Linker) beginCloseWith(c *child, reason string, mustRecord bool, end *r
 	// succeed, so the Linker never served it, and the caller's span of the
 	// Run or Spawn states the failure.
 	var lives []callSpan
-	now := time.Now()
+	now := l.clock.Now()
 	take := func(d *child, end *runner.Task) {
 		if d.isTask() && !d.ended && l.realms[d.id] == d {
 			if end == nil {

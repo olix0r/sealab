@@ -82,7 +82,7 @@ holds "$r.images == {dev: \"dev\"}"
 holds "$r.tethers == {\"/net/crates\": \"/net/crates\"}"
 holds "$r.volumes == [\"src.demo:src\", \"trace/demo:trace\"]"
 holds "$r.workdir == \"/vol/src\""
-holds "$r.memory_max == 8589934592 and $r.processes_max == 1024 and $r.cpu_max == 8000"
+holds "$r.memory_max == 17179869184 and $r.processes_max == 1024 and $r.cpu_max == 8000"
 # The variables of telemetry are those that the driver gives a worker.
 telemetry=$(grep -F 'these twelve variables' "$driver" | sed 's/.*these twelve variables//; s/The last one is for.*//' |
   grep -oE '`[A-Z_]+=[^`]+`' | tr -d '`')
