@@ -135,14 +135,20 @@ let
     if mode == "count":
         road, n = args[0], int(args[1])
         ready(road)
-        before, delays = total(), []
+        delays = []
         for i in range(n):
+            seen = total()
             call(road).read()
             end = time.monotonic()
-            while total() < before + i + 1 and time.monotonic() - end < 10:
+            # A call with no row after 10 s is lost: its wait is no delay.
+            while time.monotonic() - end < 10:
+                if total() > seen:
+                    delays.append((time.monotonic() - end) * 1000)
+                    break
                 time.sleep(0.01)
-            delays.append((time.monotonic() - end) * 1000)
-        print("delay to the row, ms: median %.1f worst %.1f of %d" % (statistics.median(delays), max(delays), n))
+        print("lost: %d of %d calls have no row after 10 s" % (n - len(delays), n))
+        if delays:
+            print("delay to the row, ms: median %.1f worst %.1f of %d" % (statistics.median(delays), max(delays), len(delays)))
         print("rows:", json.dumps([{k: v for k, v in row.items() if k not in ("first", "last", "path")} for row in rows()]))
     elif mode == "latency":
         n = int(args[0])
@@ -348,6 +354,17 @@ pkgs.testers.runNixOSTest {
             done = [l for l in sealab(f"task output --realm work {id}").splitlines() if l.startswith("done")]
             measure("5 cpu", f"run {turn} {road}: {spent}; {done[0]}")
             sealab(f"task stop --realm work {id}")
+
+    with subtest("7: a restart of the Linker under sealab service call"):
+        body = {"model": "stand-in-1", "max_tokens": 8, "stream": True, "messages": [{"role": "user", "content": "seconds=25"}]}
+        id = detached("sealab service call model/Messages " + shlex.quote(json.dumps(body)))
+        host.wait_until_succeeds("su - sealab -c " + shlex.quote(ENV + f"sealab task output --realm work {id} | grep -q content_block_delta"), timeout=60)
+        time.sleep(5)
+        sh("systemctl --user restart sealab-linker.service")
+        sealab(f"task wait --realm work --for 3m {id} || true")
+        out = sealab(f"task output --realm work {id} 2>&1 || true")
+        whole = "event: message_stop" in out
+        measure("7 service call", "whole" if whole else "cut:\n" + out[-2000:])
 
     with subtest("what the units said"):
         measure("journal", sh("journalctl --user -u sealab-linker.service -o cat | grep -iE 'tether|connection|first line' | tail -20 || true"))

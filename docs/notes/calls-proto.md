@@ -75,6 +75,7 @@ The road `branch` is the call on the socket of the name.
 | 4 | From connect to the first byte, 100 calls, median and worst | not measured | not measured |
 | 5 | Processor time of the Linker, the tether and the service for 1 GB | not measured | not measured |
 | 6 | Memory and threads of the seat with 0, 10 and 100 names | not measured | not measured |
+| 7 | A stream of 25 s by `sealab service call` in a task, under a restart of the Linker: whole or cut | none | not measured |
 
 Measure 2 should show this.
 By the relay, the Linker states a span of the call, with the facts from the trailer.
@@ -82,6 +83,8 @@ By the tether, the Linker states a span of the connection, and the service state
 `view service` counts the spans of the speaker `system`, so it should show a connection and no call for the new road.
 
 Measure 1 counts the rows of one task with one road at a time.
+A call with no row 10 s after its end is lost: the measure counts it as lost, and its wait is no delay.
+Measure 7 takes the road `branch` alone, because the command takes the socket of a name.
 Measures 4 and 5 alternate the two roads and state the number of processors.
 The 1 GB of measure 5 is a flood: the model sends as fast as the task reads.
 Each row of measure 6 on `main` has a Linker without `--calls`.
