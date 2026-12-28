@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -40,7 +41,8 @@ func madeUp(t *testing.T, dir string) input {
 		if name == "sealab-tether" || name == "sealab-bridge" {
 			b.Deps = []dep{{Kind: "crate", Name: "ring", Version: "0.17.0", Sum: "sha256:aa", Dir: filepath.Join(dir, "crate")}}
 		} else {
-			b.Deps = []dep{{Kind: "go", Name: "example.com/mod", Version: "v1.0.0", Sum: "h1:bb", Dir: filepath.Join(dir, "mod")}}
+			b.Deps = []dep{{Kind: "go", Name: "std", Version: "go1.27.4", Sum: "-"},
+				{Kind: "go", Name: "example.com/mod", Version: "v1.0.0", Sum: "h1:bb", Dir: filepath.Join(dir, "mod")}}
 		}
 		in.Binaries = append(in.Binaries, b)
 	}
@@ -115,7 +117,7 @@ func TestTheFilesOfARelease(t *testing.T) {
 		got = append(got, f.Name())
 	}
 	want := []string{
-		"SHA256SUMS", "install.sh", "modules.txt",
+		"SHA256SUMS", "install.sh",
 		"sealab-bridge-v0.1.0-linux-amd64.oci.tar",
 		"sealab-svc-anthropic-v0.1.0-linux-amd64.oci.tar",
 		"sealab-svc-antigravity-v0.1.0-linux-amd64.oci.tar",
@@ -123,6 +125,7 @@ func TestTheFilesOfARelease(t *testing.T) {
 		"sealab-svc-items-v0.1.0-linux-amd64.oci.tar",
 		"sealab-svc-openai-v0.1.0-linux-amd64.oci.tar",
 		"sealab-v0.1.0-linux-amd64.tar.gz",
+		"sealab-v0.1.0.cdx.json",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got the files %q, want %q", got, want)
@@ -168,15 +171,105 @@ func TestTheFilesOfARelease(t *testing.T) {
 	if got := string(read(t, filepath.Join(out, "install.sh"))); got != "file install.sh\n" {
 		t.Errorf("got install.sh %q", got)
 	}
-	modules := string(read(t, filepath.Join(out, "modules.txt")))
-	for _, line := range []string{
-		"sealab go example.com/mod v1.0.0 h1:bb\n",
-		"sealab-bridge crate ring 0.17.0 sha256:aa\n",
-		"sealab-svc-git go example.com/mod v1.0.0 h1:bb\n",
-	} {
-		if !strings.Contains(modules, line) {
-			t.Errorf("modules.txt has no line %q:\n%s", line, modules)
+}
+
+// bom is what a test reads of the list of parts.
+type bom struct {
+	BomFormat, SpecVersion, SerialNumber string
+	Version                              int
+	Metadata                             struct{ Timestamp string }
+	Components                           []struct {
+		Type, Name, Version, Purl string
+		Ref                       string `json:"bom-ref"`
+		Hashes                    []struct{ Alg, Content string }
+		Properties                []struct{ Name, Value string }
+	}
+	Dependencies []struct {
+		Ref       string
+		DependsOn []string
+	}
+}
+
+func parts(t *testing.T, in input) bom {
+	t.Helper()
+	out := t.TempDir()
+	if err := pack(in, out); err != nil {
+		t.Fatal(err)
+	}
+	var b bom
+	if err := json.Unmarshal(read(t, filepath.Join(out, "sealab-"+in.Version+".cdx.json")), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestTheListOfParts(t *testing.T) {
+	in := madeUp(t, t.TempDir())
+	b := parts(t, in)
+	serial := regexp.MustCompile(`^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	if b.BomFormat != "CycloneDX" || b.SpecVersion != "1.6" || b.Version != 1 || !serial.MatchString(b.SerialNumber) {
+		t.Errorf("got the format %q %q, the version %d and the serial number %q", b.BomFormat, b.SpecVersion, b.Version, b.SerialNumber)
+	}
+	if want := in.Time.UTC().Format(time.RFC3339); b.Metadata.Timestamp != want {
+		t.Errorf("got the time %q, want that of the commit, %q", b.Metadata.Timestamp, want)
+	}
+
+	var apps, libraries []string
+	for _, c := range b.Components {
+		switch c.Type {
+		case "application":
+			apps = append(apps, c.Ref)
+			if c.Name != c.Ref || c.Version != "v0.1.0" {
+				t.Errorf("got the program %+v", c)
+			}
+		case "library":
+			if c.Ref != c.Purl {
+				t.Errorf("got the reference %q of %q", c.Ref, c.Purl)
+			}
+			line := c.Name + " " + c.Version + " " + c.Purl
+			for _, h := range c.Hashes {
+				line += " " + h.Alg + "=" + h.Content
+			}
+			for _, p := range c.Properties {
+				line += " " + p.Name + "=" + p.Value
+			}
+			libraries = append(libraries, line)
+		default:
+			t.Errorf("got the type %q of %q", c.Type, c.Name)
 		}
+	}
+	want := slices.Clone(programs)
+	slices.Sort(want)
+	if !slices.Equal(apps, want) {
+		t.Errorf("got the programs %q, want %q", apps, want)
+	}
+	wantLibraries := []string{
+		"ring 0.17.0 pkg:cargo/ring@0.17.0 SHA-256=aa",
+		"example.com/mod v1.0.0 pkg:golang/example.com/mod@v1.0.0 sealab:go:sum=h1:bb",
+		"stdlib 1.27.4 pkg:golang/stdlib@1.27.4",
+	}
+	if !slices.Equal(libraries, wantLibraries) {
+		t.Errorf("got the libraries\n%q\nwant\n%q", libraries, wantLibraries)
+	}
+
+	holds := map[string][]string{}
+	for _, d := range b.Dependencies {
+		holds[d.Ref] = d.DependsOn
+	}
+	for _, name := range programs {
+		want := []string{"pkg:golang/example.com/mod@v1.0.0", "pkg:golang/stdlib@1.27.4"}
+		if name == "sealab-tether" || name == "sealab-bridge" {
+			want = []string{"pkg:cargo/ring@0.17.0"}
+		}
+		if !slices.Equal(holds[name], want) {
+			t.Errorf("%s holds %q, want %q", name, holds[name], want)
+		}
+	}
+
+	// The serial number names this list and no other.
+	in.Binaries[0].Deps[0].Version += "1"
+	if other := parts(t, in); other.SerialNumber == b.SerialNumber {
+		t.Errorf("two lists have the serial number %q", b.SerialNumber)
 	}
 }
 

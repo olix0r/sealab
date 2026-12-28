@@ -205,10 +205,37 @@ func (c checker) crates() ([]crate, error) {
 	return out, nil
 }
 
+// holders reads the list of parts of the release, a file of CycloneDX, and
+// gives for the package URL of each module and crate the binaries that hold it.
+func holders(release map[string][]byte) (map[string][]string, error) {
+	for name, data := range release {
+		if !strings.HasSuffix(name, ".cdx.json") {
+			continue
+		}
+		var bom struct {
+			Dependencies []struct {
+				Ref       string
+				DependsOn []string
+			}
+		}
+		if err := json.Unmarshal(data, &bom); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		out := map[string][]string{}
+		for _, d := range bom.Dependencies {
+			for _, purl := range d.DependsOn {
+				out[purl] = append(out[purl], d.Ref)
+			}
+		}
+		return out, nil
+	}
+	return nil, errors.New("the release has no file *.cdx.json")
+}
+
 // checkRust prints each advisory of a crate of the lock files, and gives those
-// of a vulnerability in a crate that modules says a binary holds. An advisory
+// of a vulnerability in a crate that holds says a binary holds. An advisory
 // that only informs, such as one of a crate with no maintainer, is printed.
-func (c checker) checkRust(modules []byte, w io.Writer) ([]string, error) {
+func (c checker) checkRust(holds map[string][]string, w io.Writer) ([]string, error) {
 	crates, err := c.crates()
 	if err != nil {
 		return nil, err
@@ -262,12 +289,7 @@ func (c checker) checkRust(modules []byte, w io.Writer) ([]string, error) {
 			for _, a := range advisory.Affected {
 				informs = a.Specific.Informational
 			}
-			var in []string
-			for _, line := range strings.Split(string(modules), "\n") {
-				if f := strings.Fields(line); len(f) == 5 && f[1] == "crate" && f[2] == cr.name && f[3] == cr.version {
-					in = append(in, f[0])
-				}
-			}
+			in := holds["pkg:cargo/"+cr.name+"@"+cr.version]
 			where := "in no binary"
 			if in != nil {
 				where = "in " + strings.Join(in, " and ")
@@ -287,9 +309,9 @@ var newestSQLite = regexp.MustCompile(`(?m)^PRODUCT,([0-9.]+),[^,]*sqlite-amalga
 
 // checkSQLite says whether the SQLite of the release is the newest one. A
 // newer release says of no vulnerability, so this ends the check with no error.
-func (c checker) checkSQLite(modules []byte, w io.Writer) {
-	held := " " + sqliteModule + " " + c.sqlite.module + " "
-	if c.sqlite.version == "" || !strings.Contains(string(modules), held) {
+func (c checker) checkSQLite(holds map[string][]string, w io.Writer) {
+	held := "pkg:golang/" + sqliteModule + "@" + c.sqlite.module
+	if c.sqlite.version == "" || holds[held] == nil {
 		fmt.Fprintf(w, "cannot say which SQLite the release holds: run this in the checkout of the release\n")
 		return
 	}
@@ -315,17 +337,21 @@ func (c checker) check(dir string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	holds, err := holders(release)
+	if err != nil {
+		return err
+	}
 	called, err := c.checkGo(release, w)
 	if err != nil {
 		return err
 	}
 	// Of a crate, nothing says what a binary calls: each vulnerability of one
 	// that a binary holds counts.
-	crates, err := c.checkRust(release["modules.txt"], w)
+	crates, err := c.checkRust(holds, w)
 	if err != nil {
 		return err
 	}
-	c.checkSQLite(release["modules.txt"], w)
+	c.checkSQLite(holds, w)
 	if bad := slices.Concat(called, crates); len(bad) != 0 {
 		return fmt.Errorf("vulnerabilities: %s", strings.Join(bad, ", "))
 	}

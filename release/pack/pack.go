@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -228,6 +229,54 @@ func thirdParty(binaries []binary, toolchains []toolchain) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// cyclonedx is the list of the parts of the binaries, a document of CycloneDX
+// 1.6 in JSON. Its serial number is of its content, so two builds of one commit
+// give the same bytes.
+func cyclonedx(binaries []binary, version string, when time.Time) []byte {
+	libraries := map[string]map[string]any{}
+	var components, dependencies []any
+	for _, b := range binaries {
+		components = append(components, map[string]any{"type": "application", "bom-ref": b.Name, "name": b.Name, "version": version})
+		holds := []string{}
+		for _, d := range b.Deps {
+			kind, name, v := "cargo", d.Name, d.Version
+			if d.Kind == "go" {
+				kind = "golang"
+				// Go's own library has the name that scanners know.
+				if name == "std" {
+					name, v = "stdlib", strings.TrimPrefix(v, "go")
+				}
+			}
+			purl := "pkg:" + kind + "/" + name + "@" + v
+			holds = append(holds, purl)
+			library := map[string]any{"type": "library", "bom-ref": purl, "name": name, "version": v, "purl": purl}
+			if sum, ok := strings.CutPrefix(d.Sum, "sha256:"); ok && sum != "" {
+				library["hashes"] = []any{map[string]string{"alg": "SHA-256", "content": sum}}
+			}
+			// The sum of a Go module is a hash of its tree, and none of CycloneDX.
+			if strings.HasPrefix(d.Sum, "h1:") {
+				library["properties"] = []any{map[string]string{"name": "sealab:go:sum", "value": d.Sum}}
+			}
+			libraries[purl] = library
+		}
+		slices.Sort(holds)
+		dependencies = append(dependencies, map[string]any{"ref": b.Name, "dependsOn": slices.Compact(holds)})
+	}
+	for _, purl := range slices.Sorted(maps.Keys(libraries)) {
+		components = append(components, libraries[purl])
+	}
+	doc := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+		"metadata":   map[string]any{"timestamp": when.UTC().Format(time.RFC3339)},
+		"components": components, "dependencies": dependencies}
+	data, _ := json.Marshal(doc)
+	sum := sha256.Sum256(data)
+	// A UUID of version 8 holds what its maker chooses.
+	sum[6], sum[8] = sum[6]&0x0f|0x80, sum[8]&0x3f|0x80
+	doc["serialNumber"] = fmt.Sprintf("urn:uuid:%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+	data, _ = json.MarshalIndent(doc, "", "  ")
+	return append(data, '\n')
+}
+
 // pack writes the files of the release into out. It writes none when it fails to
 // make one.
 func pack(in input, out string) error {
@@ -240,12 +289,8 @@ func pack(in input, out string) error {
 		return data
 	}
 	programData := map[string][]byte{}
-	var modules bytes.Buffer
 	for _, b := range binaries {
 		programData[b.Name] = read(b.Path)
-		for _, d := range b.Deps {
-			fmt.Fprintf(&modules, "%s %s %s %s %s\n", b.Name, d.Kind, d.Name, d.Version, d.Sum)
-		}
 	}
 	for _, name := range programs {
 		if _, ok := programData[name]; !ok {
@@ -313,8 +358,8 @@ func pack(in input, out string) error {
 			alone("sealab-svc-git"),
 			static("UNLICENSE", 0o644, "UNLICENSE"),
 		}),
-		"modules.txt": modules.Bytes(),
-		"install.sh":  read(in.Files["install.sh"]),
+		"sealab-" + in.Version + ".cdx.json": cyclonedx(binaries, in.Version, in.Time),
+		"install.sh":                         read(in.Files["install.sh"]),
 	}
 	for _, name := range []string{"sealab-svc-anthropic", "sealab-svc-openai", "sealab-svc-antigravity", "sealab-svc-items"} {
 		release[name+suffix+".oci.tar"] = image(name, "", alone(name))

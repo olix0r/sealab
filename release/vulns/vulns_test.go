@@ -69,8 +69,9 @@ func releaseOf(t *testing.T, mark map[string]string) string {
 			"share/sealab/v1/telemetry.oci.tar": image("sealab-svc-telemetry"),
 		})),
 		"sealab-svc-git-v1-linux-amd64.tar.gz": gzipped(tarball(t, map[string][]byte{"sealab-svc-git": program("sealab-svc-git")})),
-		"modules.txt": []byte("sealab-tether crate libc 0.2.0 sha256:11\n" +
-			"sealab-svc-telemetry go github.com/mattn/go-sqlite3 v1.0.0 h1:x\n"),
+		"sealab-v1.cdx.json": []byte(`{"dependencies":[
+			{"ref":"sealab-tether","dependsOn":["pkg:cargo/libc@0.2.0"]},
+			{"ref":"sealab-svc-telemetry","dependsOn":["pkg:golang/github.com/mattn/go-sqlite3@v1.0.0"]}]}`),
 	}
 	for _, name := range []string{"sealab-svc-anthropic", "sealab-svc-openai", "sealab-svc-antigravity", "sealab-svc-items"} {
 		files[name+"-v1-linux-amd64.oci.tar"] = image(name)
@@ -202,6 +203,21 @@ func TestCheckFailsForWhatABinaryCalls(t *testing.T) {
 	}
 }
 
+// dropSum takes from SHA256SUMS each line that holds word.
+func dropSum(dir, word string) error {
+	sums, err := os.ReadFile(dir + "/SHA256SUMS")
+	if err != nil {
+		return err
+	}
+	var kept []string
+	for _, line := range strings.SplitAfter(string(sums), "\n") {
+		if !strings.Contains(line, word) {
+			kept = append(kept, line)
+		}
+	}
+	return os.WriteFile(dir+"/SHA256SUMS", []byte(strings.Join(kept, "")), 0o644)
+}
+
 // A release that lacks a binary, or whose file is not that of the sums, is not
 // the release that was checked.
 func TestCheckRefusesAnotherRelease(t *testing.T) {
@@ -209,19 +225,12 @@ func TestCheckRefusesAnotherRelease(t *testing.T) {
 		change func(dir string) error
 		want   string
 	}{
-		"a changed file": {func(dir string) error { return os.WriteFile(dir+"/modules.txt", nil, 0o644) }, "modules.txt is not the file of SHA256SUMS"},
+		"a changed file": {func(dir string) error { return os.WriteFile(dir+"/sealab-v1.cdx.json", nil, 0o644) }, "sealab-v1.cdx.json is not the file of SHA256SUMS"},
+		"no list of parts": {func(dir string) error {
+			return dropSum(dir, "cdx.json")
+		}, "no file *.cdx.json"},
 		"a missing binary": {func(dir string) error {
-			sums, err := os.ReadFile(dir + "/SHA256SUMS")
-			if err != nil {
-				return err
-			}
-			var kept []string
-			for _, line := range strings.SplitAfter(string(sums), "\n") {
-				if !strings.Contains(line, "items") {
-					kept = append(kept, line)
-				}
-			}
-			return os.WriteFile(dir+"/SHA256SUMS", []byte(strings.Join(kept, "")), 0o644)
+			return dropSum(dir, "items")
 		}, "no Go binary sealab-svc-items"},
 	} {
 		dir := releaseOf(t, nil)

@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-27: a release has its list of parts in CycloneDX
+
+### New
+
+The file `sealab-VERSION.cdx.json` of a release lists each program with its modules or crates, in the format CycloneDX 1.6, which scanners read.
+
+### Do
+
+A program that read `modules.txt` reads `sealab-VERSION.cdx.json`.
+
+### Stop using
+
+The file `modules.txt`, which a release no longer has.
+
 ## 2026-12-27: the flake builds `sealab-dev`, the image for work on sealab
 
 ### New

@@ -31,7 +31,7 @@ Two runs of one commit, in one build of the image, are meant to give the same `S
 | `sealab-VERSION-linux-amd64.tar.gz` | `bin/sealab`, `bin/sealab-tether`, `bin/sealab-bridge`, `share/sealab/VERSION/sealab.oci.tar`, `share/sealab/VERSION/telemetry.oci.tar`, and the licenses in `share/doc/sealab/` |
 | `sealab-svc-anthropic-VERSION-linux-amd64.oci.tar`, `sealab-svc-openai-VERSION-linux-amd64.oci.tar`, `sealab-svc-antigravity-VERSION-linux-amd64.oci.tar`, `sealab-svc-items-VERSION-linux-amd64.oci.tar`, `sealab-bridge-VERSION-linux-amd64.oci.tar` | one image each |
 | `sealab-svc-git-VERSION-linux-amd64.tar.gz` | `sealab-svc-git` and its licenses |
-| `modules.txt` | each binary with its modules or crates, their versions and sums |
+| `sealab-VERSION.cdx.json` | the list of parts, in the format CycloneDX 1.6: each binary with its modules or crates, their versions and sums |
 | `install.sh` | the copy of `site/install.sh` |
 | `SHA256SUMS` | the sum of each file above |
 
