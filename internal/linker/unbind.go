@@ -555,7 +555,8 @@ func heldName(owner, b *child, r record) string {
 // checkHeldRealmsLocked refuses a change of x, or of the root for a nil x,
 // that takes away a word of t, a volume of volumes, a tether, a bind or an
 // attribute that a held realm directly below takes: the realm would not
-// restore after it. before and after are the tethers of x. had and next are
+// restore after it. It refuses too one that takes away a word of t that a held
+// daemon or task at or below x names. before and after are the tethers of x. had and next are
 // the held sets of x before and after, for the binds and the attributes. They
 // are nil for an unbind, which takes no attribute and reads the binds of held
 // realms in lostBelow, and for the root, whose names go all the same and which
@@ -577,11 +578,42 @@ func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, b
 			holders = append(holders, heldName(x, b, r)+" "+strings.Join(holds, " "))
 		}
 	}
+	for _, s := range l.heldServers {
+		// A realm that went since takes its daemons and tasks with it.
+		if l.realms[s.realm.id] != s.realm || s.realm.closing {
+			continue
+		}
+		var holds []string
+		for _, word := range namedWords(&child{parent: s.realm, rec: s.rec}, x, t) {
+			holds = append(holds, "--"+word)
+		}
+		if len(holds) > 0 {
+			holders = append(holders, heldServerName(s, b)+" "+strings.Join(holds, " "))
+		}
+	}
 	if len(holders) == 0 {
 		return nil
 	}
 	slices.Sort(holders)
-	return service.Errorf(service.InvalidArgument, "a held realm below would lose what it holds through the realm above, and no unbind reaches it: %s", strings.Join(holders, "; "))
+	return service.Errorf(service.InvalidArgument, "a held realm, daemon or task below would lose what it holds through the realm above, and no unbind reaches it: %s", strings.Join(holders, "; "))
+}
+
+// heldServerName writes the held daemon or task of s as the base b writes its
+// realm. A daemon whose name is no name is written by its id.
+func heldServerName(s heldServer, b *child) string {
+	in := " in the realm " + s.realm.nameFrom(b)
+	if s.rec.IsDaemon {
+		name := s.rec.Name
+		if !validNamePart(name) {
+			name = s.rec.ID
+		}
+		return "the daemon " + name + in
+	}
+	var label string
+	if s.rec.Label != nil && *s.rec.Label != "" {
+		label = " (label " + *s.rec.Label + ")"
+	}
+	return "the task " + s.rec.ID + label + in
 }
 
 // takesNames returns what the record r of a realm directly below takes of the
@@ -643,17 +675,18 @@ func wordThrough(r, x *child, word string, of func(record) map[string]string) st
 	return word
 }
 
-// usedWord returns the first word that the call takes away from x and that the
+// namedWords returns each word that the call takes away from x and that the
 // task or daemon d names, as "network inet".
-func usedWord(d, x *child, t taken) (string, bool) {
+func namedWords(d, x *child, t taken) []string {
+	var out []string
 	for _, k := range t.words() {
 		for _, word := range k.named(d.rec) {
 			if through := wordThrough(d.inRealm(), x, word, k.of); word != "" && slices.Contains(k.words, through) {
-				return k.kind.one + " " + through, true
+				out = append(out, k.kind.one+" "+through)
 			}
 		}
 	}
-	return "", false
+	return out
 }
 
 // lostTether returns the first path of have that the realm r does not hold
@@ -698,12 +731,12 @@ func (l *Linker) checkUsersLocked(x, b *child, t taken, had map[string]paths.Bin
 	}
 	slices.SortFunc(daemons, func(a, b *child) int { return strings.Compare(a.id, b.id) })
 	for _, d := range append(l.liveTasksLocked(x), daemons...) {
-		if word, ok := usedWord(d, x, t); ok {
+		if words := namedWords(d, x, t); len(words) > 0 {
 			fix := "stop it"
 			if d.isDaemon() {
 				fix = "remove it with daemon remove"
 			}
-			return nil, service.Errorf(service.InvalidArgument, "%s names the %s: unbind takes a word only when no task or daemon names it; %s", in(d), word, fix)
+			return nil, service.Errorf(service.InvalidArgument, "%s names the %s: unbind takes a word only when no task or daemon names it; %s", in(d), words[0], fix)
 		}
 	}
 	note := &unboundOutput{}

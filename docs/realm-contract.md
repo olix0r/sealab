@@ -846,6 +846,8 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A source can lend a path below a set that leads to neither: such a path refuses no change.
   A realm below that a `New` is making follows too.
   A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether, a bind or an attribute that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse, which refuses no change.
+  A daemon or a task that is held keeps each word of an image, a network and a device that it names, but for one whose record says that the task ended, or holds the intent to remove, or does not parse.
+  A change that takes away such a word is refused with `invalid_argument`, and the message names the daemon or the task and its realm.
   A New is refused with `unavailable`, and makes nothing, when a realm above it, at any depth, or the root changed after New read it, and before the new realm began.
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
   A call with `unbind` takes no other member ("A removal from a realm").
@@ -928,6 +930,7 @@ It stands alone in its call, with `realm` or without: another member, `exact` in
   A bind that a held realm needs refuses the call, and the message names the path and not the realm.
   A word or a tether that such a realm needs refuses the call too, and the message names the realm, by its id when the name in its record does not have the form of a name.
   A held realm whose record does not parse refuses no call.
+  A held daemon or task keeps the words that it names, as "A change of a realm" says.
 - The other rules of a change of a realm hold too: a realm at any depth below that would lose something, the volume service without the realm service, and more than 64 rules of tethers in a realm refuse the call.
 
 The call is refused with `invalid_argument` while something uses what it takes away, and the message names one user.

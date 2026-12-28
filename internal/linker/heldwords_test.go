@@ -113,3 +113,106 @@ func TestARemovalKeepsWhatARealmThatAReconcileHoldsHolds(t *testing.T) {
 		t.Fatalf("the refusal is %s, want it to say %q", got.body, want)
 	}
 }
+
+// A restart or a later check that holds a daemon or a task keeps the words that
+// it names: a call that takes one away is refused.
+func TestARemovalKeepsTheWordsThatAHeldDaemonOrTaskNames(t *testing.T) {
+	const names = `"image":"img","network":"net","devices":["card"]`
+	for name, c := range map[string]struct {
+		// kind is how the holder is made and held: "daemon", "task", "a task
+		// that a check holds" or "a task of a daemon".
+		kind, body string
+		want       []string
+	}{
+		"a daemon's image":          {kind: "daemon", body: `{"realm":"a","unbind":{"images":["img"]}}`, want: []string{"the daemon d in the realm a --image img"}},
+		"a daemon's network":        {kind: "daemon", body: `{"realm":"a","unbind":{"networks":["net"]}}`, want: []string{"the daemon d in the realm a --network net"}},
+		"a daemon's device":         {kind: "daemon", body: `{"realm":"a","unbind":{"devices":["card"]}}`, want: []string{"the daemon d in the realm a --device card"}},
+		"an exact Bind":             {kind: "daemon", body: `{"realm":"a","exact":true,"bind":` + spawning + `}`, want: []string{"the daemon d in the realm a --image img --network net --device card"}},
+		"an exact Bind of root":     {kind: "daemon", body: `{"exact":true}`, want: []string{"the daemon d in the realm a --image img --network net --device card"}},
+		"a task's image":            {kind: "task", body: `{"realm":"a","unbind":{"images":["img"]}}`, want: []string{"the task %s in the realm a --image img"}},
+		"a task's network":          {kind: "task", body: `{"realm":"a","unbind":{"networks":["net"]}}`, want: []string{"the task %s in the realm a --network net"}},
+		"a task's device":           {kind: "task", body: `{"realm":"a","unbind":{"devices":["card"]}}`, want: []string{"the task %s in the realm a --device card"}},
+		"a task that a check holds": {kind: "a task that a check holds", body: `{"realm":"a","unbind":{"images":["img"]}}`, want: []string{"the task %s in the realm a --image img"}},
+		"a task of a daemon":        {kind: "a task of a daemon", body: `{"realm":"a","exact":true,"bind":` + spawning + `}`, want: []string{"the task %s in the realm a --image img"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fr := newFakeRunner()
+			l, _ := newTestLinker(t, fr, nil)
+			root := rootCaller(l)
+			giveRoot(t, root, `"networks":{"net":"`+inet+`"},"devices":{"card":"`+gpu+`"}`)
+			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img"},"networks":{"net":"net"},"devices":{"card":"card"}}`)
+			var id string
+			switch c.kind {
+			case "daemon":
+				id = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"a",`+names+`,"args":["run"]}`)["id"].(string)
+				waitFor(t, func() bool { return lastTaskOf(fr, id) != "" })
+				callOK(t, root, taskSvc+"/StopDaemon", `{"realm":"a","daemon":"d"}`)
+			case "a task of a daemon":
+				d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"a",`+names+`,"args":["run"]}`)["id"].(string)
+				waitFor(t, func() bool { id = lastTaskOf(fr, d); return id != "" })
+				waitFor(t, func() bool { _, err := l.realmNamed(nil, "a"); return err == nil && taskRuns(l, id) })
+			default:
+				id = spawnIn(t, root, `{"realm":"a",`+names+`}`)
+			}
+			switch c.kind {
+			case "daemon", "task":
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+				set := map[string]any{"cron": "never"}
+				if c.kind == "task" {
+					set = map[string]any{"inherits": false}
+				}
+				putRecord(t, l, id, set)
+				l = relink(t, fr, l, nil)
+				root = rootCaller(l)
+			default:
+				setParent(fr, id, "zzzzzzzz")
+				if err := l.reconcile(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if c.kind == "a task of a daemon" {
+					callOK(t, root, taskSvc+"/StopDaemon", `{"realm":"a","daemon":"d"}`)
+				}
+			}
+			got := mustCall(t, root, "POST", realmSvc+"/Bind", c.body)
+			wantCodeOf(t, got, http.StatusBadRequest, service.InvalidArgument)
+			for _, want := range c.want {
+				if strings.Contains(want, "%s") {
+					want = fmt.Sprintf(want, id)
+				}
+				if !strings.Contains(string(got.body), want) {
+					t.Errorf("the refusal is %s, want it to say %q", got.body, want)
+				}
+			}
+		})
+	}
+}
+
+// A held daemon keeps the words that it names and no other, and a held task
+// that ended keeps none.
+func TestAHeldDaemonOrEndedTaskKeepsNoWordThatItDoesNotName(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	giveRoot(t, root, `"networks":{"net":"`+inet+`"}`)
+	newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img"},"networks":{"net":"net"}}`)
+	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"a","image":"img","args":["run"]}`)["id"].(string)
+	waitFor(t, func() bool { return lastTaskOf(fr, d) != "" })
+	callOK(t, root, taskSvc+"/StopDaemon", `{"realm":"a","daemon":"d"}`)
+	id := spawnIn(t, root, `{"realm":"a","image":"img","network":"net"}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, d, map[string]any{"cron": "never"})
+	putRecord(t, l, id, map[string]any{"inherits": false, "ended": true})
+	root = rootCaller(relink(t, fr, l, nil))
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","unbind":{"networks":["net"]}}`)
+}
+
+// taskRuns reports whether the Linker holds the task id.
+func taskRuns(l *Linker, id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.realms[id] != nil
+}
