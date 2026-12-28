@@ -15,7 +15,7 @@ The output and the log share the window of one stream, so a caller that does not
 
 ## Frames over one POST
 
-These shapes are tempting, and each fails:
+These shapes are tempting, and each fails for a call that a Linker relays:
 
 - An upgraded connection, as Docker and Kubernetes have.
   The Linker's rules do not cover what passes after an upgrade.
@@ -27,9 +27,13 @@ These shapes are tempting, and each fails:
   They serve one kernel alone, and the Linker sees no byte.
 
 One POST that the Linker has checked, with frames as its answer, keeps the Linker's rules over the whole call.
+A call that asks for its connection is the exception: the Linker checks the request, answers `101`, and passes the caller's descriptor to the task's `sealab-tether`.
+The Linker's rules cover the request of such a call and not the bytes after it, so a restart of the Linker does not end the task.
+A Linker forwards no such request to a server, because a descriptor serves one kernel alone.
 
-## HTTP/2 alone for `Run`
+## HTTP/2 for a `Run` that the Linker relays
 
+A call that asks for its connection is on HTTP/1.1, and the reason below does not hold for it: after the `101`, Go's server no longer has the connection.
 A task can end before its input does.
 On HTTP/1.1, Go's server closes the connection 500 ms after a handler returns with the body unread (`rstAvoidanceDelay` in `net/http`).
 A caller that reads late then loses the status: in a try, 10 of 10 calls lost it on HTTP/1.1, and none on HTTP/2.

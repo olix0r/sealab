@@ -58,7 +58,7 @@ These words have a meaning of their own in the documents.
 Two notes give reasons that a person who changes the code needs:
 
 - [notes/observability.md](notes/observability.md): why the telemetry has its form, to read before a change of what sealab records or who reads it.
-- [notes/task-transport.md](notes/task-transport.md): why one call carries a task in frames over HTTP/2, to read before a change of that call.
+- [notes/task-transport.md](notes/task-transport.md): why one call carries a task in frames, and why it is on HTTP/2 when the Linker relays it, to read before a change of that call.
 
 [notes/open.md](notes/open.md) holds the points that are not settled.
 

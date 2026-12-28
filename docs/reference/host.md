@@ -157,7 +157,8 @@ A connection of the task that gets no connection from the Linker within 10 secon
 The tether connects to the Linker at its start, before the task runs, and a start fails when no Linker takes it within 10 seconds.
 The Linker and the tethers speak over sockets below `$XDG_RUNTIME_DIR/sealab/linker/calls`, which no task mounts, and the Linker keeps there the record of each open connection to a server.
 A Linker removes the sockets of the names of a task whose tether speaks another version than the Linker's, and the task calls by `sealab.sock`.
-A task whose `sealab-tether` serves no calls has `sealab.sock` alone, and the Linker says nothing of it.
+A detached task whose `sealab-tether` serves no calls has `sealab.sock` alone, and the Linker says nothing of it.
+A `task run` without `--detach` fails with such a tether, because the tether cannot take the caller's connection from the Linker.
 
 ### `--calls=false`
 

@@ -236,17 +236,60 @@ func TestAnAskedRunGivesTheTaskTheBytesBeforeThe101(t *testing.T) {
 	wantTaskEnd(t, status, "exited", 0)
 }
 
-// A caller that leaves gives the task SIGTERM.
+// A caller that leaves gives the task SIGTERM from its tether, and no Stop of
+// the Linker: the task ends as exited or failed by its own status, and not as
+// stopped.
 func TestAnAskedRunWhoseCallerLeavesGetsSIGTERM(t *testing.T) {
-	x := newAttachRig(t, "trap 'echo >term; exit 0' TERM; echo up; sleep 120 & wait\n", "")
+	for state, code := range map[string]int{"exited": 0, "failed": 4} {
+		t.Run(state, func(t *testing.T) { askedRunCallerLeaves(t, state, code) })
+	}
+}
+
+func askedRunCallerLeaves(t *testing.T, state string, code int) {
+	// The trap kills the sleep, which holds the output, and the task lives a
+	// while after the SIGTERM, so that a Stop comes before its end.
+	x := newAttachRig(t, "trap 'kill $!; echo >term; sleep 0.3; exit "+strconv.Itoa(code)+"' TERM; echo up; sleep 120 & wait\n", "")
 	c := askRun(t, x.socket, input(""))
-	c.switched(t)
+	id := c.switched(t)
 	c.until(t, "up")
 	c.Close()
 	waitFor(t, func() bool {
 		_, err := os.Stat(filepath.Join(x.seat, "term"))
 		return err == nil
 	})
+	a := mustCall(t, rootCaller(x.l), http.MethodPost, taskSvc+"/Wait", `{"task":"`+id+`","timeout_seconds":10}`)
+	var got taskOutput
+	if err := json.Unmarshal(a.body, &got); err != nil {
+		t.Fatalf("Wait answers %d %s: %v", a.status, a.body, err)
+	}
+	wantTaskEnd(t, got, state, code)
+	if stops := x.fr.stopped(); len(stops) != 0 {
+		t.Errorf("the Runner got a Stop of %v", stops)
+	}
+}
+
+// The Linker's call of Run for an asking caller lasts as long as the task, so
+// its line "call", with the status 101, comes at the task's end.
+func TestTheCallOfAnAskedRunEndsWithTheTask(t *testing.T) {
+	x := newAttachRig(t, "echo up; while [ ! -e go ]; do sleep 0.01; done\n", "")
+	c := askRun(t, x.socket, input(""))
+	c.switched(t)
+	c.until(t, "up")
+	// Time for a call that returns early to write its line.
+	time.Sleep(500 * time.Millisecond)
+	for _, line := range logLines(t, x.log, "call") {
+		if line["endpoint"] == "Run" {
+			t.Fatalf("the call ended while the task runs: %v", line)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(x.seat, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, status := c.rest(t)
+	wantTaskEnd(t, status, "exited", 0)
+	if line := lineOf(t, x.log, "Run"); line["status"] != float64(http.StatusSwitchingProtocols) {
+		t.Errorf("the line is %v, want the status 101", line)
+	}
 }
 
 // A restart of the Linker in the middle of the output loses no line and not

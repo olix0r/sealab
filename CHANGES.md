@@ -22,6 +22,7 @@ A caller that leaves ends such a task as `exited` or `failed`, not `stopped`.
 
 ### Do
 
+Install the `sealab-tether` of this version with the Linker: with an older one, each `sealab task run` without `--detach` fails, unless the Linker runs with `--calls=false`.
 A script that reads the end of a task after `sealab task run`, or removes that task, runs `sealab task wait` of it first.
 
 ## 2026-12-28: a task's calls go by its tether to the service
@@ -38,7 +39,7 @@ The Linker writes no line "call" for such a call, and promises the server no bou
 
 ### Do
 
-Install the `sealab-tether` of this version, restart the Linker and the Runner, and start each server again with an image of this version: an older tether or image keeps the calls on the relay, and nothing says so.
+Install the `sealab-tether` of this version, restart the Linker and the Runner, and start each server again with an image of this version: an older tether or image keeps the calls on the relay, and nothing says so, but with an older tether each `sealab task run` without `--detach` fails.
 A task that started before the install has the older tether, so its own calls stay on the relay until it starts again.
 Give `/telemetry/write` to the realm of each server whose calls you want in the views, and start its task again.
 Where a bridge joins two hosts, update the borrowing host first: an older Linker refuses a description with `first_line`.
