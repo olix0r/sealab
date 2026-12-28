@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -153,7 +154,8 @@ func facts(t *testing.T, trailer http.Header) map[string]string {
 	return got
 }
 
-// spanFacts returns the attributes of the one span of an export.
+// spanFacts returns the attributes of the one span of an export, each as its
+// text.
 func spanFacts(t *testing.T, export string) map[string]string {
 	t.Helper()
 	var e struct {
@@ -162,7 +164,7 @@ func spanFacts(t *testing.T, export string) map[string]string {
 				Spans []struct {
 					Attributes []struct {
 						Key   string
-						Value struct{ StringValue string }
+						Value struct{ StringValue, IntValue string }
 					}
 				}
 			}
@@ -174,14 +176,16 @@ func spanFacts(t *testing.T, export string) map[string]string {
 	}
 	got := map[string]string{}
 	for _, a := range e.ResourceSpans[0].ScopeSpans[0].Spans[0].Attributes {
-		got[a.Key] = a.Value.StringValue
+		got[a.Key] = a.Value.StringValue + a.Value.IntValue
 	}
 	return got
 }
 
 // Usage makes its row of a call from the facts: from the trailer of a relayed
 // call, and from the span of a handed one. So the two hold the same facts, for
-// each engine of the services that inference.Command runs.
+// each engine of the services that inference.Command runs. The span of a handed
+// call also states the status of the answer and the bytes of both bodies, which
+// the Linker does not read.
 func TestAHandedCallOfEachEngineGivesTheRowOfARelayedCall(t *testing.T) {
 	const jwt = "eyJhbGciOiJub25lIn0.eyJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMDAwMDAwMH0.eA"
 	for name, c := range map[string]struct {
@@ -274,8 +278,12 @@ func TestAHandedCallOfEachEngineGivesTheRowOfARelayedCall(t *testing.T) {
 				if len(exports) != 1 {
 					t.Fatalf("%d exports came, want one for the handed call and none for the relayed one", len(exports))
 				}
-				if got := spanFacts(t, <-exports); !maps.Equal(got, c.want) {
-					t.Errorf("the span has the facts %v, want %v", got, c.want)
+				want := maps.Clone(c.want)
+				want["http.response.status_code"] = "200"
+				want["http.request.body.size"] = "2"
+				want["http.response.body.size"] = strconv.Itoa(len(c.answer))
+				if got := spanFacts(t, <-exports); !maps.Equal(got, want) {
+					t.Errorf("the span has the attributes %v, want %v", got, want)
 				}
 			}
 		})
