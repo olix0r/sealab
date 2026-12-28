@@ -1239,12 +1239,16 @@ fn network_up_lifecycle_and_death_matrix() {
         let f = Fixture::new(&format!("up-pre-{label}"));
         f.task("true");
         let h = spawn_seat(
-            f.network_command(&format!("echo '{{\"ev\":\"pre\"}}'; {exit_cmd}")),
+            f.network_command(&format!(
+                "echo '{{\"ev\":\"pre\"}}'; echo 'no network' >&2; {exit_cmd}"
+            )),
             true,
             false,
         );
         verify_refused(&f, &h, "the network ended before it was ready");
         assert!(!f.path("argv").exists());
+        // The words of `up` are in the tether's standard error.
+        assert!(f.text("journal").starts_with("no network\n"));
         assert_eq!(f.text("facts"), "{\"ev\":\"pre\"}\n");
     }
 
