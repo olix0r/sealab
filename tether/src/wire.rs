@@ -643,7 +643,8 @@ pub const MAX_CALL_NAME: usize = 128;
 pub enum FromLinker {
     /// The first record of a connection of the Linker.
     Version { version: u32 },
-    /// The task's realm holds `name`: hold `name.sock` in the task's directory.
+    /// The task's realm holds `name`. The listening end of its socket comes
+    /// with this record.
     Name { name: String },
     /// The open connection for the request `id` comes with this record.
     Conn { id: u32 },

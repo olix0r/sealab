@@ -54,7 +54,7 @@ func theTether(t *testing.T) string {
 
 // startTether starts the tether of one task as the Runner and podman do, and
 // returns when the task runs. The task waits until the test ends.
-func startTether(t *testing.T, bin string, in runner.StartInput, callDir string) error {
+func startTether(t *testing.T, bin string, in runner.StartInput) error {
 	dir := shortDir(t)
 	runtime, err := filepath.Abs("../../tether/tests/common/runtime.sh")
 	if err != nil {
@@ -112,7 +112,7 @@ func startTether(t *testing.T, bin string, in runner.StartInput, callDir string)
 		"SEALAB_TETHER_STDOUT="+at("stdout"), "SEALAB_TETHER_STDOUT_KEEP=1048576",
 		"SEALAB_TETHER_STDERR="+at("stderr"), "SEALAB_TETHER_STDERR_KEEP=1048576",
 		"SEALAB_TETHER_NOTIFY="+at("systemd"),
-		"SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_CALL_DIR="+callDir)
+		"SEALAB_TETHER_CALLS="+in.Calls)
 	journal, err := os.Create(at("journal"))
 	if err != nil {
 		return err
@@ -303,7 +303,7 @@ func newCallsFixture(t *testing.T, binds map[string]string, mods ...func(*Config
 
 	f.fr.mu.Lock()
 	f.fr.onStart = func(in runner.StartInput) error {
-		return startTether(t, bin, in, filepath.Join(f.dir, in.ID, callName))
+		return startTether(t, bin, in)
 	}
 	f.fr.mu.Unlock()
 	x.task = spawnIn(t, root, `{"realm":"svc","image":"img"}`)

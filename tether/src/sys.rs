@@ -39,8 +39,8 @@ fn check(ret: c_int) -> io::Result<c_int> {
 }
 
 /// A unix socket of `kind`, `SOCK_STREAM` or `SOCK_SEQPACKET`, that listens at
-/// `path` with the mode 0666, and does not wait at an `accept`. The mode is
-/// that of the socket's inode less the umask, which the caller sets to 0.
+/// `path`, and does not wait at an `accept`. The mode of the socket's file is
+/// 0666 less the umask.
 pub fn listen_unix(path: &std::path::Path, kind: c_int) -> io::Result<OwnedFd> {
     let socket = socket2::Socket::new(
         socket2::Domain::UNIX,
@@ -109,24 +109,6 @@ pub fn shutdown(sock: BorrowedFd<'_>, how: c_int) {
     // SAFETY: the call takes integers alone. A socket that has no peer any more
     // has no direction left to end.
     let _ = unsafe { libc::shutdown(sock.as_raw_fd(), how) };
-}
-
-/// Makes the directory `name` in `dir`, or finds it there.
-pub fn mkdir_at(dir: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
-    // SAFETY: the kernel reads the text at `name`, which ends with a zero.
-    match check(unsafe {
-        libc::syscall(libc::SYS_mkdirat, dir.as_raw_fd(), name.as_ptr(), 0o755u32) as c_int
-    }) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
-        _ => Ok(()),
-    }
-}
-
-/// Sets the mask of the modes of new files to 0, so that a socket and a
-/// directory have the modes that their makers give.
-pub fn no_umask() {
-    // SAFETY: the call takes an integer alone.
-    unsafe { libc::umask(0) };
 }
 
 /// Sends one record with `sendmsg` that does not wait, and with it each

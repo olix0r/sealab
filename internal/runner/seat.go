@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,9 +101,6 @@ func (r *Runner) checkSeat(ctx context.Context) error {
 // waits for.
 func Attached(env string) bool { return strings.Contains(env, callerVariable) }
 
-// callDir is the directory of a task's sockets in its realm directory.
-const callDir = "call"
-
 // seatEnv returns the variables of the unit of the task in, whose result is at
 // output and whose log is at log.
 func (r *Runner) seatEnv(in StartInput, output, log string) []string {
@@ -116,10 +112,10 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	if in.Caller != "" {
 		env = append(env, callerVariable+in.Caller)
 	}
-	// With a control socket, sealab-tether holds the sockets of the task's
-	// calls in the directory callDir.
+	// With a control socket, sealab-tether takes there the sockets of the
+	// task's calls.
 	if in.Calls != "" {
-		env = append(env, "SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_CALL_DIR="+filepath.Join(r.realmDir(in.ID), callDir))
+		env = append(env, "SEALAB_TETHER_CALLS="+in.Calls)
 	}
 	if len(in.Tethers) > 0 {
 		facts, _ := r.outputs().logPath(in.ID, StreamTether)

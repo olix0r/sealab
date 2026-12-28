@@ -17,7 +17,6 @@ use common::{bytes, filters, Dir, KEEP};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
@@ -1447,25 +1446,44 @@ fn the_tether_shows_its_row_in_place_of_its_line() {
     }
 }
 
-/// The records of the control socket of a task's calls, as the Linker of
-/// docs/notes/calls-proto.md sends and reads them.
+/// The records between the tether and the Linker of a task's calls. The test
+/// stands for the Linker of docs/notes/calls-proto.md.
 struct Records(socket2::Socket);
 
+fn record_socket() -> socket2::Socket {
+    use socket2::{Domain, Socket, Type};
+    Socket::new(Domain::UNIX, Type::SEQPACKET, None).unwrap()
+}
+
 impl Records {
+    /// Connects to the control socket of the tether, as the Linker does.
     fn connect(test: &Test) -> Records {
-        use socket2::{Domain, SockAddr, Socket, Type};
         let path = test.path("control.sock");
         until(|| path.exists(), || "no control socket".into());
-        let socket = Socket::new(Domain::UNIX, Type::SEQPACKET, None).unwrap();
-        socket.connect(&SockAddr::unix(path).unwrap()).unwrap();
+        let socket = record_socket();
+        socket
+            .connect(&socket2::SockAddr::unix(path).unwrap())
+            .unwrap();
+        Records::greet(socket)
+    }
+
+    fn greet(socket: socket2::Socket) -> Records {
         socket.set_read_timeout(Some(WAIT)).unwrap();
         let linker = Records(socket);
         linker.0.send(&[1, 0, 0, 0, 1]).unwrap();
         linker
     }
 
-    fn name(&self, name: &str) {
-        self.0.send(&[&[2], name.as_bytes()].concat()).unwrap();
+    /// Makes the socket of `name`, as the Linker does, and hands the tether
+    /// its listening end.
+    fn give(&self, test: &Test, name: &str) {
+        let path = test.path("call").join(format!("{name}.sock"));
+        let _ = fs::remove_file(&path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let listener = UnixListener::bind(path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let record = [&[2], name.as_bytes()].concat();
+        send_with(self.0.as_raw_fd(), &record, listener.as_raw_fd());
     }
 
     /// The next record: its kind, the id, the name, and what came with it.
@@ -1542,15 +1560,17 @@ fn send_with(socket: i32, bytes: &[u8], fd: i32) {
 }
 
 impl Test {
-    /// A started task with the sockets of its calls, which waits for `go`.
-    fn calls(&self) {
-        fs::create_dir(self.path("call")).unwrap();
+    /// A started task with the sockets of `names`, and its Linker.
+    fn calls(&self, names: &[&str]) -> Records {
         self.task(&format!("{GO}; echo late"));
         let mut command = self.command(&self.line());
-        command
-            .env("SEALAB_TETHER_CALLS", self.path("control.sock"))
-            .env("SEALAB_TETHER_CALL_DIR", self.path("call"));
+        command.env("SEALAB_TETHER_CALLS", self.path("control.sock"));
         seat(command).started(self);
+        let linker = Records::connect(self);
+        for name in names {
+            linker.give(self, name);
+        }
+        linker
     }
 
     /// Connects to the socket of `name` as the task does.
@@ -1581,23 +1601,12 @@ fn read_end(stream: &mut UnixStream) {
 }
 
 #[test]
-fn the_tether_holds_the_sockets_of_a_task_and_copies_what_the_linker_hands_over() {
+fn the_tether_serves_the_sockets_that_the_linker_hands_it_and_copies_each_connection() {
     let test = Test::new("calls");
-    test.calls();
-    let linker = Records::connect(&test);
-    linker.name("model");
-    linker.name("sys/task");
-    let mode = |name: &str| {
-        let path = test.path("call").join(name);
-        until(
-            || path.exists(),
-            || format!("no {name}: {}", test.text("journal")),
-        );
-        fs::metadata(path).unwrap().mode() & 0o777
-    };
-    assert_eq!(mode("model.sock"), 0o666);
-    assert_eq!(mode("sys/task.sock"), 0o666);
-    assert_eq!(mode("sys"), 0o755);
+    let linker = test.calls(&["model", "sys/task"]);
+    // The seat is confined, so it accepts on a listening end that it got.
+    let pid = tether(&test).to_string();
+    until(|| filters(&pid) > filters("self"), || "no filter".into());
 
     let mut task = test.open("sys/task");
     let (kind, id, name, _) = linker.record();
@@ -1614,7 +1623,6 @@ fn the_tether_holds_the_sockets_of_a_task_and_copies_what_the_linker_hands_over(
     // A Linker that starts again gets a copy of each open connection.
     drop(linker);
     let again = Records::connect(&test);
-    again.name("sys/task");
     let (kind, held, name, passed) = again.record();
     assert_eq!((kind, held, name.as_str()), (2, id, "sys/task"));
     assert_eq!(passed.len(), 1);
@@ -1629,9 +1637,7 @@ fn the_tether_holds_the_sockets_of_a_task_and_copies_what_the_linker_hands_over(
 #[test]
 fn a_connection_of_a_task_waits_for_a_linker() {
     let test = Test::new("calls-wait");
-    test.calls();
-    let linker = Records::connect(&test);
-    linker.name("model");
+    let linker = test.calls(&["model"]);
     let path = test.path("call/model.sock");
     until(|| path.exists(), || "no socket".into());
     drop(linker);
@@ -1656,27 +1662,4 @@ fn a_connection_of_a_task_waits_for_a_linker() {
         "a new connection waited {waited:?}, want 10 s"
     );
     test.end();
-}
-
-// The sockets of a task have their modes from the tether's own umask of 0. The
-// runtime and the task keep the umask that the tether started with.
-#[test]
-fn a_task_with_calls_keeps_the_umask_of_the_tether() {
-    let test = Test::new("calls-umask");
-    fs::create_dir(test.path("call")).unwrap();
-    test.task("umask > mask");
-    let mut command = test.command(&test.line());
-    command
-        .env("SEALAB_TETHER_CALLS", test.path("control.sock"))
-        .env("SEALAB_TETHER_CALL_DIR", test.path("call"));
-    // SAFETY: the closure calls `umask` alone, which is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            libc::umask(0o027);
-            Ok(())
-        });
-    }
-    seat(command).started(&test);
-    exited(&test, 0);
-    assert_eq!(test.text("mask"), "0027\n");
 }

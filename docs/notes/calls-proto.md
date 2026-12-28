@@ -15,7 +15,8 @@ No run with systemd and podman has taken the measures below.
 ## What the prototype holds
 
 - `sealab linker --calls` turns the road on.
-- The tether listens at a control socket and holds one socket for each name, below `/run/sealab/call`.
+- The Linker makes one socket for each name, below `/run/sealab/call`, and hands the tether its listening end.
+- The tether listens at a control socket, where the Linker connects.
 - A name of more than 102 bytes has no socket, because the path of a unix socket holds at most 107 bytes.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
@@ -64,26 +65,14 @@ A seat with them gains these calls in its seccomp filter, in `seat_calls` of `co
 
 | Call | Bound by the filter |
 |---|---|
-| `socket` | the family `AF_UNIX` and the type `SOCK_STREAM` |
-| `bind`, `listen`, `accept4`, `fchmod`, `shutdown` | none |
-| `mkdirat` | below the directory of the sockets, by its descriptor |
+| `accept4`, `shutdown` | none |
 | `recvmsg` | none |
 | `sendmsg` | the flags `MSG_NOSIGNAL` and `MSG_DONTWAIT` |
 | `recvfrom` | a null address |
 | `sendto` | a null address |
 
-Landlock gains the rights to make a directory and to make a socket, below the directory of the sockets.
-The seat gains no `connect`, so it opens no connection.
-
-The seat also needs these before and after the confinement:
-
-- It binds the control socket before the confinement.
-- It changes its directory to that of the sockets, because a path of a unix socket holds at most 107 bytes.
-- It sets its umask to 0, after the runtime has the task, so that each socket has the mode 0666.
-  Before that moment the runtime and the task would inherit the umask.
-
-One belief that no test holds: Landlock bounds a socket with a path, and not an abstract one.
-A seat that a task has broken could then take an abstract name in its network namespace.
+The seat gains no `socket`, no `bind` and no `connect`, and Landlock gains no right.
+The seat binds its control socket before the confinement.
 
 ## The rule for `Usage`
 
@@ -132,9 +121,7 @@ The span of that connection stays open, and the server can then count calls for 
    The prototype hands the connection over, with the part in the line.
 7. **A server's spans are under the server's path.**
    A caller that reads `Trace` at its own path does not see them.
-8. **The umask of the seat.**
-   See "What the confinement of the seat gains".
-9. **The tether waits at systemd's barrier.**
+8. **The tether waits at systemd's barrier.**
    A stand-in for systemd must close the descriptor that the tether sends.
 
 ## Shortcuts that the real piece must not take

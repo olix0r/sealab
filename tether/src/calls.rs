@@ -2,12 +2,11 @@
 //! realm holds: docs/notes/calls-proto.md.
 //!
 //! With `SEALAB_TETHER_CALLS`, the tether listens at that path, in a directory
-//! that no task mounts, and the Linker connects there. With
-//! `SEALAB_TETHER_CALL_DIR`, the tether holds `NAME.sock` in that directory,
-//! which the task mounts, for each name that the Linker gives. At a connection
-//! of the task it asks the Linker with the name, takes one open connection
-//! back, and copies bytes both ways. It reads no byte of a call and opens no
-//! connection.
+//! that no task mounts, and the Linker connects there. The Linker makes each
+//! socket of a name in the directory that the task mounts, and hands the tether
+//! its listening end. At a connection of the task the tether asks the Linker
+//! with the name, takes one open connection back, and copies bytes both ways.
+//! It reads no byte of a call, opens no connection and makes no socket.
 //!
 //! All runs in the seat's one thread, from the seat's `poll`.
 
@@ -15,11 +14,8 @@
 
 use crate::sys;
 use crate::wire::{FromLinker, ToLinker, CALLS_VERSION, MAX_CALL_NAME};
-use std::ffi::CString;
-use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -135,9 +131,6 @@ enum Slot {
 
 pub struct Calls {
     control: OwnedFd,
-    /// The task's directory of sockets, as the working directory of the
-    /// process: a socket binds there with a relative path.
-    dir: File,
     linker: Option<OwnedFd>,
     /// The Linker has said its version.
     greeted: bool,
@@ -149,21 +142,15 @@ pub struct Calls {
     slots: Vec<Slot>,
 }
 
-/// The variables of the calls: both, or neither.
 pub struct Plan {
     control: OwnedFd,
-    dir: std::path::PathBuf,
 }
 
 /// Binds the control socket, before the confinement. `None` is a task with no
 /// calls.
 pub fn plan() -> Result<Option<Plan>, String> {
-    let control = std::env::var_os("SEALAB_TETHER_CALLS");
-    let dir = std::env::var_os("SEALAB_TETHER_CALL_DIR");
-    let (control, dir) = match (control, dir) {
-        (None, None) => return Ok(None),
-        (Some(control), Some(dir)) => (control, dir),
-        _ => return Err("SEALAB_TETHER_CALLS and SEALAB_TETHER_CALL_DIR are not both set".into()),
+    let Some(control) = std::env::var_os("SEALAB_TETHER_CALLS") else {
+        return Ok(None);
     };
     let path = Path::new(&control);
     let fail = |what: &str, error: io::Error| format!("cannot {what} {}: {error}", path.display());
@@ -173,29 +160,14 @@ pub fn plan() -> Result<Option<Plan>, String> {
     }
     let control =
         sys::listen_unix(path, libc::SOCK_SEQPACKET).map_err(|error| fail("listen at", error))?;
-    Ok(Some(Plan {
-        control,
-        dir: dir.into(),
-    }))
+    Ok(Some(Plan { control }))
 }
 
 impl Plan {
-    /// Enters the task's directory of sockets. Call it after the runtime has
-    /// the task: the working directory of the process changes.
-    pub fn enter(self) -> Result<Calls, String> {
-        let fail = |error: io::Error| format!("cannot enter {}: {error}", self.dir.display());
-        let dir = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
-            .open(&self.dir)
-            .map_err(fail)?;
-        std::env::set_current_dir(&self.dir).map_err(fail)?;
-        // Each socket below gets its mode as it is. The runtime has started by
-        // now, so it and the task keep the umask of the tether's start.
-        sys::no_umask();
-        Ok(Calls {
+    /// The calls, with no socket yet.
+    pub fn calls(self) -> Calls {
+        Calls {
             control: self.control,
-            dir,
             linker: None,
             greeted: false,
             linkers: 0,
@@ -203,16 +175,11 @@ impl Plan {
             conns: Vec::new(),
             next: 1,
             slots: Vec::new(),
-        })
+        }
     }
 }
 
 impl Calls {
-    /// The directory of the sockets, for the rule of Landlock.
-    pub fn dir(&self) -> RawFd {
-        self.dir.as_raw_fd()
-    }
-
     /// Adds to `fds` each descriptor that the calls wait for.
     pub fn watch(&mut self, fds: &mut Vec<libc::pollfd>) {
         self.slots.clear();
@@ -351,7 +318,11 @@ impl Calls {
             }
             match FromLinker::decode(&buf[..length]) {
                 Ok(FromLinker::Version { version }) if version == CALLS_VERSION => self.greet(),
-                Ok(FromLinker::Name { name }) if self.greeted => self.hold(name),
+                Ok(FromLinker::Name { name }) if self.greeted && passed.len() == 1 => {
+                    if let Some(listener) = passed.pop() {
+                        self.hold(name, listener);
+                    }
+                }
                 Ok(FromLinker::Conn { id }) if self.greeted && passed.len() == 1 => {
                     let conn = self.conns.iter_mut().find(|conn| conn.id == id);
                     if let Some(conn) = conn.filter(|conn| conn.far.is_none()) {
@@ -386,19 +357,14 @@ impl Calls {
         }
     }
 
-    /// Holds `name.sock`, with the directories of a name below another.
-    fn hold(&mut self, name: String) {
-        if self.names.iter().any(|(held, _)| *held == name) || self.names.len() >= MAX_NAMES {
-            return;
-        }
-        let parents = name.match_indices('/').map(|(at, _)| &name[..at]);
-        let made = parents
-            .map(|parent| CString::new(parent).map_err(io::Error::other))
-            .try_for_each(|parent| sys::mkdir_at(self.dir.as_fd(), &parent?))
-            .and_then(|()| sys::listen_unix(Path::new(&format!("{name}.sock")), libc::SOCK_STREAM));
-        match made {
-            Ok(listener) => self.names.push((name, listener)),
-            Err(error) => say(&format!("cannot hold the socket of {name}: {error}")),
+    /// Holds the listening end of the socket of `name`. A newer end takes the
+    /// place of one before: each Linker makes each socket anew, and the file
+    /// leads to the newest.
+    fn hold(&mut self, name: String, listener: OwnedFd) {
+        if let Some((_, held)) = self.names.iter_mut().find(|(held, _)| *held == name) {
+            *held = listener;
+        } else if self.names.len() < MAX_NAMES {
+            self.names.push((name, listener));
         }
     }
 

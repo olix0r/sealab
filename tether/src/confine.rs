@@ -34,9 +34,7 @@ pub enum Who {
         up: Option<u32>,
         exit: i32,
         attached: bool,
-        /// The descriptor of the directory of the sockets of the task's
-        /// calls, when the task has them.
-        calls: Option<i32>,
+        calls: bool,
     },
 }
 
@@ -52,7 +50,7 @@ impl Who {
             up: Some(3),
             exit: 4,
             attached: true,
-            calls: None,
+            calls: false,
         },
     ];
 
@@ -102,10 +100,6 @@ const LANDLOCK_ABI: u32 = 6;
 /// and rename it: `LANDLOCK_ACCESS_FS_WRITE_FILE`, `_REMOVE_FILE` and
 /// `_MAKE_REG`.
 const ONE_FILE: u64 = 1 << 1 | 1 << 5 | 1 << 8;
-
-/// What the seat may do below the directory of the sockets of a task's calls:
-/// `LANDLOCK_ACCESS_FS_MAKE_DIR` and `_MAKE_SOCK`.
-const SOCKETS: u64 = 1 << 7 | 1 << 9;
 
 /// `LANDLOCK_ACCESS_NET_BIND_TCP`, `LANDLOCK_ACCESS_NET_CONNECT_TCP`, and both
 /// scopes: abstract unix sockets and signals.
@@ -319,28 +313,14 @@ fn keeper(stops: &[Option<u32>], kills_too: Option<u32>) -> Vec<Rule> {
     ]
 }
 
-/// What the seat needs beside `keeper` for the sockets of a task's calls:
-/// unix sockets that listen below the directory `dir`, the connections of the
-/// Linker and of the task, and the descriptors that pass between the two.
-/// Landlock keeps the sockets below `dir`: a filter reads no address.
-///
-/// Each new socket is a stream. Landlock does not stop a datagram that
-/// `sendmsg` sends to a path, and a filter cannot read that path.
-fn seat_calls(dir: u32) -> [Rule; 11] {
+/// What the seat needs beside `keeper` for the sockets of a task's calls: the
+/// connections of the Linker and of the task, on listening ends that the Linker
+/// made, and the descriptors that pass between the two. It makes no socket,
+/// binds none and connects none.
+fn seat_calls() -> [Rule; 6] {
     let now = NOSIGNAL | DONTWAIT;
     [
-        Rule::When(
-            libc::SYS_socket,
-            vec![vec![
-                Arg::Int(0, libc::AF_UNIX as u32),
-                Arg::Bits(1, !TYPE_FLAGS, libc::SOCK_STREAM as u32),
-            ]],
-        ),
-        Rule::Any(libc::SYS_bind),
-        Rule::Any(libc::SYS_listen),
         Rule::Any(libc::SYS_accept4),
-        Rule::Any(libc::SYS_fchmod),
-        Rule::When(libc::SYS_mkdirat, vec![vec![Arg::Int(0, dir)]]),
         Rule::Any(libc::SYS_recvmsg),
         Rule::When(libc::SYS_sendmsg, vec![vec![Arg::Int(2, now)]]),
         Rule::When(libc::SYS_recvfrom, vec![vec![Arg::Null(4)]]),
@@ -435,8 +415,8 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             calls,
         } => {
             rules.extend(keeper(&[Some(task), up], attached.then_some(task)));
-            if let Some(calls) = calls {
-                rules.extend(seat_calls(calls as u32));
+            if calls {
+                rules.extend(seat_calls());
             }
             let dir = exit as u32;
             rules.extend([
@@ -552,17 +532,11 @@ fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
             }
         }
     }
-    if let Who::Seat { exit, calls, .. } = who {
+    if let Who::Seat { exit, .. } = who {
         step(
             "landlock_add_rule",
             sys::landlock_allow_beneath(ruleset.as_fd(), ONE_FILE, exit),
         )?;
-        if let Some(calls) = calls {
-            step(
-                "landlock_add_rule",
-                sys::landlock_allow_beneath(ruleset.as_fd(), SOCKETS, calls),
-            )?;
-        }
     }
     step(
         "landlock_restrict_self",
@@ -757,7 +731,7 @@ pub mod tests {
             up,
             exit: dir,
             attached: false,
-            calls: None,
+            calls: false,
         };
         let act = |up, nr, args: &[u64]| action(seat(up), nr, args);
         let (term, kill) = (libc::SIGTERM as u64, libc::SIGKILL as u64);
@@ -774,7 +748,7 @@ pub mod tests {
             up: Some(up),
             exit: dir,
             attached: true,
-            calls: None,
+            calls: false,
         };
         let (of_task, of_up) = ([task, kill], [pid, kill]);
         assert_eq!(action(attached, libc::SYS_kill, &of_task), ALLOW);
@@ -814,7 +788,7 @@ pub mod tests {
                 up: None,
                 exit: std::os::fd::AsRawFd::as_raw_fd(&exits),
                 attached: false,
-                calls: None,
+                calls: false,
             };
             walls(who, &[]).unwrap();
             sys::create_at(exits.as_fd(), c".id").unwrap();
@@ -866,7 +840,7 @@ pub mod tests {
             up: None,
             exit: 4,
             attached: false,
-            calls: None,
+            calls: false,
         };
         let held = 1 << sys::CAP_KILL | 1 << sys::CAP_NET_ADMIN;
         assert_eq!(kept(seat, held), Some(sys::CAP_KILL));
@@ -877,27 +851,34 @@ pub mod tests {
     }
 
     #[test]
-    fn a_seat_with_calls_makes_a_stream_socket_of_unix_alone() {
+    fn a_seat_with_calls_accepts_and_passes_descriptors_and_makes_no_socket() {
         let seat = Who::Seat {
             task: 100,
             up: None,
             exit: 4,
             attached: false,
-            calls: Some(5),
+            calls: true,
         };
-        let unix = libc::AF_UNIX as u64;
-        for kind in 0..=15 {
-            for flags in [0, TYPE_FLAGS as u64] {
-                let expected = match kind == libc::SOCK_STREAM as u64 {
-                    true => ALLOW,
-                    false => KILL,
-                };
-                let args = [unix, kind | flags, 0];
-                assert_eq!(action(seat, libc::SYS_socket, &args), expected, "{args:?}");
-            }
+        let unix = [libc::AF_UNIX as u64, libc::SOCK_STREAM as u64, 0];
+        for (nr, args) in [
+            (libc::SYS_socket, &unix[..]),
+            (libc::SYS_bind, &[]),
+            (libc::SYS_listen, &[]),
+            (libc::SYS_mkdirat, &[5]),
+            (libc::SYS_fchmod, &[]),
+            (libc::SYS_connect, &[]),
+        ] {
+            assert_eq!(action(seat, nr, args), KILL, "{}", name(nr));
         }
-        let inet = [libc::AF_INET as u64, libc::SOCK_STREAM as u64, 0];
-        assert_eq!(action(seat, libc::SYS_socket, &inet), KILL);
+        let now = (NOSIGNAL | DONTWAIT) as u64;
+        for (nr, args) in [
+            (libc::SYS_accept4, &[][..]),
+            (libc::SYS_shutdown, &[]),
+            (libc::SYS_recvmsg, &[]),
+            (libc::SYS_sendmsg, &[5, 1, now]),
+        ] {
+            assert_eq!(action(seat, nr, args), ALLOW, "{}", name(nr));
+        }
     }
 
     #[test]

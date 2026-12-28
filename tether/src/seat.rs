@@ -602,13 +602,13 @@ fn hold(
         exit_dir,
         calls,
     } = started;
-    streams.calls = calls.map(calls::Plan::enter).transpose()?;
+    streams.calls = calls.map(calls::Plan::calls);
     let who = Who::Seat {
         task,
         up,
         exit: exit_dir.as_raw_fd(),
         attached: streams.caller.is_some(),
-        calls: streams.calls.as_ref().map(calls::Calls::dir),
+        calls: streams.calls.is_some(),
     };
     confine::confine(who, &[], false)?;
 

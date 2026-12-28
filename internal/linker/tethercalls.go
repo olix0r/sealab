@@ -2,10 +2,10 @@ package linker
 
 // A task's calls through its tether: docs/notes/calls-proto.md. With
 // Config.Calls, each task has one socket for each name that its realm holds and
-// that is short enough for a socket, below call in its directory. The task's
-// tether holds them. The Linker connects to the tether's control socket, gives
-// it the names, and hands over one open connection for each connection of the
-// task:
+// that is short enough for a socket, below call in its directory. The Linker
+// makes them, and the task's tether holds their listening ends. The Linker
+// connects to the tether's control socket, gives it the ends there, and hands
+// over one open connection for each connection of the task:
 //
 //   - to a service that reads the first line, after the Linker wrote the line:
 //     the Linker then reads no byte of it, and keeps a copy;
@@ -19,6 +19,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -47,11 +48,15 @@ const (
 	// callsVersion is the version of the records of the control socket:
 	// tether/src/wire.rs.
 	callsVersion = 1
-	// maxCallName is the most bytes of a name whose socket the tether can
-	// bind, at the relative path NAME.sock. A record holds more, and the
-	// tether ends the connection at a name that no record holds:
+	// maxCallName is the most bytes of a name that has a socket, at the
+	// relative path NAME.sock in the directory of the sockets. A record holds
+	// more, and the tether ends the connection at a name that no record holds:
 	// MAX_CALL_NAME of tether/src/wire.rs.
 	maxCallName = maxSocketPath - len(".sock")
+	// newSocket is the name under which the Linker makes a socket, before its
+	// rename to the socket's own. No name's socket or directory is this one:
+	// a part of a name starts with no dot.
+	newSocket = ".new"
 	// controlRetry is the pause between two tries of a control socket.
 	controlRetry = 100 * time.Millisecond
 	// describeFirstLine bounds the read of a server's description.
@@ -211,17 +216,8 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 	if err := t.send(version, -1); err != nil {
 		return err
 	}
-	for _, name := range t.c.held.load().names {
-		if len(name) > maxCallName {
-			if !t.tooLong[name] {
-				t.tooLong[name] = true
-				t.l.log.Warn("a name is too long for a socket of its own", slog.String("realm", t.c.id), slog.String("service", name))
-			}
-			continue
-		}
-		if err := t.send(append([]byte{recordName}, name...), -1); err != nil {
-			return err
-		}
+	if err := t.give(); err != nil {
+		return err
 	}
 	buf := make([]byte, 512)
 	oob := make([]byte, unix.CmsgSpace(4))
@@ -255,6 +251,88 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 			return errors.New("the tether sent a record that the Linker does not take")
 		}
 	}
+}
+
+// give makes the socket of each name that the task's realm holds, and hands the
+// tether its listening end. A socket that was there under a name is replaced,
+// and the tether takes the new end. A name with no socket is left out.
+func (t *taskCalls) give() error {
+	dir := filepath.Join(t.c.dir, callName)
+	for _, name := range t.c.held.load().names {
+		if len(name) > maxCallName {
+			if t.tooLong[name] {
+				continue
+			}
+			t.tooLong[name] = true
+			t.l.log.Warn("a name is too long for a socket of its own", slog.String("realm", t.c.id), slog.String("service", name))
+			continue
+		}
+		fd, err := listenName(dir, name)
+		if err != nil {
+			t.l.log.Error("the socket of a name cannot be made", slog.String("realm", t.c.id), slog.String("service", name), slog.Any("error", err))
+			continue
+		}
+		err = t.send(append([]byte{recordName}, name...), fd)
+		unix.Close(fd)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// listenName makes the socket NAME.sock of name below dir, with a directory for
+// each part above the last, and returns its listening end, which does not wait
+// at an accept. A task that is not the user of the Linker connects to it. The
+// socket has its name once it listens with the mode 0666. Each step is below
+// the descriptor of its directory, so a long path of dir takes no byte of the
+// socket's address.
+func listenName(dir, name string) (int, error) {
+	at, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer func() { unix.Close(at) }()
+	parts := strings.Split(name, "/")
+	for _, part := range parts[:len(parts)-1] {
+		if err := unix.Mkdirat(at, part, uint32(realmDirMode)); err != nil && !errors.Is(err, unix.EEXIST) {
+			return -1, err
+		}
+		// The umask of the Linker does not decide the mode.
+		if err := unix.Fchmodat(at, part, uint32(realmDirMode), 0); err != nil {
+			return -1, err
+		}
+		next, err := unix.Openat(at, part, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return -1, err
+		}
+		unix.Close(at)
+		at = next
+	}
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		return -1, err
+	}
+	err = func() error {
+		if err := unix.Unlinkat(at, newSocket, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return err
+		}
+		if err := unix.Bind(fd, &unix.SockaddrUnix{Name: fmt.Sprintf("/proc/self/fd/%d/%s", at, newSocket)}); err != nil {
+			return err
+		}
+		if err := unix.Fchmodat(at, newSocket, 0o666, 0); err != nil {
+			return err
+		}
+		if err := unix.Listen(fd, 64); err != nil {
+			return err
+		}
+		return unix.Renameat(at, newSocket, at, parts[len(parts)-1]+".sock")
+	}()
+	if err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
 }
 
 // send writes one record to the tether, with fd when it is not negative.
