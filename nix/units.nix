@@ -286,7 +286,7 @@ let
     {
       echo "# The module services.sealab of Nix placed this unit, without its target:"
       echo "# the unit sealab-apply.service alone starts it, after it loaded the image."
-      sed -e '/^\[Install\]$/,$d' -e 's|^ExecStartPre=/usr/bin/mkdir |ExecStartPre=${hostProgram "mkdir"} |' unit
+      sed -e '/^\[Install\]$/,$d' -e 's|^ExecStartPre=/[^ ]*/mkdir |ExecStartPre=${hostProgram "mkdir"} |' unit
     } > $out
     # Each program that the unit names is at the path of the host.
     if grep '^Exec[A-Za-z]*=' $out | grep -v '^Exec=' | grep -qv '^ExecStartPre=${hostProgram "mkdir"} '; then

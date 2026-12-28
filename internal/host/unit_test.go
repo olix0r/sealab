@@ -585,3 +585,20 @@ func TestQuadletReadsTheServiceToCall(t *testing.T) {
 
 // unitFile returns the name of the Quadlet file of the service called name.
 func unitFile(name string) string { return UnitPrefix + name + ".container" }
+
+// A unit names mkdir in the directory of the host's programs.
+func TestAUnitNamesMkdirInTheDirectoryOfThePrograms(t *testing.T) {
+	u := UnitSpec{Name: "a", Also: "b", Calls: "c", Image: "localhost/a:dev", State: true, Programs: "/run/current-system/sw/bin"}
+	got, err := Unit(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Programs = ""
+	plain, err := Unit(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.ReplaceAll(plain, "ExecStartPre=/usr/bin/mkdir ", "ExecStartPre=/run/current-system/sw/bin/mkdir "); got != want || got == plain {
+		t.Errorf("the unit:\n%s\nwant:\n%s", got, want)
+	}
+}

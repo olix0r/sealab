@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"regexp"
@@ -75,6 +76,9 @@ type UnitSpec struct {
 	// Args are the program's own arguments, after the unit's flags. They may
 	// carry --key with a file directly below SecretMount, in place of the unit's.
 	Args []string
+	// Programs is the directory of the host that holds mkdir, as ProgramDir
+	// gives it, or empty for UsrBin.
+	Programs string
 }
 
 // argRE is an argument that a unit carries as it is: no white space, no
@@ -180,6 +184,7 @@ func Unit(u UnitSpec) (string, error) {
 	also := "%t/" + ServicesDir + "/" + u.Also
 	calls := "%t/" + ServicesDir + "/" + u.Calls
 	state := "%S/" + StateDir + "/" + u.Name
+	mkdir := cmp.Or(u.Programs, UsrBin) + "/mkdir"
 	exec := []string{"--name", u.Name, "--socket", own + "/" + SocketName}
 	if u.Secret != "" {
 		exec = append(exec, "--key", key)
@@ -259,17 +264,17 @@ func Unit(u UnitSpec) (string, error) {
 	line("Pull=never")
 	line("")
 	line("[Service]")
-	line("ExecStartPre=/usr/bin/mkdir -p -m 0700 %%t/%s", ServicesDir)
-	line("ExecStartPre=/usr/bin/mkdir -p -m 0700 %s", own)
+	line("ExecStartPre=%s -p -m 0700 %%t/%s", mkdir, ServicesDir)
+	line("ExecStartPre=%s -p -m 0700 %s", mkdir, own)
 	if u.Also != "" {
-		line("ExecStartPre=/usr/bin/mkdir -p -m 0700 %s", also)
+		line("ExecStartPre=%s -p -m 0700 %s", mkdir, also)
 	}
 	if u.Calls != "" {
-		line("ExecStartPre=/usr/bin/mkdir -p -m 0700 %s", calls)
+		line("ExecStartPre=%s -p -m 0700 %s", mkdir, calls)
 	}
 	if u.State {
-		line("ExecStartPre=/usr/bin/mkdir -p -m 0700 %%S/%s", StateDir)
-		line("ExecStartPre=/usr/bin/mkdir -p -m 0700 %s", state)
+		line("ExecStartPre=%s -p -m 0700 %%S/%s", mkdir, StateDir)
+		line("ExecStartPre=%s -p -m 0700 %s", mkdir, state)
 	}
 	if u.Network {
 		line("# podman makes the unit's network at the start, from the host's routes of")

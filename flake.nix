@@ -97,6 +97,13 @@
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
 
+      # A machine with no module of sealab, where a user installs it with a
+      # profile (`nix/profile-test.nix`).
+      checks.x86_64-linux.profile = import ./nix/profile-test.nix {
+        inherit self;
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
+
       # What `from` admits to a port of an `in` allowance of sealab-tether, from
       # a second machine (`tether/tests/vm/two-machines.nix`).
       checks.x86_64-linux.sealab-tether-two-machines = import ./tether/tests/vm/two-machines.nix {

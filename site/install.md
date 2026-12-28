@@ -81,13 +81,13 @@ For NixOS without home-manager, see [For an account of NixOS](https://github.com
 | Kernel | Linux 6.12 or later |
 | CPU | x86-64. Nix can also build for arm64, which is not tested |
 | systemd | A user manager for your user. Tested with 259 |
-| podman | Rootless, with Quadlet, at `/usr/bin/podman` (but for NixOS). Tested with 5.7 |
+| podman | Rootless, with Quadlet, at `/usr/bin/podman`, or on NixOS from `virtualisation.podman.enable = true`. Tested with 5.7 |
 | Sub-ids | A range for your user in `/etc/subuid` and `/etc/subgid` |
 | File system | ext4, XFS, Btrfs or tmpfs for `~/.local/state` |
 | Networking | `ip` and `nft`, for tasks with a network |
 | Nix | `nix-command` and `flakes`, for the two Nix installs |
 
-NixOS needs the home-manager or the NixOS module: a profile does not work there.
+NixOS needs `virtualisation.podman.enable = true`.
 
 ## Run an agent
 Your API key stays with a service on the host.

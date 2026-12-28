@@ -6,8 +6,11 @@
   `uname -r` shows the version of the kernel.
   The Runner does not start on an older kernel.
 - A range of sub-ids for your user in `/etc/subuid` and `/etc/subgid`, which rootless podman needs.
-- `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir` and `/bin/sh`, at those paths, and `ip` for a service or a task with a network.
+- `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir` and `/bin/sh`, at those paths but for NixOS, and `ip` for a service or a task with a network.
   Each of the first two is the default of a flag of `sealab runner` (`--podman`, `--systemd-cat`).
+  NixOS has the first three in `/run/current-system/sw/bin`, and needs `virtualisation.podman.enable = true`.
+  `sealab host install` and `sealab host unit` take that directory when `/usr/bin` holds no `podman` and it does, and the install then gives the Runner the two flags.
+  The unit files of `units/`, which "Install" copies, name `/usr/bin/mkdir`, and the Runner's names neither flag, so on NixOS take the module or the profile ("Install with Nix").
 - Go 1.27, the version that `go.mod` names, or a later one, and `git` for the repository.
 - Without Nix, Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `sealab-tether`, which writes the log of each task.
 - The network at each build: Go fetches the modules of `go.mod`, Cargo fetches the crates that `tether/Cargo.lock` names, and podman fetches a Debian image and Debian's packages.
@@ -301,7 +304,7 @@ Do not take both: `sealab host install` refuses a host where the module runs sea
 
 The host needs the first three lines of "What the host needs" and its line on `$XDG_STATE_HOME`, and Nix with the features `nix-command` and `flakes`.
 It needs no Go and no clone of the repository.
-`sealab host install` looks for the programs of the third line at those paths, so a host of NixOS takes the module.
+On NixOS, state `virtualisation.podman.enable = true` in the configuration of the system.
 
 ```
 nix profile add github:olix0r/sealab/stable

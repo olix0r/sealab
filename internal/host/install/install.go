@@ -332,13 +332,19 @@ func (h *Host) checkSystem(bad func(string, ...any)) {
 	case major < 6 || major == 6 && minor < 12:
 		bad("the kernel is %d.%d, and the Runner needs Linux 6.12 or later: update the kernel", major, minor)
 	}
-	for _, program := range []string{"/usr/bin/podman", "/usr/bin/systemd-cat", "/usr/bin/mkdir", "/bin/sh"} {
-		if !executable(h.Root + program) {
+	dir := host.ProgramDir(h.Root)
+	podman := dir + "/podman"
+	for _, program := range []string{podman, dir + "/systemd-cat", dir + "/mkdir", "/bin/sh"} {
+		switch {
+		case host.Executable(h.Root + program):
+		case program == podman:
+			bad("no program %s: install podman with the packages of your distribution, and on NixOS set virtualisation.podman.enable = true", program)
+		default:
 			bad("no program %s: install it at that path, with the packages of your distribution", program)
 		}
 	}
 	if !slices.ContainsFunc([]string{"/usr/lib/systemd/user-generators/podman-user-generator", "/usr/local/lib/systemd/user-generators/podman-user-generator", "/etc/systemd/user-generators/podman-user-generator"},
-		func(p string) bool { return executable(h.Root + p) }) {
+		func(p string) bool { return host.Executable(h.Root + p) }) {
 		bad("no generator of Quadlet for a user: install podman with Quadlet")
 	}
 	for _, file := range []string{"/etc/subuid", "/etc/subgid"} {
@@ -350,11 +356,6 @@ func (h *Host) checkSystem(bad func(string, ...any)) {
 			bad("%s gives %s no range of sub-ids, which rootless podman needs: add one, as with \"sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 %s\"", file, h.User, h.User)
 		}
 	}
-}
-
-func executable(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
 }
 
 // tether is the path of sealab-tether that an install names. It is in the
@@ -379,7 +380,7 @@ func (h *Host) tether() string {
 // carries no attached task, say a version of conmon too, so the check asks for
 // the line that neither says.
 func (h *Host) checkTether(ctx context.Context, tether string, bad func(string, ...any)) {
-	if !executable(tether) {
+	if !host.Executable(tether) {
 		bad("no program %s: the files of a release hold it beside sealab", tether)
 		return
 	}
@@ -449,11 +450,12 @@ func sumOf(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s)))
 
 // unitText is the file of unit for the image ref, with tether as the path of
 // sealab-tether. The text is that of units/, or of "sealab host unit", with the
-// values of this host.
+// values of this host, and with its programs where host.ProgramDir finds them.
 func (h *Host) unitText(unit, ref, tether string) (string, error) {
 	var text string
 	// Each pair is a part of the text and what takes its place.
 	var parts []string
+	programs := host.ProgramDir(h.Root)
 	switch unit {
 	case linkerUnit:
 		text = h.LinkerUnit
@@ -465,6 +467,10 @@ func (h *Host) unitText(unit, ref, tether string) (string, error) {
 		text = h.RunnerUnit
 		parts = []string{"Image=" + sealabImage + ":dev\n", "Image=" + ref + "\n",
 			" --sealab-tether %h/.cargo/bin/sealab-tether\n", " --sealab-tether " + tether + " --sealab-image " + ref + "\n"}
+		// The Runner's own defaults are the programs of host.UsrBin.
+		if programs != host.UsrBin {
+			parts = append(parts, "Exec=runner ", "Exec=runner --podman "+programs+"/podman --systemd-cat "+programs+"/systemd-cat ")
+		}
 	case telemetryUnit:
 		printed, err := host.Unit(host.UnitSpec{Name: host.TelemetryWriteName, Also: host.TelemetryReadName, Image: ref, State: true,
 			Args: []string{"--read-name", host.TelemetryReadName}})
@@ -482,6 +488,7 @@ func (h *Host) unitText(unit, ref, tether string) (string, error) {
 		}
 		text = strings.Replace(text, parts[i], parts[i+1], 1)
 	}
+	text = strings.ReplaceAll(text, "ExecStartPre="+host.UsrBin+"/mkdir ", "ExecStartPre="+programs+"/mkdir ")
 	return firstLine + sumOf(text) + "\n" + text, nil
 }
 

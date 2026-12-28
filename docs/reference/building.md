@@ -245,6 +245,9 @@ It is the check `attrs-refused` of the flake, for `x86_64-linux` alone, and it n
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.
 
+`nix/profile-test.nix` boots one machine with no module of sealab, and holds that a user installs sealab there with a profile, although `/usr/bin` holds none of the programs.
+It needs KVM, as the check `profile` of the flake: build `.#checks.x86_64-linux.profile.driver` and run it as above.
+
 `tether/tests/vm/two-machines.nix` is the check `sealab-tether-two-machines` of the flake (see "sealab-tether").
 
 - The version of the package of a Go binary comes from `CHANGES.md` (`nix/version.nix`).

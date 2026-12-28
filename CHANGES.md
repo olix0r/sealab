@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: a Nix profile works on NixOS
+
+### New
+
+`sealab host install` and `sealab host unit` work on NixOS with no option.
+When `/usr/bin` holds no `podman` and `/run/current-system/sw/bin` does, the unit files that they write and print take the programs of the host from that directory.
+NixOS needs `virtualisation.podman.enable = true`.
+
 ## 2026-12-28: a bind to a server is the grant to count its facts
 
 ### New

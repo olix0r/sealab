@@ -377,6 +377,11 @@ func TestALinkerNeedsADirectoryOfServices(t *testing.T) {
 	}
 }
 
+// "host unit" reads no program of the machine of the tests: with no such root,
+// each test has the unit of a host with its programs in /usr/bin. A test that
+// wants another host sets installRoot.
+func init() { installRoot = "/nonexistent" }
+
 // noSystemctl puts a systemctl first on the PATH that leaves a mark when it
 // runs, and returns the mark's path.
 func noSystemctl(t *testing.T) string {
@@ -555,5 +560,26 @@ func TestHostUnitGivesAGPUAndADataDirectory(t *testing.T) {
 	args := []string{"host", "unit", "llama", "--image", "localhost/sealab-svc-llama:dev", "--gpu", "--data", "/srv/models", "--", "--", "--model", "/run/sealab/data/m.gguf"}
 	if code := Run(args, strings.NewReader(""), &out, &errb, noEnv); code != 0 || out.String() != want {
 		t.Fatalf("exit %d, printed\n%s\nwant\n%s\n%s", code, out.String(), want, errb.String())
+	}
+}
+
+// host unit names mkdir where the host has its programs.
+func TestHostUnitNamesMkdirWhereTheHostHasIt(t *testing.T) {
+	old := installRoot
+	t.Cleanup(func() { installRoot = old })
+	installRoot = t.TempDir()
+	podman := filepath.Join(installRoot, "run/current-system/sw/bin/podman")
+	if err := os.MkdirAll(filepath.Dir(podman), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(podman, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb strings.Builder
+	if code := Run([]string{"host", "unit", "a", "--image", "localhost/a:dev"}, strings.NewReader(""), &out, &errb, noEnv); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "\nExecStartPre=/run/current-system/sw/bin/mkdir ") || strings.Contains(out.String(), "/usr/bin/") {
+		t.Errorf("%s", out.String())
 	}
 }
