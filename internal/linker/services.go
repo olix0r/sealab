@@ -42,8 +42,8 @@ const maxNamePart = runner.MaxNamePart
 // task's id. The id is always there, and a label is not.
 const TaskHeader = "Task-Id"
 
-// maxQuotedImage bounds the part of a refused image name that the refusal
-// quotes. The refusal ends with the realm's image list, and WriteError cuts a
+// maxQuotedImage bounds the part of a refused image name that the refusal of
+// Spawn or Run quotes. The refusal ends with the realm's image list, and WriteError cuts a
 // message above 4096 bytes, so the quote and the list must fit together. %q
 // writes at most 4 bytes for each byte of input, so the quote takes at most
 // 1024 bytes. The list takes at most maxImageList bytes and the count of the

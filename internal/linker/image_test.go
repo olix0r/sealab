@@ -356,3 +356,28 @@ func TestASpawnFromATaskReadsTheImagesOfTheTargetRealm(t *testing.T) {
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 	wantMessage(t, a, "the realm holds no image c; its images: a")
 }
+
+// The refusal of a daemon's word that the realm lacks ends as that of Spawn:
+// with as many words as fit and the count of the rest, below the cut of
+// WriteError.
+func TestANewDaemonOfAMissingImageIsRefusedWithAWholeList(t *testing.T) {
+	l, _ := newTestLinker(t, newFakeRunner(), nil)
+	root := rootCaller(l)
+	words := make([]string, maxImages)
+	images := map[string]string{}
+	for i := range words {
+		words[i] = fmt.Sprintf("w%02d", i) + strings.Repeat("x", maxNamePart-3)
+		images[words[i]] = "img"
+	}
+	body, _ := json.Marshal(map[string]any{"name": "wide", "images": images})
+	newNamed(t, root, string(body))
+	list := strings.Join(words[:31], ", ") + " and 33 more"
+	a := mustCall(t, root, "POST", taskSvc+"/NewDaemon", `{"realm":"wide","name":"d","image":"nope"}`)
+	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
+	wantMessage(t, a, "the realm holds no image nope; its images: "+list)
+	a = mustCall(t, root, "POST", taskSvc+"/NewDaemon", `{"realm":"wide","name":"d","image":"`+strings.Repeat("A", 4000)+`"}`)
+	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+	if want := "; its images: " + list; !strings.HasSuffix(messageOf(a), want) {
+		t.Fatalf("the message ends %q, want the suffix %q", messageOf(a)[max(0, len(messageOf(a))-80):], want)
+	}
+}
