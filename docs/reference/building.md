@@ -232,6 +232,9 @@ On Ubuntu a build user may not open `/dev/kvm`, so the machines would run with n
 It is the check `dev-image` of the flake, for `x86_64-linux` alone, and it needs no machine: `nix build .#checks.x86_64-linux.dev-image`.
 It starts no container.
 
+`nix/work-env-test.sh` runs the script of `work-env` with programs in place of `sealab` and `podman`, and holds its text of a track's realm (see "The work environment").
+It is the check `work-env` of the flake: `nix build .#checks.x86_64-linux.work-env`.
+
 `nix/switch-test.sh` tests the queue of `nix/switch.sh`, its tethers, and what it says of an attribute and of the build of the Linker, with a program in place of `sealab`, and with no machine.
 It is the check `switch` of the flake, and a build of the Nix daemon runs it in a second: `nix build .#checks.x86_64-linux.switch`.
 
@@ -277,3 +280,67 @@ The root then gives its realms the image under a word, such as `dev`:
 sealab realm bind --image dev=localhost/sealab-dev:dev
 ```
 
+### The work environment
+
+Work on sealab runs in one realm below the realm `sealab` for each *track*, a line of work: `sealab/TRACK`.
+On the host, in the checkout, this makes the realm of a track, or changes the one that is there:
+
+```
+nix run .#work-env -- TRACK
+```
+
+TRACK is a lower-case letter, then lower-case letters or digits, at most 44 bytes.
+It holds no `-`, because `src.TRACK` is the name of a volume.
+
+The root holds these already:
+
+- The realm `sealab`, with `/anthropic`, `/git`, `/model/anthropic`, `/sys/realm`, `/sys/task` and `/telemetry/write`.
+- In that realm, the tether `/net/crates`, and the volume `trace`.
+
+The command does these, and each step leaves what is there:
+
+1. It loads the image of `dev-image` into podman, when podman lacks it, as `localhost/sealab-dev:HASH`, where HASH is the hash of the store path of the program that writes the image.
+   It also gives the image the tag `localhost/sealab-dev:dev`.
+2. It gives the root the word `dev` for `localhost/sealab-dev:HASH`, and the realm `sealab` the word `dev`.
+3. It makes the volume `src.TRACK`, which `sealab` owns.
+4. For a new realm, it makes the directory `TRACK` of the volume `trace`, through a realm `sealab/TRACK-setup` that it removes.
+5. It applies the text of `nix/work-env.json` to the realm `sealab`, with `sealab realm apply` and no `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
+6. It clones `sealab::git` to `/vol/src/sealab` with `jj`, when the clone is not there.
+
+The realm has one image, `dev`, for every task: an agent of any harness, a plain command, Go and Rust.
+The word `dev` stands for the words `agent`, `work` and `base` of other realms.
+Go reads the modules of the image, so the realm has no volume `gomod`.
+A module that `go.mod` does not name needs a new image.
+
+`nix run .#work-env -- --text TRACK` prints the text and does nothing else.
+The text is exact for the realm `sealab/TRACK`: a variable, a word or a volume that the realm has and the text lacks goes.
+To see what a realm that is there holds, run `sealab task run --realm sealab IMAGE -- sealab realm apply --print`.
+
+The command ends with 3 when something stays different, and names it:
+
+- While a task runs in the realm `sealab/TRACK` or in a realm below it, the Linker takes no change of the realm that takes a thing away, so the realm stays as it is.
+- While a realm below `sealab/TRACK` holds a thing that the text takes away, such as the word `agent` or the volume `gomod`, the Linker refuses the change, also when no task runs.
+  The realms `work` and `review` of an earlier team are such realms: when their reports are read, remove each with `sealab realm remove sealab/TRACK/work` and `sealab realm remove sealab/TRACK/review`.
+- While a task runs in a realm that holds the word `dev`, the word keeps its old image.
+  Each commit changes the image, because the binary `sealab` in it holds the commit.
+
+Run the command again when those tasks have ended and those realms are gone.
+
+To go back to an older image, give the older tag the tag `:dev` again, and the root the word:
+
+```
+podman images localhost/sealab-dev
+podman tag localhost/sealab-dev:OLD localhost/sealab-dev:dev
+sealab realm bind --image dev=localhost/sealab-dev:OLD
+```
+
+The next run of `work-env` moves both to the image of its checkout.
+
+To remove a track, remove its realm, which stops its tasks, and then its volume:
+
+```
+sealab realm remove sealab/TRACK
+sealab volume remove --realm sealab src.TRACK
+```
+
+The records of the track stay in the directory `TRACK` of the volume `trace`.

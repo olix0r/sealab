@@ -29,6 +29,7 @@ A driver runs in a realm that holds:
 
 - the services `git`, `/model/anthropic`, `/sys/realm` and `/sys/task`;
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
+  The realm of a track has the one image `dev` in their place, and no volume `gomod`;
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
 - the volume `gomod`, read-only, which holds the Go modules that the operator filled, and the four variables that lead `go` to it (`docs/reference/agents.md`, "Go modules for a realm").
 
@@ -38,17 +39,14 @@ One realm serves one team at a time, because the driver names the two realms bel
 It serves one team after another: see "The next team".
 Teams that run side by side have a realm each.
 The realm has the name of a line of work, and not of one change, so that the next change of that line uses it again.
-From the host, below the realm `sealab`, with a volume that the realm `sealab` owns and a directory of its records:
+From the host, in the checkout, this makes the realm of a track below the realm `sealab`, with its volume, its directory of the records and its clone (`docs/reference/building.md`, "The work environment"):
 
-    sealab volume new --realm sealab src.TRACK
-    sealab task run --realm sealab base -- mkdir -p /vol/trace/TRACK
-    sealab realm new sealab/TRACK --bind git --bind /model/anthropic=/anthropic --bind /sys/realm --bind /sys/task \
-      --image agent --image work --image base \
-      --volume src.TRACK:src --volume trace/TRACK:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
-      --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \
-      --workdir /vol/src --memory 8G --processes 1024 --cpus 8
+    nix run .#work-env -- TRACK
 
-`--cpus 8` holds the track, its driver and every realm of its team to eight cores together, so the tests of one team leave the rest of the host free.
+That realm has the one image `dev`, which takes the place of the words `agent`, `work` and `base`.
+It has no volume `gomod` and none of its four variables: `go` reads the modules of the image.
+
+The bound of eight cores holds the track, its driver and every realm of its team to eight cores together, so the tests of one team leave the rest of the host free.
 The realm `sealab` holds the volume of modules under the name `gomod`, and the realm `gomod-fill` is its one writer.
 A realm without the volume and the four variables builds from the image's own modules, and gets no new one.
 
@@ -71,9 +69,10 @@ The wall of a team is on the records and on the names that each realm holds.
 
 The repository is a clone at `/vol/src/sealab`, a jj repository colocated with git.
 A new volume holds none.
-Make the clone once for a volume, with a task of the image `work`, which starts in `/vol/src`:
+`nix run .#work-env -- TRACK` makes the clone of a track.
+For another realm, make the clone once for a volume, with a task of the image `work`, which starts in `/vol/src`:
 
-    sealab task run --realm sealab/TRACK work -- \
+    sealab task run --realm REALM work -- \
       sh -c 'git clone sealab::git sealab && cd sealab && jj git init --colocate'
 
 An agent whose `/vol/src` holds no clone makes it there with the same three commands.
@@ -85,7 +84,7 @@ The task's text is `start.md` and then the change:
 
     sealab task run --detach --label driver --realm sealab/TRACK \
       --workdir /vol/src/sealab --env CLAUDE_CONFIG_DIR=/vol/trace/NAME-driver \
-      agent -- claude "$(cat docs/team/start.md change.md)"
+      dev -- claude "$(cat docs/team/start.md change.md)"
 
 The task names the rules and `AGENTS.md` does not, because a sentence in the task serves every harness, and a harness reads its own instruction file.
 The label needs no name of the track: the realm has it.
@@ -115,7 +114,7 @@ The workspaces of the last team stay in `/vol/src/ws`, each with the name of its
 They are in the way only when the same change starts again.
 `jj st` in a workspace takes its files into a commit, and then the workspace can go:
 
-    sealab task run --realm sealab/TRACK work -- sh -c \
+    sealab task run --realm sealab/TRACK dev -- sh -c \
       'for w in NAME NAME-review; do
          (cd /vol/src/ws/$w && jj st) && (cd /vol/src/sealab && jj workspace forget $w) && rm -r /vol/src/ws/$w
        done'

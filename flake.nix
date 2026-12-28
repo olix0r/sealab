@@ -62,6 +62,21 @@
         }
       );
 
+      # `nix run .#work-env -- TRACK`, on the host, makes or changes the realm
+      # of a track of work on sealab (`nix/work-env.nix`).
+      apps = lib.genAttrs systems (system: {
+        work-env = {
+          type = "app";
+          program = lib.getExe (
+            import ./nix/work-env.nix {
+              pkgs = nixpkgs.legacyPackages.${system};
+              image = self.packages.${system}.dev-image;
+            }
+          );
+          meta.description = "Make or change the realm of a track of work on sealab";
+        };
+      });
+
       # A machine of NixOS that boots and makes a description
       # (`nix/nixos-test.nix`). No test runs on aarch64.
       checks.x86_64-linux.nixos = import ./nix/nixos-test.nix {
@@ -101,6 +116,18 @@
         image = self.packages.x86_64-linux.dev-image;
         source = self;
       };
+
+      # The script of `work-env` with programs in place of `sealab` and
+      # `podman`, and its text of a track's realm (`nix/work-env-test.sh`). It
+      # needs no machine.
+      checks.x86_64-linux.work-env =
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        in
+        pkgs.runCommand "sealab-work-env-test" { nativeBuildInputs = [ pkgs.jq ]; } ''
+          bash ${./nix/work-env-test.sh} ${./nix/work-env.sh} ${./nix/work-env.json} ${./docs/team/driver.md}
+          touch $out
+        '';
 
       # The module `services.sealab` for NixOS: sealab for one account of the
       # system.

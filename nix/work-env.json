@@ -1,0 +1,40 @@
+{
+  "protocol": "sealab.olix0r.net/realm/v1",
+  "volumes": ["src.@TRACK@"],
+  "realms": {
+    "@TRACK@": {
+      "bind": [
+        "/anthropic",
+        "/git",
+        "/model/anthropic",
+        "/sys/realm",
+        "/sys/task",
+        "/telemetry/write"
+      ],
+      "images": {"dev": "dev"},
+      "tethers": {"/net/crates": "/net/crates"},
+      "volumes": ["src.@TRACK@:src", "trace/@TRACK@:trace"],
+      "env": {
+        "ANTIGRAVITY_OTEL_ENABLED": "true",
+        "CARGO_HOME": "/vol/src/cargo",
+        "CARGO_TARGET_DIR": "/vol/src/target",
+        "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+        "CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH": "4096",
+        "CLAUDE_CODE_PROPAGATE_TRACEPARENT": "1",
+        "GOCACHE": "/vol/src/gocache",
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+        "OTEL_LOGS_EXPORTER": "otlp",
+        "OTEL_LOG_TOOL_CONTENT": "1",
+        "OTEL_LOG_TOOL_DETAILS": "1",
+        "OTEL_LOG_USER_PROMPTS": "1",
+        "OTEL_METRICS_EXPORTER": "otlp",
+        "OTEL_TRACES_EXPORTER": "otlp"
+      },
+      "workdir": "/vol/src",
+      "memory_max": 8589934592,
+      "processes_max": 1024,
+      "cpu_max": 8000
+    }
+  }
+}
