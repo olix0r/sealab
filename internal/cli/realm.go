@@ -803,6 +803,7 @@ type realmEntry struct {
 	Services     []nameOut    `json:"services"`
 	Networks     []networkOut `json:"networks,omitempty"`
 	Devices      []deviceOut  `json:"devices,omitempty"`
+	Tethered     bool         `json:"tethered,omitempty"`
 	TasksRunning int          `json:"tasks_running"`
 	TasksEnded   int          `json:"tasks_ended"`
 }

@@ -163,13 +163,13 @@ func TestRealmVerbsPrintTheAnswerWithJSON(t *testing.T) {
 }
 
 // --realm keeps some realms of the answer and each member of those that it
-// keeps, the networks and the devices included.
+// keeps, the networks, the devices and tethered included.
 func TestRealmListOfARealmKeepsEachMemberOfItsEntry(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "bind", "--network", "inet=pasta", "--device", "gpu=nvidia.com/gpu=0")
-	h.must(t, "realm", "new", "team", "--bind", "sealab.task", "--network", "inet", "--device", "gpu")
+	h.must(t, "realm", "bind", "--network", "inet=pasta", "--device", "gpu=nvidia.com/gpu=0", "--tether", "/providers/eq=out a=b")
+	h.must(t, "realm", "new", "team", "--bind", "sealab.task", "--network", "inet", "--device", "gpu", "--tether", "/providers")
 	whole := h.must(t, "realm", "list", "--json")
-	for _, want := range []string{`"networks":[{"network":"inet","source":"pasta"}]`, `"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}]`} {
+	for _, want := range []string{`"networks":[{"network":"inet","source":"pasta"}]`, `"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}]`, `"tethered":true`} {
 		if !strings.Contains(whole, want) {
 			t.Errorf("realm list --json lacks %s:\n%s", want, whole)
 		}

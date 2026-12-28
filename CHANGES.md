@@ -10,6 +10,16 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: `realm list --realm` keeps `tethered`
+
+### New
+
+`sealab realm list --realm NAME --json` gives `tethered`, as `sealab realm list --json` does.
+
+### Going back
+
+Install the older version.
+
 ## 2026-12-28: `Run` waits longer for the end of a task whose connection was cut
 
 ### New
