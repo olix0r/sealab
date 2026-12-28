@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,8 +64,14 @@ type Systemd struct {
 	// its unit mounts the host's at another path.
 	Cgroup string
 
-	// mu guards heard and waits.
+	// mu guards heard, waits, root and ends.
 	mu sync.Mutex
+	// root is the control group of the manager, or empty before Usage has
+	// read it.
+	root string
+	// ends holds, by the name of each failed service that List has read, the
+	// exit status of its main process, or nil when a signal ended it.
+	ends map[string]*int
 	// heard holds, for the connection of each live subscription of Watch,
 	// the owns that Watch was given.
 	heard map[*dbus.Conn]func(unit string) bool
@@ -221,6 +229,11 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if len(cmd.Argv) == 0 {
 		return errors.New("empty argument list")
 	}
+	// The unit starts again, so an end that List kept for the name is not
+	// its end.
+	s.mu.Lock()
+	delete(s.ends, unit)
+	s.mu.Unlock()
 	props := []property{
 		{"Description", dbus.MakeVariant(description)},
 		{"Slice", dbus.MakeVariant(slice)},
@@ -371,22 +384,20 @@ func (s *Systemd) listed(ctx context.Context, patterns ...string) ([]listedUnit,
 
 // List returns the loaded units that match one of the glob patterns, in one
 // call. A failed service whose main process exited carries its exit status.
+// List reads that end once, and keeps it while the listings of the unit's name
+// show it failed: it does not change until the unit starts again.
 func (s *Systemd) List(ctx context.Context, patterns ...string) ([]Unit, error) {
 	listed, err := s.listed(ctx, patterns...)
 	if err != nil {
 		return nil, err
 	}
 	units := make([]Unit, 0, len(listed))
+	failed := map[string]bool{}
 	for _, l := range listed {
-		u := Unit{Name: l.Name, Description: l.Description, Active: l.Active, Job: l.JobType, Path: string(l.Path)}
+		u := Unit{Name: l.Name, Description: l.Description, Active: l.Active, Job: l.JobType}
 		if l.Active == "failed" && strings.HasSuffix(l.Name, serviceSuffix) {
-			code, err := s.serviceInt32(ctx, l.Path, "ExecMainCode")
-			if err == nil && code == cldExited {
-				var status int32
-				status, err = s.serviceInt32(ctx, l.Path, "ExecMainStatus")
-				c := int(status)
-				u.ExitCode = &c
-			}
+			failed[l.Name] = true
+			u.ExitCode, err = s.end(ctx, l.Name, l.Path)
 			switch {
 			case isDBusError(err, errUnknownObj):
 				// The unit was unloaded between the calls.
@@ -397,7 +408,53 @@ func (s *Systemd) List(ctx context.Context, patterns ...string) ([]Unit, error) 
 		}
 		units = append(units, u)
 	}
+	s.forget(patterns, failed)
 	return units, nil
+}
+
+// end is the exit status of the main process of the failed service name at
+// path, or nil when that process did not exit. It keeps what it reads, but for
+// an ExecMainCode of 0, with which systemd has recorded no end.
+func (s *Systemd) end(ctx context.Context, name string, path dbus.ObjectPath) (*int, error) {
+	s.mu.Lock()
+	status, kept := s.ends[name]
+	s.mu.Unlock()
+	if kept {
+		return status, nil
+	}
+	code, err := s.serviceInt32(ctx, path, "ExecMainCode")
+	if err != nil || code == 0 {
+		return nil, err
+	}
+	if code == cldExited {
+		n, err := s.serviceInt32(ctx, path, "ExecMainStatus")
+		if err != nil {
+			return nil, err
+		}
+		c := int(n)
+		status = &c
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ends == nil {
+		s.ends = map[string]*int{}
+	}
+	s.ends[name] = status
+	return status, nil
+}
+
+// forget drops each kept end of a name that one of the patterns matches and
+// that is not in failed.
+func (s *Systemd) forget(patterns []string, failed map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.ends, func(name string, _ *int) bool {
+		return !failed[name] && slices.ContainsFunc(patterns, func(p string) bool {
+			// The patterns of names hold no separator and no bad form.
+			ok, _ := filepath.Match(p, name)
+			return ok
+		})
+	})
 }
 
 // serviceInt32 reads a property of type int32 of a service unit.

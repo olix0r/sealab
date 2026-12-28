@@ -146,8 +146,6 @@ type Unit struct {
 	Description string
 	// Active is systemd's ActiveState.
 	Active string
-	// Path is the unit's object path on the bus, as systemd lists it.
-	Path string
 	// Job is the type of the unit's queued job, such as "start", or empty
 	// when no job is queued. A unit stays inactive after Start until its
 	// start job runs.
@@ -363,7 +361,7 @@ type Task struct {
 	OutputKept    int64   `json:"output_kept" jsonschema:"The number of bytes of the task's standard output that the Runner keeps: the first bytes that the task printed on standard output, up to the Runner's limit. It is the count that the Runner keeps, and not the size of one answer of Output. For a task that still runs, the count of now."`
 	OutputDropped int64   `json:"output_dropped" jsonschema:"The number of bytes that the task printed on standard output after the kept bytes, which the Runner dropped. Above 0, the end of the output is missing, and the result is cut. The kept and the dropped bytes together are every byte that the task printed on standard output."`
 	MemoryBytes   *uint64 `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the task's unit now, in bytes: their own pages and the pages of files that they map, without the cache of files. A memory limit counts more: that cache, the files in /tmp and the kernel's own memory. The kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together. Present while the task is running and for a realm with no task, when the host gives it; absent otherwise, with no error."`
-	CPUUsec       *uint64 `json:"cpu_usec,omitempty" jsonschema:"The processor time that the task's unit has used since it started, in microseconds, as the kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together, counted from the time the realm was made. Present while the task is running and for a realm with no task, when systemd gives it; absent otherwise, with no error."`
+	CPUUsec       *uint64 `json:"cpu_usec,omitempty" jsonschema:"The processor time that the task's unit has used since it started, in microseconds, as the kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together, counted from the time the realm was made. Present while the task is running and for a realm with no task, when the host gives it; absent otherwise, with no error."`
 }
 
 // StartInput is the body of Start. It has no member for a path to mount or for
@@ -417,12 +415,12 @@ type idInput struct {
 }
 
 type listInput struct {
-	Usage bool `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from systemd, two calls for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
+	Usage bool `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from the host's cgroup tree, two files for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
 }
 
 type getInput struct {
 	ID    string `json:"id" jsonschema:"The id of a task, or of a realm with no task: 1 to 32 lower-case letters and digits."`
-	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from systemd, two calls for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
+	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running and of each realm with no task. The Runner then reads them from the host's cgroup tree, two files for each such entry, so a caller that does not show them leaves this out. A realm with no task gets the figures of the realm with every task and realm below it. When absent or false, no entry has them."`
 }
 
 type startOutput struct {

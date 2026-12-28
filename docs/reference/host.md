@@ -106,8 +106,8 @@ A task's stop commands (`podman rm`) run under `systemd-cat`, so that their warn
 
 The Runner gives each task its directory, `$XDG_RUNTIME_DIR/sealab/realms/<id>`, and podman reads that path on the host.
 The Runner's unit mounts the realms directory read-only, so that the Runner can check that a realm directory is a directory and not a link.
-It mounts the cgroup tree of your user manager read-only too, at `/run/cgroup`, where the Runner reads the memory of a task and of a realm.
-Without the mount, no task and no realm shows a memory.
+It mounts the cgroup tree of your user manager read-only too, at `/run/cgroup`, where the Runner reads the memory and the processor time of a task and of a realm.
+Without the mount, no task and no realm shows a memory or a processor time.
 The realms directory has mode 0700, and the Linker sets that mode when it starts.
 This mode alone keeps another host user from a realm.
 Each task's directory has mode 0711 and its socket has mode 0666, so that a process that is not root in its container can connect.

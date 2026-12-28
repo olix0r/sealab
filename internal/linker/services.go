@@ -292,13 +292,13 @@ type waitInput struct {
 
 type taskListInput struct {
 	Realm string `json:"realm,omitempty" jsonschema:"The realm: its name as the caller writes it, or its id. When realm is absent, List returns every readable task except the caller itself."`
-	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running. The system then reads them from the host, two calls for each such task, so a caller that does not show them leaves this out. When absent or false, no task has them."`
+	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running. The system then reads them from the host, two files for each such task, so a caller that does not show them leaves this out. When absent or false, no task has them."`
 }
 
 type taskShowInput struct {
 	Task  string `json:"task" jsonschema:"The task: its id, or its label. With realm, a label names a task that was run with that realm named; without realm, a task that the caller ran with no realm named."`
 	Realm string `json:"realm,omitempty" jsonschema:"The realm of the task: its name as the caller writes it, or its id. With an id, the task must have been run with that realm named, or a daemon of that realm must have started it."`
-	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of the task when it is running. The system then reads them from the host, two calls, so a caller that does not show them leaves this out. When absent or false, the task has neither."`
+	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of the task when it is running. The system then reads them from the host, two files, so a caller that does not show them leaves this out. When absent or false, the task has neither."`
 }
 
 type taskOutput struct {

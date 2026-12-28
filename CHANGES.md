@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: the Runner uses less of the processor at rest
+
+### New
+
+Changed: a listing of the Runner costs fewer calls to systemd, so the Runner uses less of the processor at rest, also while `sealab top` is open.
+What the Runner answers is the same, but for a Runner that does not see the cgroup tree of your user manager: it gives no processor time, as it gives no memory.
+The unit that `sealab host install` writes mounts that tree.
+
 ## 2026-12-28: a held realm, daemon and task keep more of what they hold
 
 ### New

@@ -1139,7 +1139,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   `memory_bytes` is the processes' own pages and the pages of files that they map.
   It leaves out the cache of files, which the kernel takes back when it needs the memory and which stays with a realm after its tasks end.
   A memory limit counts that cache too, and the files of a task's `/tmp` and the kernel's own memory, so a realm can reach its limit with a lower `memory_bytes`.
-  The host reads them for that call, two reads of systemd and one file for each running task, so a caller that does not show them leaves `usage` out.
+  The host reads them for that call, two files of the cgroup tree for each running task, so a caller that does not show them leaves `usage` out.
   `List` and `Show` of `/sys/task` without `usage`, and `Wait`, give neither.
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
   `List` of `/sys/realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.

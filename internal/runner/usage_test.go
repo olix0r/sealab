@@ -3,9 +3,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"math"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -157,56 +154,80 @@ func TestAUsageThatIsLateGivesNone(t *testing.T) {
 	}
 }
 
-// The replies of systemd become a Usage: the resident memory that the kernel
-// counts for the cgroup, without the cache of files, and the processor time in
-// microseconds. 0 is a value. The greatest 64-bit number, which systemd gives
-// for a time that it does not know, is none, as is a failed read, and the
-// memory of a cgroup with no memory controller, which has no memory.stat.
-func TestAReplyOfSystemdIsAUsage(t *testing.T) {
-	reply := func(v any) *dbus.Call { return &dbus.Call{Body: []any{dbus.MakeVariant(v)}} }
-	failed := &dbus.Call{Err: context.DeadlineExceeded}
-	root := t.TempDir()
-	for name, stat := range map[string]string{
-		"a.slice":     "anon 16000000\nfile 900000000\nkernel 5000\nshmem 70\nfile_mapped 93184\nfile_dirty 1\n",
-		"idle.slice":  "anon 0\nfile 900000000\nfile_mapped 0\n",
-		"half.slice":  "anon 16000000\nfile 900000000\n",
-		"wrong.slice": "anon x\nfile_mapped 0\n",
-	} {
-		if err := os.MkdirAll(filepath.Join(root, "u", name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, "u", name, "memory.stat"), []byte(stat), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s := &Systemd{Cgroup: filepath.Join(root, "u")}
+// The files of a cgroup become a Usage: the resident memory that the kernel
+// counts, without the cache of files, and the processor time in microseconds.
+// 0 is a value. A file that is not there, such as the memory.stat of a cgroup
+// with no memory controller, or that lacks a count, gives none.
+func TestTheFilesOfACgroupAreAUsage(t *testing.T) {
+	const memory = "anon 16000000\nfile 900000000\nkernel 5000\nshmem 70\nfile_mapped 93184\nfile_dirty 1\n"
+	const cpu = "usage_usec 380865\nuser_usec 1\nsystem_usec 2\n"
+	b, s, _ := costBus(t)
 	for _, c := range []struct {
-		what       string
-		group, cpu *dbus.Call
-		want       Usage
-		ok         bool
+		what        string
+		memory, cpu string
+		want        Usage
+		ok          bool
 	}{
-		{"both", reply("/a.slice"), reply(uint64(380865000)), Usage{n64(16093184), n64(380865)}, true},
-		{"zero", reply("/idle.slice"), reply(uint64(0)), Usage{n64(0), n64(0)}, true},
-		{"no memory controller", reply("/none.slice"), reply(uint64(153619000)), Usage{nil, n64(153619)}, true},
-		{"a unit with no cgroup", reply(""), reply(uint64(1000)), Usage{nil, n64(1)}, true},
-		{"a file that lacks a count", reply("/half.slice"), reply(uint64(1000)), Usage{nil, n64(1)}, true},
-		{"a count that is no number", reply("/wrong.slice"), reply(uint64(1000)), Usage{nil, n64(1)}, true},
-		{"a path that leaves the tree", reply("/../u/a.slice"), reply(uint64(1000)), Usage{nil, n64(1)}, true},
-		{"neither known", reply("/none.slice"), reply(uint64(math.MaxUint64)), Usage{}, false},
-		{"a failed read", failed, reply(uint64(1000)), Usage{nil, n64(1)}, true},
-		{"both failed", failed, failed, Usage{}, false},
-		{"another type", reply(uint64(1)), failed, Usage{}, false},
+		{"both", memory, cpu, Usage{n64(16093184), n64(380865)}, true},
+		{"zero", "anon 0\nfile 900000000\nfile_mapped 0\n", "usage_usec 0\n", Usage{n64(0), n64(0)}, true},
+		{"no memory controller", "", cpu, Usage{nil, n64(380865)}, true},
+		{"a file that lacks a count", "anon 16000000\nfile 900000000\n", cpu, Usage{nil, n64(380865)}, true},
+		{"a count that is no number", "anon x\nfile_mapped 0\n", cpu, Usage{nil, n64(380865)}, true},
+		{"no processor time", memory, "user_usec 1\n", Usage{n64(16093184), nil}, true},
+		{"neither", "", "", Usage{}, false},
 	} {
-		got, ok := s.usageOf(c.group, c.cpu)
+		unit := Unit{Name: "sealab-realm-a.slice"}
+		files := map[string]string{}
+		for name, content := range map[string]string{"memory.stat": c.memory, "cpu.stat": c.cpu} {
+			if content != "" {
+				files[name] = content
+			}
+		}
+		s.Cgroup = t.TempDir()
+		cgroupFiles(t, s, "sealab.slice/sealab-realm.slice/"+unit.Name, files)
+		got, ok := s.Usage(context.Background(), []Unit{unit})[unit.Name]
 		if !reflect.DeepEqual(got, c.want) || ok != c.ok {
 			t.Errorf("%s: %s %v, want %s %v", c.what, shownUsage(got), ok, shownUsage(c.want), c.ok)
 		}
 	}
+	// Each call but the first uses the manager's cgroup that the first read.
+	if got := b.asked(); got != 1 {
+		t.Errorf("the calls ask %d properties, want 1", got)
+	}
 }
 
-// On the real user manager: a running unit has a Usage, read at the path
-// that systemd lists for it, and a unit that is not loaded has none.
+// Each dash in the name of a slice is one level, and a service is in the slice
+// of its own stem.
+func TestTheCgroupOfAUnitFollowsFromItsName(t *testing.T) {
+	for name, want := range map[string]string{
+		"sealab.slice":             "/sealab.slice",
+		"sealab-realm-a-b.slice":   "/sealab.slice/sealab-realm.slice/sealab-realm-a.slice/sealab-realm-a-b.slice",
+		"sealab-realm-a-b.service": "/sealab.slice/sealab-realm.slice/sealab-realm-a.slice/sealab-realm-a-b.slice/sealab-realm-a-b.service",
+		"sealabtestnone.service":   "/sealabtestnone.slice/sealabtestnone.service",
+	} {
+		if got := cgroupOf(name); got != want {
+			t.Errorf("%s is in %s, want %s", name, got, want)
+		}
+	}
+}
+
+// A read of the manager's cgroup that does not succeed is not kept.
+func TestAUsageAfterAFailedReadOfTheManagersCgroupReadsItAgain(t *testing.T) {
+	b, s, _ := costBus(t)
+	unit := Unit{Name: "sealab-realm-a.slice"}
+	cgroupFiles(t, s, "sealab.slice/sealab-realm.slice/sealab-realm-a.slice", map[string]string{"cpu.stat": "usage_usec 1\n"})
+	b.setCgroup("")
+	if got := s.Usage(context.Background(), []Unit{unit}); len(got) != 0 {
+		t.Errorf("with no cgroup of the manager: %v", got)
+	}
+	b.setCgroup(managerCgroup)
+	if got := s.Usage(context.Background(), []Unit{unit}); len(got) != 1 {
+		t.Errorf("once the manager gives its cgroup: %v", got)
+	}
+}
+
+// On the real user manager: a running unit has a Usage, read in the cgroup
+// that systemd gives for it, and a unit that is not loaded has none.
 func TestSystemdUsageOfARunningUnit(t *testing.T) {
 	t.Parallel()
 	m, ctx := testManager(t), testContext(t)
@@ -215,7 +236,24 @@ func TestSystemdUsageOfARunningUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit := waitFor(t, ctx, m, name, "active")
-	missing := Unit{Name: "sealabtestnone.service", Path: "/org/freedesktop/systemd1/unit/sealabtestnone_2eservice"}
+	missing := Unit{Name: "sealabtestnone.service"}
+	root, err := m.managerCgroup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for unit, iface := range map[string]string{name: systemdServiceInterface, sliceOf(name): systemdSliceInterface} {
+		var path dbus.ObjectPath
+		if err := m.call(ctx, "GetUnit", unit).Store(&path); err != nil {
+			t.Fatal(err)
+		}
+		var group dbus.Variant
+		if err := m.conn.Object(systemdName, path).CallWithContext(ctx, propertiesInterface+".Get", 0, iface, "ControlGroup").Store(&group); err != nil {
+			t.Fatal(err)
+		}
+		if want := root + cgroupOf(unit); group.Value() != want {
+			t.Errorf("systemd has %s in %v, and its name gives %s", unit, group.Value(), want)
+		}
+	}
 	got := m.Usage(ctx, []Unit{unit, missing})
 	u, ok := got[name]
 	if !ok || u.CPUUsec == nil {
@@ -229,18 +267,5 @@ func TestSystemdUsageOfARunningUnit(t *testing.T) {
 	cancel()
 	if got := m.Usage(ended, []Unit{unit}); len(got) != 0 {
 		t.Errorf("a read whose context ended gives %v", got)
-	}
-}
-
-// systemd answers MemoryCurrent and CPUUsageNSec of a slice on the Slice
-// interface alone, and of a service on the Service interface alone.
-func TestUsageReadsASliceOnTheSliceInterface(t *testing.T) {
-	for name, want := range map[string]string{
-		"sealab-realm-a.slice":   "org.freedesktop.systemd1.Slice",
-		"sealab-realm-a.service": "org.freedesktop.systemd1.Service",
-	} {
-		if got := usageInterface(name); got != want {
-			t.Errorf("%s reads on %s, want %s", name, got, want)
-		}
 	}
 }

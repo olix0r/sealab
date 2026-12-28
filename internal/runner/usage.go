@@ -2,9 +2,10 @@ package runner
 
 import (
 	"context"
-	"math"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,9 +23,8 @@ type Usage struct {
 	CPUUsec     *uint64
 }
 
-// usageWait bounds the wait for the replies of the reads of one List or
-// Get; the sends of the reads have no bound of their own. A unit whose reply
-// is late has no Usage, and the answer no error.
+// usageWait bounds the reads of Usage for one List or Get. A unit that is not
+// read by then has no Usage, and the answer no error.
 const usageWait = 500 * time.Millisecond
 
 // addUsage sets the Usage of each task of tasks whose realm is in running,
@@ -58,101 +58,118 @@ func (r *Runner) addUsage(ctx context.Context, tasks []Task, running []*realm) {
 	}
 }
 
-// Usage reads ControlGroup and CPUUsageNSec of each unit, at the object path
-// that systemd listed for it, and the memory.stat of that cgroup. It does not
-// read MemoryCurrent: that counts the cache of files too, which stays with the
-// slice of a realm after the tasks that read them end, and which the kernel
-// takes back when it needs the memory. systemd answers each property only on the
-// interface that holds it, so a name that ends in .slice reads the Slice
-// interface and any other name reads the Service interface. It sends every read on the one
-// connection before it waits for a reply: systemd has no call that gives the
-// properties of many units, so n units cost 2n calls. On one host the reads
-// of 100 running units took 4 to 5 ms; the time grows with the count of
-// units.
+// Usage reads the cpu.stat and the memory.stat of the cgroup of each unit. It
+// does not read MemoryCurrent or memory.current: they count the cache of files
+// too, which stays with the slice of a realm after the tasks that read them
+// end, and which the kernel takes back when it needs the memory. It asks
+// systemd nothing of a unit, since a listing has many units and each question
+// costs both processes. The cgroup of a unit follows from its name, below the
+// manager's own.
 func (s *Systemd) Usage(ctx context.Context, units []Unit) map[string]Usage {
-	type read struct {
-		name       string
-		group, cpu *dbus.Call
-	}
-	reads := make([]read, 0, len(units))
-	for _, u := range units {
-		obj := s.conn.Object(systemdName, dbus.ObjectPath(u.Path))
-		iface := usageInterface(u.Name)
-		get := func(property string) *dbus.Call {
-			return obj.GoWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, nil, iface, property)
-		}
-		reads = append(reads, read{u.Name, get("ControlGroup"), get("CPUUsageNSec")})
+	root, err := s.managerCgroup(ctx)
+	if err != nil {
+		return nil
 	}
 	out := make(map[string]Usage, len(units))
-	for _, rd := range reads {
-		// godbus ends a call when ctx ends, so each wait ends by then.
-		group, cpu := <-rd.group.Done, <-rd.cpu.Done
-		if u, ok := s.usageOf(group, cpu); ok {
-			out[rd.name] = u
+	for _, unit := range units {
+		if ctx.Err() != nil {
+			break
+		}
+		dir := filepath.Join(s.Cgroup, root, cgroupOf(unit.Name))
+		u := Usage{MemoryBytes: resident(dir), CPUUsec: processorTime(dir)}
+		if u.MemoryBytes != nil || u.CPUUsec != nil {
+			out[unit.Name] = u
 		}
 	}
 	return out
 }
 
-// usageInterface is the interface of systemd that holds the usage
-// properties of the unit called name.
-func usageInterface(name string) string {
-	if strings.HasSuffix(name, ".slice") {
-		return systemdSliceInterface
+// managerCgroup is the control group of the user manager, which holds that of
+// every unit. It stays for the life of the manager, so it is read until one
+// read succeeds, and then kept.
+func (s *Systemd) managerCgroup(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	root := s.root
+	s.mu.Unlock()
+	if root != "" {
+		return root, nil
 	}
-	return systemdServiceInterface
-}
-
-// usageOf is the Usage of the replies to the reads of ControlGroup and of
-// CPUUsageNSec. systemd gives the greatest 64-bit number for a time that it
-// does not know, such as of a unit that just failed; that is no value. It
-// reports false when it has neither.
-func (s *Systemd) usageOf(group, cpu *dbus.Call) (Usage, bool) {
-	var u Usage
 	var v dbus.Variant
-	if group.Store(&v) == nil {
-		if path, ok := v.Value().(string); ok {
-			u.MemoryBytes = s.resident(path)
-		}
+	if err := s.conn.Object(systemdName, systemdPath).CallWithContext(ctx, propertiesInterface+".Get", 0, systemdManager, "ControlGroup").Store(&v); err != nil {
+		return "", err
 	}
-	v = dbus.Variant{}
-	if cpu.Store(&v) == nil {
-		if n, ok := v.Value().(uint64); ok && n != math.MaxUint64 {
-			usec := n / 1000
-			u.CPUUsec = &usec
-		}
+	root, ok := v.Value().(string)
+	if !ok || root == "" {
+		return "", fmt.Errorf("ControlGroup of the manager is %v", v)
 	}
-	return u, u.MemoryBytes != nil || u.CPUUsec != nil
+	s.mu.Lock()
+	s.root = root
+	s.mu.Unlock()
+	return root, nil
 }
 
-// resident is the resident memory of the processes at and below the cgroup:
-// their anonymous pages and the pages of files that they map, each page
+// cgroupOf is the control group of the unit called name, below the manager's.
+// systemd reads each dash in the name of a slice as one level, so the slice
+// a-b.slice is in a.slice. A service is in the slice of its own stem, which is
+// where Start puts each task's unit; Usage takes no other service.
+func cgroupOf(name string) string {
+	stem, service := strings.CutSuffix(name, serviceSuffix)
+	stem = strings.TrimSuffix(stem, sliceSuffix)
+	var group strings.Builder
+	for i := range len(stem) + 1 {
+		if i == len(stem) || stem[i] == '-' {
+			group.WriteString("/" + stem[:i] + sliceSuffix)
+		}
+	}
+	if service {
+		group.WriteString("/" + name)
+	}
+	return group.String()
+}
+
+// processorTime is the processor time of the processes at and below the cgroup
+// at dir, in microseconds. It is nil when the kernel gives none: the cgroup is
+// gone.
+func processorTime(dir string) *uint64 {
+	n, ok := counts(filepath.Join(dir, "cpu.stat"), "usage_usec")
+	if !ok {
+		return nil
+	}
+	return &n
+}
+
+// resident is the resident memory of the processes at and below the cgroup at
+// dir: their anonymous pages and the pages of files that they map, each page
 // once. It is nil when the kernel gives no such counts: the cgroup is gone, or
 // its manager has no memory controller.
-func (s *Systemd) resident(cgroup string) *uint64 {
-	if len(cgroup) < 2 || cgroup[0] != '/' || filepath.Clean(cgroup) != cgroup {
+func resident(dir string) *uint64 {
+	n, ok := counts(filepath.Join(dir, "memory.stat"), "anon", "file_mapped")
+	if !ok {
 		return nil
 	}
-	stat, err := os.ReadFile(filepath.Join(s.Cgroup, cgroup, "memory.stat"))
+	return &n
+}
+
+// counts is the sum of the counts of names in a stat file of a cgroup. It
+// reports false unless the file holds a number for each name.
+func counts(file string, names ...string) (uint64, bool) {
+	stat, err := os.ReadFile(file)
 	if err != nil {
-		return nil
+		return 0, false
 	}
 	var sum uint64
 	found := 0
 	for line := range strings.Lines(string(stat)) {
 		name, count, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		if name != "anon" && name != "file_mapped" {
+		if !slices.Contains(names, name) {
 			continue
 		}
 		n, err := strconv.ParseUint(count, 10, 64)
 		if err != nil {
-			return nil
+			return 0, false
 		}
 		sum += n
 		found++
 	}
-	if found != 2 {
-		return nil
-	}
-	return &sum
+	return sum, found == len(names)
 }
