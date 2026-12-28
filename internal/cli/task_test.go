@@ -785,8 +785,8 @@ func quickWatch(t *testing.T) {
 	t.Cleanup(func() { followEvery = was })
 }
 
-// A watch prints the table, then one row for each change of a line or a state,
-// and ends with status 0 when no task runs.
+// A watch prints the table, then one row for each change of a line or a state
+// and none while nothing changes, and ends with status 0 when no task runs.
 func TestTaskListFollowPrintsEachChangeAndEndsWhenNoTaskRuns(t *testing.T) {
 	quickWatch(t)
 	h := newTaskHost(t)
@@ -795,6 +795,10 @@ func TestTaskListFollowPrintsEachChangeAndEndsWhenNoTaskRuns(t *testing.T) {
 	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), id) == 1 })
 	h.runner.printErr(id, "step two\n")
 	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), id) == 2 })
+	time.Sleep(100 * time.Millisecond)
+	if n := strings.Count(f.out.String(), id); n != 2 {
+		t.Errorf("the watch printed %d rows of a task that changed once:\n%s", n, f.out.String())
+	}
 	h.runner.end(id, 0, "")
 	if code := <-f.done; code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, f.errb.String())
@@ -812,22 +816,6 @@ func TestTaskListFollowPrintsEachChangeAndEndsWhenNoTaskRuns(t *testing.T) {
 	if f.errb.String() != "" {
 		t.Errorf("standard error is %q", f.errb.String())
 	}
-}
-
-// A task that changes nothing gives no second row.
-func TestTaskListFollowPrintsNoRowForATaskThatChangesNothing(t *testing.T) {
-	quickWatch(t)
-	h := newTaskHost(t)
-	id := h.task(t, "daftpunk")
-	h.runner.printErr(id, "same\n")
-	f := h.background("task", "list", "--follow")
-	waitUntilCLI(t, func() bool { return strings.Count(f.out.String(), id) == 1 })
-	time.Sleep(100 * time.Millisecond)
-	if n := strings.Count(f.out.String(), id); n != 1 {
-		t.Errorf("the watch printed %d rows of a task that did not change:\n%s", n, f.out.String())
-	}
-	h.runner.end(id, 0, "")
-	<-f.done
 }
 
 // --follow prints a table, and takes no --json.

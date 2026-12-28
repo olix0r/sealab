@@ -2,6 +2,7 @@ package linker
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -25,17 +26,53 @@ func newTwoServerTest(t *testing.T) *daemonTest {
 	})
 }
 
-func TestABindToAnotherServerIsTakenWhileADaemonWaits(t *testing.T) {
-	d := newTwoServerTest(t)
-	callOK(t, d.root, realmSvc+"/Bind", firstServer)
-	d.make("live", "")
-	d.end(d.starts(1)[0], runner.StateExited, ptr(0))
-	d.clk.waitWaits(t, 1)
-	d.wantStates("live", daemonWaiting)
-	callOK(t, d.root, realmSvc+"/Bind", otherServer)
-	// The daemon goes on.
-	d.clk.advance(time.Minute)
-	d.starts(2)
+// A Bind that changes what the realm of a daemon gives is taken while the
+// daemon waits, and the realm then holds what the call gives.
+func TestABindIsTakenWhileADaemonWaits(t *testing.T) {
+	// afterItsTask makes a daemon whose task ended, so that it waits for the
+	// next one.
+	afterItsTask := func(d *daemonTest) {
+		d.make("live", "")
+		d.end(d.starts(1)[0], runner.StateExited, ptr(0))
+		d.clk.waitWaits(d.t, 1)
+		d.wantStates("live", daemonWaiting)
+	}
+	for _, c := range []struct {
+		name  string
+		bind  string // the Bind before the daemon is made, or ""
+		wait  func(*daemonTest)
+		call  string
+		names string // the names of the realm after the call, with their targets
+		image string // the source of the image img after the call
+	}{
+		{"a bind to another server", firstServer, afterItsTask, otherServer, "x=" + serviceB, "localhost/img"},
+		{"an unbind of a bind", firstServer, waitingDaemon, `{"realm":"a","unbind":{"bind":["/x"]}}`, "", "localhost/img"},
+		{"a new source for a word of the root", "", waitingDaemon, `{"images":{"img":"localhost/img2"}}`, "", "localhost/img2"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := newTwoServerTest(t)
+			if c.bind != "" {
+				callOK(t, d.root, realmSvc+"/Bind", c.bind)
+			}
+			c.wait(d)
+			callOK(t, d.root, realmSvc+"/Bind", c.call)
+			var names []string
+			for _, s := range showOf(t, d.root, "a")["services"].([]any) {
+				s := s.(map[string]any)
+				names = append(names, fmt.Sprintf("%s=%s", s["name"], s["to"]))
+			}
+			if got := strings.Join(names, " "); got != c.names {
+				t.Errorf("the realm holds the names %q, want %q", got, c.names)
+			}
+			if got := showImages(t, d.root, "a"); len(got) != 1 || got[0].Source != c.image {
+				t.Errorf("the realm holds the images %+v, want img from %s", got, c.image)
+			}
+			// The daemon goes on.
+			n := len(d.fr.started())
+			d.clk.advance(5 * time.Minute)
+			d.starts(n + 1)
+		})
+	}
 }
 
 func TestABindToAnotherServerIsRefusedWhileTheTaskOfADaemonRuns(t *testing.T) {
@@ -127,17 +164,4 @@ func waitingDaemon(d *daemonTest) {
 	d.make("live", cronEvery5)
 	d.clk.waitWaits(d.t, 1)
 	d.wantStates("live", daemonWaiting)
-}
-
-func TestAnUnbindOfABindIsTakenWhileADaemonWaits(t *testing.T) {
-	d := newDaemonTest(t)
-	callOK(t, d.root, realmSvc+"/Bind", firstServer)
-	waitingDaemon(d)
-	unbound(t, d.root, "a", `{"bind":["/x"]}`)
-}
-
-func TestANewSourceForAWordOfTheRootIsTakenWhileADaemonWaits(t *testing.T) {
-	d := newDaemonTest(t)
-	waitingDaemon(d)
-	callOK(t, d.root, realmSvc+"/Bind", `{"images":{"img":"localhost/img2"}}`)
 }
