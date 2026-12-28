@@ -10,6 +10,8 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## v0.1.0-rc.3, 2026-12-28
+
 ## 2026-12-28: `sealab-tether` ends its threads when their peer is gone
 
 ### New
