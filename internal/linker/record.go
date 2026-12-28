@@ -538,6 +538,8 @@ func (l *Linker) restore() error {
 	}
 	decided := map[string]bool{}
 	held := false
+	// keeps are the records that hold holds: a removal takes none of them.
+	keeps := map[string]bool{}
 	var (
 		below func(id string) []string
 		end   func(r record, parent *child, reason string)
@@ -580,7 +582,7 @@ func (l *Linker) restore() error {
 		held = true
 		var walk func(id string)
 		walk = func(id string) {
-			decided[id] = true
+			decided[id], keeps[id] = true, true
 			// A realm that is held holds its names still, as a daemon that is
 			// held serves its names. A task that ends later in the restore
 			// reads them.
@@ -733,11 +735,24 @@ func (l *Linker) restore() error {
 		if r.IsRealm || r.Closing || r.Ended || l.realms[r.ID] != nil {
 			continue
 		}
-		p := l.realms[r.Parent]
-		l.holdWords(p, r)
-		if p.isRealm() {
+		if p := l.realms[r.Parent]; p.isRealm() {
 			p.hold(r)
 		}
+		if !keeps[r.ID] {
+			continue
+		}
+		// The realm of r is above every task and daemon above it. A held one
+		// is not in l.realms, so the records name the way. The bound ends a way
+		// of parents that lead to one another.
+		above := r.Parent
+		for range recs {
+			k, ok := recs[above]
+			if !ok || k.IsRealm {
+				break
+			}
+			above = k.Parent
+		}
+		l.holdWords(l.realms[above], r)
 	}
 	// A realm was restored with the names of a task that ended while no Linker
 	// ran. Its names go now, when everything that serves in the realm is here.

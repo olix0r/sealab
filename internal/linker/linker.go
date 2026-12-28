@@ -568,10 +568,10 @@ type heldServer struct {
 }
 
 // holdWords keeps the record r of a daemon or a task that is held below p, a
-// realm or a daemon, so that the words that it names stay: see
+// realm, a daemon or a task, so that the words that it names stay: see
 // checkHeldRealmsLocked. The caller holds l.mu.
 func (l *Linker) holdWords(p *child, r record) {
-	if p.isDaemon() {
+	if p != nil && !p.isRealm() {
 		p = p.inRealm()
 	}
 	if p.isRealm() {

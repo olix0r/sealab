@@ -120,7 +120,9 @@ func TestARemovalKeepsTheWordsThatAHeldDaemonOrTaskNames(t *testing.T) {
 	const names = `"image":"img","network":"net","devices":["card"]`
 	for name, c := range map[string]struct {
 		// kind is how the holder is made and held: "daemon", "task", "a task
-		// that a check holds" or "a task of a daemon".
+		// that a check holds", "a task of a daemon", "a task of a task", "a task
+		// of a task that a check holds" or "a task of a held task". The last
+		// three are a task with img2 that a task with img ran.
 		kind, body string
 		want       []string
 	}{
@@ -134,14 +136,19 @@ func TestARemovalKeepsTheWordsThatAHeldDaemonOrTaskNames(t *testing.T) {
 		"a task's device":           {kind: "task", body: `{"realm":"a","unbind":{"devices":["card"]}}`, want: []string{"the task %s in the realm a --device card"}},
 		"a task that a check holds": {kind: "a task that a check holds", body: `{"realm":"a","unbind":{"images":["img"]}}`, want: []string{"the task %s in the realm a --image img"}},
 		"a task of a daemon":        {kind: "a task of a daemon", body: `{"realm":"a","exact":true,"bind":` + spawning + `}`, want: []string{"the task %s in the realm a --image img"}},
+
+		"a task of a task":                    {kind: "a task of a task", body: `{"realm":"a","unbind":{"images":["img2"]}}`, want: []string{"the task %s in the realm a --image img2"}},
+		"a task of a task that a check holds": {kind: "a task of a task that a check holds", body: `{"realm":"a","unbind":{"images":["img2"]}}`, want: []string{"the task %s in the realm a --image img2"}},
+		"a task of a held task":               {kind: "a task of a held task", body: `{"realm":"a","unbind":{"images":["img2"]}}`, want: []string{"the task %s in the realm a --image img2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fr := newFakeRunner()
 			l, _ := newTestLinker(t, fr, nil)
 			root := rootCaller(l)
 			giveRoot(t, root, `"networks":{"net":"`+inet+`"},"devices":{"card":"`+gpu+`"}`)
-			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img"},"networks":{"net":"net"},"devices":{"card":"card"}}`)
-			var id string
+			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img","img2":"img2"},"networks":{"net":"net"},"devices":{"card":"card"}}`)
+			// id is the held daemon or task, and above the task that ran it.
+			var id, above string
 			switch c.kind {
 			case "daemon":
 				id = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"a",`+names+`,"args":["run"]}`)["id"].(string)
@@ -151,19 +158,26 @@ func TestARemovalKeepsTheWordsThatAHeldDaemonOrTaskNames(t *testing.T) {
 				d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"a",`+names+`,"args":["run"]}`)["id"].(string)
 				waitFor(t, func() bool { id = lastTaskOf(fr, d); return id != "" })
 				waitFor(t, func() bool { _, err := l.realmNamed(nil, "a"); return err == nil && taskRuns(l, id) })
+			case "a task of a task", "a task of a task that a check holds", "a task of a held task":
+				above = spawnIn(t, root, `{"realm":"a",`+names+`}`)
+				id = spawnIn(t, socketCaller(socketOf(l.dir, above)), `{"image":"img2"}`)
 			default:
 				id = spawnIn(t, root, `{"realm":"a",`+names+`}`)
 			}
 			switch c.kind {
-			case "daemon", "task":
+			case "daemon", "task", "a task of a task", "a task of a held task":
 				if err := l.Close(); err != nil {
 					t.Fatal(err)
 				}
-				set := map[string]any{"cron": "never"}
-				if c.kind == "task" {
-					set = map[string]any{"inherits": false}
+				set, held := map[string]any{"inherits": false}, id
+				switch c.kind {
+				case "daemon":
+					set = map[string]any{"cron": "never"}
+				case "a task of a held task":
+					// The task above is held, and id with it.
+					held = above
 				}
-				putRecord(t, l, id, set)
+				putRecord(t, l, held, set)
 				l = relink(t, fr, l, nil)
 				root = rootCaller(l)
 			default:
@@ -208,6 +222,55 @@ func TestAHeldDaemonOrEndedTaskKeepsNoWordThatItDoesNotName(t *testing.T) {
 	putRecord(t, l, id, map[string]any{"inherits": false, "ended": true})
 	root = rootCaller(relink(t, fr, l, nil))
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","unbind":{"networks":["net"]}}`)
+}
+
+// A held task keeps no word when its record holds the intent to remove, when
+// its realm was removed since, and a task that a restore removes with its daemon
+// keeps none.
+func TestAHeldOrRemovedTaskThatKeepsNoWord(t *testing.T) {
+	for name, c := range map[string]struct {
+		// daemon says that a daemon ran the task, and not the host.
+		daemon bool
+		// set is set in the record of the daemon, or of the task with no
+		// daemon. The Runner lists the task below another parent with disputed.
+		set      map[string]any
+		disputed bool
+		// remove removes the realm of the task before the call.
+		remove bool
+		body   string
+	}{
+		"the intent to remove":           {set: map[string]any{"closing": true}, disputed: true, body: `{"realm":"a","unbind":{"networks":["net"]}}`},
+		"a realm that went":              {set: map[string]any{"inherits": false}, remove: true, body: `{"unbind":{"networks":["net"]}}`},
+		"a daemon that is being removed": {daemon: true, set: map[string]any{"closing": true}, body: `{"realm":"a","unbind":{"networks":["net"]}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fr := newFakeRunner()
+			l, _ := newTestLinker(t, fr, nil)
+			root := rootCaller(l)
+			giveRoot(t, root, `"networks":{"net":"`+inet+`"}`)
+			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img"},"networks":{"net":"net"}}`)
+			var id, held string
+			if c.daemon {
+				held = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"a","image":"img","network":"net","args":["run"]}`)["id"].(string)
+				waitFor(t, func() bool { id = lastTaskOf(fr, held); return id != "" && taskRuns(l, id) })
+			} else {
+				id = spawnIn(t, root, `{"realm":"a","image":"img","network":"net"}`)
+				held = id
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			putRecord(t, l, held, c.set)
+			if c.disputed {
+				setParent(fr, id, "zzzzzzzz")
+			}
+			root = rootCaller(relink(t, fr, l, nil))
+			if c.remove {
+				callOK(t, root, realmSvc+"/Remove", `{"realm":"a"}`)
+			}
+			callOK(t, root, realmSvc+"/Bind", c.body)
+		})
+	}
 }
 
 // taskRuns reports whether the Linker holds the task id.
