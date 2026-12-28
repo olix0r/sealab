@@ -13,6 +13,7 @@
 
 mod allow;
 mod caller;
+mod calls;
 mod claim;
 mod confine;
 mod decide;

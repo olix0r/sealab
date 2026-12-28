@@ -628,6 +628,85 @@ impl Moved {
     }
 }
 
+/// The word of the version of the records between the tether and the Linker.
+/// The two speak one version: docs/notes/calls-proto.md.
+pub const CALLS_VERSION: u32 = 1;
+
+/// The longest name of a socket of a task's calls, in bytes.
+pub const MAX_CALL_NAME: usize = 128;
+
+/// A record from the Linker to the tether, on the control socket of a task's
+/// calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FromLinker {
+    /// The first record of a connection of the Linker.
+    Version { version: u32 },
+    /// The task's realm holds `name`: hold `name.sock` in the task's directory.
+    Name { name: String },
+    /// The open connection for the request `id` comes with this record.
+    Conn { id: u32 },
+}
+
+/// A record from the tether to the Linker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToLinker {
+    /// The task opened a connection to `name`.
+    Open { id: u32, name: String },
+    /// An open connection from before this Linker. A copy of its far end comes
+    /// with this record.
+    Have { id: u32, name: String },
+}
+
+/// A name of a socket: parts of letters, digits, `.`, `_` and `-`, with `/`
+/// between them, none of them empty, `.` or `..`. It goes into a path.
+fn call_name(bytes: &[u8]) -> Result<String, BadRecord> {
+    let good = |part: &[u8]| {
+        !part.is_empty()
+            && part != b"."
+            && part != b".."
+            && part
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
+    };
+    if bytes.len() > MAX_CALL_NAME || !bytes.split(|b| *b == b'/').all(good) {
+        return Err(BadRecord);
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| BadRecord)
+}
+
+impl FromLinker {
+    pub fn decode(bytes: &[u8]) -> Result<FromLinker, BadRecord> {
+        let mut r = Reader(bytes);
+        match r.u8()? {
+            1 => {
+                let version = r.u32()?;
+                r.end(FromLinker::Version { version })
+            }
+            2 => Ok(FromLinker::Name {
+                name: call_name(r.0)?,
+            }),
+            3 => {
+                let id = r.u32()?;
+                r.end(FromLinker::Conn { id })
+            }
+            _ => Err(BadRecord),
+        }
+    }
+}
+
+impl ToLinker {
+    pub fn encode(&self) -> Vec<u8> {
+        let (kind, id, name) = match self {
+            ToLinker::Open { id, name } => (1, id, name),
+            ToLinker::Have { id, name } => (2, id, name),
+        };
+        let mut out = vec![kind];
+        out.extend_from_slice(&id.to_be_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out
+    }
+}
+
 /// One end of a socket of records between two processes.
 pub struct Chan(OwnedFd);
 

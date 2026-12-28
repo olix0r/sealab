@@ -1605,3 +1605,237 @@ fn the_tether_shows_its_row_in_place_of_its_line() {
         }
     }
 }
+
+/// The records of the control socket of a task's calls, as the Linker of
+/// docs/notes/calls-proto.md sends and reads them.
+struct Records(socket2::Socket);
+
+impl Records {
+    fn connect(test: &Test) -> Records {
+        use socket2::{Domain, SockAddr, Socket, Type};
+        let path = test.path("control.sock");
+        until(|| path.exists(), || "no control socket".into());
+        let socket = Socket::new(Domain::UNIX, Type::SEQPACKET, None).unwrap();
+        socket.connect(&SockAddr::unix(path).unwrap()).unwrap();
+        socket.set_read_timeout(Some(WAIT)).unwrap();
+        let linker = Records(socket);
+        linker.0.send(&[1, 0, 0, 0, 1]).unwrap();
+        linker
+    }
+
+    fn name(&self, name: &str) {
+        self.0.send(&[&[2], name.as_bytes()].concat()).unwrap();
+    }
+
+    /// The next record: its kind, the id, the name, and what came with it.
+    fn record(&self) -> (u8, u32, String, Vec<OwnedFd>) {
+        let (bytes, passed) = first_record(self.0.as_raw_fd());
+        let id = u32::from_be_bytes(bytes[1..5].try_into().unwrap());
+        let name = String::from_utf8(bytes[5..].to_vec()).unwrap();
+        (bytes[0], id, name, passed)
+    }
+
+    /// Hands the tether one end of a new pair for `id`, and keeps the other
+    /// as the service and the first as the Linker's copy.
+    fn hand(&self, id: u32) -> (UnixStream, UnixStream) {
+        let (given, service) = UnixStream::pair().unwrap();
+        let record = [&[3][..], &id.to_be_bytes()].concat();
+        send_with(self.0.as_raw_fd(), &record, given.as_raw_fd());
+        service.set_read_timeout(Some(WAIT)).unwrap();
+        (service, given)
+    }
+}
+
+fn first_record(socket: i32) -> (Vec<u8>, Vec<OwnedFd>) {
+    let mut bytes = [0u8; 256];
+    let mut control = [0u64; 16];
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_mut_ptr().cast(),
+        iov_len: bytes.len(),
+    };
+    // SAFETY: `msghdr` is plain data, and all zero is a valid value of it.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = &mut iov;
+    message.msg_iovlen = 1;
+    message.msg_control = control.as_mut_ptr().cast();
+    message.msg_controllen = std::mem::size_of_val(&control) as _;
+    // SAFETY: `message` points at `iov` and `control`, which outlive the call.
+    let length = unsafe { libc::recvmsg(socket, &mut message, libc::MSG_CMSG_CLOEXEC) };
+    assert!(length > 0, "no record: {}", io::Error::last_os_error());
+    let mut passed = Vec::new();
+    // SAFETY: as in `datagram`.
+    unsafe {
+        let header = libc::CMSG_FIRSTHDR(&message);
+        if !header.is_null() && (*header).cmsg_type == libc::SCM_RIGHTS {
+            let data = libc::CMSG_DATA(header).cast::<libc::c_int>();
+            passed.push(OwnedFd::from_raw_fd(data.read_unaligned()));
+        }
+    }
+    (bytes[..length as usize].to_vec(), passed)
+}
+
+fn send_with(socket: i32, bytes: &[u8], fd: i32) {
+    let mut control = [0u64; 16];
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_ptr() as *mut _,
+        iov_len: bytes.len(),
+    };
+    // SAFETY: `msghdr` is plain data, and all zero is a valid value of it.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = &mut iov;
+    message.msg_iovlen = 1;
+    message.msg_control = control.as_mut_ptr().cast();
+    // SAFETY: `control` is larger than the space of one descriptor, so the
+    // header and its data lie inside it.
+    unsafe {
+        message.msg_controllen = libc::CMSG_SPACE(4) as _;
+        let header = libc::CMSG_FIRSTHDR(&message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(4) as _;
+        libc::CMSG_DATA(header)
+            .cast::<libc::c_int>()
+            .write_unaligned(fd);
+        assert!(libc::sendmsg(socket, &message, 0) >= 0);
+    }
+}
+
+impl Test {
+    /// A started task with the sockets of its calls, which waits for `go`.
+    fn calls(&self) {
+        fs::create_dir(self.path("call")).unwrap();
+        self.task(&format!("{GO}; echo late"));
+        let mut command = self.command(&self.line());
+        command
+            .env("SEALAB_TETHER_CALLS", self.path("control.sock"))
+            .env("SEALAB_TETHER_CALL_DIR", self.path("call"));
+        seat(command).started(self);
+    }
+
+    /// Connects to the socket of `name` as the task does.
+    fn open(&self, name: &str) -> UnixStream {
+        let path = self.path("call").join(format!("{name}.sock"));
+        until(|| path.exists(), || format!("no socket of {name}"));
+        let stream = UnixStream::connect(path).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        stream
+    }
+
+    fn end(&self) {
+        File::create(self.path("go")).unwrap();
+        exited(self, 0);
+    }
+}
+
+fn read_exact(stream: &mut UnixStream, text: &[u8]) {
+    let mut got = vec![0; text.len()];
+    stream
+        .read_exact(&mut got)
+        .unwrap_or_else(|e| panic!("no {text:?}: {e}"));
+    assert_eq!(got, text);
+}
+
+fn read_end(stream: &mut UnixStream) {
+    assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0, "no end of the stream");
+}
+
+#[test]
+fn the_tether_holds_the_sockets_of_a_task_and_copies_what_the_linker_hands_over() {
+    let test = Test::new("calls");
+    test.calls();
+    let linker = Records::connect(&test);
+    linker.name("model");
+    linker.name("sys/task");
+    let mode = |name: &str| {
+        let path = test.path("call").join(name);
+        until(
+            || path.exists(),
+            || format!("no {name}: {}", test.text("journal")),
+        );
+        fs::metadata(path).unwrap().mode() & 0o777
+    };
+    assert_eq!(mode("model.sock"), 0o666);
+    assert_eq!(mode("sys/task.sock"), 0o666);
+    assert_eq!(mode("sys"), 0o755);
+
+    let mut task = test.open("sys/task");
+    let (kind, id, name, _) = linker.record();
+    assert_eq!((kind, name.as_str()), (1, "sys/task"));
+    let (mut service, copy) = linker.hand(id);
+    task.write_all(b"ask").unwrap();
+    read_exact(&mut service, b"ask");
+    service.write_all(b"answer").unwrap();
+    read_exact(&mut task, b"answer");
+    // Each end passes on, and the other direction goes on.
+    task.shutdown(std::net::Shutdown::Write).unwrap();
+    read_end(&mut service);
+
+    // A Linker that starts again gets a copy of each open connection.
+    drop(linker);
+    let again = Records::connect(&test);
+    again.name("sys/task");
+    let (kind, held, name, passed) = again.record();
+    assert_eq!((kind, held, name.as_str()), (2, id, "sys/task"));
+    assert_eq!(passed.len(), 1);
+    service.write_all(b"more").unwrap();
+    read_exact(&mut task, b"more");
+    service.shutdown(std::net::Shutdown::Write).unwrap();
+    read_end(&mut task);
+    drop(copy);
+    test.end();
+}
+
+#[test]
+fn a_connection_of_a_task_waits_for_a_linker() {
+    let test = Test::new("calls-wait");
+    test.calls();
+    let linker = Records::connect(&test);
+    linker.name("model");
+    let path = test.path("call/model.sock");
+    until(|| path.exists(), || "no socket".into());
+    drop(linker);
+    let mut task = test.open("model");
+    task.write_all(b"early").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let linker = Records::connect(&test);
+    let (_, id, _, _) = linker.record();
+    let (mut service, _copy) = linker.hand(id);
+    read_exact(&mut service, b"early");
+
+    drop(linker);
+    // An open connection goes on with no Linker.
+    service.write_all(b"on").unwrap();
+    read_exact(&mut task, b"on");
+    let started = Instant::now();
+    let mut late = test.open("model");
+    read_end(&mut late);
+    let waited = started.elapsed();
+    assert!(
+        (Duration::from_secs(9)..Duration::from_secs(15)).contains(&waited),
+        "a new connection waited {waited:?}, want 10 s"
+    );
+    test.end();
+}
+
+// The sockets of a task have their modes from the tether's own umask of 0. The
+// runtime and the task keep the umask that the tether started with.
+#[test]
+fn a_task_with_calls_keeps_the_umask_of_the_tether() {
+    let test = Test::new("calls-umask");
+    fs::create_dir(test.path("call")).unwrap();
+    test.task("umask > mask");
+    let mut command = test.command(&test.line());
+    command
+        .env("SEALAB_TETHER_CALLS", test.path("control.sock"))
+        .env("SEALAB_TETHER_CALL_DIR", test.path("call"));
+    // SAFETY: the closure calls `umask` alone, which is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::umask(0o027);
+            Ok(())
+        });
+    }
+    seat(command).started(&test);
+    exited(&test, 0);
+    assert_eq!(test.text("mask"), "0027\n");
+}

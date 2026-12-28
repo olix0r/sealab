@@ -26,6 +26,7 @@
 #![forbid(unsafe_code)]
 
 use crate::caller::Caller;
+use crate::calls;
 use crate::confine::{self, Who};
 use crate::log::{self, Tail};
 use crate::streams::{self, Streams, PIPES_WAIT};
@@ -312,11 +313,12 @@ fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
 struct Started {
     task: u32,
     exit_dir: File,
+    calls: Option<calls::Plan>,
 }
 
 /// Says one line of the tether's own on its standard error, in one write, so
 /// that no other writer of the file cuts it.
-fn say(what: &str) {
+pub fn say(what: &str) {
     let _ = io::stderr().write_all(format!("sealab: {what}\n").as_bytes());
 }
 
@@ -441,6 +443,9 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
     let notify = variable("SEALAB_TETHER_NOTIFY")?;
     // A kernel that cannot confine starts no task.
     confine::supported()?;
+    // Before the end of the start: a Linker connects as soon as the Runner's
+    // start returns.
+    let calls = calls::plan()?;
     let exit_dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
@@ -520,7 +525,11 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         format!("cannot tell systemd at \"{socket}\": {error}")
     })?;
     writeln!(sync, "{}", serde_json::json!({ "data": task })).map_err(step("tell podman"))?;
-    Ok(Started { task, exit_dir })
+    Ok(Started {
+        task,
+        exit_dir,
+        calls,
+    })
 }
 
 /// Says why there is no task, and tells podman.
@@ -564,12 +573,18 @@ fn hold(
     streams: &mut Streams,
     mut up: Option<u32>,
 ) -> Result<i32, String> {
-    let Started { task, exit_dir } = started;
+    let Started {
+        task,
+        exit_dir,
+        calls,
+    } = started;
+    streams.calls = calls.map(calls::Plan::enter).transpose()?;
     let who = Who::Seat {
         task,
         up,
         exit: exit_dir.as_raw_fd(),
         attached: streams.caller.is_some(),
+        calls: streams.calls.as_ref().map(calls::Calls::dir),
     };
     confine::confine(who, &[], false)?;
 
