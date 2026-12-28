@@ -20,7 +20,7 @@ No run with systemd and podman has taken the measures below.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
 - The package `service` takes a first line and a relayed call on one socket.
-- The llama service reads the first line and sends a span for each call.
+- The llama service reads the first line, sends a span for each call, and writes the trailer for its caller, as for a relayed call.
 - The telemetry service counts that span for the caller.
 - The proxy of a task takes the socket of its model when the task has it.
 
@@ -157,4 +157,4 @@ The span of that connection stays open, and the server can then count calls for 
   A service of the host stays on the relay.
 - The proxy looks for the socket at each call.
 
-Not built: a set, the inward name of a caller's own realm, an attached task and `/sys/task/Run`, HTTP/2 to a moved service, `sealab.py`, a tether and a Linker of two versions, the count of a borrowed model across a bridge, and the other engines that state the trailer.
+Not built: a set, the inward name of a caller's own realm, an attached task and `/sys/task/Run`, HTTP/2 to a moved service, `sealab.py`, a tether and a Linker of two versions, and the other engines that state the trailer.

@@ -150,7 +150,7 @@ The reader takes `usage` and `model` at these places, and nothing else:
   Google leaves out a member that is 0, so a sum is stated when one of its members is.
   The input is `promptTokenCount` plus `toolUsePromptTokenCount`, the cache read is `cachedContentTokenCount`, which `promptTokenCount` holds already, and the output is `candidatesTokenCount` plus `thoughtsTokenCount`.
 
-The service states the count as facts in the trailer `Sealab-Facts`, for the Linker, and writes the same facts on the line `call` under their keys:
+The service states the count as facts in the trailer `Sealab-Facts`, for the Linker, and for the caller of a connection with a first line, whose bytes no Linker reads; and writes the same facts on the line `call` under their keys:
 
 | Key | Value |
 | --- | --- |
@@ -711,7 +711,7 @@ It differs from the Anthropic service as follows:
 - It states `anthropic.com/messages/v1`, as the Anthropic service does.
 - It has a second endpoint, `Decide`, which the protocol does not cover (see "Decide").
 - It reads the first line of a connection.
-  For a call on such a connection it states no trailer, and sends a span with the facts through `/telemetry/write` of its realm.
+  For a call on such a connection it states the trailer as for any call, which the caller reads and no Linker does, and also sends a span with the facts through `/telemetry/write` of its realm.
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 

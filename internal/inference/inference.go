@@ -284,9 +284,9 @@ type Config struct {
 	// header, no member of the key file and no redirect changes.
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 	// Moved makes the service read the first line of a connection: see
-	// service.ReadFirstLine. For a call of such a connection it states no
-	// trailer, and sends a span with the facts of the call, through the
-	// telemetry service of its realm.
+	// service.ReadFirstLine. For a call of such a connection it also sends a
+	// span with the facts of the call, through the telemetry service of its
+	// realm: the Linker reads no trailer there, and the caller does.
 	Moved bool
 	// SpanSocket is the realm socket through which the spans go, and
 	// service.RealmSocket when empty.
@@ -695,15 +695,9 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 				rec.noCount = noEnd
 			}
 			for _, f := range facts {
-				add := service.FactsOf(r.Context()).Add
-				if moved {
-					add = func(key, value string) bool {
-						stated = append(stated, service.Fact{Key: key, Value: value})
-						return service.ValidFact(key, value)
-					}
-				}
-				if add(f.Key, f.Value) {
+				if service.FactsOf(r.Context()).Add(f.Key, f.Value) {
 					attrs = append(attrs, slog.String(f.Key, f.Value))
+					stated = append(stated, f)
 				}
 			}
 		}

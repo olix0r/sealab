@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -390,5 +391,98 @@ func TestAStreamWhoseDeltaStatesTheOutputAloneGivesTheOutputAndNoCacheWrite(t *t
 	want := "gen_ai.response.model=llama-test,gen_ai.usage.input_tokens=24,gen_ai.usage.cache_read.input_tokens=4,gen_ai.usage.output_tokens=9"
 	if string(b) != stream || strings.Join(got, ",") != want {
 		t.Errorf("the body is %q and the facts %q, want %q", b, got, want)
+	}
+}
+
+// serveMoved serves s as the program does, and returns a client of a
+// connection that begins with the Linker's first line of the caller /ab/cd,
+// and one of the Linker's relay.
+func serveMoved(t *testing.T, s *inference.Service) (lined, relayed *http.Client) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ll")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- inference.Serve(ctx, slog.New(slog.DiscardHandler), s, "main.llama", sock)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		} else if time.Now().After(end) {
+			t.Fatal("the service does not serve")
+		}
+	}
+	client := func(first string) *http.Client {
+		return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				c, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
+				if err == nil {
+					_, err = io.WriteString(c, first)
+				}
+				return c, err
+			},
+		}}
+	}
+	caller, err := service.ParseRealmPath("/ab/cd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := service.Connection{Caller: caller, Service: "main.llama", Trace: connectionTrace}.Line()
+	return client(line), client("")
+}
+
+var connectionTrace = service.TraceParent{TraceID: strings.Repeat("a", 32), SpanID: strings.Repeat("b", 16), Flags: "01"}
+
+// ask makes one call of Messages, and returns its body and its facts.
+func ask(t *testing.T, c *http.Client, path string) (string, []service.Fact) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, "http://x"+path, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(service.ScopeHeader, "/ab/cd")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := service.ReadFacts(resp.Trailer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b), facts
+}
+
+// A service that moved writes one answer for both roads: the trailer of a call
+// on a connection with a first line is that of a relayed call, for a caller
+// that reads the count, such as a bridge that carries it to another host.
+func TestAMovedServiceWritesOneAnswerForBothRoads(t *testing.T) {
+	const counted = `{"model":"llama-test","usage":{"input_tokens":20,"output_tokens":9}}`
+	s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, counted)
+	}), func(c *inference.Config) { c.Moved, c.SpanSocket = true, "/nonexistent" })
+	lined, relayed := serveMoved(t, s)
+	want := []service.Fact{{Key: "gen_ai.response.model", Value: "llama-test"}, {Key: "gen_ai.usage.input_tokens", Value: "20"}, {Key: "gen_ai.usage.output_tokens", Value: "9"}}
+	for road, c := range map[string]struct {
+		client *http.Client
+		path   string
+	}{"the handed connection": {lined, "/Messages"}, "the relay": {relayed, "/main.llama/Messages"}} {
+		body, facts := ask(t, c.client, c.path)
+		if body != counted || !slices.Equal(facts, want) {
+			t.Errorf("by %s the answer is %q with the facts %v, want %q with %v", road, body, facts, counted, want)
+		}
 	}
 }
