@@ -629,7 +629,7 @@ func imageOf(x *child, word string) (string, error) {
 	}
 	list := imageList(images)
 	if !validNamePart(word) {
-		return "", service.Errorf(service.InvalidArgument, "%.256q is no word of the realm's images: a daemon runs an image by the realm's word; its images: %s", word, list)
+		return "", service.Errorf(service.InvalidArgument, "%s is no word of the realm's images: a daemon runs an image by the realm's word; its images: %s", quotedImage(word), list)
 	}
 	return "", service.Errorf(service.NotFound, "the realm holds no image %s; its images: %s", word, list)
 }

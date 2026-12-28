@@ -43,12 +43,26 @@ const maxNamePart = runner.MaxNamePart
 const TaskHeader = "Task-Id"
 
 // maxQuotedImage bounds the part of a refused image name that the refusal of
-// Spawn or Run quotes. The refusal ends with the realm's image list, and WriteError cuts a
+// Spawn, Run or NewDaemon quotes. The refusal ends with the realm's image list, and WriteError cuts a
 // message above 4096 bytes, so the quote and the list must fit together. %q
 // writes at most 4 bytes for each byte of input, so the quote takes at most
-// 1024 bytes. The list takes at most maxImageList bytes and the count of the
+// 1024 bytes. The bound is of bytes: one of characters, as %.256q has, lets a
+// character of four bytes take ten. The list takes at most maxImageList bytes and the count of the
 // rest. The fixed text takes under 150 bytes. The sum stays below 3300 bytes.
 const maxQuotedImage = 256
+
+// quotedImage quotes the refused image name, cut to maxQuotedImage bytes at a
+// whole character, and says so when it cut.
+func quotedImage(name string) string {
+	if len(name) <= maxQuotedImage {
+		return fmt.Sprintf("%q", name)
+	}
+	cut := maxQuotedImage
+	for !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%q (cut to its first %d bytes)", name[:cut], maxQuotedImage)
+}
 
 // maxImageList bounds the bytes of the words in the image list of a refusal.
 const maxImageList = 2048
@@ -1457,15 +1471,7 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 	if !ok {
 		list := imageList(images)
 		if !validNamePart(in.Image) {
-			quoted := fmt.Sprintf("%q", in.Image)
-			if len(in.Image) > maxQuotedImage {
-				cut := maxQuotedImage
-				for !utf8.RuneStart(in.Image[cut]) {
-					cut--
-				}
-				quoted = fmt.Sprintf("%q (cut to its first %d bytes)", in.Image[:cut], maxQuotedImage)
-			}
-			return nil, service.Errorf(service.InvalidArgument, "%s is no word of the realm's images: a task runs an image by the realm's word; its images: %s", quoted, list)
+			return nil, service.Errorf(service.InvalidArgument, "%s is no word of the realm's images: a task runs an image by the realm's word; its images: %s", quotedImage(in.Image), list)
 		}
 		return nil, service.Errorf(service.NotFound, "the realm holds no image %s; its images: %s", in.Image, list)
 	}

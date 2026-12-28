@@ -16,6 +16,7 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 While the Linker holds a realm, at a restore or at a later check, it refuses to remove a volume, a word of an image, a network or a device, or a tether that the held realm holds, as it does for a live realm.
 The Linker refuses a `Spawn` or a `Run` whose variables are over the bound of a daemon's, with the same message: at most 64 variables, of at most 32768 bytes in their names and values.
+The refusal of `NewDaemon` for a long word that is no image of the realm stays whole, also for a word of characters that are quoted with escapes.
 
 ### Do
 

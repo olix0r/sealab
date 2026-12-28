@@ -126,7 +126,8 @@ func TestASpawnOfAFullNameIsRefusedAndNamesTheImages(t *testing.T) {
 // A refusal of a long full name quotes a cut of the name, says so, and still
 // ends with the sorted list of the words, below the cut of WriteError: the
 // complete list of a realm with the most images of 20 bytes, and with words of
-// the longest form as many as fit and the count of the rest.
+// the longest form as many as fit and the count of the rest. NewDaemon
+// refuses as Spawn does.
 func TestASpawnOfALongNameIsRefusedWithTheList(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
@@ -144,18 +145,25 @@ func TestASpawnOfALongNameIsRefusedWithTheList(t *testing.T) {
 		if size == maxNamePart {
 			list = strings.Join(words[:31], ", ") + " and 33 more"
 		}
-		// Control characters are the widest once quoted.
-		for _, name := range []string{"localhost/" + strings.Repeat("a", 4000), strings.Repeat("\x00", 4000), strings.Repeat("é", 2000)} {
-			req, _ := json.Marshal(map[string]string{"realm": realm, "image": name})
-			a := mustCall(t, root, "POST", taskSvc+"/Spawn", string(req))
-			wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-			var e service.Error
-			json.Unmarshal(a.body, &e)
-			if want := "; its images: " + list; !strings.HasSuffix(e.Message, want) {
-				t.Fatalf("the message ends %q, want the suffix %q", e.Message[max(0, len(e.Message)-80):], want)
-			}
-			if !strings.Contains(e.Message, "cut") {
-				t.Fatalf("the message does not say that the name was cut: %q", e.Message[:200])
+		// Control characters are the widest once quoted, byte for byte, and
+		// U+E0001 is the widest character: it is four bytes, and ten quoted.
+		for _, name := range []string{"localhost/" + strings.Repeat("a", 4000), strings.Repeat("\x00", 4000), strings.Repeat("é", 2000), strings.Repeat("\U000e0001", 256)} {
+			for _, endpoint := range []string{"Spawn", "NewDaemon"} {
+				in := map[string]string{"realm": realm, "image": name}
+				if endpoint == "NewDaemon" {
+					in["name"] = "d"
+				}
+				req, _ := json.Marshal(in)
+				a := mustCall(t, root, "POST", taskSvc+"/"+endpoint, string(req))
+				wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+				var e service.Error
+				json.Unmarshal(a.body, &e)
+				if want := "; its images: " + list; !strings.HasSuffix(e.Message, want) {
+					t.Fatalf("the message ends %q, want the suffix %q", e.Message[max(0, len(e.Message)-80):], want)
+				}
+				if !strings.Contains(e.Message, "cut") {
+					t.Fatalf("the message does not say that the name was cut: %q", e.Message[:200])
+				}
 			}
 		}
 	}
