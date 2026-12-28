@@ -163,7 +163,7 @@ The service states the count as facts in the trailer `Sealab-Facts`, for the Lin
 A count is a whole number from 0 that fits in an `int64`, and each kind is stated or not apart from the others.
 A model name that the facts of a service refuse is left out, and the counts stand.
 An answer that the provider or the caller cuts has no trailer.
-The Linker reads the trailer, puts its facts on its span of the call, and gives the caller the same facts in a trailer of its own (`docs/realm-contract.md`, "What the Linker does").
+The Linker reads the trailer of a relayed call, puts its facts on its span of the call, and gives the caller the same facts in a trailer of its own (`docs/realm-contract.md`, "What the Linker does").
 When a daemon or a task serves the service, the Linker reads the trailer only when its realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:
@@ -175,8 +175,10 @@ The text of `no_count` quotes no byte of the provider.
 The service writes one line for each call, at its end, to its journal: `journalctl --user -u sealab-svc-main.anthropic.service`.
 The line `call` holds the realm path of the caller, the status, the time it took, the bytes up and down, the provider's request id, and the error of a call that failed.
 It holds each fact of the count of tokens under its key, such as `gen_ai.usage.output_tokens`, or `no_count` with the cause when the call states no count (see "The count of tokens").
-It holds `trace_id` and `parent_span_id` when the call arrived with exactly one valid `traceparent`, as every call through the Linker does: the trace of the call, and the Linker's span of it.
-The Linker's line of the same call has the same `trace_id`, and that span as its `span_id`.
+It holds `trace_id` and `parent_span_id` when the call arrived with exactly one valid `traceparent`, as every relayed call does: the trace of the call, and the Linker's span of it.
+The Linker's line of the same relayed call has the same `trace_id`, and that span as its `span_id`.
+A call on a handed connection has both too: the trace and the span of the client's own `traceparent` when the client sent exactly one that is valid, and else the trace of the caller's task and the Linker's span of the connection.
+The Linker writes no line for such a call (see "A handed connection").
 `bytes_up` counts the bytes of the body that the service read from the caller, and `bytes_down` the bytes of the body that it wrote to the caller, its own error answers among them.
 When the relay passes the provider's answer, the record holds one of three values for the request id.
 It holds the provider's request id header, when the id is at most 128 bytes of visible ASCII and holds no run of 8 bytes or more of a credential that the call sent upstream: the key, or a token that the service got with the key.
