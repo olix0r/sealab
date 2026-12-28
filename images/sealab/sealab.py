@@ -638,6 +638,10 @@ _DRAIN_BYTES = 4 * _MAX_BODY
 # The time that a read of a connection may wait, so that a sender that stalls
 # holds a thread for no longer.
 _CONN_TIMEOUT = 30.0
+# The time that the function of a call of a handed connection may run before the
+# connection ends. No byte of such a call passes while the function runs, and the
+# Linker reads none, so no other bound ends it.
+_STILL_TIMEOUT = 15 * 60.0
 # The Linker opens a connection for each call that it relays and for each that
 # it hands to the name, up to 256 open into one name.
 _BACKLOG = 256
@@ -805,7 +809,12 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
 
         def _take_line(self, who, prefix, trace):
             """Make the request the one that the Linker would relay."""
-            self.path = prefix if self.path == "/" else prefix + self.path
+            if not self.path.startswith("/"):
+                # It would go on from the part of the line, past what the
+                # caller's bind names: it is no path.
+                self.path = ""
+            else:
+                self.path = prefix if self.path == "/" else prefix + self.path
             del self.headers["Sealab-Realm"]
             self.headers["Sealab-Realm"] = who
             # The client's trace when it brought exactly one valid context,
@@ -818,14 +827,20 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         def _parse_path(self):
             """Read the path as UTF-8, with each of its bytes."""
             words = self.raw_requestline.split(b" ")
-            if len(words) != 3 or words[1].isascii() and words[1].decode().isprintable():
-                return super().parse_request()
             # http.server reads the line as Latin-1 and splits it at each
             # space of that text, such as a tab or the byte 0x85, so it gets
-            # no path.
-            self.raw_requestline = b" ".join((words[0], b"/", words[2]))
+            # no path with such a byte.
+            if len(words) == 3 and not (words[1].isascii() and words[1].decode().isprintable()):
+                self.raw_requestline = b" ".join((words[0], b"/", words[2]))
             if not super().parse_request():
                 return False
+            # http.server takes HTTP/0.9, which has no header, and a run of
+            # spaces. The Linker writes neither.
+            if len(words) != 3 or self.request_version == "HTTP/0.9":
+                self.close_connection = True
+                self.send_error(400, "Bad request syntax")
+                return False
+            # http.server makes one "/" of those at the start of a path.
             self.path = words[1].decode("utf-8", "surrogateescape")
             return True
 
@@ -937,9 +952,19 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             s._remote = _parse_trace(self.headers.get("traceparent", ""))
             _caller.set(self.headers["Sealab-Realm"])
             _rest.set(below)
+            still = None
+            if self._line is not None:
+                still = threading.Timer(_STILL_TIMEOUT, self._end_still)
+                still.daemon = True
+                still.start()
             try:
-                with s:
-                    out = ep.fn(body)
+                try:
+                    with s:
+                        out = ep.fn(body)
+                finally:
+                    if still is not None:
+                        still.cancel()
+                        still.join()
                 if not isinstance(out, dict):
                     raise TypeError("the endpoint %s gave a %s, not a dict" % (endpoint, type(out).__name__))
                 answer = json.dumps(out).encode()
@@ -951,6 +976,16 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 self._error("internal", "the endpoint failed")
                 return
             self._write(200, answer)
+
+        # The connection ended with its call in progress: no answer goes.
+        _ended = False
+
+        def _end_still(self):
+            self._ended = self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
         def _error(self, code, message):
             # No endpoint can state unknown, so serve gives it only as internal.
@@ -989,6 +1024,8 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             self._write(status, json.dumps(obj).encode())
 
         def _write(self, status, data):
+            if self._ended:
+                return
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))

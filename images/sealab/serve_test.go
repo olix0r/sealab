@@ -71,6 +71,7 @@ def nodict(body):
     return [1]
 
 if "CONN_TIMEOUT" in os.environ: sealab._CONN_TIMEOUT = float(os.environ["CONN_TIMEOUT"])
+if "STILL_TIMEOUT" in os.environ: sealab._STILL_TIMEOUT = float(os.environ["STILL_TIMEOUT"])
 
 def rest(body):
     return {"rest": sealab.rest()}
