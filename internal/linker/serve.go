@@ -234,6 +234,9 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ProtoMajor == 2 {
 		r.Header.Set(duplexHeader, "1")
 	}
+	// An asking caller asks this Linker for its connection, and a server has
+	// none to give it.
+	r.Header.Del(attachHeader)
 	(&upstream{dial: func(ctx context.Context) (net.Conn, error) {
 		return host.DialBelow(ctx, s.l.dir, s.task, serveName, s.key.name+".sock")
 	}, duplex: r.Header.Get(duplexHeader) != ""}).ServeHTTP(w, r)

@@ -17,6 +17,9 @@
 //! reads no byte of a call. After its start it connects to nothing, and it
 //! makes no socket.
 //!
+//! For an attached task, the Linker of the start also hands the tether the
+//! connection to the caller, before the start ends.
+//!
 //! The tether waits in no send, and ends no connection of a Linker for one
 //! that does not go. What it has not said stands in the state of its names and
 //! connections, at most one record for each, and goes when the line takes it.
@@ -27,7 +30,7 @@
 #![forbid(unsafe_code)]
 
 use crate::sys;
-use crate::wire::{FromLinker, ToLinker, CALLS_VERSION, MAX_CALL_NAME};
+use crate::wire::{FromLinker, ToLinker, CALLS_VERSION, MAX_CALL_NAME, MAX_EARLY};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -173,6 +176,9 @@ pub struct Calls {
     conns: Vec<Conn>,
     next: u32,
     slots: Vec<Slot>,
+    /// The connection to the caller of an attached task, and what the Linker
+    /// read from it, until the seat takes them.
+    caller: Option<(OwnedFd, Vec<u8>)>,
 }
 
 /// The variables of the calls: both, or neither.
@@ -209,8 +215,9 @@ impl Plan {
     /// Takes the listening end of each socket from a Linker, so that each
     /// socket is in place before the task runs. Call it before the runtime.
     /// With no Linker at its path, it tries to connect again, and takes one
-    /// that connects to the control socket.
-    pub fn start(self) -> Result<Calls, String> {
+    /// that connects to the control socket. With `handed`, the Linker must
+    /// also give the connection to the caller.
+    pub fn start(self, handed: bool) -> Result<Calls, String> {
         let mut calls = Calls {
             control: self.control,
             linker: None,
@@ -223,6 +230,7 @@ impl Plan {
             conns: Vec::new(),
             next: 1,
             slots: Vec::new(),
+            caller: None,
         };
         let until = Instant::now() + LINKER_WAIT;
         while !calls.ready {
@@ -253,11 +261,27 @@ impl Plan {
                 calls.meet();
             }
         }
+        if handed && calls.caller.is_none() {
+            return Err("the Linker gave no connection to the caller".to_string());
+        }
         Ok(calls)
     }
 }
 
 impl Calls {
+    /// The connection to the caller, and the first bytes of its frames.
+    pub fn take_caller(&mut self) -> Option<(OwnedFd, Vec<u8>)> {
+        self.caller.take()
+    }
+
+    /// Tells the Linker that the start failed, after what the caller got.
+    pub fn failed(&mut self, said: u8) {
+        if let Some(linker) = &self.linker {
+            let record = ToLinker::Failed { said }.encode();
+            let _ = sys::send_now_with(linker.as_fd(), &record, &[]);
+        }
+    }
+
     /// Adds to `fds` each descriptor that the calls wait for.
     pub fn watch(&mut self, fds: &mut Vec<libc::pollfd>) {
         self.slots.clear();
@@ -379,7 +403,8 @@ impl Calls {
 
     /// Reads the records of the Linker.
     fn hear(&mut self) {
-        let mut buf = [0u8; 8 + MAX_CALL_NAME];
+        // The longest record is a name or a `Caller`.
+        let mut buf = [0u8; 8 + MAX_CALL_NAME + MAX_EARLY];
         while let Some(linker) = &self.linker {
             let (length, mut passed) = match sys::recv_record_now(linker.as_fd(), &mut buf) {
                 Ok(record) => record,
@@ -413,6 +438,11 @@ impl Calls {
                     }
                 }
                 Ok(FromLinker::Done) if self.greeted => self.ready = true,
+                Ok(FromLinker::Caller { input })
+                    if self.greeted && !self.ready && passed.len() == 1 =>
+                {
+                    self.caller = passed.pop().map(|caller| (caller, input));
+                }
                 Ok(FromLinker::Gone { name }) if self.greeted => self.release(&name),
                 Ok(FromLinker::Conn { id }) if self.greeted && passed.len() == 1 => {
                     let conn = self.conns.iter_mut().find(|conn| conn.id == id);

@@ -1013,7 +1013,7 @@ changes the units that differ, and restarts only what changed: a run with
 nothing to do changes nothing. Before the first change, "sealab linker --check"
 of this version must pass, and "sealab-tether --version" must say that the
 program carries an attached task, as that of this version does. A restart of the
-Linker ends each task of "sealab task run" without --detach, so the command
+Linker can end a task of "sealab task run" without --detach, so the command
 refuses to restart the Linker or the Runner while one runs, and names it. When
 the Linker does not answer in time, or a unit does not start, the command puts
 the old units and the tag back, starts the old units and ends with an error.

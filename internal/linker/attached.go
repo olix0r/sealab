@@ -18,10 +18,12 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// An attached task, a task of Run, gives its caller its streams through a unix
-// socket that the Linker makes. The task's sealab-tether connects to it, sends
-// frames of the task's standard output and standard error, and takes frames of
-// its standard input. The Runner carries no byte of the task.
+// An attached task, a task of Run, gives its caller its streams through a
+// connection with the task's sealab-tether, which sends frames of the task's
+// standard output and standard error, and takes frames of its standard input.
+// With no Config.Calls, the tether makes that connection to a unix socket that
+// the Linker makes, and the Linker relays it. handoff.go is the other case. The
+// Runner carries no byte of the task.
 
 const (
 	// callersDir is the directory of the sockets of the attached tasks, below
@@ -59,6 +61,14 @@ func (l *Linker) listenCaller(id string) (*net.UnixListener, error) {
 		return nil, err
 	}
 	return ln, nil
+}
+
+// callerSocket is where the Linker takes the connection of an attached task's
+// tether: the socket of listenCaller, or the handoff of a tether with calls.
+type callerSocket interface {
+	Accept() (net.Conn, error)
+	SetDeadline(time.Time) error
+	Close() error
 }
 
 // taskEnd is what the Runner says of the end of a task, or why it cannot.
@@ -179,7 +189,7 @@ func sendInput(conn net.Conn, input io.Reader) {
 // that dies gives "tether".
 // relayAttached panics with http.ErrAbortHandler when ctx ends and when it
 // cannot write a frame.
-func (l *Linker) relayAttached(ctx context.Context, w http.ResponseWriter, ln *net.UnixListener, input io.Reader, scope service.RealmPath, c *child) (runner.Task, error) {
+func (l *Linker) relayAttached(ctx context.Context, w http.ResponseWriter, ln callerSocket, input io.Reader, scope service.RealmPath, c *child) (runner.Task, error) {
 	rc := http.NewResponseController(w)
 	alive := time.NewTimer(l.aliveEvery)
 	defer alive.Stop()
@@ -291,7 +301,7 @@ relay:
 	// exited with no connection ran with no tether to carry its streams:
 	// sealab-tether connects before the task runs.
 	if conn == nil && end.run.State == runner.StateExited {
-		return end.run, service.Errorf(service.Internal, "the task %s ended, and its sealab-tether never connected: the host's sealab-tether is older than its Linker", c.id)
+		return end.run, noTether(c.id)
 	}
 	// A start that failed has its reason in the task's log, unless the tether
 	// sent the runtime's words. No frame of the log follows its empty one.
@@ -304,6 +314,12 @@ relay:
 		}
 	}
 	return end.run, nil
+}
+
+// noTether is the error of a task id that exited with no sealab-tether that
+// carried its streams.
+func noTether(id string) error {
+	return service.Errorf(service.Internal, "the task %s ended, and its sealab-tether never connected: the host's sealab-tether is older than its Linker", id)
 }
 
 // failedItself reports whether run is "failed" for "self".

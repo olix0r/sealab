@@ -116,7 +116,7 @@ sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 ## Upgrade
 An agent of the host can do it: give it the task "Upgrade sealab, as `sealab skill upgrade` says."
-By hand, first see with `sealab task list` that nobody waits for a `sealab task run`, because the restart ends it.
+By hand, first see with `sealab task list` that nobody waits for a `sealab task run`, because the restart can end it.
 After the commands of your way, restart the daemons as "The daemons" of `sealab skill upgrade` says, and do the rest of its Do parts.
 
 ### With home-manager

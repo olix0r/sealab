@@ -241,9 +241,10 @@ impl Streams {
 
     /// Takes what the pipes hold now, and waits for no end of theirs. It drops
     /// the connection of a caller first: a full receiver would hold the pipes.
+    /// A handed connection gets what is queued before, within `PIPES_WAIT`.
     pub fn drain(&mut self) -> Result<(), String> {
         if let Some(caller) = &mut self.caller {
-            caller.drop_connection();
+            caller.close(PIPES_WAIT);
         }
         let deadline = Instant::now() + PIPES_WAIT;
         while self.pass(Some(Duration::ZERO))? && Instant::now() < deadline {}

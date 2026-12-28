@@ -166,6 +166,7 @@ Without `--detach`, `--json` is a usage error: the task's standard output is the
 The task stays after the command, as any task does, and `task output` reads what the Runner kept.
 An interrupt and a closed standard output end the call, and the task ends with its call.
 A restart of the Linker ends the call with `unavailable`, and the task gets SIGTERM from its `sealab-tether`.
+With a Linker that runs with `--calls`, the bytes pass no Linker, and a restart of the Linker ends neither the call nor the task (`host.md`, "An attached task").
 A restart of the Runner ends no call.
 
 `task run --detach` starts a task that outlives the command, and `task wait` by id waits for it:
