@@ -1,6 +1,7 @@
 package top
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
@@ -140,7 +142,7 @@ func TestASmallPaneShowsWhatTheRealmHolds(t *testing.T) {
 	selected(t, sim, "reaches   6")
 	wantBar(t, sim, 100, smallHolds, "1 trace")
 	screenLacks(t, sim, " spans ")
-	presses(sim, tcell.KeyDown, 2)
+	presses(sim, tcell.KeyDown, 1)
 	selected(t, sim, "volumes   1")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  data  /vol/data  rw  data0")
@@ -151,7 +153,7 @@ func TestASmallPaneShowsWhatTheRealmHolds(t *testing.T) {
 func TestInASmallPaneTShowsTheTracesAndEscGoesBack(t *testing.T) {
 	sim := teamTraceScreen(t, 100, 14)
 	wait(t, sim, "reaches   6")
-	presses(sim, tcell.KeyDown, 2)
+	presses(sim, tcell.KeyDown, 1)
 	selected(t, sim, "volumes   1")
 	for _, c := range []struct {
 		name      string
@@ -190,7 +192,7 @@ func TestASmallPaneThatHidesTheTracesActsOnNone(t *testing.T) {
 	for _, c := range []struct {
 		r    rune
 		next string
-	}{{'o', "serves    0"}, {'p', "volumes   1"}} {
+	}{{'o', "volumes   1"}, {'p', "images    2"}} {
 		rune_(sim, c.r)
 		key(sim, tcell.KeyDown, 0)
 		selected(t, sim, c.next)
@@ -337,8 +339,6 @@ func TestAClickOnTheBorderOfWhatTheRealmHoldsSelectsNothing(t *testing.T) {
 			}
 			selected(t, sim, "reaches   6")
 			screenLacks(t, sim, "devices   1")
-			// The first read of the holders gives serves its count.
-			wait(t, sim, "serves    0")
 			before := text(sim)
 			// The line of status is below the bottom border.
 			bottom, side := c.height-2, rowOf(t, sim, "reaches   6")+1
@@ -448,7 +448,10 @@ func TestAClickAfterTheWheelOverThePartWithNoFocusActsOnTheLineUnderThePointer(t
 	readOnce(t)
 	show := func(id string) (int, string) {
 		status, body := manyServices(id)
-		return status, strings.TrimSuffix(body, "}") + `,"images":[{"image":"base","source":"host"}]}`
+		// A section for each kind, so that the part has more lines than rows.
+		return status, strings.TrimSuffix(body, "}") + `,"volumes":[{"source":"v"}],"images":[{"image":"base","source":"host"}],
+		"networks":[{"network":"n"}],"tethers":[{"name":"/t","text":"out tls to example.com:443"}],"devices":[{"device":"d"}],
+		"attrs":{"a":"b"},"env":{"A":"b"},"daemons":[{"name":"web"}]}`
 	}
 	for _, double := range []bool{false, true} {
 		t.Run(fmt.Sprintf("double %v", double), func(t *testing.T) {
@@ -458,12 +461,12 @@ func TestAClickAfterTheWheelOverThePartWithNoFocusActsOnTheLineUnderThePointer(t
 			key(sim, tcell.KeyTab, 0)
 			key(sim, tcell.KeyRight, 0)
 			y := rowOf(t, sim, "  svc-00  p  host")
-			screenLacks(t, sim, "daemons    0")
+			screenLacks(t, sim, "daemons    1")
 			key(sim, tcell.KeyTab, 0)
 			waitFor(t, "no selection in the part", func() bool { return !isSelected(sim, "reaches   40") })
 			// More steps than the part has lines.
 			wheel(sim, tcell.WheelDown, y, 60)
-			wait(t, sim, "daemons    0")
+			wait(t, sim, "daemons    1")
 			// The screen shows no selection to wait for.
 			time.Sleep(200 * time.Millisecond)
 			if double {
@@ -488,7 +491,7 @@ func TestTheLinesStayWhereTheyWereBehindTheTraces(t *testing.T) {
 	if !isSelected(sim, "reaches   6") {
 		t.Fatalf("the selection is out of sight:\n%s", strings.Join(text(sim), "\n"))
 	}
-	presses(sim, tcell.KeyDown, 6)
+	presses(sim, tcell.KeyDown, 5)
 	selected(t, sim, "devices   1")
 	before := text(sim)
 	rune_(sim, 't')
@@ -526,13 +529,13 @@ func TestAnOpenSectionHasALineForEachMember(t *testing.T) {
 		want  []string
 	}{
 		{"reaches", 0, []string{"alpha.read  p/v1  host", "bravo       p/v1  team/bravo", "charlie     -     host"}},
-		{"volumes", 2, []string{"data  /vol/data  rw  data0"}},
-		{"images", 3, []string{"base    docker.io/library/ubuntu:24.04", "claude  ghcr.io/x/claude"}},
-		{"networks", 4, []string{"inet  pasta"}},
-		{"tethers", 5, []string{"/llm  out tls to api.example.com:443"}},
-		{"devices", 6, []string{"gpu  nvidia.com/gpu=0"}},
-		{"variables", 7, []string{"HOME_DIR", "TOKEN"}},
-		{"daemons", 8, []string{"web  running  */5 * * * *  web.api, web.ui"}},
+		{"volumes", 1, []string{"data  /vol/data  rw  data0"}},
+		{"images", 2, []string{"base    docker.io/library/ubuntu:24.04", "claude  ghcr.io/x/claude"}},
+		{"networks", 3, []string{"inet  pasta"}},
+		{"tethers", 4, []string{"/llm  out tls to api.example.com:443"}},
+		{"devices", 5, []string{"gpu  nvidia.com/gpu=0"}},
+		{"variables", 6, []string{"HOME_DIR", "TOKEN"}},
+		{"daemons", 7, []string{"web  running  */5 * * * *  web.api, web.ui"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sim := holdScreen(t, holdRealm, 100, 30)
@@ -556,7 +559,7 @@ func TestOneSectionIsOpenAtATime(t *testing.T) {
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "  bravo       p/v1  team/bravo")
-	presses(sim, tcell.KeyDown, 8)
+	presses(sim, tcell.KeyDown, 7)
 	selected(t, sim, "volumes   1")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "  data  /vol/data  rw  data0")
@@ -596,7 +599,11 @@ func TestAnOpenSectionTakesHalfTheRowsAndScrolls(t *testing.T) {
 		}
 		return n
 	}
-	sim := holdScreen(t, manyServices, 100, 30)
+	show := func(id string) (int, string) {
+		status, body := manyServices(id)
+		return status, strings.TrimSuffix(body, "}") + `,"volumes":[{"source":"v"}]}`
+	}
+	sim := holdScreen(t, show, 100, 30)
 	wait(t, sim, "reaches   40")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyRight, 0)
@@ -614,7 +621,7 @@ func TestAnOpenSectionTakesHalfTheRowsAndScrolls(t *testing.T) {
 		t.Errorf("the scrolled section shows %d members, want 14", n)
 	}
 	// The sections below it keep their lines.
-	wait(t, sim, "volumes    0")
+	wait(t, sim, "volumes    1")
 	key(sim, tcell.KeyHome, 0)
 	wait(t, sim, "  svc-00  p  host")
 	selected(t, sim, "reaches   40")
@@ -631,7 +638,7 @@ func TestTabMovesTheSelectionBetweenTheSectionsAndTheTraces(t *testing.T) {
 	key(sim, tcell.KeyTab, 0)
 	selected(t, sim, "reaches   6")
 	wantTaken(t, sim, "q Quit  ←→ Fold  ⏎ Open")
-	presses(sim, tcell.KeyDown, 2)
+	presses(sim, tcell.KeyDown, 1)
 	selected(t, sim, "volumes   1")
 	key(sim, tcell.KeyTab, 0)
 	waitFor(t, "no selection in the sections", func() bool { return !isSelected(sim, "volumes   1") })
@@ -745,4 +752,84 @@ func TestTheViewOfTheRootKeepsItsUsageWhenShowFails(t *testing.T) {
 	wait(t, sim, "realm   /")
 	wait(t, sim, "usage   ")
 	wait(t, sim, "failed  the last read failed", "no names now")
+}
+
+// A section of what a realm holds that has no member has no place in the
+// view, and no selection stays in it.
+func TestASectionWithNoMemberHasNoPlace(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	o := newObjView(ctx, tview.NewApplication(), nil, nil, &realmSubject{id: "rrrr0001"}, nil)
+	rs := realmShow{
+		Services: []holdService{{Name: "alpha"}},
+		Tethers:  []holdTether{{Name: "/llm", Text: "out tls to api.example.com:443"}},
+	}
+	o.update(reading{holds: rs.holds()})
+	at := func() string {
+		return fmt.Sprintf("%s %d", o.hold.sections[o.hold.sel.section].word, o.hold.sel.member)
+	}
+	walk := func() []string {
+		o.hold.selectAt(0)
+		got := []string{at()}
+		for range len(o.hold.order()) - 1 {
+			o.hold.key(tcell.NewEventKey(tcell.KeyDown, 0, 0))
+			got = append(got, at())
+		}
+		return got
+	}
+	if got, want := walk(), []string{"reaches -1", "tethers -1"}; !slices.Equal(got, want) {
+		t.Fatalf("the selection moves over %q, want %q", got, want)
+	}
+
+	// The open section and the selection are in tethers when volumes comes
+	// before it, and then tethers loses its member.
+	o.hold.key(tcell.NewEventKey(tcell.KeyRight, 0, 0))
+	o.hold.key(tcell.NewEventKey(tcell.KeyDown, 0, 0))
+	rs.Volumes = []holdVolume{{Name: "data"}}
+	o.update(reading{holds: rs.holds()})
+	if got := at(); got != "tethers 0" {
+		t.Errorf("a new section moved the selection to %q", got)
+	}
+	if got, want := walk(), []string{"reaches -1", "volumes -1", "tethers -1", "tethers 0"}; !slices.Equal(got, want) {
+		t.Errorf("the selection moves over %q, want %q", got, want)
+	}
+	rs.Tethers = nil
+	o.update(reading{holds: rs.holds()})
+	if got := at(); got != "volumes -1" {
+		t.Errorf("the selection of a section that emptied went to %q", got)
+	}
+
+	// A realm that holds nothing has one line, with no place for the selection.
+	o.update(reading{holds: (&realmShow{}).holds()})
+	if got, h := o.hold.places(), o.hold.height(); len(got) != 0 || h != 3 {
+		t.Errorf("a realm that holds nothing has the places %v in %d rows, want none in 3", got, h)
+	}
+}
+
+// The part of a realm that holds nothing has no line, and Ctrl with a letter of
+// the traces still opens as the letter does. PageDown does nothing.
+func TestCtrlOpensATraceFromThePartOfARealmThatHoldsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		key  tcell.Key
+	}{{"Ctrl-O", tcell.KeyCtrlO}, {"Ctrl-T", tcell.KeyCtrlT}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
+			h.realmShow = func(id string) (int, string) { return 200, `{"id":"` + id + `","name":"team"}` }
+			h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
+			sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 100, 30)
+			wait(t, sim, "(the realm holds nothing)")
+			wait(t, sim, "team lead")
+			key(sim, tcell.KeyTab, 0)
+			wait(t, sim, "q Quit  ←→ Fold  ⏎ Open")
+			before := text(sim)
+			key(sim, tcell.KeyPgDn, 0)
+			time.Sleep(200 * time.Millisecond)
+			if got := text(sim); !reflect.DeepEqual(got, before) {
+				t.Errorf("PageDown changed the screen:\n%s", strings.Join(got, "\n"))
+			}
+			sim.InjectKey(c.key, 0, tcell.ModCtrl)
+			wait(t, sim, " trace "+traceA)
+		})
+	}
 }

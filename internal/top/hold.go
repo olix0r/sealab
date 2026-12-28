@@ -316,11 +316,13 @@ func sectionHeads(sections []holdSection) []string {
 type holdAt struct{ section, member int }
 
 // holdView is the part of the upper part of a view of a realm that shows what
-// the realm holds: one line for each section, and the members of one open
-// section, at most half of the pane's rows with it, which scroll.
+// the realm holds: one line for each section that shows, and the members of one
+// open section, at most half of the pane's rows with it, which scroll.
 type holdView struct {
 	table    *fitTable
 	sections []holdSection
+	// hides says that a section with no member does not show.
+	hides bool
 	// open is the open section, or -1. scroll is the first member that the
 	// open section shows, and rows the most lines that it takes with its own.
 	open, scroll, rows int
@@ -365,6 +367,14 @@ func (h *holdView) set(sections []holdSection) {
 	if h.sel.section >= len(sections) || h.sel.member >= len(h.sections[h.sel.section].rows) {
 		h.sel = holdAt{min(h.sel.section, max(len(sections)-1, 0)), -1}
 	}
+	// No selection stays in a section that does not show.
+	if places := h.places(); len(places) > 0 && h.sel.section < len(sections) && h.hidden(sections[h.sel.section]) {
+		i := slices.IndexFunc(places, func(p holdAt) bool { return p.section > h.sel.section })
+		if i < 0 {
+			i = len(places) - 1
+		}
+		h.sel = places[i]
+	}
 	h.fill()
 }
 
@@ -399,10 +409,16 @@ func (h *holdView) wrap() {
 	}
 }
 
+// hidden says that the section s does not show.
+func (h *holdView) hidden(s holdSection) bool { return h.hides && len(s.rows) == 0 }
+
 // places returns the places that the selection moves over, in order.
 func (h *holdView) places() []holdAt {
 	var out []holdAt
 	for i, s := range h.sections {
+		if h.hidden(s) {
+			continue
+		}
 		out = append(out, holdAt{i, -1})
 		if i == h.open {
 			for m := h.scroll; m < min(len(s.rows), h.scroll+h.rows-1); m++ {
@@ -418,15 +434,20 @@ func (h *holdView) height() int {
 	if len(h.sections) == 0 {
 		return 0
 	}
-	return len(h.places()) + 2
+	// A view in which no section shows has one line, which says so.
+	return max(len(h.places()), 1) + 2
 }
 
 // fill writes the lines of the table.
 func (h *holdView) fill() {
 	_, _, w, _ := h.table.GetInnerRect()
 	h.table.Clear()
+	places := h.places()
+	if len(h.sections) > 0 && len(places) == 0 {
+		h.table.SetCell(0, 0, tview.NewTableCell(cell("(the realm holds nothing)", max(w, 1))))
+	}
 	heads := sectionHeads(h.sections)
-	for row, p := range h.places() {
+	for row, p := range places {
 		s := h.sections[p.section]
 		text := ""
 		switch {
@@ -519,6 +540,9 @@ func (h *holdView) in(word string) bool {
 func (h *holdView) order() []holdAt {
 	var out []holdAt
 	for i, s := range h.sections {
+		if h.hidden(s) {
+			continue
+		}
 		out = append(out, holdAt{i, -1})
 		if i == h.open {
 			for m := range s.rows {
@@ -579,10 +603,11 @@ func (h *holdView) fold() {
 // key acts on a key while the part has the focus, and says whether it took
 // the key.
 func (h *holdView) key(ev *tcell.EventKey) bool {
-	if len(h.sections) == 0 {
-		// Show has not answered yet. The part has no line to act on, and it
-		// takes its keys all the same, so the tree does not get them.
-		return ev.Key() != tcell.KeyRune && ev.Key() != tcell.KeyEscape && ev.Key() != tcell.KeyCtrlC
+	if len(h.places()) == 0 {
+		// Show has not answered yet, or gave no member. The part has no line
+		// to act on, and it takes its keys all the same, so the tree does not
+		// get them. It leaves the tree the letters, also with Ctrl.
+		return letterOf(ev) == 0 && ev.Key() != tcell.KeyRune && ev.Key() != tcell.KeyEscape && ev.Key() != tcell.KeyCtrlC
 	}
 	switch ev.Key() {
 	case tcell.KeyDown:

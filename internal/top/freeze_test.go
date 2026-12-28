@@ -47,7 +47,7 @@ func TestATableWithNoLineTakesEachKey(t *testing.T) {
 	t.Run("the spans with a click", func(t *testing.T) {
 		sim, done := viewScreen(t, serveHost(t, teamHost()), rex.View{Kind: rex.Host})
 		// The part holds moves the spans down when Show answers.
-		wait(t, sim, "reaches  0")
+		wait(t, sim, "(the realm holds nothing)")
 		y := rowOf(t, sim, " spans ")
 		clickAt(sim, 10, y+2)
 		clickAt(sim, 10, y+1)

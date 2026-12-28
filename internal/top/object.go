@@ -449,6 +449,7 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 		o.hold = newHoldView(func(name string) {
 			nav.open(rex.View{Kind: rex.Service, ID: strings.TrimPrefix(name, "/"), Realm: id}, tv)
 		})
+		o.hold.hides = true
 		if isRealm {
 			o.sides = newSidesView(ctx, c, func(f func()) { queueOf(ctx, app.QueueUpdateDraw, f) }, id)
 			o.sides.changed = func() { o.fillHold(); o.fillHead() }

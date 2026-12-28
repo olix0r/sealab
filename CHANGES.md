@@ -10,6 +10,13 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: the view of what a realm holds shows no empty section
+
+### New
+
+Changed: in `sealab top`, the view of a realm and of the root shows no section that has no member.
+A view in which no section has a member says that the realm holds nothing.
+
 ## v0.1.0-rc.4, 2026-12-29
 
 ## 2026-12-29: an older telemetry service counts no call that goes by the tether
