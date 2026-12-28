@@ -404,6 +404,20 @@ fn every_byte_of_both_streams_is_in_its_file_and_the_status_passes() {
     assert!(test.read("stderr") == input[1], "standard error differs");
 }
 
+/// The task has ended while the runtime still runs, and its status is there for
+/// the tether all the same.
+#[test]
+fn a_task_that_ends_before_its_runtime_keeps_its_status() {
+    let test = Test::new("at-once");
+    test.task("exit 3");
+    // Until the task's process is a zombie, or is gone.
+    let after = "while s=$(cat /proc/$(cat \"$pidfile\")/stat 2>/dev/null) \
+        && case $s in *') Z '*) false ;; esac; do sleep 0.01; done";
+    fs::write(test.path("after"), after).unwrap();
+    test.start().started(&test);
+    exited(&test, 3);
+}
+
 /// The line of the runtime, from a monitor's line with long names, the form
 /// `--name=VALUE` and options that the tether does not use. A value that looks
 /// like an option is a value.

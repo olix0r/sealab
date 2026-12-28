@@ -400,8 +400,7 @@ fn start_seat(dir: &TrialDir, opts: &Opts, stdout: &Path, stderr: &Path, script:
     let notify_path = dir.join(&format!("notify.{}", STARTS.fetch_add(1, Ordering::Relaxed)));
     let exits_dir = dir.join("exits");
     fs::create_dir_all(&exits_dir).unwrap();
-    // The shell of the runtime reaps no task that runs for a while.
-    fs::write(dir.join("task"), format!("sleep 0.05\n{script}")).unwrap();
+    fs::write(dir.join("task"), script).unwrap();
 
     // Minimal systemd stub that accepts MAINPID+READY and closes BARRIER fd.
     let sock = UnixDatagram::bind(&notify_path).unwrap();
