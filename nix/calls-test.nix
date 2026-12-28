@@ -358,7 +358,11 @@ pkgs.testers.runNixOSTest {
     with subtest("7: a restart of the Linker under sealab service call"):
         body = {"model": "stand-in-1", "max_tokens": 8, "stream": True, "messages": [{"role": "user", "content": "seconds=25"}]}
         id = detached("sealab service call model/Messages " + shlex.quote(json.dumps(body)))
-        host.wait_until_succeeds("su - sealab -c " + shlex.quote(ENV + f"sealab task output --realm work {id} | grep -q content_block_delta"), timeout=60)
+        try:
+            host.wait_until_succeeds("su - sealab -c " + shlex.quote(ENV + f"sealab task output --realm work {id} | grep -q content_block_delta"), timeout=60)
+        except Exception:
+            measure("7 service call", "no first event; the task: " + sealab(f"task show --realm work {id} 2>&1 || true")[-800:] + "\noutput:\n" + sealab(f"task output --realm work {id} 2>&1 || true")[-2000:])
+            raise
         time.sleep(5)
         sh("systemctl --user restart sealab-linker.service")
         sealab(f"task wait --realm work --for 3m {id} || true")
