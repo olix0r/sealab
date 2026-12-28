@@ -35,7 +35,7 @@ func TestTheUpgradeTopicGivesTheEntriesNewerThanAReleaseThatRuns(t *testing.T) {
 	}
 	// A release with no entry above it gets none.
 	got = upgradeEntries(&version.Build{Version: "v0.3.0", Commit: "bbbb"}, nil, ownBuild, "# Changes\n\n## v0.3.0, 2026-12-04\n\n## 2026-12-01: a\n")
-	if strings.Contains(got, "## 2026-") || strings.Contains(got, "cannot know") {
+	if strings.Contains(got, "## 2026-") || strings.Contains(got, "cannot know") || strings.Contains(got, "These are the entries") {
 		t.Errorf("a release with no entry above it:\n%s", got)
 	}
 }
