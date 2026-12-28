@@ -13,7 +13,7 @@ let
   # machine with no more than sealab fails assertions of NixOS too, so the
   # list holds those of the realms alone.
   refusals =
-    realms:
+    modules:
     let
       machine = lib.nixosSystem {
         modules = [
@@ -21,12 +21,10 @@ let
           {
             nixpkgs.hostPlatform = "x86_64-linux";
             system.stateVersion = lib.trivial.release;
-            services.sealab = {
-              enable = true;
-              inherit realms;
-            };
+            services.sealab.enable = true;
           }
-        ];
+        ]
+        ++ map (realms: { services.sealab = { inherit realms; }; }) modules;
       };
     in
     map (a: a.message) (
@@ -36,18 +34,28 @@ let
     );
 
   attrs."sealab.telemetry/facts" = "enabled";
-  with_ = refusals {
-    old = {
-      inherit attrs;
-      realms.below = { inherit attrs; };
-    };
-  };
-  without = refusals { old.realms.below = { }; };
+  with_ = refusals [
+    {
+      old = {
+        inherit attrs;
+        realms.below = { inherit attrs; };
+      };
+    }
+  ];
+  without = refusals [ { old.realms.below = { }; } ];
+  # Two modules that set it on one realm get the same assertion.
+  twice = refusals [
+    { old = { inherit attrs; }; }
+    { old.attrs."sealab.telemetry/facts" = "disabled"; }
+  ];
 in
 assert lib.assertMsg (
   lib.length with_ == 1
   && lib.hasInfix "`attrs`" (lib.head with_)
   && lib.hasSuffix "Remove it from: old, old/below." (lib.head with_)
 ) "attrs on two realms: the module says ${builtins.toJSON with_}";
+assert lib.assertMsg (
+  lib.length twice == 1 && lib.hasSuffix "Remove it from: old." (lib.head twice)
+) "attrs from two modules: the module says ${builtins.toJSON twice}";
 assert lib.assertMsg (without == [ ]) "no attrs: the module says ${builtins.toJSON without}";
 pkgs.runCommand "sealab-attrs-refused-test" { } "touch $out"

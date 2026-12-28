@@ -6,9 +6,9 @@ import (
 )
 
 // The record of a realm from an older Linker can hold attrs, and can bind the
-// name sealab.telemetry.facts to itself. A restore ignores both, whatever the
-// realm above holds, and writes nothing. The next change writes the record
-// without them.
+// name sealab.telemetry.facts to itself, written bare. A restore ignores both,
+// whatever the realm above holds, and writes nothing. The next change writes
+// the record without them.
 func TestARestoreIgnoresTheAttributesOfAnOldRecord(t *testing.T) {
 	const oldName = "sealab.telemetry.facts"
 	facts := map[string]string{"sealab.telemetry/facts": "enabled"}
@@ -57,5 +57,37 @@ func TestARestoreIgnoresTheAttributesOfAnOldRecord(t *testing.T) {
 				t.Errorf("the record still binds %s: %v", oldName, got)
 			}
 		})
+	}
+}
+
+// The way back to rc.3 starts with a Bind of a new live limit on each realm
+// below another one: the Bind writes the record without attrs.
+func TestABindOfTheLiveLimitAloneDropsTheAttributesOfAnOldRecord(t *testing.T) {
+	f := newServeFixture(t)
+	f.wired(t)
+	f.restart(t, map[string]map[string]any{f.b: rc3Attrs})
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a/b","live_max":1000}`)
+	if got, ok := readRecordMap(t, f.l, f.b)["attrs"]; ok {
+		t.Errorf("the record holds attrs %v", got)
+	}
+}
+
+// A realm can bind a name that is spelled like the old name of an attribute. A
+// Linker writes such a bind as two paths, so a restore keeps it: only a record
+// from before attributes writes the name bare.
+func TestARestoreKeepsABindOfTheOldName(t *testing.T) {
+	const name = "sealab.telemetry.facts"
+	f := newServeFixture(t)
+	f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"inbox"}}})
+	root := rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"`+name+`":"./a/b/inbox"}}`)
+	newNamed(t, root, `{"name":"c","bind":["`+name+`"]}`)
+	newNamed(t, root, `{"name":"c/d","bind":["`+name+`"]}`)
+	f.restart(t, nil)
+	for _, realm := range []string{"c", "c/d"} {
+		out := callOK(t, rootCaller(f.l), realmSvc+"/Show", `{"realm":"`+realm+`"}`)
+		if got := nameList(out); !contains(got, name) {
+			t.Errorf("after a restart, %s holds %v, want %s", realm, got, name)
+		}
 	}
 }

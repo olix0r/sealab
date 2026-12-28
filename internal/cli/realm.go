@@ -24,6 +24,10 @@ import (
 // /sys/volume/New alone, and with --replace with RemoveDaemon too: see
 // realm_apply.go.
 
+// attrsGone refuses what gives a realm an attribute: a flag, and a member of a
+// text.
+const attrsGone = "attributes are gone in this version; a bind is the grant to count a server's facts"
+
 func realmVerbs() []*verb {
 	nameHint := "the name is the argument NAME"
 	bindHint := "a name to bind goes after --bind"
@@ -33,12 +37,15 @@ func realmVerbs() []*verb {
 		"processes_max": "the flag is --processes",
 		"live-max":      "the flag is --live", "live_max": "the flag is --live",
 	}
+	// An older sealab has --attr, so its refusal says what took its place.
+	memberHints := maps.Clone(limitHints)
+	memberHints["attr"] = attrsGone
 	// New and Bind take the same members.
 	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag, "live": valueFlag}
 	bindFlags := maps.Clone(memberFlags)
 	bindFlags["exact"] = boolFlag
 	newHints := map[string]string{"name": nameHint, "label": nameHint, "services": bindHint, "service": bindHint, "binds": bindHint}
-	maps.Copy(newHints, limitHints)
+	maps.Copy(newHints, memberHints)
 	return []*verb{
 		{command{noun: "realm", verb: "new", flags: memberFlags, hints: newHints}, realmNewHelp, realmNew},
 		{command{noun: "realm", verb: "list"}, realmListHelp, realmList},
@@ -46,7 +53,7 @@ func realmVerbs() []*verb {
 		{command{noun: "realm", verb: "explain"}, realmExplainHelp, realmExplain},
 		{command{noun: "realm", verb: "bind",
 			flags: bindFlags,
-			hints: limitHints,
+			hints: memberHints,
 		}, realmBindHelp, realmBind},
 		{command{noun: "realm", verb: "unbind",
 			flags: map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag},

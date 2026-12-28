@@ -550,7 +550,7 @@ A text is one JSON object:
 A text says nothing of the realm itself, whose names, limits and own daemons belong to the text of the realm above.
 It says nothing of the volumes that a realm directly below owns, of its inward names, or of the realms below it.
 These are in the text of that realm, which a task of that realm prints.
-A realm of a text can have the member `attrs`, which a text for an older sealab holds: a realm has no attributes, so `apply` and `--check` ignore the member and print one line that says so.
+A realm has no attributes, so `apply` and `--check` refuse a text whose realm has the member `attrs` of an older sealab, and change nothing.
 
 `sealab realm apply --print` writes the live inside as a text, sorted, so that two prints of one inside are the same bytes.
 It prints the same text with `--json`.

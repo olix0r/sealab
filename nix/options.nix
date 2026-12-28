@@ -65,8 +65,16 @@ let
       volumes = listOfStr "Volumes, each as `SOURCE:NAME` or `SOURCE:NAME:ro`.";
       # A realm has no attributes. The option is here so that a description
       # that sets it gets the assertion of `units.nix`, which says why.
+      # Its type merges each definition to one value, so that two modules
+      # that set it on one realm get the assertion too, and no error of the
+      # merge.
       attrs = mkOption {
-        type = types.nullOr types.raw;
+        type = types.nullOr (
+          lib.mkOptionType {
+            name = "removed";
+            merge = _: _: true;
+          }
+        );
         default = null;
         visible = false;
       };

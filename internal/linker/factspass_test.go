@@ -623,35 +623,49 @@ func TestUsageCountsTheFactsOfAServerThatTheCallerBinds(t *testing.T) {
 
 // Both ends of a bridge on one host are a server and a caller of one Linker,
 // and each call has two spans with the facts: one at the task that borrows, and
-// one at the task of the lending bridge. Usage of a realm above both tasks
-// counts it twice. docs/reference/bridge.md says so to the operator.
+// one at the task of the lending bridge. Usage of a realm that holds both
+// tasks, in it or below it, counts the call twice, and so does Usage of the
+// root. docs/reference/bridge.md says so to the operator.
 func TestABridgeWithBothEndsOnOneHostCountsEachCallTwice(t *testing.T) {
-	c := newCounting(t)
-	f := newServeFixture(t)
-	f.intake = c.intake
-	f.svc = Upstream(serveUnix(t, statesList))
-	f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"apple"}}})
-	// The realm a/us lends serviceA, and a/b borrows it: a is above both ends.
-	newNamed(t, rootCaller(f.l), `{"name":"a/us","bind":{"/apple/`+serviceA+`":"/`+serviceA+`"}}`)
-	carry(t, filepath.Join(f.serveDir(t, f.daemon), "apple.sock"), socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a/us","image":"img"}`)))
-	if a := mustCall(t, f.taskOf(t, "a/b"), "POST", "/apple/"+serviceA+"/Echo", `{}`); a.status != http.StatusAccepted {
-		t.Fatalf("the call over the bridge answers %d %s", a.status, a.body)
-	}
-	// The two spans leave the Linker's queue in no stated order or batch.
-	var calls, tokens int
-	waitFor(t, func() bool {
-		w := servicetest.Serve(c.read, "/", "POST", "/"+host.TelemetryReadName+"/Usage", "{}")
-		var out telemetry.UsageOutput
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
-			t.Fatalf("Usage answers %d %s", w.Code, w.Body)
-		}
-		calls, tokens = 0, 0
-		for _, r := range out.Rows {
-			calls, tokens = calls+int(r.Calls), tokens+int(r.OutputTokens)
-		}
-		return calls >= 2
-	})
-	if calls != 2 || tokens != 2*42 {
-		t.Errorf("Usage counts %d calls and %d output tokens of one call, want 2 and 84", calls, tokens)
+	// The realm a/b borrows serviceA from the bridge of the lending realm.
+	for _, lending := range []struct {
+		realm string
+		inA   int
+	}{{"a/us", 2}, {"us", 1}} {
+		t.Run(lending.realm, func(t *testing.T) {
+			c := newCounting(t)
+			f := newServeFixture(t)
+			f.intake = c.intake
+			f.svc = Upstream(serveUnix(t, statesList))
+			f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"apple"}}})
+			newNamed(t, rootCaller(f.l), `{"name":"`+lending.realm+`","bind":{"/apple/`+serviceA+`":"/`+serviceA+`"}}`)
+			carry(t, filepath.Join(f.serveDir(t, f.daemon), "apple.sock"), socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"`+lending.realm+`","image":"img"}`)))
+			if a := mustCall(t, f.taskOf(t, "a/b"), "POST", "/apple/"+serviceA+"/Echo", `{}`); a.status != http.StatusAccepted {
+				t.Fatalf("the call over the bridge answers %d %s", a.status, a.body)
+			}
+			// sums returns the calls and the output tokens of path.
+			sums := func(path string) (calls, tokens int) {
+				w := servicetest.Serve(c.read, "/", "POST", "/"+host.TelemetryReadName+"/Usage", `{"path":"`+path+`"}`)
+				var out telemetry.UsageOutput
+				if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+					t.Fatalf("Usage answers %d %s", w.Code, w.Body)
+				}
+				for _, r := range out.Rows {
+					calls, tokens = calls+int(r.Calls), tokens+int(r.OutputTokens)
+				}
+				return calls, tokens
+			}
+			// The two spans leave the Linker's queue in no stated order or
+			// batch.
+			waitFor(t, func() bool { calls, _ := sums("/"); return calls >= 2 })
+			for _, want := range []struct {
+				what, path string
+				calls      int
+			}{{"the root", "/", 2}, {"the realm a", "/" + f.a, lending.inA}, {"the borrowing realm", "/" + f.a + "/" + f.b, 1}} {
+				if calls, tokens := sums(want.path); calls != want.calls || tokens != want.calls*42 {
+					t.Errorf("Usage of %s counts %d calls and %d output tokens of one call, want %d and %d", want.what, calls, tokens, want.calls, want.calls*42)
+				}
+			}
+		})
 	}
 }

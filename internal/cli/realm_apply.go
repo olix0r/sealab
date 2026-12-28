@@ -163,9 +163,6 @@ func (c *client) readText(file string) (*realmText, error) {
 	if err != nil {
 		return nil, failf("invalid_argument", "%s: %v", name, err)
 	}
-	if text.droppedAttrs {
-		fmt.Fprintf(c.stderr, "sealab: %s: the member attrs of a realm is ignored: a realm has no attributes\n", name)
-	}
 	return text, nil
 }
 

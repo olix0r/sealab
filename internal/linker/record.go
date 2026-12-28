@@ -437,12 +437,22 @@ func parseRecord(data []byte, id string) (record, error) {
 	case r.Parent != RootRealm && !validID(r.Parent):
 		return record{}, fmt.Errorf("the parent %q is not a realm", r.Parent)
 	}
+	// Services reads both forms as one, so this reads the form. A list has no
+	// member to read.
+	var written struct {
+		Services map[string]string `json:"services"`
+	}
+	if json.Unmarshal(data, &written) == nil && written.Services[oldFactsName] == oldFactsName {
+		delete(r.Services, oldFactsName)
+	}
 	return r, nil
 }
 
-// oldFactsName is a name that the record of an older Linker can bind to itself
-// in a realm. It names no service: a restore drops it. A restore that kept it
-// would hold a realm below whose source does not have it.
+// oldFactsName is a name that a record from before attributes can bind to
+// itself in a realm, written bare. It stood for a grant and named no service:
+// parseRecord drops it. A restore that kept it would hold a realm below whose
+// source does not have it. A bind of two paths is one of today, also of this
+// name, and stays.
 const oldFactsName = "sealab.telemetry.facts"
 
 // restore rebuilds the realms and the tasks that the records hold, before the
@@ -928,9 +938,6 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		return nil, "it cannot be restored", nil
 	}
 	if r.Services, err = r.readServices(served, l.heldSetOf(parent).has); err == nil {
-		if r.Services[oldFactsName] == oldFactsName {
-			delete(r.Services, oldFactsName)
-		}
 		err = r.Services.check()
 	}
 	if err == nil {

@@ -198,8 +198,8 @@ The numbers of the telemetry of `apple` do not depend on the peer.
 
 When the two ends of a bridge are on one host, the Linker makes two spans of each call of the borrowed model, and each holds the facts.
 One span is at the path of the task that calls the borrowed model, and one is at the path of the task of the lending bridge.
-A realm above both of these tasks counts the call twice.
-The root is above every realm, so the sums of the whole host hold the call twice.
+Each realm that holds both of these tasks, in it or below it, counts the call twice.
+The root holds every task, so the sums of the whole host hold the call twice.
 On one host, bind the model to the borrowing realm and use no bridge.
 Where a bridge must stay, put the lending bridge in a realm directly below the root that holds no borrower: then only the sums of the whole host hold the call twice.
 

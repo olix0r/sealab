@@ -14,24 +14,21 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 ### New
 
-The Linker reads the trailer `Sealab-Facts` of each server that a caller reaches by a bind, and counts what it states.
-The bind is the grant: there is no second grant.
+A bind to a server is the grant to count its facts: the Linker counts what each server that a caller reaches states in `Sealab-Facts`, with no second grant.
+rc.3 counted no facts of a server whose realm lacked the attribute `sealab.telemetry/facts`, and this version counts them.
 The Linker still counts the calls itself.
-A realm can no longer call a server and refuse that server's numbers.
-A server can overstate the cost of its own callers, and of no other caller.
-
-A realm has no attributes.
-`--attr`, the member `attrs` of `New`, `Bind`, `Show` and `GET /` of `/sys/realm`, the name `sealab.telemetry.facts` in `bind` and the NixOS option `attrs` of a realm are gone.
-
-The Linker reads the record of a realm that holds `attrs`, and ignores the member.
-`sealab realm apply`, also with `--check`, ignores the member `attrs` of a file, and prints one line that says so.
-
-When both ends of a bridge are on one host, a realm above both the task that calls the borrowed model and the task of the lending bridge counts each call twice, and so does the root (see `docs/reference/bridge.md`, "The tokens of a borrowed model").
+A realm can no longer refuse a server's numbers, and a server can overstate the cost of its own callers alone.
+A realm has no attributes: `--attr`, the member `attrs` of `New`, `Bind`, `Show` and `GET /` of `/sys/realm`, the name `sealab.telemetry.facts` in `bind` and the NixOS option `attrs` are gone.
+`sealab realm new` and `bind` with `--attr`, and `sealab realm apply`, also with `--check`, of a file with the member `attrs`, refuse the call, and the message says why.
+The records of rc.3 restore, the facts of their servers are counted as before, and a realm that rc.3 holds only for an attribute restores too.
+With both ends of a bridge on one host, each realm that holds both the borrowing task and the task of the lending bridge, in it or below it, counts each call twice, and so does the root.
 
 ### Do
 
-Remove each `attrs` from `services.sealab.realms` in a NixOS configuration: the evaluation fails while one is there.
-Restart the Linker after the install.
+Remove each `attrs` from `services.sealab.realms`: a NixOS configuration that sets it fails the evaluation, and the message names each realm that does.
+Remove `--attr` from each script and `attrs` from each file of `sealab realm apply`, and restart the Linker after the install.
+No setting keeps a server's facts out of the counts: to keep them out of the counts of a realm, let no task in the realm or below it reach the server.
+On one host, bind a borrowed model to the borrowing realm and use no bridge, or put the lending bridge in a realm directly below the root that holds no borrower, so that only the sums of the whole host hold each call twice (`docs/reference/bridge.md`, "The tokens of a borrowed model").
 
 ### Stop using
 
@@ -40,7 +37,13 @@ Restart the Linker after the install.
 ### Going back
 
 Install the older version, and restart the Linker.
-The older Linker reads the facts of a server only when the server's realm holds the attribute, so give it again: `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`.
+rc.3 counts no facts of the servers of a realm that this version made, or whose record it wrote again, as at a `sealab realm bind`: such a realm has no attribute.
+rc.3 also holds a realm whose record kept the attribute below a realm whose record lost it, and serves neither it nor what is below it.
+Run `sealab realm bind REALM --attr sealab.telemetry/facts=enabled` on each realm of a server, each realm that rc.3 holds for the attribute, and each realm above these, from the top down.
+rc.3 refuses the bind of a nested realm before the realm above it holds the attribute, and, with `not_found`, the bind of a realm that it holds.
+While rc.3 holds a realm for the attribute, restart the Linker and run the binds again.
+With a module of Nix, first run `sealab realm bind REALM --live N` of this version, with an N that REALM does not have, on each realm below another one: its record then loses the attribute, and rc.3 does not hold it.
+Then set `attrs` again on those realms, and the switch of rc.3 gives the attribute: without the first step, the switch makes a second, empty realm of the name of each realm that rc.3 holds, and a restart can keep that one.
 
 ## v0.1.0-rc.3, 2026-12-28
 

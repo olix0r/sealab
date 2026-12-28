@@ -3,7 +3,7 @@
 **Status:** this contract holds for the code on `main`, and an epoch that changes the one changes the other. Each document of `docs/epochs` holds the decisions of its epoch, in "Decisions".
 
 A realm is a closed set of resources for work.
-It combines eight things:
+It combines seven things:
 
 | A realm has | A task gets | A realm below gets |
 |---|---|---|
@@ -207,7 +207,7 @@ A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which bin
   The host makes it for the root, and gives the root its words with it.
 - The realm's record holds each bind, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
   It holds each bind of the tethers in the same way.
-  A record of an older Linker can hold the member `attrs`, and can bind the name `sealab.telemetry.facts` to itself: a restore ignores both, and writes nothing.
+  A record of an older Linker can hold the member `attrs`, and can bind the name `sealab.telemetry.facts` to itself, written bare and not as two paths: a restore ignores both, and writes nothing.
   For a realm whose source is a realm, a restore resolves each bind, image, network, device, tether and volume again against what the source restored, and a realm for which one fails is held.
   For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and each bind of its tethers against the tethers of the root, and does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
 - A realm whose record names a task as its parent is held: no realm is below a task.
