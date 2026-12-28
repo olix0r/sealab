@@ -27,7 +27,10 @@ import (
 type Description struct {
 	Service string `json:"service"`
 	// Protocol is the protocol that the service states in its description, or "".
-	Protocol    string     `json:"protocol"`
+	Protocol string `json:"protocol"`
+	// FirstLine is 1 when the service states that it reads the first line of a
+	// connection, or 0.
+	FirstLine   int        `json:"first_line"`
 	Description string     `json:"description"`
 	Endpoints   []Endpoint `json:"endpoints"`
 }

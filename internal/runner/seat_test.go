@@ -414,3 +414,37 @@ func TestAttachedTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
 		}
 	}
 }
+
+// A task whose start names the sockets of its calls has their paths in the
+// variables of its unit.
+func TestATaskWithCallsIsTheUnitOfTheSeatWithItsSocketsOfTheLinker(t *testing.T) {
+	const control = "/run/user/1000/sealab/linker/calls/ab12.sock"
+	const linker = "/run/user/1000/sealab/linker/calls/ab12"
+	_, h, f, _ := runRunner(t, 0, "ab12")
+	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","calls":"`+control+`","calls_linker":"`+linker+`"}`, &struct{}{})
+	env := f.started["sealab-realm-ab12.service"].Env
+	for _, want := range []string{"SEALAB_TETHER_CALLS=" + control, "SEALAB_TETHER_LINKER=" + linker} {
+		if !slices.Contains(env, want) {
+			t.Errorf("the unit's variables are %q, want %q among them", env, want)
+		}
+	}
+}
+
+// Each path of a task's calls is one of a unix socket, and a start names both
+// or neither.
+func TestStartRefusesCallsWithNoSocketPath(t *testing.T) {
+	const good = "/run/calls/ab12"
+	for body, want := range map[string]string{
+		`"calls":"calls/ab12.sock","calls_linker":"` + good + `"`: "is no path of a control socket",
+		`"calls":"` + good + `","calls_linker":"calls/ab12"`:      "is no path of the Linker's socket",
+		`"calls":"` + good + `"`:                                  "calls and calls_linker",
+		`"calls_linker":"` + good + `"`:                           "calls and calls_linker",
+	} {
+		_, h, f, _ := runRunner(t, 0, "ab12")
+		w := call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i",`+body+`}`, nil)
+		wantError(t, w, service.InvalidArgument, want)
+		if len(f.order) != 0 {
+			t.Errorf("%s: made %q", body, f.order)
+		}
+	}
+}

@@ -283,6 +283,17 @@ type Config struct {
 	// Its address is the host and port that the route dials, which no
 	// header, no member of the key file and no redirect changes.
 	Dial func(ctx context.Context, address string) (net.Conn, error)
+	// Moved makes the service read the first line of a connection: see
+	// service.ReadFirstLine. For a call of such a connection, package service
+	// also sends a span with the facts of the call, through the telemetry
+	// service of its realm: the Linker reads no trailer there, and the caller
+	// does. A service with an endpoint that states a count says first_line,
+	// and so gets such connections, only when its realm holds that service at
+	// the start.
+	Moved bool
+	// SpanSocket is the realm socket through which the spans go, and
+	// service.RealmSocket when empty.
+	SpanSocket string
 }
 
 // Service is one service of the host.
@@ -298,6 +309,11 @@ type Service struct {
 	stillness time.Duration
 
 	maxCalls, maxCallsPerRealm int
+	moved                      bool
+	// spans sends the spans of the calls, and is nil unless moved.
+	spans *service.SpanSender
+	// firstLine says first_line in the description: see Config.Moved.
+	firstLine bool
 	// mu guards the counts of the calls in progress and accountID.
 	mu      sync.Mutex
 	calls   int
@@ -371,6 +387,7 @@ func New(c Config) (*Service, error) {
 		maxCalls:         c.MaxCalls,
 		maxCallsPerRealm: c.MaxCallsPerRealm,
 		byRealm:          map[string]int{},
+		moved:            c.Moved,
 	}
 	data, account, err := s.load()
 	if err != nil {
@@ -396,6 +413,16 @@ func New(c Config) (*Service, error) {
 	}
 	if origin.String() != p.Origin {
 		s.log.Warn("insecure upstream: this service sends every call, with its credential, to an origin that is not the provider's", slog.String("address", origin.String()))
+	}
+	// After every check, so that a service that New refuses has no sender.
+	if c.Moved {
+		s.spans = service.NewSpanSender(c.SpanSocket, c.Log)
+		// The Linker counts a relayed call by its trailer, and a handed one by
+		// its span alone.
+		states := slices.ContainsFunc(p.Endpoints, func(e Endpoint) bool { return e.Count != 0 })
+		if s.firstLine = !states || s.spans.Reaches(); !s.firstLine {
+			c.Log.Warn("the service finds no /telemetry/write at a realm socket: it stays on the relay")
+		}
 	}
 	return s, nil
 }
@@ -528,9 +555,13 @@ func (p *providerConn) Close() error {
 	return p.Conn.Close()
 }
 
-// Close closes the idle connections to the provider. The transport keeps
-// none, so this is a safeguard.
+// Close sends the spans that wait, within the sender's bound, and closes the
+// idle connections to the provider. The transport keeps none, so the second is
+// a safeguard.
 func (s *Service) Close() {
+	if s.spans != nil {
+		s.spans.Close()
+	}
 	s.transport.CloseIdleConnections()
 	if s.account != nil {
 		s.account.transport.CloseIdleConnections()
@@ -596,6 +627,7 @@ func (s *Service) Services() []service.Service {
 		Protocol:    s.provider.Protocol,
 		Description: s.provider.Description,
 		Endpoints:   endpoints,
+		FirstLine:   s.firstLine,
 	}}
 }
 

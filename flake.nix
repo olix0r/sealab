@@ -104,6 +104,13 @@
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
 
+      # The measures of a task's calls through its tether
+      # (`nix/calls-test.nix`).
+      checks.x86_64-linux.calls = import ./nix/calls-test.nix {
+        inherit self;
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
+
       # What `from` admits to a port of an `in` allowance of sealab-tether, from
       # a second machine (`tether/tests/vm/two-machines.nix`).
       checks.x86_64-linux.sealab-tether-two-machines = import ./tether/tests/vm/two-machines.nix {

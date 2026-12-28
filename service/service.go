@@ -148,6 +148,10 @@ type Service struct {
 	// Description says what the service is for.
 	Description string
 	Endpoints   []Endpoint
+	// FirstLine says that the listener of the service reads the first line of
+	// a connection: see ReadFirstLine. The description then says so, and the
+	// Linker hands a connection to no service whose description does not.
+	FirstLine bool
 }
 
 // Call is a typed function with the schemas of its input and its output, or
@@ -595,43 +599,50 @@ func Handler(services ...Service) http.Handler {
 			WriteError(w, Errorf(InvalidArgument, "a call is made with POST"))
 			return
 		}
-		if isStream {
-			serveStream(stream, w, r, scope, &Facts{})
-			return
-		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-		if err != nil {
-			WriteError(w, Errorf(InvalidArgument, "the body cannot be read"))
-			return
-		}
-		// JSON's own whitespace, and not Unicode's: a body of U+00A0 is
-		// not JSON, so it is not an empty body either.
-		if len(bytes.Trim(body, " \t\r\n")) == 0 {
-			body = []byte("{}")
-		}
-		if err := checkBody(body, nil); err != nil {
-			WriteError(w, err)
-			return
-		}
 		facts := &Facts{}
-		ctx := withFacts(withScope(r.Context(), scope), facts)
-		if tp, ok := ParseTraceParent(r.Header.Values(TraceHeader)); ok {
-			ctx = withTrace(ctx, tp)
-		}
-		out, err := call(ctx, body)
-		facts.send(w)
-		if err != nil {
-			WriteError(w, err)
-			return
-		}
-		encoded, err := json.Marshal(out)
-		if err != nil {
-			WriteError(w, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(append(encoded, '\n'))
+		around(w, r, strings.TrimPrefix(path, "/"), facts, func(w http.ResponseWriter) {
+			if isStream {
+				serveStream(stream, w, r, scope, facts)
+				return
+			}
+			serveTyped(call, w, r, scope, facts)
+		})
 	})
+}
+
+// serveTyped answers a call of an endpoint that Typed makes.
+func serveTyped(call func(context.Context, []byte) (any, error), w http.ResponseWriter, r *http.Request, scope RealmPath, facts *Facts) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		WriteError(w, Errorf(InvalidArgument, "the body cannot be read"))
+		return
+	}
+	// JSON's own whitespace, and not Unicode's: a body of U+00A0 is
+	// not JSON, so it is not an empty body either.
+	if len(bytes.Trim(body, " \t\r\n")) == 0 {
+		body = []byte("{}")
+	}
+	if err := checkBody(body, nil); err != nil {
+		WriteError(w, err)
+		return
+	}
+	ctx := withFacts(withScope(r.Context(), scope), facts)
+	if tp, ok := ParseTraceParent(r.Header.Values(TraceHeader)); ok {
+		ctx = withTrace(ctx, tp)
+	}
+	out, err := call(ctx, body)
+	facts.send(w)
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(append(encoded, '\n'))
 }
 
 // splitRest splits /<service>/<endpoint>/<rest>, and reports false for any
@@ -799,9 +810,13 @@ func describe(s Service) ([]byte, error) {
 		Protocol    string `json:"protocol,omitempty"`
 		Description string `json:"description"`
 		Endpoints   []any  `json:"endpoints"`
+		FirstLine   int    `json:"first_line,omitempty"`
 	}
 	// A nil list would encode as null, and the contract says [].
 	d := description{Service: s.Name, Protocol: s.Protocol, Description: s.Description, Endpoints: []any{}}
+	if s.FirstLine {
+		d.FirstLine = 1
+	}
 	for _, e := range s.Endpoints {
 		if e.Call.stream != nil {
 			if len(e.Examples) > 0 {

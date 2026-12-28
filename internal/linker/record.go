@@ -788,6 +788,15 @@ func (l *Linker) restore() error {
 		l.trimEnded(h)
 	}
 	l.trimHost()
+	// The calls of the tasks start when each record is restored: the names
+	// that a connection is judged by are all there then.
+	l.mu.Lock()
+	for _, c := range l.realms {
+		if c.isTask() && !c.ended {
+			l.startCalls(c)
+		}
+	}
+	l.mu.Unlock()
 	known := maps.Clone(decided)
 	for _, id := range unreadable {
 		known[id] = true
@@ -1186,6 +1195,9 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 	l.spans.addLives(lives)
 	if err != nil && !ended {
 		return nil, "", err
+	}
+	if ended {
+		l.endCalls(c)
 	}
 	if err != nil {
 		l.log.Error("the directory of a task that ended cannot be removed", slog.String("realm", r.ID), slog.Any("error", err))

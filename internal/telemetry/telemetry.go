@@ -31,6 +31,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,7 +73,7 @@ const (
 	// overhead, and by what the service keeps of exports that are gone.
 	DefaultMaxBytes = 512 << 20
 	// DefaultMaxRowsBytes bounds the rows that the service reads out of the
-	// exports, model calls and spans, by the sum of their sizes (rows.go).
+	// exports, model calls, calls that wait and spans, by their sizes (rows.go).
 	DefaultMaxRowsBytes = 1 << 30
 	// forwardTimeout bounds the wait for the next receiver. The call of the
 	// task waits for it, so it is short.
@@ -332,7 +333,39 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 		s.stamping(true)
 		defer s.stamping(false)
 	}
-	stamped, resources, err := stamp(body, asProtobuf, sig, path, speaker, task)
+	// A server's span of a call is in the caller's trace. It stays there, and
+	// does not join the server's task, when the rule of connectionOf holds for
+	// its link as the store is now.
+	holds := func(sp map[string]any) bool {
+		link, ok := connectionLink(sp)
+		if !ok {
+			return false
+		}
+		start, _ := number(sp["startTimeUnixNano"])
+		if start <= 0 {
+			start = at
+		}
+		_, ok, err := connectionOf(ctx, s.store.r, tracedSpan{connection: link, start: start}, path)
+		if err != nil {
+			s.log.Warn("the connection of a span was not read", "error", err)
+		}
+		return ok
+	}
+	// sent holds, for each span that join moves, the trace id that the sender
+	// gave, by the ids that the span has after the move.
+	sent := map[[2]string]string{}
+	stays := func(sp map[string]any) bool {
+		if holds(sp) {
+			return true
+		}
+		from, okT := hexID(sp["traceId"], 32)
+		id, okS := hexID(sp["spanId"], 16)
+		if okT && okS && from != task.TraceID {
+			sent[[2]string{task.TraceID, id}] = from
+		}
+		return false
+	}
+	stamped, resources, err := stamp(body, asProtobuf, sig, path, speaker, task, stays)
 	if err != nil {
 		return nil, err
 	}
@@ -346,8 +379,18 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 	// The store is the record: an export that the service cannot keep is
 	// refused, so that the client learns of the loss.
 	spans := tracedSpans(sig, resources, at)
+	for i, sp := range spans {
+		spans[i].sent = sent[[2]string{sp.traceID, sp.spanID}]
+	}
 	if speaker == speakerSystem {
 		spans = append(spans, startSpans(sig, resources, at)...)
+		// The path of the server of a connection is for the row of its span
+		// alone: it can name ids above the caller's realm.
+		if dropServerPaths(resources, sig) {
+			if stamped, err = encode(resources, sig); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := s.store.put(ctx, at, path, speaker, sig.Name, stamped, spans); err != nil {
 		rec.err = err.Error()
@@ -403,7 +446,7 @@ func readExport(r *http.Request) ([]byte, bool, error) {
 // its s, as resource, and takes the last of them. Such a member would give
 // that reader a resource with a path that the sender chose. Below a scope
 // the stamp reads nothing and vouches for nothing, so everything passes.
-func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task *service.TraceParent) ([]byte, []any, error) {
+func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task *service.TraceParent, stays func(map[string]any) bool) ([]byte, []any, error) {
 	bad := func(format string, args ...any) ([]byte, []any, error) {
 		return nil, nil, service.Errorf(service.InvalidArgument, "the body is no export of "+sig.Name+": "+format, args...)
 	}
@@ -491,15 +534,46 @@ func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task 
 		list[i] = el
 	}
 	if task != nil {
-		join(list, sig, *task)
+		join(list, sig, *task, stays)
 	}
+	out, err := encode(list, sig)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, list, nil
+}
+
+// encode returns the export of sig with resources as one line of JSON.
+func encode(resources []any, sig signal) ([]byte, error) {
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(map[string]any{sig.Member: list}); err != nil {
-		return bad("it cannot be written again")
+	if err := enc.Encode(map[string]any{sig.Member: resources}); err != nil {
+		return nil, service.Errorf(service.InvalidArgument, "the body is no export of %s: it cannot be written again", sig.Name)
 	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), list, nil
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+// dropServerPaths removes the attribute otlp.ServerPathAttr from each span
+// and log record of resources, and reports whether there was one.
+func dropServerPaths(resources []any, sig signal) bool {
+	scopes, records := "scopeSpans", "spans"
+	if sig.Name == "logs" {
+		scopes, records = "scopeLogs", "logRecords"
+	}
+	found := false
+	for _, res := range resources {
+		for _, scope := range members(res, scopes) {
+			for _, rec := range members(scope, records) {
+				attrs, _ := rec["attributes"].([]any)
+				kept := slices.DeleteFunc(attrs, func(a any) bool { return object(a)["key"] == otlp.ServerPathAttr })
+				if len(kept) < len(attrs) {
+					rec["attributes"], found = kept, true
+				}
+			}
+		}
+	}
+	return found
 }
 
 func attribute(key, value string) map[string]any {

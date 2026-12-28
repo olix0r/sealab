@@ -1553,6 +1553,12 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 		if who == x.part {
 			start.TetherFor = x.fullName()
 		}
+		if l.controls != "" {
+			if err := l.listenCalls(c); err != nil {
+				return err
+			}
+			start.Calls, start.CallsLinker = l.controlPath(id), l.linkerPath(id)
+		}
 		err := begin(ctx, holder.realmPath(), start)
 		if isNotFound(err) {
 			// The Linker holds each realm and task on the path live, as

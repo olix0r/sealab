@@ -577,6 +577,7 @@ func (l *Linker) belowTasksLocked(c *child) []*child {
 // closeTask closes the socket of the ended task c, removes its directory, and
 // logs its end with attrs. c stays.
 func (l *Linker) closeTask(c *child, reason string, attrs ...any) {
+	l.endCalls(c)
 	if err := c.close(); err != nil {
 		l.log.Error("a task's socket did not close", slog.String("realm", c.id), slog.Any("error", err))
 		return
@@ -1048,6 +1049,7 @@ func sleepIn(ctx context.Context, d time.Duration) bool {
 // closeOne closes c, which is already forgotten, and logs the result. It leaves
 // c's record.
 func (l *Linker) closeOne(c *child, reason string) {
+	l.endCalls(c)
 	if err := c.close(); err != nil {
 		l.log.Error("a realm directory did not close", slog.String("realm", c.id), slog.Any("error", err))
 		return
@@ -1186,6 +1188,7 @@ func (c *child) listen(h http.Handler, bound func(net.Listener) net.Listener, lo
 		return err
 	}
 	c.ln = ln
+	c.realm, _ = h.(*Realm)
 	c.srv = NewServer(h, log)
 	go func() {
 		defer close(c.served)
@@ -1212,6 +1215,37 @@ func (c *child) stopServing() {
 		c.ln.Close()
 		<-c.served
 	})
+}
+
+// stopCalls ends the Linker's part in the calls of c through its tether, when
+// it has one. cut ends the connections that the Linker handed to a service too.
+// The caller holds no lock.
+func (l *Linker) stopCalls(c *child, cut bool) {
+	l.mu.Lock()
+	t := c.calls
+	c.calls = nil
+	l.mu.Unlock()
+	if t != nil {
+		t.stopCalls(cut)
+	}
+}
+
+// endCalls ends the Linker's part in the calls of c, which ended or goes: it
+// cuts each connection that the Linker handed to a service, ends each record
+// of a connection, and removes the control socket. The tether of the task made that file, and nothing else
+// removes it. The socket at which the Linker takes the tether can be there from
+// a Linker before this one. A child with no calls has nothing to end. The caller
+// holds no lock.
+func (l *Linker) endCalls(c *child) {
+	l.stopCalls(c, true)
+	if l.controls != "" {
+		l.endRecords(c.id)
+		for _, path := range []string{l.controlPath(c.id), l.linkerPath(c.id)} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				l.log.Error("a task's control socket did not go", slog.String("realm", c.id), slog.Any("error", err))
+			}
+		}
+	}
 }
 
 // close stops serving and removes the directory, and with it the socket

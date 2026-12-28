@@ -26,6 +26,7 @@
 #![forbid(unsafe_code)]
 
 use crate::caller::Caller;
+use crate::calls;
 use crate::confine::{self, Who};
 use crate::log::{self, Tail};
 use crate::streams::{self, Streams, PIPES_WAIT};
@@ -336,11 +337,12 @@ fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
 struct Started {
     task: u32,
     exit_dir: File,
+    calls: Option<calls::Calls>,
 }
 
 /// Says one line of the tether's own on its standard error, in one write, so
 /// that no other writer of the file cuts it.
-fn say(what: &str) {
+pub fn say(what: &str) {
     let _ = io::stderr().write_all(format!("sealab: {what}\n").as_bytes());
 }
 
@@ -491,6 +493,8 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         input = Some(pipe);
     }
     start.streams = Some(streams);
+    // Each socket of the task's calls is in place before the task runs.
+    let calls = calls::plan()?.map(calls::Plan::start).transpose()?;
 
     if let Some(network) = &network {
         start_network(network, start, mask)?;
@@ -544,7 +548,11 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         format!("cannot tell systemd at \"{socket}\": {error}")
     })?;
     writeln!(sync, "{}", serde_json::json!({ "data": task })).map_err(step("tell podman"))?;
-    Ok(Started { task, exit_dir })
+    Ok(Started {
+        task,
+        exit_dir,
+        calls,
+    })
 }
 
 /// Says why there is no task, and tells podman.
@@ -588,12 +596,18 @@ fn hold(
     streams: &mut Streams,
     mut up: Option<u32>,
 ) -> Result<i32, String> {
-    let Started { task, exit_dir } = started;
+    let Started {
+        task,
+        exit_dir,
+        calls,
+    } = started;
+    streams.calls = calls;
     let who = Who::Seat {
         task,
         up,
         exit: exit_dir.as_raw_fd(),
         attached: streams.caller.is_some(),
+        calls: streams.calls.is_some(),
     };
     confine::confine(who, &[], false)?;
 

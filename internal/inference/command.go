@@ -110,5 +110,12 @@ func Serve(ctx context.Context, log *slog.Logger, s *Service, svc, socket string
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log.Info("the inference service serves", append([]any{slog.String("service", svc)}, attrs...)...)
-	return service.ServeAt(ctx, socket, svc, srv)
+	if !s.moved {
+		return service.ServeAt(ctx, socket, svc, srv)
+	}
+	wrap := service.ReadFirstLine(srv, service.StillBound, s.spans)
+	if socket == "" {
+		return service.ServeNamedWith(ctx, svc, srv, wrap)
+	}
+	return service.ServeUnixWith(ctx, socket, srv, wrap)
 }

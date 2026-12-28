@@ -15,6 +15,19 @@ const Protocol = "opentelemetry.io/otlp/v1"
 // Linker sends at the task's end.
 const TaskStartedEvent = "sealab.task.started"
 
+// ConnectionStartedEvent is the event name of the Linker's log record of the
+// begin of a connection of a task to a service that reads the first line, and
+// ConnectionSpanName the name of the Linker's span of that connection, which it
+// sends at the end. ServerPathAttr is the attribute of both that holds the path
+// to which the Linker handed the connection: a span that the telemetry service
+// gets from that path, below the connection's span or linked to it, is a call
+// of the path of the connection.
+const (
+	ConnectionStartedEvent = "sealab.connection.started"
+	ConnectionSpanName     = "sealab.connection"
+	ServerPathAttr         = "sealab.server.path"
+)
+
 // TaskSpanName is the name of the span of a task's life.
 const TaskSpanName = "sealab.task"
 

@@ -112,6 +112,11 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	if in.Caller != "" {
 		env = append(env, callerVariable+in.Caller)
 	}
+	// With the sockets of the task's calls, sealab-tether takes them from the
+	// Linker at CallsLinker, and listens at Calls for a later one.
+	if in.Calls != "" {
+		env = append(env, "SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_LINKER="+in.CallsLinker)
+	}
 	if len(in.Tethers) > 0 {
 		facts, _ := r.outputs().logPath(in.ID, StreamTether)
 		env = append(env,

@@ -38,6 +38,8 @@ type serveFixture struct {
 	intake http.Handler
 	// svc, when set before a restart, serves serviceA.
 	svc http.Handler
+	// more, when set, changes the Config after the members above.
+	more func(*Config)
 	// seenCalls is the number of calls that the Runner had when the Linker
 	// last stopped, or when a test last set it.
 	seenCalls int
@@ -66,6 +68,9 @@ func (f *serveFixture) config(c *Config) {
 	c.Services.(*fakeHost).put(host.TelemetryWriteName, intake)
 	if f.svc != nil {
 		c.Services.(*fakeHost).put(serviceA, f.svc)
+	}
+	if f.more != nil {
+		f.more(c)
 	}
 }
 

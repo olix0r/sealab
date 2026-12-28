@@ -1479,7 +1479,8 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The list has at most 256 entries, and the answer then has the member `cut`, `true`: `GET` of a set lists what is below it.
   An entry is the description of the service that the path reaches, as "Descriptions" defines it. The Linker gets it from the service, by the service's own service name.
   The Linker checks the form of a description before it passes it on, by the rules of "Descriptions": the answer has status 200, the `service` member of a service of the host is the service's own name, and no member is present that "Descriptions" does not list, repeats, or spells in another case.
-  A server's description can also hold the member `server`, and the Linker reads neither that member nor `service` from a server: it states both.
+  A server's description can also hold the member `server`, and the check reads neither that member nor `service` from a server: the Linker states both.
+  Apart from the check, the Linker reads whether the `service` of a server starts with `/`, to know whether it can hand the server a connection ("The span of a call on a handed connection").
   Then it sets `service` to the path that reaches the server, with its `/`, so this member gives a realm its own path and not the service name of the host's service.
   The rest of the description passes as the service wrote it ("What a realm can learn about names").
   A service therefore cannot put another service's service name, or content of its own choosing, at the top of a realm's answer.
@@ -1767,10 +1768,12 @@ The value depends on where the two are, and not on the realms through which the 
 For a server in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
 A task in the server's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is the host, which reads a description or calls a name that the root binds, and no task.
-The Linker reads the `Sealab-Facts` of the answer of every server that a caller reaches by a bind.
+The Linker reads the `Sealab-Facts` of the answer of each call that it relays to a server that a caller reaches by a bind.
 The bind is the grant to count what the server states: there is no second grant.
 The facts that it reads go to the caller too ("What the Linker does").
 A bridge is a caller at the lending host and a server at the borrowing host, so the facts cross it.
+On a connection that the Linker handed to the server, the Linker reads no trailer, and the caller gets the answer as the server wrote it, with its `Sealab-Facts`.
+The count of such a call comes from the span that the server sends ("The span of a call on a handed connection").
 A name of the root, a lent name, an inward name and a path lead to the same facts of the same server.
 A server can state facts, such as a count of tokens that no one spent.
 They count as a cost of its own callers, and of no other caller.
@@ -1786,6 +1789,17 @@ So two tasks of one realm share its 64, and all the realms below one realm that 
 A call above either bound gets `unavailable` and makes no connect.
 A fetch of a description for `GET /`, `GET /<service>`, `GET /@REALM:PATH` and `/sys/realm/Show` counts under the same bounds; the host's socket counts as one calling realm, and so does each realm above the realm that holds the name.
 A call into a server has no timeout but the stillness.
+
+### The span of a call on a handed connection
+
+The Linker hands a connection to a server that says `first_line` in its own description, writes the first line, and then reads no byte of it.
+A server that is the socket of another realm passes on the description of a service there, whose `service` is a path that starts with `/`: the Linker hands it no connection, and relays each call.
+So the server states each call of the connection: it sends the telemetry service a span with the facts of the call.
+The span has a link to the Linker's span of the connection, which the first line names: the link holds the trace id and the span id of that span, and the attribute `sealab.connection`.
+This link is the one form by which the telemetry service counts the span for the caller of the connection.
+A parent that is the Linker's span of the connection, with no such link, gives nothing.
+The package `service` writes the link on each span of a call, whatever the parent of the span.
+The other conditions of the count are in `docs/reference/telemetry.md`, "The store".
 
 ## What a service does
 
@@ -1822,6 +1836,7 @@ These rules bind every service, whatever its format.
   The Linker checks the form of a fact, and not what it says.
   A service that passes on the answer of another service of its own host passes no `Sealab-Facts`, or the tokens count twice: once on the span of its call of that service, and once on the span of the call that it answers.
   The facts of a server count for each caller that reaches it by a bind ("A call into a served name").
+  On a connection that the Linker handed to a server, the server states the facts in a span of its own ("The span of a call on a handed connection").
 
 ## The convention of sealab's own services
 
@@ -1835,15 +1850,19 @@ sealab's own services, such as `/sys/realm` and `/sys/task`, share one format. A
 
 ## Descriptions
 
-A description is a JSON object with three required members, and a fourth, `protocol`, that a service may state:
+A description is a JSON object with three required members, and two more, `protocol` and `first_line`, that a service may state:
 
 - `service`: the service name.
-  A service of the host gives its own service name, and the Linker does not read that of a server.
+  A service of the host gives its own service name, and the Linker checks it.
+  The Linker does not check that of a server, and reads only whether it starts with `/` ("The span of a call on a handed connection").
   A realm reads the service name that it holds the service under, because the Linker sets the member after its check (see "Requests").
 - `description`: prose that says what the service is for.
 - `endpoints`: a list, which is `[]` when the service has none.
 
 The member `protocol` says what the service speaks to its clients, a reference of an owner, a name and a version (see "Requests").
+A service that states the member `first_line` as `1` reads the first line of a connection (`docs/notes/calls-proto.md`).
+The member states a fact about the service, and not the road of a caller's call: a caller does nothing with it.
+The entry of a description carries it as the service wrote it, and a description with another value of `first_line` fails the check.
 
 Each entry of `endpoints` has these members:
 

@@ -150,7 +150,7 @@ The reader takes `usage` and `model` at these places, and nothing else:
   Google leaves out a member that is 0, so a sum is stated when one of its members is.
   The input is `promptTokenCount` plus `toolUsePromptTokenCount`, the cache read is `cachedContentTokenCount`, which `promptTokenCount` holds already, and the output is `candidatesTokenCount` plus `thoughtsTokenCount`.
 
-The service states the count as facts in the trailer `Sealab-Facts`, for the Linker, and writes the same facts on the line `call` under their keys:
+The service states the count as facts in the trailer `Sealab-Facts`, for the Linker, and for the caller of a connection with a first line, whose bytes no Linker reads; and writes the same facts on the line `call` under their keys:
 
 | Key | Value |
 | --- | --- |
@@ -706,10 +706,21 @@ It differs from the Anthropic service as follows:
 - It holds no key.
   It has no `--key`, reads no file and sets no credential on a call.
 - It has no network, and no `--insecure-upstream`.
-  It dials the unix socket and no other address.
+  It dials the unix socket of the server, the socket of its realm for its spans, and no other address.
 - It answers no 500 for a key, because it has none.
 - It states `anthropic.com/messages/v1`, as the Anthropic service does.
 - It has a second endpoint, `Decide`, which the protocol does not cover (see "Decide").
+- It reads the first line of a connection.
+  For a call on such a connection it states the trailer as for any call, which the caller reads and no Linker does, and also sends a span with the facts through `/telemetry/write` of its realm.
+  The package `service` sends the span apart from the call, one span at a time, and tries each at most 3 times.
+  At most 256 spans wait, and a stop waits at most 2 seconds for them.
+  A span above the bound, or one that no try sends, is lost, and a line of the log says so.
+  Such a connection ends when no byte moves on it for 15 minutes.
+  The Linker hands a connection to the server of a name alone, and only to a server whose description says `first_line`.
+  The service says it only when its realm holds `/telemetry/write` for writing, which the service asks once, at its start.
+  Else it stays on the relay, where the Linker counts each call by its trailer: a handed connection with no road for the span would lose the count.
+  A service that states no facts says `first_line` in each case.
+  So a unit of the host, which runs in no realm, gets none: it stays on the relay.
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 
@@ -739,12 +750,15 @@ As a daemon of a realm, the program takes no `--socket`, and the realm holds the
 ```
 bin/sealab realm bind --image llama=localhost/sealab-svc-llama:dev --device gpu=nvidia.com/gpu=all
 bin/sealab volume new llama.models --dir /srv/models
-bin/sealab realm new llama --image svc=llama --device gpu --memory 16G \
-  --volume llama.models:models:ro
+bin/sealab realm new llama --image svc=llama --bind /telemetry/write \
+  --device gpu --memory 16G --volume llama.models:models:ro
 bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --name llama \
   -- --model /vol/models/m.gguf --device CUDA0
 bin/sealab realm bind --bind llama=llama/llama
 ```
+
+The realm holds `/telemetry/write`, so that the service can send the spans of the calls on the connections that the Linker hands over.
+Without it, the service stays on the relay.
 
 To give Claude Code this model, bind the service at the path of its kind: `--bind /model/anthropic=/llama`.
 

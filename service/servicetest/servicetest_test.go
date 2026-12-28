@@ -180,3 +180,12 @@ func TestTheHelpersSendAScope(t *testing.T) {
 		Output(t, h, s.Name, "Say", w.Body.Bytes())
 	}
 }
+
+// The member first_line, which a service that reads the first line states, is a
+// member of the contract.
+func TestCheckTakesAServiceThatSaysFirstLine(t *testing.T) {
+	s := service.Service{Name: "main.moved", Description: "A service.", FirstLine: true, Endpoints: []service.Endpoint{}}
+	if errs := check(t, s); len(errs) != 0 {
+		t.Errorf("Check reports %q", errs)
+	}
+}

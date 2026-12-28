@@ -96,7 +96,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	provider := llama.Provider()
 	s, err := inference.New(inference.Config{
 		Name: *svc, Provider: provider, Upstream: provider.Origin, Dial: llama.Dial(*upstream),
-		MaxCalls: *maxCalls, MaxCallsPerRealm: *maxCallsPerRealm, Log: log,
+		MaxCalls: *maxCalls, MaxCallsPerRealm: *maxCallsPerRealm, Log: log, Moved: true,
 	})
 	if err != nil {
 		return err

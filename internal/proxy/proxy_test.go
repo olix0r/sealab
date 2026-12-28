@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -1082,5 +1083,44 @@ func TestTheProxyRelaysNoSealabHeader(t *testing.T) {
 	}
 	if seen[0].header.Get("Sealabs-Own") != "kept" {
 		t.Errorf("the socket received Sealabs-Own %q, want the caller's", seen[0].header.Get("Sealabs-Own"))
+	}
+}
+
+// A task whose model has a socket of its own, at call/NAME.sock beside the
+// realm socket, has each call of the model on that socket, at the endpoint
+// alone. A task with no such socket has the call on the realm socket.
+func TestTheRelayTakesTheSocketOfItsNameWhenThereIsOne(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var got []string
+	listen := func(path, who string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, who+" "+r.URL.Path)
+		})}
+		go srv.Serve(ln)
+		t.Cleanup(func() { srv.Close() })
+	}
+	socket := filepath.Join(dir, "sealab.sock")
+	listen(socket, "realm")
+	h := relayHandler(Kinds[0], socket, "model/anthropic", nil)
+	send := func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader("{}")))
+	}
+	send()
+	listen(filepath.Join(dir, "call", "model", "anthropic.sock"), "name")
+	send()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 || !strings.HasPrefix(got[0], "realm /model/anthropic/") || got[1] != "name "+strings.TrimPrefix(got[0], "realm /model/anthropic") {
+		t.Errorf("the sockets got %q", got)
 	}
 }

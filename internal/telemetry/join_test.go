@@ -4,6 +4,7 @@ package telemetry
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -313,5 +314,37 @@ func TestAMoveInProtobufIsTheMoveInJSON(t *testing.T) {
 	exportWith(hj, "/ab/t1", "Traces", "application/json", body, taskContext, "")
 	if a, b := keptRaw(t, dirP, "traces"), keptRaw(t, dirJ, "traces"); len(a) != 1 || len(b) != 1 || a[0] != b[0] {
 		t.Errorf("the store keeps\n%v\nof protobuf and\n%v\nof JSON, want one text", a, b)
+	}
+}
+
+// A server's span keeps its trace only by a link that marks the Linker's span
+// of a connection, when the rule for Usage holds for it: the connection led to
+// the path of the export, and the span starts within its life. A span with any
+// other link goes to its task's trace.
+func TestASpanWithALinkToItsConnectionKeepsItsTrace(t *testing.T) {
+	h, dir, _ := newService(t, nil)
+	connectionEnds(t, h, "/ab/t1", "/svc/s1")
+	in := noon.Add(time.Second)
+	body := tracesOf(
+		linkedCall(2, 1, true, in, "of-its-connection"),
+		linkedCall(3, 1, false, in, "of-an-unmarked-link"),
+		linkedCall(4, 7, true, in, "of-no-connection"),
+		linkedCall(5, 1, true, noon.Add(time.Minute), "after-the-connection"))
+	if code := exportWith(h, "/svc/s1", "Traces", "application/json", body, taskContext, ""); code != http.StatusOK {
+		t.Fatalf("the export: %d", code)
+	}
+	other := tracesOf(linkedCall(6, 1, true, in, "from-another-path"))
+	if code := exportWith(h, "/svc/other", "Traces", "application/json", other, taskContext, ""); code != http.StatusOK {
+		t.Fatalf("the export: %d", code)
+	}
+	want := map[string]string{spanID(2): traceA, spanID(3): taskTrace, spanID(4): taskTrace, spanID(5): taskTrace, spanID(6): taskTrace}
+	got := map[string]string{}
+	for _, s := range keptSpans(t, dir) {
+		if id := s["spanId"].(string); want[id] != "" {
+			got[id] = s["traceId"].(string)
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the spans are in the traces %v, want %v", got, want)
 	}
 }
