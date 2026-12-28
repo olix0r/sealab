@@ -184,14 +184,14 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   A query is no part of it.
   A part below the endpoint is any part that is not empty, is not `.` or `..`, and has no `/`, no space and no control character, so it may start with a digit.
   The Linker changes no byte of it, and `sealab.rest()` reads the bytes as UTF-8.
-  The Linker answers `not_found` for a path with a `%`, so an id with other characters goes in the query or in the body.
+  A path with a `%` gets `not_found`, so an id with other characters goes in the query or in the body.
 - An endpoint that the service lacks, a path with an empty part, `.` or `..` after the endpoint, and any other path get `not_found`.
   A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.
   This holds for any method, but only on the name and on an endpoint that the service has.
 - A function that raises `sealab.Error(code, message)` answers that code and message with the status of "Errors", except that a code outside the table of "Errors", and `unknown`, answer `internal`, because the contract gives `unknown` only to an endpoint that states it.
   Any other exception, and an answer that is not a `dict`, gets `internal` with the message `the endpoint failed`.
   The traceback goes to standard error, and not to the caller.
-- Each call runs in its own thread, so calls run at once.
+- Each connection has its own thread, so calls on different connections run at once, and calls on one connection run one after the other.
   A connection that waits 30 seconds for a read is closed, so a sender that stalls holds a thread for no longer.
   The socket listens with a backlog of 256, the most that the Linker allows to be open into one name.
   A call runs in a `span` named for the endpoint, a child of the trace context in the header `traceparent` of the call, else of `TRACEPARENT`.
@@ -200,7 +200,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - The socket takes a request that the Linker relays, and also a connection that the Linker hands over, whose first line gives the caller and the trace of the task ([calls-proto](../notes/calls-proto.md)).
   On such a connection the line gives `sealab.caller()`, whatever a header `Sealab-Realm` says, each path starts at the endpoint, and a request with no valid `traceparent`, or with two, takes the trace of the line.
   A connection whose first line is not one of sealab gets no answer.
-- The module refuses with `invalid_argument` a request with no header `Sealab-Realm`, with more than one, or with a value that is no realm path, as "What a service does" in the contract asks.
+- On a request that the Linker relays, the module refuses with `invalid_argument` no header `Sealab-Realm`, more than one, or a value that is no realm path, as "What a service does" in the contract asks.
 
 ## The agent image
 

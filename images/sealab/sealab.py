@@ -618,6 +618,9 @@ _ENDPOINT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _MAX_SERVE_NAME = 84
 # A realm path: "/", or one or more "/ID" with an id of 1 to 32 of [a-z0-9].
 _REALM_PATH = re.compile(r"/|(/[a-z0-9]{1,32})+")
+# What no part of a path below an endpoint holds, as restPart of internal/linker
+# has it: "%", a space or a control character.
+_NOT_IN_REST = re.compile(r"[% \x00-\x1f\x7f-\x9f]")
 
 # A protocol, as "Requests" of the contract has it.
 _PROTOCOL = re.compile(
@@ -734,8 +737,10 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
     a task serves. GET of /NAME gives the description. A path below an
     endpoint that takes a rest goes to it, and rest() gives what follows its
-    part. Each call runs in its own thread, in a span named for the
-    endpoint, a child of the trace context of the header traceparent.
+    part. Each connection has its own thread, and its calls run one after the
+    other. Each call runs in a span named for the endpoint, a child of the
+    trace context of the header traceparent, or of the first line when the
+    request has no valid one.
 
     The description says first_line: the name takes a connection that the
     Linker hands to it, whose first line gives the caller and the path before
@@ -813,10 +818,11 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         def _parse_path(self):
             """Read the path as UTF-8, with each of its bytes."""
             words = self.raw_requestline.split(b" ")
-            if len(words) != 3 or words[1].isascii():
+            if len(words) != 3 or words[1].isascii() and words[1].decode().isprintable():
                 return super().parse_request()
             # http.server reads the line as Latin-1 and splits it at each
-            # space of that text, such as the byte 0x85, so it gets no path.
+            # space of that text, such as a tab or the byte 0x85, so it gets
+            # no path.
             self.raw_requestline = b" ".join((words[0], b"/", words[2]))
             if not super().parse_request():
                 return False
@@ -881,15 +887,16 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             """(name, Endpoint, rest) of the endpoint of the path, or None.
 
             An endpoint that takes no rest has no path below it. A rest with an
-            empty part, "." or ".." is no path. A query after the rest is no
-            part of it.
+            empty part, "." or "..", or with a part that holds "%", a space or
+            a control character, is no path. A query after the rest is no part
+            of it.
             """
             prefix = "/" + name + "/"
             if not self.path.startswith(prefix):
                 return None
             key, slash, below = self.path[len(prefix):].partition("/")
             below = below.partition("?")[0]
-            if slash and any(p in ("", ".", "..") for p in below.split("/")):
+            if slash and any(p in ("", ".", "..") or _NOT_IN_REST.search(p) for p in below.split("/")):
                 return None
             ep = endpoints.get(key)
             if ep is None or (slash and not ep.takes_rest):
@@ -903,6 +910,9 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 while True:
                     try:
                         size = int(self.rfile.readline(66).split(b";")[0], 16)
+                        # read takes a negative size as all that follows.
+                        if size < 0:
+                            raise ValueError
                     except ValueError:
                         raise Error("invalid_argument", "the body is not in chunks") from None
                     if len(out) + size > _MAX_BODY:

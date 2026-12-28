@@ -162,3 +162,32 @@ func TestServeTakesNoLineAfterARequest(t *testing.T) {
 		t.Errorf("a line after a request named the caller: %q", got)
 	}
 }
+
+// No Linker reads the path of a handed connection, so the module refuses the
+// part below an endpoint that the Linker refuses.
+func TestServeRefusesAHandedRestThatTheLinkerRefuses(t *testing.T) {
+	s := serve(t, ``)
+	for _, rest := range []string{"a%20b", "%2e%2e", "a/b%", "a\x01b", "a\tb", "a\x7fb", "a\u0085b"} {
+		h := s.hand(t, "sealab-call 1 /aaaa graph - "+lineTrace+"\n")
+		status, body := h.ask(t, "POST", "/Rest/"+rest, "")
+		if status != 404 || decode(t, body)["code"] != "not_found" {
+			t.Errorf("%q: %d %s", rest, status, body)
+		}
+	}
+}
+
+// A read of a negative size is a read to the end of the connection, past the
+// bound of a body.
+func TestServeRefusesAChunkOfANegativeSize(t *testing.T) {
+	s := serve(t, ``)
+	h := s.hand(t, "sealab-call 1 /aaaa graph - "+lineTrace+"\n")
+	io.WriteString(h, "POST /Who HTTP/1.1\r\nHost: sealab\r\nTransfer-Encoding: chunked\r\n\r\n-1\r\n{}")
+	resp, err := http.ReadResponse(h.r, nil)
+	if err != nil {
+		t.Fatalf("no answer while the connection is open: %v", err)
+	}
+	defer resp.Body.Close()
+	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 400 || decode(t, string(b))["code"] != "invalid_argument" {
+		t.Errorf("%d %s", resp.StatusCode, b)
+	}
+}
