@@ -148,6 +148,10 @@ type Service struct {
 	// Description says what the service is for.
 	Description string
 	Endpoints   []Endpoint
+	// FirstLine says that the listener of the service reads the first line of
+	// a connection: see ReadFirstLine. The description then says so, and the
+	// Linker hands a connection to no service whose description does not.
+	FirstLine bool
 }
 
 // Call is a typed function with the schemas of its input and its output, or
@@ -799,9 +803,13 @@ func describe(s Service) ([]byte, error) {
 		Protocol    string `json:"protocol,omitempty"`
 		Description string `json:"description"`
 		Endpoints   []any  `json:"endpoints"`
+		FirstLine   int    `json:"first_line,omitempty"`
 	}
 	// A nil list would encode as null, and the contract says [].
 	d := description{Service: s.Name, Protocol: s.Protocol, Description: s.Description, Endpoints: []any{}}
+	if s.FirstLine {
+		d.FirstLine = 1
+	}
 	for _, e := range s.Endpoints {
 		if e.Call.stream != nil {
 			if len(e.Examples) > 0 {

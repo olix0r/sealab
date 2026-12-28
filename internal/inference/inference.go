@@ -283,6 +283,14 @@ type Config struct {
 	// Its address is the host and port that the route dials, which no
 	// header, no member of the key file and no redirect changes.
 	Dial func(ctx context.Context, address string) (net.Conn, error)
+	// Moved makes the service read the first line of a connection: see
+	// service.ReadFirstLine. For a call of such a connection it states no
+	// trailer, and sends a span with the facts of the call, through the
+	// telemetry service of its realm.
+	Moved bool
+	// SpanSocket is the realm socket through which the spans go, and
+	// service.RealmSocket when empty.
+	SpanSocket string
 }
 
 // Service is one service of the host.
@@ -298,6 +306,10 @@ type Service struct {
 	stillness time.Duration
 
 	maxCalls, maxCallsPerRealm int
+	moved                      bool
+	spanSocket                 string
+	// spans counts the spans that are on their way.
+	spans sync.WaitGroup
 	// mu guards the counts of the calls in progress and accountID.
 	mu      sync.Mutex
 	calls   int
@@ -371,6 +383,8 @@ func New(c Config) (*Service, error) {
 		maxCalls:         c.MaxCalls,
 		maxCallsPerRealm: c.MaxCallsPerRealm,
 		byRealm:          map[string]int{},
+		moved:            c.Moved,
+		spanSocket:       cmp.Or(c.SpanSocket, service.RealmSocket),
 	}
 	data, account, err := s.load()
 	if err != nil {
@@ -531,6 +545,7 @@ func (p *providerConn) Close() error {
 // Close closes the idle connections to the provider. The transport keeps
 // none, so this is a safeguard.
 func (s *Service) Close() {
+	s.spans.Wait()
 	s.transport.CloseIdleConnections()
 	if s.account != nil {
 		s.account.transport.CloseIdleConnections()
@@ -596,6 +611,7 @@ func (s *Service) Services() []service.Service {
 		Protocol:    s.provider.Protocol,
 		Description: s.provider.Description,
 		Endpoints:   endpoints,
+		FirstLine:   s.moved,
 	}}
 }
 
@@ -667,6 +683,9 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 		if rec.traceID != "" {
 			attrs = append(attrs, slog.String("trace_id", rec.traceID), slog.String("parent_span_id", rec.parentSpanID))
 		}
+		conn, lined := service.ConnectionOf(r.Context())
+		moved := s.moved && lined
+		var stated []service.Fact
 		if rec.reader != nil {
 			var facts []service.Fact
 			if rec.ended {
@@ -676,7 +695,14 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 				rec.noCount = noEnd
 			}
 			for _, f := range facts {
-				if service.FactsOf(r.Context()).Add(f.Key, f.Value) {
+				add := service.FactsOf(r.Context()).Add
+				if moved {
+					add = func(key, value string) bool {
+						stated = append(stated, service.Fact{Key: key, Value: value})
+						return service.ValidFact(key, value)
+					}
+				}
+				if add(f.Key, f.Value) {
 					attrs = append(attrs, slog.String(f.Key, f.Value))
 				}
 			}
@@ -685,6 +711,12 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 			attrs = append(attrs, slog.String("no_count", rec.noCount))
 		}
 		s.log.Info("call", append(attrs, slog.String("error", rec.err))...)
+		if moved {
+			s.sendSpan(callSpan{
+				name: s.name + "/" + e.Name, trace: rec.traceID, parent: rec.parentSpanID,
+				connection: conn.Trace, began: began, status: rec.status, facts: stated,
+			})
+		}
 	}()
 
 	path, query := e.Path, r.URL.RawQuery
