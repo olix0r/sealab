@@ -9,9 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -243,107 +241,6 @@ func TestSystemdRunsTheStopCommandOnStopAndOnceMoreAfterTheEnd(t *testing.T) {
 	}
 	if string(b) != "x\nx\n" {
 		t.Fatalf("the Stop command wrote %q, want two lines", b)
-	}
-}
-
-// When Command.Error is empty, both streams go to Command.Output: the unit
-// appends both streams of every command to the output file, in the order of
-// the writes: the stop commands too, unless they run under
-// systemd-cat, which sends what they print to the journal.
-func TestSystemdAppendsBothStreamsOfEveryCommandToTheOutputFile(t *testing.T) {
-	t.Parallel()
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("/bin/sh is missing")
-	}
-	cat, err := exec.LookPath("systemd-cat")
-	if err != nil {
-		t.Skip("systemd-cat is missing")
-	}
-	run := "o1\ne1\no2\xff\x00e2"
-	for _, c := range []struct {
-		stop []string
-		want string
-	}{
-		{[]string{"/bin/sh", "-c", "echo stop; echo stop-err >&2"}, run + "stop\nstop-err\nstop\nstop-err\n"},
-		{[]string{cat, "--identifier=sealab-test", "--", "/bin/sh", "-c", "echo stop; echo stop-err >&2"}, run},
-	} {
-		m, ctx := testManager(t), testContext(t)
-		name := newTestUnit(t, m)
-		out := filepath.Join(t.TempDir(), "out")
-		if err := os.WriteFile(out, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cmd := notifying("/bin/sh", "-c", `printf 'o1\n'; printf 'e1\n' >&2; printf 'o2\377\000'; printf e2 >&2; exec /usr/bin/sleep 30`)
-		cmd.Stop, cmd.Output = c.stop, out
-		if err := start(ctx, m, name, cmd); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, ctx, m, name, "active")
-		if err := m.Stop(ctx, stemOf(name)); err != nil {
-			t.Fatal(err)
-		}
-		b, err := os.ReadFile(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(b) != c.want {
-			t.Errorf("stop %q: the file holds %q, want %q", c.stop, b, c.want)
-		}
-		if info, _ := os.Stat(out); info.Mode().Perm() != 0o600 {
-			t.Errorf("the file has mode %v", info.Mode())
-		}
-	}
-}
-
-// A task whose unit appends to its output file, as an attached task and a task
-// with tethers, owns that file: crun gives a container's standard streams to
-// the container's user. So a task can set any mode on the file. The unit's
-// stop commands still write to it, and a clean exit stays clean, because
-// systemd hands every command of the unit the descriptor that Start opened
-// and never opens the path again.
-func TestSystemdHandsEveryCommandTheOutputThatStartOpened(t *testing.T) {
-	t.Parallel()
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("/bin/sh is missing")
-	}
-	m, ctx := testManager(t), testContext(t)
-	name := newTestUnit(t, m)
-	out := filepath.Join(t.TempDir(), "out")
-	if err := os.WriteFile(out, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := notifying("/bin/sh", "-c", `chmod 0 /proc/self/fd/1 && echo run`)
-	cmd.Stop, cmd.Output = []string{"/bin/sh", "-c", "echo stop"}, out
-	if err := start(ctx, m, name, cmd); err != nil {
-		t.Fatal(err)
-	}
-	// systemd unloads a unit that ends cleanly, and keeps a failed one.
-	for {
-		u, ok := find(t, ctx, m, name)
-		if !ok {
-			break
-		}
-		if u.Active == "failed" {
-			t.Fatalf("the unit failed after the task made its output mode 0: %+v", u)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("%s never ended", name)
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-	if info, err := os.Stat(out); err != nil || info.Mode().Perm() != 0 {
-		t.Fatalf("the task did not make its output mode 0: %v, %v", info, err)
-	}
-	if err := os.Chmod(out, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "run\nstop\nstop\n"; string(b) != want {
-		t.Fatalf("the file holds %q, want %q", b, want)
 	}
 }
 
@@ -959,50 +856,6 @@ func TestSystemdReadOfACommandThatDoesNotEndGivesEOFAfterTheStop(t *testing.T) {
 		select {
 		case <-gctx.Done():
 			t.Fatalf("%s is still loaded after EOF", unit)
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-}
-
-// The environment of the network's unit reaches its process byte for byte:
-// systemd reads no specifier, variable, quote or escape in it.
-func TestSystemdGivesTheNetworkUnitItsEnvironmentAsItIs(t *testing.T) {
-	t.Parallel()
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("/bin/sh is missing")
-	}
-	m, ctx := testManager(t), testContext(t)
-	name := newTestUnit(t, m)
-	file := filepath.Join(t.TempDir(), "environ")
-	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer null.Close()
-	want := `SEALAB_TETHER_FOR=a "b" 'c' \d \n 100% %% %h $e ${f} ;`
-	cmd := notifying("/usr/bin/sleep", "30")
-	cmd.Tethers = &TetherUnit{
-		Name:     stemOf(name) + "-network" + serviceSuffix,
-		Argv:     notifying("/bin/sh", "-c", `cat /proc/$$/environ >"$0.new" && mv "$0.new" "$0" && exec sleep 30`, file).Argv,
-		StopPost: []string{"/bin/sh", "-c", "true"},
-		Env:      []string{want},
-		Stdout:   null,
-		Stderr:   null,
-	}
-	if err := start(ctx, m, name, cmd); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		b, err := os.ReadFile(file)
-		if err == nil {
-			if !slices.Contains(strings.Split(string(b), "\x00"), want) {
-				t.Errorf("the environment %q lacks %q", b, want)
-			}
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("the network unit wrote nothing: %v", err)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

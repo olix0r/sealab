@@ -141,13 +141,6 @@ func (f *fakeManager) Start(_ context.Context, unit, slice, description string, 
 	return nil
 }
 
-// loggerCall is what a logger was started with.
-type loggerCall struct {
-	slice string
-	argv  []string
-	input *os.File
-}
-
 // The ask of an image is kept apart from asks, which hold what a test says of
 // volumes and directories. With no imageAnswer, the answer to an ask of an image
 // is that of one with a layer, no WORKDIR and no link.

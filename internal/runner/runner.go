@@ -169,52 +169,16 @@ type Command struct {
 	// when nothing is left to end. When it is empty, signals alone end the
 	// unit.
 	Stop []string
-	// Output is the absolute path of a file that the unit appends its
-	// standard output to. Every command of the unit writes there, Stop too.
-	// When it is empty, the unit's output goes to systemd's default, the
-	// journal.
-	Output string
-	// Stdout, when it is set, is the unit's standard output in place of the
-	// file of Output. The unit's end of the pipe is a copy that the manager
-	// takes: the caller may close Stdout after Start returns.
-	Stdout *os.File
-	// Stderr, when it is set, is the unit's standard error, and Stdin, when
-	// it is set, is the unit's standard input. Each is a pipe's end, or for
-	// Stderr a file that is open for appending, and the manager takes a copy
-	// of it as it does of Stdout. When Stderr is empty, standard error goes
-	// where standard output goes.
-	Stderr, Stdin *os.File
-	// Tethers, when it is set, is a second unit that the same call of the
-	// manager makes, in the same slice. The command's unit starts after it is
-	// ready or has failed.
-	Tethers *TetherUnit
-	// After names the units that start before the unit and stop after it.
-	After []string
-	// NotifyMain says that the first process of Argv stays as the unit's main
-	// process, reports that the service is ready by itself, and writes the
-	// task's files. The unit takes the report from that process alone, and its
-	// standard output and standard error are the journal: Output, Stdout,
-	// Stderr and After are then empty.
-	NotifyMain bool
+	// Stderr, when it is set, is the unit's standard error, a file that is open
+	// for appending. The manager takes a copy of it: the caller may close
+	// Stderr after Start returns. When it is nil, the unit's standard error
+	// goes to systemd's default, the journal.
+	Stderr *os.File
 	// Env holds the variables of the unit, each as NAME=VALUE.
 	Env []string
 	// Files, when it is above 0, bounds the open descriptors of each process
 	// of the unit.
 	Files uint64
-}
-
-// TetherUnit is the unit that holds a task's network. It stops once no unit
-// wants it.
-type TetherUnit struct {
-	Name string
-	// Argv starts the service. The unit is activating until it reports with
-	// sd_notify that it is ready. StopPost runs after every end of the unit,
-	// and its failure counts for nothing.
-	Argv, StopPost []string
-	// Env holds the variables of the unit, each as NAME=VALUE.
-	Env []string
-	// Stdout and Stderr are the unit's ends of pipes, as of Command.
-	Stdout, Stderr *os.File
 }
 
 // Slice is what the Runner sets on a slice when it makes it. A zero limit is

@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -34,23 +33,11 @@ const (
 	// command that waits stopGrace before it kills ends on its own.
 	stopStepTimeout = stopGrace + 5*time.Second
 
-	// tetherStepTimeout bounds each step of the stop of a network's unit,
-	// which begins when the task's unit has ended: SIGTERM, SIGKILL, the
-	// command after the end, and SIGTERM and SIGKILL to what remains. sealab-tether
-	// ends within two seconds of SIGTERM.
-	tetherStepTimeout = 5 * time.Second
-
-	// loggerStepTimeout bounds each step of the stop of a logger's unit, which
-	// begins when the units that write its pipe have ended: the wait for the
-	// end of its input, and SIGKILL.
-	loggerStepTimeout = 2 * time.Second
-
 	// stopTimeout bounds the wait for the units of a slice to leave their
-	// active states and to unload. It is longer than the six steps that
-	// stopStepTimeout bounds, the five of tetherStepTimeout and the two of
-	// loggerStepTimeout, so that a unit ends before the wait does, even
-	// when every step times out. The units below a slice stop at once, so
-	// the bound does not grow with their number.
+	// active states and to unload. It is longer than the six steps of a task's
+	// unit that stopStepTimeout bounds, so that the unit ends before the wait
+	// does, even when every step times out. The units below a slice stop at
+	// once, so the bound does not grow with their number.
 	stopTimeout = 2 * time.Minute
 
 	// StopTimeout is the longest that one Stop takes after systemd has
@@ -234,20 +221,15 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if len(cmd.Argv) == 0 {
 		return errors.New("empty argument list")
 	}
-	access := "all"
-	if cmd.NotifyMain {
-		access = "main"
-	}
 	props := []property{
 		{"Description", dbus.MakeVariant(description)},
 		{"Slice", dbus.MakeVariant(slice)},
 		{"ExecStartEx", dbus.MakeVariant(newExecCommand(cmd.Argv, false))},
 		// The unit is activating until a process of the unit reports that
 		// it is ready. "all" accepts that report from a process other than
-		// the one that ExecStart started, and "main" from the main process
-		// alone.
+		// the one that ExecStart started.
 		{"Type", dbus.MakeVariant("notify")},
-		{"NotifyAccess", dbus.MakeVariant(access)},
+		{"NotifyAccess", dbus.MakeVariant("all")},
 		// systemd leaves the sub-cgroups that ExecStart makes to it, and
 		// still kills every process in them when the unit ends.
 		{"Delegate", dbus.MakeVariant(true)},
@@ -265,60 +247,8 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if cmd.Files > 0 {
 		props = append(props, openFiles(cmd.Files)...)
 	}
-	if cmd.NotifyMain {
-		props = append(props,
-			property{"StandardOutput", dbus.MakeVariant("journal")},
-			property{"StandardError", dbus.MakeVariant("journal")},
-		)
-	}
-	if cmd.Output != "" || cmd.Stdout != nil {
-		// systemd keeps each descriptor until the unit ends and gives it
-		// to each command of the unit: the descriptor of Command.Output
-		// as standard output, or Command.Stdout when it is set. When
-		// Stderr is empty, both streams go to standard output. The file is
-		// open with O_APPEND, so every write lands at the end, in the order
-		// of the writes, and the size of the file counts every byte.
-		//
-		// The path must not go to systemd instead, as "append:" in a unit
-		// file: systemd would open the path again for each command, as the
-		// host user. crun gives a container's standard streams to the
-		// container's user, so a task whose user is not root owns its file,
-		// with mode 0600, and a task of any user can set any mode on it.
-		// The stop commands would then fail to start, a clean exit would
-		// be a failure, and podman would keep the container's record. No
-		// mode that the Runner sets survives the task.
-		var fd dbus.UnixFD
-		if cmd.Stdout != nil {
-			// A pipe: the task's writes need it in blocking mode, which
-			// Fd sets, for a full non-blocking pipe fails a write.
-			fd = dbus.UnixFD(cmd.Stdout.Fd())
-		} else {
-			f, err := os.OpenFile(cmd.Output, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-			if err != nil {
-				return fmt.Errorf("the output of %s: %w", unit, err)
-			}
-			// godbus sends the descriptor with the call, and systemd takes a
-			// copy of its own, so this one closes after the call.
-			defer f.Close()
-			fd = dbus.UnixFD(f.Fd())
-		}
-		// systemd gives a unit with a descriptor for standard output alone
-		// that descriptor as standard error too (see Ask), so both are
-		// always set.
-		errFD := fd
-		if cmd.Stderr != nil {
-			errFD = dbus.UnixFD(cmd.Stderr.Fd())
-		}
-		props = append(props,
-			property{"StandardOutputFileDescriptor", dbus.MakeVariant(fd)},
-			property{"StandardErrorFileDescriptor", dbus.MakeVariant(errFD)},
-		)
-	} else if cmd.Stderr != nil {
+	if cmd.Stderr != nil {
 		props = append(props, property{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stderr.Fd()))})
-	}
-	if cmd.Stdin != nil {
-		// A pipe, which Fd puts in blocking mode: the task's reads need it.
-		props = append(props, property{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stdin.Fd()))})
 	}
 	if len(cmd.Stop) > 0 {
 		props = append(props,
@@ -331,102 +261,16 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 			property{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(cmd.Stop, true))},
 		)
 	}
-	aux := []auxUnit{}
-	after := cmd.After
-	if i := cmd.Tethers; i != nil {
-		// Wants and not BindsTo or Requires: with one of those, a network
-		// that does not start leaves a unit that never runs. systemd unloads
-		// that unit, and the Runner reads a slice with no unit as a task
-		// that exited with status 0.
-		props = append(props,
-			property{"Wants", dbus.MakeVariant([]string{i.Name})},
-		)
-		after = append(slices.Clone(after), i.Name)
-		aux = append(aux, auxUnit{i.Name, tetherProperties(slice, i, cmd.After)})
-	}
-	if len(after) > 0 {
-		props = append(props, property{"After", dbus.MakeVariant(after)})
-	}
-	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, aux).Err
-	if isDBusError(err, errUnitExists) {
-		return ErrExists
-	}
-	return err
-}
-
-// exitStatuses is the value of a property such as SuccessExitStatus (D-Bus
-// type (aiai)): the statuses and the signals.
-type exitStatuses struct {
-	Statuses, Signals []int32
-}
-
-// openFiles bounds the open descriptors of each process of a unit at n.
-func openFiles(n uint64) []property {
-	return []property{{"LimitNOFILE", dbus.MakeVariant(n)}, {"LimitNOFILESoft", dbus.MakeVariant(n)}}
-}
-
-// tetherProperties are the properties of the unit of the network i in slice.
-// The unit starts after the units after, and stops before them.
-func tetherProperties(slice string, i *TetherUnit, after []string) []property {
-	props := []property{
-		{"Description", dbus.MakeVariant("sealab holds the network of a task")},
-		{"Slice", dbus.MakeVariant(slice)},
-		{"ExecStartEx", dbus.MakeVariant(newExecCommand(i.Argv, false))},
-		{"Type", dbus.MakeVariant("notify")},
-		{"NotifyAccess", dbus.MakeVariant("all")},
-		// The network ends with its task: no unit but the task's wants it.
-		{"StopWhenUnneeded", dbus.MakeVariant(true)},
-		{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(i.StopPost, true))},
-		// The unit unloads also when it fails: the task's unit holds how the
-		// task ended.
-		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
-		// "podman unshare" ends with status 1 at a stop.
-		{"SuccessExitStatus", dbus.MakeVariant(exitStatuses{[]int32{1}, []int32{}})},
-		// A stop of the slice ends the task and then its network, both within
-		// stopTimeout.
-		{"TimeoutStopUSec", dbus.MakeVariant(uint64(tetherStepTimeout / time.Microsecond))},
-		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stdout.Fd()))},
-		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stderr.Fd()))},
-	}
-	props = append(props, openFiles(tetherFiles)...)
-	// As the variables of a Command, each value is taken as it is.
-	if len(i.Env) > 0 {
-		props = append(props, property{"Environment", dbus.MakeVariant(i.Env)})
-	}
-	if len(after) > 0 {
-		props = append(props, property{"After", dbus.MakeVariant(after)})
-	}
-	return props
-}
-
-// StartLogger starts a transient service in slice that runs argv with input as
-// its standard input. What argv prints goes to the journal, under the unit. The
-// unit ends by itself when every end of writing of the pipe is closed, and
-// CollectMode then unloads it, also after a failure. systemd takes a copy of
-// input, so the caller may close it after StartLogger returns.
-//
-// A stop sends SIGCONT, which ends nothing, so the unit goes on to the end of
-// its input, and SIGKILL loggerStepTimeout later, when a copy of the pipe's end
-// of writing is still open. The task's unit and its network's unit have After=
-// for this one, so a stop of the slice ends them first.
-func (s *Systemd) StartLogger(ctx context.Context, unit, slice string, argv []string, input *os.File) error {
-	props := []property{
-		{"Description", dbus.MakeVariant("sealab logs a task")},
-		{"Slice", dbus.MakeVariant(slice)},
-		{"ExecStartEx", dbus.MakeVariant(newExecCommand(argv, false))},
-		{"Type", dbus.MakeVariant("exec")},
-		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
-		{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(input.Fd()))},
-		{"StandardOutput", dbus.MakeVariant("journal")},
-		{"StandardError", dbus.MakeVariant("journal")},
-		{"KillSignal", dbus.MakeVariant(int32(syscall.SIGCONT))},
-		{"TimeoutStopUSec", dbus.MakeVariant(uint64(loggerStepTimeout / time.Microsecond))},
-	}
 	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, []auxUnit{}).Err
 	if isDBusError(err, errUnitExists) {
 		return ErrExists
 	}
 	return err
+}
+
+// openFiles bounds the open descriptors of each process of a unit at n.
+func openFiles(n uint64) []property {
+	return []property{{"LimitNOFILE", dbus.MakeVariant(n)}, {"LimitNOFILESoft", dbus.MakeVariant(n)}}
 }
 
 // maxAsk bounds what Ask reads of a command's standard output.

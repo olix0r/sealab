@@ -366,7 +366,7 @@ func TestAnAttachedTaskIsTheUnitOfTheSeatWithItsCaller(t *testing.T) {
 				t.Fatalf("made %q, want %q", f.order, want)
 			}
 			got := f.started[unit]
-			if i := slices.Index(got.Env, "SEALAB_TETHER_CALLER="+caller); i < 0 || got.Argv[5] != "--conmon" || got.Stdin != nil || got.Stdout != nil {
+			if i := slices.Index(got.Env, "SEALAB_TETHER_CALLER="+caller); i < 0 || got.Argv[5] != "--conmon" {
 				t.Errorf("the unit is %+v, want the seat's with the caller", got)
 			}
 			if !slices.Contains(got.Env, "SEALAB_TETHER_STDOUT="+filepath.Join(out, "ab12")) {
