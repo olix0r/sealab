@@ -10,6 +10,36 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: a task's calls go by its tether to the service
+
+### New
+
+Changed: a task's call of a name that a daemon or a task serves, and that reads the first line, goes by the task's `sealab-tether` to the server, and the Linker reads no byte of it.
+The five inference engines and the llama.cpp service, when a daemon or a task serves them, each server of `sealab.serve` and each server that sets `FirstLine` read the first line, and a service of the host stays on the relay.
+Calls are on by default, the flag `--calls=false` of the Linker turns them off, and such a call goes on through a restart of the Linker.
+An engine that counts tokens reads the first line only when its realm holds `/telemetry/write` at its start, and else stays on the relay.
+The server states each call that reaches an endpoint through `/telemetry/write` of its realm, so the views, `sealab top` and `Usage` show it, and a call of a `sealab.serve` server in a realm with no such name shows in no view.
+The status and the bytes of such a call are the server's word, and a call that the server refuses before an endpoint runs shows in no view.
+The Linker writes no line "call" for such a call, and promises the server no bound on calls: a server that must share itself bounds its callers, which the first line names.
+
+### Do
+
+Install the `sealab-tether` of this version, restart the Linker and the Runner, and start each server again with an image of this version: an older tether or image keeps the calls on the relay, and nothing says so.
+Give `/telemetry/write` to the realm of each server whose calls you want in the views, and start its task again.
+Where a bridge joins two hosts, update the borrowing host first: an older Linker refuses a description with `first_line`.
+
+### Going back
+
+First turn the calls off: add `--calls=false` to the line `Exec=linker` of `sealab-linker.container`, run `systemctl --user daemon-reload` and restart `sealab-linker`, and each running task then calls by `sealab.sock`.
+The module of Nix has no option for the flag: put a copy of the file in place of its link, and remove the copy before the switch.
+While the calls are off, a connection that a server holds goes on, also after an unbind, until the server's library ends it: after 30 seconds with no call, or 15 minutes with a call that stands still.
+A task that runs then has no socket of a name until it starts again, and a task that starts while this Linker restarts can fail after 10 seconds.
+Then remove the flag, or the whole unit file before `sealab host install`, which refuses a changed one, because the older Linker does not start with the flag.
+Install the older version with its `sealab-tether`, and restart the Linker and the Runner.
+Build or pull the images of the older version, also your own, and start each server and service of the host again: until then, the older Linker refuses the description of a server that reads the first line.
+Without the first step, a call of a running task on the socket of a name ends after 10 seconds, until the task starts again.
+The older telemetry service opens the store of this version, and `Usage` keeps the calls that the servers stated.
+
 ## 2026-12-28: a Nix profile works on NixOS
 
 ### New

@@ -1,5 +1,5 @@
 //! A task's calls through the tether: one socket for each name that the task's
-//! realm holds: docs/notes/calls-proto.md.
+//! realm holds: docs/reference/host.md, "The sockets of a task's calls".
 //!
 //! The Linker makes each socket, and hands the tether its listening end. With
 //! `SEALAB_TETHER_LINKER`, the tether connects to the Linker at that path at

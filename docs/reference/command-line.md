@@ -244,7 +244,7 @@ What each value is depends on the build:
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
 A call of `SERVICE/ENDPOINT` goes to `call/SERVICE.sock` beside that socket, with the path from the endpoint on, when a socket is there and its path is at most 107 bytes.
-A task has such sockets, but not with a Linker that runs with `--calls=false` ([calls-proto](../notes/calls-proto.md)).
+A task has such sockets, but not with a Linker that runs with `--calls=false` ([the sockets of a task's calls](host.md#the-sockets-of-a-tasks-calls)).
 A description and the list of names are read from the socket above.
 The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `/sys/realm/New`, `sealab task run` calls `/sys/task/Run`, `sealab task run --detach` calls `/sys/task/Spawn`, `sealab daemon new` calls `/sys/task/NewDaemon`, and `sealab volume new` calls `/sys/volume/New` (see `docs/realm-contract.md`, "The system's services").
 `sealab realm apply` makes several calls: it brings a realm's inside to a text, writes that inside as a text, or compares one with it (see `docs/reference/realms.md`, "A realm's inside as a text").

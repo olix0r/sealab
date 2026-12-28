@@ -8,7 +8,7 @@
 </picture>
 
 The mark shows a realm: a heavy wall, a chamber, what lives in it, and one tether that leaves through one opening.
-The tether is the realm's one unix socket.
+The tether is the unix sockets that join a task to its realm.
 
 There are two drawings of it.
 The large mark is 48 cells wide, and it moves.

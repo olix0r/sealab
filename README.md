@@ -11,7 +11,7 @@
 
 An environment is called a *realm*.
 A program that runs in one is a *task*, in a container with no network, or with one that you gave the realm.
-A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
+A task reaches the services of its realm through unix sockets of its own, and sealab puts no credential in the container.
 
 ```console
 $ sealab realm new reef --bind /model/anthropic=/anthropic --image agent --memory 2G --cpus 2

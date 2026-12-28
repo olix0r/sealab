@@ -631,7 +631,7 @@ impl Moved {
 }
 
 /// The word of the version of the records between the tether and the Linker.
-/// The two speak one version: docs/notes/calls-proto.md.
+/// The two speak one version: a Linker leaves a tether of another version.
 pub const CALLS_VERSION: u32 = 1;
 
 /// The longest name of a socket of a task's calls, in bytes.

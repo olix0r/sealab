@@ -51,6 +51,9 @@ The tests of the Runner start real units of systemd and real containers, each te
 They need the systemd user manager on the session bus and rootless podman with the image `docker.io/library/ubuntu:24.04`, and `localhost/sealab-nonroot:dev` for a task whose user is not root; a test whose need is missing skips.
 The image `localhost/sealab-nonroot:dev` is `quay.io/podman/stable` with `USER 1000`: build it with `podman build -t localhost/sealab-nonroot:dev -` from the two lines `FROM quay.io/podman/stable` and `USER 1000` on standard input.
 
+Some tests of `internal/linker` run the real `sealab-tether` with a Linker and real services, and skip without it.
+They take the binary that `SEALAB_TETHER_BIN` names, and else `tether/target/debug/sealab-tether`: build it with `cargo build --locked --manifest-path tether/Cargo.toml`.
+
 Four property tests in `internal/linker` draw sequences from a seed and compare the Linker with a model.
 The head of each file says what it draws: `tree_test.go`, `propnames_test.go`, `propcalls_test.go` and `propserve_test.go`.
 A failure prints its seed.
@@ -242,6 +245,9 @@ It is the check `switch` of the flake, and a build of the Nix daemon runs it in 
 `nix/attrs-test.nix` evaluates the module of NixOS with the option `attrs` on two realms, and wants the assertion that refuses it.
 It is the check `attrs-refused` of the flake, for `x86_64-linux` alone, and it needs no machine: `nix build .#checks.x86_64-linux.attrs-refused`.
 
+`nix/calls-test.nix` boots one machine, and takes the measures of a task's calls through its tether by the relay and by the socket of the name.
+It needs KVM, as the check `calls` of the flake: `nix build -L .#checks.x86_64-linux.calls`.
+Each line of its log that starts with `MEASURE` is a result.
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.
 

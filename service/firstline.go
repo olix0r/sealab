@@ -19,7 +19,8 @@ import (
 )
 
 // The first line of a connection is how a service that reads it learns its
-// caller: docs/notes/calls-proto.md. The Linker alone reaches the socket of
+// caller: docs/realm-contract.md, "The span of a call on a handed
+// connection". The Linker alone reaches the socket of
 // such a service, and writes the first bytes of each connection itself, this
 // line or a request that it wrote anew. So no task chooses the form.
 //
