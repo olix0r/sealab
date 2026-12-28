@@ -15,17 +15,22 @@ No run with systemd and podman has taken the measures below.
 ## What the prototype holds
 
 - `sealab linker --calls` turns the road on.
-- A Linker without `--calls` connects to no tether. So a task that started with it starts again: its sockets of names lead nowhere.
+- A Linker without `--calls` connects to no tether.
+  So a task that started with it starts again: its sockets of names lead nowhere.
 - Each control connection starts with the Linker's word of its version, and a tether ends a connection of another version.
 - A task of a tether with no control connection has `sealab.sock` alone, so the first install of the road starts no task again.
 - The Linker makes one socket for each name, below `/run/sealab/call`, and hands the tether its listening end.
-- A name that comes while the task runs has its socket then. A name that goes loses its socket, the tether closes its listening end, and the Linker ends each connection that it gave for the name.
-- A name that leads elsewhere keeps its socket, and the Linker cuts each connection that it handed to a service for it. A connection that the Linker serves itself stays: the Linker decides each call on it anew.
+- A name that comes while the task runs has its socket then.
+  A name that goes loses its socket, the tether closes its listening end, and the Linker ends each connection that it gave for the name.
+- A name that leads elsewhere keeps its socket, and the Linker cuts each connection that it handed to a service for it.
+  A connection that the Linker serves itself stays: the Linker decides each call on it anew.
 - The tether connects to the Linker at its start, before the runtime, and takes the ends there, so each socket is in place before the task's first process runs.
 - The tether also listens at a control socket, where a Linker that starts later connects once, and connects again when a control connection ends, no more often than once in a second.
 - A tether with no Linker at its start tries its connect again for 10 seconds, takes a Linker that connects to its control socket in that time, and then fails the start.
-- The Linker keeps the record of each open connection beside the control sockets, with the cookie and the peer of its socket. It ends each record that the tether gives no copy of.
+- The Linker keeps the record of each open connection beside the control sockets, with the cookie and the peer of its socket.
+  It ends each record that the tether gives no copy of.
 - A name of more than 102 bytes has no socket, because the path of a unix socket holds at most 107 bytes.
+  A task reaches it by `sealab.sock`.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
 - The package `service` takes a first line and a relayed call on one socket.

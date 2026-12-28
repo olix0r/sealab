@@ -340,9 +340,10 @@ type Linker struct {
 	// aliveEvery the time after which a quiet Run gets an alive frame.
 	callers string
 	// controls is the directory of the sockets between the Linker and the
-	// tethers, callsDir, or "" for a Linker without Config.Calls. watcher sees the end of each
-	// connection that the Linker handed to a service, and firstLines holds by
-	// task and name whether a server reads the first line.
+	// tethers, callsDir, or "" for a Linker without Config.Calls. watcher
+	// sees the end of each connection that the Linker handed to a service,
+	// and firstLines holds by task and name whether a server reads the first
+	// line.
 	controls   string
 	watcher    *hangups
 	firstLines sync.Map

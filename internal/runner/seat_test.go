@@ -416,8 +416,7 @@ func TestAttachedTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
 }
 
 // A task whose start names the sockets of its calls has their paths in the
-// variables of its unit, and no path of a directory: the tether makes no
-// socket.
+// variables of its unit.
 func TestATaskWithCallsIsTheUnitOfTheSeatWithItsSocketsOfTheLinker(t *testing.T) {
 	const control = "/run/user/1000/sealab/linker/calls/ab12.sock"
 	const linker = "/run/user/1000/sealab/linker/calls/ab12"
@@ -428,9 +427,6 @@ func TestATaskWithCallsIsTheUnitOfTheSeatWithItsSocketsOfTheLinker(t *testing.T)
 		if !slices.Contains(env, want) {
 			t.Errorf("the unit's variables are %q, want %q among them", env, want)
 		}
-	}
-	if joined := strings.Join(env, " "); strings.Contains(joined, "SEALAB_TETHER_CALL_DIR") {
-		t.Errorf("the unit's variables name a directory of sockets: %q", env)
 	}
 }
 

@@ -188,10 +188,11 @@ func (t *taskLife) errorType() string {
 	return runner.StateFailed
 }
 
-// spanSender sends the Linker's spans, and the records of tasks' starts, to
-// the telemetry service of the host, host.TelemetryWriteName, when the host has
-// one. A record of a start is in the queue as a span is, and is dropped and
-// counted as one; the comments below say span for both.
+// spanSender sends the Linker's spans, the records of tasks' starts and the
+// records of the begins of connections to the telemetry service of the host,
+// host.TelemetryWriteName, when the host has one. A record of either kind is
+// in the queue as a span is, and is dropped and counted as one; the comments
+// below say span for all three.
 //
 // A call never waits for it. add puts a span in a queue and returns, and one
 // goroutine sends what the queue holds. A span that finds the queue full,

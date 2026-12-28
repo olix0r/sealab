@@ -61,7 +61,8 @@ const (
 	// maxCallName is the most bytes of a name that has a socket, at the
 	// relative path NAME.sock in the directory of the sockets. A record holds
 	// more, and the tether ends the connection at a name that no record holds:
-	// MAX_CALL_NAME of tether/src/wire.rs.
+	// MAX_CALL_NAME of tether/src/wire.rs. A task reaches a longer name by
+	// sealab.sock.
 	maxCallName = maxSocketPath - len(".sock")
 	// newSocket is the name under which the Linker makes a socket, before its
 	// rename to the socket's own. No name's socket or directory is this one:

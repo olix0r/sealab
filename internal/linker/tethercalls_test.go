@@ -761,7 +761,7 @@ func TestARemovalOfARealmCutsItsTasksCallsThroughTheTether(t *testing.T) {
 	select {
 	case <-calls.done:
 	default:
-		t.Error("the Linker still tries the tether of a removed task")
+		t.Error("the Linker still speaks with the tether of a removed task")
 	}
 	x.l.serveCalls.mu.Lock()
 	open := len(x.l.serveCalls.open)
