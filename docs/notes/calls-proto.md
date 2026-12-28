@@ -6,7 +6,8 @@ It is not for `main`.
 The question: for one real call of a model, does `sealab top` show the same calls, tokens and model for a task by the new road as by the relay, and does the call live through a restart of the Linker?
 
 By the tests, a call by the new road gives `Usage` the right count, model and tokens, and the call lives through a restart of the Linker.
-No test makes the same call by the relay, so the comparison of the two roads waits for the measures.
+No test of Go makes the same call by the relay.
+The check `calls` makes 10 calls by each road, and fails when `Usage` gives the two roads different rows.
 `tethercalls_test.go` in `internal/linker` runs the real `sealab-tether`, Linker, llama service and telemetry service.
 A test plays podman, the Runner is a fake, and a stand-in is the llama.cpp server.
 A streamed call outlives a restart of the Linker, and `Usage` gives the caller one call with the model and both counts of tokens.
