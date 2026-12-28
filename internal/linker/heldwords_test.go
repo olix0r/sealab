@@ -277,13 +277,19 @@ func TestAHeldOrRemovedTaskThatKeepsNoWord(t *testing.T) {
 
 // A restart or a later check that holds a task keeps the tethers that it
 // started with: a call that takes one away is refused. A removal of a tether
-// that it did not start with, or in another realm, is taken.
+// that it did not start with, or in another realm, is taken, and so is a removal
+// while the realm no longer gives a path of the task with the task's text.
 func TestARemovalKeepsTheTethersThatAHeldTaskStartedWith(t *testing.T) {
 	llm := `{"realm":"a","unbind":{"tethers":["/llm"]}}`
 	for name, c := range map[string]struct {
 		// kind is how the task is made and held: "task", "a task that a check
 		// holds" or "a task of a held task".
 		kind, body string
+		// first, when set, is a Bind that is taken while the task is held.
+		first string
+		// gone says that the task's record has the tether /old, which its realm
+		// does not have.
+		gone bool
 		// taken says that the call is taken.
 		taken bool
 	}{
@@ -293,6 +299,8 @@ func TestARemovalKeepsTheTethersThatAHeldTaskStartedWith(t *testing.T) {
 		"an exact Bind":             {kind: "task", body: `{"realm":"a","exact":true,"bind":` + spawning + `,"images":{"img":"img"}}`},
 		"a tether that came late":   {kind: "task", body: `{"realm":"a","unbind":{"tethers":["/late"]}}`, taken: true},
 		"a tether of another realm": {kind: "task", body: `{"realm":"b","unbind":{"tethers":["/llm"]}}`, taken: true},
+		"a text that changed":       {kind: "task", first: `{"realm":"a","tethers":{"/llm":"/providers/openai"}}`, body: `{"realm":"a","unbind":{"tethers":["/late"]}}`, taken: true},
+		"a tether that was gone":    {kind: "task", gone: true, body: `{"realm":"a","unbind":{"tethers":["/late"]}}`, taken: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fr := newFakeRunner()
@@ -316,8 +324,15 @@ func TestARemovalKeepsTheTethersThatAHeldTaskStartedWith(t *testing.T) {
 				if err := l.Close(); err != nil {
 					t.Fatal(err)
 				}
-				putRecord(t, l, held, map[string]any{"inherits": false})
+				fields := map[string]any{"inherits": false}
+				if c.gone {
+					fields["tethers"] = map[string]string{"/llm": anthropicOut, "/old": openaiOut}
+				}
+				putRecord(t, l, held, fields)
 				root = rootCaller(relink(t, fr, l, nil))
+			}
+			if c.first != "" {
+				callOK(t, root, realmSvc+"/Bind", c.first)
 			}
 			got := mustCall(t, root, "POST", realmSvc+"/Bind", c.body)
 			if c.taken {

@@ -557,7 +557,8 @@ func heldName(owner, b *child, r record) string {
 // attribute that a held realm directly below takes: the realm would not
 // restore after it. It refuses too one that takes away a word of t that a held
 // daemon or task at or below x names, or a tether that such a task started
-// with. before and after are the tethers of x. had and next are the held sets
+// with and that its realm gives before the call with the same text. before and
+// after are the tethers of x. had and next are the held sets
 // of x before and after, for the binds and the attributes. They are nil for an
 // unbind, which takes no attribute and reads the binds of held realms in
 // lostBelow, and for the root, whose names go all the same and which holds each
@@ -591,7 +592,16 @@ func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, b
 		// lostTether reads the records from the task's realm up to x. The
 		// record of a daemon holds no tether.
 		if len(t.tethers) > 0 && x.realmPath().Contains(s.realm.path) {
-			if path, lost := lostTether(s.realm, x, s.rec.Tethers, after); lost {
+			// A change of a text does not wait for a held task, so only a path
+			// that the realm gives before the call with the task's text counts.
+			// A realm whose tethers do not resolve gives none.
+			given, _ := tethersThrough(s.realm, x, before)
+			have := maps.Clone(s.rec.Tethers)
+			maps.DeleteFunc(have, func(path, text string) bool {
+				now, ok := given[path]
+				return !ok || now != text
+			})
+			if path, lost := lostTether(s.realm, x, have, after); lost {
 				holds = append(holds, "--tether "+path)
 			}
 		}

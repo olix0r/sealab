@@ -847,7 +847,8 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A realm below that a `New` is making follows too.
   A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether, a bind or an attribute that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse or holds the intent to remove, which refuses no change.
   A daemon or a task that is held keeps each word of an image, a network and a device that it names, but for one whose record says that the task ended, or holds the intent to remove, or does not parse, and for a task below a daemon or a task whose record is missing or does not parse.
-  A held task keeps each tether that it started with too, with the same exceptions.
+  A held task keeps each tether that it started with too, with the same exceptions, while its realm gives the path with the text that the task started with.
+  A call that changes the text of such a tether, and takes no tether away, is taken, and the held task keeps that path no more.
   A change that takes away such a word or tether is refused with `invalid_argument`, and the message names the daemon or the task and its realm.
   A New is refused with `unavailable`, and makes nothing, when a realm above it, at any depth, or the root changed after New read it, and before the new realm began.
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
