@@ -868,10 +868,13 @@ func interrupt(t *testing.T, f *followRun) int {
 	keep := make(chan os.Signal, 1)
 	signal.Notify(keep, syscall.SIGINT)
 	defer signal.Stop(keep)
+	limit := time.After(10 * time.Second)
 	for {
 		select {
 		case code := <-f.done:
 			return code
+		case <-limit:
+			t.Fatal("the command did not end at SIGINT")
 		case <-time.After(100 * time.Millisecond):
 			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
 				t.Fatal(err)

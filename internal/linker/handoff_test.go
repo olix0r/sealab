@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -82,6 +84,59 @@ func TestAnAskedRunOfATaskThatExitsWithNoTetherEndsInAnErrorFrame(t *testing.T) 
 	c := askedAnswer(t, conn)
 	c.switched(t)
 	wantErrorFrame(t, &http.Response{Body: io.NopCloser(c.br)})
+}
+
+// With Config.Calls, a call of HTTP/1.1 is taken as asked with the header's one
+// value and a body with its Content-Length. Each other is refused, and no task
+// starts. An asked call that cannot start gets the error as JSON, and no 101.
+func TestAnAskedRunThatIsNotTakenStartsNoTask(t *testing.T) {
+	fr := newFakeRunner()
+	sockets := shortDir(t)
+	l, dir := newTestLinker(t, fr, func(c *Config) { c.Calls, c.SocketDir = true, sockets })
+	socket := socketOf(dir, startTask(t, rootCaller(l), spawning))
+	line := runBody + "\n"
+	sized := func(line string) string {
+		return "Content-Length: " + strconv.Itoa(len(line)) + "\r\n\r\n" + line
+	}
+	asked := attachHeader + ": " + attachValue + "\r\n"
+	lacking := `{"image":"nope"}` + "\n"
+	for _, tc := range []struct {
+		name, rest    string
+		status        int
+		code, message string
+	}{
+		{"no header", sized(line), http.StatusBadRequest, "invalid_argument", "HTTP/2"},
+		{"another value", attachHeader + ": yes\r\n" + sized(line), http.StatusBadRequest, "invalid_argument", "HTTP/2"},
+		{"a chunked body", asked + "Transfer-Encoding: chunked\r\n\r\n" + strconv.FormatInt(int64(len(line)), 16) + "\r\n" + line + "\r\n0\r\n\r\n", http.StatusBadRequest, "invalid_argument", "HTTP/2"},
+		{"an image that the realm lacks", asked + sized(lacking), http.StatusNotFound, "not_found", "no image nope"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(fr.started())
+			conn, err := net.Dial("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(20 * time.Second))
+			if _, err := io.WriteString(conn, "POST "+taskSvc+"/Run HTTP/1.1\r\nHost: sealab\r\n"+tc.rest); err != nil {
+				t.Fatal(err)
+			}
+			c := askedAnswer(t, conn)
+			if c.resp.StatusCode == http.StatusSwitchingProtocols {
+				t.Fatalf("answer 101 of task %q", c.resp.Header.Get(TaskHeader))
+			}
+			body, _ := io.ReadAll(c.resp.Body)
+			if c.resp.StatusCode != tc.status || !strings.Contains(string(body), `"`+tc.code+`"`) || !strings.Contains(string(body), tc.message) {
+				t.Errorf("answer %d %s, want %d %s", c.resp.StatusCode, body, tc.status, tc.code)
+			}
+			if got := c.resp.Header.Get(TaskHeader); got != "" {
+				t.Errorf("the answer names the task %q", got)
+			}
+			if got := len(fr.started()); got != before {
+				t.Errorf("%d starts, want %d", got, before)
+			}
+		})
+	}
 }
 
 // An asking caller asks the Linker that it calls. A call that the Linker forwards

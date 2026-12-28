@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/service"
@@ -137,6 +139,104 @@ func TestTaskRunOfAConnectionWithoutAStatusIsUnavailable(t *testing.T) {
 	})
 	var out, errb syncBuffer
 	code := Run([]string{"task", "run", "--realm", "daftpunk", "runs"}, strings.NewReader(""), &out, &errb, at(sock))
+	if code != 1 || !strings.Contains(errb.String(), "unavailable: the answer of task t0000001 ended before its status") {
+		t.Errorf("exit %d, stderr %q", code, errb.String())
+	}
+}
+
+// An interrupt closes the connection that the command asked for, and ends the
+// command with canceled and 130, before the 101 and after it.
+func TestTaskRunInterruptOfAnAskedCallIsCanceledWithStatus130(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		switched bool
+		want     string
+	}{
+		{"before the 101", false, "sealab: canceled: the call was interrupted before the answer gave the task's id\n"},
+		{"after the 101", true, "said\nsealab: canceled: the task t0000001 was interrupted, and it ends with its call\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			arrived := make(chan struct{})
+			sock := attachServer(t, func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				if !tc.switched {
+					close(arrived)
+					<-r.Context().Done()
+					return
+				}
+				w.Header().Set("Connection", "Upgrade")
+				w.Header().Set("Upgrade", "sealab-frames")
+				w.Header().Set(taskIDHeader, "t0000001")
+				w.WriteHeader(http.StatusSwitchingProtocols)
+				conn, brw, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				inputOf(brw)
+				service.WriteFrame(conn, service.FrameLog, []byte("said\n"))
+				close(arrived)
+				io.Copy(io.Discard, brw)
+			})
+			f := &followRun{done: make(chan int, 1)}
+			go func() {
+				f.done <- Run([]string{"task", "run", "--realm", "daftpunk", "runs"}, strings.NewReader(""), &f.out, &f.errb, at(sock))
+			}()
+			<-arrived
+			if tc.switched {
+				// The command has read the 101 when it has printed the log.
+				waitUntilCLI(t, func() bool { return f.errb.String() != "" })
+			}
+			if code := interrupt(t, f); code != 130 || f.errb.String() != tc.want {
+				t.Errorf("exit %d, stderr %q, want %q", code, f.errb.String(), tc.want)
+			}
+		})
+	}
+}
+
+// A refusal with a code other than invalid_argument is the answer: the command
+// does not call again, which could start a second task.
+func TestTaskRunMakesOneCallAtAnUnavailableAnswer(t *testing.T) {
+	var protos []string
+	sock := attachServer(t, func(w http.ResponseWriter, r *http.Request) {
+		protos = append(protos, r.Proto)
+		service.WriteError(w, service.Errorf(service.Unavailable, "the cap is reached"))
+	})
+	var out, errb syncBuffer
+	code := Run([]string{"task", "run", "--realm", "daftpunk", "runs"}, strings.NewReader(""), &out, &errb, at(sock))
+	if code != 1 || errb.String() != "sealab: unavailable: the cap is reached\n" || !slices.Equal(protos, []string{"HTTP/1.1"}) {
+		t.Errorf("exit %d, stderr %q, calls %q", code, errb.String(), protos)
+	}
+}
+
+// A read of standard input that fails closes the connection with no empty
+// frame: the task does not take cut input for whole input.
+func TestTaskRunWhoseInputFailsSendsNoEndOfInput(t *testing.T) {
+	type read struct {
+		input string
+		err   error
+	}
+	seen := make(chan read, 1)
+	sock := attachServer(t, func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Connection", "Upgrade")
+		w.Header().Set("Upgrade", "sealab-frames")
+		w.Header().Set(taskIDHeader, "t0000001")
+		w.WriteHeader(http.StatusSwitchingProtocols)
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		input, err := inputOf(brw)
+		seen <- read{input, err}
+	})
+	stdin := io.MultiReader(strings.NewReader("fed\n"), iotest.ErrReader(errors.New("torn")))
+	var out, errb syncBuffer
+	code := Run([]string{"task", "run", "-i", "--realm", "daftpunk", "runs"}, stdin, &out, &errb, at(sock))
+	if got := <-seen; got.input != "fed\n" || got.err == nil {
+		t.Errorf("the server read %q and the error %v, want %q and an error", got.input, got.err, "fed\n")
+	}
 	if code != 1 || !strings.Contains(errb.String(), "unavailable: the answer of task t0000001 ended before its status") {
 		t.Errorf("exit %d, stderr %q", code, errb.String())
 	}
