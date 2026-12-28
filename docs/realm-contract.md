@@ -1799,7 +1799,8 @@ The span also states the answer under the names of OpenTelemetry, `http.response
 The span has a link to the Linker's span of the connection, which the first line names: the link holds the trace id and the span id of that span, and the attribute `sealab.connection`.
 This link is the one form by which the telemetry service counts the span for the caller of the connection.
 A parent that is the Linker's span of the connection, with no such link, gives nothing.
-The package `service` and `sealab.py` write the link and these three on each span of a call, whatever the parent of the span.
+The package `service` and `sealab.py` write the link and the two counts of bytes on each span of a call, whatever the parent of the span, and the status when an answer began.
+The span of a call whose connection ended at the 15 minutes before an answer began states no status, and 0 bytes of an answer.
 The other conditions of the count are in `docs/reference/telemetry.md`, "The store".
 
 ## What a service does

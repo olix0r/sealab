@@ -414,7 +414,8 @@ So a task that holds the name reads what it sent itself, and the root is the one
   `endpoint` is the part of the name of the server's span after its last `/`.
   `status`, `bytes_up` and `bytes_down` are the server's word: the status that it says it answered, and the bytes of the body of the call and of the answer.
   The status of a call that the Linker relays is what the Linker saw, and its bytes are those that the Linker read and wrote.
-  The package `service` and `sealab.py` state them on the span of each call that reaches an endpoint on a handed connection.
+  The package `service` and `sealab.py` state the bytes on the span of each call that reaches an endpoint on a handed connection, and the status when an answer began.
+  A call whose connection ended at the 15 minutes before an answer began has no `status`, and `bytes_down` is 0.
   For a body that the endpoint reads whole, they count the same bytes as the Linker: the body alone, with no head, no trailer and no framing of chunks.
   For a body that the endpoint leaves in part, the counts can differ: the Linker counts what it read, and the package `service` states the `Content-Length`, or for a body in chunks what the endpoint read.
   A call that the Linker relays is not in the answer: the Linker states it with a span of its own, which `Follow` gives.

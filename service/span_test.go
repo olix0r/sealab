@@ -325,8 +325,20 @@ func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
 	spans.Close()
 
+	got := statedAnswers(t, stub.got())
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the spans state %q, want %q", got, want)
+	}
+}
+
+// statedAnswers returns "name status up down" for each span that the stub got,
+// with "-" for a span that states no status.
+func statedAnswers(t *testing.T, bodies []string) []string {
+	t.Helper()
 	var got []string
-	for _, b := range stub.got() {
+	for _, b := range bodies {
 		_, body, _ := strings.Cut(b, " ")
 		var export struct {
 			ResourceSpans []struct {
@@ -351,8 +363,115 @@ func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 		}
 		got = append(got, strings.Join([]string{sp.Name, cmp.Or(of["http.response.status_code"], "-"), of["http.request.body.size"], of["http.response.body.size"]}, " "))
 	}
+	return got
+}
+
+// The still bound ends a connection with its call in progress. The span of a
+// call whose answer had not begun then states no status and no bytes of an
+// answer: a status that the endpoint sets later, and a part that it wrote but
+// never sent, reach nobody. An answer that had begun keeps what it states.
+func TestServeStatesNoAnswerForACallThatTheStillBoundEnded(t *testing.T) {
+	stub := newTelemetryStub(t)
+	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	release := make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	h := Handler(Service{Name: "model", Description: "d", FirstLine: true, Endpoints: []Endpoint{
+		{Name: "Quick", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })},
+		{Name: "Deaf", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) {
+			<-release
+			return struct{}{}, nil
+		})},
+		{Name: "Heeds", Description: "d", Call: Typed(func(ctx context.Context, _ struct{}) (struct{}, error) {
+			<-ctx.Done()
+			return struct{}{}, ctx.Err()
+		})},
+		{Name: "Held", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, "part")
+			<-release
+		}))},
+		// The server writes "100 Continue" when this reads the body: that
+		// is no answer.
+		{Name: "Asked", Description: "d", Call: Stream(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			<-release
+		}))},
+		{Name: "Begun", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, "part")
+			http.NewResponseController(w).Flush()
+			<-release
+		}))},
+		// Its first call on a connection is answered, and its second is not.
+		{Name: "Again", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ContentLength > 0 {
+				<-release
+			}
+		}))},
+	}})
+	socket := filepath.Join(shortDir(t), "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h}
+	go srv.Serve(ReadFirstLine(srv, 300*time.Millisecond, spans)(ln))
+	t.Cleanup(func() { srv.Close() })
+
+	line := "sealab-call 1 /ab/cd model - 00-" + strings.Repeat("a", 32) + "-" + strings.Repeat("b", 16) + "-01\n"
+	post := func(path, headers, body string) string {
+		return "POST /" + path + " HTTP/1.1\r\nHost: x\r\n" + headers + "Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
+	}
+	var ended sync.WaitGroup
+	// call sends each text in turn, after the answer to the one before it, and
+	// reads the connection to its end.
+	call := func(texts ...string) {
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		ended.Go(func() {
+			defer conn.Close()
+			r := bufio.NewReader(conn)
+			for i, text := range texts {
+				io.WriteString(conn, text)
+				if i < len(texts)-1 {
+					resp, err := http.ReadResponse(r, nil)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					io.Copy(io.Discard, resp.Body)
+				}
+			}
+			if _, err := io.Copy(io.Discard, r); err != nil {
+				t.Errorf("the connection does not end: %v", err)
+			}
+		})
+	}
+	for _, path := range []string{"Deaf", "Heeds", "Held", "Begun"} {
+		call(line + post(path, "", "{}"))
+	}
+	asked := post("Asked", "Expect: 100-continue\r\n", "{}")
+	call(line+strings.TrimSuffix(asked, "{}"), "{}")
+	call(line+post("Again", "", ""), post("Again", "", "{}"))
+	// Each connection has ended before an endpoint that waits for release
+	// returns.
+	ended.Wait()
+	free()
+	want := []string{
+		"model/Again - 2 0",
+		"model/Again 200 0 0",
+		"model/Asked - 2 0",
+		"model/Begun 200 2 4",
+		"model/Deaf - 2 0",
+		"model/Heeds - 2 0",
+		"model/Held - 2 0",
+	}
+	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
+	spans.Close()
+	got := statedAnswers(t, stub.got())
 	slices.Sort(got)
-	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("the spans state %q, want %q", got, want)
 	}

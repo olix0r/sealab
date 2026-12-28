@@ -24,8 +24,8 @@ package linker
 // removes the sockets of each task of its records, and it removes the control
 // sockets, so each of those tasks calls by sealab.sock with no new start. A
 // connection that a service holds goes on until it ends, and this Linker keeps
-// no copy of it. The server's library ends one that stands idle: sealab.py after
-// 30 s of a wait for bytes, and the package service after StillBound.
+// no copy of it. The server's library ends one with no call in progress after
+// 30 s, and one with a call that stands still after 15 minutes.
 
 import (
 	"cmp"

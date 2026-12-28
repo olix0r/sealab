@@ -191,6 +191,9 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 	// request set the trace of the call: the client's, or the connection's.
 	trace, _ := ParseTraceParent(r.Header.Values(TraceHeader))
 	began := time.Now()
+	// s is set only for a connection with a first line, which is a firstConn.
+	c := r.Context().Value(firstConnKey{}).(*firstConn)
+	sent := c.sent.Load()
 	body := &countedBody{ReadCloser: r.Body}
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = body
@@ -199,14 +202,19 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 	whole := false
 	// Deferred, for an answer that serve cuts with a panic.
 	defer func() {
-		status, read := answer.status, body.n.Load()
+		status, read, down := answer.status, body.n.Load(), answer.sent
 		if whole {
 			status = cmp.Or(status, http.StatusOK)
 			// The Linker reads a small body that the handler leaves, and a part of a large one. The length that the caller stated stands for it here, so the two roads can differ for such a call.
 			read = max(read, r.ContentLength)
 		}
-		s.send(callSpan(conn, endpoint, trace, began, !whole || status >= http.StatusInternalServerError, facts,
-			answered{status: status, up: read, down: answer.sent}))
+		failed := !whole || status >= http.StatusInternalServerError
+		// Nobody got an answer of a connection that the still bound ended
+		// before the answer began, whatever serve wrote.
+		if c.stalled.Load() && c.sent.Load() == sent {
+			status, down = 0, 0
+		}
+		s.send(callSpan(conn, endpoint, trace, began, failed, facts, answered{status: status, up: read, down: down}))
 	}()
 	serve(answer)
 	whole = true

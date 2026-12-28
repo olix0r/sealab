@@ -1,12 +1,12 @@
 # A prototype of a task's calls through its tether
 
 This is an experiment on the road of `tether.md`, "The task's calls".
-It is not for `main`.
+The road is on by default, and `sealab linker --calls=false` turns it off.
 
 The question: for one real call of a model, does `sealab top` show the same calls, tokens and model for a task by the new road as by the relay, and does the call live through a restart of the Linker?
 
 By the tests, a call by the new road gives `Usage` the right count, model and tokens, and the call lives through a restart of the Linker.
-No test of Go makes the same call by the relay.
+Tests of Go make the same call by both roads, and compare the status, the bytes and the facts.
 The check `calls` makes 10 calls by each road, and fails when `Usage` gives the two roads different rows.
 `tethercalls_test.go` in `internal/linker` runs the real `sealab-tether`, Linker, llama service and telemetry service.
 A test plays podman, the Runner is a fake, and a stand-in is the llama.cpp server.
@@ -20,7 +20,8 @@ No run with systemd and podman has taken the measures below.
   At its start it removes each socket file of each task of its records, and the directory of the control sockets.
   Each of those tasks then calls by `sealab.sock`, with no new start.
   A connection that a service holds goes on until it ends, and the Linker keeps no copy of it.
-  The server's library ends one that stands idle: `sealab.py` after 30 s of a wait for bytes, and the package `service` after 15 minutes.
+  The server's library ends one that has no call in progress after 30 seconds: `sealab.py` and the package `service` alike.
+  It ends one with a call in progress after 15 minutes: `sealab.py` when the function runs that long, and the package `service` when no byte moves for that long.
   The Linker states no end of such a connection, so its span stays open.
   A Linker with calls that starts later gives such a task no socket until the task starts again.
 - Each control connection starts with the Linker's word of its version.

@@ -2,6 +2,7 @@ package service
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -225,6 +226,10 @@ type firstConn struct {
 	line  Connection
 
 	timer atomic.Pointer[time.Timer]
+	// stalled says that the still bound ended the connection, and sent counts
+	// the bytes of answers that went out.
+	stalled atomic.Bool
+	sent    atomic.Int64
 }
 
 func (c *firstConn) start() {
@@ -241,7 +246,11 @@ func (c *firstConn) start() {
 		return
 	}
 	c.lined, c.line = true, conn
-	c.timer.Store(time.AfterFunc(c.still, func() { c.Conn.Close() }))
+	c.timer.Store(time.AfterFunc(c.still, func() {
+		// Before the close, which ends the context of the call.
+		c.stalled.Store(true)
+		c.Conn.Close()
+	}))
 }
 
 // moved puts off the end of a connection that stands still.
@@ -265,10 +274,16 @@ func (c *firstConn) Write(p []byte) (int, error) {
 	// A large write is many writes of the socket: each part that goes out
 	// counts as a byte that moved.
 	written := 0
+	// Go's server writes "100 Continue" by itself, when a handler first reads
+	// the body: it begins no answer.
+	answers := !bytes.HasPrefix(p, []byte("HTTP/1.1 100 "))
 	for part := range slices.Chunk(p, 64<<10) {
 		n, err := c.Conn.Write(part)
 		written += n
 		c.moved(n)
+		if answers {
+			c.sent.Add(int64(n))
+		}
 		if err != nil {
 			return written, err
 		}
