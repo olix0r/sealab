@@ -873,7 +873,7 @@ fn a_failed_write_of_stdout_is_never_tried_again() {
         matches!(got, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock)
             || matches!(got, Ok(0)),
         "stdout wrote after latching failure: {got:?} {:?}",
-        &probe
+        probe
     );
 
     File::create(&step3).unwrap();

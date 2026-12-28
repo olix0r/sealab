@@ -827,11 +827,10 @@ fn the_tether_is_confined_after_the_start() {
 #[cfg(debug_assertions)]
 /// An `up` that says `ready`, and on SIGTERM says `stopped` and ends.
 fn up() -> String {
-    format!(
-        "printf '%s\\n' \"$@\" > up.argv; echo $$ > up.pid; \
-         trap 'echo stopped; exit 0' TERM; echo '{{\"ev\":\"a\"}}'; sleep 0.2; : > readying; echo ready; \
-         echo '{{\"ev\":\"b\"}}'; until [ -e up.go ] || [ ! -e task ]; do sleep 0.01; done"
-    )
+    "printf '%s\\n' \"$@\" > up.argv; echo $$ > up.pid; \
+     trap 'echo stopped; exit 0' TERM; echo '{\"ev\":\"a\"}'; sleep 0.2; : > readying; echo ready; \
+     echo '{\"ev\":\"b\"}'; until [ -e up.go ] || [ ! -e task ]; do sleep 0.01; done"
+        .to_string()
 }
 
 #[cfg(debug_assertions)]

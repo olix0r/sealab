@@ -2999,9 +2999,9 @@ pub mod tests {
         resolver::tests::nameserver(move |question, query| {
             let records: Vec<Vec<u8>> = addrs
                 .iter()
-                .filter_map(|addr| match addr {
-                    IpAddr::V4(a) => Some((dns::A, a.octets().to_vec())),
-                    IpAddr::V6(a) => Some((dns::AAAA, a.octets().to_vec())),
+                .map(|addr| match addr {
+                    IpAddr::V4(a) => (dns::A, a.octets().to_vec()),
+                    IpAddr::V6(a) => (dns::AAAA, a.octets().to_vec()),
                 })
                 .filter(|(kind, _)| *kind == question.qtype)
                 .map(|(kind, data)| record(&[0xc0, 12], kind, 60, &data))
