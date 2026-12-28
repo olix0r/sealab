@@ -7,6 +7,7 @@ package linker
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -22,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/inference/llama"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/internal/telemetry"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -178,6 +181,50 @@ type callsFixture struct {
 	*serveFixture
 	task, daemonTask string
 	rest             chan struct{}
+	// records counts the records of connections that the telemetry service
+	// holds, and served the exports of spans of a server. mu guards both.
+	mu              sync.Mutex
+	records, served int
+}
+
+// inOrder gives h each export, and holds the k-th export of a server's spans
+// until h holds k records of connections. The Linker waits for no export of a
+// record, and a span that comes before its record counts for no caller.
+func (x *callsFixture) inOrder(t *testing.T, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if strings.HasSuffix(r.URL.Path, "/"+tracesEndpoint) && r.Header.Get(service.SpeakerHeader) != service.SpeakerSystem {
+			x.mu.Lock()
+			x.served++
+			k := x.served
+			x.mu.Unlock()
+			x.waitRecords(t, k)
+		}
+		h.ServeHTTP(w, r)
+		if n := bytes.Count(body, []byte(otlp.ConnectionStartedEvent)); n > 0 {
+			x.mu.Lock()
+			x.records += n
+			x.mu.Unlock()
+		}
+	})
+}
+
+// waitRecords waits until the telemetry service holds n records of
+// connections.
+func (x *callsFixture) waitRecords(t *testing.T, n int) {
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		x.mu.Lock()
+		held := x.records
+		x.mu.Unlock()
+		if held >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("the telemetry service holds %d records of connections, want %d", held, n)
+			return
+		}
+	}
 }
 
 // newCallsFixture makes the fixture. binds are the binds of svc beside those
@@ -192,9 +239,12 @@ func newCallsFixture(t *testing.T, binds map[string]string, mods ...func(*Config
 	t.Cleanup(func() { usage.Close() })
 	sockets := shortDir(t)
 	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}, intake: service.Handler(usage.Services()...)}
+	x := &callsFixture{serveFixture: f, rest: make(chan struct{})}
 	f.more = func(c *Config) {
 		c.Calls, c.SocketDir = true, sockets
-		c.Services.(*fakeHost).put(usageService, service.Handler(usage.ReadServices()...))
+		hosts := c.Services.(*fakeHost)
+		hosts.put(host.TelemetryWriteName, x.inOrder(t, hosts.Lookup(host.TelemetryWriteName)))
+		hosts.put(usageService, service.Handler(usage.ReadServices()...))
 		for _, mod := range mods {
 			mod(c)
 		}
@@ -209,7 +259,6 @@ func newCallsFixture(t *testing.T, binds map[string]string, mods ...func(*Config
 	}
 	newNamed(t, root, `{"name":"svc","bind":`+string(bind)+`}`)
 	f.daemon = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"svc","image":"img","args":["run"],"serve":["model"]}`)["id"].(string)
-	x := &callsFixture{serveFixture: f, rest: make(chan struct{})}
 	serveDir := f.serveDir(t, f.daemon)
 	x.daemonTask = lastTaskOf(f.fr, f.daemon)
 
@@ -314,6 +363,33 @@ func (x *callsFixture) usageOf(t *testing.T, path string, calls float64) map[str
 	}
 }
 
+// No connection of a task waits for an export to the telemetry service.
+func TestAConnectionWaitsForNoExportThroughTheTether(t *testing.T) {
+	release := make(chan struct{})
+	x := newCallsFixture(t, nil, func(c *Config) {
+		hosts := c.Services.(*fakeHost)
+		intake := hosts.Lookup(host.TelemetryWriteName)
+		hosts.put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/"+logsEndpoint) {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+			}
+			intake.ServeHTTP(w, r)
+		}))
+	})
+	t.Cleanup(func() { close(release) })
+	socket := x.socket(t, "model")
+	began := time.Now()
+	ask(t, socket, "/Messages")
+	defer close(x.rest)
+	// An export has a bound of spanTimeout.
+	if waited := time.Since(began); waited >= spanTimeout/2 {
+		t.Errorf("the first byte of the answer came after %v, with an export that waits", waited)
+	}
+}
+
 // A call of a task whose model is a service that reads the first line passes
 // the tether to the service. The Linker reads none of it, the service's span
 // counts for the task, and the stream lives through a restart of the Linker.
@@ -323,6 +399,8 @@ func TestACallGoesToAServiceThroughTheTetherAndOutlivesTheLinker(t *testing.T) {
 	_, body := ask(t, socket, "/Messages")
 	path := "/" + realmOfTask(t, x.l, x.task) + "/" + x.task
 
+	// A Linker that stops drops the records that wait in its queue.
+	x.waitRecords(t, 1)
 	x.restart(t, nil)
 	close(x.rest)
 	rest, err := io.ReadAll(body)

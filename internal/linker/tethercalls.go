@@ -365,11 +365,9 @@ func (t *taskCalls) handToService(id uint32, name string, call *serverCall, belo
 		path: m.path.String(), trace: trace, parent: parent, traceBy: by,
 		service: name, server: server.String(), began: l.clock.Now(), start: true,
 	}
-	// The record of the begin is in the store before the server has the first
-	// byte: a span of the server counts only under it.
-	if !l.spans.send(sp.path, logsEndpoint, recordsOf([]callSpan{*sp})) {
-		l.log.Warn("the record of a connection was not sent", slog.String("realm", t.c.id), slog.String("service", name))
-	}
+	// The record of the begin is queued: no connection waits for the telemetry
+	// service.
+	l.spans.add(*sp)
 	line := sealabservice.Connection{
 		Caller: m.path.From(call.realm), Service: call.key.name, Below: strings.Join(below, "/"), Trace: trace,
 	}.Line()

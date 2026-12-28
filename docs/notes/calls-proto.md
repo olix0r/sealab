@@ -120,8 +120,8 @@ The span of that connection stays open, and the server can then count calls for 
    A client that sends its own `traceparent` is the parent of the server's span.
    The same link names the connection then.
 3. **The record must be in the store before the server's span.**
-   The Linker sends the record of the begin before it hands the connection over, and waits for the send.
-   This costs each new connection one export.
+   The Linker queues the record of the begin, and hands the connection over without a wait.
+   A span of a server that reaches the store before the record counts for no caller.
 4. **A restarted Linker cannot end a span that it did not begin.**
    It needs the record of each open connection, or the tether's word.
 5. **The key of the server's path cannot start with `sealab.`.**
@@ -148,7 +148,7 @@ The span of that connection stays open, and the server can then count calls for 
 - The telemetry service leaves each span with a link of a connection out of the join, also when the link names no connection.
   A task can then keep its span in a trace of its own choice.
 - The llama service sends each span in a goroutine of its own, with no bound and no second try.
-- The record of a begin costs one export in the path of each connection.
+- A full queue of spans, or a stop of the Linker, drops the record of a begin that waits there, and the server's spans of that connection then count for no caller.
 - Only a served name moves.
   A service of the host stays on the relay.
 - The proxy looks for the socket at each call.
