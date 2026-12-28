@@ -4,7 +4,7 @@ You are the driver of a small team of agents.
 You work in a sealab realm.
 Run `sealab skill` first, and then `sealab skill team`, and follow them.
 
-Your work: have one change made to this repository by a worker in a realm of its own, have it reviewed, and push one branch.
+Your work: have one change made to this repository by a worker in a realm of its own, have it reviewed by one reviewer or more, and push one branch.
 You write no code yourself.
 
 The change is the text of your task from the line "Its name is NAME." to the end.
@@ -69,11 +69,20 @@ Where this file gives a name, a path or a number, this file holds.
    If the task failed or the report names no commit, find out why from what the task printed, and start one more worker with what you learned, under a label of its own: `worker2`, then `worker3`.
    Give up after three workers.
 
-3. **A reviewer reviews the worker's commit,** COMMIT.
-   The reviewer is a task of the image `agent`, and it runs `claude`.
+3. **The worker's commit is reviewed,** COMMIT.
+   You choose how many reviewers review it, from the change: `jj diff --stat --from BASE --to COMMIT`, run in the repository, shows what it touches.
+   For a small change, start one reviewer.
+   For a change that is large or touches more than one kind of risk, start two or three reviewers at once, each with one lens.
+   A lens is the part of the review that one reviewer holds, and LENS is its name, one word.
+   Examples are the contract and the texts; the tests and what they prove; concurrency, bounds and the failure paths; and security.
+   The lenses together hold each check of `docs/team/reviewer.md`.
+   A round of review is the reviewers that you start at once.
+   Each reviewer is a task of the image `agent`, and it runs `claude`.
    The one argument of `claude` is the reviewer's brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, then the change's text, whole, and then the worker's report, whole, after the line "The worker's report:".
-   Its label is `reviewer`.
-   The reviewer runs in a realm of its own below yours, named `review`, which is as the worker's realm but for this:
+   With lenses, each brief has a line `LENS: ` after the line `COMMIT: `, with the lens's name and what it holds.
+   The brief of one reviewer of the round, and of no other, has also the line `CHECKS: all` after the line `LENS: `.
+   Its label is `reviewer`, and with lenses `reviewer-LENS`.
+   The reviewers run in one realm below yours, named `review`, which is as the worker's realm but for this:
    - it reaches the model's service, and `/telemetry/write` when the worker's realm does, and no other service, so it runs no task of its own;
    - it has the one image `agent`;
    - it has the variable `GOCACHE`, the volume `gomod` and the four variables of the modules as the worker has them, since it runs the tests;
@@ -81,11 +90,15 @@ Where this file gives a name, a path or a number, this file holds.
    - it has the variables `ANTHROPIC_MODEL=claude-opus-5-6` and `CLAUDE_CONFIG_DIR=/vol/trace`;
    - it starts its tasks in `/vol/src/ws/NAME-review`, a new jj workspace that stands on COMMIT: `jj workspace add --revision COMMIT /vol/src/ws/NAME-review`, run in the repository.
 
+   With lenses, each reviewer has a workspace of its own, `/vol/src/ws/NAME-review-LENS`, which you make in the same way, in place of `NAME-review`.
+   The `--workdir` of the realm is then the workspace of the first lens, and each start of a task names its own with `--workdir`.
+
    When the change's text names an image word in which its checks run, the realms `work` and `review` each get `/sys/task`, that image word, and each tether and variable that the text names for it.
    This holds over the lists of the two realms.
 
    A reviewer can take up to 40 minutes.
    Its review is its last message.
+   The review of a round is REPAIR when any of its reviewers answers REPAIR, and else PASS.
    Its standard error holds its log: do not read it unless the task gave no review.
 
 4. **A review begins with PASS or with REPAIR.**
@@ -93,16 +106,19 @@ Where this file gives a name, a path or a number, this file holds.
    Its label is `repair`.
    See first that its workspace stands on COMMIT; if it does not, run `jj new COMMIT` there.
    Never run `jj workspace forget`.
-   Its brief is the worker's brief, which holds the change's text, then, word for word, each finding that made the REPAIR, then the reviewer's notes, marked as notes, and this:
+   Its brief is the worker's brief, which holds the change's text, then, word for word, each finding that made the REPAIR, then the notes of the review, marked as notes, and this:
 
    "Your workspace stands on the commit COMMIT, which holds the work so far. Where a finding gives the sentence that is true, put that sentence in as it is, or say in your report why not. Repair each finding in one new commit on it, and the findings alone, not the notes; this holds over what the change's text says of the count of commits, which is for the first worker. A finding about the message of a commit is repaired by a reword of that commit, as your brief says."
 
    Put the id in place of the word COMMIT in that text.
-   Then one more reviewer reviews the whole change at the new commit, in the realm `review`.
-   Its label is `reviewer2`.
-   It keeps the realm's workspace and the realm's variables, as the repair keeps the worker's.
-   Before you start it, run `jj new` with the new commit's id in `/vol/src/ws/NAME-review`, so that the workspace stands on the new commit.
-   Its brief is the reviewer's brief with the same BASE and the new commit, then the repair's report, whole, after the line "The repair's report:", and then the findings of the review before it, to check each.
+   With lenses, the brief holds the findings and the notes of every lens, each marked with its lens.
+   Then one more round reviews the whole change at the new commit, in the realm `review`.
+   With one reviewer, its label is `reviewer2`.
+   With lenses, start the lenses that answered REPAIR, or all of them when the repair changes more than their findings ask; their labels are `reviewer2-LENS`.
+   Each reviewer of this round keeps its workspace and the realm's variables, as the repair keeps the worker's.
+   Before you start it, run `jj new` with the new commit's id in that workspace, so that the workspace stands on the new commit.
+   Its brief is the reviewer's brief with the same BASE and the new commit, then the repair's report, whole, after the line "The repair's report:", and then the findings of the review before it, to check each; with lenses, those of its lens.
+   The line `CHECKS: all` goes to one reviewer of this round.
    One round of repair, and no more, and the repair is reviewed.
 
 5. **The branch BRANCH is at the remote,** at the last commit of the change that has a message.
@@ -126,7 +142,7 @@ Where this file gives a name, a path or a number, this file holds.
   Add what this file names, and leave nothing out.
   Keep each brief in a file below `/vol/src/briefs`, and read it back before you use it.
 - A realm keeps a label after its task has ended.
-  When you start a task again where its label is taken, such as a reviewer whose first start failed, give it the label with the next number that is free, such as `reviewer2`, and say so in your report.
+  When you start a task again where its label is taken, such as a reviewer whose first start failed, give it the label with the next number that is free at its end, such as `reviewer2` or `reviewer-LENS2`, and say so in your report.
 - Below `/vol/trace`, make the two directories that this file names, and read and write nothing else: a record there holds what another agent read.
 - If your realm has a realm `work` or `review` before you make it, it is another team's: stop, and say so.
 - If a step fails in a way that this file does not name, stop, and say what failed in your last message.
@@ -141,5 +157,6 @@ Your last message is the report, whole, and nothing else: the one who started yo
 - The branch and each commit of the change, or why there is no branch.
 - Each agent that you started: its realm, its label, and how it ended.
 - What each reviewer found, and what the worker did about it.
+  With lenses, give the verdict of each lens in each round.
 - What no agent could test in a realm.
 - What else the text of your task asks of the report, above the change.

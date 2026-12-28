@@ -1,6 +1,6 @@
 # A team for one change
 
-A team makes one change to this repository in realms: a driver, a worker, and a reviewer.
+A team makes one change to this repository in realms: a driver, a worker, and one reviewer or more.
 `sealab skill team` says how a driver makes a team of realms, for any project.
 It is sealab's part, a topic of the guide: the binary that runs prints it, so it is true for the build, and every harness reads it.
 sealab has no noun, no service and no state for a team, and fixes no path in a project's repository: a team is tasks in realms.
@@ -9,7 +9,7 @@ The files here are this project's rules.
 - `start.md`: the first lines of a driver's task. They say where the repository is and where the driver's rules are.
 - `driver.md`: what a driver does, in order, and what it reports.
 - `worker.md`: how a worker works, and what it reports. The driver gives it to the worker whole, with the change.
-- `reviewer.md`: what a reviewer checks, and what makes a REPAIR. The driver gives it to the reviewer whole, with the two commits and the change.
+- `reviewer.md`: what a reviewer checks, and what makes a REPAIR. The driver gives it to each reviewer whole, with the two commits and the change.
 
 ## The change
 
@@ -119,6 +119,7 @@ They are in the way only when the same change starts again.
          (cd /vol/src/ws/$w && jj st) && (cd /vol/src/sealab && jj workspace forget $w) && rm -r /vol/src/ws/$w
        done'
 
+A team that reviewed with lenses has a workspace `NAME-review-LENS` for each lens in place of `NAME-review`: name each in the command.
 A team that ended before its review has no workspace `NAME-review`, and the command then says so and ends with a status other than 0.
 The bookmark of the change stays, and the next driver moves it.
 

@@ -33,6 +33,12 @@ The change is the text after this file.
   If the child does not get the variable that tells it to be the stand-in, it runs the whole suite again, and each run starts more children, until the realm has no process left and your task dies with all that you did not commit.
   Before you run such a package, run one such test alone, under a bound, and see that it ends: `timeout 60 go test -run 'TestNAME$' -count=1 ./internal/PKG/`.
   Run every `go test` under `timeout`.
+- You may use subagents of your harness, of the model Sonnet, for work that runs in parallel: searches, reading, test runs, and parts of the change in files that no other subagent touches.
+  One writer per file at a time.
+  Read each subagent's result before you use it.
+  The commit is yours: you alone run jj, and you run the checks yourself at the end.
+- Your task, its subagents and the tasks that you run share the processors and the processes of your realm.
+  Run one heavy package at a time: while the tests of a package that starts processes run, start no other test run.
 - Commit when a part stands with its tests, and go on in a new commit.
   A task that dies loses what it did not commit.
 - Before you end, run `gofmt -l .`, `go vet ./...` and `go test ./...`.

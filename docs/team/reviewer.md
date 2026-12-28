@@ -9,7 +9,8 @@ Read `AGENTS.md` at its top first.
 Change no file of the repository, and make no commit: you report, and a worker repairs.
 
 The text after this file begins with two lines: `BASE: ` with the id of a commit, and `COMMIT: ` with the id of a commit.
-The change that was asked follows them.
+A reviewer with a lens, which is one part of the review, has a line `LENS: ` after them, which names the lens.
+The change that was asked follows these lines.
 The worker's report follows the change's text, after the line "The worker's report:".
 The change that was made is every commit after BASE, up to COMMIT.
 Review the whole of it, and not its last commit alone.
@@ -17,6 +18,14 @@ With the two ids in place of the two words:
 
     jj log -r 'BASE..COMMIT'
     jj diff --from BASE --to COMMIT
+
+With a lens, check what your lens holds, across the whole change.
+In the first round, other reviewers hold the rest, so do not list it under "what you did not check".
+In the round after a repair, the other lenses may not run again: say there which part of the repair lies outside your lens and you did not check.
+A fault that you see outside your lens is still a finding.
+
+You may use subagents of your harness for reads that run in parallel, such as searches and the reading of call sites.
+You read their results, and you write your own findings.
 
 ## What to check, in this order
 
@@ -33,6 +42,9 @@ With the two ids in place of the two words:
    Say what is now taken that was refused, and the reverse.
 4. Run `gofmt -l .`, `go vet ./...` and `go test ./...`.
    When the change's text names an image word in which its checks run, run those checks in a task of that image, in place of these of Go.
+   With a lens, run all of these only when your brief has the line `CHECKS: all`, and else only the tests that your lens needs.
+   The reviewers and their subagents share the processors, the memory and the processes of the realm: Go runs as many packages at once as the realm has processors, so run no second `go test ./...` beside another one.
+   Run one heavy package at a time: while the tests of a package that starts processes run, start no other test run of your own or of a subagent.
 5. Do the documents say what is so after the change?
    Read each changed entry whole, and not its changed lines alone: `README.md`, the files of `docs/reference`, `docs/realm-contract.md`, and the help texts.
    A change that an operator must know, or can use, has its entry in `CHANGES.md` in the same commit: a missing or a false entry makes a REPAIR.
