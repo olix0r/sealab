@@ -275,7 +275,10 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
 - **The model calls.** A model call is one row: its path, its time, the model, the tokens by kind and the trace id.
   The row has no cost and no request id.
   The service makes it of the Linker's span of a call, or of a server's span of a call on a connection that the Linker handed to it, from the facts that the service of the call stated (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
-  A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call, when its row of `span` is new: a span that comes twice makes one call.
+  A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call.
+  The row of a model call is one for each span, by the path that sent it, its trace id as sent and its span id.
+  A span with those three that comes again makes no second row and changes no sum, so a sender that tries again counts once.
+  The store keeps the three of each call in the table `counted`, and they go with the row of the call under the bound of the rows.
   The one exception is a span from the host's socket with a link to a connection, which the rule of a server's span below covers.
   The time of the call is the start of the span.
   A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
@@ -304,6 +307,7 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A row keeps the first 16 links whose ids are 32 and 16 hexadecimal digits that are not all zero; a link with other ids is dropped and does not count, and the links after the sixteenth are dropped, with no count and no mark in `Trace`.
   A link is how a span names a trace that it does not belong to, as a consumer names the message that it handles.
   A span has an identity, its trace, its id, its path and its speaker: an export that comes twice gives each span once, and the first export is the row.
+  A span of a server that the service moved to the task's trace, and that comes again after the Linker's record of its connection, stays in its own trace then: it has a row of `span` in each of the two traces, and one row of a model call.
   One row is not the first export: the open row of the record of the start of a task or of a connection.
   The service makes it of a log record with the event name `sealab.task.started` or `sealab.connection.started` and valid ids from the speaker `system` alone: a span named `sealab.task` or `sealab.connection`, which starts at the record's time, with the parent of `sealab.parent_span_id` and the word of `sealab.trace_by`, no duration and no error.
   The span with the same identity takes the place of an open row when it comes, with its end, and so is the row; an open row that comes after its span makes nothing.

@@ -114,7 +114,8 @@ func (s *SpanSender) run() {
 }
 
 // post sends one span, and sends it again, as it is, after a failure that can
-// pass. The telemetry service takes a span that comes twice once.
+// pass. The telemetry service counts the call of a span once, however often the
+// span comes.
 func (s *SpanSender) post(body []byte) {
 	for try := 0; ; try++ {
 		again, err := s.try(body)

@@ -336,7 +336,7 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 	// A server's span of a call is in the caller's trace. It stays there, and
 	// does not join the server's task, when the rule of connectionOf holds for
 	// its link as the store is now.
-	stays := func(sp map[string]any) bool {
+	holds := func(sp map[string]any) bool {
 		link, ok := connectionLink(sp)
 		if !ok {
 			return false
@@ -350,6 +350,20 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 			s.log.Warn("the connection of a span was not read", "error", err)
 		}
 		return ok
+	}
+	// sent holds, for each span that join moves, the trace id that the sender
+	// gave, by the ids that the span has after the move.
+	sent := map[[2]string]string{}
+	stays := func(sp map[string]any) bool {
+		if holds(sp) {
+			return true
+		}
+		from, okT := hexID(sp["traceId"], 32)
+		id, okS := hexID(sp["spanId"], 16)
+		if okT && okS && from != task.TraceID {
+			sent[[2]string{task.TraceID, id}] = from
+		}
+		return false
 	}
 	stamped, resources, err := stamp(body, asProtobuf, sig, path, speaker, task, stays)
 	if err != nil {
@@ -365,6 +379,9 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 	// The store is the record: an export that the service cannot keep is
 	// refused, so that the client learns of the loss.
 	spans := tracedSpans(sig, resources, at)
+	for i, sp := range spans {
+		spans[i].sent = sent[[2]string{sp.traceID, sp.spanID}]
+	}
 	if speaker == speakerSystem {
 		spans = append(spans, startSpans(sig, resources, at)...)
 		// The path of the server of a connection is for the row of its span

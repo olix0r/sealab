@@ -131,8 +131,14 @@ func connectionBegins(t *testing.T, h http.Handler, caller, server string) {
 
 func connectionEnds(t *testing.T, h http.Handler, caller, server string) {
 	t.Helper()
+	connectionEndsAs(t, h, 1, caller, server)
+}
+
+// connectionEndsAs is connectionEnds for the connection span id.
+func connectionEndsAs(t *testing.T, h http.Handler, id int, caller, server string) {
+	t.Helper()
 	span := fmt.Sprintf(`{"traceId":%q,"spanId":%q,"name":%q,"kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}}]}`,
-		traceA, spanID(1), otlp.ConnectionSpanName, noon.UnixNano(), noon.Add(10*time.Second).UnixNano(), otlp.ServerPathAttr, server)
+		traceA, spanID(id), otlp.ConnectionSpanName, noon.UnixNano(), noon.Add(10*time.Second).UnixNano(), otlp.ServerPathAttr, server)
 	if w := exportAs(h, caller, tracesOf(span), service.SpeakerSystem); w.Code != http.StatusOK {
 		t.Fatalf("the span of the connection: %d %s", w.Code, w.Body)
 	}
@@ -189,5 +195,51 @@ func TestAServiceAtTheHostsSocketIsNamedByTheRootPath(t *testing.T) {
 	want := []string{"/ab/t1 before-the-record 1", "/ab/t1 counts 1"}
 	if got := usageCalls(t, h); !slices.Equal(got, want) {
 		t.Errorf("Usage gives %q, want %q", got, want)
+	}
+}
+
+// A sender that tries again delivers a span more than once, and the row of a
+// model call is one for each path that sent it, trace id and span id. The join
+// of traces moves a span that comes before the record of its connection, and
+// leaves the same span where it is after it, so the key is of the trace as
+// sent.
+func TestASpanThatComesAgainAfterItsConnectionIsOneCall(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	task := "00-" + strings.Repeat("c", 32) + "-" + spanID(9) + "-01"
+	export := tracesOf(linkedCall(2, 1, true, noon.Add(time.Second), "counts"))
+	send := func() {
+		t.Helper()
+		if code := exportWith(h, "/svc/s1", "Traces", "application/json", export, task, ""); code != http.StatusOK {
+			t.Fatalf("the server's export: %d", code)
+		}
+	}
+	send()
+	send()
+	connectionBegins(t, h, "/ab/t1", "/svc/s1")
+	send()
+	send()
+	if got := usageCalls(t, h); !slices.Equal(got, []string{"/ab/t1 counts 1"}) {
+		t.Errorf("Usage gives %q, want one call of /ab/t1", got)
+	}
+}
+
+// Each part of the key holds two spans apart: the path that sent them, the
+// trace id and the span id. A sender chooses its ids, so two servers can
+// state the same ones.
+func TestSpansThatShareAPartOfTheKeyAreTwoCalls(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	connectionEnds(t, h, "/ab/t1", "/svc/s1")
+	connectionEndsAs(t, h, 8, "/cd/t2", "/svc/s2")
+	call := linkedCall(2, 1, true, noon.Add(time.Second), "counts")
+	// The same ids, in a trace of its own: a span's trace id comes first.
+	otherTrace := strings.Replace(call, traceA, strings.Repeat("d", 32), 1)
+	sendSpans(t, h, "/svc/s1", call, otherTrace, linkedCall(3, 1, true, noon.Add(time.Second), "counts"))
+	if got := usageCalls(t, h); !slices.Equal(got, []string{"/ab/t1 counts 3"}) {
+		t.Errorf("Usage gives %q, want three calls of /ab/t1", got)
+	}
+	// The same ids again, from another server, on its own connection.
+	sendSpans(t, h, "/svc/s2", linkedCall(2, 8, true, noon.Add(time.Second), "counts"))
+	if got := usageCalls(t, h); !slices.Equal(got, []string{"/ab/t1 counts 3", "/cd/t2 counts 1"}) {
+		t.Errorf("Usage gives %q, want the call of the second server too", got)
 	}
 }
