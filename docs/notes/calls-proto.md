@@ -15,6 +15,9 @@ No run with systemd and podman has taken the measures below.
 ## What the prototype holds
 
 - `sealab linker --calls` turns the road on.
+- A Linker without `--calls` connects to no tether. So a task that started with it starts again: its sockets of names lead nowhere.
+- Each control connection starts with the Linker's word of its version, and a tether ends a connection of another version.
+- A task of a tether with no control connection has `sealab.sock` alone, so the first install of the road starts no task again.
 - The Linker makes one socket for each name, below `/run/sealab/call`, and hands the tether its listening end.
 - A name that comes while the task runs has its socket then. A name that goes loses its socket, the tether closes its listening end, and the Linker ends each connection that it gave for the name.
 - A name that leads elsewhere keeps its socket, and the Linker cuts each connection that it handed to a service for it. A connection that the Linker serves itself stays: the Linker decides each call on it anew.

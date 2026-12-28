@@ -1819,6 +1819,31 @@ fn a_name_that_the_linker_adds_is_served_and_one_that_it_takes_is_not() {
 }
 
 #[test]
+fn a_tether_takes_no_socket_from_a_linker_of_another_version() {
+    let test = Test::new("calls-version");
+    let listener = Records::listen(&test);
+    let seat = test.seat_with_calls();
+    let (other, _) = listener.accept().expect("the tether did not connect");
+    other.set_read_timeout(Some(WAIT)).unwrap();
+    other.send(&[1, 0, 0, 0, 2]).unwrap();
+    // It asks for nothing, and ends the connection.
+    let mut buf = [0u8; 8];
+    let ended = (&other).read(&mut buf).unwrap();
+    assert_eq!(ended, 0, "the tether said {:?}", &buf[..ended]);
+    drop(listener);
+    let linker = Records::connect(&test);
+    linker.asked();
+    linker.done();
+    seat.started(&test);
+    File::create(test.path("go")).unwrap();
+    exited_saying(
+        &test,
+        0,
+        "sealab: the Linker sent a record that the tether does not take\n",
+    );
+}
+
+#[test]
 fn a_connection_of_a_task_waits_for_a_linker() {
     let test = Test::new("calls-wait");
     drop(test.calls(&["model"]));

@@ -561,3 +561,66 @@ func TestABindDuringAReconnectAddsItsSocketAfterThroughTheTether(t *testing.T) {
 		t.Errorf("the new name's socket answers %d %s", got.status, got.body)
 	}
 }
+
+// A task whose tether has no control socket, as one that a Linker without
+// Config.Calls started, has the socket of today alone, also after a change of
+// its names. So the first install of the switch starts no task again.
+func TestATaskOfATetherWithNoControlSocketKeepsTheSocketOfTodayThroughTheTether(t *testing.T) {
+	bin := theTether(t)
+	sockets := shortDir(t)
+	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}}
+	calls := false
+	f.more = func(c *Config) { c.Calls, c.SocketDir = calls, sockets }
+	f.l, f.dir = newTestLinker(t, f.fr, f.config)
+	f.fr.mu.Lock()
+	f.fr.onStart = func(in runner.StartInput) error {
+		return startTether(t, bin, in, filepath.Join(f.dir, in.ID, callName))
+	}
+	f.fr.mu.Unlock()
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"svc","bind":{"/`+serviceA+`":"/`+serviceA+`"}}`)
+	task := spawnIn(t, root, `{"realm":"svc","image":"img"}`)
+	calls = true
+	f.restart(t, nil)
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"svc","bind":{"/later":"/`+serviceA+`"}}`)
+	// The change has its turn.
+	time.Sleep(200 * time.Millisecond)
+	if names := socketNames(filepath.Join(f.dir, task, callName)); len(names) != 0 {
+		t.Errorf("the task has the sockets %v", names)
+	}
+	if log := f.log.String(); strings.Contains(log, "the socket of a name cannot be made") {
+		t.Errorf("the Linker tried to make a socket for the task:\n%.2000s", log)
+	}
+	got := mustCall(t, socketCaller(socketOf(f.dir, task)), "POST", "/"+serviceA+"/Echo", `{"a":1}`)
+	if got.status != http.StatusOK {
+		t.Errorf("the socket of today answers %d %s", got.status, got.body)
+	}
+}
+
+// A Linker without Config.Calls connects to no tether that holds sockets. A
+// connection on one ends with no answer, so such a task starts again.
+func TestWithTheSwitchOffAgainTheSocketsOfATaskLeadNowhereThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	socket := x.socket(t, "model")
+	if err := x.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	x.l = relink(t, x.fr, x.l, func(c *Config) {
+		x.config(c)
+		c.Calls = false
+	})
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: sealab\r\n\r\n")
+	// The bytes of the request are unread, so the end can be a reset.
+	if got, err := io.ReadAll(conn); len(got) != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the name's socket gives %q, %v", got, err)
+	}
+	if got := mustCall(t, socketCaller(socketOf(x.dir, x.task)), "GET", "/", ""); got.status != http.StatusOK {
+		t.Errorf("the socket of today answers %d %s", got.status, got.body)
+	}
+}
