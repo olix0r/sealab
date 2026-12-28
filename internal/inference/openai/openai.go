@@ -103,7 +103,7 @@ const serviceProse = "The inference service passes each call to the Responses AP
 	"with the credential that this service holds. A call carries no credential: the service removes every credential that a call carries, and sets its own. " +
 	"Each service has a credential of its own, so that a realm draws on the account of the service that it holds. " +
 	"The service writes one line for each call, with the caller's realm path, to a log that only the operator reads. " +
-	"It reads the count of tokens from an answer of the provider and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
+	"It reads the count of tokens from an answer of the provider and states it in the trailer Sealab-Facts. It keeps no budget."
 
 const endpointProse = "Passes one call to the provider's Responses API, at the address that suits the credential that the service holds. The call has no query: a call with one gets 400 invalid_request_error. " +
 	"The body and the answer are those of the OpenAI Responses API, which https://platform.openai.com/docs/api-reference/responses defines, and in no format of sealab's. " +

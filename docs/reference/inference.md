@@ -163,7 +163,7 @@ The service states the count as facts in the trailer `Sealab-Facts`, for the Lin
 A count is a whole number from 0 that fits in an `int64`, and each kind is stated or not apart from the others.
 A model name that the facts of a service refuse is left out, and the counts stand.
 An answer that the provider or the caller cuts has no trailer.
-The Linker reads the trailer, puts its facts on its span of the call, and gives the caller the same facts in a trailer of its own (`docs/realm-contract.md`, "What the Linker does").
+The Linker reads the trailer of a relayed call, puts its facts on its span of the call, and gives the caller the same facts in a trailer of its own (`docs/realm-contract.md`, "What the Linker does").
 It does the same when a daemon or a task serves the service (see `docs/reference/telemetry.md`, "The Linker's spans").
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:
@@ -175,8 +175,10 @@ The text of `no_count` quotes no byte of the provider.
 The service writes one line for each call, at its end, to its journal: `journalctl --user -u sealab-svc-main.anthropic.service`.
 The line `call` holds the realm path of the caller, the status, the time it took, the bytes up and down, the provider's request id, and the error of a call that failed.
 It holds each fact of the count of tokens under its key, such as `gen_ai.usage.output_tokens`, or `no_count` with the cause when the call states no count (see "The count of tokens").
-It holds `trace_id` and `parent_span_id` when the call arrived with exactly one valid `traceparent`, as every call through the Linker does: the trace of the call, and the Linker's span of it.
-The Linker's line of the same call has the same `trace_id`, and that span as its `span_id`.
+It holds `trace_id` and `parent_span_id` when the call arrived with exactly one valid `traceparent`, as every relayed call does: the trace of the call, and the Linker's span of it.
+The Linker's line of the same relayed call has the same `trace_id`, and that span as its `span_id`.
+A call on a handed connection has both too: the trace and the span of the client's own `traceparent` when the client sent exactly one that is valid, and else the trace of the caller's task and the Linker's span of the connection.
+The Linker writes no line for such a call (see "A handed connection").
 `bytes_up` counts the bytes of the body that the service read from the caller, and `bytes_down` the bytes of the body that it wrote to the caller, its own error answers among them.
 When the relay passes the provider's answer, the record holds one of three values for the request id.
 It holds the provider's request id header, when the id is at most 128 bytes of visible ASCII and holds no run of 8 bytes or more of a credential that the call sent upstream: the key, or a token that the service got with the key.
@@ -202,6 +204,21 @@ It reads the count of tokens and states it, and it prices nothing.
 It does not protect the key at rest.
 The Anthropic service offers no endpoint other than `Messages`.
 It limits no realm's use of the account: every realm that holds the service draws on that service's account. The bounds on calls at once are the one limit.
+
+## A handed connection
+
+Each inference service reads the first line of a connection that the Linker hands over.
+For a call on such a connection it states the trailer as for any call, which the caller reads and no Linker does, and also sends a span through `/telemetry/write` of its realm, with the facts of the call when it has any.
+The service sends the span to the realm socket, `/run/sealab/sealab.sock`, apart from the call, one span at a time, and tries each at most 3 times.
+At most 256 spans wait, and a stop waits at most 2 seconds for them.
+A span above the bound, or one that no try sends, is lost, and a line of the log says so.
+Such a connection ends when no byte moves on it for 15 minutes, and the wait for its next request ends after 30 seconds.
+The Linker hands a connection to the server of a name alone, and only to a server whose description says `first_line`.
+A service that states facts says it only when its realm holds `/telemetry/write` for writing, which the service asks once, at its start.
+Else it stays on the relay, where the Linker counts each call by its trailer: a handed connection with no road for the span would lose the count.
+So a unit of the host of such a service, which runs in no realm, stays on the relay, and its log says so at each start.
+The Tinker service states no facts, so it says `first_line` in each case.
+Its realm holds `/telemetry/write` for the spans alone: without it, the span of each handed call is lost.
 
 ## The OpenAI service
 
@@ -545,11 +562,15 @@ Or run it as a daemon in a realm of its own, where the operator offers the key's
 ```
 bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev='out tls to api.typesafe.ai:443'
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
-bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro
+bin/sealab realm new jev --image svc=jev --bind /telemetry/write \
+  --tether /net/jev --volume jev.key:key:ro
 bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
 bin/sealab realm bind --bind jev=jev/jev
 ```
 
+The realm holds `/telemetry/write`, so that the service can send the spans of the calls on the connections that the Linker hands over (see "A handed connection").
+Without it, the service stays on the relay.
+The same holds for a daemon of the Anthropic, the OpenAI and the Antigravity service.
 Every task of that realm reads the key, so the realm holds this daemon alone.
 A host that makes no tether gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
 Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
@@ -668,6 +689,7 @@ systemctl --user start sealab-svc-tinker.service
 ```
 
 Add `--max-calls` and `--max-calls-per-realm` to the unit's command for a realm that trains.
+A daemon of this service, in the form of the daemon of "The Jev service", binds `/telemetry/write` too, so that the service can send the span of each call (see "A handed connection").
 A maker binds `tinker` into a realm as it binds any service of the host.
 A task reaches the endpoints through the kind `tinker` of the proxy, as this section says above, or through the Linker with a client of its own.
 
@@ -706,21 +728,10 @@ It differs from the Anthropic service as follows:
 - It holds no key.
   It has no `--key`, reads no file and sets no credential on a call.
 - It has no network, and no `--insecure-upstream`.
-  It dials the unix socket of the server, the socket of its realm for its spans, and no other address.
+  It dials the unix socket of the server, the socket of its realm for its spans (see "A handed connection"), and no other address.
 - It answers no 500 for a key, because it has none.
 - It states `anthropic.com/messages/v1`, as the Anthropic service does.
 - It has a second endpoint, `Decide`, which the protocol does not cover (see "Decide").
-- It reads the first line of a connection.
-  For a call on such a connection it states the trailer as for any call, which the caller reads and no Linker does, and also sends a span with the facts through `/telemetry/write` of its realm.
-  The package `service` sends the span apart from the call, one span at a time, and tries each at most 3 times.
-  At most 256 spans wait, and a stop waits at most 2 seconds for them.
-  A span above the bound, or one that no try sends, is lost, and a line of the log says so.
-  Such a connection ends when no byte moves on it for 15 minutes, and the wait for its next request ends after 30 seconds.
-  The Linker hands a connection to the server of a name alone, and only to a server whose description says `first_line`.
-  The service says it only when its realm holds `/telemetry/write` for writing, which the service asks once, at its start.
-  Else it stays on the relay, where the Linker counts each call by its trailer: a handed connection with no road for the span would lose the count.
-  A service that states no facts says `first_line` in each case.
-  So a unit of the host, which runs in no realm, gets none: it stays on the relay.
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 

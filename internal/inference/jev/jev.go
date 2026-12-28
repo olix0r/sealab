@@ -35,7 +35,7 @@ const (
 const serviceProse = "The inference service passes each call to the SystemOne API of TypeSafe, a model provider, " +
 	"with the key that this service holds. A call carries no credential: the service removes every credential that a call carries, and sets its own. " +
 	"The service writes one line for each call, with the caller's realm path, to a log that only the operator reads. " +
-	"It reads the count of tokens from an answer of the provider and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
+	"It reads the count of tokens from an answer of the provider and states it in the trailer Sealab-Facts. It keeps no budget."
 
 const endpointProse = "Passes one call to the provider's POST /v1/systemone, with the query of this call. " +
 	"The body and the answer are those of the SystemOne API, which https://docs.typesafe.ai defines, and in no format of sealab's. " +
