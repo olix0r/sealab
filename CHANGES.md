@@ -10,6 +10,22 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: a track of work may use 16 GiB of memory
+
+### New
+
+The realm that `nix run .#work-env -- TRACK` makes may use 16 GiB of memory, where it could use 8 GiB.
+A team of a driver, a worker and a reviewer that each build the Rust of `sealab-tether` reached 8 GiB, and the kernel ended its agents.
+
+### Do
+
+Nothing, unless you work on sealab's code in a track.
+Then run `nix run .#work-env -- TRACK` again for each track, while no task runs in it.
+
+### Going back
+
+Run `nix run .#work-env -- TRACK` in a checkout of the older version, while no task runs in the realm of the track.
+
 ## 2026-12-28: the Linker keeps what a held realm holds, and bounds the variables of a task
 
 ### New
