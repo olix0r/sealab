@@ -402,3 +402,11 @@ func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 		}
 	}
 }
+
+// The prose of GET / is what a task reads to learn what it can do: it names
+// no attribute, since a realm has none.
+func TestTheProseOfTheRootNamesNoAttribute(t *testing.T) {
+	if strings.Contains(strings.ToLower(about), "attribute") {
+		t.Fatalf("the prose of GET / names an attribute: %s", about)
+	}
+}

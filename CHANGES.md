@@ -42,8 +42,8 @@ rc.3 also holds a realm whose record kept the attribute below a realm whose reco
 Run `sealab realm bind REALM --attr sealab.telemetry/facts=enabled` on each realm of a server, each realm that rc.3 holds for the attribute, and each realm above these, from the top down.
 rc.3 refuses the bind of a nested realm before the realm above it holds the attribute, and, with `not_found`, the bind of a realm that it holds.
 While rc.3 holds a realm for the attribute, restart the Linker and run the binds again.
-With a module of Nix, first run `sealab realm bind REALM --live N` of this version, with an N that REALM does not have, on each realm below another one: its record then loses the attribute, and rc.3 does not hold it.
-Then set `attrs` again on those realms, and the switch of rc.3 gives the attribute: without the first step, the switch makes a second, empty realm of the name of each realm that rc.3 holds, and a restart can keep that one.
+With a module of Nix, first run `sealab realm bind REALM --live N` of this version on each realm below another one, with an N that REALM does not have and that is far above its count of live realms, daemons and tasks, such as 1000: its record then loses the attribute, rc.3 does not hold it, and the limit N stays.
+Then set `attrs` again on each realm of a server and on each realm above it, and the switch of rc.3 gives the attribute: without the first step, the switch makes a second, empty realm of the name of each realm that rc.3 holds, and a restart can keep that one.
 
 ## v0.1.0-rc.3, 2026-12-28
 

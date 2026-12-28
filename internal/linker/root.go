@@ -20,7 +20,7 @@ import (
 // about is the prose of GET /. Its reader knows HTTP and nothing else.
 const about = `This socket serves one realm: a list of services, which its maker can change. ` +
 	`GET / gives this answer. In it, "services" holds the description of each service that the realm holds, sorted by name. ` +
-	`On the socket of a task, "realm" says where the caller is: the name of the caller's realm, the id of the caller's task, the limits that bind the caller, the names of the volumes that the caller's realm owns, and the attributes of the caller's realm. ` +
+	`On the socket of a task, "realm" says where the caller is: the name of the caller's realm, the id of the caller's task, the limits that bind the caller, and the names of the volumes that the caller's realm owns. ` +
 	`A service is at a path, such as /model/anthropic, and "service" gives that path. "cut" is true when the list holds the first 256 services alone. ` +
 	`GET /<service> gives the description of one service, and GET of a path with more services below it gives "entries": one for each part directly below, each a service with its "protocol", or a "set" with more below. ` +
 	`A server that a path leads to can answer with "entries" of its own, and "services" then says "set": true for it: GET of its path gives its "entries". ` +
