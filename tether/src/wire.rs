@@ -650,6 +650,8 @@ pub enum FromLinker {
     Conn { id: u32 },
     /// Each socket of a `Start` has come.
     Done,
+    /// The task's realm holds `name` no more.
+    Gone { name: String },
 }
 
 /// A record from the tether to the Linker.
@@ -699,6 +701,9 @@ impl FromLinker {
                 r.end(FromLinker::Conn { id })
             }
             4 => r.end(FromLinker::Done),
+            5 => Ok(FromLinker::Gone {
+                name: call_name(r.0)?,
+            }),
             _ => Err(BadRecord),
         }
     }

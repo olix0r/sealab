@@ -1787,6 +1787,38 @@ fn a_start_that_no_linker_gives_the_sockets_fails_after_its_bound() {
 }
 
 #[test]
+fn a_name_that_the_linker_adds_is_served_and_one_that_it_takes_is_not() {
+    let test = Test::new("calls-names");
+    let linker = test.calls(&["model"]);
+    linker.give(&test, "more");
+    let mut task = test.open("more");
+    let (kind, id, name, _) = linker.record();
+    assert_eq!((kind, name.as_str()), (1, "more"));
+    let (mut service, _copy) = linker.hand(id);
+    // A connection that waits for the Linker ends with its name.
+    let mut waits = test.open("more");
+    let (kind, _, name, _) = linker.record();
+    assert_eq!((kind, name.as_str()), (1, "more"));
+
+    linker.0.send(b"\x05more").unwrap();
+    read_end(&mut waits);
+    // The tether holds no listening end of the socket, whose file the test
+    // leaves.
+    let path = test.path("call").join("more.sock");
+    until(
+        || UnixStream::connect(&path).is_err(),
+        || "the tether listens on".into(),
+    );
+    // The handed connection is the Linker's to cut.
+    task.write_all(b"on").unwrap();
+    read_exact(&mut service, b"on");
+    let _other = test.open("model");
+    let (kind, _, name, _) = linker.record();
+    assert_eq!((kind, name.as_str()), (1, "model"));
+    test.end();
+}
+
+#[test]
 fn a_connection_of_a_task_waits_for_a_linker() {
     let test = Test::new("calls-wait");
     drop(test.calls(&["model"]));

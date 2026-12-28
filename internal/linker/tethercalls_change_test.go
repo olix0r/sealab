@@ -370,8 +370,7 @@ func TestAServerWhoseStartHasNotReturnedTakesAConnectionThroughTheTether(t *test
 	}()
 	c := callsOf(x.l, x.task)
 	eventually(t, "the name of the daemon", func() bool { return c.c.held.has("early") })
-	// The task has no socket of the name before a later change of them, so the
-	// test asks as the tether does.
+	// The test asks as the tether does.
 	if call, below, ok := c.server("early"); !ok {
 		t.Fatal("the name leads to no server that reads the first line")
 	} else {
@@ -384,4 +383,181 @@ func TestAServerWhoseStartHasNotReturnedTakesAConnectionThroughTheTether(t *test
 		t.Fatal("the server got no connection")
 	}
 	x.waitRecords(t, 1)
+}
+
+// bindSvc changes the realm svc of the task by the members of a Bind.
+func (x *callsFixture) bindSvc(t *testing.T, members string) {
+	t.Helper()
+	callOK(t, rootCaller(x.l), realmSvc+"/Bind", `{"realm":"svc",`+members+`}`)
+}
+
+// endsSoon fails unless the far end of conn ends within 3 s.
+func endsSoon(t *testing.T, conn net.Conn, what string) {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Errorf("%s: the connection did not end: %v", what, err)
+	}
+}
+
+// isGone reports whether no file is at path.
+func isGone(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// daemon makes a daemon in svc that serves name, and returns its id.
+func (x *callsFixture) daemonOf(t *testing.T, label, name string) string {
+	t.Helper()
+	return callOK(t, rootCaller(x.l), taskSvc+"/NewDaemon", `{"name":"`+label+`","realm":"svc","image":"img","args":["run"],"serve":["`+name+`"]}`)["id"].(string)
+}
+
+// A name that comes while the task runs has its socket, and the tether serves
+// it: one that a Bind adds, and one that a daemon serves. A name that goes has
+// none, and each connection that the Linker gave for it ends, to a service or
+// to the Linker itself.
+func TestANameThatComesOrGoesAddsOrTakesItsSocketThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	x.socket(t, "model")
+	x.bindSvc(t, `"bind":{"/more/name":"/`+serviceA+`"}`)
+	more := x.socket(t, "more/name")
+	if got := mustCall(t, socketCaller(more), "POST", "/Echo", `{"a":1}`); got.status != http.StatusOK {
+		t.Fatalf("the new name's socket answers %d %s", got.status, got.body)
+	}
+	two := x.daemonOf(t, "two", "moved")
+	firstLineStandIn(t, x, two, "moved")
+	moved := hold(t, x.socket(t, "moved"), "moved")
+	// Nothing serves this one, so the Linker answers for it itself.
+	x.daemonOf(t, "three", "relayed")
+	relayed, err := net.Dial("unix", x.socket(t, "relayed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relayed.Close()
+	io.WriteString(relayed, "GET / HTTP/1.1\r\nHost: sealab\r\n\r\n")
+	if _, err := bufio.NewReader(relayed).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"two", "three"} {
+		callOK(t, rootCaller(x.l), taskSvc+"/RemoveDaemon", `{"daemon":"`+label+`","realm":"svc"}`)
+	}
+	endsSoon(t, moved, "a service's name that went")
+	endsSoon(t, relayed, "a name of the Linker's that went")
+	for _, name := range []string{"moved", "relayed"} {
+		path := filepath.Join(x.dir, x.task, callName, name+".sock")
+		eventually(t, "no socket of "+name, func() bool { return isGone(path) })
+	}
+	// The others stay.
+	if got := mustCall(t, socketCaller(more), "POST", "/Echo", `{"a":1}`); got.status != http.StatusOK {
+		t.Errorf("the name that stays answers %d %s", got.status, got.body)
+	}
+}
+
+// firstLineStandIn serves name of the daemon in place of its service: it describes
+// itself as one that reads the first line, and it holds each connection after
+// the line.
+func firstLineStandIn(t *testing.T, x *callsFixture, daemon, name string) {
+	t.Helper()
+	socket := filepath.Join(x.serveDir(t, daemon), name+".sock")
+	os.Remove(socket)
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if err := os.Chmod(socket, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				c.Close()
+			}
+		}()
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, conn)
+			go func() {
+				r := bufio.NewReader(conn)
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if !strings.HasPrefix(line, "GET ") {
+					io.WriteString(conn, name+"\n")
+					return
+				}
+				for line != "\r\n" && err == nil {
+					line, err = r.ReadString('\n')
+				}
+				io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"first_line\":1}")
+				conn.Close()
+			}()
+		}
+	}()
+}
+
+// hold opens a connection on socket and reads the word of the server that it
+// reaches.
+func hold(t *testing.T, socket, server string) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	word := make([]byte, len(server)+1)
+	if _, err := io.ReadFull(conn, word); err != nil || string(word) != server+"\n" {
+		t.Fatalf("the connection gives %q, %v, want %q", word, err, server)
+	}
+	return conn
+}
+
+// The Linker cuts each connection that it handed to a service under a name
+// that leads elsewhere now, and no other.
+func TestANameThatLeadsElsewhereCutsItsConnectionsThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	root := rootCaller(x.l)
+	other := x.daemonOf(t, "two", "other")
+	firstLineStandIn(t, x, x.daemon, "model")
+	firstLineStandIn(t, x, other, "other")
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/one":"./svc/model","/two":"./svc/model"}}`)
+	x.bindSvc(t, `"bind":{"/alias":"/one","/kept":"/two"}`)
+	alias := hold(t, x.socket(t, "alias"), "model")
+	kept := hold(t, x.socket(t, "kept"), "model")
+	made, err := os.Stat(x.socket(t, "alias"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The root's name goes, and comes back with another target.
+	callOK(t, root, realmSvc+"/Bind", `{"unbind":{"bind":["/one"]}}`)
+	endsSoon(t, alias, "a name that leads elsewhere")
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/one":"./svc/other"}}`)
+	// The socket of the name is the same, and leads to the new server.
+	if now, err := os.Stat(x.socket(t, "alias")); err != nil || !os.SameFile(made, now) {
+		t.Errorf("the socket of the name is another file: %v", err)
+	}
+	hold(t, x.socket(t, "alias"), "other")
+	kept.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if _, err := kept.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the connection of a name that did not change ends with %v", err)
+	}
+	eventually(t, "the end of one connection", func() bool { return x.ended() == 1 })
+}
+
+// A name that a Bind adds while no control connection is there has its socket
+// when the next one is.
+func TestABindDuringAReconnectAddsItsSocketAfterThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	x.socket(t, "model")
+	cutControl(t, x.l, x.task)
+	x.bindSvc(t, `"bind":{"/late":"/`+serviceA+`"}`)
+	if got := mustCall(t, socketCaller(x.socket(t, "late")), "POST", "/Echo", `{"a":1}`); got.status != http.StatusOK {
+		t.Errorf("the new name's socket answers %d %s", got.status, got.body)
+	}
 }

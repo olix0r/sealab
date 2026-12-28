@@ -378,6 +378,7 @@ func (l *Linker) commitOwn(x *child, rec record, bound map[string]paths.Bind, be
 	for c, h := range below {
 		c.held.p.Store(h)
 	}
+	l.namesChangedLocked()
 	return nil
 }
 
@@ -615,6 +616,7 @@ func (l *Linker) commitBind(x *child, ch change) error {
 	for c, h := range ch.held {
 		c.held.p.Store(h)
 	}
+	l.namesChangedLocked()
 	return nil
 }
 

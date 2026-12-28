@@ -3,7 +3,9 @@
 //!
 //! The Linker makes each socket, and hands the tether its listening end. With
 //! `SEALAB_TETHER_LINKER`, the tether connects to the Linker at that path at
-//! its start, before the runtime, and takes the ends there. With
+//! its start, before the runtime, and takes the ends there. While the task
+//! runs, the Linker hands it the end of a name that comes, and says when a
+//! name goes. With
 //! `SEALAB_TETHER_CALLS`, it listens at that path, in a directory that no task
 //! mounts: a later Linker connects there, and so does the Linker of a start
 //! that found none, while the tether tries its own connect again. To a later
@@ -115,8 +117,7 @@ impl Half {
 
 struct Conn {
     id: u32,
-    /// The place of the name in `Calls::names`.
-    name: usize,
+    name: String,
     task: OwnedFd,
     /// The connection that the Linker gave.
     far: Option<OwnedFd>,
@@ -376,6 +377,7 @@ impl Calls {
                     }
                 }
                 Ok(FromLinker::Done) if self.greeted => self.ready = true,
+                Ok(FromLinker::Gone { name }) if self.greeted => self.release(&name),
                 Ok(FromLinker::Conn { id }) if self.greeted && passed.len() == 1 => {
                     let conn = self.conns.iter_mut().find(|conn| conn.id == id);
                     if let Some(conn) = conn.filter(|conn| conn.far.is_none()) {
@@ -408,7 +410,7 @@ impl Calls {
             if let Some(far) = &conn.far {
                 let record = ToLinker::Have {
                     id: conn.id,
-                    name: self.names[conn.name].0.clone(),
+                    name: conn.name.clone(),
                 };
                 if sys::send_now_with(linker.as_fd(), &record.encode(), &[far.as_fd()]).is_err() {
                     return self.lose();
@@ -431,16 +433,28 @@ impl Calls {
         }
     }
 
+    /// Closes the listening end of the socket of `name`, and each connection
+    /// that waits for the Linker. The Linker ends each one that it handed.
+    fn release(&mut self, name: &str) {
+        self.names.retain(|(held, _)| held != name);
+        self.conns
+            .retain(|conn| conn.name != name || conn.far.is_some());
+    }
+
     /// Accepts one connection of the task to the name at `at`.
     fn take(&mut self, at: usize) {
         if self.conns.len() >= MAX_CONNS {
             return;
         }
-        match sys::accept(self.names[at].1.as_fd()) {
+        // A record of the Linker in the same turn can have taken a name.
+        let Some((name, listener)) = self.names.get(at) else {
+            return;
+        };
+        match sys::accept(listener.as_fd()) {
             Ok(Some(task)) => {
                 self.conns.push(Conn {
                     id: self.next,
-                    name: at,
+                    name: name.clone(),
                     task,
                     far: None,
                     asked: 0,
@@ -467,7 +481,7 @@ impl Calls {
             if conn.far.is_none() && conn.asked != self.linkers {
                 let record = ToLinker::Open {
                     id: conn.id,
-                    name: self.names[conn.name].0.clone(),
+                    name: conn.name.clone(),
                 };
                 if sys::send_now_with(linker.as_fd(), &record.encode(), &[]).is_err() {
                     return self.lose();

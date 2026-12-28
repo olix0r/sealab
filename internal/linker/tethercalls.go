@@ -3,7 +3,8 @@ package linker
 // A task's calls through its tether: docs/notes/calls-proto.md. With
 // Config.Calls, each task has one socket for each name that its realm holds and
 // that is short enough for a socket, below call in its directory. The Linker
-// makes them, and the task's tether holds their listening ends. The tether of a
+// makes them, and the task's tether holds their listening ends. They follow the
+// names that the realm holds while the task runs. The tether of a
 // new task connects to the Linker at its start, and the Linker gives it the
 // ends there, before the task runs. A Linker that starts later listens for the
 // tether and connects once to its control socket. It connects there again when
@@ -34,6 +35,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -76,6 +78,7 @@ const (
 	recordName    = 2
 	recordConn    = 3
 	recordDone    = 4
+	recordGone    = 5
 
 	recordOpen  = 1
 	recordHave  = 2
@@ -129,12 +132,26 @@ type taskCalls struct {
 	// pending holds, by cookie, each record of a Linker before this one that
 	// has no copy yet.
 	pending map[uint64]connRecord
-	// relays holds, by name, the listener of the connections that the Linker
+	// relays holds, by name, what serves the connections that the Linker
 	// serves itself.
-	relays map[string]*pipeListener
-	// servers holds the server of each of them.
-	servers []*http.Server
+	relays  map[string]selfServed
 	stopped bool
+	// synced says that the tether of control has the socket of each name that
+	// it asked for, so that a new one can follow.
+	synced bool
+	// changed wakes follow after a change of the held names, and dirty says
+	// that the sockets have not followed the last one. followed closes when
+	// follow returns. names is held while the sockets of the names change.
+	changed  chan struct{}
+	followed chan struct{}
+	dirty    atomic.Bool
+	names    sync.Mutex
+}
+
+// selfServed serves the connections to one name that the Linker serves itself.
+type selfServed struct {
+	ln  *pipeListener
+	srv *http.Server
 }
 
 // handed is one connection that the Linker handed to a service.
@@ -156,6 +173,9 @@ type connRecord struct {
 	ServedRealm string `json:"served_realm"`
 	ServedName  string `json:"served_name"`
 	Caller      string `json:"caller"`
+	// Below is the part of the name below the server, as the first line
+	// gives it.
+	Below string `json:"below,omitempty"`
 	// The members of the Linker's span of the connection.
 	Path    string                    `json:"path"`
 	Trace   sealabservice.TraceParent `json:"trace"`
@@ -286,7 +306,7 @@ func (l *Linker) listenTether(id string) (*net.UnixListener, error) {
 // that it connects to when ln is nil. The caller holds l.mu.
 func (l *Linker) serveTether(c *child, ln *net.UnixListener) {
 	ctx, stop := context.WithCancel(context.Background())
-	t := &taskCalls{l: l, c: c, ctx: ctx, stop: stop, done: make(chan struct{}), ln: ln, copies: map[uint64]*handed{}, pending: map[uint64]connRecord{}, relays: map[string]*pipeListener{}}
+	t := &taskCalls{l: l, c: c, ctx: ctx, stop: stop, done: make(chan struct{}), ln: ln, copies: map[uint64]*handed{}, pending: map[uint64]connRecord{}, relays: map[string]selfServed{}, changed: make(chan struct{}, 1), followed: make(chan struct{})}
 	c.calls = t
 	if ln == nil {
 		for _, r := range l.readConnRecords(l.recordsPath(c.id)) {
@@ -294,6 +314,7 @@ func (l *Linker) serveTether(c *child, ln *net.UnixListener) {
 		}
 	}
 	go t.run()
+	go t.follow()
 }
 
 // stopCalls ends the Linker's part in the calls of a task. cut also ends each
@@ -309,16 +330,150 @@ func (t *taskCalls) stopCalls(cut bool) {
 	if t.control != nil {
 		t.control.Close()
 	}
-	servers := t.servers
-	for _, p := range t.relays {
-		p.Close()
-	}
+	relays := slices.Collect(maps.Values(t.relays))
 	t.mu.Unlock()
-	for _, s := range servers {
-		s.Close()
+	for _, r := range relays {
+		r.close()
 	}
 	<-t.done
+	<-t.followed
 	t.drop(cut)
+}
+
+func (r selfServed) close() {
+	r.ln.Close()
+	r.srv.Close()
+}
+
+// namesChangedLocked tells each task with calls that the names that a realm
+// holds, or what one leads to, can have changed. The caller holds l.mu.
+func (l *Linker) namesChangedLocked() {
+	if l.controls == "" {
+		return
+	}
+	for _, c := range l.realms {
+		if c.calls != nil {
+			c.calls.change()
+		}
+	}
+	for c := range l.launching {
+		if c.calls != nil {
+			c.calls.change()
+		}
+	}
+}
+
+// change wakes follow. It does not wait.
+func (t *taskCalls) change() {
+	t.dirty.Store(true)
+	select {
+	case t.changed <- struct{}{}:
+	default:
+	}
+}
+
+// follow brings the sockets and the connections of the task into line with the
+// names that it holds, after each change, until the task's calls stop.
+func (t *taskCalls) follow() {
+	defer close(t.followed)
+	for {
+		select {
+		case <-t.ctx.Done():
+			return
+		case <-t.changed:
+			t.reconcile()
+		}
+	}
+}
+
+// reconcile cuts each connection that the Linker handed to a server that its
+// name leads to no more. It removes the socket of each name that the task holds
+// no more, and ends the connections that it serves for it. It makes the socket
+// of each new name when the tether can take it, and else does that at the next
+// control connection.
+func (t *taskCalls) reconcile() {
+	t.names.Lock()
+	defer t.names.Unlock()
+	t.dirty.Store(false)
+	t.mu.Lock()
+	control, synced := t.control, t.synced
+	copies := slices.Collect(maps.Values(t.copies))
+	t.mu.Unlock()
+	for _, h := range copies {
+		if h.record.Server != "" && !t.leads(h.record) {
+			t.cut(h)
+		}
+	}
+	held := map[string]bool{}
+	for _, name := range t.c.held.load().names {
+		if len(name) <= maxCallName {
+			held[name] = true
+		}
+	}
+	dir := filepath.Join(t.c.dir, callName)
+	have := socketNames(dir)
+	for name := range have {
+		if held[name] {
+			continue
+		}
+		os.Remove(filepath.Join(dir, name+".sock"))
+		t.mu.Lock()
+		r, ok := t.relays[name]
+		delete(t.relays, name)
+		t.mu.Unlock()
+		if ok {
+			r.close()
+		}
+		// A tether that does not take this holds a socket that has no file.
+		t.send(control, append([]byte{recordGone}, name...), -1)
+	}
+	for name := range held {
+		if have[name] {
+			continue
+		}
+		if !synced {
+			t.dirty.Store(true)
+			return
+		}
+		fd, err := listenName(dir, name)
+		if err != nil {
+			t.l.log.Error("the socket of a name cannot be made", slog.String("realm", t.c.id), slog.String("service", name), slog.Any("error", err))
+			continue
+		}
+		err = t.send(control, append([]byte{recordName}, name...), fd)
+		unix.Close(fd)
+		if err != nil {
+			os.Remove(filepath.Join(dir, name+".sock"))
+			t.dirty.Store(true)
+			return
+		}
+	}
+}
+
+// socketNames returns the name of each socket below dir, the directory of the
+// sockets of a task.
+func socketNames(dir string) map[string]bool {
+	names := map[string]bool{}
+	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type() == fs.ModeSocket {
+			if name, ok := strings.CutSuffix(path[len(dir)+1:], ".sock"); ok {
+				names[name] = true
+			}
+		}
+		return nil
+	})
+	return names
+}
+
+// tetherHasSockets records that the tether of control has its sockets, and
+// lets follow do what waited for that.
+func (t *taskCalls) tetherHasSockets() {
+	t.mu.Lock()
+	t.synced = true
+	t.mu.Unlock()
+	if t.dirty.Load() {
+		t.change()
+	}
 }
 
 // drop forgets each copy, after it cuts each connection when cut is set. A
@@ -439,7 +594,7 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
-		t.control = nil
+		t.control, t.synced = nil, false
 		t.mu.Unlock()
 	}()
 	version := binary.BigEndian.AppendUint32([]byte{recordVersion}, callsVersion)
@@ -466,10 +621,12 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 			if err := t.give(control); err != nil {
 				return err
 			}
+			t.tetherHasSockets()
 			continue
 		}
 		if n == 1 && buf[0] == recordKept && fd < 0 {
 			t.kept(before)
+			t.tetherHasSockets()
 			continue
 		}
 		if n < 5 {
@@ -497,6 +654,8 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 // tether its listening end. A socket that was there under a name is replaced:
 // the tether that asks holds none. A name with no socket is left out.
 func (t *taskCalls) give(control *net.UnixConn) error {
+	t.names.Lock()
+	defer t.names.Unlock()
 	dir := filepath.Join(t.c.dir, callName)
 	for _, name := range t.c.held.load().names {
 		if len(name) > maxCallName {
@@ -689,7 +848,7 @@ func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string,
 		trace.TraceID, trace.Flags, parent, by = m.trace.TraceID, m.trace.Flags, m.trace.SpanID, m.traceBy
 	}
 	record := connRecord{
-		ServedRealm: call.key.realm, ServedName: call.key.name, Caller: call.caller,
+		ServedRealm: call.key.realm, ServedName: call.key.name, Caller: call.caller, Below: strings.Join(below, "/"),
 		Path: m.path.String(), Trace: trace, Parent: parent, TraceBy: by,
 		Service: name, Server: server.String(), Began: l.clock.Now(),
 	}
@@ -699,7 +858,7 @@ func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string,
 	sp.start = true
 	l.spans.add(sp)
 	line := sealabservice.Connection{
-		Caller: m.path.From(call.realm), Service: call.key.name, Below: strings.Join(below, "/"), Trace: trace,
+		Caller: m.path.From(call.realm), Service: call.key.name, Below: record.Below, Trace: trace,
 	}.Line()
 	if _, err := io.WriteString(conn, line); err != nil {
 		release()
@@ -723,6 +882,12 @@ func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string,
 		release()
 		return false
 	}
+	// A change of a bind since the name was resolved, which reconcile did not
+	// see: this connection is not to the server that the name leads to.
+	if !t.leads(record) {
+		t.cut(h)
+		return false
+	}
 	if l.beforeHandOver != nil {
 		l.beforeHandOver()
 	}
@@ -739,6 +904,18 @@ func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string,
 		return false
 	}
 	return true
+}
+
+// leads reports whether the name of the connection of r leads to the server,
+// and the part below it, that the connection was handed to.
+func (t *taskCalls) leads(r connRecord) bool {
+	parts, ok := splitPath("/" + r.Service)
+	if !ok {
+		return false
+	}
+	f := t.c.realm.find(parts)
+	call, ok := f.h.(*serverCall)
+	return ok && f.kind == paths.Server && call.key == serveKey{r.ServedRealm, r.ServedName} && strings.Join(f.below, "/") == r.Below
 }
 
 // identify returns the cookie by which the kernel names the socket of fd, and
@@ -826,9 +1003,13 @@ func (t *taskCalls) have(name string, fd int) uint64 {
 			}
 		}
 	}
-	if !t.keep(&handed{fd: fd, release: release, record: record}) {
+	h := &handed{fd: fd, release: release, record: record}
+	switch {
+	case !t.keep(h):
 		unix.Close(fd)
 		release()
+	case record.Server != "" && !t.leads(record):
+		t.cut(h)
 	}
 	return cookie
 }
@@ -900,13 +1081,12 @@ func (t *taskCalls) relay(name string) *pipeListener {
 	l.mu.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if p := t.relays[name]; p != nil || t.stopped {
-		return p
+	if r, ok := t.relays[name]; ok || t.stopped {
+		return r.ln
 	}
 	p := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	srv := NewServer(prefixed("/"+name, t.c.realm), l.log)
-	t.relays[name] = p
-	t.servers = append(t.servers, srv)
+	t.relays[name] = selfServed{ln: p, srv: srv}
 	ln := l.bound(t.c.id, turns)(p)
 	go srv.Serve(ln)
 	return p
