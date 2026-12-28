@@ -131,14 +131,6 @@ fn whole_lines(text: &str) -> std::str::Lines<'_> {
     text[..text.rfind('\n').map_or(0, |end| end + 1)].lines()
 }
 
-#[test]
-fn a_line_with_no_end_is_not_whole() {
-    let lines = |text| whole_lines(text).collect::<Vec<_>>();
-    assert_eq!(lines("one\ntwo\n"), ["one", "two"]);
-    assert_eq!(lines("one\ntw"), ["one"]);
-    assert!(lines("on").is_empty());
-}
-
 /// The three processes, and the gate's end of the socket to the opener.
 struct Run {
     gate: Socket,

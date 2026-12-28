@@ -320,8 +320,20 @@ pub mod tests {
 
     #[test]
     fn a_failing_nameserver_gets_one_question() {
-        let failing = nameserver(|_, query| vec![answer(query, dns::SERVFAIL, &[])]);
+        let count = Arc::new(AtomicUsize::new(0));
+        let counts = Arc::clone(&count);
+        let failing = nameserver(move |question, query| {
+            if question.name.as_ref().map(Name::as_str) != Some("ok.test") {
+                return vec![answer(query, dns::NXDOMAIN, &[])];
+            }
+            counts.fetch_add(1, Ordering::SeqCst);
+            vec![answer(query, dns::SERVFAIL, &[])]
+        });
         assert_eq!(asks(failing.0, "ok.test").rcode, dns::SERVFAIL);
+        // The nameserver reads in order: once it answers this question, it
+        // has counted each one before it.
+        assert_eq!(asks(failing.0, "no.test").rcode, dns::NXDOMAIN);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 
     #[test]
