@@ -1508,7 +1508,8 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The list has at most 256 entries, and the answer then has the member `cut`, `true`: `GET` of a set lists what is below it.
   An entry is the description of the service that the path reaches, as "Descriptions" defines it. The Linker gets it from the service, by the service's own service name.
   The Linker checks the form of a description before it passes it on, by the rules of "Descriptions": the answer has status 200, the `service` member of a service of the host is the service's own name, and no member is present that "Descriptions" does not list, repeats, or spells in another case.
-  A server's description can also hold the member `server`, and the Linker reads neither that member nor `service` from a server: it states both.
+  A server's description can also hold the member `server`, and the check reads neither that member nor `service` from a server: the Linker states both.
+  Apart from the check, the Linker reads whether the `service` of a server starts with `/`, to know whether it can hand the server a connection ("The span of a call on a handed connection").
   Then it sets `service` to the path that reaches the server, with its `/`, so this member gives a realm its own path and not the service name of the host's service.
   The rest of the description passes as the service wrote it ("What a realm can learn about names").
   A service therefore cannot put another service's service name, or content of its own choosing, at the top of a realm's answer.
@@ -1883,7 +1884,8 @@ sealab's own services, such as `/sys/realm` and `/sys/task`, share one format. A
 A description is a JSON object with three required members, and two more, `protocol` and `first_line`, that a service may state:
 
 - `service`: the service name.
-  A service of the host gives its own service name, and the Linker does not read that of a server.
+  A service of the host gives its own service name, and the Linker checks it.
+  The Linker does not check that of a server, and reads only whether it starts with `/` ("The span of a call on a handed connection").
   A realm reads the service name that it holds the service under, because the Linker sets the member after its check (see "Requests").
 - `description`: prose that says what the service is for.
 - `endpoints`: a list, which is `[]` when the service has none.
