@@ -29,6 +29,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::seat::var;
 use crate::sys;
 use crate::wire::{FromLinker, ToLinker, CALLS_VERSION, MAX_CALL_NAME, MAX_EARLY};
 use std::io;
@@ -190,8 +191,8 @@ pub struct Plan {
 /// Binds the control socket, before the confinement. `None` is a task with no
 /// calls.
 pub fn plan() -> Result<Option<Plan>, String> {
-    let control = std::env::var_os("SEALAB_TETHER_CALLS");
-    let linker = std::env::var_os("SEALAB_TETHER_LINKER");
+    let control = std::env::var_os(var::CALLS);
+    let linker = std::env::var_os(var::LINKER);
     let (control, linker) = match (control, linker) {
         (None, None) => return Ok(None),
         (Some(control), Some(linker)) => (control, linker),

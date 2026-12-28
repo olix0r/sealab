@@ -77,6 +77,8 @@ pub mod var {
         FACTS = "SEALAB_TETHER_FACTS";
         FACTS_KEEP = "SEALAB_TETHER_FACTS_KEEP";
         CALLER = "SEALAB_TETHER_CALLER";
+        CALLS = "SEALAB_TETHER_CALLS";
+        LINKER = "SEALAB_TETHER_LINKER";
         /// What the island serves, such as the realm and the name of its task,
         /// for a reader of a process list.
         FOR = "SEALAB_TETHER_FOR";
@@ -329,7 +331,7 @@ struct Start {
 /// The Linker hands the tether the connection to the caller.
 fn handed() -> bool {
     std::env::var_os(var::CALLER)
-        .is_some_and(|caller| Some(caller) == std::env::var_os("SEALAB_TETHER_LINKER"))
+        .is_some_and(|caller| Some(caller) == std::env::var_os(var::LINKER))
 }
 
 /// Connects to the caller of an attached task, and gives the task's end of the
