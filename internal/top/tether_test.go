@@ -18,9 +18,9 @@ func tetherRealm(id string) (int, string) {
 // with a line for each tether, and Enter on a line opens nothing.
 func TestTheViewOfARealmListsItsTethers(t *testing.T) {
 	sim := holdScreen(t, tetherRealm, 80, 30)
-	wait(t, sim, "tethers    2  /providers/anthropic, /providers/openai")
-	nextRow(t, sim, "networks   1", "tethers    2")
-	nextRow(t, sim, "tethers    2", "devices    0")
+	wait(t, sim, "tethers   2  /providers/anthropic, /providers/openai")
+	nextRow(t, sim, "networks  1", "tethers   2")
+	nextRow(t, sim, "tethers   2", "devices   0")
 	key(sim, tcell.KeyTab, 0)
 	presses(sim, tcell.KeyDown, 5)
 	key(sim, tcell.KeyRight, 0)

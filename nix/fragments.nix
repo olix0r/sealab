@@ -185,11 +185,6 @@ in
   # the agents. `secret` is the directory of the
   # host that holds the key in the file `key`. The images of the agents of
   # the description hold the harness `claude`.
-  #
-  # The two realms hold the attribute `sealab.telemetry/facts`: the service
-  # states the tokens of each call, and without the attribute on its realm
-  # and on the realm above, the Linker does not read them, and the telemetry
-  # service counts no tokens.
   anthropic =
     {
       secret,
@@ -219,12 +214,10 @@ in
         inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
-          attrs."sealab.telemetry/facts" = "enabled";
           images = [ "ant" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
-            attrs."sealab.telemetry/facts" = "enabled";
             images = [ "ant" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -287,12 +280,10 @@ in
         inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
-          attrs."sealab.telemetry/facts" = "enabled";
           images = [ "oai" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
-            attrs."sealab.telemetry/facts" = "enabled";
             images = [ "oai" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -369,7 +360,6 @@ in
         ];
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
-          attrs."sealab.telemetry/facts" = "enabled";
           images = [
             "antigravity"
             "agy-login"
@@ -378,7 +368,6 @@ in
           tethers = out.realm.tethers ++ outLogin.realm.tethers;
           directories."${name}.key" = secret;
           realms.${realm} = {
-            attrs."sealab.telemetry/facts" = "enabled";
             images = [ "antigravity" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];

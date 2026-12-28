@@ -84,6 +84,12 @@
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
 
+      # The module refuses the option `attrs` of a realm, which is gone
+      # (`nix/attrs-test.nix`). It needs no machine.
+      checks.x86_64-linux.attrs-refused = import ./nix/attrs-test.nix {
+        inherit self nixpkgs;
+      };
+
       # Two machines, and a daemon with an `in` rule that the second one
       # calls (`nix/tether-test.nix`).
       checks.x86_64-linux.tethers = import ./nix/tether-test.nix {

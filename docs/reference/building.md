@@ -236,8 +236,11 @@ It starts no container.
 `nix/work-env-test.sh` runs the script of `work-env` with programs in place of `sealab` and `podman`, and holds its text of a track's realm (see "The work environment").
 It is the check `work-env` of the flake: `nix build .#checks.x86_64-linux.work-env`.
 
-`nix/switch-test.sh` tests the queue of `nix/switch.sh`, its tethers, and what it says of an attribute and of the build of the Linker, with a program in place of `sealab`, and with no machine.
+`nix/switch-test.sh` tests the queue of `nix/switch.sh`, its tethers, and what it says of a refused realm and of the build of the Linker, with a program in place of `sealab`, and with no machine.
 It is the check `switch` of the flake, and a build of the Nix daemon runs it in a second: `nix build .#checks.x86_64-linux.switch`.
+
+`nix/attrs-test.nix` evaluates the module of NixOS with the option `attrs` on two realms, and wants the assertion that refuses it.
+It is the check `attrs-refused` of the flake, for `x86_64-linux` alone, and it needs no machine: `nix build .#checks.x86_64-linux.attrs-refused`.
 
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.

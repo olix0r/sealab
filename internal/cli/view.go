@@ -83,8 +83,7 @@ const viewRealmHelp = `Watch one realm, or the root, in a terminal.
 It shows the realm's name, id, realms below, limits and usage, one folded line
 for each section, and one line for each trace at or below its path, the newest
 last. The sections are what the realm reaches, what it serves, its volumes,
-images, networks, tethers, devices, attributes, variables by name alone and
-daemons.
+images, networks, tethers, devices, variables by name alone and daemons.
 What it serves are the names that its daemons and tasks serve, each with who
 holds it; the root has no such section. Tab moves between the sections and the
 traces, and Right and Left unfold and fold. Enter on a set opens it, on a name

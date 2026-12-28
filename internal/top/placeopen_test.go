@@ -124,7 +124,7 @@ func holdSetup(t *testing.T) (tcell.SimulationScreen, *rextest.Stub, string) {
 	h := teamHost()
 	h.realmShow = holdRealm
 	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Realm, ID: "rrrr0001"})
-	wait(t, sim, "reaches    6")
+	wait(t, sim, "reaches   6")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  alpha.read  p/v1")

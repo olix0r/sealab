@@ -197,7 +197,7 @@ func errMissing(who string, lack []string) error {
 // realm from the caller's own realm, or the root for the host. It takes all
 // that the call names or nothing. It asks the Runner nothing.
 func (l *Linker) unbind(ctx context.Context, caller *child, callerRealm *Realm, in bindInput) (realmOutput, error) {
-	if len(in.Bind) > 0 || len(in.Attrs) > 0 || len(in.Images) > 0 || len(in.Networks) > 0 || len(in.Devices) > 0 || len(in.Tethers) > 0 || len(in.Volumes) > 0 || len(in.Env) > 0 || in.Workdir != "" || in.MemoryMax > 0 || in.ProcessesMax > 0 || in.CPUMax > 0 || in.LiveMax > 0 || in.Exact {
+	if len(in.Bind) > 0 || len(in.Images) > 0 || len(in.Networks) > 0 || len(in.Devices) > 0 || len(in.Tethers) > 0 || len(in.Volumes) > 0 || len(in.Env) > 0 || in.Workdir != "" || in.MemoryMax > 0 || in.ProcessesMax > 0 || in.CPUMax > 0 || in.LiveMax > 0 || in.Exact {
 		return realmOutput{}, service.Errorf(service.InvalidArgument, "unbind stands alone in its call: give it with realm and no other member")
 	}
 	if in.Realm == "" {
@@ -301,7 +301,7 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if err := l.checkBelowLocked(x.id, x.held.up, bound, had.bound); err != nil {
 		return nil, err
 	}
-	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, w, had.volumes...).withAttrs(rec.Attrs).load()}}
+	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, w, had.volumes...).load()}}
 	if err := l.followBelow(x, b, &ch); err != nil {
 		return nil, err
 	}
@@ -553,16 +553,14 @@ func heldName(owner, b *child, r record) string {
 }
 
 // checkHeldRealmsLocked refuses a change of x, or of the root for a nil x,
-// that takes away a word of t, a volume of volumes, a tether, a bind or an
-// attribute that a held realm directly below takes: the realm would not
-// restore after it. It refuses too one that takes away a word of t that a held
+// that takes away a word of t, a volume of volumes, a tether or a bind that a
+// held realm directly below takes: the realm would not restore after it. It refuses too one that takes away a word of t that a held
 // daemon or task at or below x names, or a tether that such a task started
 // with and that its realm gives before the call with the same text. before and
 // after are the tethers of x. had and next are the held sets
-// of x before and after, for the binds and the attributes. They are nil for an
-// unbind, which takes no attribute and reads the binds of held realms in
-// lostBelow, and for the root, whose names go all the same and which holds each
-// attribute.
+// of x before and after, for the binds. They are nil for an unbind, which reads
+// the binds of held realms in lostBelow, and for the root, whose names go all
+// the same.
 // The caller holds l.mu.
 func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, before, after map[string]string, had, next *held) error {
 	var holders []string
@@ -635,24 +633,18 @@ func heldServerName(s heldServer, b *child) string {
 }
 
 // takesNames returns what the record r of a realm directly below takes of the
-// binds and the attributes that had holds and next does not, each as the flag
-// and the name of the realm.
+// binds that had holds and next does not, each as the flag and the name of the
+// realm.
 func takesNames(r record, had, next *held) []string {
 	var holds []string
-	services, attrs := TakeOldName(r.Services, r.Attrs)
-	for _, name := range services.names() {
-		to := services[name]
+	for _, name := range r.Services.names() {
+		to := r.Services[name]
 		// As boundNames.read reads a right side.
 		if _, ok := had.bound[to]; !ok {
 			to = todayKey(to)
 		}
 		if !isLocal(to) && holdsGiven(had.bound, to) && !holdsGiven(next.bound, to) {
 			holds = append(holds, "--bind /"+name)
-		}
-	}
-	for _, key := range slices.Sorted(maps.Keys(attrs)) {
-		if had.attrs[key] == attrs[key] && next.attrs[key] != attrs[key] {
-			holds = append(holds, "--attr "+key+"="+attrs[key])
 		}
 	}
 	return holds

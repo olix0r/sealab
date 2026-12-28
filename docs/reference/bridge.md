@@ -196,11 +196,12 @@ The holder of the key of `apple` then states the numbers and the model of each c
 So whoever binds a name of a peer trusts the peer with the cost of those calls.
 The numbers of the telemetry of `apple` do not depend on the peer.
 
-When the two ends of a bridge are on one host, each call of the borrowed model counts twice at a realm above both ends.
-The Linker makes one span of the call at the borrowing end and one at the lending end, and each holds the facts.
+When the two ends of a bridge are on one host, the Linker makes two spans of each call of the borrowed model, and each holds the facts.
+One span is at the path of the task that calls the borrowed model, and one is at the path of the task of the lending bridge.
+A realm above both of these tasks counts the call twice.
 The root is above every realm, so the sums of the whole host hold the call twice.
 On one host, bind the model to the borrowing realm and use no bridge.
-Where a bridge must stay, no realm below the root that holds both ends keeps the double count out of every sum but that of the whole host.
+Where a bridge must stay, put the lending bridge in a realm directly below the root that holds no borrower: then only the sums of the whole host hold the call twice.
 
 ### Run work on another host
 

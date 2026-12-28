@@ -621,8 +621,9 @@ func TestUsageCountsTheFactsOfAServerThatTheCallerBinds(t *testing.T) {
 	c.wantOneRow(t, "a server that the caller binds")
 }
 
-// Both ends of a bridge on one host are two servers of one Linker, and each
-// call has a span with the facts at both: Usage of a realm above the two ends
+// Both ends of a bridge on one host are a server and a caller of one Linker,
+// and each call has two spans with the facts: one at the task that borrows, and
+// one at the task of the lending bridge. Usage of a realm above both tasks
 // counts it twice. docs/reference/bridge.md says so to the operator.
 func TestABridgeWithBothEndsOnOneHostCountsEachCallTwice(t *testing.T) {
 	c := newCounting(t)

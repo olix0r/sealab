@@ -63,13 +63,12 @@ let
       devices = listOfStr "Words of devices, each as `WORD` or `WORD=SOURCE`.";
       tethers = listOfStr "Tethers of the maker, each as `/PATH` or `/PATH=/SOURCE`. A task of the realm whose start names no network reaches what they lead to, and nothing else.";
       volumes = listOfStr "Volumes, each as `SOURCE:NAME` or `SOURCE:NAME:ro`.";
+      # A realm has no attributes. The option is here so that a description
+      # that sets it gets the assertion of `units.nix`, which says why.
       attrs = mkOption {
-        type = types.attrsOf types.str;
-        default = { };
-        example = {
-          "sealab.telemetry/facts" = "enabled";
-        };
-        description = "Attributes that the realm holds, each a key with its value. The realm above holds each of them too, or the root.";
+        type = types.nullOr types.raw;
+        default = null;
+        visible = false;
       };
       env = variables;
       workdir = strOrNone "The directory where a task of the realm starts.";

@@ -80,7 +80,7 @@ func gets(h *host) (count func(path string) int) {
 // openServes selects the section serves and opens it.
 func openServes(t *testing.T, sim tcell.SimulationScreen) {
 	t.Helper()
-	wait(t, sim, "serves     1  ./apple")
+	wait(t, sim, "serves    1  ./apple")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyRight, 0)
@@ -91,7 +91,7 @@ func openServes(t *testing.T, sim tcell.SimulationScreen) {
 // is a set, and who holds it. The root serves nothing and has no such section.
 func TestARealmShowsWhatItReachesAndWhatItServes(t *testing.T) {
 	sim, _ := sizedView(t, serveHost(t, bridgeHost()), appleRealm, 120, 30)
-	wait(t, sim, "reaches    1  /us/cider")
+	wait(t, sim, "reaches   1  /us/cider")
 	openServes(t, sim)
 	wait(t, sim, "./apple  daemon bridge  a set  held by /, press")
 	if a, b := rowOf(t, sim, "reaches "), rowOf(t, sim, "serves "); b != a+1 {
@@ -99,7 +99,7 @@ func TestARealmShowsWhatItReachesAndWhatItServes(t *testing.T) {
 	}
 	screenLacks(t, sim, "services")
 	root, _ := sizedView(t, serveHost(t, bridgeHost()), rex.View{Kind: rex.Host}, 120, 30)
-	wait(t, root, "reaches    1  /peers/apple")
+	wait(t, root, "reaches  1  /peers/apple")
 	screenLacks(t, root, "serves ")
 }
 
@@ -174,7 +174,7 @@ func TestANameThatATaskServesShows(t *testing.T) {
 	}
 	count := gets(h)
 	sim, _ := sizedView(t, serveHost(t, h), appleRealm, 120, 30)
-	wait(t, sim, "serves     1  ./job")
+	wait(t, sim, "serves    1  ./job")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyRight, 0)
@@ -436,7 +436,7 @@ func TestARemovedRealmKeepsItsSidesAndIsReadNoMore(t *testing.T) {
 		kept []string
 	}{
 		{rex.View{Kind: rex.Service, ID: "far", Realm: "rrrr0006"}, "rrrr0006", []string{"  press  /far"}},
-		{appleRealm, "rrrr0005", []string{"serves     1  ./apple"}},
+		{appleRealm, "rrrr0005", []string{"serves    1  ./apple"}},
 	} {
 		// The reads of the holders see the removal first, and then the view does.
 		for _, every := range []struct{ poll, hold time.Duration }{{time.Hour, 20 * time.Millisecond}, {20 * time.Millisecond, 200 * time.Millisecond}} {

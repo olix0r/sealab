@@ -545,7 +545,7 @@ Or run it as a daemon in a realm of its own, where the operator offers the key's
 ```
 bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev='out tls to api.typesafe.ai:443'
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
-bin/sealab realm new jev --image svc=jev --attr sealab.telemetry/facts=enabled --tether /net/jev --volume jev.key:key:ro
+bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro
 bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
 bin/sealab realm bind --bind jev=jev/jev
 ```
@@ -739,7 +739,7 @@ As a daemon of a realm, the program takes no `--socket`, and the realm holds the
 ```
 bin/sealab realm bind --image llama=localhost/sealab-svc-llama:dev --device gpu=nvidia.com/gpu=all
 bin/sealab volume new llama.models --dir /srv/models
-bin/sealab realm new llama --image svc=llama --attr sealab.telemetry/facts=enabled --device gpu --memory 16G \
+bin/sealab realm new llama --image svc=llama --device gpu --memory 16G \
   --volume llama.models:models:ro
 bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --name llama \
   -- --model /vol/models/m.gguf --device CUDA0

@@ -21,7 +21,7 @@ type change struct {
 	rec record
 	// held is the new held set of the realm and of each realm below it.
 	held map[*child]*held
-	// adds says that the change only adds names, attributes, images, networks,
+	// adds says that the change only adds names, images, networks,
 	// devices and tethers that the realm does not hold, or leads a bind to the
 	// same end, a word that it holds to the same source of the host, or a path
 	// of a tether to the same text, by another way, or changes live_max. Such a
@@ -89,9 +89,9 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		}
 		return l.showOwn(ctx, caller, callerRealm, true)
 	}
-	if len(in.Bind) == 0 && len(in.Attrs) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Tethers) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
+	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Tethers) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && in.LiveMax == 0 && !in.Exact {
-		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, attribute, image, network, device, tether, volume, variable, working directory or limit, and no exact")
+		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, network, device, tether, volume, variable, working directory or limit, and no exact")
 	}
 	if err := in.Bind.checkCount(0); err != nil {
 		return realmOutput{}, err
@@ -125,14 +125,6 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		if !noPath(s) && !l.holds(x.parent, s) {
 			return realmOutput{}, l.notHeld(x.parent, s)
 		}
-	}
-	in.Bind, in.Attrs = TakeOldName(in.Bind, in.Attrs)
-	lent, _ = TakeOldName(lent, nil)
-	if err := CheckAttrs(in.Attrs); err != nil {
-		return realmOutput{}, err
-	}
-	if !lendsAttrs(heldOf(x.parent), in.Attrs) {
-		return realmOutput{}, errAttrNotHeld
 	}
 	if err := lent.check(); err != nil {
 		return realmOutput{}, err
@@ -230,7 +222,7 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 		set  bool
 	}{
 		{"images", x != nil && len(in.Images) > 0}, {"networks", x != nil && len(in.Networks) > 0}, {"devices", x != nil && len(in.Devices) > 0}, {"tethers", x != nil && len(in.Tethers) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
-		{"attrs", len(in.Attrs) > 0}, {"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
+		{"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
 		{"cpu_max", in.CPUMax > 0}, {"live_max", in.LiveMax > 0},
 	} {
 		if m.set {
@@ -610,7 +602,7 @@ func (l *Linker) commitBind(x *child, ch change) error {
 	}
 	// Readers of the record's other fields hold no lock: change only the
 	// fields that a Bind changes.
-	x.rec.Services, x.rec.Attrs, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Devices, x.rec.Tethers, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Attrs, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Devices, ch.rec.Tethers, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
+	x.rec.Services, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Devices, x.rec.Tethers, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Devices, ch.rec.Tethers, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
 	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax, x.rec.LiveMax = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax, ch.rec.LiveMax
 	for c, h := range ch.held {
 		c.held.p.Store(h)
@@ -644,7 +636,6 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	case in.Exact:
 		rec.Own = l.keptOwn(x)
 		rec.Services, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), vols, maps.Clone(in.Env), in.Workdir
-		rec.Attrs = maps.Clone(in.Attrs)
 		rec.MemoryMax, rec.ProcessesMax, rec.CPUMax, rec.LiveMax = in.MemoryMax, in.ProcessesMax, in.CPUMax, in.LiveMax
 		if rec.Services == nil {
 			rec.Services = boundNames{}
@@ -656,7 +647,6 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 	default:
 		rec.Services = merged(x.rec.Services, in.Bind)
-		rec.Attrs = merged(x.rec.Attrs, in.Attrs)
 		// Each volume of the call stays, so that resolveVolumesIn refuses two
 		// of one name.
 		rec.Volumes = append(slices.DeleteFunc(slices.Clone(x.rec.Volumes), func(o volume) bool {
@@ -718,10 +708,6 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 	}
 	source := heldOf(x.parent)
-	// The maker may have lost an attribute since bind checked those of the call.
-	if !lendsAttrs(source, rec.Attrs) {
-		return change{}, errAttrNotHeld
-	}
 	var owned []string
 	var sourceID string
 	if x.parent != nil {
@@ -762,7 +748,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			dropped = append(dropped, v.Name)
 		}
 	}
-	had, next := x.held.load(), newHeldSet(bound, w, volumes...).withAttrs(rec.Attrs).load()
+	had, next := x.held.load(), newHeldSet(bound, w, volumes...).load()
 	if err := l.checkHeldRealmsLocked(x, b, lostTo(had.heldWords, w), dropped, had.tethers, w.tethers, had, next); err != nil {
 		return change{}, err
 	}
@@ -785,7 +771,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	was.Services = l.movedLocked(x, bound, rec.Services)
 	ch.adds = addsOnly(was, rec) && w.extends(x.held.load().heldWords)
 	if ch.adds {
-		ch.same = maps.Equal(rec.Services, x.rec.Services) && len(rec.Attrs) == len(x.rec.Attrs) && len(rec.Own) == len(x.rec.Own) && rec.LiveMax == x.rec.LiveMax && equalWords(rec, x.rec)
+		ch.same = maps.Equal(rec.Services, x.rec.Services) && len(rec.Own) == len(x.rec.Own) && rec.LiveMax == x.rec.LiveMax && equalWords(rec, x.rec)
 	}
 	if !ch.same {
 		if err := l.checkBelowLocked(x.id, x.held.up, bound, x.held.load().bound); err != nil {
@@ -825,7 +811,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 
 // waitingChange says in the refusal of hindered which changes of a realm do
 // not wait.
-const waitingChange = "only a change that adds names, attributes, images, networks, devices or tethers, that leads a bind or a word to the same source or a path of a tether to the same text, or that changes live_max,"
+const waitingChange = "only a change that adds names, images, networks, devices or tethers, that leads a bind or a word to the same source or a path of a tether to the same text, or that changes live_max,"
 
 // movedLocked returns the binds of the record of x, each with the source that
 // next gives it when its path then leads to the same end. bound holds what x is
@@ -970,7 +956,7 @@ func merged(old, in map[string]string) map[string]string {
 	return out
 }
 
-// addsOnly reports whether next differs from old in added names and attributes,
+// addsOnly reports whether next differs from old in added names,
 // in words of images, networks and devices, in tethers and in the bound on live
 // realms and tasks alone: it holds each name of old, with the same source, and
 // the rest is the same. The bound waits for no task, because it stops nothing.
@@ -978,7 +964,7 @@ func merged(old, in map[string]string) map[string]string {
 // tethers by the text of each path: see heldWords.extends. The volumes compare
 // in any order.
 func addsOnly(old, next record) bool {
-	return subsetOf(old.Services, next.Services) && subsetOf(old.Attrs, next.Attrs) && subsetOf(old.Own, next.Own) &&
+	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) &&
 		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
 		maps.Equal(old.Env, next.Env) && old.Workdir == next.Workdir &&
 		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax
@@ -1225,7 +1211,7 @@ func (l *Linker) daemonBelow(x *child, in func(realm *child) bool) *child {
 // to ch. It stores none. A realm that is being made is in l.launching, not in
 // l.realms, and follows as a realm that has entered does. A realm below that
 // would hold a name, an image, a network, a device or a volume that leads
-// nowhere, or a bind of its tethers that gives no path, or an attribute that the realm above it does not hold, refuses the
+// nowhere, or a bind of its tethers that gives no path, refuses the
 // change. The caller holds l.mu.
 func (l *Linker) followBelow(x, b *child, ch *change) error {
 	for _, d := range l.realmsBelow(x) {
@@ -1234,9 +1220,6 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 			continue
 		}
 		bound, err := realmHeldNames(d.id, d.rec, l.servedIn(d), source)
-		if err == nil && !lendsAttrs(source, d.rec.Attrs) {
-			err = errAttrNotHeld
-		}
 		var volumes []runner.Volume
 		if err == nil {
 			volumes, err = resolveVolumesIn(source, d.parent.id, d.parent.rec.Owned, d.rec.Volumes)
@@ -1248,7 +1231,7 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 		if err != nil {
 			return wouldLose(d, b, err)
 		}
-		ch.held[d] = newHeldSet(bound, w, volumes...).withAttrs(d.rec.Attrs).load()
+		ch.held[d] = newHeldSet(bound, w, volumes...).load()
 	}
 	return nil
 }

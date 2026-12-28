@@ -106,7 +106,7 @@ func TestLinkerCheckSaysWhenItCannotRun(t *testing.T) {
 // check holds one, whatever the refusal.
 func TestLinkerCheckShowsNoValue(t *testing.T) {
 	const mark = "MARKEDVALUE"
-	members := `"env":{"TOKEN":"` + mark + `"},"attrs":{"sealab.telemetry/facts":"` + mark + `"},"args":["` + mark + `"],"workdir":"/` + mark + `"`
+	members := `"env":{"TOKEN":"` + mark + `"},"args":["` + mark + `"],"workdir":"/` + mark + `"`
 	records := map[string]string{
 		"abcdefgh.json": `{"id":"abcdefgh","parent":"root","name":"a","no_run":true,` + members + `}`,
 		"bcdefghi.json": `{"id":"bcdefghi","parent":"abcdefgh","inherits":true,` + members + `}`,

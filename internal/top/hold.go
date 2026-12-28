@@ -17,16 +17,15 @@ import (
 // The sections of what a realm holds, in the order of the view: the words
 // that name them in the line of a section.
 const (
-	holdReaches    = "reaches"
-	holdServes     = "serves"
-	holdVolumes    = "volumes"
-	holdImages     = "images"
-	holdNetworks   = "networks"
-	holdTethers    = "tethers"
-	holdDevices    = "devices"
-	holdAttributes = "attributes"
-	holdVariables  = "variables"
-	holdDaemons    = "daemons"
+	holdReaches   = "reaches"
+	holdServes    = "serves"
+	holdVolumes   = "volumes"
+	holdImages    = "images"
+	holdNetworks  = "networks"
+	holdTethers   = "tethers"
+	holdDevices   = "devices"
+	holdVariables = "variables"
+	holdDaemons   = "daemons"
 )
 
 // holdService, holdVolume, holdImage, holdNetwork, holdTether, holdDevice and
@@ -197,7 +196,7 @@ func (s holdSection) line(i int) string {
 // holds returns the sections of what Show gave. A variable has its name and
 // no value: a value can be a token, and the view never keeps it.
 func (r *realmShow) holds() []holdSection {
-	var services, volumes, images, networks, tethers, devices, attributes, variables, daemons []holdRow
+	var services, volumes, images, networks, tethers, devices, variables, daemons []holdRow
 	for _, s := range r.Services {
 		services = append(services, holdRow{name: s.Name, cells: dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), service: s.Name})
 	}
@@ -219,9 +218,6 @@ func (r *realmShow) holds() []holdSection {
 	for _, d := range r.Devices {
 		devices = append(devices, holdRow{name: d.Device, cells: dashes(d.Device, d.Source)})
 	}
-	for _, key := range slices.Sorted(maps.Keys(r.Attrs)) {
-		attributes = append(attributes, holdRow{name: key, cells: dashes(key, r.Attrs[key])})
-	}
 	for _, name := range slices.Sorted(maps.Keys(r.Env)) {
 		variables = append(variables, holdRow{name: name, cells: []string{name}})
 	}
@@ -235,7 +231,6 @@ func (r *realmShow) holds() []holdSection {
 		newHoldSection(holdNetworks, networks),
 		newHoldSection(holdTethers, tethers),
 		newHoldSection(holdDevices, devices),
-		newHoldSection(holdAttributes, attributes),
 		newHoldSection(holdVariables, variables),
 		newHoldSection(holdDaemons, daemons),
 	}

@@ -322,11 +322,11 @@ A view that opens another view, as a view of a task opens a trace, does the same
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `/sys/realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
-Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in ten sections: `reaches`, `serves`, `volumes`, `images`, `networks`, `tethers`, `devices`, `attributes`, `variables` and `daemons`.
+Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in nine sections: `reaches`, `serves`, `volumes`, `images`, `networks`, `tethers`, `devices`, `variables` and `daemons`.
 `reaches` holds what the realm reaches: the member `services` of `Show`.
 `serves` holds one line for each name that a daemon or a task of the realm serves, a local name too.
 A stopped daemon serves none.
-Each section is one line when the view opens: its word, its count and the first names that fit, such as `reaches    16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
+Each section is one line when the view opens: its word, its count and the first names that fit, such as `reaches   16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
 Until the first read of the holders, the count of `serves` is `…`.
 Tab moves the selection between this part and the traces, and the line of status shows the keys of the part that has it: `←→ Fold` and `⏎ Open`.
 Up and Down select a line of the part.
@@ -334,7 +334,7 @@ A click on a line of the part selects it and moves the selection to the part, an
 A double click on a line does what Enter does there.
 Right and Enter on the line of a section show one line for each member and fold the section that was open, so one section is open at a time; Left folds the open section.
 An open section takes at most half of the pane's rows with its own line, and scrolls within them.
-A line of `reaches` has the name, the protocol and the source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a tether's, one for each rule, its path, on the first alone, and the rule; an attribute's its key and value; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
+A line of `reaches` has the name, the protocol and the source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a tether's, one for each rule, its path, on the first alone, and the rule; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
 Enter on a line of `tethers` opens nothing.
 Enter on a line of `reaches` opens the view of that service ("The view of a service"), and a modifier chooses the place of its pane, as in the tree of `sealab top`.
 
@@ -380,7 +380,7 @@ The view reads `Show` of the realm and the lists each 2 seconds, so a task that 
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more.
 With no REALM, on the host's socket, the view is the view of the root: its name is `/`, `below` names the realms directly below it, and the traces are those of the path `/`.
 The root has no id and no limits, and its memory and processor time are those of `/` in the lists.
-Its part `holds` has the sections `reaches`, `volumes`, `images`, `networks`, `tethers`, `devices` and `attributes`, as `Show` with no realm gives them: the root can hold no variable and no daemon, and it serves nothing.
+Its part `holds` has the sections `reaches`, `volumes`, `images`, `networks`, `tethers` and `devices`, as `Show` with no realm gives them: the root can hold no variable and no daemon, and it serves nothing.
 A volume there has its source alone.
 At a task's socket it needs REALM, and without it is a misuse.
 

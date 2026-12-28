@@ -1,27 +1,10 @@
 package linker
 
 import (
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
-
-	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/service"
 )
-
-// factsName is the old name of the attribute of facts, as a client writes it.
-const factsName = "sealab.telemetry.facts"
-
-// lendFacts lends the attribute of facts to each realm, in order, from the
-// host. A realm below another takes it from the one above, which must hold it
-// first.
-func lendFacts(t *testing.T, root caller, realms ...string) {
-	t.Helper()
-	for _, r := range realms {
-		callOK(t, root, realmSvc+"/Bind", `{"realm":"`+r+`",`+factsAttrs+`}`)
-	}
-}
 
 // spanOfServerCall calls NAME/Call as who, and returns the span that the
 // Linker sends of the call.
@@ -82,28 +65,5 @@ func TestEveryWayToAServerHasItsFacts(t *testing.T) {
 		{"the served name", "inbox", socketCaller(socketOf(f.dir, inB))},
 	} {
 		wantFacts(t, way.what, f.spanOfServerCall(t, way.who, way.name), true)
-	}
-}
-
-// The old name stands for the attribute only under itself. Under another name,
-// and as a left side, it is a name like any other, and no unit of the host
-// serves it.
-func TestTheOldNameStandsForTheAttributeOnlyUnderItself(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	root := rootCaller(l)
-	newNamed(t, root, `{"name":"other","bind":["`+RealmService+`"]}`)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"other/x","bind":["`+factsName+`"]}`), http.StatusNotFound, service.NotFound)
-	if got := callOK(t, root, realmSvc+"/Bind", `{"realm":"other","bind":{"x":"`+factsName+`"}}`)["attrs"]; got != nil {
-		t.Errorf("a bind of another name to %s gives the attributes %v", factsName, got)
-	}
-	newNamed(t, root, `{"name":"other/y"}`)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"other/y","bind":["`+factsName+`"]}`), http.StatusNotFound, service.NotFound)
-	for i, bind := range []string{`{"facts":"` + factsName + `"}`, `{"` + factsName + `":"` + RealmService + `"}`} {
-		if got := callOK(t, root, realmSvc+"/New", fmt.Sprintf(`{"name":"x%d","bind":%s,"images":{"img":"img"}}`, i, bind))["attrs"]; got != nil {
-			t.Errorf("a New with %s gives the attributes %v", bind, got)
-		}
-	}
-	if host.ValidName(factsName) {
-		t.Errorf("a unit of the host can serve %s", factsName)
 	}
 }

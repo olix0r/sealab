@@ -4,7 +4,7 @@
 
 A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
-A realm holds services, images, networks, devices, volumes, attributes, tethers, an environment, a working directory and limits, and has no process of its own.
+A realm holds services, images, networks, devices, volumes, tethers, an environment, a working directory and limits, and has no process of its own.
 A task is a program that runs in a realm, in a container with a read-only root.
 It writes in `/tmp` and in the realm's volumes, holds the realm's services under the same paths, and has no device unless its start names it.
 Its network is that of the realm's tethers, and it has none when the realm holds none (`docs/reference/realms.md`, "A realm's tethers").
@@ -346,7 +346,7 @@ A daemon persists with its realm, and a task does not.
 
 - **At a start of the Linker,** each recorded realm that the Runner does not list is made again in the Runner, from the top down, with its id, its name and its limits, and then restored with its names.
   The Linker logs "realm made again" for each.
-  So after a reboot every realm comes back, with its names, its attributes, its images, its volumes, the volumes that it owns, its environment and its working directory, and with no task.
+  So after a reboot every realm comes back, with its names, its images, its volumes, the volumes that it owns, its environment and its working directory, and with no task.
 - **A daemon** is made again in the Runner as a realm is, below its realm, and keeps its stop.
   A daemon that is not stopped starts one task at once, with no wait, when the Linker starts and finds no task of it that runs: after a reboot, or when its task ended while the Linker was away.
   A daemon with a schedule starts one task at once only when it missed a time ("A daemon").
@@ -372,7 +372,7 @@ A daemon persists with its realm, and a task does not.
   That line names in `strays` each realm and each task that the start would have removed, by its path of ids, the top-most first and at most 10, and counts the others in `rest`; it names no volume.
   No new realm or task gets the id of a realm that a record names above it and that has no record.
   While the Linker holds a realm, it refuses to take from the realm above it, or from the root, a volume, a word or a tether that the held realm takes.
-  It also refuses to take a bind or an attribute from the realm above it.
+  It also refuses to take a bind from the realm above it.
   A held daemon or task that has not ended keeps each word of an image, a network and a device that it names, from each realm above it and from the root.
   A held task that has not ended keeps each tether that it started with, in the same way, until a `realm bind` gives the path another text.
   The Linker cannot read what a record that does not parse takes, so it refuses no removal for that realm: before you remove a volume or a word, look in the journal for `held` with the reason `its record does not parse`.

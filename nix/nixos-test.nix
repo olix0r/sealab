@@ -10,8 +10,7 @@
 # - the telemetry service answers with a span of the Linker;
 # - a switch to a configuration with one more realm makes the realm and
 #   starts neither the Linker nor the Runner nor the telemetry service
-#   again, and gives a stated attribute to the new realm and to one that
-#   was there;
+#   again;
 # - a switch to a configuration with another text of a unit file starts the
 #   Runner again from that text;
 # - a switch to a configuration with another image for the two units starts
@@ -97,9 +96,7 @@ let
         "/intake/spans=/telemetry/write"
       ];
       images = [ "base" ];
-      attrs."sealab.telemetry/facts" = "enabled";
     };
-    realm.realms.first.attrs."sealab.telemetry/facts" = "enabled";
     text.hostPrograms = pkgs.lib.mkForce "/run/current-system/sw/bin/.";
     text.sealabImage = true;
     text.caFile = "";
@@ -474,10 +471,6 @@ pkgs.testers.runNixOSTest {
             made()
             assert container() == started, "the Linker or the Runner started again"
             assert telemetry() == served, "the telemetry service started again"
-            # The new realm has the stated attribute, and so has the realm
-            # that was there.
-            for realm in ["second", "first"]:
-                until('sealab realm show {} --json | jq -e ".attrs[\\"sealab.telemetry/facts\\"] == \\"enabled\\"" >/dev/null'.format(realm))
             # The new realm holds its two binds of more than one part, and
             # a task of it reaches the service by each.
             held = json.loads(machine.succeed(user("sealab realm show second --json")))["services"]

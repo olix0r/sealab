@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
-	"tangled.org/olix0r.net/sealab/internal/linker"
-	"tangled.org/olix0r.net/sealab/service"
 )
 
 // realm apply FILE writes: it makes the calls that bring the inside of the
@@ -172,12 +170,6 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 			source := r.Tethers[name]
 			if !slices.ContainsFunc(here.Tethers, func(i tetherOut) bool { return i.Name == source || strings.HasPrefix(i.Name, source+"/") }) {
 				out = append(out, fmt.Sprintf("%s: the tether %s", below(below(place, "tethers"), name), source))
-			}
-		}
-		for _, key := range sortedNames(r.Attrs) {
-			// The root has no text, so here is a realm.
-			if value := r.Attrs[key]; here.Realm.Attrs[key] != value {
-				out = append(out, fmt.Sprintf("%s: the attribute %s=%s", below(below(place, "attrs"), key), key, value))
 			}
 		}
 		volumeSet := set(volumes)
@@ -567,14 +559,6 @@ func (a *applier) reportDaemons(text, live *realmText, daemons map[string]map[st
 // applyText brings the inside of the caller's realm to text, and prints the
 // changes and then each difference that is left.
 func (c *client) applyText(file string, text *realmText, replace bool) error {
-	// This comes before lacked, to which an attribute that the Linker does not
-	// know is one that the realm does not hold.
-	for _, realm := range sortedNames(text.Realms) {
-		var refused *service.Error
-		if errors.As(linker.CheckAttrs(text.Realms[realm].Attrs), &refused) {
-			return failf(refused.Code, "apply changed nothing: %s: %s", below("realms", realm), refused.Message)
-		}
-	}
 	here, err := c.here()
 	if err != nil {
 		return err

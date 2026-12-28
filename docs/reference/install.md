@@ -370,7 +370,7 @@ systemd.services."user@1000" = {
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
 `sealab top` shows the realms and the tasks, and it reads the tokens of model calls from the telemetry service.
-The service counts the tokens of a call to a server whose realm holds the attribute `sealab.telemetry/facts`, as do the realms of a fragment ("A fragment"); for a service that you state yourself, give its realm and each realm above it the attribute with `attrs`.
+The service counts the tokens of a call to a server that the caller reaches by a bind (`docs/reference/telemetry.md`, "The Linker's spans").
 `services.sealab.telemetry.enable = false` leaves the service out, and `services.sealab.telemetry.image` names another build of its image.
 With the service left out, a realm that states `/telemetry/write` gets its binds only on a host that runs a telemetry service of its own: else the unit ends with an error, and with the refusal of that bind.
 On a host that runs a telemetry service that you installed by hand, turn the option off: the module's unit has the same name.
@@ -439,7 +439,7 @@ A service is a daemon in a realm, and the options state one with the members of 
 | `services."/PATH"` | A service of the root, with the local path `./REALM/NAME` that leads down to its daemon |
 | `realms.NAME` | A realm below the root |
 
-A realm has `bind`, `attrs`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
+A realm has `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
 A daemon has `image`, `network`, `devices`, `serve`, `args`, `env`, `workdir` and `cron`.
 
 A service is written as a path, as the commands take it: `/NAME` and `/NAME/NAME` are paths that a realm is given, and `./REALM/NAME` is a local path, to a name below the realm.
@@ -462,7 +462,6 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 ```
 
 A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent` and `ant`.
-The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry service counts the tokens of each call (`docs/reference/telemetry.md`, "The Linker's spans").
 `sealab realm new reef --bind /model/anthropic=/anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
@@ -661,8 +660,8 @@ On a machine with no network, each start of the Linker and the Runner waits abou
 - A call that still waits after ten seconds with no other call done ends the unit with an error, and its journal holds the Linker's refusal of each call that is left. A service with a path that leads nowhere ends so.
 
 - A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
-- A realm that the module made gets each stated word, each stated tether, each stated attribute and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
-- The journal of the unit names a difference in seven places, and the thing stays: the network of a daemon, the rules of a tether of the root, the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below, and the value of an attribute of a realm. It compares nothing else.
+- A realm that the module made gets each stated word, each stated tether and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
+- The journal of the unit names a difference in six places, and the thing stays: the network of a daemon, the rules of a tether of the root, the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below. It compares nothing else.
 - A realm of a stated name that the module did not make ends the unit with an error. The module keeps the id of each realm that it made in the directory `sealab-nix` of your state directory, by default `~/.local/state`.
 - An image of a stated name is replaced.
 - A switch removes no realm, no daemon and no volume. A realm that the description no longer states stays, with its daemons.

@@ -13,14 +13,12 @@ It combines eight things:
 | **Devices** | none, or those that its start names | those that its maker lends |
 | **Tethers** | all that they lead to, when its start names no network | those that its maker lends |
 | **Volumes** | each one, at `/vol/NAME` | those that its maker lends, whole or one directory, read-write or read-only |
-| **Attributes** | none: the Linker reads them | those that its maker lends |
 | **Limits** on memory, processes and CPU | a share, with everything else in the realm | a share, and a lower limit if its maker sets one |
 
 Services, images, networks, devices and volumes are *lent by name*.
 A tether is lent by its path, or by a prefix of it ("A realm's tethers").
-An attribute is lent by its key ("A realm's attributes").
 A maker lends only what the realm above has, and chooses the name that the new realm uses.
-At the top, the host lends: its services, its volumes, each attribute that the Linker knows, the words of images, networks and devices that it gave the root, and the tethers of the root.
+At the top, the host lends: its services, its volumes, the words of images, networks and devices that it gave the root, and the tethers of the root.
 
 Limits are *shared*.
 A realm's limit binds all its tasks and all the realms below it together.
@@ -39,7 +37,6 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
   A task is a program that runs in a realm, in a container.
   It holds the realm's services under the same paths, and has the network that its start names, or else the realm's tethers ("A task").
 - The root realm, the host's own socket, is the one exception: it holds every service of the host, each under its own service name, and the system's four services at `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume` ("The system's paths"), and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
-  It also holds each attribute that the Linker knows ("A realm's attributes").
 - The Linker serves each task that runs on a socket of its own.
 
 A realm and a daemon survive a reboot of the host, and a task does not: see "A reboot".
@@ -191,8 +188,8 @@ The format of a body, the format of an answer and a service's errors are that se
 
 ## Lending by name
 
-A realm holds services, images, networks, devices, volumes, attributes and tethers.
-A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which binds them in the members `bind`, `images`, `networks`, `devices`, `tethers`, `volumes` and `attrs`.
+A realm holds services, images, networks, devices, volumes and tethers.
+A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which binds them in the members `bind`, `images`, `networks`, `devices`, `tethers` and `volumes`.
 
 - The source of a realm is the realm that it is directly below: the host for a realm that the host makes, the realm that the caller is in for a realm that a task makes, and the realm `PARENT` for a realm `PARENT/NAME`.
 - A maker lends only what its source holds, or, for a volume, owns.
@@ -208,9 +205,10 @@ A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which bin
   A prefix of the tethers is the exception: a realm below that takes a prefix gains each tether that a `Bind` adds below it ("A realm's tethers").
 - A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward bind, a path of the realm that leads to a name that the realm or a realm below serves, or to a realm below, which is a set ("A change of a realm").
   The host makes it for the root, and gives the root its words with it.
-- The realm's record holds each bind, attribute, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
+- The realm's record holds each bind, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
   It holds each bind of the tethers in the same way.
-  For a realm whose source is a realm, a restore resolves each bind, image, network, device, tether and volume again against what the source restored, checks each attribute against it, and a realm for which one fails is held.
+  A record of an older Linker can hold the member `attrs`, and can bind the name `sealab.telemetry.facts` to itself: a restore ignores both, and writes nothing.
+  For a realm whose source is a realm, a restore resolves each bind, image, network, device, tether and volume again against what the source restored, and a realm for which one fails is held.
   For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and each bind of its tethers against the tethers of the root, and does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
 - A realm whose record names a task as its parent is held: no realm is below a task.
   A realm or a task whose record and the Runner differ on its parent, at a restore or at a later check of the Runner's list, is held.
@@ -310,7 +308,6 @@ The Linker refuses a set of binds that breaks one of these rules:
    A realm that is so already, as an earlier Linker could leave one, refuses no change of itself or of a realm above it for that.
 
 A part that starts with `sealab` is a part like any other, on either side.
-`sealab.telemetry.facts` under its own name is no service name, and stands for an attribute ("A realm's attributes").
 
 `/sys/realm/Bind` sets binds in a realm that the caller made, by the same checks, over the binds that the realm holds with the new ones, or, with `exact`, over the new ones alone.
 Each task in the realm reaches a new service at its next call, and so does each task that such a task ran: a task holds its realm's binds as the realm holds them now.
@@ -409,32 +406,6 @@ A path with a part below the endpoint that has not the form of a part of a path 
 
 When a local path meets a bind and ends at `unavailable` or `not_found`, `reason` names that bind and says that a local path reads no bind.
 When the right side of the first bind leads to nothing, `reason` names that right side.
-
-## A realm's attributes
-
-An attribute is a grant that no task calls: a key with a value, both strings.
-The key is the dotted name of its owner, a `/` and one word.
-The Linker reads attributes, and no service does.
-The one attribute is `sealab.telemetry/facts`, with the one value `enabled`: a daemon or a task of a realm that holds it states facts of the calls that it serves ("A call into a served name").
-
-The member `attrs` of `/sys/realm/New` and of `/sys/realm/Bind` is an object from each key to its value.
-A key of another form, a key that the Linker does not know and a value that it does not know get `invalid_argument`.
-A maker lends an attribute by its key, and only one that its own realm holds with the same value: one that it does not hold gets `not_found`.
-The root holds each attribute that the Linker knows.
-No realm sets an attribute on itself, and no bind of a service name lends one.
-A `Bind` without `exact` sets each attribute that it gives and leaves the others.
-With `exact`, the realm holds the attributes of the call alone.
-`Show` gives `attrs`: those of the realm that it describes, those of the caller's realm with no `realm`, and on the host with no `realm` those of the root.
-The member `realm` of `GET /` gives the attributes of a task's realm too.
-
-A realm gains an attribute at any time.
-It loses one only by a change that waits for its tasks and daemons, and a maker cannot lose one that a realm below holds ("A change of a realm").
-The record of a realm holds its `attrs`.
-A restore checks each against the realm above, and a realm for which one fails is held.
-
-`sealab.telemetry.facts` in `bind`, under its own name, is taken as the attribute, in a body, in a record and in a text for `realm apply`.
-No listing gives that name.
-A maker whose realm holds the attribute holds the name, and `Show` gives the attribute and not the name.
 
 ## The words of the root
 
@@ -815,11 +786,11 @@ These have no `given`:
 ## A change of a realm
 
 `/sys/realm/Bind` changes a realm in place.
-It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max` and `live_max`, and `attrs`, and the member `exact`.
+It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max` and `live_max`, and the member `exact`.
 It takes the member `unbind` too, alone or with `realm`, and "A removal from a realm" gives the rules of such a call.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 
-- A call whose result differs from the realm only in added binds, added attributes, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
+- A call whose result differs from the realm only in added binds, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
   A path is added when each path that the realm held keeps its text.
   A longer bind of a tether that takes a path from a shorter one adds no path, unless the text is the same.
   So is a call that gives a bind another source by which its path ends at the same server, or the same set, of the same realm: each path below the bind then leads where it led.
@@ -838,14 +809,14 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that it is a task of by its name. Nothing changes.
   A daemon with no task, as one that waits, does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
 - A realm below follows. The Linker resolves the binds, the images, the networks, the devices, the tethers and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
-  A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 rules of tethers, or an attribute that its source does not hold, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
+  A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 rules of tethers, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
   The record of a realm below holds its binds, the words of images, networks and devices, the paths of the tethers and the volume names of its source, and is not written.
   A change that makes a server of a set, above a path that a realm below holds, is refused in the same way, also a `Bind` with no `realm` that only replaces a bind.
   A set that gained a server with no change of a bind refuses no change.
   A change that moves a bind, or takes one away, is refused too when a path that a realm below holds leads to a server or a set before it, and to neither after it.
   A source can lend a path below a set that leads to neither: such a path refuses no change.
   A realm below that a `New` is making follows too.
-  A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether, a bind or an attribute that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse or holds the intent to remove, which refuses no change.
+  A realm directly below that is held does not follow. A change that takes away a volume, a word, a tether or a bind that it takes is refused with `invalid_argument`, but for a held realm whose record does not parse or holds the intent to remove, which refuses no change.
   A daemon or a task that is held keeps each word of an image, a network and a device that it names, but for one whose record says that the task ended, or holds the intent to remove, or does not parse, and for a task below a daemon or a task whose record is missing or does not parse.
   A held task keeps each tether that it started with too, with the same exceptions, while its realm gives the path with the text that the task started with.
   A call that changes the text of such a tether, and takes no tether away, is taken, and the held task keeps that path no more.
@@ -1326,7 +1297,7 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
 ## A reboot
 
 - A realm's record is on the disk, and it is what is true.
-  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its attributes, its limits, its images, its networks, its devices, its tethers, its volumes, the volumes that it owns, its environment and its working directory.
+  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its limits, its images, its networks, its devices, its tethers, its volumes, the volumes that it owns, its environment and its working directory.
   No task of it runs: each task comes back ended, as the last item says.
   A loss of power soon after the write of a record that did not sync can bring back the record before it, and the realm is then as that record says (`docs/reference/tasks.md`, "A reboot").
 - A realm ends by `/sys/realm/Remove`, or with the realm above it.
@@ -1426,9 +1397,9 @@ Five service names are read as five of the paths:
 - A realm that holds `/sys/realm` lets its tasks make realms below it, and see, bind and remove every realm below it, whichever of its tasks made it.
   A realm that holds `/sys/task` lets its tasks run tasks and see them.
 - Every endpoint of the task service needs a path of the caller that leads to it, and so does every endpoint of the realm service ("The system's paths"). A call of a service that the caller does not hold answers `not_found`, as for any service name that the caller does not hold.
-- A task asks about itself in `GET /`, whatever it holds: the member `realm` of the answer gives the name of the realm that it is in, from the host down, its own id, the limits that bind it, the names of the volumes that its realm owns and its realm's attributes.
-  Show with no realm gives a task its realm name, task id, effective limits, service names, attributes, volumes, the names of the volumes that its realm owns, images, networks, devices and tethers.
-  On the host, Show with no realm gives the root: its service names, its attributes, its words of images, networks and devices with their sources, its tethers, and the volumes that the host offers. `sealab realm show` with no NAME prints it.
+- A task asks about itself in `GET /`, whatever it holds: the member `realm` of the answer gives the name of the realm that it is in, from the host down, its own id, the limits that bind it, and the names of the volumes that its realm owns.
+  Show with no realm gives a task its realm name, task id, effective limits, service names, volumes, the names of the volumes that its realm owns, images, networks, devices and tethers.
+  On the host, Show with no realm gives the root: its service names, its words of images, networks and devices with their sources, its tethers, and the volumes that the host offers. `sealab realm show` with no NAME prints it.
 - `/sys/volume/New` makes a volume under the volume name, and answers as `Show` does.
   With `realm`, a realm that the caller made owns it.
   Without `realm`, on the host the volume is one that the host offers, and from a task the realm that the task is in owns it.
@@ -1496,7 +1467,7 @@ The description of an endpoint says which format the body and the answer have.
 The answer to `GET /` explains the realm in one request. It is a JSON object with these members:
 
 - `about`: prose that says how to call this socket. A client that knows only HTTP can go on from it.
-- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max`, `cpu_max` and `live_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none. `attrs` is an object from the key of each attribute of that realm to its value, absent when the realm has none ("A realm's attributes"). `processes_max`, `cpu_max` and `live_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
+- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max`, `cpu_max` and `live_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none. `processes_max`, `cpu_max` and `live_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
 - `services`: a list with one entry for each server that the realm reaches, under the path that reaches it, sorted by path, byte for byte.
   A server that takes each path below its name is one entry.
   A bind that leads to nothing gives an entry with an `error`.

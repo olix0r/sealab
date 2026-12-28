@@ -122,7 +122,6 @@ let
             ++ map (v: "--tether=${bound v}") realm.tethers
             ++ map (v: "--volume=${v}") realm.volumes
           )
-          ++ lib.mapAttrsToList (key: value: "--attr=${key}=${value}") realm.attrs
           ++ lib.mapAttrsToList (key: value: "--env=${key}=${value}") realm.env
           ++ lib.optional (realm.workdir != null) "--workdir=${realm.workdir}"
           ++ lib.optional (realm.memory != null) "--memory=${realm.memory}"
@@ -354,16 +353,12 @@ rec {
       message = "services.sealab.telemetry.image: the unit runs the image `localhost/sealab-svc-telemetry:dev`, and this package has another name.";
     }
     {
-      # A maker lends an attribute that it holds, and the root holds each.
-      assertion = lib.all (
-        { path, realm }:
-        let
-          above = lib.concatStringsSep "/" (lib.init (lib.splitString "/" path));
-          held = (lib.findFirst (r: r.path == above) { realm.attrs = realm.attrs; } stated).realm.attrs;
-        in
-        lib.all (key: (held.${key} or null) == realm.attrs.${key}) (lib.attrNames realm.attrs)
-      ) stated;
-      message = "services.sealab.realms: a realm states an attribute that the stated realm above it lacks.";
+      assertion = lib.all ({ realm, ... }: realm.attrs == null) stated;
+      message = "services.sealab.realms: the option `attrs` of a realm is gone, because a realm has no attributes. Remove it from: ${
+        lib.concatMapStringsSep ", " ({ path, ... }: path) (
+          lib.filter ({ realm, ... }: realm.attrs != null) stated
+        )
+      }.";
     }
   ];
 

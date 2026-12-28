@@ -595,7 +595,7 @@ func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.
 	// Show lists a served name with or without its record. A task's own Show
 	// gives this source, while the daemon is stopped, only for a kept one.
 	task := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a","image":"img"}`)))
-	if e := nameEntryOf(t, shown(t, task, ""), "e1"); e["source"] != NothingServes {
+	if e := nameEntryOf(t, callOK(t, task, realmSvc+"/Show", `{}`), "e1"); e["source"] != NothingServes {
 		t.Errorf("the task sees e1 as %v, want the source %q", e, NothingServes)
 	}
 }

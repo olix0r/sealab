@@ -1,5 +1,5 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
-// each bound to a service; a `Bind` adds names, attributes, images, networks,
+// each bound to a service; a `Bind` adds names, images, networks,
 // devices and tethers at any time, changes live_max at any time, and leads a
 // bind to the same end, a word to the same source, or a path of a tether to the
 // same text, by another way at any time. A name that is above or below one that the realm holds is an
@@ -183,8 +183,6 @@ type held struct {
 	// heldWords are what the realm holds by words, and its tethers. Like
 	// volumes, they are no names.
 	heldWords
-	// attrs are the realm's attributes: see knownAttrs. They are no names.
-	attrs map[string]string
 }
 
 // heldOf returns the current version of the held set of c, or nil for the root.
@@ -211,7 +209,7 @@ func (h *heldSet) load() *held { return h.p.Load() }
 
 // store replaces the names with bound, which it copies, and what the realm
 // holds by words and its tethers with w, which no one changes after, and the volumes with
-// volumes. The attributes stay.
+// volumes.
 func (h *heldSet) store(bound map[string]paths.Bind, w heldWords, volumes ...runner.Volume) {
 	bound = maps.Clone(bound)
 	if bound == nil {
@@ -222,18 +220,7 @@ func (h *heldSet) store(bound map[string]paths.Bind, w heldWords, volumes ...run
 	for i, name := range next.names {
 		next.shown[i] = "/" + name
 	}
-	if old := h.p.Load(); old != nil {
-		next.attrs = old.attrs
-	}
 	h.p.Store(next)
-}
-
-// withAttrs replaces the attributes with attrs, which it copies, and returns h.
-func (h *heldSet) withAttrs(attrs map[string]string) *heldSet {
-	next := *h.load()
-	next.attrs = maps.Clone(attrs)
-	h.p.Store(&next)
-	return h
 }
 
 // has reports whether the set holds name.

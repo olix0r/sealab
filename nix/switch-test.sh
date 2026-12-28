@@ -307,30 +307,11 @@ grep -q 'the daemon one of the realm svc has the network `inet`, and the descrip
 [ "$(tethers daemon-network "daemon svc one --network=inet --serve=one base")" = 0 ] || fail "daemon-network: the call with the same network failed" "$state/messages"
 [ ! -s "$state/messages" ] || fail "daemon-network: a message for the same network" "$state/messages"
 
-# A value of an attribute is not printed: the journal keeps what the unit
-# prints.
-case_of attr-differs '{}' '{"id":"r1","attrs":{"a/b":"MARKHELD"}}'
-[ "$(tethers attr-differs "realm svc --attr=a/b=MARKSTATED")" = 0 ] || fail "attr-differs: the call failed" "$state/messages"
-grep -q "the realm svc holds the attribute a/b with another value than the description states; it stays" "$state/messages" || fail "attr-differs: no message names the difference" "$state/messages"
-! grep -q MARK "$state/messages" || fail "attr-differs: a value is printed" "$state/messages"
-
-# A refusal of the Linker can quote the value of an attribute, so none is
-# printed for a call that gives one. The line keeps the code.
-quoted='attrs gives a/b="MARKSTATED", and its one value is enabled'
-case_of attr-new-refused '{}' ''
-printf '{"code":"invalid_argument","message":"%s"}' "${quoted//\"/\\\"}" > "$state/new.json"
-[ "$(tethers attr-new-refused "realm svc --image=base --attr=a/b=MARKSTATED")" = 1 ] || fail "attr-new-refused: the call did not fail" "$state/messages"
-grep -q "realm svc: .*invalid_argument" "$state/messages" || fail "attr-new-refused: no message gives the code" "$state/messages"
-! grep -q MARK "$state/messages" || fail "attr-new-refused: a value is printed" "$state/messages"
+# A refusal of a new realm is printed, and ends the call.
+case_of realm-new-refused '{}' ''
 echo '{"code":"not_found","message":"no image absent"}' > "$state/new.json"
-[ "$(tethers attr-new-refused "realm svc --image=absent")" = 1 ] || fail "attr-new-refused: the call with no attribute did not fail" "$state/messages"
-grep -q "no image absent" "$state/messages" || fail "attr-new-refused: a refusal with no attribute is not printed" "$state/messages"
-
-case_of attr-bind-refused '{}' '{"id":"r1"}'
-echo "sealab: invalid_argument: $quoted" > "$state/refusals"
-[ "$(tethers attr-bind-refused "realm svc --attr=a/b=MARKSTATED")" = 1 ] || fail "attr-bind-refused: the call did not fail" "$state/messages"
-grep -q "realm svc: .*a/b.*invalid_argument" "$state/messages" || fail "attr-bind-refused: no message gives the attribute and the code" "$state/messages"
-! grep -q MARK "$state/messages" || fail "attr-bind-refused: a value is printed" "$state/messages"
+[ "$(tethers realm-new-refused "realm svc --image=absent")" = 1 ] || fail "realm-new-refused: the call did not fail" "$state/messages"
+grep -q "no image absent" "$state/messages" || fail "realm-new-refused: no message gives the refusal" "$state/messages"
 
 # A step that failed ends the unit after all else. It can be a step after the
 # description, so the line says nothing of the order.

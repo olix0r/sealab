@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
-	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -35,7 +34,7 @@ func realmVerbs() []*verb {
 		"live-max":      "the flag is --live", "live_max": "the flag is --live",
 	}
 	// New and Bind take the same members.
-	memberFlags := map[string]kind{"bind": multiFlag, "attr": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag, "live": valueFlag}
+	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag, "live": valueFlag}
 	bindFlags := maps.Clone(memberFlags)
 	bindFlags["exact"] = boolFlag
 	newHints := map[string]string{"name": nameHint, "label": nameHint, "services": bindHint, "service": bindHint, "binds": bindHint}
@@ -66,7 +65,6 @@ type realmOut struct {
 	Name         string            `json:"name"`
 	Task         string            `json:"task"`
 	Services     []nameOut         `json:"services"`
-	Attrs        map[string]string `json:"attrs,omitempty"`
 	MemoryMax    uint64            `json:"memory_max,omitempty"`
 	ProcessesMax uint64            `json:"processes_max,omitempty"`
 	CPUMax       uint64            `json:"cpu_max,omitempty"`
@@ -295,22 +293,6 @@ func binds(flag, noun string, values []string) (map[string]string, error) {
 	return out, nil
 }
 
-// attrs reads the values of --attr: KEY=VALUE.
-func attrs(values []string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, v := range values {
-		key, value, _ := strings.Cut(v, "=")
-		if key == "" || value == "" {
-			return nil, usagef("--attr %q is not KEY=VALUE", v)
-		}
-		if _, dup := out[key]; dup {
-			return nil, usagef("--attr gives the key %s twice", key)
-		}
-		out[key] = value
-	}
-	return out, nil
-}
-
 var sizePattern = regexp.MustCompile(`^([0-9]+)([KkMmGgTt]?)$`)
 
 // parseSize reads the value of --memory: a number of bytes, or a number and
@@ -406,7 +388,6 @@ func realmNew(c *client, a *args) error {
 // how its tasks run, as the flags of both verbs and a realm's text give them.
 type members struct {
 	Bind         map[string]string `json:"bind,omitempty"`
-	Attrs        map[string]string `json:"attrs,omitempty"`
 	Images       map[string]string `json:"images,omitempty"`
 	Networks     map[string]string `json:"networks,omitempty"`
 	Devices      map[string]string `json:"devices,omitempty"`
@@ -422,7 +403,7 @@ type members struct {
 
 // empty reports whether no flag gave a member.
 func (m members) empty() bool {
-	return len(m.Bind) == 0 && len(m.Attrs) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Devices) == 0 && len(m.Tethers) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
+	return len(m.Bind) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Devices) == 0 && len(m.Tethers) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
 		m.MemoryMax == 0 && m.ProcessesMax == 0 && m.CPUMax == 0 && m.LiveMax == 0
 }
 
@@ -431,9 +412,6 @@ func parseMembers(a *args) (members, error) {
 	var m members
 	var err error
 	if m.Bind, err = binds("bind", "name", a.multi["bind"]); err != nil {
-		return m, err
-	}
-	if m.Attrs, err = attrs(a.multi["attr"]); err != nil {
 		return m, err
 	}
 	if m.Images, err = binds("image", "word", a.multi["image"]); err != nil {
@@ -505,9 +483,6 @@ func parentOf(name string) string {
 func (c *client) whyNotFound(err error, name string, bound map[string]string) error {
 	parent := parentOf(name)
 	var held []string
-	var attrs map[string]string
-	// The root holds each attribute, and GET / of it gives none.
-	root := false
 	if parent != "" {
 		var p realmOut
 		if _, perr := c.call(realmService, "Show", map[string]string{"realm": parent}, &p); perr != nil {
@@ -517,21 +492,13 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 			return err
 		}
 		held = namesOf(p.Services)
-		attrs = p.Attrs
 	} else {
 		r, rerr := c.here()
 		if rerr != nil {
 			return err
 		}
 		held = r.names()
-		if r.Realm == nil {
-			root = true
-		} else {
-			attrs = r.Realm.Attrs
-		}
 	}
-	// A holder of the attribute holds the old name, which no listing gives.
-	facts := root || attrs[linker.FactsAttr] != ""
 	// A source at, below or above a path of the holder can be one that it
 	// holds. A bind with no server yet is in no GET /, so Show gives the
 	// caller's own binds.
@@ -539,7 +506,7 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 	var missing []string
 	for _, n := range sortedNames(bound) {
 		// The Linker says what a local path lacks.
-		if !strings.HasPrefix(bound[n], "./") && !may.holds(bound[n]) && !(facts && bound[n] == linker.OldFactsName) {
+		if !strings.HasPrefix(bound[n], "./") && !may.holds(bound[n]) {
 			missing = append(missing, bound[n])
 		}
 	}
@@ -676,13 +643,6 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		fmt.Fprintf(&b, "tasks   %d running, %d ended\n", len(r.Tasks)-ended, ended)
 	}
 	field(&b, "owns", strings.Join(r.Owned, ", "))
-	if len(r.Attrs) > 0 {
-		var attrs []string
-		for _, key := range sortedNames(r.Attrs) {
-			attrs = append(attrs, key+"="+r.Attrs[key])
-		}
-		fmt.Fprintf(&b, "attrs   %s\n", strings.Join(attrs, ", "))
-	}
 	field(&b, "workdir", wordOf(r.Workdir))
 	b.WriteString("\n")
 	header := []string{"SERVICE", "PROTOCOL"}
@@ -924,7 +884,7 @@ func (c *client) showOwn() error {
 		}
 		return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, true, down) })
 	}
-	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, Attrs: r.Realm.Attrs, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, LiveMax: r.Realm.LiveMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Tethers: r.Tethers, Volumes: r.Volumes, Owned: r.Realm.Owned}
+	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, LiveMax: r.Realm.LiveMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Tethers: r.Tethers, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	for _, s := range r.Services {
 		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
 	}
@@ -949,7 +909,7 @@ func realmBind(c *client, a *args) error {
 		return err
 	}
 	if m.empty() && !exact {
-		return usagef("\"sealab realm bind\" needs at least one option: --bind, --attr, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus, --live or --exact")
+		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus, --live or --exact")
 	}
 	return c.eachRealm(names, func(name string) ([]byte, func(io.Writer) error, error) {
 		return c.bindRealm(name, m, exact)

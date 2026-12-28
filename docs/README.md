@@ -9,7 +9,7 @@
 | What the host needs, install, an agent on your files, install with Nix, update and uninstall | [reference/install.md](reference/install.md) |
 | The first hour with Nix: from no sealab to an agent of yours that uses it | [reference/nix-first-hour.md](reference/nix-first-hour.md) |
 | What sealab keeps on a host, where, and with what bounds | [reference/host.md](reference/host.md) |
-| Realms: their names, images, networks, devices, tethers, attributes, environment, changes, limits and their inside as a text | [reference/realms.md](reference/realms.md) |
+| Realms: their names, images, networks, devices, tethers, environment, changes, limits and their inside as a text | [reference/realms.md](reference/realms.md) |
 | Volumes | [reference/volumes.md](reference/volumes.md) |
 | Tasks: how they run, how they end, daemons, and a reboot | [reference/tasks.md](reference/tasks.md) |
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |
@@ -33,7 +33,7 @@ These words have a meaning of their own in the documents.
 |---|---|---|
 | root | The realm of the host itself. | [realm-contract.md](realm-contract.md) |
 | operator | The person who runs sealab on the host. | [agents.md](reference/agents.md) |
-| realm | A closed set of services, images, networks, devices, volumes, attributes and limits, with tethers, for work. | [realms.md](reference/realms.md) |
+| realm | A closed set of services, images, networks, devices, volumes and limits, with tethers, for work. | [realms.md](reference/realms.md) |
 | task | A program that runs in a realm, in a container. | [tasks.md](reference/tasks.md) |
 | daemon | A standing order to run a task, which the Linker starts again. | [tasks.md](reference/tasks.md) |
 | service | An API that a realm calls by a name that it holds. | [services.md](reference/services.md) |
@@ -44,7 +44,6 @@ These words have a meaning of their own in the documents.
 | word | What a realm calls an image, a network or a device. | [realms.md](reference/realms.md) |
 | rule | One line of the language of a tether. It starts with `in` or `out`, such as `out tls to api.example.com:443`. | [realms.md](reference/realms.md) |
 | tether | A path with a text of one or more rules for the network that a realm holds. The root states the text. A task whose start names no network has the realm's tethers. | [realms.md](reference/realms.md) |
-| attribute | A grant that a realm holds and no task calls: a key with a value. | [realms.md](reference/realms.md) |
 | volume | A directory on the host's disk that a realm has under a name. | [volumes.md](reference/volumes.md) |
 | maker | The host, or a task of a realm above that holds `/sys/realm`: only it binds, removes and runs in a realm. | [tasks.md](reference/tasks.md) |
 | harness | The program that runs a model as an agent, such as Claude Code. | [agents.md](reference/agents.md) |

@@ -20,11 +20,27 @@ The Linker still counts the calls itself.
 A realm can no longer call a server and refuse that server's numbers.
 A server can overstate the cost of its own callers, and of no other caller.
 
-When both ends of a bridge are on one host, a realm above both ends counts each call of the borrowed model twice (see `docs/reference/bridge.md`, "The tokens of a borrowed model").
+A realm has no attributes.
+`--attr`, the member `attrs` of `New`, `Bind`, `Show` and `GET /` of `/sys/realm`, the name `sealab.telemetry.facts` in `bind` and the NixOS option `attrs` of a realm are gone.
+
+The Linker reads the record of a realm that holds `attrs`, and ignores the member.
+`sealab realm apply`, also with `--check`, ignores the member `attrs` of a file, and prints one line that says so.
+
+When both ends of a bridge are on one host, a realm above both the task that calls the borrowed model and the task of the lending bridge counts each call twice, and so does the root (see `docs/reference/bridge.md`, "The tokens of a borrowed model").
 
 ### Do
 
+Remove each `attrs` from `services.sealab.realms` in a NixOS configuration: the evaluation fails while one is there.
 Restart the Linker after the install.
+
+### Stop using
+
+`--attr`, the member `attrs` and the name `sealab.telemetry.facts`.
+
+### Going back
+
+Install the older version, and restart the Linker.
+The older Linker reads the facts of a server only when the server's realm holds the attribute, so give it again: `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`.
 
 ## v0.1.0-rc.3, 2026-12-28
 

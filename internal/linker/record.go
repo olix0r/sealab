@@ -79,11 +79,6 @@ type record struct {
 	//
 	// A task has none: it holds the names of what it runs in.
 	Services boundNames `json:"services"`
-	// Attrs are a realm's attributes, as its maker gave them at New and at
-	// each Bind. A restore checks each against the realm above. A record can
-	// bind OldFactsName in Services in place of one: a restore takes it as the
-	// attribute and writes nothing.
-	Attrs map[string]string `json:"attrs,omitempty"`
 	// Own are a realm's inward names: each a name of the realm, bound to
 	// REALM/.../NAME: the names of realms, each directly below the one before,
 	// and a name that a daemon or a task of the last realm serves, or the name
@@ -444,6 +439,11 @@ func parseRecord(data []byte, id string) (record, error) {
 	}
 	return r, nil
 }
+
+// oldFactsName is a name that the record of an older Linker can bind to itself
+// in a realm. It names no service: a restore drops it. A restore that kept it
+// would hold a realm below whose source does not have it.
+const oldFactsName = "sealab.telemetry.facts"
 
 // restore rebuilds the realms and the tasks that the records hold, before the
 // Linker serves the root realm. Each is restored, parents first, when its
@@ -928,14 +928,10 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		return nil, "it cannot be restored", nil
 	}
 	if r.Services, err = r.readServices(served, l.heldSetOf(parent).has); err == nil {
-		r.Services, r.Attrs = TakeOldName(r.Services, r.Attrs)
+		if r.Services[oldFactsName] == oldFactsName {
+			delete(r.Services, oldFactsName)
+		}
 		err = r.Services.check()
-	}
-	if err == nil {
-		err = CheckAttrs(r.Attrs)
-	}
-	if err == nil && !lendsAttrs(heldOf(parent), r.Attrs) {
-		err = errAttrNotHeld
 	}
 	if err == nil {
 		err = checkRealmDepth(path.Depth())
@@ -965,7 +961,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 			l.log.Warn("the Runner did not make a realm again; it is restored with its record, and a Run in it makes it again", slog.String("realm", r.ID), slog.Any("error", err))
 		}
 	}
-	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, w, volumes...).withAttrs(r.Attrs).of(r.ID, l.heldSetOf(parent)), served: make(chan struct{})}
+	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, w, volumes...).of(r.ID, l.heldSetOf(parent)), served: make(chan struct{})}
 	// The check of the parent, the directory and the entry in l.realms are
 	// one step under l.mu. No call acts while the restore runs, but an end
 	// or a removal of the parent that the Linker makes itself walks
@@ -1006,7 +1002,6 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		slog.String("name", c.part),
 		slog.String("parent", parent.name()),
 		slog.Any("names", r.Services.logValue()),
-		slog.Any("attrs", r.Attrs),
 		slog.Uint64("memory_max", r.MemoryMax),
 		slog.Uint64("processes_max", r.ProcessesMax),
 		slog.Uint64("cpu_max", r.CPUMax),

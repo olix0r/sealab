@@ -332,7 +332,7 @@ var realmRefusals = []refusal{
 		"  sealab realm new [options] NAME\n"},
 	{[]string{"realm", "new", "x", "--name", "y"}, `invalid_argument: "--name" is not a flag of "sealab realm new"; the name is the argument NAME`,
 		"  sealab realm new [options] NAME\n"},
-	{[]string{"realm", "bind", "daftpunk"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --attr, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus, --live or --exact`,
+	{[]string{"realm", "bind", "daftpunk"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus, --live or --exact`,
 		"  sealab realm bind [options] [NAME]...\n"},
 	{[]string{"realm", "show", "a", "--realm", "b"}, `invalid_argument: NAME is "a" and --realm is "b"; name one realm`,
 		"  sealab realm show [options] [NAME]...\n"},

@@ -253,9 +253,6 @@ func (l *Linker) holdsLocal(c *child, to string) bool {
 // each path below a path that it holds, whether something is there or not. The
 // root holds each name of the host, and each path below one.
 func (l *Linker) holds(c *child, to string) bool {
-	if to == OldFactsName {
-		return lendsAttrs(heldOf(c), map[string]string{FactsAttr: enabled})
-	}
 	if isLocal(to) {
 		return l.holdsLocal(c, to)
 	}

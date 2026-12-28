@@ -235,7 +235,6 @@ type realmShow struct {
 	Networks []holdNetwork              `json:"networks"`
 	Tethers  []holdTether               `json:"tethers"`
 	Devices  []holdDevice               `json:"devices"`
-	Attrs    map[string]string          `json:"attrs"`
 	Env      map[string]json.RawMessage `json:"env"`
 	Daemons  []holdDaemon               `json:"daemons"`
 }

@@ -8,8 +8,7 @@
 # volume, a word and a service that is there stays as it is. A function
 # compares the source of a word of the root or of a realm directly below it,
 # of a volume of a directory and of a service from below, the rules of a
-# tether of the root, the value of an attribute, and the network of a daemon,
-# and says when it differs; it compares nothing else. A realm that
+# tether of the root, and the network of a daemon, and says when it differs; it compares nothing else. A realm that
 # is there and that this module did not make ends the unit with an error. An
 # image of a stated name is replaced by the stated build, and an image of
 # this module that it replaces is removed when no container uses it.
@@ -342,26 +341,21 @@ sealab_directory() {
 # which sealab_bind adds. The mark holds the id of a realm that this function
 # made. A realm that is there with another id is not this module's, and the
 # unit ends with an error: to add a word or a volume to it would give its tasks more than
-# its maker gave. A realm of this module gets each stated word, each
-# stated tether and each stated attribute that it lacks, which the Linker
-# takes while tasks run, and nothing else of it changes. A stated tether is
+# its maker gave. A realm of this module gets each stated word and each
+# stated tether that it lacks, which the Linker takes while tasks run, and
+# nothing else of it changes. A stated tether is
 # there when the realm holds it, or one below its path, because a path can be
 # a prefix.
 # The Linker says which word of the maker a word is from only for a realm
 # directly below the root, so the source of a word is compared there alone.
 sealab_realm() {
-  local path=$1 json id flag kind word source held refusal
+  local path=$1 json id flag kind word source held
   shift
   json=$(sealab_read realm show "$path")
   if [ -z "$json" ]; then
     # With `--json` a refusal is on standard output.
     json=$("$sealab" realm new "$@" "$path" --json) || {
-      # The journal keeps this line, and a refusal can quote the value of
-      # an attribute.
-      case " $* " in
-        *" --attr="*) echo "sealab: realm $path: the Linker refuses it with $("$sealabJq" -r .code <<<"$json"), and its message can quote the value of an attribute, so it is not printed: sealab realm new by hand prints it" >&2 ;;
-        *) echo "sealab: realm $path: $json" >&2 ;;
-      esac
+      echo "sealab: realm $path: $json" >&2
       return 1
     }
     id=$("$sealabJq" -er .id <<<"$json")
@@ -395,23 +389,6 @@ sealab_realm() {
         if ! "$sealabJq" -e --arg p "$word" \
           'any(.tethers[]?; .name == $p or (.name | startswith($p + "/")))' <<<"$json" >/dev/null; then
           "$sealab" realm bind "$flag" "$path" >/dev/null
-        fi
-        ;;
-      --attr=*)
-        word=${flag#--attr=}
-        source=${word#*=}
-        word=${word%%=*}
-        held=$("$sealabJq" -r --arg k "$word" '.attrs[$k] // empty' <<<"$json")
-        if [ -z "$held" ]; then
-          # A refusal can quote the value, so the line holds the code alone.
-          refusal=$("$sealab" realm bind "$flag" "$path" 2>&1 >/dev/null) || {
-            refusal=${refusal#sealab: }
-            echo "sealab: realm $path: the Linker refuses the attribute $word with ${refusal%%:*}, and its message can quote the value, so it is not printed: sealab realm bind by hand prints it" >&2
-            return 1
-          }
-        elif [ "$held" != "$source" ]; then
-          # The journal keeps this line, so it holds no value.
-          echo "sealab: the realm $path holds the attribute $word with another value than the description states; it stays" >&2
         fi
         ;;
       --volume=*)

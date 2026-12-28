@@ -136,8 +136,6 @@ Options:
                                     set, or below a served name; a local path
                                     reads no bind; --bind
                                     PATH is short for --bind PATH=PATH
-  --attr KEY=VALUE                  the new realm holds the attribute KEY with
-                                    VALUE, as the realm above does, or the root
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
                                     word WORD; --image WORD is short for --image
                                     WORD=WORD
@@ -237,19 +235,19 @@ The guide to work in a realm: sealab skill
 It prints each name that the realm holds, its protocol, and where it leads among
 the caller's own names. It also prints the realm's limits, memory, processor
 time, the volumes that it owns, its working directory, images, networks,
-devices, volumes and environment, its tethers, its attributes and the realms
-below it. It counts its own tasks, and lists each daemon and the tasks that have
-not ended. For a name that leads to no service of the host, SOURCE is "daemon
-NAME" or "task ID" for a served name, ./REALM/.../NAME for an inward name, a
+devices, volumes and environment, its tethers and the realms below it. It counts
+its own tasks, and lists each daemon and the tasks that have not ended. For a
+name that leads to no service of the host, SOURCE is "daemon NAME" or "task ID"
+for a served name, ./REALM/.../NAME for an inward name, a
 path from the realm, /REALM/.../NAME from above, a path that starts at the root,
 or in a task at the task's own realm, and "nothing serves it now" for a name
 that no live daemon or task serves. Several realms print one after another.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services and protocols, its images, its
-networks, its devices, its volumes, the volumes that it owns, its attributes and
-its tethers. On the host: the root, with its words and their sources, its
-tethers, names, attributes and offered volumes. A host name has the SOURCE "-".
+networks, its devices, its volumes, the volumes that it owns and its tethers.
+On the host: the root, with its words and their sources, its tethers, names and
+offered volumes. A host name has the SOURCE "-".
 
 Examples:
   sealab realm show team
@@ -268,8 +266,8 @@ Options:
 
 The realm is one that "sealab realm list" lists. Several realms take the change
 in order: one keeps it when a later one fails. --exact takes one NAME. Each
-option sets what it names. A change that adds names, images, networks, devices,
-attributes and tethers is taken at any time, but for a name above or below
+option sets what it names. A change that adds names, images, networks, devices
+and tethers is taken at any time, but for a name above or below
 another one of the realm. So is one that leads a bind to the same server or
 set by another SOURCE, or a word to the same thing of the host. So is a change
 of --live. Any other is refused while a task runs, at or below the realm, or
@@ -314,8 +312,6 @@ Options:
                                     PATH=PATH. A bind above or below another
                                     bind of the realm changes where a path
                                     leads, and waits as another change does
-  --attr KEY=VALUE                  the realm holds the attribute KEY with
-                                    VALUE, which the realm above holds too
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
                                     word WORD; --image WORD is short for
                                     --image WORD=WORD. For the root, SOURCE is

@@ -32,6 +32,8 @@ type realmText struct {
 	// Bind are the realm's inward names, each with its path.
 	Bind   map[string]string      `json:"bind,omitempty"`
 	Realms map[string]statedRealm `json:"realms,omitempty"`
+	// droppedAttrs says that a realm of the text had the member attrs.
+	droppedAttrs bool
 }
 
 // statedRealm is a realm directly below the realm of a text.
@@ -74,6 +76,7 @@ func parseText(data []byte) (*realmText, error) {
 	if err := bindObjects(top); err != nil {
 		return nil, err
 	}
+	dropped := dropAttrs(top)
 	if err := fit("", top, reflect.TypeFor[realmText]()); err != nil {
 		return nil, err
 	}
@@ -85,15 +88,28 @@ func parseText(data []byte) (*realmText, error) {
 	if err := json.Unmarshal(b, &t); err != nil {
 		return nil, err
 	}
-	// A text that binds the old name of an attribute states the attribute.
-	for name, r := range t.Realms {
-		r.Bind, r.Attrs = linker.TakeOldName(r.Bind, r.Attrs)
-		t.Realms[name] = r
-	}
+	t.droppedAttrs = dropped
 	if err := t.check(); err != nil {
 		return &t, err
 	}
 	return &t, t.paths()
+}
+
+// dropAttrs takes the member attrs out of each realm of the text top, and
+// reports whether there was one. A text of an older sealab has it, and a realm
+// has no attributes: apply reads the rest of such a text.
+func dropAttrs(top map[string]any) bool {
+	realms, _ := top["realms"].(map[string]any)
+	dropped := false
+	for _, r := range realms {
+		if members, ok := r.(map[string]any); ok {
+			if _, has := members["attrs"]; has {
+				delete(members, "attrs")
+				dropped = true
+			}
+		}
+	}
+	return dropped
 }
 
 // isLocal reports whether the right side of a bind is a local path.
@@ -356,7 +372,7 @@ func fit(place string, v any, t reflect.Type) error {
 		}
 		fields := map[string]reflect.Type{}
 		for _, f := range reflect.VisibleFields(t) {
-			if !f.Anonymous {
+			if !f.Anonymous && f.IsExported() {
 				name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 				fields[name] = f.Type
 			}

@@ -38,7 +38,7 @@ type CheckConfig struct {
 // Check returns the error with which a start of the Linker over what cfg names
 // fails, or nil when it starts. It runs the code of the start that reads, and
 // it writes nothing, makes no directory, opens no socket and asks no Runner.
-// The error names no value of a variable, an attribute or an argument: a
+// The error names no value of a variable or an argument: a
 // record that does not parse, whose decoder's error can quote one, is held and
 // fails no start.
 //
