@@ -304,9 +304,34 @@ fn signal(pid: libc::pid_t, signal: libc::c_int) {
 
 /// The tether exited with `status`, said nothing, and left it in `--exit-dir`.
 fn exited(test: &Test, status: i32) {
+    exited_saying(test, status, "");
+}
+
+/// The same after the end of the caller's connection while the task ran, of
+/// which the tether says one line.
+fn exited_left(test: &Test, status: i32) {
+    exited_saying(test, status, "sealab: the call ended; the task is stopped\n");
+}
+
+fn exited_saying(test: &Test, status: i32, said: &str) {
+    exited_saying_one_of(test, status, &[said]);
+}
+
+/// The same when the task may end before or after the caller leaves: the line
+/// of the end of the call comes only in the second case.
+fn exited_with_or_without_the_line(test: &Test, status: i32) {
+    exited_saying_one_of(
+        test,
+        status,
+        &["", "sealab: the call ended; the task is stopped\n"],
+    );
+}
+
+fn exited_saying_one_of(test: &Test, status: i32, said: &[&str]) {
     let end = ended(test);
     assert_eq!(end.code(), Some(status), "{end}: {}", test.text("journal"));
-    assert_eq!(test.text("journal"), "");
+    let journal = test.text("journal");
+    assert!(said.contains(&journal.as_str()), "the journal says {journal:?}");
     let files: Vec<_> = fs::read_dir(test.path("exits"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
@@ -1305,7 +1330,7 @@ fn the_end_of_the_connection_stops_the_task_and_is_no_fault() {
     test.holds("stdout", b"up\nterm\n");
     std::thread::sleep(Duration::from_millis(100));
     File::create(test.path("go")).unwrap();
-    exited(&test, 9);
+    exited_left(&test, 9);
     // One SIGTERM, and the bytes after it.
     assert_eq!(test.text("stdout"), "up\nterm\ngot 1\n");
 }
@@ -1321,7 +1346,9 @@ fn a_full_receiver_that_leaves_holds_back_no_byte_of_the_files() {
     seat.started(&test);
     std::thread::sleep(Duration::from_millis(200));
     drop(linker);
-    exited(&test, 5);
+    // Whether `cat` has ended when the caller leaves depends on the size of
+    // its pipe, which differs between builds of coreutils.
+    exited_with_or_without_the_line(&test, 5);
     assert!(test.read("stdout") == input, "the file differs");
 }
 
@@ -1337,7 +1364,7 @@ fn a_task_that_ignores_the_stop_is_killed_10_seconds_after_the_connection() {
     assert_eq!(linker.frame(), Some((1, b"up\n".to_vec())));
     let start = Instant::now();
     drop(linker);
-    exited(&test, 128 + libc::SIGKILL);
+    exited_left(&test, 128 + libc::SIGKILL);
     let took = start.elapsed();
     assert!(took >= Duration::from_secs(10), "{took:?}");
     assert!(took < Duration::from_secs(15), "{took:?}");
@@ -1436,7 +1463,7 @@ fn a_frame_that_the_tether_cannot_read_ends_the_connection() {
         test.holds("stdout", b"up\nterm\n");
         assert_eq!(linker.all().ended, [false, false]);
         File::create(test.path("go")).unwrap();
-        exited(&test, 9);
+        exited_left(&test, 9);
     }
 }
 
@@ -1479,7 +1506,7 @@ fn input_that_the_task_does_not_read_holds_back_no_output_and_hides_no_hangup() 
     }
     assert!(got == input, "standard output differs");
     drop(linker);
-    exited(&test, 7);
+    exited_left(&test, 7);
 }
 
 /// A task that closes its standard input gets the rest of it dropped.
@@ -1517,4 +1544,48 @@ fn a_lost_network_under_a_full_receiver_leaves_the_bytes_in_the_files() {
     File::create(test.path("up.go")).unwrap();
     killed(&test, "the network of this task ended");
     assert!(test.read("stdout") == input, "the file differs");
+}
+
+/// The row stands in all the room of the line, with zeros after it, and `exe`
+/// is the binary. The runtime holds the start, so the tether is not yet
+/// confined, and its `exe` can be read.
+#[cfg(debug_assertions)]
+#[test]
+fn the_tether_shows_its_row_in_place_of_its_line() {
+    let long = "x".repeat(200);
+    let cases = [
+        (Some("sealab/arb driver"), "sealab-tether sealab/arb driver"),
+        (None, "sealab-tether"),
+        (Some(long.as_str()), "sealab-tether"),
+        (Some("a\nb"), "sealab-tether"),
+    ];
+    for (n, (text, row)) in cases.into_iter().enumerate() {
+        for network in [false, true] {
+            let test = Test::new(&format!("row-{n}-{network}"));
+            test.task("true");
+            fs::write(test.path("before"), GO).unwrap();
+            let mut command = match network {
+                true => test.network(&up()),
+                false => test.command(&test.line()),
+            };
+            match text {
+                Some(text) => command.env("SEALAB_TETHER_FOR", text),
+                None => command.env_remove("SEALAB_TETHER_FOR"),
+            };
+            let seat = seat(command);
+            until(|| test.path("argv").exists(), || test.text("journal"));
+            let proc = PathBuf::from(format!("/proc/{}", tether(&test)));
+            let line = fs::read(proc.join("cmdline")).unwrap();
+            let exe = fs::read_link(proc.join("exe")).unwrap();
+            File::create(test.path("go")).unwrap();
+            seat.started(&test);
+            exited(&test, 0);
+            let shown = line.split(|byte| *byte == 0).next().unwrap();
+            assert_eq!(String::from_utf8_lossy(shown), row, "{text:?} {network}");
+            let rest = &line[row.len()..];
+            assert!(rest.len() > 100 && rest.iter().all(|byte| *byte == 0));
+            let binary = fs::canonicalize(env!("CARGO_BIN_EXE_sealab-tether")).unwrap();
+            assert_eq!(exe, binary);
+        }
+    }
 }

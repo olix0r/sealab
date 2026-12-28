@@ -343,6 +343,9 @@ pub fn main(args: &[OsString]) -> i32 {
             return USAGE;
         }
     };
+    // Each argument is read, and no thread runs yet.
+    let network = format!("network: {}", up.plan.set);
+    processes::show_row(Some(network.trim_end()));
     // Root of the container's user namespace owns the island. Root that is
     // root above too can be root of the host, and a process of sealab-tether that is
     // captured then has the host's uid 0.

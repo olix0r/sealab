@@ -605,6 +605,9 @@ fn hold(
                 if (streams.stop || lost) && !stopped {
                     sys::kill(task, sys::SIGTERM);
                     stopped = true;
+                    if !streams.stop {
+                        say("the call ended; the task is stopped");
+                    }
                 }
                 if lost && !killed {
                     let at = *kill_at.get_or_insert_with(|| Instant::now() + LEFT_WAIT);
@@ -687,6 +690,8 @@ fn hold(
 /// The tether in the monitor's seat. `args` is the whole line.
 pub fn main(args: &[OsString]) -> i32 {
     let line = parse(args).unwrap_or_else(|what| fail(&what));
+    // Each argument is read, and no thread runs yet.
+    processes::show_row(None);
     let (ready, sync) = pipes().unwrap_or_else(|what| fail(&what));
     let mut sync = File::from(sync);
     // podman sends one byte when it has placed this process. Then the first

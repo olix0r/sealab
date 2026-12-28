@@ -187,7 +187,7 @@ PY
 # Standard input is /dev/null, so no process of the run inherits a socket.
 island() {
     name=$1
-    sh "$HERE/run.sh" --allow "$3" --facts "$WORK/$name.facts" -- \
+    SEALAB_TETHER_FOR="$WORK/$name" sh "$HERE/run.sh" --allow "$3" --facts "$WORK/$name.facts" -- \
         podman run --rm --name "tethertry3-$name-$$" "$IMAGE" \
         python3 -c "$PROBE" "$2" "$PORT" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
@@ -216,20 +216,17 @@ check "mover: the close of the transfer counts 1073741824 bytes down, and no res
     sh -c "grep '\"ev\":\"close\"' '$WORK/big.facts' | grep '\"down\":1073741824' | grep -vq '\"reset\"'"
 
 # pid_of_run NAME: the pid of the `sealab-tether up` of a run. It is the parent of the
-# four processes, and the file of its facts tells it from another one.
+# four processes, and `island` gives it a text of SEALAB_TETHER_FOR that each row has.
 pid_of_run() {
-    for pid in $(pgrep -f ' mover confine '); do
-        parent=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-        if { tr '\0' ' ' <"/proc/${parent:-0}/cmdline"; } 2>/dev/null | grep -qF "$WORK/$1.facts"; then
-            echo "$parent"
-            return
-        fi
+    for pid in $(pgrep -f "^sealab-tether $WORK/$1: mover\$"); do
+        ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '
+        return
     done
 }
 
 # pid_of RUN WHO: the pid of one process of a run.
 pid_of() {
-    [ -n "$1" ] && pgrep -P "$1" -f " $2 confine " | head -n 1
+    [ -n "$1" ] && pgrep -P "$1" -f ": $2\$" | head -n 1
 }
 
 # wait_for_open NAME: waits until the opener of the run has written an open.

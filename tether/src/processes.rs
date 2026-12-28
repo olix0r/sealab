@@ -280,33 +280,45 @@ const TETHER_FOR: &str = "SEALAB_TETHER_FOR";
 /// The most bytes of the text of `TETHER_FOR`.
 const TEXT_MOST: usize = 128;
 
-/// The `argv[0]` of each of the four processes, with the text of `TETHER_FOR`.
-/// Anybody can set that variable, so a text that is not printable ASCII of
-/// `TEXT_MOST` bytes at most is left out. No code reads `argv[0]`.
-fn title(text: Option<&OsStr>) -> String {
+/// The row of one process in a process list: the text of `TETHER_FOR`, then the
+/// part of the tether that the process is. The seat has no part. Anybody can set
+/// that variable, so a text that is not printable ASCII of `TEXT_MOST` bytes at
+/// most is left out. No code reads a row.
+fn row(text: Option<&OsStr>, part: Option<&str>) -> String {
     let shown = text.and_then(OsStr::to_str).filter(|text| {
         !text.is_empty()
             && text.len() <= TEXT_MOST
             && text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
     });
-    match shown {
-        Some(text) => format!("sealab-tether {text}:"),
-        None => "sealab-tether".to_string(),
+    let mut row = "sealab-tether".to_string();
+    if let Some(text) = shown {
+        row = format!("{row} {text}");
     }
+    if let Some(part) = part {
+        row = format!("{row}: {part}");
+    }
+    row
+}
+
+/// Shows the row of this process in place of its arguments, as `sys::set_row`
+/// says.
+pub fn show_row(part: Option<&str>) {
+    sys::set_row(row(std::env::var_os(TETHER_FOR).as_deref(), part).as_bytes());
 }
 
 /// Starts one process with its descriptors. The numbers follow `args` on its
 /// command line, after the word that says whether it confines itself.
 fn process(name: &str, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
-    let title = title(std::env::var_os(TETHER_FOR).as_deref());
-    process_of(&std::env::current_exe()?, &title, name, args, fds)
+    let text = std::env::var_os(TETHER_FOR);
+    process_of(&std::env::current_exe()?, text.as_deref(), name, args, fds)
 }
 
-/// Starts `program` as one process of sealab-tether, with `title` as its
-/// `argv[0]`.
+/// Starts `program` as one process of sealab-tether. Its `argv[0]` is its row,
+/// with the text of `TETHER_FOR`: the process shows it in place of its
+/// arguments.
 fn process_of(
     program: &Path,
-    title: &str,
+    text: Option<&OsStr>,
     name: &str,
     args: &[String],
     fds: &[&OwnedFd],
@@ -322,7 +334,7 @@ fn process_of(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .arg0(title)
+        .arg0(row(text, Some(name)))
         .arg(name)
         .arg(CONFINE)
         .args(args)
@@ -761,7 +773,7 @@ pub mod tests {
             // Another test forks at this moment, and its child holds the
             // new file open for a moment: the kernel then refuses to run it.
             let mut child = loop {
-                match process_of(&program, "sealab-tether", name, &[], &[]) {
+                match process_of(&program, None, name, &[], &[]) {
                     Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
                         thread::sleep(Duration::from_millis(10));
                     }
@@ -793,32 +805,42 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The `argv[0]` of a process that `process_of` starts with the text of
-    /// `TETHER_FOR`. The program is the shell, which writes lines until its
-    /// pipe is full or closed. A first byte says that it runs, so its command
-    /// line is there to read.
+    /// The row that `process_of` gives a process as its `argv[0]`, with the
+    /// text of `TETHER_FOR`, without the name of the process. The program is the
+    /// shell, so the name is the script that it runs, which writes lines until
+    /// its pipe is full or closed. A first byte says that it runs, so its
+    /// command line is there to read.
     fn argv0(text: Option<&str>) -> String {
         let script = format!("sealab-tether-test-{}-argv0", std::process::id());
         let script = std::env::temp_dir().join(script);
         std::fs::write(&script, "while echo >&2; do :; done\n").unwrap();
-        let title = title(text.map(OsStr::new));
         let name = script.to_str().unwrap();
-        let mut child = process_of(Path::new("/bin/sh"), &title, name, &[], &[]).unwrap();
+        let mut child = process_of(
+            Path::new("/bin/sh"),
+            text.map(OsStr::new),
+            name,
+            &[],
+            &[],
+        )
+        .unwrap();
         let mut said = child.stderr.take().unwrap();
         said.read_exact(&mut [0]).unwrap();
         let line = std::fs::read(format!("/proc/{}/cmdline", child.id())).unwrap();
         let _ = child.kill();
         let _ = child.wait();
-        let _ = std::fs::remove_file(script);
         let first = line.split(|byte| *byte == 0).next().unwrap();
-        String::from_utf8(first.to_vec()).unwrap()
+        let first = String::from_utf8(first.to_vec()).unwrap();
+        let row = first.strip_suffix(&format!(": {name}"));
+        let row = row.unwrap_or_else(|| panic!("no name in {first:?}"));
+        let _ = std::fs::remove_file(&script);
+        row.to_string()
     }
 
     #[test]
     fn the_command_line_of_a_process_says_what_it_serves() {
         let long = "x".repeat(TEXT_MOST);
         for text in ["svc/git git", "a \"b\" 'c' \\d 100% %h $e", long.as_str()] {
-            assert_eq!(argv0(Some(text)), format!("sealab-tether {text}:"));
+            assert_eq!(argv0(Some(text)), format!("sealab-tether {text}"));
         }
         // With no text, or one that is not printable and short, the name alone.
         let longer = "x".repeat(TEXT_MOST + 1);

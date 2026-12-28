@@ -441,7 +441,7 @@ island() {
     set=$2
     shift 2
     # shellcheck disable=SC2086
-    sh "$HERE/run.sh" --allow "$set" --facts "$WORK/$name.facts" -- \
+    SEALAB_TETHER_FOR="$WORK/$name" sh "$HERE/run.sh" --allow "$set" --facts "$WORK/$name.facts" -- \
         podman run --rm $OPTIONS --name "tethertry45-$name-$$" "$IMAGE" \
         python3 -c "$PROBE" "$@" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
@@ -519,14 +519,11 @@ claims_again() {
 }
 
 # pid_of_run NAME: the pid of the `sealab-tether up` of a run. It is the parent of the
-# four processes, and the file of its facts tells it from another one.
+# four processes, and `island` gives it a text of SEALAB_TETHER_FOR that each row has.
 pid_of_run() {
-    for pid in $(pgrep -f ' mover confine '); do
-        parent=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-        if { tr '\0' ' ' <"/proc/${parent:-0}/cmdline"; } 2>/dev/null | grep -qF "$WORK/$1.facts"; then
-            echo "$parent"
-            return
-        fi
+    for pid in $(pgrep -f "^sealab-tether $WORK/$1: mover\$"); do
+        ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '
+        return
     done
 }
 
@@ -718,7 +715,7 @@ flows_counted() {
 # a rate: 100 at once, then 20 each second, and a fact counts the rest.
 if starts load "in tcp $CLAIM from host; out udp to host:$PORT; out tls to public:443" load "$CLAIM" "$PORT"; then
     RUN=$(pid_of_run load)
-    MOVER=$(pgrep -P "${RUN:-0}" -f ' mover confine ' | head -n 1)
+    MOVER=$(pgrep -P "${RUN:-0}" -f ': mover$' | head -n 1)
     at_start=$(sockets_of "$MOVER")
     client load-go tcp 127.0.0.1 "$CLAIM" go
     WHY="the client gave \"$(gave load-go)\"; the echo heard $(heard 'quiet-[0-9]*'); sealab-tether said: $(said load)"

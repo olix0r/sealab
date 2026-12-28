@@ -56,6 +56,7 @@ The caller says the rest in variables, which podman passes on to the tether and 
 | `SEALAB_TETHER_AT` | the file of the network |
 | `SEALAB_TETHER_FACTS`, `SEALAB_TETHER_FACTS_KEEP` | the file of the facts and its bound, with the rules of the file of standard error |
 | `SEALAB_TETHER_CALLER` | the unix stream socket of the caller of an attached task: see "The caller of an attached task" |
+| `SEALAB_TETHER_FOR` | what the tether serves, for its rows in a process list: see "The processes" |
 
 The first three rows are needed.
 A bound is a whole number of bytes from 4096 to 1073741824.
@@ -148,7 +149,7 @@ The end:
 
 - The task's end: the tether sends what it has read and the two empty frames, and ends then. It waits for a full receiver with no bound.
 - A SIGTERM to the tether goes on to the task, and the tether goes on sending. From 2 seconds after the task's end it drops the connection, with what the receiver has not taken.
-- The connection can end before the task: the caller closes it or writes no more, a send fails, or a frame cannot be read, which is a kind other than 5 or a length above 1 MiB. The tether then drops the frames that it has not sent, and writes on into the two files. It is no fault. The tether sends SIGTERM to the task, once, and SIGKILL when the task still lives 10 seconds later, since process 1 of a task ignores a SIGTERM that it has no handler for. The task's standard input stays open, unless the empty frame has come: an end of it would tell the task that its input is whole.
+- The connection can end before the task: the caller closes it or writes no more, a send fails, or a frame cannot be read, which is a kind other than 5 or a length above 1 MiB. The tether then drops the frames that it has not sent, and writes on into the two files. It is no fault. The tether sends SIGTERM to the task, once, and SIGKILL when the task still lives 10 seconds later, since process 1 of a task ignores a SIGTERM that it has no handler for. With that SIGTERM it writes the line `sealab: the call ended; the task is stopped` on its standard error, unless a SIGTERM to the tether asks for the stop too. The task's standard input stays open, unless the empty frame has come: an end of it would tell the task that its input is whole.
 - A failed start, and a fault, end the connection at any point of the frames. Both empty frames can come before that end: they say that both streams have ended, and not that the task started or ended well.
 
 ## What `up` does
@@ -373,9 +374,24 @@ Each process confines itself after its setup and before it reads its first input
 - a seccomp allow list. Each other call kills the process, and the kernel logs the kill: look for `type=SECCOMP` in the audit log, or for `audit:` in `dmesg`, with the number of the call.
 
 Each process starts with an empty environment. The gate alone gets `PATH`, for `ip` and `nft`.
-The `argv[0]` of each process is `sealab-tether`, which a process list shows.
-A supervisor says in the variable `SEALAB_TETHER_FOR` of `up` what the island serves, and `argv[0]` is then `sealab-tether TEXT:`.
-`up` takes a text of printable ASCII of at most 128 bytes, and no other.
+A process list shows one short row for each process of the tether, in the place of its arguments.
+A supervisor says in the variable `SEALAB_TETHER_FOR`, of the seat or of `up`, what the island serves.
+With the text `sealab/arb driver` and one rule, the rows are these:
+
+```
+sealab-tether sealab/arb driver
+sealab-tether sealab/arb driver: network: out tls to index.crates.io:443
+sealab-tether sealab/arb driver: gate
+sealab-tether sealab/arb driver: opener
+sealab-tether sealab/arb driver: resolver
+sealab-tether sealab/arb driver: mover
+```
+
+The first is that of the seat, the process that podman starts as its monitor, and the second is that of `up`, which alone shows the rules.
+With no text, the seat's row is `sealab-tether`, and each other row is `sealab-tether: PART`, such as `sealab-tether: gate`.
+A text that is not printable ASCII of at most 128 bytes is left out.
+A row that is longer than the arguments of its process is cut to them.
+A row is for a reader, and `/proc/PID/exe` still names the binary.
 Standard input and standard output of each process are `/dev/null`, and standard error is a pipe to `sealab-tether`.
 `sealab-tether` copies each line of that pipe to its own standard error, with `sealab-tether NAME: ` before it and each byte outside printable ASCII as `\xNN`. It copies at most 512 bytes of a line and 100 lines of a process, and writes how many it left out.
 No process holds a descriptor of the caller but the file of `--facts` and the claimed sockets, which the opener holds.

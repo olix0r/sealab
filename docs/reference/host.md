@@ -48,6 +48,11 @@ The Runner makes both files first, empty.
 When the network ends while the task runs, the task's log says `sealab: the network of this task ended, so the task ends`, and the task is `failed` with the reason `tether`.
 A network that does not start fails the start of the task.
 
+A process list, such as that of `ps`, shows one short row for each process of a task's `sealab-tether`.
+The unit's main process shows `sealab-tether TEXT`, `sealab-tether up` shows `sealab-tether TEXT: network: ` and then the rules, and the four processes below it show `sealab-tether TEXT: gate`, and `opener`, `resolver` and `mover` in place of `gate`.
+TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
+A task with no tether has no TEXT, and its row is `sealab-tether`.
+
 ## An attached task
 
 A task of `task run` without `--detach` has the unit of any task, with one variable more, `SEALAB_TETHER_CALLER`.
@@ -57,6 +62,7 @@ The Linker makes the socket before it asks the Runner for the start, takes one c
 It writes each part of a stream to its file first, and then sends it to the Linker, and it takes the task's standard input from there.
 No byte of the task passes through the Runner, so a restart of the Runner ends no attached task.
 When the connection ends before the task, as at a restart of the Linker, the task gets SIGTERM, and `sealab-tether` writes on into the files.
+The task's log then says `sealab: the call ended; the task is stopped`.
 A task that still runs 10 seconds after that SIGTERM gets SIGKILL from its `sealab-tether`.
 
 ## A task that an earlier Runner started
@@ -75,7 +81,6 @@ The files that `sealab-tether` writes belong to the host user.
 
 ## The files of a task's tethers
 
-A process list shows each of the four processes that `sealab-tether up` starts for a task's network as `sealab-tether TEXT:`, where TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
 `sealab-tether` makes the task's network namespace at `tethers.d/ID`, in the directory of the kept output, with a second file `ID.lock` beside it.
 `Output` of `tether` reads `<id>.facts` as it reads the log.
 A removal of the task removes the files, and the Runner removes each file of tethers whose task is gone, as it does for the kept output.

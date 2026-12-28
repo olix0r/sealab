@@ -158,6 +158,6 @@ pkgs.testers.runNixOSTest {
 
     with subtest("nothing is left"):
         host.succeed(f"test ! -e {DIR}/island -a ! -e {DIR}/island.lock")
-        host.fail("pgrep -f 'sealab-tether up'")
+        host.fail("pgrep -f '^sealab-tether.*: network:'")
   '';
 }

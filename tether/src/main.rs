@@ -44,6 +44,7 @@ mod wire;
 use allow::Set;
 use std::ffi::OsString;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::process::exit;
 
 const USAGE: &str = "\
@@ -162,6 +163,11 @@ fn main() {
                     exit(processes::USAGE);
                 }
             };
+            // The process has copies of its arguments, and no thread yet. Its
+            // `argv[0]` is its row, as `up` made it.
+            if let Some(row) = std::env::args_os().next() {
+                sys::set_row(row.as_bytes());
+            }
             let ended = match command {
                 "gate" => gate::main(texts, confined),
                 "opener" => opener::main(texts, confined),

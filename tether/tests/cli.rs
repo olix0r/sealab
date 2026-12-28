@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::os::fd::OwnedFd;
+use std::os::unix::process::CommandExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -385,8 +386,19 @@ fn up_in(tag: &str, args: &[&str], prepare: impl FnOnce(&Path)) -> (Output, Path
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("island");
     prepare(&path);
-    let out = tether(&[&["up", "--at", path.to_str().unwrap()][..], args].concat());
+    let out = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
+        .args(["up", "--at", path.to_str().unwrap()])
+        .args(args)
+        .env("SEALAB_TETHER_FOR", served(tag))
+        .output()
+        .unwrap();
     (out, path)
+}
+
+/// A text of `SEALAB_TETHER_FOR` for the `up` of one test. Each of its
+/// processes has it in its row, so a process that is left shows it.
+fn served(tag: &str) -> String {
+    format!("cli-{tag}-{}", std::process::id())
 }
 
 #[test]
@@ -458,11 +470,11 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
     // after the start of the four. The port is not one that this test held:
     // a child that another test forks holds a closed listener for a moment.
     let first = 20_000 + std::process::id() as u16 % 10_000;
-    let (port, claim, out, path) = (first..first + 20)
+    let (port, out, path) = (first..first + 20)
         .find_map(|port| {
             let claim = format!("in tcp {port} from host");
             let (out, path) = up_in("gate", &["--allow", &claim], |_| {});
-            (!stderr(&out).contains("is in use")).then_some((port, claim, out, path))
+            (!stderr(&out).contains("is in use")).then_some((port, out, path))
         })
         .expect("no port is free");
     let said = stderr(&out);
@@ -476,10 +488,7 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
     for process in std::fs::read_dir("/proc").unwrap().flatten() {
         let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();
         let line = String::from_utf8_lossy(&line).into_owned();
-        assert!(
-            !(line.contains("confine") && line.contains(&claim)),
-            "{line}"
-        );
+        assert!(!line.contains(&served("gate")), "{line}");
     }
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
@@ -527,17 +536,12 @@ fn a_start_that_fails_ends_when_nobody_reads_standard_error() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("island");
-    // A socket that takes no byte more, and whose reader never reads.
-    let (reader, mut full) = UnixStream::pair().unwrap();
-    full.set_nonblocking(true).unwrap();
-    while full.write(&[b'x'; 4096]).is_ok() {}
-    while full.write(b"x").is_ok() {}
-    full.set_nonblocking(false).unwrap();
+    let (reader, full) = full_socket();
     // The gate makes no island without a capability: it says so and ends.
     let up = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
         .args(["up", "--at", path.to_str().unwrap()])
         .stdout(Stdio::piped())
-        .stderr(OwnedFd::from(full))
+        .stderr(full)
         .spawn()
         .unwrap();
     let out = ends_within(up, 10);
@@ -602,12 +606,12 @@ fn a_signal_at_any_moment_of_a_start_leaves_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("island");
-    // The opener and the gate have the set on their command lines.
     let port = 10_000 + std::process::id() as u16 % 10_000;
     let claim = format!("in tcp {port} from host");
     for moment in 0..20 {
         let up = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
             .args(["up", "--at", path.to_str().unwrap(), "--allow", &claim])
+            .env("SEALAB_TETHER_FOR", served("moments"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -625,7 +629,10 @@ fn a_signal_at_any_moment_of_a_start_leaves_nothing() {
         for process in std::fs::read_dir("/proc").unwrap().flatten() {
             let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();
             let line = String::from_utf8_lossy(&line).into_owned();
-            assert!(!line.contains(&claim), "moment {moment}: {line}");
+            // A process that has not written its row yet has the set in its
+            // arguments, and one that has, the text of the test.
+            let left = line.contains(&claim) || line.contains(&served("moments"));
+            assert!(!left, "moment {moment}: {line}");
         }
         std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
     }
@@ -652,4 +659,121 @@ fn a_process_of_a_run_is_no_command_of_a_caller() {
     let out = tether(&["mover", "no-confine", "3999", "3998"]);
     assert_eq!(out.status.code(), Some(3));
     assert!(stderr(&out).starts_with("sealab-tether mover: descriptor 3999: "));
+}
+
+/// A socket that takes no byte more, and whose reader never reads: the reader,
+/// and the end that writes.
+fn full_socket() -> (UnixStream, OwnedFd) {
+    let (reader, mut full) = UnixStream::pair().unwrap();
+    full.set_nonblocking(true).unwrap();
+    while full.write(&[b'x'; 4096]).is_ok() {}
+    while full.write(b"x").is_ok() {}
+    full.set_nonblocking(false).unwrap();
+    (reader, OwnedFd::from(full))
+}
+
+/// Starts `command` with a standard error that takes no byte, so it stays at
+/// its first words, and waits until its command line is `row` and then zeros in
+/// all the room of its arguments. `exe` still names the binary.
+fn shows(command: &mut Command, room: usize, row: &[u8]) {
+    let (_reader, full) = full_socket();
+    let mut child = command.stderr(full).spawn().unwrap();
+    let proc = PathBuf::from(format!("/proc/{}", child.id()));
+    let mut expected = row.to_vec();
+    expected.resize(room, 0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut line = Vec::new();
+    while line != expected && child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        // A process that ends has an empty command line.
+        let now = std::fs::read(proc.join("cmdline")).unwrap_or_default();
+        if !now.is_empty() {
+            line = now;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let exe = std::fs::read_link(proc.join("exe"));
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&line),
+        String::from_utf8_lossy(&expected)
+    );
+    let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_sealab-tether")).unwrap();
+    assert_eq!(exe.unwrap(), binary);
+}
+
+/// The bytes that the arguments of `command` take in the memory of its process.
+fn room(arg0: &str, command: &Command) -> usize {
+    let args = command.get_args().map(|arg| arg.len() + 1);
+    arg0.len() + 1 + args.sum::<usize>()
+}
+
+#[test]
+fn up_shows_its_rules_in_its_row() {
+    const RULES: &str = "out tls to index.crates.io:443; out tls to static.crates.io:443";
+    let long = "x".repeat(200);
+    let most = "y".repeat(128);
+    for (arg0, text, rules, row) in [
+        (
+            None,
+            Some("sealab/arb driver"),
+            Some(RULES),
+            format!("sealab-tether sealab/arb driver: network: {RULES}"),
+        ),
+        (None, None, Some(RULES), format!("sealab-tether: network: {RULES}")),
+        (
+            None,
+            Some(long.as_str()),
+            Some(RULES),
+            format!("sealab-tether: network: {RULES}"),
+        ),
+        (
+            None,
+            Some("a\nb"),
+            Some(RULES),
+            format!("sealab-tether: network: {RULES}"),
+        ),
+        (
+            None,
+            Some("sealab/arb driver"),
+            None,
+            "sealab-tether sealab/arb driver: network:".to_string(),
+        ),
+        // Short arguments: the row is cut to their memory.
+        (
+            Some("x"),
+            Some(most.as_str()),
+            Some(RULES),
+            format!("sealab-tether {most}: network: {RULES}"),
+        ),
+    ] {
+        let arg0 = arg0.unwrap_or(env!("CARGO_BIN_EXE_sealab-tether"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+        command.arg0(arg0).arg("up");
+        if let Some(rules) = rules {
+            command.args(["--allow", rules]);
+        }
+        // No such directory: `up` starts nothing, and says so.
+        command
+            .args(["--at", "/nonexistent/sealab-tether-test/island"])
+            .stdout(Stdio::null());
+        match text {
+            Some(text) => command.env("SEALAB_TETHER_FOR", text),
+            None => command.env_remove("SEALAB_TETHER_FOR"),
+        };
+        let room = room(arg0, &command);
+        shows(&mut command, room, &row.as_bytes()[..row.len().min(room - 1)]);
+    }
+}
+
+#[test]
+fn each_of_the_four_shows_the_row_that_it_got_and_no_argument() {
+    for name in ["gate", "opener", "mover", "resolver"] {
+        let row = format!("sealab-tether sealab/arb driver: {name}");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+        // With no descriptor, the process says so and ends.
+        command.arg0(&row).args([name, "confine"]);
+        let room = room(&row, &command);
+        shows(&mut command, room, row.as_bytes());
+    }
 }

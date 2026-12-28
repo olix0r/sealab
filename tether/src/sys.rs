@@ -1402,6 +1402,43 @@ impl Pass {
     }
 }
 
+/// Writes `row` over the arguments of this process, for a reader of a process
+/// list: the kernel reads `/proc/PID/cmdline` from that memory. A row that is
+/// longer is cut to it, and zeros fill the rest. A failure leaves the arguments
+/// as they are: the row is for a reader, and stops no start.
+///
+/// The caller has no thread that reads the arguments, then or later. It has
+/// read each argument that it needs: `std::env::args_os` reads this memory.
+pub fn set_row(row: &[u8]) {
+    let Ok(stat) = std::fs::read("/proc/self/stat") else {
+        return;
+    };
+    // The fields `arg_start` and `arg_end` are the 48th and the 49th. The
+    // second, the name, can hold each byte, so the count starts after its ")".
+    let stat = String::from_utf8_lossy(&stat);
+    let Some((_, fields)) = stat.rsplit_once(')') else {
+        return;
+    };
+    let mut fields = fields.split_ascii_whitespace().skip(45);
+    let mut address = || fields.next()?.parse::<usize>().ok();
+    let (Some(start), Some(end)) = (address(), address()) else {
+        return;
+    };
+    if start == 0 || end <= start {
+        return;
+    }
+    // SAFETY: the kernel gives these two addresses as the bounds of the
+    // arguments of this process, on the stack of its first thread, which lasts
+    // as long as the process and can be written. No Rust reference points
+    // there. The slice ends where the last argument ends: the environment
+    // begins there, and a write past it would change that.
+    let memory = unsafe { std::slice::from_raw_parts_mut(start as *mut u8, end - start) };
+    // The last byte stays zero: else the kernel reads on into the environment.
+    let length = row.len().min(memory.len() - 1);
+    memory[..length].copy_from_slice(&row[..length]);
+    memory[length..].fill(0);
+}
+
 /// Takes a descriptor that the parent passed under this number. A process calls
 /// this once for each number of its command line, before it opens anything.
 pub fn inherited(number: RawFd) -> io::Result<OwnedFd> {

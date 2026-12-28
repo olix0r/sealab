@@ -40,9 +40,10 @@ LISTENER="tethertryup-host-listener-$$"
 READER="tethertryup-host-reader-$$"
 unset NOTIFY_SOCKET
 
-# is_up PID: true while the process is a `sealab-tether up` of this script.
+# is_up PID: true while the process runs TETHER. Each number that this script
+# asks about is that of a `sealab-tether up` that it started.
 is_up() {
-    { tr '\0' ' ' <"/proc/${1:-none}/cmdline"; } 2>/dev/null | grep -qF " up --at $DIR/"
+    [ "$(readlink "/proc/${1:-none}/exe" 2>/dev/null)" = "$(readlink -f "$TETHER")" ]
 }
 
 cleanup() {
@@ -244,14 +245,18 @@ WHY="it exits $STATUS and says: $(said link); there is: $(there link | tr '\n' '
 check "path: a symbolic link to an empty file is refused with exit 3, and is unchanged" \
     sh -c "[ $STATUS -eq 3 ] && [ \"\$(readlink '$DIR/link')\" = '$WORK/target' ] && [ -f '$WORK/target' ]"
 
-# --- The command line of each of the four processes says what the island
-# serves, for a reader of a process list.
+# --- The command line of `up` and of each of the four processes says what the
+# island serves, for a reader of a process list.
 export SEALAB_TETHER_FOR='svc/git git'
 if starts named; then
     first=$(for pid in $FOUR; do tr '\0' '\n' <"/proc/$pid/cmdline" | head -n 1; done)
     WHY="they are: $(echo "$first" | tr '\n' ' ')"
     check "named: each of the four processes says what it serves" \
-        [ "$(echo "$first" | grep -cx 'sealab-tether svc/git git:')" -eq 4 ]
+        [ "$(echo "$first" | grep -cxE 'sealab-tether svc/git git: (resolver|mover|opener|gate)')" -eq 4 ]
+    first=$(tr '\0' '\n' <"/proc/$PID/cmdline" | head -n 1)
+    WHY="it is: $first"
+    check "named: sealab-tether up says what it serves" \
+        [ "$first" = 'sealab-tether svc/git git: network:' ]
     kill -TERM "$PID"
     waits
     nothing "named" named
@@ -319,7 +324,7 @@ fi
 # --- 3. The end of one process ends the island.
 for who in gate opener mover resolver; do
     if starts "kill-$who" --allow "$CLAIMS"; then
-        victim=$(pgrep -P "$PID" -f " $who confine ")
+        victim=$(pgrep -P "$PID" -f ": $who\$")
         kill -KILL "${victim:-none}" 2>"$WORK/kill"
         # Without a number the kill fails, and nothing ends by itself.
         [ -n "$victim" ] || kill -TERM "$PID"
@@ -339,7 +344,7 @@ done
 full_pipe "$WORK/full.err"
 starts full --allow "$CLAIMS"
 started=$?
-kill -KILL "$(pgrep -P "${PID:-0}" -f " mover confine ")" 2>/dev/null
+kill -KILL "$(pgrep -P "${PID:-0}" -f ": mover\$")" 2>/dev/null
 until_true 100 ended "$PID"
 WHY="ready was $started (0 is yes), and the process $PID runs"
 check "a full standard error: sealab-tether up is ready, and ends after its mover" \
