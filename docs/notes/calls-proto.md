@@ -6,7 +6,8 @@ It is not for `main`.
 The question: for one real call of a model, does `sealab top` show the same calls, tokens and model for a task by the new road as by the relay, and does the call live through a restart of the Linker?
 
 By the tests, a call by the new road gives `Usage` the right count, model and tokens, and the call lives through a restart of the Linker.
-No test makes the same call by the relay, so the comparison of the two roads waits for the measures.
+No test of Go makes the same call by the relay.
+The check `calls` makes 10 calls by each road, and fails when `Usage` gives the two roads different rows.
 `tethercalls_test.go` in `internal/linker` runs the real `sealab-tether`, Linker, llama service and telemetry service.
 A test plays podman, the Runner is a fake, and a stand-in is the llama.cpp server.
 A streamed call outlives a restart of the Linker, and `Usage` gives the caller one call with the model and both counts of tokens.
@@ -39,10 +40,13 @@ No run with systemd and podman has taken the measures below.
   A task reaches it by `sealab.sock`.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
-- The package `service` takes a first line and a relayed call on one socket.
-- The llama service reads the first line and sends a span for each call.
+- The package `service` and `sealab.py` take a first line and a relayed call on one socket.
+- The package `service` sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes.
+- The llama service reads the first line, and writes the trailer for its caller, as for a relayed call.
 - The telemetry service counts that span for the caller.
 - The proxy of a task takes the socket of its model when the task has it.
+- The command `sealab` and `sealab.py` take the socket of a name for each call, when the task has it.
+  A description and the list of names stay on `sealab.sock`.
 
 `sealab.sock` stays in each task, so one task has both roads.
 
@@ -97,10 +101,12 @@ The seat binds its control socket and connects to the Linker before the confinem
 
 A span of a task is one model call of the path C when all of these hold:
 
-1. Its parent, or a span that it links to, is the Linker's span of a connection in C.
+1. A link of it with the attribute `sealab.connection` names the Linker's span of a connection in C. Its parent gives nothing.
 2. That span names the path S to which the Linker handed the connection.
 3. The export of the span came from S.
 4. The span starts within the life of the connection.
+
+The rule holds whichever comes first, the Linker's record or the span: see "The model calls" in `../reference/telemetry.md`, "The store".
 
 The span keeps the speaker `task` and its own path.
 Only the row of the call is of C.
@@ -119,13 +125,13 @@ By the relay, a server whose realm holds the attribute `sealab.telemetry/facts` 
 1. **The join of traces moves the server's span.**
    The Linker adds `traceparent` to each call that it relays, so the telemetry service joins a task's spans into the task's trace.
    An export of the server would then leave the caller's trace.
-   A link to the span of the connection marks the span, and the join leaves it.
+   A link to the span of the connection marks the span, and the join leaves it when the rule for `Usage` holds for that link as the export comes.
 2. **The parent is not always the record.**
    A client that sends its own `traceparent` is the parent of the server's span.
-   The same link names the connection then.
-3. **The record must be in the store before the server's span.**
+   The link names the connection, whatever the parent.
+3. **The record can come after the server's span.**
    The Linker queues the record of the begin, and hands the connection over without a wait.
-   A span of a server that reaches the store before the record counts for no caller.
+   The telemetry service keeps the span's call until the record comes.
 4. **A restarted Linker ends a span that it did not begin by two words.**
    It keeps the record of each open connection, and the tether says when it has given each copy.
 5. **The key of the server's path cannot start with `sealab.`.**
@@ -143,12 +149,11 @@ By the relay, a server whose realm holds the attribute `sealab.telemetry/facts` 
 
 - Each name of a task has its own bound of connections that the Linker serves itself, so a task's bound grows with its names.
 - The Linker keeps a server's word `first_line` for as long as it runs.
-- The telemetry service leaves each span with a link of a connection out of the join, also when the link names no connection.
-  A task can then keep its span in a trace of its own choice.
-- The llama service sends each span in a goroutine of its own, with no bound and no second try.
+- The span of a server that is a task goes to the server's trace when it comes before the record of its connection.
+  The call still counts for the caller, and `Trace` does not show the span in the caller's trace.
 - A full queue of spans, or a stop of the Linker, drops the record of a begin that waits there, and the server's spans of that connection then count for no caller.
 - Only a served name moves.
   A service of the host stays on the relay.
 - The proxy looks for the socket at each call.
 
-Not built: a set, the inward name of a caller's own realm, an attached task and `/sys/task/Run`, HTTP/2 to a moved service, `sealab.py`, a tether and a Linker of two versions, the count of a borrowed model across a bridge, and the other engines that state the trailer.
+Not built: a set, the inward name of a caller's own realm, an attached task and `/sys/task/Run`, HTTP/2 to a moved service, a tether and a Linker of two versions, and the other engines that state the trailer.

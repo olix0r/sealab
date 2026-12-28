@@ -412,7 +412,8 @@ func (c *client) run(in any, input io.Reader) error {
 		}
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+find.URL(tasks, "Run"), body)
+	sock, path := nameSocket(sock, find.URL(tasks, "Run"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+path, body)
 	if err != nil {
 		return err
 	}

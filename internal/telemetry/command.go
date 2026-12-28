@@ -67,7 +67,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	dir := fs.String("state", "", "the directory of the store, the database "+storeFile+" and the files that SQLite keeps beside it; it exists, and the group and others have no access to it")
 	forward := fs.String("forward-socket", "", "the unix socket of the next receiver of OTLP over HTTP, such as a standard collector; each kept export goes to it too")
 	maxBytes := fs.Int64("max-bytes", DefaultMaxBytes, "the most bytes of exports to keep; above it the oldest exports go, and the rows that the service read out of them stay")
-	maxRows := fs.Int64("max-rows-bytes", DefaultMaxRowsBytes, "the most bytes of the rows that the service reads out of the exports, model calls and spans, by their sizes; above it the rows of the exports that arrived first go")
+	maxRows := fs.Int64("max-rows-bytes", DefaultMaxRowsBytes, "the most bytes of the rows that the service reads out of the exports, model calls, calls that wait and spans, by their sizes; above it the rows of the exports that arrived first go")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)

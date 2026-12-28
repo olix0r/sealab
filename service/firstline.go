@@ -28,8 +28,12 @@ const (
 )
 
 // ConnectionLinkAttr marks the link of a server's span to the Linker's span of
-// the connection that the call came on. The telemetry service leaves a span
-// with such a link in its own trace, and counts its facts for the caller.
+// the connection that the call came on. By this link alone, and not by the
+// parent of the span, the telemetry service counts the facts of the span for
+// the caller, when that connection led to the path that sent the span, and the
+// span starts within the life of the connection. It leaves the
+// span in its own trace when it holds the record of the connection as the span
+// comes, and the same rule holds.
 const ConnectionLinkAttr = "sealab.connection"
 
 // StillBound is the time after which a connection with a first line, on which
@@ -95,11 +99,13 @@ func ConnectionOf(ctx context.Context) (Connection, bool) {
 // connection with a first line, the caller, the service and the trace of each
 // request come from the line: a header that says who called means nothing, and
 // the path starts at the endpoint. Such a connection ends when no byte moves
-// either way for still. A connection with no line is the Linker's relay, and
-// its requests pass as they are. A service that calls it says in its
-// description that it reads the first line: see Service.FirstLine. It sets
-// srv.Handler and srv.ConnContext, and leaves srv.Handler's own rules to it.
-func ReadFirstLine(srv *http.Server, still time.Duration) func(net.Listener) net.Listener {
+// either way for still. Handler sends the span of each call of such a
+// connection through spans, and none when spans is nil. A connection with no
+// line is the Linker's relay, and its requests pass as they are. A service that
+// calls it says in its description that it reads the first line: see
+// Service.FirstLine. It sets srv.Handler and srv.ConnContext, and leaves
+// srv.Handler's own rules to it.
+func ReadFirstLine(srv *http.Server, still time.Duration, spans *SpanSender) func(net.Listener) net.Listener {
 	h := srv.Handler
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := r.Context().Value(firstConnKey{}).(*firstConn)
@@ -107,7 +113,8 @@ func ReadFirstLine(srv *http.Server, still time.Duration) func(net.Listener) net
 			h.ServeHTTP(w, r)
 			return
 		}
-		h.ServeHTTP(w, c.line.request(r))
+		r = c.line.request(r)
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), spanSenderKey{}, spans)))
 	})
 	srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		return context.WithValue(ctx, firstConnKey{}, c)

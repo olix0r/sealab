@@ -303,8 +303,12 @@ pkgs.testers.runNixOSTest {
         seats("branch")
 
     with subtest("1: calls, tokens and model, and the delay to the row"):
+        rows = {}
         for road in ("main", "branch"):
-            measure(f"1 {road}", task(f"count {road} 10"))
+            out = task(f"count {road} 10")
+            measure(f"1 {road}", out)
+            rows[road] = [line for line in out.splitlines() if line.startswith("rows:")]
+        assert len(rows["main"]) == 1 and rows["main"] == rows["branch"], f"Usage differs by road: {rows}"
 
     with subtest("2: the spans of one call"):
         for road in ("main", "branch"):

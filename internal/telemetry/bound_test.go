@@ -67,6 +67,35 @@ func countedSizes(t *testing.T, f *fixture) (counted, kept map[int64]int64) {
 		counted[seq] += callSize(k, c)
 	}
 	rows.Close()
+	rows, err = f.s.store.r.Query("SELECT seq, path, trace_id, span_id FROM counted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var seq int64
+		var from string
+		var c modelCall
+		if err := rows.Scan(&seq, &from, &c.traceID, &c.spanID); err != nil {
+			t.Fatal(err)
+		}
+		counted[seq] += countedSize(from, c)
+	}
+	rows.Close()
+	rows, err = f.s.store.r.Query("SELECT seq, path, link_trace, link_span, model, trace_id, span_id FROM waiting")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var seq int64
+		var path string
+		var link spanLink
+		var c modelCall
+		if err := rows.Scan(&seq, &path, &link.traceID, &link.spanID, &c.model, &c.traceID, &c.spanID); err != nil {
+			t.Fatal(err)
+		}
+		counted[seq] += waitingSize(key(path), link, c)
+	}
+	rows.Close()
 	rows, err = f.s.store.r.Query("SELECT seq, bytes FROM arrival WHERE bytes != 0")
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +218,27 @@ func TestUsageAndTraceSayWhenTheRowsThatWentArrived(t *testing.T) {
 	}
 }
 
+// A server's span that waits for its connection is a row as another: it has a
+// size in the bound, goes with the rows of its export, and leaves that size
+// when the record comes.
+func TestASpanThatWaitsForItsConnectionIsARow(t *testing.T) {
+	f := newFixture(t, nil)
+	sendSpans(t, f.h, "/svc/s1", linkedCall(2, 1, true, noon.Add(time.Second), "counts"))
+	wantCounted(t, f)
+	connectionBegins(t, f.h, "/ab/t1", "/svc/s1")
+	wantCounted(t, f)
+	if n := rowCount(t, f, "SELECT count(*) FROM waiting"); n != 0 {
+		t.Errorf("%d spans wait after the record came, want none", n)
+	}
+	sendSpans(t, f.h, "/svc/s1", linkedCall(3, 7, true, noon, "of-no-connection"))
+	f.s.store.maxRows = 1
+	sendSpans(t, f.h, "/ab/t2", spansAt(10, 1, noon)...)
+	if n := rowCount(t, f, "SELECT count(*) FROM waiting"); n != 0 {
+		t.Errorf("%d spans wait after the trim of their export, want none", n)
+	}
+	wantCounted(t, f)
+}
+
 // An open row goes with the rows of its export, as any row. The span of the
 // life that takes its place moves it to its own export, and keeps it there;
 // a span of the life whose open row went is a new row.
@@ -277,6 +327,8 @@ func TestATrimReadsTheRowsFromAnIndex(t *testing.T) {
 	for q, index := range map[string]string{
 		"DELETE FROM span WHERE seq <= ?":       "span_seq",
 		"DELETE FROM model_call WHERE seq <= ?": "model_call_seq",
+		"DELETE FROM waiting WHERE seq <= ?":    "waiting_seq",
+		"DELETE FROM counted WHERE seq <= ?":    "counted_seq",
 	} {
 		if plan := planOf(t, f, q, 10); !strings.Contains(plan, index) {
 			t.Errorf("the plan of %q is %q, want the index %s", q, plan, index)

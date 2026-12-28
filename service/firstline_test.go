@@ -28,7 +28,7 @@ func TestOneSocketTakesAFirstLineAndARelayedCall(t *testing.T) {
 			io.WriteString(w, " "+state)
 		}
 	})}
-	go srv.Serve(ReadFirstLine(srv, 300*time.Millisecond)(ln))
+	go srv.Serve(ReadFirstLine(srv, 300*time.Millisecond, nil)(ln))
 	t.Cleanup(func() { srv.Close() })
 
 	const (
@@ -82,5 +82,39 @@ func TestOneSocketTakesAFirstLineAndARelayedCall(t *testing.T) {
 	}
 	if _, err := r.ReadByte(); err != io.EOF {
 		t.Errorf("the connection that stands still on %v reads %v, want its end", conn.LocalAddr(), err)
+	}
+}
+
+// A connection with a line on which bytes move stays, however long its call
+// takes.
+func TestAConnectionThatMovesOutlivesTheStillBound(t *testing.T) {
+	const still = 500 * time.Millisecond
+	socket := filepath.Join(shortDir(t), "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for range 10 {
+			io.WriteString(w, ".")
+			http.NewResponseController(w).Flush()
+			time.Sleep(still / 5)
+		}
+	})}
+	go srv.Serve(ReadFirstLine(srv, still, nil)(ln))
+	t.Cleanup(func() { srv.Close() })
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(conn, "sealab-call 1 /ab model - 00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01\nGET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := io.ReadAll(resp.Body); err != nil || string(body) != ".........." {
+		t.Errorf("the answer is %q, %v, want each of its 10 parts", body, err)
 	}
 }

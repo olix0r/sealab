@@ -72,6 +72,9 @@ The module finds it at the first such call of a process, for each socket.
 `sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images`, `networks`, `devices`, `tethers` and `volumes`.
 Each call opens one connection, reads the whole answer and closes it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
+A call of `NAME` goes to `call/NAME.sock` beside that socket, with the path from the endpoint on, when a socket is there and its path is at most 107 bytes.
+A task of a Linker with `--calls` has such sockets ([calls-proto](../notes/calls-proto.md)).
+`GET` stays on the socket above.
 It does not take the host's socket below `XDG_RUNTIME_DIR`, as the command line does.
 A failed call raises `sealab.Error`, with the members `code`, `message` and `status`, and `str()` gives `CODE: MESSAGE`.
 An answer other than 200 that is an object with a nonempty string `code` and a string `message`, as in "Errors" in `docs/realm-contract.md`, gives its code, its message and the HTTP status.
@@ -169,7 +172,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   `directory` is a keyword and is `/run/sealab/serve` by default.
   The socket has its mode from its first sight at its name: the module binds under another name, sets the mode, listens, and renames.
 - `serve` raises `ValueError` before it binds for a name that is not a served name (`docs/realm-contract.md`, "Names"), a name of more than 84 bytes, a name that is read as a path of the system, such as `sealab.task`, an endpoint name that is not one part, and a `protocol` that is not a reference ("Requests" in the contract).
-- `GET /NAME` answers the description: `service`, `description` and `endpoints`, each with `name`, `description`, and `inputSchema`, `outputSchema` and `examples` on an endpoint with schemas.
+- `GET /NAME` answers the description: `service`, `description`, `first_line`, which is 1, and `endpoints`, each with `name`, `description`, and `inputSchema`, `outputSchema` and `examples` on an endpoint with schemas.
   It has `protocol` only when `serve` has the keyword `protocol`.
 - `POST /NAME/ENDPOINT` calls the function with the body as a `dict`.
   An empty body is `{}`.
@@ -181,20 +184,23 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   A query is no part of it.
   A part below the endpoint is any part that is not empty, is not `.` or `..`, and has no `/`, no space and no control character, so it may start with a digit.
   The Linker changes no byte of it, and `sealab.rest()` reads the bytes as UTF-8.
-  The Linker answers `not_found` for a path with a `%`, so an id with other characters goes in the query or in the body.
+  A path with a `%` gets `not_found`, so an id with other characters goes in the query or in the body.
 - An endpoint that the service lacks, a path with an empty part, `.` or `..` after the endpoint, and any other path get `not_found`.
   A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.
   This holds for any method, but only on the name and on an endpoint that the service has.
 - A function that raises `sealab.Error(code, message)` answers that code and message with the status of "Errors", except that a code outside the table of "Errors", and `unknown`, answer `internal`, because the contract gives `unknown` only to an endpoint that states it.
   Any other exception, and an answer that is not a `dict`, gets `internal` with the message `the endpoint failed`.
   The traceback goes to standard error, and not to the caller.
-- Each call runs in its own thread, so calls run at once.
+- Each connection has its own thread, so calls on different connections run at once, and calls on one connection run one after the other.
   A connection that waits 30 seconds for a read is closed, so a sender that stalls holds a thread for no longer.
-  The socket listens with a backlog of 256, the most open calls that the Linker allows into one name.
+  The socket listens with a backlog of 256, the most that the Linker allows to be open into one name.
   A call runs in a `span` named for the endpoint, a child of the trace context in the header `traceparent` of the call, else of `TRACEPARENT`.
 - `sealab.caller()` in the function gives the realm path of the caller as a string, the value of `Sealab-Realm` ("A call into a served name" in the contract).
   It gives `None` outside a call and in a thread that the function starts.
-- The module refuses with `invalid_argument` a request with no header `Sealab-Realm`, with more than one, or with a value that is no realm path, as "What a service does" in the contract asks.
+- The socket takes a request that the Linker relays, and also a connection that the Linker hands over, whose first line gives the caller and the trace of the task ([calls-proto](../notes/calls-proto.md)).
+  On such a connection the line gives `sealab.caller()`, whatever a header `Sealab-Realm` says, each path starts at the endpoint, and a request with no valid `traceparent`, or with two, takes the trace of the line.
+  A connection whose first line is not one of sealab gets no answer.
+- On a request that the Linker relays, the module refuses with `invalid_argument` no header `Sealab-Realm`, more than one, or a value that is no realm path, as "What a service does" in the contract asks.
 
 ## The agent image
 

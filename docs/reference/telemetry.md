@@ -130,7 +130,8 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
   The rule is for an export of traces or of logs whose speaker is `task` and whose call carries a valid `Traceparent`: its trace T, which is the task's trace unless the program named another, and its span S, which the Linker names for the call of the export and of which the Linker sends no span.
   An export with no such header, an export of the system (the Linker's own), and an export of metrics do not change.
   - A span whose trace is T does not change.
-  - A span with a link that has the attribute `sealab.connection` does not change.
+  - A span with a link that has the attribute `sealab.connection` does not change, when the rule of a server's span holds for that link as the export comes (see "The model calls", in "The store").
+    With any other link, also one whose record comes later, the span is as a span with no such link.
   - A span whose trace is another, X, goes to T: its trace id becomes T, and so does that of every span of X in the export, so a parent and its child stay joined.
   - A span of X with no parent gets S as its parent.
     No row holds S, and each export has its own, so the view of the trace shows such a span below the span of the task's life (see `views.md`, "The view of a trace").
@@ -264,7 +265,7 @@ The Linker sends one more span for each task when the task ends: the span of the
 The store is the SQLite database `telemetry.db` in `--state`, with the two files that SQLite keeps beside it, each with the mode 0600.
 The file holds the form of its tables as a number, now 8, and the program opens a file of its own form alone.
 No step carries a store over from one form to the next: the program ends at its start with a line that names the file, and the operator moves the three files away.
-It has two layers, with two rules of keeping: the exports, and the rows that the service reads out of them, which are the model calls and the spans.
+It has two layers, with two rules of keeping: the exports, and the rows that the service reads out of them, which are the model calls, the calls that wait and the spans.
 
 - **The exports.** Each export is one row, whole, with its path, its signal, the time at which the service took it, and a sequence number.
   A sequence number is never used twice, also across a start, and it is the cursor of the read service.
@@ -274,11 +275,22 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
 - **The model calls.** A model call is one row: its path, its time, the model, the tokens by kind and the trace id.
   The row has no cost and no request id.
   The service makes it of the Linker's span of a call, or of a server's span of a call on a connection that the Linker handed to it, from the facts that the service of the call stated (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
-  A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call, when its row of `span` is new: a span that comes twice makes one call.
+  A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call.
+  The one exception is a span from the host's socket with a link that has the attribute `sealab.connection`: the rule of a server's span below covers it.
+  The row of a model call is one for each span, by the path that sent it, its trace id as sent and its span id.
+  A span with those three that comes again makes no second row and changes no sum, so a sender that tries again counts once.
+  The store keeps the three of each call in the table `counted`, and they go with the row of the call under the bound of the rows.
   The time of the call is the start of the span.
   A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
   The input of the row is the stated input less the stated cache read and cache write, and at least 0.
-  A span of the speaker `task` that states one of these keys is one call of the path C when its parent, or a span that it links to, is the Linker's span of a connection in C, that span names the path that sent the export, and the span starts within the life of the connection.
+  A span of the speaker `task` that states one of these keys is one call of the path C when a link of it with the attribute `sealab.connection` names the Linker's span of a connection in C, that span names the path that sent the export, and the span starts within the life of the connection.
+  The service reads the first link of a span with that attribute.
+  The parent of the span says nothing: a parent that is the Linker's span of the connection, with no such link, gives nothing.
+  Such a span can come before the Linker's record of its connection.
+  When the store holds no record of the span that the link names, the service keeps the call, and counts it when the record comes, by the same rule.
+  A call that waits is a row, with a size in the bound of the rows.
+  The same rule holds for a span from the host's socket, in the path `/`, with a link that has the attribute: its speaker is `system`, and it is a call of the caller of the connection or of no path.
+  A service of the host there is named by the path `/` in the record, so a program of the host's socket has the trust that it has already: it states any amount and any number of calls, for a caller that holds a connection to such a service, while the connection is open.
   Any other span of the speaker `task`, and a record of a harness such as the event `api_request` of Claude Code, make no call.
   A model call stays when its export goes; under the bound of the rows it goes.
 - **The spans.** A span is one row: its path, its trace, its id, its parent's id, its name, its start, its duration, whether it states an error, and the ids of the spans that it links to.
@@ -297,6 +309,7 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A row keeps the first 16 links whose ids are 32 and 16 hexadecimal digits that are not all zero; a link with other ids is dropped and does not count, and the links after the sixteenth are dropped, with no count and no mark in `Trace`.
   A link is how a span names a trace that it does not belong to, as a consumer names the message that it handles.
   A span has an identity, its trace, its id, its path and its speaker: an export that comes twice gives each span once, and the first export is the row.
+  A span of a server that the service moved to the task's trace, and that comes again after the Linker's record of its connection, stays in its own trace then: it has a row of `span` in each of the two traces, and one row of a model call.
   One row is not the first export: the open row of the record of the start of a task or of a connection.
   The service makes it of a log record with the event name `sealab.task.started` or `sealab.connection.started` and valid ids from the speaker `system` alone: a span named `sealab.task` or `sealab.connection`, which starts at the record's time, with the parent of `sealab.parent_span_id` and the word of `sealab.trace_by`, no duration and no error.
   The span with the same identity takes the place of an open row when it comes, with its end, and so is the row; an open row that comes after its span makes nothing.
@@ -305,8 +318,8 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The row keeps its place in the order of `Trace` when the span takes it, because the Linker's span starts at the time of the record; a span that starts at another time moves the row, and a reader of `Trace` in parts whose cursor is past one of its two places sees it twice or not at all.
   A span stays when its export goes; under the bound of the rows it goes.
   A million spans with a name of 26 bytes and no link take 263 MiB of the database, with its two indexes; a row can hold up to 799 bytes of links more.
-- **The bound of the rows.** The model calls and the spans have one bound for the whole store, `--max-rows-bytes`, 1 GiB by default (`internal/telemetry/rows.go`).
-  The size of a row is the bytes of its text, counted once for the table and once for each index that holds it, and an overhead of 100 bytes for its numbers and its places in the indexes.
+- **The bound of the rows.** The model calls, the calls that wait and the spans have one bound for the whole store, `--max-rows-bytes`, 1 GiB by default (`internal/telemetry/rows.go`).
+  The size of a row is the bytes of its text, counted once for the table and once for each index that holds it, and an overhead for its numbers and its places in the indexes: 30 bytes for a row of `counted`, and 100 bytes for each other row.
   So it is near the bytes that the row takes in the file: in a new store, within a tenth for a span and a model call of a short path and of a path of 145 bytes, the deepest that a realm path reaches; after rounds of trim and insert, a span of ids alone at a path of 145 bytes takes about 11.5 % more than it counts.
   The table `arrival`, one entry for each export with rows, is outside the count: about 21 bytes for each export.
   Above the bound, the rows of the exports that the service took first go, in the order of the sequence numbers, whatever their paths, kinds and the times that their senders state.

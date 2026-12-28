@@ -1,0 +1,235 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// The bounds of a SpanSender: the spans that wait, the tries of one span with
+// the waits between them, one try, and the wait of Close.
+const (
+	spanQueue   = 256
+	spanTimeout = 5 * time.Second
+	spanDrain   = 2 * time.Second
+)
+
+var spanWaits = [...]time.Duration{200 * time.Millisecond, time.Second}
+
+// spanURL names the telemetry service that a realm holds under telemetry/write.
+const spanURL = "http://sealab/telemetry/write/Traces"
+
+// SpanSender sends the span of each call of a connection with a first line: see
+// ReadFirstLine. The Linker reads no byte of such a call, so the service states
+// it. One span goes at a time, apart from the call, which does not wait. A span
+// that cannot wait or cannot be sent is lost, and a line of the log says so.
+type SpanSender struct {
+	log    *slog.Logger
+	client *http.Client
+	queue  chan []byte
+	// stop closes when Close begins, and done when the last try has ended.
+	stop, done chan struct{}
+	once       sync.Once
+	// ctx ends the tries when Close has waited its bound.
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// NewSpanSender returns a sender through the realm socket at socket, or
+// RealmSocket when socket is empty. The caller closes it.
+func NewSpanSender(socket string, log *slog.Logger) *SpanSender {
+	if socket == "" {
+		socket = RealmSocket
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &SpanSender{
+		log: log,
+		client: &http.Client{Timeout: spanTimeout, Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			},
+		}},
+		queue: make(chan []byte, spanQueue),
+		stop:  make(chan struct{}), done: make(chan struct{}),
+		ctx: ctx, cancel: cancel,
+	}
+	go s.run()
+	return s
+}
+
+// Close sends the spans that wait, for at most 2 seconds, and drops the rest.
+func (s *SpanSender) Close() {
+	s.once.Do(func() { close(s.stop) })
+	select {
+	case <-s.done:
+	case <-time.After(spanDrain):
+		s.cancel()
+		<-s.done
+	}
+}
+
+func (s *SpanSender) send(body []byte) {
+	select {
+	case <-s.stop:
+	default:
+		select {
+		case s.queue <- body:
+			return
+		default:
+		}
+	}
+	s.log.Warn("the span of a call was dropped")
+}
+
+func (s *SpanSender) run() {
+	defer close(s.done)
+	for {
+		select {
+		case body := <-s.queue:
+			s.post(body)
+		case <-s.stop:
+			for s.ctx.Err() == nil {
+				select {
+				case body := <-s.queue:
+					s.post(body)
+				default:
+					return
+				}
+			}
+			if n := len(s.queue); n > 0 {
+				s.log.Warn("spans of calls were dropped at the stop", "spans", n)
+			}
+			return
+		}
+	}
+}
+
+// post sends one span, and sends it again, as it is, after a failure that can
+// pass. The telemetry service counts the call of a span once, however often the
+// span comes.
+func (s *SpanSender) post(body []byte) {
+	for try := 0; ; try++ {
+		again, err := s.try(body)
+		if err == nil {
+			return
+		}
+		if again && try < len(spanWaits) {
+			select {
+			case <-time.After(spanWaits[try]):
+				continue
+			case <-s.ctx.Done():
+			}
+		}
+		s.log.Warn("the span of a call was not sent", "error", err)
+		return
+	}
+}
+
+// try makes one export, and says with an error whether another try can pass.
+func (s *SpanSender) try(body []byte) (again bool, err error) {
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, spanURL, bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return !errors.Is(err, context.Canceled), err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError,
+			fmt.Errorf("the telemetry service answers %d", resp.StatusCode)
+	}
+	return false, nil
+}
+
+type spanSenderKey struct{}
+
+// around runs serve, which answers the call r of endpoint, and then sends the
+// span of the call, with the facts that serve added to facts. A request with no
+// connection has no span: the Linker states a relayed call itself.
+func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Facts, serve func(http.ResponseWriter)) {
+	s, _ := r.Context().Value(spanSenderKey{}).(*SpanSender)
+	conn, lined := ConnectionOf(r.Context())
+	if s == nil || !lined {
+		serve(w)
+		return
+	}
+	// request set the trace of the call: the client's, or the connection's.
+	trace, _ := ParseTraceParent(r.Header.Values(TraceHeader))
+	began := time.Now()
+	answer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	whole := false
+	// Deferred, for an answer that serve cuts with a panic.
+	defer func() {
+		s.send(callSpan(conn, endpoint, trace, began, !whole || answer.status >= http.StatusInternalServerError, facts))
+	}()
+	serve(answer)
+	whole = true
+}
+
+// statusWriter keeps the status of an answer. Unwrap lets
+// http.ResponseController reach the writer below.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	if status >= http.StatusOK {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// callSpan returns the export of the span of one call of endpoint on the
+// connection conn: a span of the trace of the call, below the span that trace
+// names, with a link that marks the Linker's span of the connection. Each span
+// has the link, whatever its parent: by the link alone the telemetry service
+// counts the call for the caller of the connection.
+func callSpan(conn Connection, endpoint string, trace TraceParent, began time.Time, failed bool, facts *Facts) []byte {
+	str := func(k, v string) map[string]any {
+		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+	}
+	attrs := []any{}
+	for _, f := range facts.pairs {
+		attrs = append(attrs, str(f.Key, f.Value))
+	}
+	span := map[string]any{
+		"traceId":      trace.TraceID,
+		"spanId":       NewSpanID(),
+		"parentSpanId": trace.SpanID,
+		"name":         endpoint,
+		// The service serves the call: SPAN_KIND_SERVER.
+		"kind":              2,
+		"startTimeUnixNano": strconv.FormatInt(began.UnixNano(), 10),
+		"endTimeUnixNano":   strconv.FormatInt(time.Now().UnixNano(), 10),
+		"attributes":        attrs,
+		"links": []any{map[string]any{
+			"traceId":    conn.Trace.TraceID,
+			"spanId":     conn.Trace.SpanID,
+			"attributes": []any{map[string]any{"key": ConnectionLinkAttr, "value": map[string]any{"boolValue": true}}},
+		}},
+	}
+	if failed {
+		span["status"] = map[string]any{"code": 2}
+	}
+	// A map of texts and numbers has a form in JSON.
+	body, _ := json.Marshal(map[string]any{"resourceSpans": []any{map[string]any{
+		"resource":   map[string]any{"attributes": []any{str("service.name", conn.Service)}},
+		"scopeSpans": []any{map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": []any{span}}},
+	}}})
+	return body
+}

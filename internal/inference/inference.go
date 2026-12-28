@@ -284,9 +284,10 @@ type Config struct {
 	// header, no member of the key file and no redirect changes.
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 	// Moved makes the service read the first line of a connection: see
-	// service.ReadFirstLine. For a call of such a connection it states no
-	// trailer, and sends a span with the facts of the call, through the
-	// telemetry service of its realm.
+	// service.ReadFirstLine. For a call of such a connection, package service
+	// also sends a span with the facts of the call, through the telemetry
+	// service of its realm: the Linker reads no trailer there, and the caller
+	// does.
 	Moved bool
 	// SpanSocket is the realm socket through which the spans go, and
 	// service.RealmSocket when empty.
@@ -307,9 +308,8 @@ type Service struct {
 
 	maxCalls, maxCallsPerRealm int
 	moved                      bool
-	spanSocket                 string
-	// spans counts the spans that are on their way.
-	spans sync.WaitGroup
+	// spans sends the spans of the calls, and is nil unless moved.
+	spans *service.SpanSender
 	// mu guards the counts of the calls in progress and accountID.
 	mu      sync.Mutex
 	calls   int
@@ -384,7 +384,6 @@ func New(c Config) (*Service, error) {
 		maxCallsPerRealm: c.MaxCallsPerRealm,
 		byRealm:          map[string]int{},
 		moved:            c.Moved,
-		spanSocket:       cmp.Or(c.SpanSocket, service.RealmSocket),
 	}
 	data, account, err := s.load()
 	if err != nil {
@@ -410,6 +409,10 @@ func New(c Config) (*Service, error) {
 	}
 	if origin.String() != p.Origin {
 		s.log.Warn("insecure upstream: this service sends every call, with its credential, to an origin that is not the provider's", slog.String("address", origin.String()))
+	}
+	// After every check, so that a service that New refuses has no sender.
+	if c.Moved {
+		s.spans = service.NewSpanSender(c.SpanSocket, c.Log)
 	}
 	return s, nil
 }
@@ -542,10 +545,13 @@ func (p *providerConn) Close() error {
 	return p.Conn.Close()
 }
 
-// Close closes the idle connections to the provider. The transport keeps
-// none, so this is a safeguard.
+// Close sends the spans that wait, within the sender's bound, and closes the
+// idle connections to the provider. The transport keeps none, so the second is
+// a safeguard.
 func (s *Service) Close() {
-	s.spans.Wait()
+	if s.spans != nil {
+		s.spans.Close()
+	}
 	s.transport.CloseIdleConnections()
 	if s.account != nil {
 		s.account.transport.CloseIdleConnections()
@@ -683,9 +689,6 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 		if rec.traceID != "" {
 			attrs = append(attrs, slog.String("trace_id", rec.traceID), slog.String("parent_span_id", rec.parentSpanID))
 		}
-		conn, lined := service.ConnectionOf(r.Context())
-		moved := s.moved && lined
-		var stated []service.Fact
 		if rec.reader != nil {
 			var facts []service.Fact
 			if rec.ended {
@@ -695,14 +698,7 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 				rec.noCount = noEnd
 			}
 			for _, f := range facts {
-				add := service.FactsOf(r.Context()).Add
-				if moved {
-					add = func(key, value string) bool {
-						stated = append(stated, service.Fact{Key: key, Value: value})
-						return service.ValidFact(key, value)
-					}
-				}
-				if add(f.Key, f.Value) {
+				if service.FactsOf(r.Context()).Add(f.Key, f.Value) {
 					attrs = append(attrs, slog.String(f.Key, f.Value))
 				}
 			}
@@ -711,12 +707,6 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 			attrs = append(attrs, slog.String("no_count", rec.noCount))
 		}
 		s.log.Info("call", append(attrs, slog.String("error", rec.err))...)
-		if moved {
-			s.sendSpan(callSpan{
-				name: s.name + "/" + e.Name, trace: rec.traceID, parent: rec.parentSpanID,
-				connection: conn.Trace, began: began, status: rec.status, facts: stated,
-			})
-		}
 	}()
 
 	path, query := e.Path, r.URL.RawQuery
