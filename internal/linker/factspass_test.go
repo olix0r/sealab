@@ -285,8 +285,7 @@ func TestAnAnswerWithFactsArrivesAsTheServiceSendsIt(t *testing.T) {
 }
 
 // The caller gets the facts of a call that has no span, as on a host with no
-// telemetry service. A server whose realm lacks the attribute gives none there
-// either.
+// telemetry service: of a service of the host and of a server.
 func TestALinkerThatMakesNoSpanStillGivesTheCallerTheFacts(t *testing.T) {
 	socket := serveUnix(t, statesList)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
@@ -312,9 +311,7 @@ func TestALinkerThatMakesNoSpanStillGivesTheCallerTheFacts(t *testing.T) {
 	_, inB, _ := f.wired(t)
 	f.l.spans.host.(*fakeHost).put(host.TelemetryWriteName, nil)
 	f.bind(t, f.daemon, "inbox", answersOK)
-	call("a server without the attribute", socketOf(f.dir, inB), "inbox", "")
-	lendFacts(t, rootCaller(f.l), "a", "a/b")
-	call("a server with the attribute", socketOf(f.dir, inB), "inbox", "gen_ai.usage.output_tokens=42")
+	call("a server", socketOf(f.dir, inB), "inbox", "gen_ai.usage.output_tokens=42")
 }
 
 // copyBytes listens at from and copies the bytes of each connection to and from
@@ -517,7 +514,6 @@ func (b *bridged) call(t *testing.T) (borrower, lender map[string]any) {
 // Usage of each host gives one row with the same tokens.
 func TestTheFactsOfACallCrossABridge(t *testing.T) {
 	b := newBridged(t, carry)
-	lendFacts(t, rootCaller(b.borrower.l), "a", "a/b")
 	borrower, lender := b.call(t)
 	for what, sp := range map[string]map[string]any{"the borrower": borrower, "the lender": lender} {
 		if attrValue(sp, "gen_ai.usage.output_tokens")["intValue"] != "42" {
@@ -525,16 +521,6 @@ func TestTheFactsOfACallCrossABridge(t *testing.T) {
 		}
 	}
 	b.telemetry.wantOneRow(t, "the borrower")
-	b.lender.wantOneRow(t, "the lender")
-}
-
-// A borrower whose realm of the bridge lacks the attribute has no facts, and
-// says of none that it was dropped.
-func TestABridgeWithNoAttributeCarriesACallWithNoFacts(t *testing.T) {
-	b := newBridged(t, carry)
-	lendFacts(t, rootCaller(b.borrower.l), "a")
-	borrower, _ := b.call(t)
-	wantFacts(t, "the borrower", borrower, false)
 	b.lender.wantOneRow(t, "the lender")
 }
 
@@ -548,7 +534,6 @@ func TestAnOldLinkerThatDropsTheTrailerLosesTheFactsAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	lendFacts(t, rootCaller(b.borrower.l), "a", "a/b")
 	borrower, lender := b.call(t)
 	wantFacts(t, "the borrower", borrower, false)
 	if attrValue(lender, "gen_ai.usage.output_tokens") == nil {
@@ -556,8 +541,7 @@ func TestAnOldLinkerThatDropsTheTrailerLosesTheFactsAlone(t *testing.T) {
 	}
 }
 
-// A server with the attribute that calls a service and answers by itself passes
-// no facts on: the tokens count once, on the span of the call that it made.
+// A server that calls a service and answers by itself passes no facts on: the tokens count once, on the span of the call that it made.
 func TestAServerThatAnswersByItselfCountsTheTokensOnce(t *testing.T) {
 	c := newCounting(t)
 	svc := serveUnix(t, statesList)
@@ -565,8 +549,6 @@ func TestAServerThatAnswersByItselfCountsTheTokensOnce(t *testing.T) {
 	f.intake = c.intake
 	f.svc = Upstream(svc)
 	f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"inbox"}}})
-	root := rootCaller(f.l)
-	lendFacts(t, root, "a", "a/b")
 	// The server calls as a task of a, which holds serviceA.
 	inner := f.taskOf(t, "a")
 	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -584,10 +566,9 @@ func TestAServerThatAnswersByItselfCountsTheTokensOnce(t *testing.T) {
 	c.wantOneRow(t, "a call of a server")
 }
 
-// What does not pass: a server whose realm lacks the attribute gives its caller
-// no trailer, as the Linker does not read it. With the attribute, the caller
-// gets the facts, from a task's socket and the host's.
-func TestTheCallerOfAServerGetsFactsOnlyWithTheAttribute(t *testing.T) {
+// The caller of a server gets its facts in the trailer, from a task's socket
+// and the host's.
+func TestTheCallerOfAServerGetsItsFacts(t *testing.T) {
 	f := newServeFixture(t)
 	_, inB, _ := f.wired(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
@@ -602,31 +583,74 @@ func TestTheCallerOfAServerGetsFactsOnlyWithTheAttribute(t *testing.T) {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	task := socketOf(f.dir, inB)
-	for _, lent := range []bool{false, true} {
-		want := ""
-		if lent {
-			lendFacts(t, root, "a", "a/b")
-			want = "gen_ai.usage.output_tokens=42"
+	for _, c := range []struct {
+		what, name string
+		client     *http.Client
+	}{
+		{"a task, HTTP/1.1", "inbox", unixClient(task)},
+		{"a task, HTTP/2", "inbox", clientH2(task)},
+		{"the host, HTTP/1.1", "post", unixClient(sock)},
+		{"the host, HTTP/2", "post", clientH2(sock)},
+	} {
+		resp, err := c.client.Post("http://sealab/"+c.name+"/Call", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, c := range []struct {
-			what, name string
-			client     *http.Client
-		}{
-			{"a task, HTTP/1.1", "inbox", unixClient(task)},
-			{"a task, HTTP/2", "inbox", clientH2(task)},
-			{"the host, HTTP/1.1", "post", unixClient(sock)},
-			{"the host, HTTP/2", "post", clientH2(sock)},
-		} {
-			resp, err := c.client.Post("http://sealab/"+c.name+"/Call", "application/json", strings.NewReader("{}"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			body, err := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if err != nil || string(body) != `{"ok":true}` {
-				t.Errorf("%s: the answer is %d %q, %v", c.what, resp.StatusCode, body, err)
-			}
-			wantPassed(t, c.what, resp, want)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || string(body) != `{"ok":true}` {
+			t.Errorf("%s: the answer is %d %q, %v", c.what, resp.StatusCode, body, err)
 		}
+		wantPassed(t, c.what, resp, "gen_ai.usage.output_tokens=42")
+	}
+}
+
+// The bind that a caller reaches a server by is the grant to count the facts
+// of the server: the realm of the server holds nothing for it, and Usage sums
+// them.
+func TestUsageCountsTheFactsOfAServerThatTheCallerBinds(t *testing.T) {
+	c := newCounting(t)
+	f := newServeFixture(t)
+	f.intake = c.intake
+	f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"inbox"}}})
+	f.bind(t, f.daemon, "inbox", statesList)
+	if a := mustCall(t, f.taskOf(t, "a/b"), "POST", "/inbox/Call", `{}`); a.status != http.StatusAccepted {
+		t.Fatalf("the call answers %d %s", a.status, a.body)
+	}
+	spanNamed(t, c.spans, "inbox", "Call")
+	c.wantOneRow(t, "a server that the caller binds")
+}
+
+// Both ends of a bridge on one host are two servers of one Linker, and each
+// call has a span with the facts at both: Usage of a realm above the two ends
+// counts it twice. docs/reference/bridge.md says so to the operator.
+func TestABridgeWithBothEndsOnOneHostCountsEachCallTwice(t *testing.T) {
+	c := newCounting(t)
+	f := newServeFixture(t)
+	f.intake = c.intake
+	f.svc = Upstream(serveUnix(t, statesList))
+	f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"apple"}}})
+	// The realm a/us lends serviceA, and a/b borrows it: a is above both ends.
+	newNamed(t, rootCaller(f.l), `{"name":"a/us","bind":{"/apple/`+serviceA+`":"/`+serviceA+`"}}`)
+	carry(t, filepath.Join(f.serveDir(t, f.daemon), "apple.sock"), socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a/us","image":"img"}`)))
+	if a := mustCall(t, f.taskOf(t, "a/b"), "POST", "/apple/"+serviceA+"/Echo", `{}`); a.status != http.StatusAccepted {
+		t.Fatalf("the call over the bridge answers %d %s", a.status, a.body)
+	}
+	// The two spans leave the Linker's queue in no stated order or batch.
+	var calls, tokens int
+	waitFor(t, func() bool {
+		w := servicetest.Serve(c.read, "/", "POST", "/"+host.TelemetryReadName+"/Usage", "{}")
+		var out telemetry.UsageOutput
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("Usage answers %d %s", w.Code, w.Body)
+		}
+		calls, tokens = 0, 0
+		for _, r := range out.Rows {
+			calls, tokens = calls+int(r.Calls), tokens+int(r.OutputTokens)
+		}
+		return calls >= 2
+	})
+	if calls != 2 || tokens != 2*42 {
+		t.Errorf("Usage counts %d calls and %d output tokens of one call, want 2 and 84", calls, tokens)
 	}
 }

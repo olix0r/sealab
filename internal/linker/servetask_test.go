@@ -295,12 +295,11 @@ func TestAFailedStartKeepsTheNameThatARealmBelowTook(t *testing.T) {
 }
 
 // A call of a task's name dials NAME.sock in the task's directory serve, with
-// the served name, the path of the caller and the facts of the task's realm.
+// the served name and the path of the caller.
 func TestACallReachesTheSocketOfAServingTask(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	f.daemonLive(t, f.daemon)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","attrs":{"`+FactsAttr+`":"enabled"}}`)
 	task := spawnIn(t, root, servingBody("a", "foo"))
 	below := newNamed(t, root, `{"name":"a/c","bind":["foo"]}`)
 	if !slices.ContainsFunc(f.fr.started(), func(s runner.StartInput) bool { return s.ID == task && s.Serve }) {
@@ -319,7 +318,7 @@ func TestACallReachesTheSocketOfAServingTask(t *testing.T) {
 		t.Errorf("the server got the scopes %q and %q", calls[0].scope, calls[1].scope)
 	}
 	h, ok := f.l.serverCall(token(f.a, "foo"), nil).(*serverCall)
-	if !ok || h.task != task || h.key != (serveKey{f.a, "foo"}) || !h.facts {
+	if !ok || h.task != task || h.key != (serveKey{f.a, "foo"}) {
 		t.Errorf("the call is %+v", h)
 	}
 }

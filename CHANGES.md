@@ -10,6 +10,22 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: a bind to a server is the grant to count its facts
+
+### New
+
+The Linker reads the trailer `Sealab-Facts` of each server that a caller reaches by a bind, and counts what it states.
+The bind is the grant: there is no second grant.
+The Linker still counts the calls itself.
+A realm can no longer call a server and refuse that server's numbers.
+A server can overstate the cost of its own callers, and of no other caller.
+
+When both ends of a bridge are on one host, a realm above both ends counts each call of the borrowed model twice (see `docs/reference/bridge.md`, "The tokens of a borrowed model").
+
+### Do
+
+Restart the Linker after the install.
+
 ## v0.1.0-rc.3, 2026-12-28
 
 ## 2026-12-28: `sealab-tether` ends its threads when their peer is gone

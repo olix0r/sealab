@@ -358,10 +358,9 @@ func TestTheCallsIntoOneServedNameAreBoundedAt256(t *testing.T) {
 	}
 }
 
-// The Linker reads no facts from a server whose realm lacks the attribute of facts, and
-// the span of a call through no name of the root names no service of the host
-// and holds no token.
-func TestTheSpanOfACallIntoAServerHoldsNoFactsAndNoHostService(t *testing.T) {
+// The span of a call into a server through no name of the root names no service
+// of the host.
+func TestTheSpanOfACallIntoAServerNamesNoHostService(t *testing.T) {
 	f := newServeFixture(t)
 	_, inB, _ := f.wired(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
@@ -377,12 +376,6 @@ func TestTheSpanOfACallIntoAServerHoldsNoFactsAndNoHostService(t *testing.T) {
 				}
 				if attrValue(sp, "sealab.host_service")["stringValue"] != nil && attrValue(sp, "sealab.host_service")["stringValue"] != "" {
 					t.Errorf("the span names the host service %v", attrValue(sp, "sealab.host_service"))
-				}
-				if attrValue(sp, "gen_ai.usage.output_tokens") != nil {
-					t.Errorf("the span holds a fact of the server: %v", sp)
-				}
-				if attrValue(sp, "sealab.facts_dropped") != nil {
-					t.Errorf("the span says that facts were dropped: %v", sp)
 				}
 				return
 			}

@@ -6,7 +6,7 @@ The intake has the name `sealab.telemetry.write` in the host's directory of serv
 The read service has the name `sealab.telemetry.read` there, which is the system's too: the Linker sends it nothing, and a view finds it by the path `/telemetry/read` or else by that name, and checks its protocol (see `command-line.md`).
 The root holds the two at the paths `/telemetry/write` and `/telemetry/read`, and a realm binds those paths (`docs/realm-contract.md`, "The system's paths").
 No other service of the host has a name that starts with `sealab`.
-A realm that holds the attribute `sealab.telemetry/facts` states facts of the calls that its daemons and tasks serve ("The Linker's spans").
+A server states facts of the calls that it serves, as a service of the host does ("The Linker's spans").
 A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.
 `docs/notes/observability.md` gives the reasons for its form.
 `views.md` says what a person at a terminal sees of what the service holds, in `sealab top` and `sealab view`.
@@ -166,9 +166,8 @@ A realm needs no name for this: each call of a task passes the Linker.
   Its name is the host's service and the endpoint, such as `anthropic/Messages`; for a call into a server, it is the service name that the caller holds and the endpoint, or the root's name and the endpoint when the root binds the name.
   Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`; a span of a call into a server has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
   It has each fact of the service's trailer `Sealab-Facts`, after those, under the fact's own key: a whole number as an integer, and any other value as a string.
-  A service of the host states facts always.
-  A server states them only when the realm of the daemon or the task that serves the call holds the attribute `sealab.telemetry/facts`: else the Linker does not read its trailer, and the span has no fact and no `sealab.facts_dropped` (`docs/realm-contract.md`, "A call into a served name").
-  The operator lends the attribute with `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`, first to each realm above and then to the realm of the server.
+  A service of the host states them, and so does a server that the caller reaches by a bind: the bind is the grant to count them (`docs/realm-contract.md`, "A call into a served name").
+  The Linker counts the calls itself, and a server states only what a call cost.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
   `docs/realm-contract.md`, "What a service does", gives the form.
   The Linker gives the caller the facts that it reads, in the trailer `Sealab-Facts` of the answer (`docs/realm-contract.md`, "What the Linker does").

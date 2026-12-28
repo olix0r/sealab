@@ -1796,15 +1796,13 @@ The value depends on where the two are, and not on the realms through which the 
 For a server in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
 A task in the server's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is the host, which reads a description or calls a name that the root binds, and no task.
-The Linker reads the `Sealab-Facts` of a server's answer when the realm of the daemon or the task that serves the call holds the attribute `sealab.telemetry/facts` at the call, and else it reads none.
+The Linker reads the `Sealab-Facts` of the answer of every server that a caller reaches by a bind.
+The bind is the grant to count what the server states: there is no second grant.
 The facts that it reads go to the caller too ("What the Linker does").
 A bridge is a caller at the lending host and a server at the borrowing host, so the facts cross it.
-When the realm lacks the attribute, the caller gets no trailer.
-That realm is the one at the end of the path of the inward name.
-The caller's realm, a realm on the way and the realm that holds the name of the service do not count.
 A name of the root, a lent name, an inward name and a path lead to the same facts of the same server.
-When the realm lacks the attribute, the call passes as any other, and its span has no fact and no `sealab.facts_dropped`.
-Whoever can make a daemon, or run a task that serves, in a realm that holds the attribute can state facts, such as a count of tokens that no one spent.
+A server can state facts, such as a count of tokens that no one spent.
+They count as a cost of its own callers, and of no other caller.
 The operator trusts a server by binding its name at the root, and with it whoever can make a daemon, or run a task that serves, in the server's realm: such a caller can serve the name in its place.
 It trusts no `protocol` of a server's description.
 The span of the call has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
@@ -1852,7 +1850,7 @@ These rules bind every service, whatever its format.
   A fact names no person and holds no content of the call or of the answer: the telemetry service keeps it, and gives it to the caller's realm and to a realm above it.
   The Linker checks the form of a fact, and not what it says.
   A service that passes on the answer of another service of its own host passes no `Sealab-Facts`, or the tokens count twice: once on the span of its call of that service, and once on the span of the call that it answers.
-  The facts of a server count only when the realm of its daemon or task holds the attribute `sealab.telemetry/facts` ("A call into a served name").
+  The facts of a server count for each caller that reaches it by a bind ("A call into a served name").
 
 ## The convention of sealab's own services
 

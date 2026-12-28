@@ -190,19 +190,17 @@ A maker who does not want that lends nothing.
 The Linker of `apple` puts the tokens of a call on its own span, and gives the same facts to its caller, the bridge (`docs/realm-contract.md`, "What the Linker does").
 The bridge copies them to `us`.
 It needs no telemetry service on `apple`: with none, `apple` makes no span and still passes the facts.
-When a daemon or a task serves the lent model, its realm on `apple` holds the attribute `sealab.telemetry/facts` too.
-The Linker of `us` reads them only when the realm of its bridge holds the attribute `sealab.telemetry/facts`.
-The operator of `us` lends the attribute to each realm above that of the bridge and then to it, which here is `peers` alone:
-
-```
-sealab realm bind peers --attr sealab.telemetry/facts=enabled
-```
-
+The same holds when a daemon or a task serves the lent model on `apple`.
+The Linker of `us` reads the facts of its bridge, as of every server that a caller reaches by a bind.
 The holder of the key of `apple` then states the numbers and the model of each call that it answers, true or not.
-So whoever gives a peer's realm the attribute trusts them.
+So whoever binds a name of a peer trusts the peer with the cost of those calls.
 The numbers of the telemetry of `apple` do not depend on the peer.
 
-Do not lend the attribute when the two ends of the bridge are on one host: the tokens then count twice at a realm above both.
+When the two ends of a bridge are on one host, each call of the borrowed model counts twice at a realm above both ends.
+The Linker makes one span of the call at the borrowing end and one at the lending end, and each holds the facts.
+The root is above every realm, so the sums of the whole host hold the call twice.
+On one host, bind the model to the borrowing realm and use no bridge.
+Where a bridge must stay, no realm below the root that holds both ends keeps the double count out of every sum but that of the whole host.
 
 ### Run work on another host
 

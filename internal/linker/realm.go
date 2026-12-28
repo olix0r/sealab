@@ -469,8 +469,6 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// server says that the call goes to a server, which is a task and no
 	// service of the host.
 	server := false
-	// states says that the Linker reads the facts of the answer.
-	states := false
 	// called is the endpoint that the server gets of a call. It is one of the
 	// right side's when the right side ends at an endpoint.
 	called := ""
@@ -515,16 +513,14 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		m.log.LogAttrs(r.Context(), slog.LevelInfo, "call", attrs...)
 		// The error is not kept: it can quote the service's words.
-		var facts []sealabservice.Fact
-		var err error
-		if states {
-			facts, err = sealabservice.ReadFacts(rec.trailer)
-			// The caller gets the facts that the span gets, so that they
-			// cross a bridge, also when this host makes no span. rec has a
-			// trailer only of an answer that was relayed to its end, which
-			// came in chunks: it goes to the caller with no Content-Length.
-			sealabservice.SendFacts(rec, facts)
-		}
+		// rec has a trailer only of an answer that was relayed to its end: of
+		// a service of the host, or of a server that the caller reaches by a
+		// bind. The bind is the grant to count what it states. The answer came
+		// in chunks, so it goes to the caller with no Content-Length.
+		facts, err := sealabservice.ReadFacts(rec.trailer)
+		// The caller gets the facts that the span gets, so that they cross a
+		// bridge, also when this host makes no span.
+		sealabservice.SendFacts(rec, facts)
 		// The span holds what the line holds, and the facts that the
 		// service states, which the line does not hold. It goes after the
 		// line: the line is the record of the call, and the span is best
@@ -540,7 +536,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}()
-	m.serve(rec, r, path, parts, wellFormed, trace, &service, &endpoint, &called, &target, &server, &states)
+	m.serve(rec, r, path, parts, wellFormed, trace, &service, &endpoint, &called, &target, &server)
 	finished = true
 }
 
@@ -635,16 +631,12 @@ func (b *countedBody) count() int64 {
 
 // serve answers one request by the rules of docs/realm-contract.md, "What the
 // Linker does", in their order. It sets reached to the name of the host that
-// the asked name reaches when the last rules read one, sets
-// server when the name reaches a server, and sets states when the Linker reads
-// the facts of the answer: a service of the host states them, and a server does
-// when the realm of its daemon or task holds FactsAttr, as anyone who can make a
-// daemon, or run a task that serves, could else state a count of tokens that no
-// one spent. It sets them before it answers, so that a caller whose service
-// aborts the handler still learns the name. Only GET / and the last rules read what the realm
-// holds, so the answer of every other rule does not depend on which services
-// exist.
-func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts []string, wellFormed bool, trace callTrace, service, endpoint, called, reached *string, server, states *bool) {
+// the asked name reaches when the last rules read one, and sets server when
+// the name reaches a server. It sets them before it answers, so that a caller
+// whose service aborts the handler still learns the name. Only GET / and the
+// last rules read what the realm holds, so the answer of every other rule does
+// not depend on which services exist.
+func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts []string, wellFormed bool, trace callTrace, service, endpoint, called, reached *string, server *bool) {
 	switch {
 	case asksUpgrade(r.Header):
 		// An upgraded connection is a byte tunnel that these rules no
@@ -685,8 +677,7 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 		// A token never reaches the line of the call, the span, or the answer.
 		*reached = f.host
 		*server = isToken(f.target)
-		call, served := f.h.(*serverCall)
-		*states = !*server || served && call.facts
+		_, served := f.h.(*serverCall)
 		if f.kind != paths.Server && r.Method == http.MethodGet && m.serveIfSet(w, r, parts) {
 			return
 		}

@@ -112,7 +112,7 @@ The root lends `/bsky/read` as it lends a service of the directory, and `service
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 Lend a set, such as `/model`, only to a realm that may have all that ever comes into it: a bind that the root adds below the set later reaches that realm with no further bind, so a realm that may use two models gets `/model/KIND` for each.
 To bind a name at the root is to trust its server to take the calls of that name.
-It grants no facts: the Linker puts the facts that a server states, such as a count of tokens, on the span of a call only when the server's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
+It also trusts the server's facts, such as a count of tokens, which the Linker puts on the span of each call (see `docs/reference/telemetry.md`, "The Linker's spans").
 Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `/sys/realm` and `/sys/task`, so give no realm of the path a `/sys/realm` or a `/sys/task` that it does not need.
 
 A bind can go on below a server, so that a realm gets a part of what the server serves:
@@ -130,7 +130,6 @@ Through a bridge the far Linker resolves the path part by part, so the limit the
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
 Between the two steps, a call of the name answers `unavailable`.
-To keep the facts of the service, lend the realm of its server `sealab.telemetry/facts`, and each realm above it first: `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`.
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
 

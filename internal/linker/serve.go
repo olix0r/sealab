@@ -91,10 +91,6 @@ type serverCall struct {
 	// realm is the path of the server's realm, from which the server learns
 	// the path of its caller.
 	realm sealabservice.RealmPath
-	// facts says that the server's realm held FactsAttr when the call was
-	// resolved. It is the one realm that decides: not the caller's, not a
-	// realm on the way, and not the one that holds the name of the server.
-	facts bool
 }
 
 // serverCall resolves token now, by names alone, and returns the handler of
@@ -130,7 +126,7 @@ func (l *Linker) leadToken(token string, from *child) (*serverCall, lead) {
 	if at.kind != paths.Server {
 		return nil, at
 	}
-	return &serverCall{l: l, token: token, caller: caller, key: serveKey{at.realm.id, at.served}, task: l.servingTaskLocked(at.daemon), realm: at.realm.path, facts: at.realm.held.load().attrs[FactsAttr] == enabled}, at
+	return &serverCall{l: l, token: token, caller: caller, key: serveKey{at.realm.id, at.served}, task: l.servingTaskLocked(at.daemon), realm: at.realm.path}, at
 }
 
 // view returns the realm of ref, of the form ID:PATH, as the host reads it, and

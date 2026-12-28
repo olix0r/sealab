@@ -164,7 +164,7 @@ A count is a whole number from 0 that fits in an `int64`, and each kind is state
 A model name that the facts of a service refuse is left out, and the counts stand.
 An answer that the provider or the caller cuts has no trailer.
 The Linker reads the trailer, puts its facts on its span of the call, and gives the caller the same facts in a trailer of its own (`docs/realm-contract.md`, "What the Linker does").
-When a daemon or a task serves the service, the Linker reads the trailer only when its realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
+It does the same when a daemon or a task serves the service (see `docs/reference/telemetry.md`, "The Linker's spans").
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:
 no answer of the provider passed, a status that is not 2xx, a compressed answer, an unknown form or no count in the answer, a value above its bound, a failure of the reader, or an answer that did not end whole.
