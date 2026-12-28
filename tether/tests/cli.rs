@@ -673,13 +673,18 @@ fn full_socket() -> (UnixStream, OwnedFd) {
 }
 
 /// Starts `command` with a standard error that takes no byte, so it stays at
-/// its first words, and waits until its command line is `row` and then zeros in
-/// all the room of its arguments. `exe` still names the binary.
+/// its first words, and waits until its command line is `row`, with a zero in
+/// place of its first space, and then zeros in all the room of its arguments.
+/// The kernel's name of the process is `sealab-tether`, and `exe` still names
+/// the binary.
 fn shows(command: &mut Command, room: usize, row: &[u8]) {
     let (_reader, full) = full_socket();
     let mut child = command.stderr(full).spawn().unwrap();
     let proc = PathBuf::from(format!("/proc/{}", child.id()));
     let mut expected = row.to_vec();
+    if let Some(space) = expected.iter().position(|byte| *byte == b' ') {
+        expected[space] = 0;
+    }
     expected.resize(room, 0);
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut line = Vec::new();
@@ -692,6 +697,7 @@ fn shows(command: &mut Command, room: usize, row: &[u8]) {
         std::thread::sleep(Duration::from_millis(5));
     }
     let exe = std::fs::read_link(proc.join("exe"));
+    let comm = std::fs::read_to_string(proc.join("comm"));
     let _ = child.kill();
     child.wait().unwrap();
     assert_eq!(
@@ -700,6 +706,17 @@ fn shows(command: &mut Command, room: usize, row: &[u8]) {
     );
     let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_sealab-tether")).unwrap();
     assert_eq!(exe.unwrap(), binary);
+    assert_eq!(comm.unwrap(), "sealab-tether\n");
+}
+
+/// A link to the binary in `dir` with another file name, as the Runner runs a
+/// file with the version in its name: the kernel names a process by that name.
+fn renamed(tag: &str) -> PathBuf {
+    let link =
+        std::env::temp_dir().join(format!("sealab-tether-test-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_sealab-tether"), &link).unwrap();
+    link
 }
 
 /// The bytes that the arguments of `command` take in the memory of its process.
@@ -713,6 +730,7 @@ fn up_shows_its_rules_in_its_row() {
     const RULES: &str = "out tls to index.crates.io:443; out tls to static.crates.io:443";
     let long = "x".repeat(200);
     let most = "y".repeat(128);
+    let program = renamed("row-up");
     for (arg0, text, rules, row) in [
         (
             None,
@@ -748,7 +766,7 @@ fn up_shows_its_rules_in_its_row() {
         ),
     ] {
         let arg0 = arg0.unwrap_or(env!("CARGO_BIN_EXE_sealab-tether"));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+        let mut command = Command::new(&program);
         command.arg0(arg0).arg("up");
         if let Some(rules) = rules {
             command.args(["--allow", rules]);
@@ -764,16 +782,19 @@ fn up_shows_its_rules_in_its_row() {
         let room = room(arg0, &command);
         shows(&mut command, room, &row.as_bytes()[..row.len().min(room - 1)]);
     }
+    let _ = std::fs::remove_file(program);
 }
 
 #[test]
 fn each_of_the_four_shows_the_row_that_it_got_and_no_argument() {
+    let program = renamed("row-four");
     for name in ["gate", "opener", "mover", "resolver"] {
         let row = format!("sealab-tether sealab/arb driver: {name}");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+        let mut command = Command::new(&program);
         // With no descriptor, the process says so and ends.
         command.arg0(&row).args([name, "confine"]);
         let room = room(&row, &command);
         shows(&mut command, room, row.as_bytes());
     }
+    let _ = std::fs::remove_file(program);
 }

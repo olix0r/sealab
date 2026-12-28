@@ -245,18 +245,29 @@ WHY="it exits $STATUS and says: $(said link); there is: $(there link | tr '\n' '
 check "path: a symbolic link to an empty file is refused with exit 3, and is unchanged" \
     sh -c "[ $STATUS -eq 3 ] && [ \"\$(readlink '$DIR/link')\" = '$WORK/target' ] && [ -f '$WORK/target' ]"
 
+# arguments PID: the arguments of a process, with a space between two.
+arguments() {
+    tr '\0' '\n' <"/proc/$1/cmdline" | grep . | paste -sd ' ' -
+}
+
 # --- The command line of `up` and of each of the four processes says what the
 # island serves, for a reader of a process list.
 export SEALAB_TETHER_FOR='svc/git git'
 if starts named; then
-    first=$(for pid in $FOUR; do tr '\0' '\n' <"/proc/$pid/cmdline" | head -n 1; done)
-    WHY="they are: $(echo "$first" | tr '\n' ' ')"
+    rows=$(for pid in $FOUR; do arguments "$pid"; done)
+    WHY="they are: $(echo "$rows" | tr '\n' ' ')"
     check "named: each of the four processes says what it serves" \
-        [ "$(echo "$first" | grep -cxE 'sealab-tether svc/git git: (resolver|mover|opener|gate)')" -eq 4 ]
-    first=$(tr '\0' '\n' <"/proc/$PID/cmdline" | head -n 1)
-    WHY="it is: $first"
+        [ "$(echo "$rows" | grep -cxE 'sealab-tether svc/git git: (resolver|mover|opener|gate)')" -eq 4 ]
+    row=$(arguments "$PID")
+    WHY="it is: $row"
     check "named: sealab-tether up says what it serves" \
-        [ "$first" = 'sealab-tether svc/git git: network:' ]
+        [ "$row" = 'sealab-tether svc/git git: network:' ]
+    names=$(for pid in $PID $FOUR; do
+        echo "$(tr '\0' '\n' <"/proc/$pid/cmdline" | head -n 1) $(cat "/proc/$pid/comm")"
+    done)
+    WHY="they are: $(echo "$names" | tr '\n' ' ')"
+    check "named: each process has sealab-tether as its first argument and as its name" \
+        [ "$(echo "$names" | grep -cx 'sealab-tether sealab-tether')" -eq 5 ]
     kill -TERM "$PID"
     waits
     nothing "named" named

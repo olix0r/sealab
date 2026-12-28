@@ -10,6 +10,23 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: a process list names `sealab-tether`
+
+### New
+
+In a process list that shows the name of a program, such as that of `htop`, the row of each process of `sealab-tether` that serves a task now starts with `sealab-tether`.
+The first argument of the process is `sealab-tether` alone, and the rest of the row is its second argument, so `ps` shows the same text.
+The short name of each such process, in `/proc/PID/comm`, is `sealab-tether`.
+A task that started before the update keeps its old rows until it ends.
+
+### Do
+
+Restart the Runner after the install.
+
+### Going back
+
+Install the older version, and restart the Runner.
+
 ## 2026-12-28: `agy` runs in the realm of a track of work
 
 ### New

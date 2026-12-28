@@ -1405,11 +1405,16 @@ impl Pass {
 /// Writes `row` over the arguments of this process, for a reader of a process
 /// list: the kernel reads `/proc/PID/cmdline` from that memory. A row that is
 /// longer is cut to it, and zeros fill the rest. A failure leaves the arguments
-/// as they are: the row is for a reader, and stops no start.
+/// as they are: the row is for a reader, and stops no start. The kernel's name
+/// of the process, `/proc/PID/comm`, becomes `sealab-tether`.
 ///
 /// The caller has no thread that reads the arguments, then or later. It has
 /// read each argument that it needs: `std::env::args_os` reads this memory.
 pub fn set_row(row: &[u8]) {
+    // The kernel takes this name from the file that it runs: a file with a
+    // version in its name, or `exe` of `/proc/self/exe`.
+    // SAFETY: the kernel reads the name, a constant that ends with a zero.
+    unsafe { libc::prctl(libc::PR_SET_NAME, c"sealab-tether".as_ptr()) };
     let Ok(stat) = std::fs::read("/proc/self/stat") else {
         return;
     };
@@ -1437,6 +1442,11 @@ pub fn set_row(row: &[u8]) {
     let length = row.len().min(memory.len() - 1);
     memory[..length].copy_from_slice(&row[..length]);
     memory[length..].fill(0);
+    // The first argument ends at the first space. A tool such as htop takes it
+    // for a path and shows what follows its last "/".
+    if let Some(space) = memory[..length].iter().position(|byte| *byte == b' ') {
+        memory[space] = 0;
+    }
 }
 
 /// Takes a descriptor that the parent passed under this number. A process calls

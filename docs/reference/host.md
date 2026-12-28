@@ -49,6 +49,8 @@ When the network ends while the task runs, the task's log says `sealab: the netw
 A network that does not start fails the start of the task.
 
 A process list, such as that of `ps`, shows one short row for each process of a task's `sealab-tether`.
+The first argument of each such process is `sealab-tether` alone, and the rest of the row is its second argument, so a list that shows the name of a program, such as that of `htop`, shows the whole row.
+The kernel's name of the process, in `/proc/PID/comm`, is `sealab-tether`.
 The unit's main process shows `sealab-tether TEXT`, `sealab-tether up` shows `sealab-tether TEXT: network: ` and then the rules, and the four processes below it show `sealab-tether TEXT: gate`, and `opener`, `resolver` and `mover` in place of `gate`.
 TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
 A row that is longer than the arguments of its process is cut to them, so a long TEXT can cut the rules.

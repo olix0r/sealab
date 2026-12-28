@@ -37,6 +37,8 @@ const ID: &str = "0123abc";
 /// The directory of one test, with the files of the variables.
 struct Test {
     dir: Dir,
+    /// The path that starts the tether.
+    program: PathBuf,
 }
 
 impl Test {
@@ -51,7 +53,8 @@ impl Test {
         std::thread::spawn(move || loop {
             datagram(&socket);
         });
-        Test { dir }
+        let program = env!("CARGO_BIN_EXE_sealab-tether").into();
+        Test { dir, program }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -106,7 +109,7 @@ impl Test {
     /// The command of the tether with this line and the variables of a task
     /// with no tethers.
     fn command(&self, line: &[String]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sealab-tether"));
+        let mut command = Command::new(&self.program);
         command
             .args(line)
             .current_dir(&self.dir.0)
@@ -1546,8 +1549,9 @@ fn a_lost_network_under_a_full_receiver_leaves_the_bytes_in_the_files() {
     assert!(test.read("stdout") == input, "the file differs");
 }
 
-/// The row stands in all the room of the line, with zeros after it, and `exe`
-/// is the binary. The runtime holds the start, so the tether is not yet
+/// The row stands in all the room of the line, as two arguments where it has a
+/// text, with zeros after it. The kernel's name of the tether is
+/// `sealab-tether`, and `exe` is the binary. The runtime holds the start, so the tether is not yet
 /// confined, and its `exe` can be read.
 #[cfg(debug_assertions)]
 #[test]
@@ -1561,7 +1565,10 @@ fn the_tether_shows_its_row_in_place_of_its_line() {
     ];
     for (n, (text, row)) in cases.into_iter().enumerate() {
         for network in [false, true] {
-            let test = Test::new(&format!("row-{n}-{network}"));
+            let mut test = Test::new(&format!("row-{n}-{network}"));
+            // The Runner runs a file with the version in its name.
+            test.program = test.path("sealab-tether-0.0.0");
+            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_sealab-tether"), &test.program).unwrap();
             test.task("true");
             fs::write(test.path("before"), GO).unwrap();
             let mut command = match network {
@@ -1577,11 +1584,20 @@ fn the_tether_shows_its_row_in_place_of_its_line() {
             let proc = PathBuf::from(format!("/proc/{}", tether(&test)));
             let line = fs::read(proc.join("cmdline")).unwrap();
             let exe = fs::read_link(proc.join("exe")).unwrap();
+            let comm = fs::read_to_string(proc.join("comm")).unwrap();
             File::create(test.path("go")).unwrap();
             seat.started(&test);
             exited(&test, 0);
-            let shown = line.split(|byte| *byte == 0).next().unwrap();
-            assert_eq!(String::from_utf8_lossy(shown), row, "{text:?} {network}");
+            let mut shown = line.split(|byte| *byte == 0);
+            let first = String::from_utf8_lossy(shown.next().unwrap());
+            assert_eq!(first, "sealab-tether", "{text:?} {network}");
+            let arguments: Vec<_> = shown
+                .take_while(|argument| !argument.is_empty())
+                .map(String::from_utf8_lossy)
+                .collect();
+            let joined = [vec![first], arguments].concat().join(" ");
+            assert_eq!(joined, row, "{text:?} {network}");
+            assert_eq!(comm, "sealab-tether\n", "{text:?} {network}");
             let rest = &line[row.len()..];
             assert!(rest.len() > 100 && rest.iter().all(|byte| *byte == 0));
             let binary = fs::canonicalize(env!("CARGO_BIN_EXE_sealab-tether")).unwrap();

@@ -375,6 +375,9 @@ Each process confines itself after its setup and before it reads its first input
 
 Each process starts with an empty environment. The gate alone gets `PATH`, for `ip` and `nft`.
 A process list shows one short row for each process of the tether, in the place of its arguments.
+The first argument of the process ends at the first space of the row, and the rest of the row is the second argument.
+So the first argument holds no `/`, and a tool that shows what follows its last `/`, such as `htop`, shows the whole row.
+The kernel's name of each of these processes, in `/proc/PID/comm`, is `sealab-tether`.
 A supervisor says in the variable `SEALAB_TETHER_FOR`, of the seat or of `up`, what the island serves.
 With the text `sealab/arb driver` and one rule, the rows are these:
 
