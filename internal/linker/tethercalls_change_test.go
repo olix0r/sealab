@@ -624,3 +624,30 @@ func TestWithTheSwitchOffAgainTheSocketsOfATaskLeadNowhereThroughTheTether(t *te
 		t.Errorf("the socket of today answers %d %s", got.status, got.body)
 	}
 }
+
+// A name that a daemon or a task serves joins its realm when its record is
+// restored. So a Linker speaks with no tether before it has restored each
+// record: a copy that came earlier could be of a name that leads nowhere yet.
+func TestALinkerSpeaksWithNoTetherBeforeEachRecordIsRestoredThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	x.socket(t, "model")
+	if err := x.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored := 0
+	x.l = relink(t, x.fr, x.l, func(c *Config) {
+		x.config(c)
+		c.restored = func(l *Linker, id string) {
+			restored++
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if task := l.realms[x.task]; task != nil && task.calls != nil {
+				t.Errorf("the calls of the task are served while %s is restored", id)
+			}
+		}
+	})
+	if restored < 3 {
+		t.Errorf("the restore restored %d records", restored)
+	}
+	eventually(t, "the calls of the task after the restore", func() bool { return callsOf(x.l, x.task) != nil })
+}
