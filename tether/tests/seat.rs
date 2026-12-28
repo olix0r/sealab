@@ -1780,6 +1780,27 @@ fn a_linker_that_goes_during_the_start_leaves_the_tether_for_the_next() {
     test.end();
 }
 
+/// The connection that the start makes by itself, after one that ended, is one
+/// to a Linker that knows nothing: it learns each name, and is asked for the
+/// sockets.
+#[test]
+fn a_start_that_connects_again_by_itself_asks_the_next_linker_for_the_sockets() {
+    let test = Test::new("calls-twice");
+    let listener = Records::listen(&test);
+    let seat = test.seat_with_calls();
+    let first = Records::accept(&listener);
+    first.asked();
+    first.give(&test, "model");
+    drop(first);
+    let next = Records::accept(&listener);
+    next.holds(&["model"]);
+    next.asked();
+    next.give(&test, "model");
+    next.done();
+    seat.started(&test);
+    test.end();
+}
+
 #[test]
 fn a_start_that_no_linker_gives_the_sockets_fails_after_its_bound() {
     let test = Test::new("calls-alone");

@@ -162,7 +162,8 @@ pub struct Calls {
     greeted: bool,
     /// A Linker has given each socket of the start.
     ready: bool,
-    /// Counts the Linkers, from 1. What no Linker knows of holds 0.
+    /// Counts the connections to a Linker, from 1 for the first. What no Linker
+    /// knows of holds 0.
     linkers: u32,
     /// The Linker that has the `Start` or the `Kept` of this tether.
     told_end: u32,
@@ -215,7 +216,7 @@ impl Plan {
             linker: None,
             greeted: false,
             ready: false,
-            linkers: 1,
+            linkers: 0,
             told_end: 0,
             full: false,
             names: Vec::new(),
@@ -227,7 +228,9 @@ impl Plan {
         while !calls.ready {
             // No Linker listens yet, or the one that did has gone.
             if calls.linker.is_none() {
-                calls.linker = sys::connect_unix(&self.linker, libc::SOCK_SEQPACKET).ok();
+                if let Ok(linker) = sys::connect_unix(&self.linker, libc::SOCK_SEQPACKET) {
+                    calls.join(linker);
+                }
             }
             let mut left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -355,14 +358,17 @@ impl Calls {
     /// Takes a Linker that connects. It takes the place of one before.
     fn meet(&mut self) {
         match sys::accept(self.control.as_fd()) {
-            Ok(Some(linker)) => {
-                self.lose();
-                self.linker = Some(linker);
-                self.linkers += 1;
-            }
+            Ok(Some(linker)) => self.join(linker),
             Ok(None) => {}
             Err(error) => say(&format!("cannot accept the Linker: {error}")),
         }
+    }
+
+    /// Takes the connection `linker`, to a Linker that knows nothing.
+    fn join(&mut self, linker: OwnedFd) {
+        self.lose();
+        self.linker = Some(linker);
+        self.linkers += 1;
     }
 
     fn lose(&mut self) {
