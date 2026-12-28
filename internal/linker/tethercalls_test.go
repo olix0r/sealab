@@ -115,8 +115,11 @@ func startTether(t *testing.T, bin string, in runner.StartInput, callDir string)
 		"_OCI_STARTPIPE=3", "_OCI_SYNCPIPE=4",
 		"SEALAB_TETHER_STDOUT="+at("stdout"), "SEALAB_TETHER_STDOUT_KEEP=1048576",
 		"SEALAB_TETHER_STDERR="+at("stderr"), "SEALAB_TETHER_STDERR_KEEP=1048576",
-		"SEALAB_TETHER_NOTIFY="+at("systemd"),
-		"SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_LINKER="+in.CallsLinker)
+		"SEALAB_TETHER_NOTIFY="+at("systemd"))
+	// As the Runner does, a start names the sockets of the calls or neither.
+	if in.Calls != "" {
+		cmd.Env = append(cmd.Env, "SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_LINKER="+in.CallsLinker)
+	}
 	journal, err := os.Create(at("journal"))
 	if err != nil {
 		return err
