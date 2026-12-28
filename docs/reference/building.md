@@ -127,6 +127,7 @@ Two sets of tests need the host:
 A change says which tests it needs:
 
 - A change of `tether/` alone runs the tests of `sealab-tether`.
+  When it changes `tether/docs/reference.md`, it also runs `go test ./internal/runner ./service ./internal/host/install`, whose tests read that document.
 - A change of Go alone does not run them.
 - A change of the way that the Runner calls `sealab-tether`, or of the way that it starts a task or reads a log, runs the Go tests with `SEALAB_TEST_TETHER` set to the built binary.
 

@@ -82,7 +82,7 @@ func served(text string) string {
 // it does not know, and ignores a variable.
 func tetherForEnv(in StartInput) []string {
 	if text := served(in.TetherFor); text != "" {
-		return []string{"SEALAB_TETHER_FOR=" + text}
+		return []string{forVariable + text}
 	}
 	return nil
 }

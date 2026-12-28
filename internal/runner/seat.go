@@ -33,6 +33,25 @@ const (
 	maxKeep = 1 << 30
 )
 
+// The variables of a unit that sealab-tether reads, each with the "=" before
+// its value: the table of "What the seat does" in tether/docs/reference.md,
+// which a test holds to this block.
+const (
+	stdoutVariable     = "SEALAB_TETHER_STDOUT="
+	stdoutKeepVariable = "SEALAB_TETHER_STDOUT_KEEP="
+	stderrVariable     = "SEALAB_TETHER_STDERR="
+	stderrKeepVariable = "SEALAB_TETHER_STDERR_KEEP="
+	notifyVariable     = "SEALAB_TETHER_NOTIFY="
+	allowVariable      = "SEALAB_TETHER_ALLOW="
+	atVariable         = "SEALAB_TETHER_AT="
+	factsVariable      = "SEALAB_TETHER_FACTS="
+	factsKeepVariable  = "SEALAB_TETHER_FACTS_KEEP="
+	// callerVariable gives the unit of an attached task the socket of its
+	// caller.
+	callerVariable = "SEALAB_TETHER_CALLER="
+	forVariable    = "SEALAB_TETHER_FOR="
+)
+
 // notifyScript is the script of the shell that stands before podman on the
 // line of a task of one unit.
 // systemd gives the path of the unit's notify socket to the unit's first process
@@ -40,7 +59,7 @@ const (
 // monitor no NOTIFY_SOCKET, and does give it SEALAB_TETHER_NOTIFY. systemd
 // cannot set this: it would expand each "$" of the line, and a task's command
 // may hold one.
-const notifyScript = `SEALAB_TETHER_NOTIFY="$NOTIFY_SOCKET" exec "$@"`
+const notifyScript = notifyVariable + `"$NOTIFY_SOCKET" exec "$@"`
 
 // giveNotifySocket returns the command that runs argv with the variable
 // SEALAB_TETHER_NOTIFY.
@@ -77,9 +96,6 @@ func (r *Runner) checkSeat(ctx context.Context) error {
 	return service.Errorf(service.Internal, "the host did not say whether it can run sealab-tether")
 }
 
-// callerVariable gives the unit of an attached task the socket of its caller.
-const callerVariable = "SEALAB_TETHER_CALLER="
-
 // Attached reports whether env, the variables of a unit as "systemctl show"
 // prints them, is that of an attached task, which "task run" without --detach
 // waits for.
@@ -89,8 +105,8 @@ func Attached(env string) bool { return strings.Contains(env, callerVariable) }
 // output and whose log is at log.
 func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	env := []string{
-		"SEALAB_TETHER_STDOUT=" + output, "SEALAB_TETHER_STDOUT_KEEP=" + strconv.FormatInt(max(r.outputs().limit, minKeep), 10),
-		"SEALAB_TETHER_STDERR=" + log, "SEALAB_TETHER_STDERR_KEEP=" + strconv.Itoa(LogKeep),
+		stdoutVariable + output, stdoutKeepVariable + strconv.FormatInt(max(r.outputs().limit, minKeep), 10),
+		stderrVariable + log, stderrKeepVariable + strconv.Itoa(LogKeep),
 	}
 	// With a caller, the task is attached: sealab-tether connects to it.
 	if in.Caller != "" {
@@ -99,9 +115,9 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	if len(in.Tethers) > 0 {
 		facts, _ := r.outputs().logPath(in.ID, StreamTether)
 		env = append(env,
-			"SEALAB_TETHER_ALLOW="+JoinRules(in.Tethers),
-			"SEALAB_TETHER_AT="+r.tetherPath(in.ID),
-			"SEALAB_TETHER_FACTS="+facts, "SEALAB_TETHER_FACTS_KEEP="+strconv.Itoa(LogKeep),
+			allowVariable+JoinRules(in.Tethers),
+			atVariable+r.tetherPath(in.ID),
+			factsVariable+facts, factsKeepVariable+strconv.Itoa(LogKeep),
 		)
 	}
 	return append(env, tetherForEnv(in)...)
