@@ -829,8 +829,12 @@ func (t *taskCalls) server(name string) (*serverCall, []string, bool) {
 	return call, f.below, true
 }
 
-// readsFirstLine reports whether the description of the server of call says
-// that it reads the first line. The answer of a task holds for its life.
+// readsFirstLine reports whether the server of call says in its own
+// description that it reads the first line. A server that is the socket of
+// another realm passes on the description of a service there, as that realm's
+// Linker gives it: its service is a path, which starts with "/", and the name
+// of a service does not. That first_line is not the server's, which reads HTTP.
+// The answer of a task holds for its life.
 func (l *Linker) readsFirstLine(ctx context.Context, call *serverCall, caller sealabservice.RealmPath) bool {
 	key := call.task + " " + call.key.name
 	if v, ok := l.firstLines.Load(key); ok {
@@ -859,7 +863,10 @@ func (l *Linker) readsFirstLine(ctx context.Context, call *serverCall, caller se
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&d) != nil {
 		return false
 	}
-	says := saysFirstLine(d["first_line"])
+	var service string
+	// A service that is no string leaves "", and the server's word stands.
+	_ = json.Unmarshal(d["service"], &service)
+	says := saysFirstLine(d["first_line"]) && !strings.HasPrefix(service, "/")
 	l.firstLines.Store(key, says)
 	return says
 }

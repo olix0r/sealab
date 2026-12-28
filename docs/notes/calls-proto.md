@@ -42,7 +42,7 @@ No run with systemd and podman has taken the measures below.
   It ends each record that the tether gives no copy of.
 - A name of more than 85 bytes has no socket, because `/run/sealab/call/NAME.sock` would pass the 107 bytes that the address of a unix socket holds.
   A task reaches it by `sealab.sock`.
-- The Linker hands a connection to a served name whose server says `first_line` in its description.
+- The Linker hands a connection to a served name whose server says `first_line` in its own description, and not in one that the Linker of another realm passes on.
   It serves each other connection itself, as it serves `sealab.sock`.
 - The package `service` and `sealab.py` take a first line and a relayed call on one socket.
 - The package `service` sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes.

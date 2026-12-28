@@ -828,3 +828,51 @@ func TestOnlyFirstLineAsTheNumberOneTakesAConnection(t *testing.T) {
 		}
 	}
 }
+
+// A server can be the socket of another realm. It passes on the description of a
+// service there, first_line included, and its Linker reads HTTP and no first
+// line. So a call by the socket of the name is relayed.
+func TestACallThroughTheSocketOfAnotherRealmIsRelayedThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	root := rootCaller(x.l)
+	newNamed(t, root, `{"name":"far","bind":{"/near":"./svc/model"}}`)
+	far := socketOf(x.dir, spawnIn(t, root, `{"realm":"far","image":"img"}`))
+	socket := filepath.Join(x.serveDir(t, x.daemonOf(t, "two", "near")), "near.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if err := os.Chmod(socket, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	// The server copies the bytes of each connection, as a bridge does.
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				to, err := net.Dial("unix", far)
+				if err != nil {
+					return
+				}
+				defer to.Close()
+				go io.Copy(to, conn)
+				io.Copy(conn, to)
+			}()
+		}
+	}()
+	// The description that the server passes on says first_line.
+	described := mustCall(t, socketCaller(far), "GET", "/near", "")
+	if !strings.Contains(string(described.body), `"first_line":1`) {
+		t.Fatalf("the far realm describes near as %d %s", described.status, described.body)
+	}
+	_, body := ask(t, x.socket(t, "near"), "/Messages")
+	close(x.rest)
+	if _, err := io.ReadAll(body); err != nil {
+		t.Fatal(err)
+	}
+}

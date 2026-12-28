@@ -1822,7 +1822,8 @@ A call into a server has no timeout but the stillness.
 
 ### The span of a call on a handed connection
 
-The Linker hands a connection to a server that says `first_line` in its description, writes the first line, and then reads no byte of it.
+The Linker hands a connection to a server that says `first_line` in its own description, writes the first line, and then reads no byte of it.
+A server that is the socket of another realm passes on the description of a service there, whose `service` is a path that starts with `/`: the Linker hands it no connection, and relays each call.
 So the server states each call of the connection: it sends the telemetry service a span with the facts of the call.
 The span has a link to the Linker's span of the connection, which the first line names: the link holds the trace id and the span id of that span, and the attribute `sealab.connection`.
 This link is the one form by which the telemetry service counts the span for the caller of the connection.
