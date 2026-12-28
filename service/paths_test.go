@@ -125,6 +125,26 @@ func TestAHandedConnectionWithNoCallEnds(t *testing.T) {
 	}
 }
 
+// A shorter bound of the program's own stands.
+func TestAHandedConnectionKeepsAShorterBoundOfItsProgram(t *testing.T) {
+	srv := &http.Server{ReadHeaderTimeout: 200 * time.Millisecond, IdleTimeout: 200 * time.Millisecond,
+		Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})}
+	socket := serveHanded(t, srv, time.Minute)
+	_, r := handedDial(t, socket, handedLine)
+	if _, err := io.ReadAll(r); err != nil {
+		t.Errorf("a connection with no request does not end: %v", err)
+	}
+	_, r = handedDial(t, socket, handedLine+"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	resp, err := http.ReadResponse(r, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if _, err := io.ReadAll(r); err != nil {
+		t.Errorf("a wait for the next request does not end: %v", err)
+	}
+}
+
 // A call in which no byte passes ends after the still bound, and a call that
 // stands longer than idleBound does not.
 func TestAHandedCallThatStandsStillEnds(t *testing.T) {

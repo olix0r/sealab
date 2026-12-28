@@ -715,7 +715,7 @@ It differs from the Anthropic service as follows:
   The package `service` sends the span apart from the call, one span at a time, and tries each at most 3 times.
   At most 256 spans wait, and a stop waits at most 2 seconds for them.
   A span above the bound, or one that no try sends, is lost, and a line of the log says so.
-  Such a connection ends when no byte moves on it for 15 minutes.
+  Such a connection ends when no byte moves on it for 15 minutes, and the wait for its next request ends after 30 seconds.
   The Linker hands a connection to the server of a name alone, and only to a server whose description says `first_line`.
   The service says it only when its realm holds `/telemetry/write` for writing, which the service asks once, at its start.
   Else it stays on the relay, where the Linker counts each call by its trailer: a handed connection with no road for the span would lose the count.

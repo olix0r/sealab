@@ -239,7 +239,7 @@ func TestServeRefusesARequestOfHTTP09(t *testing.T) {
 			if err != nil {
 				t.Errorf("%q: %v", line+request, err)
 			}
-			if strings.Contains(string(got), `"caller"`) || strings.Contains(string(got), `"service"`) {
+			if !strings.Contains(string(got), "400") || strings.Contains(string(got), `"caller"`) || strings.Contains(string(got), `"service"`) {
 				t.Errorf("%q: answered %q", line+request, got)
 			}
 		}

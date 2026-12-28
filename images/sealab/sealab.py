@@ -744,7 +744,10 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     part. Each connection has its own thread, and its calls run one after the
     other. Each call runs in a span named for the endpoint, a child of the
     trace context of the header traceparent, or of the first line when the
-    request has no valid one.
+    request has no valid one. A read that waits 30 seconds ends its
+    connection, and on a handed connection so does a function that runs for 15
+    minutes. The module states no facts, so it takes handed connections in
+    each case; the Linker records each connection, and no call on it.
 
     The description says first_line: the name takes a connection that the
     Linker hands to it, whose first line gives the caller and the path before

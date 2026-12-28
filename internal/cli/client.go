@@ -20,9 +20,9 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The transport of the command line: one request on one realm socket, or on
-// the socket of a name beside it, as docs/realm-contract.md, "Requests",
-// defines it.
+// The transport of the command line: one request on one socket. It is the
+// realm socket, with the requests of docs/realm-contract.md, "Requests", or for
+// a POST the socket of a name beside it: see nameSocket.
 
 // containerSocket is where a client inside a container finds its realm.
 var containerSocket = "/run/sealab/sealab.sock"
