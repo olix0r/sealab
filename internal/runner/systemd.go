@@ -69,15 +69,26 @@ type Systemd struct {
 	// root is the control group of the manager, or empty before Usage has
 	// read it.
 	root string
-	// ends holds, by the name of each failed service that List has read, the
-	// exit status of its main process, or nil when a signal ended it.
-	ends map[string]*int
+	// ends holds, by the name of each failed service that List reads or has
+	// read, the end of one run of the unit.
+	ends map[string]*keptEnd
 	// heard holds, for the connection of each live subscription of Watch,
 	// the owns that Watch was given.
 	heard map[*dbus.Conn]func(unit string) bool
 	// waits holds the stem of each stop that waits, by the channel that
 	// await gave it.
 	waits map[chan struct{}]string
+}
+
+// keptEnd is the end of one run of a unit. end puts it in ends before it asks
+// systemd, and writes into that same value. A Start of the name takes it out of
+// ends, so an end that is read across a Start is kept for no run.
+type keptEnd struct {
+	// read says that systemd has given the end.
+	read bool
+	// status is the exit status of the main process, or nil when a signal
+	// ended it.
+	status *int
 }
 
 // DefaultCgroup is the cgroup tree of a process that is in no container.
@@ -229,8 +240,8 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if len(cmd.Argv) == 0 {
 		return errors.New("empty argument list")
 	}
-	// The unit starts again, so an end that List kept for the name is not
-	// its end.
+	// The unit starts again, so an end that List kept or now reads for the
+	// name is not its end.
 	s.mu.Lock()
 	delete(s.ends, unit)
 	s.mu.Unlock()
@@ -417,15 +428,24 @@ func (s *Systemd) List(ctx context.Context, patterns ...string) ([]Unit, error) 
 // an ExecMainCode of 0, with which systemd has recorded no end.
 func (s *Systemd) end(ctx context.Context, name string, path dbus.ObjectPath) (*int, error) {
 	s.mu.Lock()
-	status, kept := s.ends[name]
+	entry := s.ends[name]
+	if entry == nil {
+		if s.ends == nil {
+			s.ends = map[string]*keptEnd{}
+		}
+		entry = &keptEnd{}
+		s.ends[name] = entry
+	}
+	kept := *entry
 	s.mu.Unlock()
-	if kept {
-		return status, nil
+	if kept.read {
+		return kept.status, nil
 	}
 	code, err := s.serviceInt32(ctx, path, "ExecMainCode")
 	if err != nil || code == 0 {
 		return nil, err
 	}
+	var status *int
 	if code == cldExited {
 		n, err := s.serviceInt32(ctx, path, "ExecMainStatus")
 		if err != nil {
@@ -436,10 +456,7 @@ func (s *Systemd) end(ctx context.Context, name string, path dbus.ObjectPath) (*
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ends == nil {
-		s.ends = map[string]*int{}
-	}
-	s.ends[name] = status
+	*entry = keptEnd{read: true, status: status}
 	return status, nil
 }
 
@@ -448,7 +465,7 @@ func (s *Systemd) end(ctx context.Context, name string, path dbus.ObjectPath) (*
 func (s *Systemd) forget(patterns []string, failed map[string]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.ends, func(name string, _ *int) bool {
+	maps.DeleteFunc(s.ends, func(name string, _ *keptEnd) bool {
 		return !failed[name] && slices.ContainsFunc(patterns, func(p string) bool {
 			// The patterns of names hold no separator and no bad form.
 			ok, _ := filepath.Match(p, name)

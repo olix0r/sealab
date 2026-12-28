@@ -42,6 +42,10 @@ type wireBus struct {
 	// before, when set, runs before the reply of each call, with its
 	// member. A listing is then made, and the counts of seen hold the call.
 	before func(member string)
+	// held, when set, is asked for each call, with its member. The reply of
+	// a call for which it returns a channel goes out when that channel
+	// closes, and the bus answers other calls until then.
+	held func(member string) <-chan struct{}
 	// gets names the property of each Get but the one of Sync's mark.
 	gets []string
 	// cgroup is the control group of the manager. ends holds the
@@ -258,7 +262,7 @@ func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 		return fmt.Errorf("a call of %v", member)
 	}
 	b.mu.Lock()
-	before := b.before
+	before, held := b.before, b.held
 	b.mu.Unlock()
 	if before != nil {
 		before(member)
@@ -270,6 +274,15 @@ func (b *wireBus) answer(conn *net.UnixConn, msg *dbus.Message) error {
 	}
 	if len(body) > 0 {
 		reply.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(body...))
+	}
+	if held != nil {
+		if release := held(member); release != nil {
+			go func() {
+				<-release
+				b.send(conn, reply)
+			}()
+			return nil
+		}
 	}
 	return b.send(conn, reply)
 }

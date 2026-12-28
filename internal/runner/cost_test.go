@@ -177,6 +177,55 @@ func TestAnEndIsKeptWhileItsUnitStaysFailed(t *testing.T) {
 	}
 }
 
+// A listing can read the end of a run, and a Start of the name can begin before
+// the listing keeps it. That end is not the end of the new run.
+func TestAnEndReadAcrossAStartIsNotKept(t *testing.T) {
+	ctx := context.Background()
+	b, s, _ := costBus(t)
+	failed := taskUnits("a", "failed")[1]
+	b.setEnd(failed.Path, cldExited, 3)
+	b.set(failed)
+	read, started := make(chan struct{}), make(chan struct{})
+	gets := 0
+	b.mu.Lock()
+	b.held = func(member string) <-chan struct{} {
+		if member != "Get" {
+			return nil
+		}
+		// The second Get is of ExecMainStatus, the last one of an end.
+		if gets++; gets != 2 {
+			return nil
+		}
+		close(read)
+		return started
+	}
+	b.mu.Unlock()
+	list := func() *int {
+		units, err := s.List(ctx, "sealab-realm-*")
+		if err != nil || len(units) != 1 {
+			t.Error(units, err)
+			return nil
+		}
+		return units[0].ExitCode
+	}
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		list()
+	}()
+	<-read
+	err := s.Start(ctx, failed.Name, "sealab-realm-a.slice", "sealab task", Command{Argv: []string{"/bin/true"}})
+	b.setEnd(failed.Path, cldExited, 4)
+	close(started)
+	<-first
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := list(); code == nil || *code != 4 {
+		t.Errorf("the new run has the exit code %s, want 4", shownCode(code))
+	}
+}
+
 // A unit can be failed with no ExecMainCode yet, so a listing does not keep
 // that. It keeps a signal's end, which has no exit status.
 func TestAListingKeepsNoEndThatSystemdHasNotRecorded(t *testing.T) {
