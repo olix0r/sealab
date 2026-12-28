@@ -1,6 +1,6 @@
 [package]
 name = "sealab-tether"
-version = "0.1.0-rc.2"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.87"
 description = "A default-deny network for a rootless container"
