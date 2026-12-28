@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: the Linker keeps what a held realm holds
+
+### New
+
+While the Linker holds a realm, at a restore or at a later check, it refuses to remove a volume, a word of an image, a network or a device, or a tether that the held realm holds, as it does for a live realm.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
 ## 2026-12-28: `realm list --realm` keeps `tethered`, and a closed pipe ends `view` and `top` with 141
 
 ### New

@@ -749,7 +749,7 @@ func TestUnbindKeepsABindThatARealmHeldByAReconcileHolds(t *testing.T) {
 	if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
 		t.Errorf("a refused call left the record %v, want %v", got, kept)
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","exact":true,"bind":[]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","exact":true,"bind":[],"images":{"img":"img"}}`)
 	if got, _ := readRecordMap(t, l, top)["services"].(map[string]any); len(got) != 0 {
 		t.Errorf("after the exact Bind the record of top holds the services %v, want none", got)
 	}

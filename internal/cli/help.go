@@ -364,9 +364,10 @@ when no running task has it, and each daemon whose next task has other tethers
 is named. With NAME, a bind goes only when nothing runs that
 reaches its path; with no NAME, a name waits for no task. A realm below that
 would lose what it holds refuses the call, and the message says what to unbind
-there first; but a name of the root goes also while a realm holds it. With no
-NAME, it takes a name that the task's realm made, with --bind alone, or on the
-host a name, a word or a tether of the root. A call asks the Runner nothing.
+there first; but a name of the root goes also while a realm holds it. No unbind
+reaches a realm that the Linker holds: retire it first. With no NAME, it takes a
+name that the task's realm made, with --bind alone, or on the host a name, a
+word or a tether of the root. A call asks the Runner nothing.
 
 Examples:
   sealab realm unbind team --image base
@@ -956,7 +957,8 @@ Options:
 	volumeRemoveHelp = `Remove a volume, with its files.
 
 The command refuses while a realm directly below the owner holds the volume or
-a part of it: remove the realm first. It prints "volume NAME removed". Without
+a part of it: remove the realm first. A realm that the Linker holds counts too,
+and the operator retires it. It prints "volume NAME removed". Without
 --realm, the volume is one of the caller's realm, and on the host one that the
 host offers. The files of a volume made with --dir stay in their directory.
 

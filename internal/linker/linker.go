@@ -349,6 +349,11 @@ type Linker struct {
 	// rootHeld says that the record of the root did not restore: it stays, and
 	// no Bind writes over it. restoreRoot alone sets it.
 	rootHeld bool
+	// heldRealms are the records of the realms that are held, by a restore or
+	// a later check. No child stands for such a realm, and the realm above, or
+	// the root, keeps what it takes: see checkHeldRealmsLocked. It is guarded
+	// by mu.
+	heldRealms []record
 	// hidden holds each name that the root binds and that noteHidden logged.
 	// It is guarded by mu.
 	hidden map[string]bool
@@ -1187,6 +1192,9 @@ func (l *Linker) hold(c *child, run runner.Task) {
 	c.closing = true
 	l.kickLocked(c)
 	rec := c.rec
+	if c.isRealm() {
+		l.heldRealms = append(l.heldRealms, rec)
+	}
 	if l.realms[c.id] == c {
 		delete(l.realms, c.id)
 	}

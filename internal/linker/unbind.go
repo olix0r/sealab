@@ -279,6 +279,9 @@ func (l *Linker) unbindRealm(x, b *child, in unbindInput) (*unboundOutput, error
 	if err := l.checkHoldersLocked(x, b, t, had.bound, bound, had.tethers, w.tethers); err != nil {
 		return nil, err
 	}
+	if err := l.checkHeldRealmsLocked(x, b, t, nil, had.tethers, w.tethers); err != nil {
+		return nil, err
+	}
 	// A realm that is held is not among those above, and keeps its binds.
 	if to, ok := l.lostBelow(x, had.bound, bound); ok {
 		return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", to)
@@ -413,6 +416,9 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 		if err := l.checkHoldersLocked(nil, nil, t, nil, nil, old.tethers, w.tethers); err != nil {
 			return nil, err
 		}
+		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, old.tethers, w.tethers); err != nil {
+			return nil, err
+		}
 		below = map[*child]*held{nil: {heldWords: w}}
 		if err := l.resolveBelow(nil, nil, below); err != nil {
 			return nil, err
@@ -480,27 +486,7 @@ func (l *Linker) checkHoldersLocked(x, b *child, t taken, had, bound map[string]
 				holds = append(holds, "--bind /"+name)
 			}
 		}
-		for _, k := range t.words() {
-			for _, word := range slices.Sorted(maps.Keys(k.of(d.rec))) {
-				from := k.of(d.rec)[word]
-				if x == nil {
-					var lent bool
-					if from, lent = strings.CutPrefix(from, rootToken); !lent {
-						continue
-					}
-				}
-				if slices.Contains(k.words, from) {
-					holds = append(holds, "--"+k.kind.one+" "+word)
-				}
-			}
-		}
-		if len(t.tethers) > 0 {
-			for _, left := range slices.Sorted(maps.Keys(d.rec.Tethers)) {
-				if givesTether(before, d.rec.Tethers, left) && !givesTether(after, d.rec.Tethers, left) {
-					holds = append(holds, "--tether "+left)
-				}
-			}
-		}
+		holds = append(holds, takes(x, d.rec, t, before, after)...)
 		if len(holds) > 0 {
 			holders = append(holders, d.nameFrom(b)+" "+strings.Join(holds, " "))
 		}
@@ -510,6 +496,100 @@ func (l *Linker) checkHoldersLocked(x, b *child, t taken, had, bound map[string]
 	}
 	slices.Sort(holders)
 	return service.Errorf(service.InvalidArgument, "a realm below would lose what it holds through the realm above. Run sealab realm unbind first for each of these: %s", strings.Join(holders, "; "))
+}
+
+// takes returns what the record r of a realm directly below x, or below the
+// root for a nil x, takes of the words of t and of the tethers that before
+// gives and after does not, each as the flag and the word of the realm.
+func takes(x *child, r record, t taken, before, after map[string]string) []string {
+	var holds []string
+	for _, k := range t.words() {
+		for _, word := range slices.Sorted(maps.Keys(k.of(r))) {
+			from := k.of(r)[word]
+			if x == nil {
+				var lent bool
+				if from, lent = strings.CutPrefix(from, rootToken); !lent {
+					continue
+				}
+			}
+			if slices.Contains(k.words, from) {
+				holds = append(holds, "--"+k.kind.one+" "+word)
+			}
+		}
+	}
+	if len(t.tethers) > 0 {
+		for _, left := range slices.Sorted(maps.Keys(r.Tethers)) {
+			if givesTether(before, r.Tethers, left) && !givesTether(after, r.Tethers, left) {
+				holds = append(holds, "--tether "+left)
+			}
+		}
+	}
+	return holds
+}
+
+// heldRealmsLocked returns the records of the held realms directly below
+// owner, or below the root for a nil owner. The caller holds l.mu.
+func (l *Linker) heldRealmsLocked(owner *child) []record {
+	var out []record
+	for _, r := range l.heldRealms {
+		if r.Parent == owner.name() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// heldName writes the held realm of r, directly below owner, as the base b
+// writes it. A record whose name is no name gives the realm's id.
+func heldName(owner, b *child, r record) string {
+	name := r.Name
+	if !validNamePart(name) {
+		name = r.ID
+	}
+	if above := owner.nameFrom(b); above != "" {
+		name = above + "/" + name
+	}
+	return name
+}
+
+// checkHeldRealmsLocked refuses a change of x, or of the root for a nil x,
+// that takes away a word of t, a volume of volumes or a tether that a held
+// realm directly below takes: the realm would not restore after it. before and
+// after are the tethers of x. It reads no bind: an unbind reads the binds of
+// held realms in lostBelow.
+// The caller holds l.mu.
+func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, before, after map[string]string) error {
+	var holders []string
+	for _, r := range l.heldRealmsLocked(x) {
+		holds := takes(x, r, t, before, after)
+		for _, v := range r.Volumes {
+			if source, _, _ := splitSource(v.Source); slices.Contains(volumes, source) {
+				holds = append(holds, "--mount "+v.Name)
+			}
+		}
+		if len(holds) > 0 {
+			holders = append(holders, heldName(x, b, r)+" "+strings.Join(holds, " "))
+		}
+	}
+	if len(holders) == 0 {
+		return nil
+	}
+	slices.Sort(holders)
+	return service.Errorf(service.InvalidArgument, "a held realm below would lose what it holds through the realm above, and no unbind reaches it: %s", strings.Join(holders, "; "))
+}
+
+// lostTo returns what a change of the words old to next takes away.
+func lostTo(old, next heldWords) taken {
+	gone := func(old, next map[string]string) []string {
+		var out []string
+		for _, key := range slices.Sorted(maps.Keys(old)) {
+			if _, ok := next[key]; !ok {
+				out = append(out, key)
+			}
+		}
+		return out
+	}
+	return taken{images: gone(old.images, next.images), networks: gone(old.networks, next.networks), devices: gone(old.devices, next.devices), tethers: gone(old.tethers, next.tethers)}
 }
 
 // wordThrough returns the word of x, or of the root for a nil x, through which

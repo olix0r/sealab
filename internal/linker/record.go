@@ -586,6 +586,7 @@ func (l *Linker) restore() error {
 			// reads them.
 			if k := recs[id]; k.IsRealm && !k.Closing {
 				l.mu.Lock()
+				l.heldRealms = append(l.heldRealms, k)
 				if p := l.realms[k.Parent]; p.isRealm() {
 					for _, to := range k.Services {
 						// As boundNames.read reads a right side.

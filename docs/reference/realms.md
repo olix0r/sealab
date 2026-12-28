@@ -496,6 +496,7 @@ A call takes all that it names or nothing, and it refuses a key that the realm d
 It is refused while something uses what it takes: a word that a daemon or a running task names, a tether that a running task has, and a bind while something runs that reaches it.
 With no NAME, a name waits for no task.
 A realm below that would lose what it holds refuses it, and the message says what to unbind there first; but a name of the root goes also while a realm holds it.
+No unbind reaches a held realm: to take away what it holds, retire it first (see `docs/reference/tasks.md`, "A reboot").
 So a removal goes from the deepest realm up, and on the host the root is last.
 
 The answer says where a path leads now when a longer bind goes and a shorter one gives it.

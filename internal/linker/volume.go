@@ -315,7 +315,7 @@ func (l *Linker) volumeService(self *child) service.Service {
 			},
 			{
 				Name:        "Remove",
-				Description: "Removes a volume of a scope, with its files. The files of a volume that the host made of a directory of its own stay in that directory. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A volume that a realm directly below the owner holds, whole or a part of it, stays: remove the realm first. In a realm, the realm drops the name first, and then the volume goes: a volume that cannot be removed stays with no name, and the removal of the realm removes it, or a New of the name and a Remove after it. A volume that is already gone counts as removed. Errors: invalid_argument when a realm directly below the owner holds the volume, and the message names the realms from the caller's realm down; not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now, and when sealab is restarting; internal when the volume cannot be removed or the change cannot be recorded.",
+				Description: "Removes a volume of a scope, with its files. The files of a volume that the host made of a directory of its own stay in that directory. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A volume that a realm directly below the owner holds, whole or a part of it, stays: remove the realm first. A held realm counts too, and the message marks it (held): the operator retires it. In a realm, the realm drops the name first, and then the volume goes: a volume that cannot be removed stays with no name, and the removal of the realm removes it, or a New of the name and a Remove after it. A volume that is already gone counts as removed. Errors: invalid_argument when a realm directly below the owner holds the volume, and the message names the realms from the caller's realm down; not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now, and when sealab is restarting; internal when the volume cannot be removed or the change cannot be recorded.",
 				Examples: []service.Example{{
 					Input:  `{"name":"main.cache"}`,
 					Output: `{}`,
@@ -367,6 +367,20 @@ func (l *Linker) holdersLocked(owner, b *child, name string) []volumeHolder {
 			if source, part, _ := splitSource(v.Source); source == name {
 				out = append(out, volumeHolder{Realm: c.nameFrom(b), Name: v.Name, Mode: v.Mode, Part: part})
 			}
+		}
+	}
+	slices.SortFunc(out, func(a, b volumeHolder) int { return cmp.Compare(a.Realm, b.Realm) })
+	return out
+}
+
+// removalHoldersLocked is holdersLocked, and each held realm directly below
+// owner that takes the volume: a removal would leave it unable to restore.
+// The caller holds l.mu.
+func (l *Linker) removalHoldersLocked(owner, b *child, name string) []volumeHolder {
+	out := l.holdersLocked(owner, b, name)
+	for _, r := range l.heldRealmsLocked(owner) {
+		if slices.ContainsFunc(r.Volumes, func(v volume) bool { source, _, _ := splitSource(v.Source); return source == name }) {
+			out = append(out, volumeHolder{Realm: heldName(owner, b, r) + " (held)"})
 		}
 	}
 	slices.SortFunc(out, func(a, b volumeHolder) int { return cmp.Compare(a.Realm, b.Realm) })
@@ -621,7 +635,10 @@ func (l *Linker) removeVolume(ctx context.Context, caller *child, in volumeNameI
 	if !slices.Contains(offered, volumeEntry{Source: in.Name}) {
 		return struct{}{}, noVolume(in.Name)
 	}
-	if held := l.holders(b, in.Name); len(held) > 0 {
+	l.mu.Lock()
+	held := l.removalHoldersLocked(nil, b, in.Name)
+	l.mu.Unlock()
+	if len(held) > 0 {
 		return struct{}{}, holdersError(held, in.Name)
 	}
 	cctx, cancel := context.WithTimeout(ctx, l.callTimeout)
@@ -651,7 +668,7 @@ func (l *Linker) removeOwned(ctx context.Context, x, b *child, realm, name strin
 	case x.closing:
 		err = errRealmGoing
 	default:
-		if held = l.holdersLocked(x, b, name); len(held) == 0 {
+		if held = l.removalHoldersLocked(x, b, name); len(held) == 0 {
 			err = l.setOwnedLocked(x, slices.Delete(slices.Clone(x.rec.Owned), i, i+1))
 		}
 	}
