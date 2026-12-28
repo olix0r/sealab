@@ -121,7 +121,14 @@ impl Prefix {
         Ok(prefix)
     }
 
-    pub fn contains(&self, addr: IpAddr) -> bool {
+    /// True when the prefix matches `addr`: it contains the address, and the
+    /// address holds no IPv4 address. A prefix that is wider than a range of
+    /// `V4_IN_V6` still leaves that range out: the IPv4 prefix states it.
+    pub fn admits(&self, addr: IpAddr) -> bool {
+        self.contains(addr) && !holds_v4(addr)
+    }
+
+    fn contains(&self, addr: IpAddr) -> bool {
         let (bits, v6) = bits_of(addr);
         v6 == self.v6 && self.head(bits, self.free()) == self.head(self.bits, self.free())
     }
@@ -233,9 +240,8 @@ const V4_IN_V6: [Prefix; 6] = [
     Prefix::v6(0x2002, 0, 0, 16),
 ];
 
-/// True when `addr` lies in an IPv6 range that holds an IPv4 address. No
-/// prefix matches such an address: the IPv4 prefix states it.
-pub fn holds_v4(addr: IpAddr) -> bool {
+/// True when `addr` lies in an IPv6 range that holds an IPv4 address.
+fn holds_v4(addr: IpAddr) -> bool {
     V4_IN_V6.iter().any(|range| range.contains(addr))
 }
 
