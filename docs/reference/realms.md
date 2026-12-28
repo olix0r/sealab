@@ -411,7 +411,8 @@ sealab sets one variable in a task, `TRACEPARENT`: the trace of the call that st
 A maker that gives a trace context in that variable chooses the trace of each task of the realm.
 `sealab` and the module `sealab` for Python send the `TRACEPARENT` of their environment on each call, so the calls of a traced program are in its trace.
 `sealab task show` prints the id of the trace in the line `trace`.
-These send no trace context: `git-remote-sealab`, the proxy's own reads of the realm socket, which are `GET /model`, `GET /telemetry/write` and `GET /`, and the view `sealab top`.
+These send no trace context: `git-remote-sealab`, the proxy's own reads of the realm socket, which are `GET /model`, `GET /telemetry/write` and `GET /`, and the calls with which `sealab top` and a command of `sealab view` read what the view shows.
+The call with which `sealab top REALM` finds its realm sends the trace context.
 podman sets `container` and `HOSTNAME`, and a variable of the realm's, as one of the task's `--env`, passes over them.
 
 ## A realm's working directory

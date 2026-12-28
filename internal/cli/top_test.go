@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"reflect"
@@ -480,5 +481,33 @@ func TestTopOfARealmStartsAtTheRealmAndQEndsIt(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("q did not end the view")
+	}
+}
+
+// A write of the pane's id to a closed pipe ends top --open with 141. Only a
+// process of its own shows this: on its standard output, a write to a closed
+// pipe kills a process of Go that does not ignore SIGPIPE.
+func TestTopOpenToAClosedPipeExits141(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "sealab")
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "../../cmd/sealab").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	s := rextest.New(t, "")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	r.Close()
+	var errb bytes.Buffer
+	cmd := exec.Command(bin, "top", "--open", "tab")
+	cmd.Env = []string{"SEALAB_SOCKET=/nonexistent/s.sock", "REX_BLOCK=" + testBlock, "PATH=" + s.Dir + string(os.PathListSeparator) + os.Getenv("PATH")}
+	cmd.Stdout, cmd.Stderr = w, &errb
+	err = cmd.Run()
+	if code := cmd.ProcessState.ExitCode(); code != 141 || errb.Len() != 0 {
+		t.Errorf("exit %d (%v), stderr %q, want 141 and no error", code, err, errb.String())
+	}
+	if n := len(s.Calls()); n != 1 {
+		t.Errorf("rex got %d calls, want 1", n)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -105,6 +106,23 @@ func TestACallCarriesNoTraceContextThatTheEnvironmentDoesNotName(t *testing.T) {
 					t.Errorf("%v with %q: the request of %s has the trace header %q, want none", args, env, path, values)
 				}
 			}
+		}
+	}
+}
+
+// top is a command with no verb, and finds its REALM with a call of its own,
+// which carries the trace context too.
+func TestTopCarriesTheTraceContextWithTheCallThatFindsItsRealm(t *testing.T) {
+	withProgram(t)
+	const tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	env := map[string]string{service.TraceEnv: tp, "REX_BLOCK": testBlock, "PATH": rextest.New(t, "").Dir}
+	got := tracesOf(t, env, "top", "--open", "tab", "team")
+	if _, ok := got["/sealab.realm/Show"]; !ok {
+		t.Errorf("top made the requests %v, want one of /sealab.realm/Show", got)
+	}
+	for path, values := range got {
+		if len(values) != 1 || values[0] != tp {
+			t.Errorf("the request of %s has the trace header %q, want %q alone", path, values, tp)
 		}
 	}
 }

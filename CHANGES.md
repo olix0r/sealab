@@ -10,11 +10,13 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
-## 2026-12-28: `realm list --realm` keeps `tethered`, and a closed pipe ends `view` with 141
+## 2026-12-28: `realm list --realm` keeps `tethered`, and a closed pipe ends `view` and `top` with 141
 
 ### New
 
 `sealab realm list --realm NAME --json` gives `tethered`, as `sealab realm list --json` does.
+`sealab top` sends the trace context of its caller with the call that finds its REALM, as other commands do.
+`sealab top` with `--open` exits 141 when standard output is a closed pipe, where the signal SIGPIPE could end it.
 A command of `view` exits 141 and prints no error when standard output closes before it writes the id of a pane or its rows, where it gave `internal` and status 1.
 
 ### Going back
