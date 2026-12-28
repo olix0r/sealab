@@ -643,8 +643,8 @@ type record struct {
 	// traceID and parentSpanID are the trace of the call and the span that
 	// it is below, from the one service.TraceHeader that arrived. Both are
 	// empty when the call has none or one that is not valid. The Linker's
-	// line of the same call has the same trace, and has this span as its
-	// own.
+	// line of the same relayed call has the same trace, and has this span as
+	// its own.
 	traceID, parentSpanID string
 	err                   string
 	// reader reads the count of the answer. It is nil when the call has no
