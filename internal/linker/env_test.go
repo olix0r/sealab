@@ -3,6 +3,7 @@ package linker
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"strings"
@@ -185,4 +186,38 @@ func TestShowGivesTheArgsEnvAndWorkdirThatTheStartGave(t *testing.T) {
 	if got := taskStartOf(shown); got != want {
 		t.Errorf("after a restart, Show gives %q, want %q", got, want)
 	}
+}
+
+// Spawn and Run refuse the variables of a task over a bound of a daemon's,
+// with the message of NewDaemon, and start nothing.
+func TestATaskOverTheBoundOfItsEnvironmentIsRefused(t *testing.T) {
+	fr := newFakeRunner()
+	l, dir := newTestLinker(t, fr, nil)
+	socket := socketOf(dir, startTask(t, rootCaller(l), spawning))
+	inside := socketCaller(socket)
+	many := map[string]string{}
+	for i := range maxEnv + 1 {
+		many[fmt.Sprintf("K%d", i)] = "x"
+	}
+	started := len(fr.started())
+	const want = "at most 64 environment variables, of at most 32768 bytes in their names and values"
+	for what, env := range map[string]map[string]string{"too many": many, "too big": {"BIG": strings.Repeat("x", maxEnvBytes)}} {
+		raw, _ := json.Marshal(env)
+		body := `{"image":"img","env":` + string(raw) + `}`
+		a := mustCall(t, inside, "POST", taskSvc+"/Spawn", body)
+		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+		if !strings.Contains(string(a.body), want) {
+			t.Errorf("%s: Spawn answered %s", what, a.body)
+		}
+		resp := runCall(t, socket, strings.NewReader(body+"\n"))
+		got, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(got), want) {
+			t.Errorf("%s: Run answered %d %s", what, resp.StatusCode, got)
+		}
+	}
+	if n := len(fr.started()); n != started {
+		t.Errorf("the Runner started %d tasks of the refused calls", n-started)
+	}
+	raw, _ := json.Marshal(map[string]string{"A": strings.Repeat("x", maxEnvBytes-1)})
+	spawnIn(t, inside, `{"image":"img","env":`+string(raw)+`}`)
 }

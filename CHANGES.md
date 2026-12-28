@@ -10,11 +10,12 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
-## 2026-12-28: the Linker keeps what a held realm holds
+## 2026-12-28: the Linker keeps what a held realm holds, and bounds the variables of a task
 
 ### New
 
 While the Linker holds a realm, at a restore or at a later check, it refuses to remove a volume, a word of an image, a network or a device, or a tether that the held realm holds, as it does for a live realm.
+The Linker refuses a `Spawn` or a `Run` whose variables are over the bound of a daemon's, with the same message: at most 64 variables, of at most 32768 bytes in their names and values.
 
 ### Do
 

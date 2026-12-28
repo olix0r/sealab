@@ -245,7 +245,7 @@ type runInput struct {
 	Label   string            `json:"label,omitempty" jsonschema:"A handle for the task: a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. The label is unique among tasks with the same parent, including ended tasks. The parent is the named realm, or the caller when no realm is named. When absent, the task has only its id."`
 	Image   string            `json:"image" jsonschema:"The image to run: a word of the realm's images, as Show lists them, such as agent."`
 	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: a program and its arguments, such as claude and its task in the image of the agents. When absent, the image's own command runs."`
-	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of the task, by name. A name has letters, digits and underscores, and does not start with a digit. Other processes of the host user can read the values, so no value may be a secret. A TRACEPARENT that is a valid trace context puts the task in that trace: the task gets its trace and flags, with the span of the task's life as parent; another value passes as written."`
+	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of the task, by name. A name has letters, digits and underscores, and does not start with a digit. At most 64 variables, of at most 32768 bytes in their names and values. Other processes of the host user can read the values, so no value may be a secret. A TRACEPARENT that is a valid trace context puts the task in that trace: the task gets its trace and flags, with the span of the task's life as parent; another value passes as written."`
 	Network string            `json:"network,omitempty" jsonschema:"The network of the task: a word of the realm's networks, as Show lists them, such as inet. At most one. The task is starting until the host has a default route. When absent, the task has its realm's tethers, and in a realm with no tether it has no network."`
 	Devices []string          `json:"devices,omitempty" jsonschema:"The devices of the task: words of the realm's devices, as Show lists them, such as gpu, each once. The root of a task with a device other than /dev/kvm is not read-only. When absent, the task has no device."`
 	// The working directory is no mount: the task reaches only what its
@@ -1417,6 +1417,9 @@ func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin 
 	}
 	if in.Label != "" && !validNamePart(in.Label) {
 		return nil, service.Errorf(service.InvalidArgument, "%q is not a label: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", in.Label, maxNamePart)
+	}
+	if err := checkEnv(in.Env); err != nil {
+		return nil, err
 	}
 	if err := checkWorkdir(in.Workdir); err != nil {
 		return nil, err

@@ -757,6 +757,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   On a host that mounts the image `sealab`, `/run/sealab-bin` stands before the value of `PATH`, and `/run/sealab-bin/python` before that of `PYTHONPATH`.
 - A name of a variable is ASCII letters, digits and `_`, with no digit first, and a value holds no NUL byte. A realm has at most 64 variables, of at most 32768 bytes in their names and values.
   A call over either bound gets `invalid_argument`.
+  The same rules and bounds hold for the own `env` of a `Spawn`, a `Run` or a `NewDaemon`.
   `Bind` checks the merged set.
   A call that breaks a rule gets `invalid_argument`.
 - A realm below gets none of the variables of the realm above: its maker gives its own.
