@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // maxCalls is the most calls that the view of a service holds.
@@ -102,6 +105,11 @@ func callOf(sp map[string]any, path, at, name string) (intoCall, bool) {
 	if at == "/" {
 		key = hostAttr
 	}
+	// The span of a connection is no call: each call on it has its own span,
+	// which the server states.
+	if spanName, _ := sp["name"].(string); spanName == otlp.ConnectionSpanName {
+		return intoCall{}, false
+	}
 	if attrs[key] != name || trace == "" || id == "" || !okFrom {
 		return intoCall{}, false
 	}
@@ -114,6 +122,31 @@ func callOf(sp map[string]any, path, at, name string) (intoCall, bool) {
 		c.err = isError(st["code"])
 	}
 	return c, true
+}
+
+// servedInto returns the calls that Calls gives, as the lines of the view, with
+// the status and the bytes that each server states.
+func servedInto(calls []readapi.ServedCall) []intoCall {
+	var out []intoCall
+	for _, c := range calls {
+		start, err := time.Parse(time.RFC3339Nano, c.Start)
+		if err != nil {
+			continue
+		}
+		status := ""
+		if c.Status != 0 {
+			status = strconv.Itoa(c.Status)
+		}
+		count := func(n *int64) int64 {
+			if n == nil {
+				return -1
+			}
+			return *n
+		}
+		out = append(out, intoCall{trace: c.TraceID, span: c.SpanID, path: c.Path, endpoint: c.Endpoint, status: status,
+			start: start, dur: time.Duration(c.DurationNS), up: count(c.BytesUp), down: count(c.BytesDown), err: c.Error})
+	}
+	return out
 }
 
 // bytesAttr reads a count of bytes, or -1.

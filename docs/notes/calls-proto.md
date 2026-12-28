@@ -80,7 +80,7 @@ The road `branch` is the call on the socket of the name.
 Measure 2 should show this.
 By the relay, the Linker states a span of the call, with the facts from the trailer.
 By the tether, the Linker states a span of the connection, and the service states a span of the call.
-`view service` counts the spans of the speaker `system`, so it should show a connection and no call for the new road.
+For a call that reaches an endpoint, `view service` shows the call by either road, and no connection; by the tether, the status and the bytes are the server's word.
 
 Measure 1 counts the rows of one task with one road at a time.
 A call with no row 10 s after its end is lost: the measure counts it as lost, and its wait is no delay.
@@ -148,7 +148,7 @@ By the relay, such a task can do so too.
    The table of attacks puts the part in the first line.
    The prototype hands the connection over, with the part in the line.
 7. **A server's spans are under the server's path.**
-   A caller that reads `Trace` at its own path does not see them.
+   The telemetry service gives a caller those that count, at the caller's path: see "The read service" in `../reference/telemetry.md`.
 8. **The tether waits at systemd's barrier.**
    A stand-in for systemd must close the descriptor that the tether sends.
 
@@ -156,8 +156,6 @@ By the relay, such a task can do so too.
 
 - Each name of a task has its own bound of connections that the Linker serves itself, so a task's bound grows with its names.
 - The Linker keeps a server's word `first_line` for as long as it runs.
-- The span of a server that is a task goes to the server's trace when it comes before the record of its connection.
-  The call still counts for the caller, and `Trace` does not show the span in the caller's trace.
 - A full queue of spans, or a stop of the Linker, drops the record of a begin that waits there, and the server's spans of that connection then count for no caller.
 - Only a served name moves.
   A service of the host stays on the relay.

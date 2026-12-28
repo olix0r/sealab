@@ -23,7 +23,8 @@ const (
 type linkerCall struct{ start, end time.Time }
 
 // callsIn returns the calls of an export: the spans of a resource whose
-// speaker is the Linker, but the span of a task's life and the calls to the
+// speaker is the Linker, but the span of a task's life, the span of a
+// connection, for whose bytes the Linker does nothing, and the calls to the
 // telemetry service: an export of spans says that work happened, and is not
 // work, and agents that send their own telemetry make such calls all the
 // time. Only times, the speaker and the name are read: no text of a sender
@@ -55,7 +56,7 @@ func callsIn(export json.RawMessage) []linkerCall {
 			for _, sp := range ss.Spans {
 				from, okFrom := nanos(sp["startTimeUnixNano"])
 				to, okTo := nanos(sp["endTimeUnixNano"])
-				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && !find.TelemetryWrite.Is(name[:max(0, strings.LastIndexByte(name, '/'))]) {
+				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && name != otlp.ConnectionSpanName && !find.TelemetryWrite.Is(name[:max(0, strings.LastIndexByte(name, '/'))]) {
 					out = append(out, linkerCall{time.Unix(0, from), time.Unix(0, to)})
 				}
 			}

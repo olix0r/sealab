@@ -529,7 +529,9 @@ func (d *traceData) finishFollow(path string, e *followState, alive bool) {
 	var lacking []spanKey
 	if d.tr != nil {
 		for _, s := range d.tr.spans {
-			if _, ok := d.attrs[s.key]; s.key.path == path && !ok {
+			// The export of a server's span is under the server's path, so
+			// the Follow of this path never gives it.
+			if _, ok := d.attrs[s.key]; s.key.path == path && s.key.speaker != speakerServer && !ok {
 				lacking = append(lacking, s.key)
 			}
 		}
@@ -691,6 +693,10 @@ func (e *followState) take() (infos map[spanKey]attrInfo, traces []string, alive
 	e.infos, e.traces, e.alive, e.queued = nil, nil, false, false
 	return infos, traces, alive
 }
+
+// speakerServer is the speaker of a span that the server of a connection sent,
+// which Trace gives at the path that made the connection.
+const speakerServer = "server"
 
 // taskInfo is a task of the lists.
 type taskInfo struct {

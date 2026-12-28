@@ -10,7 +10,7 @@ import (
 )
 
 // The rows that the service reads out of exports, model calls, the calls that
-// wait and spans,
+// wait, spans and the spans of servers,
 // have one bound of their own for the whole store, beside the bound of the
 // exports: a bound of the sum of their sizes. Above it, the rows of the
 // exports that arrived first go, whatever their paths, kinds and times.
@@ -45,6 +45,7 @@ const (
 	spanOverhead    = 100
 	callOverhead    = 100
 	countedOverhead = 30
+	servedOverhead  = 100
 )
 
 // spanSize returns the size of the row of a span of the path key k.
@@ -65,6 +66,14 @@ func callSize(k string, c modelCall) int64 {
 // counted_key holds all of it.
 func countedSize(speaker, from string, c modelCall) int64 {
 	return int64(2*(len(speaker)+len(from)+len(c.traceID)+len(c.spanID))) + countedOverhead
+}
+
+// servedSize returns the size of the row of a server's span in served.
+// served_key holds the speaker, the path, the trace and the id of the span,
+// served_link the link, served_trace the trace, served_name the name and the
+// caller, and served_host the host's name and the caller.
+func servedSize(speaker, path, trace, spanID string, link spanLink, caller string, names serverNames) int64 {
+	return int64(2*(len(speaker)+len(path)+len(spanID)+len(link.traceID)+len(link.spanID)+len(names.caller)+len(names.host))+3*(len(trace)+len(caller))) + servedOverhead
 }
 
 // waitingSize returns the size of the row of a call that waits, of the path
@@ -95,7 +104,7 @@ func trimRows(ctx context.Context, tx *sql.Tx, seq, excess int64) (int64, error)
 	if err := errors.Join(rows.Close(), rows.Err()); err != nil || freed == 0 {
 		return 0, err
 	}
-	for _, q := range []string{"DELETE FROM span WHERE seq <= ?1", "DELETE FROM model_call WHERE seq <= ?1", "DELETE FROM waiting WHERE seq <= ?1", "DELETE FROM counted WHERE seq <= ?1", "DELETE FROM arrival WHERE seq <= ?1",
+	for _, q := range []string{"DELETE FROM span WHERE seq <= ?1", "DELETE FROM model_call WHERE seq <= ?1", "DELETE FROM waiting WHERE seq <= ?1", "DELETE FROM counted WHERE seq <= ?1", "DELETE FROM served WHERE seq <= ?1", "DELETE FROM arrival WHERE seq <= ?1",
 		"INSERT INTO rows_gone(one, at) VALUES(1, ?2) ON CONFLICT(one) DO UPDATE SET at = max(at, excluded.at)"} {
 		if _, err := tx.ExecContext(ctx, q, upto, latest); err != nil {
 			return 0, err

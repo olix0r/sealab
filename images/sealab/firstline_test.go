@@ -4,13 +4,17 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 const (
@@ -308,4 +312,143 @@ func TestServeEndsAHandedCallThatStandsStill(t *testing.T) {
 	if log := s.log(); strings.Contains(log, "Traceback") {
 		t.Errorf("the program wrote %s", log)
 	}
+}
+
+// The span of a call on a handed connection states the answer's status and the
+// bytes of both bodies, as the relay counts them, and links the Linker's span of
+// the connection. A call that the Linker relays states none: the Linker states
+// that call.
+func TestServeStatesAHandedCallsStatusAndBytesAndLinksItsConnection(t *testing.T) {
+	exports := make(chan string, 8)
+	otlp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		exports <- string(b)
+	}))
+	defer otlp.Close()
+	_, port, _ := net.SplitHostPort(otlp.Listener.Addr().String())
+	s := serve(t, ``, "OTLP_PORT="+port)
+	next := func(what string) exportedSpan {
+		t.Helper()
+		select {
+		case got := <-exports:
+			var e struct {
+				ResourceSpans []struct {
+					ScopeSpans []struct{ Spans []exportedSpan }
+				}
+			}
+			if err := json.Unmarshal([]byte(got), &e); err != nil {
+				t.Fatalf("%s: %s: %v", what, got, err)
+			}
+			return e.ResourceSpans[0].ScopeSpans[0].Spans[0]
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: no span", what)
+			return exportedSpan{}
+		}
+	}
+	h := s.hand(t, "sealab-call 1 /aaaa graph - "+lineTrace+"\n")
+	for _, c := range []struct {
+		what, path string
+		status     int
+		failed     bool
+	}{
+		{"an answer", "/Who", 200, false},
+		// The relay says no error for a status below 500.
+		{"a refusal", "/Refuse", 409, false},
+		{"a failure", "/Boom", 500, true},
+	} {
+		if c.status != 200 {
+			// An error answer ends the connection.
+			h = s.hand(t, "sealab-call 1 /aaaa graph - "+lineTrace+"\n")
+		}
+		status, body := h.ask(t, "POST", c.path, "traceparent: "+clientTrace+"\r\n")
+		if status != c.status {
+			t.Fatalf("%s: %d %s", c.what, status, body)
+		}
+		sp := next(c.what)
+		want := map[string]string{
+			"http.response.status_code": strconv.Itoa(c.status),
+			"http.request.body.size":    "2",
+			"http.response.body.size":   strconv.Itoa(len(body)),
+		}
+		got := map[string]string{}
+		for _, a := range sp.Attributes {
+			if _, ok := want[a.Key]; ok {
+				got[a.Key] = a.Value.IntValue
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: the span states %v, want %v", c.what, got, want)
+		}
+		if failed := sp.Status.Code == 2; failed != c.failed {
+			t.Errorf("%s: the span has the error %v, want %v", c.what, failed, c.failed)
+		}
+		if len(sp.Links) != 1 || sp.Links[0].TraceID != strings.Split(lineTrace, "-")[1] || sp.Links[0].SpanID != strings.Split(lineTrace, "-")[2] ||
+			len(sp.Links[0].Attributes) != 1 || sp.Links[0].Attributes[0].Key != service.ConnectionLinkAttr {
+			t.Errorf("%s: the links are %+v", c.what, sp.Links)
+		}
+	}
+	s.do(t, "POST", "/graph/Who", "{}")
+	if sp := next("a relayed call"); len(sp.Links) != 0 || len(sp.Attributes) != 0 {
+		t.Errorf("a relayed call: the span has the links %+v and the attributes %+v", sp.Links, sp.Attributes)
+	}
+}
+
+// The still bound ends a connection with its call in progress, so no answer
+// goes: the span of the call states no status and no bytes of an answer.
+func TestServeStatesNoAnswerForACallThatTheStillBoundEnded(t *testing.T) {
+	exports := make(chan string, 8)
+	otlp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		exports <- string(b)
+	}))
+	defer otlp.Close()
+	_, port, _ := net.SplitHostPort(otlp.Listener.Addr().String())
+	s := serve(t, ``, "STILL_TIMEOUT=1", "OTLP_PORT="+port)
+	line := "sealab-call 1 /aaaa graph - " + lineTrace + "\n"
+	h := s.hand(t, line)
+	io.WriteString(h, "POST /Block HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}")
+	if got, err := io.ReadAll(h.r); err != nil || len(got) != 0 {
+		t.Fatalf("the connection reads %q, %v, want its end with no answer", got, err)
+	}
+	s.hand(t, line).ask(t, "POST", "/Release", "")
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case got := <-exports:
+			if !strings.Contains(got, `"name": "Block"`) && !strings.Contains(got, `"name":"Block"`) {
+				continue
+			}
+			if strings.Contains(got, "http.response.status_code") {
+				t.Errorf("the span states a status: %s", got)
+			}
+			var e struct {
+				ResourceSpans []struct {
+					ScopeSpans []struct{ Spans []exportedSpan }
+				}
+			}
+			if err := json.Unmarshal([]byte(got), &e); err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range e.ResourceSpans[0].ScopeSpans[0].Spans[0].Attributes {
+				if a.Key == "http.response.body.size" && a.Value.IntValue != "0" {
+					t.Errorf("the span states an answer of %s bytes", a.Value.IntValue)
+				}
+			}
+			return
+		case <-deadline:
+			t.Fatal("no span of the call")
+		}
+	}
+}
+
+type exportedSpan struct {
+	Attributes []struct {
+		Key   string
+		Value struct{ IntValue string }
+	}
+	Links []struct {
+		TraceID, SpanID string
+		Attributes      []struct{ Key string }
+	}
+	Status struct{ Code int }
 }

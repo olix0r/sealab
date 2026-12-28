@@ -38,6 +38,8 @@ type rowsHost struct {
 	// body of each call of Follow.
 	failing  string
 	followed []string
+	// read, when set, serves the read service in place of the stand-in.
+	read http.Handler
 }
 
 func newRowsHost(t *testing.T) *rowsHost {
@@ -109,7 +111,13 @@ func newRowsHost(t *testing.T) *rowsHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.read != nil && strings.HasPrefix(r.URL.Path, "/sealab.telemetry.read/") {
+			h.read.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return h

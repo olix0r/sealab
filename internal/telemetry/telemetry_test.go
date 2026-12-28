@@ -503,8 +503,8 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 	if r.Protocol != ReadProtocol {
 		t.Errorf("the description of the read service has the protocol %q, want %q", r.Protocol, ReadProtocol)
 	}
-	if len(r.Endpoints) != 3 {
-		t.Errorf("the description of the read service has %d endpoints, want Usage, Trace and Follow", len(r.Endpoints))
+	if len(r.Endpoints) != 4 {
+		t.Errorf("the description of the read service has %d endpoints, want Usage, Trace, Calls and Follow", len(r.Endpoints))
 	}
 }
 

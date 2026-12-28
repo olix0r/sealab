@@ -3,7 +3,9 @@
 package telemetry
 
 import (
+	"database/sql"
 	"encoding/json"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,8 +247,8 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 				}
 				for _, kv := range members(sp, "attributes") {
 					if t.name == otlp.ConnectionSpanName {
-						if kv["key"] == otlp.ServerPathAttr {
-							t.facts = serverPath(kv)
+						if f, ok := connectionFact(kv); ok {
+							t.facts = append(t.facts, f)
 							continue
 						}
 					}
@@ -266,6 +268,7 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 						}
 						continue
 					}
+					t.setAnswer(kv)
 					if f, ok := factOf(kv); ok && len(t.facts) < maxSpanFacts && !slices.ContainsFunc(t.facts, func(g service.Fact) bool { return g.Key == f.Key }) {
 						t.facts = append(t.facts, f)
 					}
@@ -275,6 +278,26 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 		}
 	}
 	return out
+}
+
+// setAnswer reads into sp what an attribute states of the answer of a call,
+// under the names that OpenTelemetry has. The last value of a key stands: a
+// server writes its own after the facts. It reads nothing from a value that is
+// no status or no count.
+func (sp *tracedSpan) setAnswer(kv map[string]any) {
+	v := &sp.status
+	least, most := int64(100), int64(599)
+	switch kv["key"] {
+	case "http.response.status_code":
+	case "http.request.body.size":
+		v, least, most = &sp.up, 0, math.MaxInt64
+	case "http.response.body.size":
+		v, least, most = &sp.down, 0, math.MaxInt64
+	default:
+		return
+	}
+	n, ok := number(object(kv["value"])["intValue"])
+	*v = sql.NullInt64{Int64: n, Valid: ok && n >= least && n <= most}
 }
 
 // startSpans returns the rows of the records of tasks' starts in the
@@ -312,8 +335,10 @@ func startSpans(sig signal, resources []any, at int64) []tracedSpan {
 				}
 				for _, kv := range members(rec, "attributes") {
 					switch kv["key"] {
-					case otlp.ServerPathAttr:
-						t.facts = serverPath(kv)
+					case otlp.ServerPathAttr, connectionServiceAttr, connectionHostAttr:
+						if f, ok := connectionFact(kv); ok {
+							t.facts = append(t.facts, f)
+						}
 					case otlp.ParentSpanAttr:
 						t.parent, _ = hexID(text(object(kv["value"])), 16)
 					case service.TraceByAttr:
@@ -349,17 +374,43 @@ func hexID(v any, digits int) (string, bool) {
 	return strings.ToLower(s), true
 }
 
-// serverPathKey is the key in the column facts of the path to which the Linker
-// handed a connection: the facts of a span of the system hold no key of
-// sealab's own.
-const serverPathKey = "server.path"
+// The keys in the column facts of a connection's span or record: the path to
+// which the Linker handed the connection, and the name by which the caller
+// holds the service. The facts of a span of the system hold no key of sealab's
+// own, so neither key starts with "sealab.".
+const (
+	serverPathKey = "server.path"
+	callerNameKey = "caller.name"
+	hostNameKey   = "host.name"
+)
 
-// serverPath returns the fact of the attribute otlp.ServerPathAttr, and none
-// for a value that is no path.
-func serverPath(kv map[string]any) []service.Fact {
-	p, err := service.ParseRealmPath(text(object(kv["value"])))
-	if err != nil {
-		return nil
+// connectionServiceAttr is the Linker's attribute of the name by which the
+// caller of a connection holds the service.
+const connectionServiceAttr = "sealab.service"
+
+// connectionHostAttr is the Linker's attribute of the name of the host that the
+// name of a connection leads to, as on its span of a call.
+const connectionHostAttr = "sealab.host_service"
+
+// connectionFact returns the fact of an attribute of the Linker's connection:
+// otlp.ServerPathAttr, connectionServiceAttr or connectionHostAttr. It returns false for any other
+// attribute, and for a value that is no path or that the column facts cannot
+// hold.
+func connectionFact(kv map[string]any) (service.Fact, bool) {
+	switch kv["key"] {
+	case otlp.ServerPathAttr:
+		p, err := service.ParseRealmPath(text(object(kv["value"])))
+		if err == nil {
+			return service.Fact{Key: serverPathKey, Value: p.String()}, true
+		}
+	case connectionServiceAttr, connectionHostAttr:
+		key := callerNameKey
+		if kv["key"] == connectionHostAttr {
+			key = hostNameKey
+		}
+		if name := text(object(kv["value"])); name != "" && len(name) <= maxSpanName && !strings.ContainsAny(name, ",=") {
+			return service.Fact{Key: key, Value: name}, true
+		}
 	}
-	return []service.Fact{{Key: serverPathKey, Value: p.String()}}
+	return service.Fact{}, false
 }

@@ -599,7 +599,7 @@ func (tv *traceView) roleOf(l tline) (role, bool) {
 		return roleRunning, true
 	case strings.HasSuffix(s.name, "llm_request"):
 		return roleModel, true
-	case tool != "" || strings.HasSuffix(s.name, ".tool") || s.key.speaker == "system" && !s.isLife():
+	case tool != "" || strings.HasSuffix(s.name, ".tool") || s.key.speaker == speakerServer || s.key.speaker == "system" && !s.isLife():
 		return roleTool, true
 	case s.isLife():
 		return roleQuiet, true

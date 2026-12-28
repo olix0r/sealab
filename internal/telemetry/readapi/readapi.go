@@ -56,8 +56,8 @@ type TraceOutput struct {
 
 // Span is one span of a trace.
 type Span struct {
-	Speaker      string            `json:"speaker" jsonschema:"Who stated the span. task: a program of the path sent it, and each field is that program's word. system: the Linker stated it, of a call that the path made; at the root of the host, a caller of the host's socket can state it too. The description of Trace says which fields of such a span the caller of the call chose."`
-	Path         string            `json:"path" jsonschema:"The path that sent the span, below the caller's own path: / is the caller itself."`
+	Speaker      string            `json:"speaker" jsonschema:"Who stated the span. task: a program of the path sent it, and each field is that program's word. system: the Linker stated it, of a call that the path made; at the root of the host, a caller of the host's socket can state it too. server: a program of the server of a connection that the path made sent it, and each field is that program's word, but path, which is the path that made the connection. The description of Trace says which fields of such a span the caller of the call chose."`
+	Path         string            `json:"path" jsonschema:"The path that sent the span, below the caller's own path: / is the caller itself. For a span of the speaker server: the path that made the connection."`
 	SpanID       string            `json:"span_id" jsonschema:"The id of the span, as its sender chose it: 16 hexadecimal digits. Two paths can state one id, so a span is one by its path and its id together."`
 	ParentSpanID string            `json:"parent_span_id,omitempty" jsonschema:"The id of the span above this one. Absent for a span that states none. The parent can be a span that the answer does not hold: one of a path that the caller cannot read, one that no sender exported, or one whose row went under the bound of the rows. A sender chooses it, so it can name a span of another path."`
 	Name         string            `json:"name" jsonschema:"The name of the span, as its sender gave it, cut to 256 bytes."`
@@ -70,6 +70,33 @@ type Span struct {
 	Label        string            `json:"label,omitempty" jsonschema:"For the span of a task's life, open or ended, of the speaker system: the label of the task, as the Linker wrote it on the span and on the record of the start, so that a task that was removed has its label. Absent for a task with none, for a value that is no part of a name, for a row that a build before this member wrote, and for every other span."`
 	RealmName    string            `json:"realm_name,omitempty" jsonschema:"For the span of a task's life, open or ended, of the speaker system: the last part of the name of the realm that the task is in, such as viewnear for sealab/views/viewnear. The name of no realm above is given. Absent for a task in no realm, for a value that is no part of a name, for a row that a build before this member wrote, and for every other span."`
 	Links        []Link            `json:"links,omitempty" jsonschema:"The spans that this span links to: at most 16. First come the sender's links, in the sender's order. Then comes the link that the service adds to a span that it moved into the task's trace, to the trace and the span id that the span had. Absent for a span that names none."`
+}
+
+// CallsInput is the input of Calls.
+type CallsInput struct {
+	Service string `json:"service" jsonschema:"The name by which the callers hold the service, such as model, with no / before it. At the root of the host: the host's name of the service."`
+	Path    string `json:"path,omitempty" jsonschema:"The path whose calls to give: the caller's own path as /, or a path below it. The answer holds the calls of the path and of every path below it. When absent: /."`
+}
+
+// CallsOutput is the answer of Calls.
+type CallsOutput struct {
+	Calls     []ServedCall `json:"calls" jsonschema:"The newest calls, the oldest first, at most 1000."`
+	RowsAfter string       `json:"rows_after,omitempty" jsonschema:"Present when the service removed rows under the bound of its rows: the time, in RFC 3339 by the service's clock, of the latest export whose rows went. A call of an export that the service took at or before it can be gone."`
+}
+
+// ServedCall is one call that a server states of a connection.
+type ServedCall struct {
+	Path       string `json:"path" jsonschema:"The path that made the connection, below the caller's own path: / is the caller itself."`
+	Service    string `json:"service" jsonschema:"The name by which the path holds the service."`
+	Endpoint   string `json:"endpoint" jsonschema:"The part of the name of the server's span after its last /, as the server gave it."`
+	TraceID    string `json:"trace_id" jsonschema:"The id of the trace of the call: 32 hexadecimal digits."`
+	SpanID     string `json:"span_id" jsonschema:"The id of the server's span: 16 hexadecimal digits."`
+	Start      string `json:"start" jsonschema:"When the call started, in RFC 3339, by the server's clock."`
+	DurationNS int64  `json:"duration_ns" jsonschema:"How long the call took, in nanoseconds."`
+	Error      bool   `json:"error,omitempty" jsonschema:"True when the server's span states the status of an error. Absent otherwise."`
+	Status     int    `json:"status,omitempty" jsonschema:"The status of the answer, as the server says that it answered. Absent when its span states none."`
+	BytesUp    *int64 `json:"bytes_up,omitempty" jsonschema:"The bytes of the body of the call, by the server's word. Absent when its span states none."`
+	BytesDown  *int64 `json:"bytes_down,omitempty" jsonschema:"The bytes of the body of the answer, by the server's word. Absent when its span states none."`
 }
 
 // Link is one link of a span: the span that it names, which can be of

@@ -326,6 +326,19 @@ func (c *client) read(ctx context.Context, at time.Time) (*snapshot, error) {
 	return s, nil
 }
 
+// servedCalls reads the calls that the servers of connections state of the
+// name from the path and below. A read service with no endpoint Calls has none.
+func (c *client) servedCalls(ctx context.Context, reader, path, name string) ([]intoCall, error) {
+	var out readapi.CallsOutput
+	switch err := c.call(ctx, "POST", find.URL(reader, "Calls"), readapi.CallsInput{Service: name, Path: path}, &out); {
+	case isCode(err, "not_found"):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return servedInto(out.Calls), nil
+}
+
 // usage reads each part of the answer of Usage of the read service reader
 // for in, and returns the rows and the latest rows_after of the parts. A
 // service that never ends its parts must not hold the view, so the parts

@@ -527,7 +527,7 @@ func ReadSpan(ctx context.Context, socket, trace, span string) (*SpanOut, error)
 	}
 	// A task that runs may still send its export, and a task that ended
 	// sends none.
-	d.AttributesGone = !hasAttrs && rd.taskPath(s.key.path) && rd.taskEnded(s.key.path)
+	d.AttributesGone = !hasAttrs && s.key.speaker != speakerServer && rd.taskPath(s.key.path) && rd.taskEnded(s.key.path)
 	return &SpanOut{d}, nil
 }
 

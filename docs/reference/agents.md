@@ -200,6 +200,9 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - The socket takes a request that the Linker relays, and also a connection that the Linker hands over, whose first line gives the caller and the trace of the task ([calls-proto](../notes/calls-proto.md)).
   On such a connection the line gives `sealab.caller()`, whatever a header `Sealab-Realm` says, each path starts at the endpoint, and a request with no valid `traceparent`, or with two, takes the trace of the line.
   A connection whose first line is not one of sealab gets no answer.
+  The span of each call on such a connection links the Linker's span of the connection, and states `http.response.status_code`, `http.request.body.size` and `http.response.body.size`.
+  It has the status of an error for a status of 500 or above alone, as the Linker's span of a relayed call.
+  The span of a call whose connection ended at the 15 minutes states no status, and 0 bytes of an answer.
 - The module states no facts, so it says `first_line` in each case.
   The Linker records a connection that it hands over, and no call on it.
 - On such a connection, a call whose function runs for 15 minutes ends the connection with no answer.
