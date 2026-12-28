@@ -53,6 +53,7 @@ The first argument of each such process is `sealab-tether` alone, and the rest o
 The kernel's name of the process, in `/proc/PID/comm`, is `sealab-tether`.
 The unit's main process shows `sealab-tether TEXT`, `sealab-tether up` shows `sealab-tether TEXT: network: ` and then the rules, and the four processes below it show `sealab-tether TEXT: gate`, and `opener`, `resolver` and `mover` in place of `gate`.
 TEXT is the path of the task's realm, then the task's label, the daemon's name, or the id: at most 128 bytes, with `?` for each byte that is no printable ASCII.
+When the label or the daemon's name is the last name of that path, TEXT is the path alone, as `sealab/arb` for a daemon `arb` of the realm `sealab/arb`.
 A row that is longer than the arguments of its process is cut to them, so a long TEXT can cut the rules.
 A task with no tether has the one row of its main process.
 

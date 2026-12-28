@@ -89,7 +89,8 @@ func TestTheTaskOfADaemonHasTheTethers(t *testing.T) {
 }
 
 // A start says what its task serves: the path of the realm, then the task's
-// label, or its id when it has none.
+// label, or its id when it has none. TestAStartNamesARealmOnce has the label
+// that the path holds already.
 func TestAStartWithTethersSaysWhatItServes(t *testing.T) {
 	fr, l, root := tetherStartTest(t)
 	says := func(what, want string) {
@@ -109,6 +110,34 @@ func TestAStartWithTethersSaysWhatItServes(t *testing.T) {
 	newWordsBelow(t, own, `{"name":"sub","tethers":{"/x":"/b"}}`, "img")
 	id = spawnIn(t, own, `{"realm":"sub","image":"img"}`)
 	says("a realm below", "isle/sub "+id)
+}
+
+// A label that is the last name of the realm's path, as that of most daemons
+// is, is not said twice.
+func TestAStartNamesARealmOnce(t *testing.T) {
+	fr, l, root := tetherStartTest(t)
+	says := func(what, want string) {
+		t.Helper()
+		starts := fr.started()
+		if got := starts[len(starts)-1].TetherFor; got != want {
+			t.Errorf("%s: the Runner got %q, want %q", what, got, want)
+		}
+	}
+	task := spawnIn(t, root, `{"realm":"isle","image":"img","label":"isle"}`)
+	says("the name of the realm", "isle")
+	own := socketCaller(socketOf(l.dir, task))
+	newWordsBelow(t, own, `{"name":"sub"}`, "img")
+	for _, c := range []struct{ label, want string }{
+		{"sub", "isle/sub"},
+		{"isle", "isle/sub isle"},
+	} {
+		spawnIn(t, own, `{"realm":"sub","image":"img","label":"`+c.label+`"}`)
+		says("the label "+c.label+" below", c.want)
+	}
+	newWords(t, root, `{"name":"a"}`, "img")
+	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"a","realm":"a","image":"img","args":["run"]}`)
+	waitFor(t, func() bool { return len(fr.started()) == 4 })
+	says("a daemon with the name of its realm", "a")
 }
 
 // A realm with no tether starts its tasks with a body that has no member

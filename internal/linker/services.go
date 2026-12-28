@@ -1560,6 +1560,10 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 			who = holder.part
 		}
 		start.TetherFor = strings.TrimPrefix(x.fullName()+" "+cmp.Or(who, id), " ")
+		// The path ends with such a label already, as with most daemons.
+		if who == x.part {
+			start.TetherFor = x.fullName()
+		}
 		err := begin(ctx, holder.realmPath(), start)
 		if isNotFound(err) {
 			// The Linker holds each realm and task on the path live, as
