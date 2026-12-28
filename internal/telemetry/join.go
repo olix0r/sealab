@@ -41,6 +41,11 @@ func join(resources []any, sig signal, task service.TraceParent) {
 }
 
 func joinSpan(sp map[string]any, task service.TraceParent) {
+	// A server's span of a call is in the caller's trace, and its link to the
+	// Linker's span of the connection says so: see connectionOf.
+	if linksAConnection(sp) {
+		return
+	}
 	x, ok := hexID(sp["traceId"], 32)
 	if !ok || x == task.TraceID {
 		return
@@ -55,4 +60,15 @@ func joinSpan(sp map[string]any, task service.TraceParent) {
 	}
 	links, _ := sp["links"].([]any)
 	sp["links"] = append(links, map[string]any{"traceId": x, "spanId": id})
+}
+
+func linksAConnection(sp map[string]any) bool {
+	for _, l := range members(sp, "links") {
+		for _, kv := range members(l, "attributes") {
+			if kv["key"] == service.ConnectionLinkAttr {
+				return true
+			}
+		}
+	}
+	return false
 }

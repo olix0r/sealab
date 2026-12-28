@@ -243,6 +243,12 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 					t.failed = code == "STATUS_CODE_ERROR"
 				}
 				for _, kv := range members(sp, "attributes") {
+					if t.name == otlp.ConnectionSpanName {
+						if kv["key"] == otlp.ServerPathAttr {
+							t.facts = serverPath(kv)
+							continue
+						}
+					}
 					if kv["key"] == service.TraceByAttr {
 						switch by := text(object(kv["value"])); by {
 						case service.TraceByLinker, service.TraceByClient, service.TraceByMaker:
@@ -285,10 +291,14 @@ func startSpans(sig signal, resources []any, at int64) []tracedSpan {
 	for _, res := range resources {
 		for _, scope := range members(res, "scopeLogs") {
 			for _, rec := range members(scope, "logRecords") {
-				if name, _ := rec["eventName"].(string); name != otlp.TaskStartedEvent {
+				event, _ := rec["eventName"].(string)
+				if event != otlp.TaskStartedEvent && event != otlp.ConnectionStartedEvent {
 					continue
 				}
 				t := tracedSpan{start: at, name: otlp.TaskSpanName, open: true}
+				if event == otlp.ConnectionStartedEvent {
+					t.name = otlp.ConnectionSpanName
+				}
 				var ok bool
 				if t.traceID, ok = hexID(rec["traceId"], 32); !ok {
 					continue
@@ -301,6 +311,8 @@ func startSpans(sig signal, resources []any, at int64) []tracedSpan {
 				}
 				for _, kv := range members(rec, "attributes") {
 					switch kv["key"] {
+					case otlp.ServerPathAttr:
+						t.facts = serverPath(kv)
 					case otlp.ParentSpanAttr:
 						t.parent, _ = hexID(text(object(kv["value"])), 16)
 					case service.TraceByAttr:
@@ -334,4 +346,19 @@ func hexID(v any, digits int) (string, bool) {
 		}
 	}
 	return strings.ToLower(s), true
+}
+
+// serverPathKey is the key in the column facts of the path to which the Linker
+// handed a connection: the facts of a span of the system hold no key of
+// sealab's own.
+const serverPathKey = "server.path"
+
+// serverPath returns the fact of the attribute otlp.ServerPathAttr, and none
+// for a value that is no path.
+func serverPath(kv map[string]any) []service.Fact {
+	p, err := service.ParseRealmPath(text(object(kv["value"])))
+	if err != nil {
+		return nil
+	}
+	return []service.Fact{{Key: serverPathKey, Value: p.String()}}
 }

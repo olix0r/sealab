@@ -11,10 +11,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
@@ -483,13 +485,25 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		}
 		here += spanSize(k, speaker, kept)
 		// A span of the system that states a fact of a call is one call,
-		// when its row is new: a span that comes twice makes one.
-		if c, ok := callOf(kept); ok {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO model_call(seq, at, path, model, input, output, cache_read, cache_write, trace_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-				seq, c.at, k, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID); err != nil {
+		// when its row is new: a span that comes twice makes one. A span
+		// of a task is one call of another path when it is a server's span of
+		// a call on a connection that the Linker handed to it.
+		counted, caller := kept, k
+		if speaker == speakerTask {
+			to, ok, err := connectionOf(ctx, tx, sp, path)
+			if err != nil {
 				return err
 			}
-			here += callSize(k, c)
+			if ok {
+				counted, caller = sp, to
+			}
+		}
+		if c, ok := callOf(counted); ok {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO model_call(seq, at, path, model, input, output, cache_read, cache_write, trace_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				seq, c.at, caller, c.model, c.input, c.output, c.cacheRead, c.cacheWrite, c.traceID); err != nil {
+				return err
+			}
+			here += callSize(caller, c)
 		}
 		if openSeq != 0 {
 			// The open row is of an earlier export: an export of logs
@@ -592,6 +606,37 @@ func last(ctx context.Context, q interface {
 // newest returns the newest sequence number that the store gave, or 0.
 func (s *store) newest(ctx context.Context) (int64, error) {
 	return last(ctx, s.r)
+}
+
+// connectionOf returns the key of the path whose call the span sp of a task of
+// path is, and false for any other span. A span of a server is one model call
+// of the path C when (1) its parent, or a span that it links to, is the
+// Linker's span of a connection, of the speaker system, in C; (2) that span
+// names path as the one to which the Linker handed the connection; and (3) sp
+// starts within the life of the connection. The caller and the server are then
+// the Linker's word, and the amount alone is the server's.
+func connectionOf(ctx context.Context, tx *sql.Tx, sp tracedSpan, path string) (string, bool, error) {
+	if len(sp.facts) == 0 {
+		return "", false, nil
+	}
+	at := append([]spanLink{{traceID: sp.traceID, spanID: sp.parent}}, sp.links...)
+	for _, l := range at {
+		var caller, facts string
+		var start, duration int64
+		var open bool
+		err := tx.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
+			l.traceID, l.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&caller, &start, &duration, &open, &facts)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return "", false, err
+		}
+		if slices.Contains(factsOf(facts), service.Fact{Key: serverPathKey, Value: path}) && sp.start >= start && (open || sp.start <= start+duration) {
+			return caller, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // sum is one row of Usage: the model calls of one path and one model.
