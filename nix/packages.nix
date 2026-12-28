@@ -395,13 +395,15 @@ let
         ];
       };
       proxyVendor = true;
-      vendorHash = lib.fakeHash;
+      vendorHash = "sha256-nLCtWKhwwGcRaN1CB07t/ETqO0gS7hnOs7YLib5eg3Q=";
     }).goModules;
   # The module cache of those modules, unpacked: a task cannot write the
   # image, so `go` cannot unpack a module there.
   devModCache = pkgs.runCommand "sealab-dev-gomodcache" { nativeBuildInputs = [ pkgs.go ]; } ''
     export HOME=$TMPDIR GOPATH=$TMPDIR/go GOCACHE=$TMPDIR/go-cache
     export GOMODCACHE=$out GOPROXY=file://${devModules} GOSUMDB=off GOTOOLCHAIN=local
+    # Go ignores a go.mod at the root of the temporary directory.
+    mkdir src && cd src
     install -m 0644 ${../go.mod} go.mod
     install -m 0644 ${../go.sum} go.sum
     go mod download
@@ -741,7 +743,11 @@ in
     # uid.
     dev-image = agentImage {
       name = "sealab-dev";
-      harnesses = [ "claude" "codex" "agy" ];
+      harnesses = [
+        "claude"
+        "codex"
+        "agy"
+      ];
       contents = [
         pkgs.go
         pkgs.govulncheck
