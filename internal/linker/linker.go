@@ -268,7 +268,8 @@ type Config struct {
 	MaxStarts int
 	MaxEnded  int
 	// Calls gives each task one socket for each name of its realm, which its
-	// tether holds: see tethercalls.go. The Runner's tether must serve them.
+	// tether holds: see tethercalls.go, also for what a Linker without it
+	// removes. The Runner's tether must serve them.
 	Calls bool
 	// MaxConnections bounds the open connections to each realm socket,
 	// the root's included. Zero means DefaultMaxConnections.
@@ -773,6 +774,8 @@ func New(cfg Config) (*Linker, error) {
 		if watcher, err = newHangups(); err != nil {
 			return nil, fmt.Errorf("linker: %w", err)
 		}
+	} else if err := os.RemoveAll(filepath.Join(cfg.SocketDir, callsDir)); err != nil {
+		return nil, fmt.Errorf("linker: %w", err)
 	}
 	if err := os.MkdirAll(callers, 0o700); err != nil {
 		return nil, fmt.Errorf("linker: the directory of the sockets of the attached tasks: %w", err)

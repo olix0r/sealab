@@ -73,7 +73,7 @@ The module finds it at the first such call of a process, for each socket.
 Each call opens one connection, reads the whole answer and closes it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
 A call of `NAME` goes to `call/NAME.sock` beside that socket, with the path from the endpoint on, when a socket is there and its path is at most 107 bytes.
-A task of a Linker with `--calls` has such sockets ([calls-proto](../notes/calls-proto.md)).
+A task has such sockets, but not with a Linker that runs with `--calls=false` ([calls-proto](../notes/calls-proto.md)).
 `GET` stays on the socket above.
 It does not take the host's socket below `XDG_RUNTIME_DIR`, as the command line does.
 A failed call raises `sealab.Error`, with the members `code`, `message` and `status`, and `str()` gives `CODE: MESSAGE`.

@@ -516,6 +516,14 @@ func (l *Linker) restore() error {
 	if err != nil {
 		return err
 	}
+	// Nobody serves the sockets of calls that an earlier Linker made, and a
+	// connect to one waits for a Linker until the tether ends it. A held task
+	// runs on too, so this takes each record and not each restored task.
+	if l.controls == "" {
+		for _, id := range slices.AppendSeq(slices.Clone(unreadable), maps.Keys(recs)) {
+			removeSockets(filepath.Join(l.dir, id, callName))
+		}
+	}
 	// Before any task is served: a realm that holds a name of the root finds it
 	// bound, and not a name that the host lacks. A realm directly below the root
 	// resolves its words through the root's.

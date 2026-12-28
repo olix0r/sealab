@@ -5,6 +5,7 @@ package linker
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -624,31 +626,95 @@ func TestATaskOfATetherWithNoControlSocketKeepsTheSocketOfTodayThroughTheTether(
 	}
 }
 
-// A Linker without Config.Calls connects to no tether that holds sockets. A
-// connection on one ends with no answer, so such a task starts again.
-func TestWithTheSwitchOffAgainTheSocketsOfATaskLeadNowhereThroughTheTether(t *testing.T) {
+// A Linker without Config.Calls removes the sockets that an earlier Linker
+// gave a running task, so the command and sealab.py call by sealab.sock at
+// once. Its control sockets go too, so a later Linker with calls gives that
+// task no socket.
+func TestWithTheSwitchOffTheNextCallOfARunningTaskGoesByTheRelayThroughTheTether(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is missing")
+	}
+	bin := filepath.Join(t.TempDir(), "sealab")
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "../../cmd/sealab").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
 	x := newCallsFixture(t, nil)
-	socket := x.socket(t, "model")
+	x.socket(t, serviceA)
+	controls := x.l.controls
+	off := func(c *Config) {
+		x.config(c)
+		c.Calls = false
+	}
 	if err := x.l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	x.l = relink(t, x.fr, x.l, func(c *Config) {
-		x.config(c)
-		c.Calls = false
-	})
-	conn, err := net.Dial("unix", socket)
-	if err != nil {
+	x.l = relink(t, x.fr, x.l, off)
+	socket := socketOf(x.dir, x.task)
+	for what, argv := range map[string][]string{
+		"sealab service call": {bin, "service", "call", serviceA + "/Call", `{"a":1}`},
+		"sealab.py":           {py, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import sealab; print(sealab.call(sys.argv[2], 'Call', {'a': 1}))", "../../images/sealab", serviceA},
+	} {
+		// A call to a tether with no Linker ends after 10 s.
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), "SEALAB_SOCKET="+socket)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", what, err, out)
+		}
+		cancel()
+	}
+	if names := socketNames(filepath.Join(x.dir, x.task, callName)); len(names) != 0 {
+		t.Errorf("the task has the sockets %v", names)
+	}
+	if !isGone(controls) {
+		t.Errorf("the directory of the control sockets %s is there", controls)
+	}
+	if err := x.l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(20 * time.Second))
-	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: sealab\r\n\r\n")
-	// The bytes of the request are unread, so the end can be a reset.
-	if got, err := io.ReadAll(conn); len(got) != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("the name's socket gives %q, %v", got, err)
+	x.l = relink(t, x.fr, x.l, x.config)
+	// The calls of the task have their turn.
+	time.Sleep(200 * time.Millisecond)
+	if names := socketNames(filepath.Join(x.dir, x.task, callName)); len(names) != 0 {
+		t.Errorf("a Linker with calls again gives the task the sockets %v", names)
 	}
-	if got := mustCall(t, socketCaller(socketOf(x.dir, x.task)), "GET", "/", ""); got.status != http.StatusOK {
+	if got := mustCall(t, socketCaller(socket), "POST", "/"+serviceA+"/Echo", `{"a":1}`); got.status != http.StatusOK {
 		t.Errorf("the socket of today answers %d %s", got.status, got.body)
+	}
+}
+
+// A task whose record the Linker holds runs on, and its tether listens. A
+// Linker without Config.Calls removes its sockets too.
+func TestWithTheSwitchOffAHeldTaskLosesItsSocketsThroughTheTether(t *testing.T) {
+	f := newStandInFixture(t)
+	_, tether := newStandInTether(t, f, "svc")
+	tether.start(t)
+	_, held := newStandInTether(t, f, "svc")
+	held.start(t)
+	tasks, err := filepath.Glob(filepath.Join(f.dir, "*", callName))
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("the directories of sockets: %v, %v", tasks, err)
+	}
+	for _, dir := range tasks {
+		if len(socketNames(dir)) == 0 {
+			t.Fatalf("no socket in %s", dir)
+		}
+	}
+	if err := f.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordFile(f.l, filepath.Base(filepath.Dir(tasks[0]))), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.l = relink(t, f.fr, f.l, func(c *Config) {
+		f.config(c)
+		c.Calls = false
+	})
+	for _, dir := range tasks {
+		if names := socketNames(dir); len(names) != 0 {
+			t.Errorf("%s has the sockets %v", dir, names)
+		}
 	}
 }
 
