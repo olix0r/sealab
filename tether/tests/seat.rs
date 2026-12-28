@@ -1961,6 +1961,9 @@ fn a_linker_that_reads_late_gets_one_record_of_each_connection() {
     let linker = test.calls(&["model"]);
     let _tasks: Vec<_> = (0..OPEN).map(|_| test.open("model")).collect();
     std::thread::sleep(Duration::from_millis(500));
+    // The room of the line wakes the tether. Without that, the rest waits for
+    // the next thing that wakes it: the bound of a connection, after 10 s.
+    let began = Instant::now();
     let mut ids: Vec<u32> = (0..OPEN)
         .map(|_| {
             let (kind, id, name, _) = linker.record();
@@ -1968,6 +1971,11 @@ fn a_linker_that_reads_late_gets_one_record_of_each_connection() {
             id
         })
         .collect();
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "the records came after {:?}",
+        began.elapsed()
+    );
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), OPEN);

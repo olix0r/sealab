@@ -175,6 +175,20 @@ func TestTheLinkerBringsATethersNamesIntoLineAtEachControlConnectionThroughTheTe
 	second.quiet(t)
 }
 
+// A tether that asks for the sockets of its start can hold a name that an
+// earlier Linker gave it. The Linker tells it to drop one that the realm has
+// lost.
+func TestANameThatATetherHoldsBeforeItsStartIsDroppedThroughTheTether(t *testing.T) {
+	f := newStandInFixture(t)
+	_, tether := newStandInTether(t, f, "svc")
+	tether.say(t, -1, append([]byte{recordHeld}, "gone/name"...)...)
+	tether.start(t)
+	if kind, name, _ := tether.record(t); kind != recordGone || name != "gone/name" {
+		t.Errorf("the Linker sends a record %d %q, want gone/name dropped", kind, name)
+	}
+	tether.quiet(t)
+}
+
 // A change of names that is under way when the tether has said its names is
 // followed by another, which sends what the change could not.
 func TestAChangeThatMeetsTheEndOfTheTethersNamesIsNotLostThroughTheTether(t *testing.T) {
@@ -341,16 +355,23 @@ func TestARestoredConnectionCountsTowardItsServersBoundThroughTheTether(t *testi
 	second.say(t, fd, named(recordHave, 1, "alias")...)
 	second.say(t, -1, recordKept)
 	eventually(t, "the Linker's copy", func() bool { return copiesOf(x.l, tether.task) == 1 })
-	open := 0
-	x.l.serveCalls.mu.Lock()
-	defer x.l.serveCalls.mu.Unlock()
-	for _, o := range x.l.serveCalls.open {
-		open += o.total
+	open := func() (n int) {
+		x.l.serveCalls.mu.Lock()
+		defer x.l.serveCalls.mu.Unlock()
+		for _, o := range x.l.serveCalls.open {
+			n += o.total
+		}
+		return n
 	}
 	// The fixture's own task has no connection.
-	if open != 1 {
-		t.Errorf("the servers count %d open connections, want 1", open)
+	if n := open(); n != 1 {
+		t.Errorf("the servers count %d open connections, want 1", n)
 	}
+	// The count goes with the connection.
+	if err := unix.Shutdown(fd, unix.SHUT_RDWR); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "no open connection", func() bool { return open() == 0 })
 }
 
 // A change of a bind between the reading of a name and the keeping of the copy
