@@ -1,5 +1,5 @@
 # The measures of a task's calls through its tether, on one machine of NixOS:
-# docs/notes/calls-proto.md. The Linker runs with --calls, so a task has two
+# docs/notes/calls-proto.md. The Linker runs with calls, so a task has two
 # roads to one model service: `main`, the call on the task's one socket, which
 # the Linker relays, and `branch`, the call on the socket of the name, which
 # the tether hands to the service. The model is a stand-in: it speaks the
@@ -295,13 +295,18 @@ pkgs.testers.runNixOSTest {
         binds = " ".join(f"--bind /x{i}=/telemetry/write" for i in range(names))
         sealab(f"realm new n{names} --image base {binds}")
 
+    unit = "/var/lib/sealab/.config/containers/systemd/sealab-linker.container"
+
+    def restart_linker(edit):
+        host.succeed(f"cp --remove-destination $(readlink -f {unit}) {unit}.new && mv {unit}.new {unit} && chmod u+w {unit} && sed -i '{edit}' {unit} && chown -h sealab {unit}")
+        sh("systemctl --user daemon-reload && systemctl --user restart sealab-linker.service")
+
     with subtest("the seat with no sockets of calls"):
+        restart_linker("s|^Exec=linker .*|& --calls=false|")
         seats("main")
 
     with subtest("the Linker takes --calls"):
-        unit = "/var/lib/sealab/.config/containers/systemd/sealab-linker.container"
-        host.succeed(f"cp --remove-destination $(readlink -f {unit}) {unit} && chmod u+w {unit} && sed -i 's|^Exec=linker .*|& --calls|' {unit} && chown -h sealab {unit}")
-        sh("systemctl --user daemon-reload && systemctl --user restart sealab-linker.service")
+        restart_linker("s| --calls=false$| --calls|")
         host.wait_until_succeeds("su - sealab -c " + shlex.quote(ENV + 'sealab task run --realm work base -- python3 -I -c "$(cat ${client})" count branch 1'), timeout=300)
 
     with subtest("the seat with the sockets of calls"):

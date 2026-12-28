@@ -19,6 +19,13 @@ package linker
 //   - to the Linker itself for each other name, which serves the connection as
 //     it serves the task's one socket: the relay, its own services, and the
 //     answer for a name that leads to nothing.
+//
+// A Linker without Config.Calls connects to no tether. At its restore it
+// removes the sockets of each task of its records, and it removes the control
+// sockets, so each of those tasks calls by sealab.sock with no new start. A
+// connection that a service holds goes on until it ends, and this Linker keeps
+// no copy of it. The server's library ends one that stands idle: sealab.py after
+// 30 s of a wait for bytes, and the package service after StillBound.
 
 import (
 	"cmp"
@@ -486,14 +493,9 @@ func (t *taskCalls) reconcile() {
 	t.mu.Unlock()
 }
 
-// removeSockets removes the file of each socket of the task, so that a caller
-// that finds none calls by sealab.sock: a tether of another version takes no
-// socket from this Linker, and nobody else serves them. The tether closes its
-// listening ends by itself.
-func (t *taskCalls) removeSockets() {
-	t.names.Lock()
-	defer t.names.Unlock()
-	dir := filepath.Join(t.c.dir, callName)
+// removeSockets removes the file of each socket below dir, the directory of the
+// sockets of a task, so that a caller that finds none calls by sealab.sock.
+func removeSockets(dir string) {
 	for name := range socketNames(dir) {
 		os.Remove(filepath.Join(dir, name+".sock"))
 	}
@@ -568,7 +570,11 @@ func (t *taskCalls) run() {
 		}
 		if errors.Is(err, errOtherVersion) {
 			t.l.log.Warn("a tether speaks another version, and the Linker leaves it", slog.String("realm", t.c.id))
-			t.removeSockets()
+			// Nobody serves the sockets. The tether closes its listening
+			// ends by itself.
+			t.names.Lock()
+			removeSockets(filepath.Join(t.c.dir, callName))
+			t.names.Unlock()
 			return
 		}
 		t.l.log.Warn("the connection to a tether ended", slog.String("realm", t.c.id), slog.Any("error", err))

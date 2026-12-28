@@ -15,9 +15,14 @@ No run with systemd and podman has taken the measures below.
 
 ## What the prototype holds
 
-- `sealab linker --calls` turns the road on.
-- A Linker without `--calls` connects to no tether.
-  So a task that started with it starts again: its sockets of names lead nowhere.
+- The road is on by default, and `sealab linker --calls=false` turns it off.
+- A Linker with `--calls=false` connects to no tether.
+  At its start it removes each socket file of each task of its records, and the directory of the control sockets.
+  Each of those tasks then calls by `sealab.sock`, with no new start.
+  A connection that a service holds goes on until it ends, and the Linker keeps no copy of it.
+  The server's library ends one that stands idle: `sealab.py` after 30 s of a wait for bytes, and the package `service` after 15 minutes.
+  The Linker states no end of such a connection, so its span stays open.
+  A Linker with calls that starts later gives such a task no socket until the task starts again.
 - Each control connection starts with the Linker's word of its version.
   A tether of another version answers with its own and ends the connection, and the Linker leaves that tether.
   The Linker removes that task's socket files, and the tether closes its listening ends and ends at once each connection that waits for a Linker.
@@ -61,7 +66,7 @@ No run with systemd and podman has taken the measures below.
 `calls-test.nix` in `nix` holds the test.
 Each line of the log that starts with `MEASURE` is a result, and its number is the number here.
 
-The road `main` is the relay of this build: a call on `sealab.sock` of a Linker with `--calls`.
+The road `main` is the relay of this build: a call on `sealab.sock` of a Linker with calls.
 It is not a build of `main`.
 The road `branch` is the call on the socket of the name.
 
@@ -87,7 +92,7 @@ A call with no row 10 s after its end is lost: the measure counts it as lost, an
 Measure 7 takes the road `branch` alone, because the command takes the socket of a name.
 Measures 4 and 5 alternate the two roads and state the number of processors.
 The 1 GB of measure 5 is a flood: the model sends as fast as the task reads.
-Each row of measure 6 on `main` has a Linker without `--calls`.
+Each row of measure 6 on `main` has a Linker with `--calls=false`.
 
 ## What the confinement of the seat gains
 
