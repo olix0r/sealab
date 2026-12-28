@@ -189,9 +189,10 @@ type callsFixture struct {
 	task, daemonTask string
 	rest             chan struct{}
 	// records counts the records of connections that the telemetry service
-	// holds, and served the exports of spans of a server. mu guards both.
-	mu              sync.Mutex
-	records, served int
+	// holds, ends the spans of connections that ended, and served the exports
+	// of spans of a server. mu guards them.
+	mu                    sync.Mutex
+	records, ends, served int
 }
 
 // inOrder gives h each export, and holds the k-th export of a server's spans
@@ -209,10 +210,13 @@ func (x *callsFixture) inOrder(t *testing.T, h http.Handler) http.Handler {
 			x.waitRecords(t, k)
 		}
 		h.ServeHTTP(w, r)
-		if n := bytes.Count(body, []byte(otlp.ConnectionStartedEvent)); n > 0 {
-			x.mu.Lock()
-			x.records += n
-			x.mu.Unlock()
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		x.records += bytes.Count(body, []byte(otlp.ConnectionStartedEvent))
+		// The Linker's spans alone are exports of the system, and those of a
+		// connection alone state the path of a server.
+		if strings.HasSuffix(r.URL.Path, "/"+tracesEndpoint) && r.Header.Get(service.SpeakerHeader) == service.SpeakerSystem {
+			x.ends += bytes.Count(body, []byte(`"`+otlp.ServerPathAttr+`"`))
 		}
 	})
 }

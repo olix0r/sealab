@@ -662,6 +662,8 @@ pub enum ToLinker {
     Have { id: u32, name: String },
     /// The tether is at its start, and holds no socket: it asks for each.
     Start,
+    /// A `Have` of each open connection has come before this record.
+    Kept,
 }
 
 /// A name of a socket: parts of letters, digits, `.`, `_` and `-`, with `/`
@@ -708,6 +710,7 @@ impl ToLinker {
             ToLinker::Open { id, name } => (1, id, name),
             ToLinker::Have { id, name } => (2, id, name),
             ToLinker::Start => return vec![3],
+            ToLinker::Kept => return vec![4],
         };
         let mut out = vec![kind];
         out.extend_from_slice(&id.to_be_bytes());

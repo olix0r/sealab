@@ -6,7 +6,8 @@
 //! its start, before the runtime, and takes the ends there. With
 //! `SEALAB_TETHER_CALLS`, it listens at that path, in a directory that no task
 //! mounts: a later Linker connects there, and so does the Linker of a start
-//! that found none. At a connection of the task the tether asks the Linker with
+//! that found none, while the tether tries its own connect again. To a later
+//! Linker it gives a copy of each open connection. At a connection of the task the tether asks the Linker with
 //! the name, takes one open connection back, and copies bytes both ways. It
 //! reads no byte of a call. After its start it connects to nothing, and it
 //! makes no socket.
@@ -26,6 +27,9 @@ use std::time::{Duration, Instant};
 /// How long a new connection of the task waits while no Linker is connected,
 /// and how long a start waits for the sockets.
 const LINKER_WAIT: Duration = Duration::from_secs(10);
+
+/// The time between two tries of a start to connect to its Linker.
+const CONNECT_PAUSE: Duration = Duration::from_millis(100);
 
 /// The most connections of the task at once. Above it, the tether accepts no
 /// more, and they wait in the queue of their socket.
@@ -182,12 +186,12 @@ pub fn plan() -> Result<Option<Plan>, String> {
 impl Plan {
     /// Takes the listening end of each socket from a Linker, so that each
     /// socket is in place before the task runs. Call it before the runtime.
-    /// With no Linker at its path, it waits for one on the control socket.
+    /// With no Linker at its path, it tries to connect again, and takes one
+    /// that connects to the control socket.
     pub fn start(self) -> Result<Calls, String> {
         let mut calls = Calls {
             control: self.control,
-            // A Linker that went since it asked for this start.
-            linker: sys::connect_unix(&self.linker, libc::SOCK_SEQPACKET).ok(),
+            linker: None,
             greeted: false,
             ready: false,
             linkers: 1,
@@ -198,12 +202,19 @@ impl Plan {
         };
         let until = Instant::now() + LINKER_WAIT;
         while !calls.ready {
-            let left = until.saturating_duration_since(Instant::now());
+            // No Linker listens yet, or the one that did has gone.
+            if calls.linker.is_none() {
+                calls.linker = sys::connect_unix(&self.linker, libc::SOCK_SEQPACKET).ok();
+            }
+            let mut left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 let wait = LINKER_WAIT.as_secs();
                 return Err(format!(
                     "no Linker gave the sockets of the task's calls within {wait} s"
                 ));
+            }
+            if calls.linker.is_none() {
+                left = left.min(CONNECT_PAUSE);
             }
             let linker = calls.linker.as_ref().map(AsFd::as_fd);
             let [linker, control] =
@@ -380,16 +391,18 @@ impl Calls {
     }
 
     /// Asks a Linker that has said its version for the sockets of a start, or
-    /// hands it a copy of each open connection.
+    /// hands it a copy of each open connection and says that it has each.
     fn greet(&mut self) {
         self.greeted = true;
         let Some(linker) = &self.linker else {
             return;
         };
-        if !self.ready
-            && sys::send_now_with(linker.as_fd(), &ToLinker::Start.encode(), &[]).is_err()
-        {
-            return self.lose();
+        // Before the sockets have come, the task has no connection.
+        if !self.ready {
+            if sys::send_now_with(linker.as_fd(), &ToLinker::Start.encode(), &[]).is_err() {
+                self.lose();
+            }
+            return;
         }
         for conn in &self.conns {
             if let Some(far) = &conn.far {
@@ -401,6 +414,9 @@ impl Calls {
                     return self.lose();
                 }
             }
+        }
+        if sys::send_now_with(linker.as_fd(), &ToLinker::Kept.encode(), &[]).is_err() {
+            self.lose();
         }
     }
 

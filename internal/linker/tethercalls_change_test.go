@@ -4,15 +4,89 @@ package linker
 // and when a bind changes: tethercalls_test.go has the fixtures.
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
 )
+
+// eventually waits until done reports true, and fails with what at its bound.
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not within 5 s: %s", what)
+		}
+	}
+}
+
+// ended counts the spans of connections that ended.
+func (x *callsFixture) ended() int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.ends
+}
+
+// kept returns the records of the open connections of the task, as the next
+// Linker reads them.
+func (x *callsFixture) kept(t *testing.T) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(x.l.controls, x.task+".conns"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var out []map[string]any
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// callsOf returns the Linker's part in the calls of the task id.
+func callsOf(l *Linker, id string) *taskCalls {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.realms[id].calls
+}
+
+// cutControl ends the control connection of the task, for both sides.
+func cutControl(t *testing.T, l *Linker, id string) {
+	t.Helper()
+	c := callsOf(l, id)
+	var control *net.UnixConn
+	eventually(t, "a control connection", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		control = c.control
+		return control != nil
+	})
+	if err := withFD(control, func(fd int) { unix.Shutdown(fd, unix.SHUT_RDWR) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// open connections of the Linker's copies of the task.
+func copiesOf(l *Linker, id string) int {
+	c := callsOf(l, id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.copies)
+}
 
 // With the switch off, a task has no control socket and its seat connects to no
 // Linker: the start names no path, the task's directory has no directory of
@@ -70,4 +144,181 @@ func recordSockets(t *testing.T) (n int) {
 		}
 	}
 	return n
+}
+
+// A Linker can start while a tether has not yet bound its control socket. It
+// listens for the tether before it connects, and the tether connects again.
+func TestALinkerThatStartsBeforeATetherDoesTakesItThroughTheTether(t *testing.T) {
+	bin := theTether(t)
+	sockets := shortDir(t)
+	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}}
+	f.more = func(c *Config) { c.Calls, c.SocketDir = true, sockets }
+	f.l, f.dir = newTestLinker(t, f.fr, f.config)
+	var in runner.StartInput
+	f.fr.mu.Lock()
+	f.fr.onStart = func(got runner.StartInput) error { in = got; return nil }
+	f.fr.mu.Unlock()
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"svc","bind":{"/`+serviceA+`":"/`+serviceA+`"}}`)
+	task := spawnIn(t, root, `{"realm":"svc","image":"img"}`)
+	f.restart(t, nil)
+	time.Sleep(200 * time.Millisecond)
+	dir := filepath.Join(f.dir, task, callName)
+	if err := startTether(t, bin, in, dir); err != nil {
+		t.Fatal(err)
+	}
+	got := mustCall(t, socketCaller(filepath.Join(dir, serviceA+".sock")), "POST", "/Echo", `{"a":1}`)
+	if got.status != http.StatusOK {
+		t.Errorf("the name's socket answers %d %s", got.status, got.body)
+	}
+}
+
+// A control connection that ends while both sides live has a successor. An open
+// connection goes on and has one record, and a new one is served within a
+// second.
+func TestAControlConnectionThatEndsHasASuccessorThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	socket := x.socket(t, "model")
+	_, body := ask(t, socket, "/Messages")
+	x.waitRecords(t, 1)
+	cutControl(t, x.l, x.task)
+	began := time.Now()
+	_, second := ask(t, socket, "/Messages")
+	if waited := time.Since(began); waited > 1500*time.Millisecond {
+		t.Errorf("a new connection waited %v after the control connection ended", waited)
+	}
+	x.waitRecords(t, 2)
+	if n, kept := copiesOf(x.l, x.task), len(x.kept(t)); n != 2 || kept != 2 {
+		t.Errorf("the Linker holds %d copies and %d records of 2 open connections", n, kept)
+	}
+	close(x.rest)
+	for _, r := range []*bufio.Reader{body, second} {
+		if rest, err := io.ReadAll(r); err != nil || !strings.HasSuffix(string(rest), "data: {\"type\":\"message_stop\"}\n\n") {
+			t.Errorf("a stream ends with %q, %v", rest, err)
+		}
+	}
+	eventually(t, "two ends of connections", func() bool { return x.ended() == 2 })
+	x.mu.Lock()
+	records := x.records
+	x.mu.Unlock()
+	if records != 2 {
+		t.Errorf("the telemetry service holds %d records of 2 connections", records)
+	}
+}
+
+// The Linker connects again once for each end, and no more often than once in a
+// second.
+func TestTheLinkerConnectsAgainNoMoreThanOnceASecondThroughTheTether(t *testing.T) {
+	sockets := shortDir(t)
+	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}}
+	f.more = func(c *Config) { c.Calls, c.SocketDir = true, sockets }
+	f.l, f.dir = newTestLinker(t, f.fr, f.config)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"svc"}`)
+	task := spawnIn(t, root, `{"realm":"svc","image":"img"}`)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: f.l.controlPath(task), Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	f.restart(t, nil)
+	accept := func(wait time.Duration) bool {
+		ln.SetDeadline(time.Now().Add(wait))
+		conn, err := ln.Accept()
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
+	}
+	if !accept(5 * time.Second) {
+		t.Fatal("the Linker did not connect")
+	}
+	last := time.Now()
+	for range 2 {
+		if !accept(5 * time.Second) {
+			t.Fatal("the Linker did not connect again")
+		}
+		if waited := time.Since(last); waited < 900*time.Millisecond {
+			t.Errorf("the Linker connected again after %v", waited)
+		}
+		last = time.Now()
+	}
+}
+
+// The record of an open connection outlives a restart of the Linker, which
+// states its end.
+func TestARestartedLinkerEndsTheRecordOfAConnectionThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	_, body := ask(t, x.socket(t, "model"), "/Messages")
+	x.waitRecords(t, 1)
+	x.restart(t, nil)
+	eventually(t, "the copy of the connection", func() bool { return copiesOf(x.l, x.task) == 1 })
+	if x.ended() != 0 || len(x.kept(t)) != 1 {
+		t.Errorf("with the connection open, %d have ended and %d records are kept", x.ended(), len(x.kept(t)))
+	}
+	close(x.rest)
+	io.ReadAll(body)
+	eventually(t, "the end of the connection", func() bool { return x.ended() == 1 && len(x.kept(t)) == 0 })
+}
+
+// A connection that ended while no Linker ran has no copy at the next: its
+// record ends when the tether has given each copy.
+func TestARestartedLinkerEndsTheRecordWithNoCopyThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	_, body := ask(t, x.socket(t, "model"), "/Messages")
+	x.waitRecords(t, 1)
+	if err := x.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(x.rest)
+	if _, err := io.ReadAll(body); err != nil {
+		t.Fatal(err)
+	}
+	// The tether learns of both ends and lets the connection go.
+	time.Sleep(200 * time.Millisecond)
+	x.l = relink(t, x.fr, x.l, x.config)
+	eventually(t, "the end of the connection", func() bool { return x.ended() == 1 && len(x.kept(t)) == 0 })
+}
+
+// A copy is matched by the cookie and by the peer's name: a record of another
+// peer has no copy.
+func TestARecordOfAnotherPeerHasNoCopyThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	_, body := ask(t, x.socket(t, "model"), "/Messages")
+	x.waitRecords(t, 1)
+	if err := x.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	records := x.kept(t)
+	if len(records) != 1 {
+		t.Fatalf("the Linker keeps %v", records)
+	}
+	records[0]["peer"] = "/another"
+	data, err := json.Marshal(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(x.l.controls, x.task+".conns"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x.l = relink(t, x.fr, x.l, x.config)
+	eventually(t, "the end of the record", func() bool { return x.ended() == 1 })
+	close(x.rest)
+	if _, err := io.ReadAll(body); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A task whose record says at a restore that it ended has no open connection:
+// each record ends.
+func TestARestoreOfAnEndedTaskEndsItsRecordsThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	ask(t, x.socket(t, "model"), "/Messages")
+	x.waitRecords(t, 1)
+	x.restart(t, map[string]map[string]any{x.task: {"ended": true}})
+	eventually(t, "the end of the connection", func() bool { return x.ended() == 1 })
+	if _, err := os.Stat(filepath.Join(x.l.controls, x.task+".conns")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the records of the ended task stay: %v", err)
+	}
 }

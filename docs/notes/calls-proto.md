@@ -17,7 +17,9 @@ No run with systemd and podman has taken the measures below.
 - `sealab linker --calls` turns the road on.
 - The Linker makes one socket for each name, below `/run/sealab/call`, and hands the tether its listening end.
 - The tether connects to the Linker at its start, before the runtime, and takes the ends there, so each socket is in place before the task's first process runs.
-- The tether also listens at a control socket, where a Linker that starts later connects once. A tether with no Linker at its start waits there for 10 seconds, and then fails the start.
+- The tether also listens at a control socket, where a Linker that starts later connects once, and connects again when a control connection ends, no more often than once in a second.
+- A tether with no Linker at its start tries its connect again for 10 seconds, takes a Linker that connects to its control socket in that time, and then fails the start.
+- The Linker keeps the record of each open connection beside the control sockets, with the cookie and the peer of its socket. It ends each record that the tether gives no copy of.
 - A name of more than 102 bytes has no socket, because the path of a unix socket holds at most 107 bytes.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
@@ -96,10 +98,6 @@ By the relay, the Linker counts the calls, and the server states the amount.
 A task that serves a name and calls it counts for itself.
 By the relay, a server whose realm holds the attribute `sealab.telemetry/facts` can do so too.
 
-A restart of the Linker widens this.
-The next Linker does not state the end of a connection that it did not open.
-The span of that connection stays open, and the server can then count calls for the caller after the connection ended.
-
 ## What the design did not have
 
 1. **The join of traces moves the server's span.**
@@ -112,8 +110,8 @@ The span of that connection stays open, and the server can then count calls for 
 3. **The record must be in the store before the server's span.**
    The Linker queues the record of the begin, and hands the connection over without a wait.
    A span of a server that reaches the store before the record counts for no caller.
-4. **A restarted Linker cannot end a span that it did not begin.**
-   It needs the record of each open connection, or the tether's word.
+4. **A restarted Linker ends a span that it did not begin by two words.**
+   It keeps the record of each open connection, and the tether says when it has given each copy.
 5. **The key of the server's path cannot start with `sealab.`.**
    The telemetry service refuses such a fact of a span, so the rule reads `server.path`.
 6. **The design states two roads for a bind with a part below the server.**

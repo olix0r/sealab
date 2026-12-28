@@ -1514,6 +1514,12 @@ impl Records {
         self.0.send(&[4]).unwrap();
     }
 
+    /// The tether has handed a copy of each open connection.
+    fn kept(&self) {
+        let (bytes, passed) = first_record(self.0.as_raw_fd());
+        assert_eq!((bytes, passed.len()), (vec![4], 0));
+    }
+
     /// The next record: its kind, the id, the name, and what came with it.
     fn record(&self) -> (u8, u32, String, Vec<OwnedFd>) {
         let (bytes, passed) = first_record(self.0.as_raw_fd());
@@ -1670,6 +1676,7 @@ fn the_tether_serves_the_sockets_that_the_linker_hands_it_and_copies_each_connec
     let (kind, held, name, passed) = again.record();
     assert_eq!((kind, held, name.as_str()), (2, id, "sys/task"));
     assert_eq!(passed.len(), 1);
+    again.kept();
     service.write_all(b"more").unwrap();
     read_exact(&mut task, b"more");
     service.shutdown(std::net::Shutdown::Write).unwrap();
@@ -1723,6 +1730,24 @@ fn a_tether_with_no_linker_at_its_start_waits_on_its_control_socket() {
 }
 
 #[test]
+fn a_tether_with_no_linker_at_its_start_connects_again_to_one_that_comes() {
+    let test = Test::new("calls-again");
+    let seat = test.seat_with_calls();
+    until(
+        || test.path("control.sock").exists(),
+        || "no control socket".into(),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let listener = Records::listen(&test);
+    let linker = Records::accept(&listener);
+    linker.asked();
+    linker.give(&test, "model");
+    linker.done();
+    seat.started(&test);
+    test.end();
+}
+
+#[test]
 fn a_linker_that_goes_during_the_start_leaves_the_tether_for_the_next() {
     let test = Test::new("calls-gone");
     let listener = Records::listen(&test);
@@ -1769,6 +1794,8 @@ fn a_connection_of_a_task_waits_for_a_linker() {
     task.write_all(b"early").unwrap();
     std::thread::sleep(Duration::from_secs(1));
     let linker = Records::connect(&test);
+    // With no open connection, the end of the copies comes first.
+    linker.kept();
     let (_, id, _, _) = linker.record();
     let (mut service, _copy) = linker.hand(id);
     read_exact(&mut service, b"early");
