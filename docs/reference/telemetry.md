@@ -276,10 +276,10 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The row has no cost and no request id.
   The service makes it of the Linker's span of a call, or of a server's span of a call on a connection that the Linker handed to it, from the facts that the service of the call stated (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
   A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call.
+  The one exception is a span from the host's socket with a link that has the attribute `sealab.connection`: the rule of a server's span below covers it.
   The row of a model call is one for each span, by the path that sent it, its trace id as sent and its span id.
   A span with those three that comes again makes no second row and changes no sum, so a sender that tries again counts once.
   The store keeps the three of each call in the table `counted`, and they go with the row of the call under the bound of the rows.
-  The one exception is a span from the host's socket with a link to a connection, which the rule of a server's span below covers.
   The time of the call is the start of the span.
   A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
   The input of the row is the stated input less the stated cache read and cache write, and at least 0.
@@ -319,7 +319,7 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A span stays when its export goes; under the bound of the rows it goes.
   A million spans with a name of 26 bytes and no link take 263 MiB of the database, with its two indexes; a row can hold up to 799 bytes of links more.
 - **The bound of the rows.** The model calls, the calls that wait and the spans have one bound for the whole store, `--max-rows-bytes`, 1 GiB by default (`internal/telemetry/rows.go`).
-  The size of a row is the bytes of its text, counted once for the table and once for each index that holds it, and an overhead of 100 bytes for its numbers and its places in the indexes.
+  The size of a row is the bytes of its text, counted once for the table and once for each index that holds it, and an overhead for its numbers and its places in the indexes: 30 bytes for a row of `counted`, and 100 bytes for each other row.
   So it is near the bytes that the row takes in the file: in a new store, within a tenth for a span and a model call of a short path and of a path of 145 bytes, the deepest that a realm path reaches; after rounds of trim and insert, a span of ids alone at a path of 145 bytes takes about 11.5 % more than it counts.
   The table `arrival`, one entry for each export with rows, is outside the count: about 21 bytes for each export.
   Above the bound, the rows of the exports that the service took first go, in the order of the sequence numbers, whatever their paths, kinds and the times that their senders state.
