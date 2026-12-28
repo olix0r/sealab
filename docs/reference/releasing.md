@@ -62,10 +62,9 @@ It then pushes each image to `ghcr.io`, fails when the registry gives another di
 Run a failed job again.
 A run by hand builds only.
 
-A release relies on three settings of the repository:
+A release relies on two settings of the repository:
 
 - Immutable releases, which must be on before the tag.
-- Dependabot alerts.
 - Private vulnerability reporting, which `SECURITY.md` names.
 
 GitHub starts each new package private.
