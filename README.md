@@ -66,6 +66,7 @@ The *Runner* starts and stops the tasks, and no task can reach it.
 ## What sealab does not do
 
 - **It does not protect you from code on the host.** Everything that runs as your user is trusted. Untrusted code belongs in a task.
+- **It does not promise that nothing breaks out.** A task is a rootless container, and it shares the kernel of the host. Code that finds a fault in the kernel or in podman can leave its container, and then it can do what your user can, or more.
 - **It does not limit what a service does.** An agent with a service that can post to the internet can post to the internet.
 - **It does not divide a task.** Every process in a task can use the task's socket. To give a tool less, run it in a realm that holds less.
 - **It does not keep tasks over a reboot.** Realms and volumes come back, and tasks do not. A *daemon*, a standing order to run a task, starts a new task after a reboot.
