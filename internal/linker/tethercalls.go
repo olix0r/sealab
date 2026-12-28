@@ -89,6 +89,7 @@ const (
 	recordConn    = 3
 	recordDone    = 4
 	recordGone    = 5
+	recordCaller  = 6
 
 	recordOpen          = 1
 	recordHave          = 2
@@ -96,6 +97,7 @@ const (
 	recordKept          = 4
 	recordHeld          = 5
 	recordTetherVersion = 6
+	recordFailed        = 7
 )
 
 // maxHeldNames is the most names that a tether holds: MAX_NAMES of
@@ -169,6 +171,9 @@ type taskCalls struct {
 	// changed wakes follow after a change of the held names, or of holds.
 	// followed closes when follow returns. names is held while the sockets of
 	// the names change.
+	// hand gives the tether of an attached task the caller's end. mu guards
+	// it.
+	hand     *handoff
 	changed  chan struct{}
 	followed chan struct{}
 	names    sync.Mutex
@@ -657,6 +662,13 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 	// The sockets go to a tether that asks for them, once. said holds each
 	// name that the tether says it holds.
 	given, said := false, map[string]bool{}
+	// hand is the handoff whose end this control connection gave.
+	var hand *handoff
+	defer func() {
+		if hand != nil {
+			close(hand.gone)
+		}
+	}()
 	buf := make([]byte, 512)
 	oob := make([]byte, unix.CmsgSpace(4))
 	for {
@@ -672,7 +684,17 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 		}
 		if n == 1 && buf[0] == recordStart && fd < 0 && !given {
 			given = true
-			names, err := t.give(control)
+			t.mu.Lock()
+			hand, t.hand = t.hand, nil
+			t.mu.Unlock()
+			var end callerEnd
+			if hand != nil {
+				end = hand.ask(t.ctx)
+			}
+			names, err := t.give(control, end)
+			if end.sent != nil {
+				end.sent()
+			}
 			if err != nil {
 				return err
 			}
@@ -691,6 +713,13 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 		}
 		if n == 5 && buf[0] == recordTetherVersion && fd < 0 && binary.BigEndian.Uint32(buf[1:5]) != t.l.version {
 			return errOtherVersion
+		}
+		if n == 2 && buf[0] == recordFailed && fd < 0 && hand != nil {
+			select {
+			case hand.failed <- buf[1]:
+			default:
+			}
+			continue
 		}
 		if n < 5 {
 			if fd >= 0 {
@@ -714,10 +743,10 @@ func (t *taskCalls) serve(control *net.UnixConn) error {
 }
 
 // give makes the socket of each name that the task's realm holds, and hands the
-// tether its listening end. A socket that was there under a name is replaced:
-// the tether that asks takes the new end. A name with no socket is left out. It
-// returns the names that it gave.
-func (t *taskCalls) give(control *net.UnixConn) (map[string]bool, error) {
+// tether its listening end, and the caller's end of an attached task. A socket
+// that was there under a name is replaced: the tether that asks takes the new
+// end. A name with no socket is left out. It returns the names that it gave.
+func (t *taskCalls) give(control *net.UnixConn, end callerEnd) (map[string]bool, error) {
 	t.names.Lock()
 	defer t.names.Unlock()
 	dir := filepath.Join(t.c.dir, callName)
@@ -738,6 +767,15 @@ func (t *taskCalls) give(control *net.UnixConn) (map[string]bool, error) {
 			return nil, err
 		}
 		given[name] = true
+	}
+	if end.conn != nil {
+		var sendErr error
+		err := withFD(end.conn, func(fd int) {
+			sendErr = t.send(control, append([]byte{recordCaller}, end.early...), fd)
+		})
+		if err := cmp.Or(err, sendErr); err != nil {
+			return nil, err
+		}
 	}
 	return given, t.send(control, []byte{recordDone}, -1)
 }

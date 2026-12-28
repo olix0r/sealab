@@ -50,6 +50,11 @@ No run with systemd and podman has taken the measures below.
   A task reaches it by `sealab.sock`.
 - The Linker hands a connection to a served name whose server says `first_line` in its own description, and not in one that the Linker of another realm passes on.
   It serves each other connection itself, as it serves `sealab.sock`.
+- The tether of an attached task takes the caller's connection from the Linker at its start.
+  A caller of `Run` that asks for it, as `sealab task run` does when the description of the task service says `attach`, gets `101`, and speaks frames with the tether.
+  Its bytes pass the caller's tether and the task's tether, and no Linker.
+  The record of the Linker's span of the call ends at a restart of the Linker.
+- For each other caller of `Run` the tether takes one end of a pair, and the Linker relays the other.
 - The package `service` and `sealab.py` take a first line and a relayed call on one socket.
 - The package `service` sends a span for each call of a first line, with a bound and a retry, and ends a connection that stands still for 15 minutes, and a wait for the next request after 30 seconds.
 - Each inference service reads the first line, and writes the trailer for its caller, as for a relayed call.
@@ -167,4 +172,4 @@ By the relay, such a task can do so too.
   A service of the host stays on the relay.
 - The proxy looks for the socket at each call.
 
-Not built: a set, the inward name of a caller's own realm, an attached task and `/sys/task/Run`, HTTP/2 to a moved service, and a tether and a Linker of two versions.
+Not built: a set, the inward name of a caller's own realm, HTTP/2 to a moved service, and a tether and a Linker of two versions.

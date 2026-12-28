@@ -1,6 +1,7 @@
 //! The connection of an attached task to its caller, as the seat holds it: the
 //! bytes of both streams go out in frames, and the frames of standard input go
-//! into the task's pipe.
+//! into the task's pipe. The connection is one that the seat makes, or one that
+//! the Linker hands it, on which the seat also sends the task's status.
 //!
 //! A frame is one byte of kind, four bytes of length with the high byte first,
 //! and the payload.
@@ -15,16 +16,24 @@ use crate::sys;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
 
 /// The kinds of the frames of the two streams, and of standard input.
 pub const STDOUT: u8 = 1;
 pub const STDERR: u8 = 2;
+pub const STATUS: u8 = 3;
 pub const STDIN: u8 = 5;
 
 /// The most bytes of a frame of standard input.
 pub const MOST: u32 = 1 << 20;
+
+/// What a caller got before a start failed: bytes of standard error, and the
+/// empty frame of each stream. The Linker sends the rest.
+pub const SAID_LOG: u8 = 1;
+pub const SAID_OUTPUT_END: u8 = 2;
+pub const SAID_LOG_END: u8 = 4;
 
 /// The bytes of a kind and a length.
 const HEADER: usize = 5;
@@ -84,6 +93,14 @@ pub struct Caller {
     over: bool,
     frames: Frames,
     chunk: Vec<u8>,
+    /// The Linker handed the connection, and the status is not queued.
+    owes_status: bool,
+    /// The Linker handed the connection.
+    handed: bool,
+    /// The bits of what was queued: `SAID_LOG` and the two beside it.
+    said: u8,
+    /// Each queued frame went before `close` dropped the connection.
+    whole: bool,
 }
 
 impl Caller {
@@ -91,13 +108,34 @@ impl Caller {
     /// of standard input.
     pub fn connect(path: &OsStr) -> io::Result<(Caller, PipeReader)> {
         let connection = UnixStream::connect(path)?;
-        connection.set_nonblocking(true)?;
+        Caller::new(OwnedFd::from(connection))
+    }
+
+    /// Takes a connection that the Linker hands the seat, with the first bytes
+    /// of the frames that the Linker read from it.
+    pub fn handed(connection: OwnedFd, early: &[u8]) -> io::Result<(Caller, PipeReader)> {
+        let (mut caller, input) = Caller::new(connection)?;
+        caller.handed = true;
+        caller.owes_status = true;
+        if !caller
+            .frames
+            .take(early, &mut caller.input, &mut caller.over)
+        {
+            caller.drop_connection();
+        }
+        // No event of the connection or the pipe may come for these bytes.
+        caller.feed();
+        Ok((caller, input))
+    }
+
+    fn new(connection: OwnedFd) -> io::Result<(Caller, PipeReader)> {
+        sys::set_nonblocking(connection.as_fd())?;
         let (input, pipe) = io::pipe()?;
         sys::set_nonblocking(pipe.as_fd())?;
         let caller = Caller {
             // A plain descriptor: the filter has `read` and `write`, and the
             // standard library sends on a `UnixStream` with another call.
-            connection: Some(File::from(OwnedFd::from(connection))),
+            connection: Some(File::from(connection)),
             out: Vec::with_capacity(2 * (HEADER + CHUNK)),
             sent: 0,
             pipe: Some(pipe),
@@ -106,6 +144,10 @@ impl Caller {
             over: false,
             frames: Frames::default(),
             chunk: vec![0; CHUNK],
+            owes_status: false,
+            handed: false,
+            said: 0,
+            whole: false,
         };
         Ok((caller, input))
     }
@@ -119,11 +161,58 @@ impl Caller {
     /// Adds one frame of a stream. An empty one says that the stream has ended.
     pub fn queue(&mut self, kind: u8, bytes: &[u8]) {
         if self.connection.is_some() {
+            self.said |= match (kind, bytes.is_empty()) {
+                (STDERR, false) => SAID_LOG,
+                (STDOUT, true) => SAID_OUTPUT_END,
+                (STDERR, true) => SAID_LOG_END,
+                _ => 0,
+            };
             self.out.push(kind);
             self.out
                 .extend_from_slice(&(bytes.len() as u32).to_be_bytes());
             self.out.extend_from_slice(bytes);
         }
+    }
+
+    /// Queues the status frame of a task that ran, once, for a handed
+    /// connection. `true` says that it queued one.
+    pub fn queue_status(&mut self, status: &[u8]) -> bool {
+        if !self.owes_status || self.connection.is_none() {
+            return false;
+        }
+        self.owes_status = false;
+        self.queue(STATUS, status);
+        self.send();
+        true
+    }
+
+    /// Ends the connection for `drain`. A handed connection first gets each
+    /// frame that is queued, within `wait`: the Linker writes after them.
+    pub fn close(&mut self, wait: Duration) {
+        if self.handed && self.connection.is_some() {
+            let deadline = Instant::now() + wait;
+            self.send();
+            while let Some(connection) = self.connection.as_ref().filter(|_| self.full()) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let mut fds = [libc::pollfd {
+                    fd: connection.as_raw_fd(),
+                    events: libc::POLLOUT,
+                    revents: 0,
+                }];
+                if left.is_zero() || sys::wait_all(&mut fds, Some(left)).is_err() {
+                    break;
+                }
+                self.send();
+            }
+            self.whole = self.connection.is_some() && !self.full();
+        }
+        self.drop_connection();
+    }
+
+    /// What a handed connection got before `close`, when it got each frame
+    /// whole.
+    pub fn said(&self) -> Option<u8> {
+        self.whole.then_some(self.said)
     }
 
     /// Ends the connection, and drops the frames that it has not taken. The

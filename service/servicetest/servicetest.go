@@ -30,7 +30,10 @@ type Description struct {
 	Protocol string `json:"protocol"`
 	// FirstLine is 1 when the service states that it reads the first line of a
 	// connection, or 0.
-	FirstLine   int        `json:"first_line"`
+	FirstLine int `json:"first_line"`
+	// Attach is 1 when the service states that its Run takes a call that asks
+	// for the connection, or 0.
+	Attach      int        `json:"attach"`
 	Description string     `json:"description"`
 	Endpoints   []Endpoint `json:"endpoints"`
 }

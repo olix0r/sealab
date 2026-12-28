@@ -60,7 +60,7 @@ A task with no tether has the one row of its main process.
 ## An attached task
 
 A task of `task run` without `--detach` has the unit of any task, with one variable more, `SEALAB_TETHER_CALLER`.
-It holds the path of a unix socket, with mode 0600, that the Linker makes for the task in `$XDG_RUNTIME_DIR/sealab/linker/callers`, which no task mounts.
+With a Linker that runs with `--calls=false`, it holds the path of a unix socket, with mode 0600, that the Linker makes for the task in `$XDG_RUNTIME_DIR/sealab/linker/callers`, which no task mounts.
 The Linker makes the socket before it asks the Runner for the start, takes one connection, and removes the socket.
 `sealab-tether` connects to it before the task can start, and a connection that fails fails the start.
 It writes each part of a stream to its file first, and then sends it to the Linker, and it takes the task's standard input from there.
@@ -68,6 +68,12 @@ No byte of the task passes through the Runner, so a restart of the Runner ends n
 When the connection ends before the task, as at a restart of the Linker, the task gets SIGTERM, and `sealab-tether` writes on into the files.
 The task's log then says `sealab: the call ended; the task is stopped`, unless a stop of the task reached `sealab-tether` first.
 A task that still runs 10 seconds after that SIGTERM gets SIGKILL from its `sealab-tether`.
+
+With a Linker that runs with `--calls`, as by default, the Linker makes no such socket.
+`SEALAB_TETHER_CALLER` holds the path at which the tether connects to the Linker at its start, and the Linker hands the tether a connection there, before the task can start.
+For a `task run` that asks for its connection, as the command of this version does, it is the connection of the call itself.
+The bytes of the task then pass no Linker, and a restart of the Linker ends no such task, also when the next Linker runs with `--calls=false`.
+For each other caller it is one end of a pair, and the Linker relays the other end as it relays the socket above, so a restart of the Linker ends the task.
 
 ## A task that an earlier Runner started
 
@@ -120,7 +126,7 @@ The directory must be on a disk: a realm comes back from its record after a rebo
 A record holds what a restore needs: what the maker gave for a realm, a daemon or a task, the volumes that a realm owns, and how a task ended.
 The Linker syncs each record to the disk, the file and then the directory, before the call that wrote it answers, and syncs the directory after the removal of a record.
 A record is written once its rename is in place, because the next Linker reads that record: a sync of the directory that fails after the rename fails no call, and the journal says that a crash of the host can bring back the record before it.
-When it starts, it rebuilds its realms and tasks from these records, so a restart of the Linker ends no realm and no task, except that a task of `task run` without `--detach` ends with its call: it gets SIGTERM.
+When it starts, it rebuilds its realms and tasks from these records, so a restart of the Linker ends no realm and no task, except that a task of `task run` without `--detach` whose bytes pass the Linker ends with its call: it gets SIGTERM ("An attached task").
 It serves each task as soon as it rebuilds it, and until the rebuild is whole, every call of `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume` answers `unavailable`, "sealab is restarting".
 `docs/reference/tasks.md`, "A task's end", says which commands ask again.
 

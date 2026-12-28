@@ -758,7 +758,7 @@ bin/sealab linker --check
 At an error of this command, do not restart, and take the way out that its line gives, with the Linker that runs.
 Keep FILE and OLD: "A step back" of the topic starts with them, before any build.
 
-- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
+- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which can end with its call (`docs/reference/host.md`, "An attached task").
 - A restart of the Runner stops no task and ends no call of `task run`, but it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
 - A daemon's task that runs is such a task. "The daemons" of the topic says which daemons to start again, and how. It leaves a daemon with `--cron` that waits: its next task takes the new image.
@@ -772,7 +772,7 @@ It is a fault when `journalctl --user -u sealab-linker` then has the error `the 
 
 ## Stop and uninstall
 
-A stop of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call.
+A stop of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which can end with its call (`docs/reference/host.md`, "An attached task").
 Remove each realm first, while the Linker runs: `bin/sealab realm list` lists them, and `bin/sealab realm remove NAME` stops every task in a realm and in every realm below it, and removes them.
 
 ```

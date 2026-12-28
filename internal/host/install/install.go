@@ -260,7 +260,7 @@ func (h *Host) checkRestarts(ctx context.Context, p *plan, bad func(string, ...a
 		case err != nil:
 			bad("cannot read how the %s started: %v", t, err)
 		case runner.Attached(env):
-			bad("the %s runs, and \"sealab task run\" without --detach waits for it: a restart of the Linker ends it. Wait for it, or stop it with \"sealab task stop %s\"", t, t.id)
+			bad("the %s runs, and \"sealab task run\" without --detach waits for it: a restart of the Linker can end it. Wait for it, or stop it with \"sealab task stop %s\"", t, t.id)
 		}
 	}
 }

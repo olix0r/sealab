@@ -179,7 +179,7 @@ It needs no root, starts nothing, and does not change your shell's files.
 The easy way is to ask an agent on your host: "Upgrade sealab, as `sealab skill upgrade` says."
 
 By hand, run the commands below, and stop at `sealab skill upgrade` to read what it prints: what the new version asks of you, how to restart services and daemons, and how to go back.
-The upgrade ends any `sealab task run` that someone is waiting for. Other tasks keep running.
+The upgrade can end a `sealab task run` that someone is waiting for. Other tasks keep running.
 
 ### Script
 ```

@@ -1156,6 +1156,23 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   So a caller runs a task on a second Linker behind a server.
   Any caller may set `Sealab-Duplex`, and it acts on that caller's own call alone.
   Any other call on HTTP/1.1 gets `invalid_argument`, before the Linker reads the body, and the message says that `Run` takes HTTP/2 alone, and names `Spawn`.
+  A call that asks for its connection is the exception: see the next rule.
+- When the description of the task service states `attach`, a caller can ask for its connection in the request.
+  The bullets of this list state the call of HTTP/2, and this bullet states what differs.
+  - The call is HTTP/1.1 with the header `Sealab-Attach: frames` and a `Content-Length`.
+    Its body is the object and a newline alone.
+  - When the task starts, the answer is `101` with `Upgrade: sealab-frames` and the header `Task-Id`.
+    After it, the connection carries frames both ways: the caller sends frames of kind 5, and receives the frames of the answer.
+    The caller can send its frames before it reads the `101`.
+  - The bytes pass the task's `sealab-tether`, and no Linker.
+    The Linker writes frames only for a task whose start fails.
+  - The status of a task that ran is the word of its `sealab-tether`: `state` and `exit_code`, and no other member.
+    It can come before `Show` and `Wait` hold the end.
+    A client that wants the rest reads the task by its `Task-Id`.
+  - A restart of the Linker ends no such task, also when the next Linker runs with `--calls=false`.
+    The end of the connection is the caller's leave: the `sealab-tether` sends the task SIGTERM, and the task ends by itself, not as `stopped`.
+  - The connection has no alive frame, and no stillness cuts it.
+  - A forwarded call carries no `Sealab-Attach`, so a server is never asked for a connection.
 - The body is the object that `Spawn` takes on its first line, up to the first newline or the end of the body, and then the task's standard input.
   The bound on the first line is the bound on the body of `Spawn`.
   The bytes after it have no bound.
@@ -1819,6 +1836,7 @@ These rules bind every service, whatever its format.
 - It matches the service name and the endpoint of a path byte for byte and never normalizes the path. It may take a path below an endpoint, `/<service>/<endpoint>/<rest>`, as a call of that endpoint, which reads the rest. An endpoint of package `service` and of `sealab.py` says whether it takes a rest, and one that does not say so answers `not_found` below its path. It refuses every other path, and the wrong method on a path that it serves.
 - It never lets the host, the query, a header or the body choose another service or endpoint, and it never redirects.
 - It never answers with a `101`, and it never treats a connection as a tunnel.
+  One endpoint is the exception: `/sys/task/Run` answers `101` to a call that asks for its connection ("The call that carries a task").
 - It reads no more of a body once its answer has begun.
   One endpoint is the exception, and reads its body while it answers: `/sys/task/Run`.
 - Its descriptions and its errors name no service other than its own. The system's services name each other, and no other service: this contract names all of them.
@@ -1852,7 +1870,7 @@ sealab's own services, such as `/sys/realm` and `/sys/task`, share one format. A
 
 ## Descriptions
 
-A description is a JSON object with three required members, and two more, `protocol` and `first_line`, that a service may state:
+A description is a JSON object with three required members, and three more, `protocol`, `first_line` and `attach`, that a service may state:
 
 - `service`: the service name.
   A service of the host gives its own service name, and the Linker checks it.
@@ -1865,6 +1883,9 @@ The member `protocol` says what the service speaks to its clients, a reference o
 A service that states the member `first_line` as `1` reads the first line of a connection (`docs/notes/calls-proto.md`).
 The member states a fact about the service, and not the road of a caller's call: a caller does nothing with it.
 The entry of a description carries it as the service wrote it, and a description with another value of `first_line` fails the check.
+The member `attach` as `1` says that the service's `Run` takes a call that asks for its connection ("The call that carries a task").
+The task service states it when its Linker runs with `--calls`, as by default.
+A description with another value of `attach` fails the check.
 
 Each entry of `endpoints` has these members:
 
@@ -1930,7 +1951,7 @@ A body or an answer may be a stream: bytes that each part passes on as they arri
   On HTTP/2 a stream ends with the flag `END_STREAM`, and a cut resets the stream. A format may also carry a mark of success inside the stream, and a client of that format treats a stream without the mark as failed. The Linker reads no such mark.
 - A stream goes one way at a time: a call is a body and then an answer.
   A connection that carries bytes both ways at once is a tunnel, and rule 1 refuses it.
-  One call is the exception, `/sys/task/Run` on HTTP/2, whose body and answer overlap ("The call that carries a task").
+  One call is the exception, `/sys/task/Run`: on HTTP/2 its body and its answer overlap, and on HTTP/1.1 a call that asks for its connection carries frames both ways after the `101` ("The call that carries a task").
   A call of HTTP/2 to a server is the other ("What the Linker does").
 - The answer of `/sys/task/Run` is a stream in a format of this contract, in frames:
 
@@ -1945,7 +1966,7 @@ A body or an answer may be a stream: bytes that each part passes on as they arri
     | 3, status | The task as `Wait` gives it, as JSON: its id, its state and its status. |
     | 4, error | An error of a service in the form of "Errors", as JSON. |
 
-  - Kind 5 is of the connection of `sealab-tether` alone, and no answer of `Run` holds it.
+  - Kind 5 goes to a task, on the connection of `sealab-tether` or of a caller that asked for its connection, and no answer of `Run` holds it.
   - A frame of output or of log with no payload ends that stream.
   - All frames have one order.
     A caller that does not read the log holds the output back.
