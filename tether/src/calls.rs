@@ -1,14 +1,18 @@
 //! A task's calls through the tether: one socket for each name that the task's
 //! realm holds: docs/notes/calls-proto.md.
 //!
-//! With `SEALAB_TETHER_CALLS`, the tether listens at that path, in a directory
-//! that no task mounts, and the Linker connects there. The Linker makes each
-//! socket of a name in the directory that the task mounts, and hands the tether
-//! its listening end. At a connection of the task the tether asks the Linker
-//! with the name, takes one open connection back, and copies bytes both ways.
-//! It reads no byte of a call, opens no connection and makes no socket.
+//! The Linker makes each socket, and hands the tether its listening end. With
+//! `SEALAB_TETHER_LINKER`, the tether connects to the Linker at that path at
+//! its start, before the runtime, and takes the ends there. With
+//! `SEALAB_TETHER_CALLS`, it listens at that path, in a directory that no task
+//! mounts: a later Linker connects there, and so does the Linker of a start
+//! that found none. At a connection of the task the tether asks the Linker with
+//! the name, takes one open connection back, and copies bytes both ways. It
+//! reads no byte of a call. After its start it connects to nothing, and it
+//! makes no socket.
 //!
-//! All runs in the seat's one thread, from the seat's `poll`.
+//! The wait of the start is in `Plan::start`. All after it runs in the seat's
+//! one thread, from the seat's `poll`.
 
 #![forbid(unsafe_code)]
 
@@ -16,10 +20,11 @@ use crate::sys;
 use crate::wire::{FromLinker, ToLinker, CALLS_VERSION, MAX_CALL_NAME};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long a new connection of the task waits while no Linker is connected.
+/// How long a new connection of the task waits while no Linker is connected,
+/// and how long a start waits for the sockets.
 const LINKER_WAIT: Duration = Duration::from_secs(10);
 
 /// The most connections of the task at once. Above it, the tether accepts no
@@ -134,7 +139,9 @@ pub struct Calls {
     linker: Option<OwnedFd>,
     /// The Linker has said its version.
     greeted: bool,
-    /// Counts the Linkers.
+    /// A Linker has given each socket of the start.
+    ready: bool,
+    /// Counts the Linkers, from 1. A connection that has asked none holds 0.
     linkers: u32,
     names: Vec<(String, OwnedFd)>,
     conns: Vec<Conn>,
@@ -142,15 +149,21 @@ pub struct Calls {
     slots: Vec<Slot>,
 }
 
+/// The variables of the calls: both, or neither.
 pub struct Plan {
     control: OwnedFd,
+    linker: PathBuf,
 }
 
 /// Binds the control socket, before the confinement. `None` is a task with no
 /// calls.
 pub fn plan() -> Result<Option<Plan>, String> {
-    let Some(control) = std::env::var_os("SEALAB_TETHER_CALLS") else {
-        return Ok(None);
+    let control = std::env::var_os("SEALAB_TETHER_CALLS");
+    let linker = std::env::var_os("SEALAB_TETHER_LINKER");
+    let (control, linker) = match (control, linker) {
+        (None, None) => return Ok(None),
+        (Some(control), Some(linker)) => (control, linker),
+        _ => return Err("SEALAB_TETHER_CALLS and SEALAB_TETHER_LINKER are not both set".into()),
     };
     let path = Path::new(&control);
     let fail = |what: &str, error: io::Error| format!("cannot {what} {}: {error}", path.display());
@@ -160,22 +173,50 @@ pub fn plan() -> Result<Option<Plan>, String> {
     }
     let control =
         sys::listen_unix(path, libc::SOCK_SEQPACKET).map_err(|error| fail("listen at", error))?;
-    Ok(Some(Plan { control }))
+    Ok(Some(Plan {
+        control,
+        linker: linker.into(),
+    }))
 }
 
 impl Plan {
-    /// The calls, with no socket yet.
-    pub fn calls(self) -> Calls {
-        Calls {
+    /// Takes the listening end of each socket from a Linker, so that each
+    /// socket is in place before the task runs. Call it before the runtime.
+    /// With no Linker at its path, it waits for one on the control socket.
+    pub fn start(self) -> Result<Calls, String> {
+        let mut calls = Calls {
             control: self.control,
-            linker: None,
+            // A Linker that went since it asked for this start.
+            linker: sys::connect_unix(&self.linker, libc::SOCK_SEQPACKET).ok(),
             greeted: false,
-            linkers: 0,
+            ready: false,
+            linkers: 1,
             names: Vec::new(),
             conns: Vec::new(),
             next: 1,
             slots: Vec::new(),
+        };
+        let until = Instant::now() + LINKER_WAIT;
+        while !calls.ready {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                let wait = LINKER_WAIT.as_secs();
+                return Err(format!(
+                    "no Linker gave the sockets of the task's calls within {wait} s"
+                ));
+            }
+            let linker = calls.linker.as_ref().map(AsFd::as_fd);
+            let [linker, control] =
+                sys::wait_readable([linker, Some(calls.control.as_fd())], Some(left))
+                    .map_err(|error| format!("cannot wait for a Linker: {error}"))?;
+            if linker {
+                calls.hear();
+            }
+            if control {
+                calls.meet();
+            }
         }
+        Ok(calls)
     }
 }
 
@@ -323,6 +364,7 @@ impl Calls {
                         self.hold(name, listener);
                     }
                 }
+                Ok(FromLinker::Done) if self.greeted => self.ready = true,
                 Ok(FromLinker::Conn { id }) if self.greeted && passed.len() == 1 => {
                     let conn = self.conns.iter_mut().find(|conn| conn.id == id);
                     if let Some(conn) = conn.filter(|conn| conn.far.is_none()) {
@@ -337,13 +379,18 @@ impl Calls {
         }
     }
 
-    /// Hands a Linker that has said its version a copy of each open
-    /// connection.
+    /// Asks a Linker that has said its version for the sockets of a start, or
+    /// hands it a copy of each open connection.
     fn greet(&mut self) {
         self.greeted = true;
         let Some(linker) = &self.linker else {
             return;
         };
+        if !self.ready
+            && sys::send_now_with(linker.as_fd(), &ToLinker::Start.encode(), &[]).is_err()
+        {
+            return self.lose();
+        }
         for conn in &self.conns {
             if let Some(far) = &conn.far {
                 let record = ToLinker::Have {
@@ -358,8 +405,8 @@ impl Calls {
     }
 
     /// Holds the listening end of the socket of `name`. A newer end takes the
-    /// place of one before: each Linker makes each socket anew, and the file
-    /// leads to the newest.
+    /// place of one before: a Linker that takes over a start makes each socket
+    /// anew, and the file leads to the newest.
     fn hold(&mut self, name: String, listener: OwnedFd) {
         if let Some((_, held)) = self.names.iter_mut().find(|(held, _)| *held == name) {
             *held = listener;

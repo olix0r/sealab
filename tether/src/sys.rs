@@ -54,6 +54,13 @@ pub fn listen_unix(path: &std::path::Path, kind: c_int) -> io::Result<OwnedFd> {
     Ok(socket.into())
 }
 
+/// A unix socket of `kind` that is connected to the listener at `path`.
+pub fn connect_unix(path: &std::path::Path, kind: c_int) -> io::Result<OwnedFd> {
+    let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::from(kind), None)?;
+    socket.connect(&socket2::SockAddr::unix(path)?)?;
+    Ok(socket.into())
+}
+
 /// The next connection of a listener, or `None` when none waits.
 pub fn accept(listener: BorrowedFd<'_>) -> io::Result<Option<OwnedFd>> {
     // SAFETY: the kernel writes no address: both pointers are null.

@@ -16,7 +16,8 @@ No run with systemd and podman has taken the measures below.
 
 - `sealab linker --calls` turns the road on.
 - The Linker makes one socket for each name, below `/run/sealab/call`, and hands the tether its listening end.
-- The tether listens at a control socket, where the Linker connects.
+- The tether connects to the Linker at its start, before the runtime, and takes the ends there, so each socket is in place before the task's first process runs.
+- The tether also listens at a control socket, where a Linker that starts later connects once. A tether with no Linker at its start waits there for 10 seconds, and then fails the start.
 - A name of more than 102 bytes has no socket, because the path of a unix socket holds at most 107 bytes.
 - The Linker hands a connection to a served name whose server says `first_line` in its description.
   It serves each other connection itself, as it serves `sealab.sock`.
@@ -72,7 +73,7 @@ A seat with them gains these calls in its seccomp filter, in `seat_calls` of `co
 | `sendto` | a null address |
 
 The seat gains no `socket`, no `bind` and no `connect`, and Landlock gains no right.
-The seat binds its control socket before the confinement.
+The seat binds its control socket and connects to the Linker before the confinement.
 
 ## The rule for `Usage`
 
@@ -126,11 +127,10 @@ The span of that connection stays open, and the server can then count calls for 
 
 ## Shortcuts that the real piece must not take
 
-- The Linker gives the names once, when it connects.
+- The Linker gives the names once, at the tether's start.
   A change of a bind adds and removes no socket.
 - The Linker cuts a handed connection at the end of its task, and not at a change of a bind.
 - Each name of a task has its own bound of connections that the Linker serves itself, so a task's bound grows with its names.
-- With `--calls`, the Linker tries the control socket of each task, also of one that has no tether, every 100 ms.
 - The Linker keeps a server's word `first_line` for as long as it runs.
 - The telemetry service leaves each span with a link of a connection out of the join, also when the link names no connection.
   A task can then keep its span in a trace of its own choice.

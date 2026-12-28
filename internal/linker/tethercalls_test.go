@@ -28,6 +28,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/inference"
 	"tangled.org/olix0r.net/sealab/internal/inference/llama"
@@ -54,14 +56,16 @@ func theTether(t *testing.T) string {
 
 // startTether starts the tether of one task as the Runner and podman do, and
 // returns when the task runs. The task waits until the test ends.
-func startTether(t *testing.T, bin string, in runner.StartInput) error {
+func startTether(t *testing.T, bin string, in runner.StartInput, callDir string) error {
 	dir := shortDir(t)
 	runtime, err := filepath.Abs("../../tether/tests/common/runtime.sh")
 	if err != nil {
 		return err
 	}
 	// The Runner makes the two files of the streams before the start.
-	for name, text := range map[string]string{"task": "exec sleep 120\n", "stdout": "", "stderr": ""} {
+	// The first act of the task notes whether its socket of the model is there.
+	first := "[ -S '" + filepath.Join(callDir, "model.sock") + "' ]; echo $? > '" + filepath.Join(callDir, "..", "first") + "'\n"
+	for name, text := range map[string]string{"task": first + "exec sleep 120\n", "stdout": "", "stderr": ""} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			return err
 		}
@@ -112,7 +116,7 @@ func startTether(t *testing.T, bin string, in runner.StartInput) error {
 		"SEALAB_TETHER_STDOUT="+at("stdout"), "SEALAB_TETHER_STDOUT_KEEP=1048576",
 		"SEALAB_TETHER_STDERR="+at("stderr"), "SEALAB_TETHER_STDERR_KEEP=1048576",
 		"SEALAB_TETHER_NOTIFY="+at("systemd"),
-		"SEALAB_TETHER_CALLS="+in.Calls)
+		"SEALAB_TETHER_CALLS="+in.Calls, "SEALAB_TETHER_LINKER="+in.CallsLinker)
 	journal, err := os.Create(at("journal"))
 	if err != nil {
 		return err
@@ -303,7 +307,7 @@ func newCallsFixture(t *testing.T, binds map[string]string, mods ...func(*Config
 
 	f.fr.mu.Lock()
 	f.fr.onStart = func(in runner.StartInput) error {
-		return startTether(t, bin, in)
+		return startTether(t, bin, in, filepath.Join(f.dir, in.ID, callName))
 	}
 	f.fr.mu.Unlock()
 	x.task = spawnIn(t, root, `{"realm":"svc","image":"img"}`)
@@ -363,6 +367,21 @@ func (x *callsFixture) usageOf(t *testing.T, path string, calls float64) map[str
 	}
 }
 
+// Each socket is in place before the task's first process runs, so a task
+// whose first act is a call finds its socket.
+func TestATasksFirstActFindsItsSocketThroughTheTether(t *testing.T) {
+	x := newCallsFixture(t, nil)
+	first := filepath.Join(x.dir, x.task, "first")
+	var said []byte
+	waitFor(t, func() bool {
+		said, _ = os.ReadFile(first)
+		return len(said) > 0
+	})
+	if string(said) != "0\n" {
+		t.Errorf("the task's first act finds no socket of the model: test -S gives %q", said)
+	}
+}
+
 // No connection of a task waits for an export to the telemetry service.
 func TestAConnectionWaitsForNoExportThroughTheTether(t *testing.T) {
 	release := make(chan struct{})
@@ -390,6 +409,140 @@ func TestAConnectionWaitsForNoExportThroughTheTether(t *testing.T) {
 	}
 }
 
+// The Linker runs no loop that tries a socket: the tether of a task connects
+// to the Linker, and the Linker does not try the control socket of a task that
+// it started.
+func TestTheLinkerTriesNoControlSocketOfATaskThatItStarts(t *testing.T) {
+	sockets := shortDir(t)
+	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}}
+	f.more = func(c *Config) { c.Calls, c.SocketDir = true, sockets }
+	f.l, f.dir = newTestLinker(t, f.fr, f.config)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"svc"}`)
+	task := spawnIn(t, root, `{"realm":"svc","image":"img"}`)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: f.l.controlPath(task), Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ln.SetDeadline(time.Now().Add(time.Second))
+	if conn, err := ln.Accept(); err == nil {
+		conn.Close()
+		t.Error("the Linker tried the control socket of the task")
+	}
+}
+
+// A tether that found no Linker at its start waits on its control socket. The
+// next Linker connects there once, and gives a tether that asks the listening
+// end of the socket of each name, once.
+func TestALaterLinkerGivesTheSocketsToATetherThatAsksThroughTheTether(t *testing.T) {
+	sockets := shortDir(t)
+	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}}
+	f.more = func(c *Config) { c.Calls, c.SocketDir = true, sockets }
+	f.l, f.dir = newTestLinker(t, f.fr, f.config)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"svc","bind":{"/deep/name":"/`+serviceA+`"}}`)
+	task := spawnIn(t, root, `{"realm":"svc","image":"img"}`)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: f.l.controlPath(task), Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	f.restart(t, nil)
+	ln.SetDeadline(time.Now().Add(5 * time.Second))
+	tether, err := ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tether.Close()
+	tether.SetDeadline(time.Now().Add(5 * time.Second))
+	// record reads one record, with the descriptor that came with it, or -1.
+	record := func() ([]byte, int, error) {
+		buf, oob := make([]byte, 512), make([]byte, unix.CmsgSpace(4))
+		n, oobn, _, _, err := tether.ReadMsgUnix(buf, oob)
+		fd := -1
+		if msgs, perr := unix.ParseSocketControlMessage(oob[:oobn]); perr == nil && len(msgs) == 1 {
+			if fds, perr := unix.ParseUnixRights(&msgs[0]); perr == nil && len(fds) == 1 {
+				fd = fds[0]
+				t.Cleanup(func() { unix.Close(fd) })
+			}
+		}
+		return buf[:n], fd, err
+	}
+	if version, _, err := record(); err != nil || version[0] != recordVersion {
+		t.Fatalf("the first record is %v, %v", version, err)
+	}
+	if _, err := tether.Write([]byte{recordStart}); err != nil {
+		t.Fatal(err)
+	}
+	given := map[string]int{}
+	for {
+		got, fd, err := record()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[0] == recordDone {
+			break
+		}
+		if got[0] != recordName || fd < 0 {
+			t.Fatalf("a record %q with the descriptor %d", got, fd)
+		}
+		given[string(got[1:])] = fd
+	}
+	fd, ok := given["deep/name"]
+	if !ok {
+		t.Fatalf("the Linker gave %v, want deep/name among them", given)
+	}
+	path := filepath.Join(f.dir, task, callName, "deep", "name.sock")
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o666 {
+		t.Fatalf("the socket of the name: %v, %v", info, err)
+	}
+	// What was handed over is the listening end of that file, and it does not
+	// wait at an accept.
+	if _, _, err := unix.Accept(fd); !errors.Is(err, unix.EAGAIN) {
+		t.Errorf("an accept with no connection gives %v, want EAGAIN", err)
+	}
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	accepted, _, err := unix.Accept(fd)
+	if err != nil {
+		t.Fatalf("the connection does not come to the end that was handed over: %v", err)
+	}
+	unix.Close(accepted)
+	if _, err := tether.Write([]byte{recordStart}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := record(); err == nil && len(got) != 0 {
+		t.Errorf("a second request for the sockets gets %q, want the end of the connection", got)
+	}
+}
+
+// A start that fails leaves no socket of the Linker: no tether comes.
+func TestAStartThatFailsLeavesNoSocketForATetherThroughTheTether(t *testing.T) {
+	sockets := shortDir(t)
+	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}}
+	f.more = func(c *Config) { c.Calls, c.SocketDir = true, sockets }
+	f.l, f.dir = newTestLinker(t, f.fr, f.config)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"svc"}`)
+	f.fr.mu.Lock()
+	f.fr.onStart = func(runner.StartInput) error {
+		return service.Errorf(service.InvalidArgument, "no such start")
+	}
+	f.fr.mu.Unlock()
+	if got := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"svc","image":"img"}`); got.status == http.StatusOK {
+		t.Fatalf("the start answers %d %s", got.status, got.body)
+	}
+	left, err := os.ReadDir(filepath.Join(sockets, callsDir))
+	if err != nil || len(left) != 0 {
+		t.Errorf("the start left %v, %v", left, err)
+	}
+}
+
 // A call of a task whose model is a service that reads the first line passes
 // the tether to the service. The Linker reads none of it, the service's span
 // counts for the task, and the stream lives through a restart of the Linker.
@@ -399,6 +552,10 @@ func TestACallGoesToAServiceThroughTheTetherAndOutlivesTheLinker(t *testing.T) {
 	_, body := ask(t, socket, "/Messages")
 	path := "/" + realmOfTask(t, x.l, x.task) + "/" + x.task
 
+	made, err := os.Stat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A Linker that stops drops the records that wait in its queue.
 	x.waitRecords(t, 1)
 	x.restart(t, nil)
@@ -418,6 +575,10 @@ func TestACallGoesToAServiceThroughTheTetherAndOutlivesTheLinker(t *testing.T) {
 		io.ReadAll(body)
 	}
 	x.usageOf(t, path, 2)
+	// The next Linker makes no socket anew: the tether holds the one there.
+	if now, err := os.Stat(socket); err != nil || !os.SameFile(made, now) {
+		t.Errorf("after the restart the socket of the model is another file: %v", err)
+	}
 	if log := x.log.String(); strings.Contains(log, `"endpoint":"Messages"`) {
 		t.Errorf("the Linker read a call of the model:\n%s", log)
 	}

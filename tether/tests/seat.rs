@@ -1456,7 +1456,24 @@ fn record_socket() -> socket2::Socket {
 }
 
 impl Records {
-    /// Connects to the control socket of the tether, as the Linker does.
+    /// Listens where the tether of a new task connects.
+    fn listen(test: &Test) -> socket2::Socket {
+        let socket = record_socket();
+        let path = test.path("linker.sock");
+        socket
+            .bind(&socket2::SockAddr::unix(path).unwrap())
+            .unwrap();
+        socket.listen(1).unwrap();
+        socket.set_read_timeout(Some(WAIT)).unwrap();
+        socket
+    }
+
+    /// The connection of the tether to `listener`.
+    fn accept(listener: &socket2::Socket) -> Records {
+        Records::greet(listener.accept().expect("the tether did not connect").0)
+    }
+
+    /// Connects to the control socket of the tether, as a later Linker does.
     fn connect(test: &Test) -> Records {
         let path = test.path("control.sock");
         until(|| path.exists(), || "no control socket".into());
@@ -1474,6 +1491,12 @@ impl Records {
         linker
     }
 
+    /// The tether is at its start, and asks for the sockets.
+    fn asked(&self) {
+        let (bytes, passed) = first_record(self.0.as_raw_fd());
+        assert_eq!((bytes, passed.len()), (vec![3], 0));
+    }
+
     /// Makes the socket of `name`, as the Linker does, and hands the tether
     /// its listening end.
     fn give(&self, test: &Test, name: &str) {
@@ -1484,6 +1507,11 @@ impl Records {
         listener.set_nonblocking(true).unwrap();
         let record = [&[2], name.as_bytes()].concat();
         send_with(self.0.as_raw_fd(), &record, listener.as_raw_fd());
+    }
+
+    /// Each socket has been given.
+    fn done(&self) {
+        self.0.send(&[4]).unwrap();
     }
 
     /// The next record: its kind, the id, the name, and what came with it.
@@ -1560,23 +1588,33 @@ fn send_with(socket: i32, bytes: &[u8], fd: i32) {
 }
 
 impl Test {
-    /// A started task with the sockets of `names`, and its Linker.
-    fn calls(&self, names: &[&str]) -> Records {
+    /// Starts the tether of a task with calls, which waits for `go`.
+    fn seat_with_calls(&self) -> Seat {
         self.task(&format!("{GO}; echo late"));
         let mut command = self.command(&self.line());
-        command.env("SEALAB_TETHER_CALLS", self.path("control.sock"));
-        seat(command).started(self);
-        let linker = Records::connect(self);
+        command
+            .env("SEALAB_TETHER_CALLS", self.path("control.sock"))
+            .env("SEALAB_TETHER_LINKER", self.path("linker.sock"));
+        seat(command)
+    }
+
+    /// A started task with the sockets of `names`, and its Linker.
+    fn calls(&self, names: &[&str]) -> Records {
+        let listener = Records::listen(self);
+        let seat = self.seat_with_calls();
+        let linker = Records::accept(&listener);
+        linker.asked();
         for name in names {
             linker.give(self, name);
         }
+        linker.done();
+        seat.started(self);
         linker
     }
 
     /// Connects to the socket of `name` as the task does.
     fn open(&self, name: &str) -> UnixStream {
         let path = self.path("call").join(format!("{name}.sock"));
-        until(|| path.exists(), || format!("no socket of {name}"));
         let stream = UnixStream::connect(path).unwrap();
         stream.set_read_timeout(Some(WAIT)).unwrap();
         stream
@@ -1620,7 +1658,8 @@ fn the_tether_serves_the_sockets_that_the_linker_hands_it_and_copies_each_connec
     task.shutdown(std::net::Shutdown::Write).unwrap();
     read_end(&mut service);
 
-    // A Linker that starts again gets a copy of each open connection.
+    // A Linker that starts again gets a copy of each open connection, and no
+    // request for the sockets, which the tether holds.
     drop(linker);
     let again = Records::connect(&test);
     let (kind, held, name, passed) = again.record();
@@ -1635,12 +1674,67 @@ fn the_tether_serves_the_sockets_that_the_linker_hands_it_and_copies_each_connec
 }
 
 #[test]
+fn a_tether_with_no_linker_at_its_start_waits_on_its_control_socket() {
+    let test = Test::new("calls-later");
+    let seat = test.seat_with_calls();
+    let linker = Records::connect(&test);
+    linker.asked();
+    assert!(
+        seat.sync.recv_timeout(Duration::from_millis(500)).is_err(),
+        "the task started with no sockets"
+    );
+    linker.give(&test, "model");
+    linker.done();
+    seat.started(&test);
+    let _task = test.open("model");
+    let (kind, _, name, _) = linker.record();
+    assert_eq!((kind, name.as_str()), (1, "model"));
+    test.end();
+}
+
+#[test]
+fn a_linker_that_goes_during_the_start_leaves_the_tether_for_the_next() {
+    let test = Test::new("calls-gone");
+    let listener = Records::listen(&test);
+    let seat = test.seat_with_calls();
+    let first = Records::accept(&listener);
+    first.asked();
+    first.give(&test, "model");
+    drop(first);
+    let next = Records::connect(&test);
+    next.asked();
+    // The next makes the socket anew, and the tether takes its end in place of
+    // the first.
+    next.give(&test, "model");
+    next.done();
+    seat.started(&test);
+    let _task = test.open("model");
+    let (kind, _, name, _) = next.record();
+    assert_eq!((kind, name.as_str()), (1, "model"));
+    test.end();
+}
+
+#[test]
+fn a_start_that_no_linker_gives_the_sockets_fails_after_its_bound() {
+    let test = Test::new("calls-alone");
+    let began = Instant::now();
+    let seat = test.seat_with_calls();
+    let message = seat.refused(&test);
+    let waited = began.elapsed();
+    assert!(
+        message.contains("no Linker gave the sockets of the task's calls"),
+        "{message}"
+    );
+    assert!(
+        (Duration::from_secs(9)..Duration::from_secs(15)).contains(&waited),
+        "the start failed after {waited:?}, want 10 s"
+    );
+}
+
+#[test]
 fn a_connection_of_a_task_waits_for_a_linker() {
     let test = Test::new("calls-wait");
-    let linker = test.calls(&["model"]);
-    let path = test.path("call/model.sock");
-    until(|| path.exists(), || "no socket".into());
-    drop(linker);
+    drop(test.calls(&["model"]));
     let mut task = test.open("model");
     task.write_all(b"early").unwrap();
     std::thread::sleep(Duration::from_secs(1));

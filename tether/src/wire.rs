@@ -637,7 +637,7 @@ pub const CALLS_VERSION: u32 = 1;
 /// The longest name of a socket of a task's calls, in bytes.
 pub const MAX_CALL_NAME: usize = 128;
 
-/// A record from the Linker to the tether, on the control socket of a task's
+/// A record from the Linker to the tether, on a control connection of a task's
 /// calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FromLinker {
@@ -648,6 +648,8 @@ pub enum FromLinker {
     Name { name: String },
     /// The open connection for the request `id` comes with this record.
     Conn { id: u32 },
+    /// Each socket of a `Start` has come.
+    Done,
 }
 
 /// A record from the tether to the Linker.
@@ -658,6 +660,8 @@ pub enum ToLinker {
     /// An open connection from before this Linker. A copy of its far end comes
     /// with this record.
     Have { id: u32, name: String },
+    /// The tether is at its start, and holds no socket: it asks for each.
+    Start,
 }
 
 /// A name of a socket: parts of letters, digits, `.`, `_` and `-`, with `/`
@@ -692,6 +696,7 @@ impl FromLinker {
                 let id = r.u32()?;
                 r.end(FromLinker::Conn { id })
             }
+            4 => r.end(FromLinker::Done),
             _ => Err(BadRecord),
         }
     }
@@ -702,6 +707,7 @@ impl ToLinker {
         let (kind, id, name) = match self {
             ToLinker::Open { id, name } => (1, id, name),
             ToLinker::Have { id, name } => (2, id, name),
+            ToLinker::Start => return vec![3],
         };
         let mut out = vec![kind];
         out.extend_from_slice(&id.to_be_bytes());

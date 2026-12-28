@@ -116,7 +116,6 @@ func (l *Linker) launch(ctx context.Context, caller, c *child, h http.Handler, b
 		// and no read of c.rec outside the lock is safe.
 		if c.isTask() {
 			start = startOf(c, c.rec)
-			l.startCalls(c)
 		}
 	}
 	l.mu.Unlock()
@@ -1234,13 +1233,16 @@ func (l *Linker) stopCalls(c *child, cut bool) {
 // endCalls ends the Linker's part in the calls of c, which ended or goes: it
 // cuts each connection that the Linker handed to a service, and removes the
 // control socket. The tether of the task made that file, and nothing else
-// removes it. A child with no calls has nothing to end. The caller holds no
-// lock.
+// removes it. The socket at which the Linker takes the tether can be there from
+// a Linker before this one. A child with no calls has nothing to end. The caller
+// holds no lock.
 func (l *Linker) endCalls(c *child) {
 	l.stopCalls(c, true)
 	if l.controls != "" {
-		if err := os.Remove(l.controlPath(c.id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			l.log.Error("a task's control socket did not go", slog.String("realm", c.id), slog.Any("error", err))
+		for _, path := range []string{l.controlPath(c.id), l.linkerPath(c.id)} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				l.log.Error("a task's control socket did not go", slog.String("realm", c.id), slog.Any("error", err))
+			}
 		}
 	}
 }

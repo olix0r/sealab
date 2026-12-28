@@ -337,7 +337,7 @@ fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
 struct Started {
     task: u32,
     exit_dir: File,
-    calls: Option<calls::Plan>,
+    calls: Option<calls::Calls>,
 }
 
 /// Says one line of the tether's own on its standard error, in one write, so
@@ -467,9 +467,6 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
     let notify = variable(var::NOTIFY)?;
     // A kernel that cannot confine starts no task.
     confine::supported()?;
-    // Before the end of the start: a Linker connects as soon as the Runner's
-    // start returns.
-    let calls = calls::plan()?;
     let exit_dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
@@ -496,6 +493,8 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         input = Some(pipe);
     }
     start.streams = Some(streams);
+    // Each socket of the task's calls is in place before the task runs.
+    let calls = calls::plan()?.map(calls::Plan::start).transpose()?;
 
     if let Some(network) = &network {
         start_network(network, start, mask)?;
@@ -602,7 +601,7 @@ fn hold(
         exit_dir,
         calls,
     } = started;
-    streams.calls = calls.map(calls::Plan::calls);
+    streams.calls = calls;
     let who = Who::Seat {
         task,
         up,
