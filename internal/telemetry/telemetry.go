@@ -345,7 +345,7 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 		if start <= 0 {
 			start = at
 		}
-		_, ok, err := connectionOf(ctx, s.store.r, tracedSpan{links: []spanLink{link}, start: start}, path)
+		_, ok, err := connectionOf(ctx, s.store.r, tracedSpan{connection: link, start: start}, path)
 		if err != nil {
 			s.log.Warn("the connection of a span was not read", "error", err)
 		}

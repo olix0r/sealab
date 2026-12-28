@@ -1818,6 +1818,16 @@ A call above either bound gets `unavailable` and makes no connect.
 A fetch of a description for `GET /`, `GET /<service>`, `GET /@REALM:PATH` and `/sys/realm/Show` counts under the same bounds; the host's socket counts as one calling realm, and so does each realm above the realm that holds the name.
 A call into a server has no timeout but the stillness.
 
+### The span of a call on a handed connection
+
+The Linker hands a connection to a server that says `first_line` in its description, writes the first line, and then reads no byte of it.
+So the server states each call of the connection: it sends the telemetry service a span with the facts of the call.
+The span has a link to the Linker's span of the connection, which the first line names: the link holds the trace id and the span id of that span, and the attribute `sealab.connection`.
+This link is the one form by which the telemetry service counts the span for the caller of the connection.
+A parent that is the Linker's span of the connection, with no such link, gives nothing.
+The package `service` writes the link on each span of a call, whatever the parent of the span.
+The other conditions of the count are in `docs/reference/telemetry.md`, "The store".
+
 ## What a service does
 
 These rules bind every service, whatever its format.

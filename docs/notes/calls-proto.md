@@ -91,13 +91,12 @@ A seat that a task has broken could then take an abstract name in its network na
 
 A span of a task is one model call of the path C when all of these hold:
 
-1. Its parent, or a span that it links to, is the Linker's span of a connection in C.
+1. A link of it with the attribute `sealab.connection` names the Linker's span of a connection in C. Its parent gives nothing.
 2. That span names the path S to which the Linker handed the connection.
 3. The export of the span came from S.
 4. The span starts within the life of the connection.
 
 The rule holds whichever comes first, the Linker's record or the span: see "The model calls" in `../reference/telemetry.md`, "The store".
-A span that comes first counts only by a link with the attribute `sealab.connection`, and not by its parent.
 
 The span keeps the speaker `task` and its own path.
 Only the row of the call is of C.
@@ -123,7 +122,7 @@ The span of that connection stays open, and the server can then count calls for 
    A link to the span of the connection marks the span, and the join leaves it when the rule for `Usage` holds for that link as the export comes.
 2. **The parent is not always the record.**
    A client that sends its own `traceparent` is the parent of the server's span.
-   The same link names the connection then.
+   The link names the connection, whatever the parent.
 3. **The record can come after the server's span.**
    The telemetry service then keeps the span's call until the record comes.
    The Linker still sends the record of the begin before it hands the connection over, and waits for the send.

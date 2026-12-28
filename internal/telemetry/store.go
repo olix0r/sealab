@@ -668,31 +668,29 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 
 // connectionOf returns the key of the path whose call the span sp of a server
 // at path is, and false for any other span. A span of a server is one model call
-// of the path C when (1) its parent, or a span that it links to, is the
-// Linker's span of a connection, of the speaker system, in C; (2) that span
-// names path as the one to which the Linker handed the connection; and (3) sp
-// starts within the life of the connection. The caller and the server are then
-// the Linker's word, and the amount alone is the server's.
+// of the path C when (1) a marked link of it names the Linker's span of a
+// connection, of the speaker system, in C; (2) that span names path as the one
+// to which the Linker handed the connection; and (3) sp starts within the life
+// of the connection. The caller and the server are then the Linker's word, and
+// the amount alone is the server's. The parent of sp says nothing: for a call
+// that brings a trace context it is the client's span.
 func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (string, bool, error) {
-	at := append([]spanLink{{traceID: sp.traceID, spanID: sp.parent}}, sp.links...)
-	for _, l := range at {
-		var caller, facts string
-		var start, duration int64
-		var open bool
-		err := q.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
-			l.traceID, l.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&caller, &start, &duration, &open, &facts)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			continue
-		case err != nil:
-			return "", false, err
-		}
-		conn := tracedSpan{start: start, duration: duration, open: open, facts: factsOf(facts)}
-		if handedTo(conn, path, sp.start) {
-			return caller, true, nil
-		}
+	var caller, facts string
+	var start, duration int64
+	var open bool
+	err := q.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
+		sp.connection.traceID, sp.connection.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&caller, &start, &duration, &open, &facts)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
 	}
-	return "", false, nil
+	conn := tracedSpan{start: start, duration: duration, open: open, facts: factsOf(facts)}
+	if !handedTo(conn, path, sp.start) {
+		return "", false, nil
+	}
+	return caller, true, nil
 }
 
 // handedTo reports whether the span conn of a connection says that the Linker

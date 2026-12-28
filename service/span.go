@@ -196,8 +196,9 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // callSpan returns the export of the span of one call of endpoint on the
 // connection conn: a span of the trace of the call, below the span that trace
-// names, with a link that marks the Linker's span of the connection. By that
-// link the telemetry service counts the call for the caller of the connection.
+// names, with a link that marks the Linker's span of the connection. Each span
+// has the link, whatever its parent: by the link alone the telemetry service
+// counts the call for the caller of the connection.
 func callSpan(conn Connection, endpoint string, trace TraceParent, began time.Time, failed bool, facts *Facts) []byte {
 	str := func(k, v string) map[string]any {
 		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}

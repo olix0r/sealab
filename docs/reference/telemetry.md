@@ -283,9 +283,11 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The time of the call is the start of the span.
   A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
   The input of the row is the stated input less the stated cache read and cache write, and at least 0.
-  A span of the speaker `task` that states one of these keys is one call of the path C when its parent, or a span that it links to, is the Linker's span of a connection in C, that span names the path that sent the export, and the span starts within the life of the connection.
+  A span of the speaker `task` that states one of these keys is one call of the path C when a link of it with the attribute `sealab.connection` names the Linker's span of a connection in C, that span names the path that sent the export, and the span starts within the life of the connection.
+  The service reads the first link of a span with that attribute.
+  The parent of the span says nothing: a parent that is the Linker's span of the connection, with no such link, gives nothing.
   Such a span can come before the Linker's record of its connection.
-  When a link of it has the attribute `sealab.connection`, and the store holds no record of the span that the link names, the service keeps the call, and counts it when the record comes, by the same rule.
+  When the store holds no record of the span that the link names, the service keeps the call, and counts it when the record comes, by the same rule.
   A call that waits is a row, with a size in the bound of the rows.
   The same rule holds for a span from the host's socket, in the path `/`, with a link that has the attribute: its speaker is `system`, and it is a call of the caller of the connection or of no path.
   A service of the host there is named by the path `/` in the record, so a program of the host's socket has the trust that it has already: it states any amount and any number of calls, for a caller that holds a connection to such a service, while the connection is open.

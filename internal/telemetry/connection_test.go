@@ -17,26 +17,22 @@ import (
 )
 
 // A span of a task is one model call of the caller of a connection only when
-// its parent, or a span that it links to, is the Linker's span of the
-// connection, that span says that the connection led to the path that the
-// export came from, and the span starts within the life of the connection.
+// it has a marked link to the Linker's span of the connection, that span says
+// that the connection led to the path that the export came from, and the span
+// starts within the life of the connection. A parent that is the Linker's span
+// gives nothing, and no more does a link with no mark.
 func TestAServersSpanCountsForTheCallerOfItsConnection(t *testing.T) {
 	h, _, _ := newService(t, nil)
-	connection := fmt.Sprintf(`{"traceId":%q,"spanId":%q,"name":%q,"kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":"/svc/s1"}}]}`,
-		traceA, spanID(1), otlp.ConnectionSpanName, noon.UnixNano(), noon.Add(10*time.Second).UnixNano(), otlp.ServerPathAttr)
-	if w := exportAs(h, "/ab/t1", tracesOf(connection), service.SpeakerSystem); w.Code != http.StatusOK {
-		t.Fatalf("the Linker's export: %d %s", w.Code, w.Body)
-	}
-	call := func(id int, parent string, start time.Time, model string) string {
-		s := spanOf(traceA, spanID(id), parent, "Messages", start, time.Second, "")
-		return s[:len(s)-1] + `,"attributes":[{"key":"gen_ai.response.model","value":{"stringValue":"` + model + `"}},{"key":"gen_ai.usage.output_tokens","value":{"stringValue":"3"}}]}`
-	}
+	connectionEnds(t, h, "/ab/t1", "/svc/s1")
+	parentAlone := spanOf(traceA, spanID(7), spanID(1), "Messages", noon.Add(time.Second), time.Second, "")
+	parentAlone = parentAlone[:len(parentAlone)-1] + `,"attributes":[{"key":"gen_ai.response.model","value":{"stringValue":"of-a-parent-alone"}}]}`
 	sendSpans(t, h, "/svc/s1",
-		call(2, spanID(1), noon.Add(time.Second), "counts"),
-		call(3, spanID(1), noon.Add(-time.Second), "before-the-connection"),
-		call(4, spanID(1), noon.Add(11*time.Second), "after-the-connection"),
-		call(5, "", noon.Add(time.Second), "of-no-connection"))
-	sendSpans(t, h, "/svc/other", call(6, spanID(1), noon.Add(time.Second), "from-another-path"))
+		linkedCall(2, 1, true, noon.Add(time.Second), "counts"),
+		linkedCall(3, 1, true, noon.Add(-time.Second), "before-the-connection"),
+		linkedCall(4, 1, true, noon.Add(11*time.Second), "after-the-connection"),
+		linkedCall(5, 1, false, noon.Add(time.Second), "of-an-unmarked-link"),
+		parentAlone)
+	sendSpans(t, h, "/svc/other", linkedCall(6, 1, true, noon.Add(time.Second), "from-another-path"))
 
 	w := servicetest.Serve(h, "/", "POST", "/"+readName+"/Usage", `{}`)
 	var out readapi.UsageOutput
