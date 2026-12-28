@@ -3,14 +3,17 @@ package service
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -106,7 +109,10 @@ func sentSpans(t *testing.T, bodies []string) []string {
 			}
 		}
 		for _, a := range sp.Attributes {
-			line += " " + a.Key + "=" + a.Value.StringValue
+			// The members of the answer have a test of their own.
+			if !strings.HasPrefix(a.Key, "http.") {
+				line += " " + a.Key + "=" + a.Value.StringValue
+			}
 		}
 		if sp.Status.Code != 0 {
 			line += " error"
@@ -258,5 +264,99 @@ func TestAStopSendsTheSpansThatWait(t *testing.T) {
 	<-closed
 	if got := len(stub.got()); got != 1+waiting {
 		t.Errorf("the service got %d spans, want %d", got, 1+waiting)
+	}
+}
+
+// The span of a call states the status of the answer and the bytes of both
+// bodies, as the Linker counts them for a call that it relays: the body that
+// the caller sent, also when the handler reads none of it, and the body of the
+// answer. An answer that was cut before its status states none.
+func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
+	stub := newTelemetryStub(t)
+	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	h := Handler(Service{Name: "model", Description: "d", FirstLine: true, Endpoints: []Endpoint{
+		{Name: "Ask", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })},
+		{Name: "Lost", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) {
+			return struct{}{}, Errorf(NotFound, "no such thing")
+		})},
+		{Name: "Deaf", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, "two ")
+			http.NewResponseController(w).Flush()
+			io.WriteString(w, "parts")
+		}))},
+		{Name: "Gone", Description: "d", Call: Stream(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		}))},
+		{Name: "Torn", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}))},
+	}})
+	socket := filepath.Join(shortDir(t), "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)}
+	go srv.Serve(ReadFirstLine(srv, time.Minute, spans)(ln))
+	t.Cleanup(func() { srv.Close() })
+
+	line := "sealab-call 1 /ab/cd model - 00-" + strings.Repeat("a", 32) + "-" + strings.Repeat("b", 16) + "-01\n"
+	var want []string
+	for _, c := range []struct{ path, framing, body, states string }{
+		{"Ask", "Content-Length: 4", "{  }", "200 4 3"},
+		{"Ask", "Transfer-Encoding: chunked", "2\r\n{}\r\n0\r\n\r\n", "200 2 3"},
+		{"Lost", "Content-Length: 2", "{}", "404 2 -"},
+		{"Deaf", "Content-Length: 5", "hello", "200 5 9"},
+		{"Gone", "Content-Length: 0", "", "- 0 0"},
+		{"Torn", "Content-Length: 0", "", "200 0 0"},
+	} {
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		fmt.Fprintf(conn, "%sPOST /%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n%s\r\n%s: /ab/cd\r\n\r\n%s", line, c.path, c.framing, ScopeHeader, c.body)
+		states := c.states
+		if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err == nil {
+			n, _ := io.Copy(io.Discard, resp.Body)
+			states = strings.Replace(states, " -", " "+strconv.FormatInt(n, 10), 1)
+		}
+		want = append(want, "model/"+c.path+" "+states)
+	}
+	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
+	spans.Close()
+
+	var got []string
+	for _, b := range stub.got() {
+		_, body, _ := strings.Cut(b, " ")
+		var export struct {
+			ResourceSpans []struct {
+				ScopeSpans []struct {
+					Spans []struct {
+						Name       string
+						Attributes []struct {
+							Key   string
+							Value struct{ IntValue string }
+						}
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &export); err != nil {
+			t.Fatal(err)
+		}
+		sp := export.ResourceSpans[0].ScopeSpans[0].Spans[0]
+		of := map[string]string{}
+		for _, a := range sp.Attributes {
+			of[a.Key] = a.Value.IntValue
+		}
+		got = append(got, strings.Join([]string{sp.Name, cmp.Or(of["http.response.status_code"], "-"), of["http.request.body.size"], of["http.response.body.size"]}, " "))
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the spans state %q, want %q", got, want)
 	}
 }

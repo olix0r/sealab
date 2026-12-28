@@ -403,6 +403,11 @@ class span:
         # The trace context that the outermost span is a child of, in place of
         # the environment's: serve sets it from the header of a call.
         self._remote = None
+        # The trace context that the span marks as the Linker's span of the
+        # connection of its call, or None.
+        self._link = None
+        # True for a span that ends with no error though an exception ends it.
+        self._quiet = False
         self._state = "new"
         self._attributes = {}
 
@@ -499,13 +504,18 @@ class span:
         attributes = dict(self._attributes)
         # An exception that is no Exception ends the span with no error:
         # GeneratorExit, and the cancel of a task of asyncio.
-        if kind is not None and issubclass(kind, Exception):
+        if kind is not None and issubclass(kind, Exception) and not self._quiet:
             name = str(kind.__qualname__)
             module = kind.__module__
             if isinstance(module, str) and module not in ("", "builtins", "__main__"):
                 name = module + "." + name
             sp["status"] = {"code": 2}
             attributes["error.type"] = {"stringValue": _cut(name, _MAX_NAME)}
+        if self._link is not None:
+            trace, linked = self._link[:2]
+            sp["links"] = [
+                {"traceId": trace, "spanId": linked, "attributes": [{"key": "sealab.connection", "value": {"boolValue": True}}]}
+            ]
         if attributes:
             sp["attributes"] = [{"key": k, "value": v} for k, v in attributes.items()]
         return sp
@@ -697,6 +707,14 @@ class Endpoint:
         return d
 
 
+def _refusal(code, message):
+    """(status, body) of the error answer with CODE and MESSAGE."""
+    # No endpoint can state unknown, so serve gives it only as internal.
+    if code not in _STATUS or code == "unknown":
+        code = "internal"
+    return _STATUS[code], json.dumps({"code": code, "message": message}).encode()
+
+
 def _first_line(line):
     """(caller, the path before each path, trace header) of the first line
     LINE, or None for a line that is not one."""
@@ -744,7 +762,10 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
 
     The description says first_line: the name takes a connection that the
     Linker hands to it, whose first line gives the caller and the path before
-    each path, and also a request that the Linker relays.
+    each path, and also a request that the Linker relays. The Linker reads no
+    call of a handed connection, so the span of such a call links the Linker's
+    span of the connection and states the status of the answer and the bytes of
+    both bodies.
 
     A function that raises Error answers that error, but the code unknown and
     any code outside the table of "Errors" answer internal. Any other exception
@@ -923,6 +944,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                         break
                     out += self.rfile.read(size)
                     self.rfile.readline(3)
+                self._read = len(out)
                 return bytes(out) or b"{}"
             try:
                 size = int(self.headers.get("Content-Length") or 0)
@@ -930,35 +952,57 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 raise Error("invalid_argument", "the length of the body is no number") from None
             if size < 0 or size > _MAX_BODY:
                 raise Error("invalid_argument", "the body is above 1 MiB")
-            return self.rfile.read(size) or b"{}"
+            data = self.rfile.read(size)
+            self._read = len(data)
+            return data or b"{}"
 
         def _call(self, endpoint, ep, below, body):
             s = span(endpoint)
             s._remote = _parse_trace(self.headers.get("traceparent", ""))
             _caller.set(self.headers["Sealab-Realm"])
             _rest.set(below)
+            # A connection that the Linker handed over: the Linker reads no
+            # byte of the call, so the span states the answer and links the
+            # Linker's span of the connection.
+            if self._line is not None:
+                s._link = _parse_trace(self._line[2])
+            status = answer = None
             try:
                 with s:
-                    out = ep.fn(body)
-                if not isinstance(out, dict):
-                    raise TypeError("the endpoint %s gave a %s, not a dict" % (endpoint, type(out).__name__))
-                answer = json.dumps(out).encode()
-            except Error as e:
-                self._error(e.code, e.message)
-                return
+                    try:
+                        out = ep.fn(body)
+                        if not isinstance(out, dict):
+                            raise TypeError("the endpoint %s gave a %s, not a dict" % (endpoint, type(out).__name__))
+                        status, answer = 200, json.dumps(out).encode()
+                    except Error as e:
+                        status, answer = _refusal(e.code, e.message)
+                        raise
+                    except Exception:
+                        status, answer = _refusal("internal", "the endpoint failed")
+                        raise
+                    finally:
+                        if s._link is not None and status is not None:
+                            s.set("http.response.status_code", status)
+                            s.set("http.request.body.size", self._read)
+                            s.set("http.response.body.size", len(answer))
+                            # The relay says no error for a status below 500.
+                            s._quiet = status < 500
+            except Error:
+                pass
             except Exception:
                 traceback.print_exc()
-                self._error("internal", "the endpoint failed")
-                return
-            self._write(200, answer)
+            if status == 200:
+                self._write(status, answer)
+            else:
+                self._refuse(status, answer)
 
         def _error(self, code, message):
-            # No endpoint can state unknown, so serve gives it only as internal.
-            if code not in _STATUS or code == "unknown":
-                code = "internal"
+            self._refuse(*_refusal(code, message))
+
+        def _refuse(self, status, data):
             # The body may be unread: the connection ends with the answer.
             self.close_connection = True
-            self._send(_STATUS[code], {"code": code, "message": message})
+            self._write(status, data)
             self._await_close()
 
         def _await_close(self):

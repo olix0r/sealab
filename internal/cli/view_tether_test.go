@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,8 +35,10 @@ const (
 // tetherCallHost is the lists of rowsHost with the real telemetry service as its
 // read service, which holds one call that the task w1 made by its tether: the
 // Linker's record and span of the connection, and the span that a server of the
-// package service sent of the call.
-func tetherCallHost(t *testing.T) *rowsHost {
+// package service sent of the call. reader is the path of the caller of the
+// views, above the task: "" for the host. With relayed, it holds too the
+// Linker's span of the same call by the relay.
+func tetherCallHost(t *testing.T, reader string, relayed bool) *rowsHost {
 	t.Helper()
 	tel, err := telemetry.New(telemetry.Config{Name: "sealab.telemetry.write", ReadName: "sealab.telemetry.read", Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
@@ -56,10 +59,10 @@ func tetherCallHost(t *testing.T) *rowsHost {
 	}
 
 	began := time.Now().Add(-time.Second)
-	attrs := fmt.Sprintf(`[{"key":"sealab.service","value":{"stringValue":"bsky.read"}},{"key":%q,"value":{"stringValue":%q}}]`, otlp.ServerPathAttr, tetherServer)
+	attrs := fmt.Sprintf(`[{"key":"sealab.service","value":{"stringValue":"bsky.read"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":%q,"value":{"stringValue":%q}}]`, otlp.ServerPathAttr, tetherServer)
 	record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d","attributes":%s}]}]}]}`,
 		otlp.ConnectionStartedEvent, jsonTraceA, tetherConn, began.UnixNano(), attrs)
-	if code := export(tetherCaller+"/r/w1", "Logs", record, service.SpeakerHeader, service.SpeakerSystem); code != 200 {
+	if code := export(reader+"/r/w1", "Logs", record, service.SpeakerHeader, service.SpeakerSystem); code != 200 {
 		t.Fatalf("the Linker's record: %d", code)
 	}
 
@@ -95,7 +98,7 @@ func tetherCallHost(t *testing.T) *rowsHost {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	fmt.Fprintf(conn, "sealab-call 1 /r/w1 main.model - 00-%s-%s-01\nPOST /Ask HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 0\r\n%s: /r/w1\r\n\r\n", jsonTraceA, tetherConn, service.ScopeHeader)
+	fmt.Fprintf(conn, "sealab-call 1 /r/w1 main.model - 00-%s-%s-01\nPOST /Ask HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 2\r\n%s: /r/w1\r\n\r\n{}", jsonTraceA, tetherConn, service.ScopeHeader)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("the call: %v %v", resp, err)
@@ -105,52 +108,79 @@ func tetherCallHost(t *testing.T) *rowsHost {
 
 	span := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,"spanId":%q,"name":%q,"kind":2,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":%s}]}]}]}`,
 		jsonTraceA, tetherConn, otlp.ConnectionSpanName, began.UnixNano(), time.Now().Add(time.Second).UnixNano(), attrs)
-	if code := export(tetherCaller+"/r/w1", "Traces", span, service.SpeakerHeader, service.SpeakerSystem); code != 200 {
+	if code := export(reader+"/r/w1", "Traces", span, service.SpeakerHeader, service.SpeakerSystem); code != 200 {
 		t.Fatalf("the Linker's span: %d", code)
+	}
+
+	if relayed {
+		call := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,"spanId":"00000000000000d1","name":"bsky.read/Ask","kind":2,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[{"key":"sealab.service","value":{"stringValue":"bsky.read"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":"sealab.endpoint","value":{"stringValue":"Ask"}},{"key":"http.response.status_code","value":{"intValue":"200"}},{"key":"sealab.bytes_up","value":{"intValue":"2"}},{"key":"sealab.bytes_down","value":{"intValue":"3"}}]}]}]}]}`,
+			jsonTraceC, began.UnixNano(), began.Add(time.Second).UnixNano())
+		if code := export(reader+"/r/w1", "Traces", call, service.SpeakerHeader, service.SpeakerSystem); code != 200 {
+			t.Fatalf("the Linker's span of the relayed call: %d", code)
+		}
 	}
 
 	host := newRowsHost(t)
 	host.read = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set(service.ScopeHeader, tetherCaller)
+		r.Header.Set(service.ScopeHeader, cmp.Or(reader, "/"))
 		h.ServeHTTP(w, r)
 	})
 	return host
 }
 
 // A call that a task made by its tether is one call of view service, with the
-// columns of a relayed call: the status and the bytes, which no one states, are
-// absent. The connection is no call, and no answer names the server's path.
+// columns of a relayed call, filled: on the host, and in a realm. The connection
+// is no call, and no answer to a realm names the server's path.
 func TestViewServiceShowsACallByTheTether(t *testing.T) {
-	h := tetherCallHost(t)
-	code, out, errb := h.run("view", "service", "--json", "--realm", "team", "bsky.read")
-	var got struct {
-		Calls []struct {
-			Caller, Task, Endpoint string
-			Status                 int
-			DurationNS             int64  `json:"duration_ns"`
-			TraceID                string `json:"trace_id"`
-			SpanID                 string `json:"span_id"`
+	type call struct {
+		Caller, Task, Endpoint string
+		Status                 int
+		DurationNS             int64  `json:"duration_ns"`
+		BytesUp                *int64 `json:"bytes_up"`
+		BytesDown              *int64 `json:"bytes_down"`
+		TraceID                string `json:"trace_id"`
+		SpanID                 string `json:"span_id"`
+	}
+	view := func(t *testing.T, h *rowsHost, args ...string) (string, []call) {
+		t.Helper()
+		code, out, errb := h.run(append([]string{"view", "service", "--json"}, args...)...)
+		var got struct{ Calls []call }
+		if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || errb != "" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errb)
+		}
+		return out, got.Calls
+	}
+	filled := func(t *testing.T, c call, out string) {
+		t.Helper()
+		if c.Endpoint != "Ask" || c.Status != 200 || c.DurationNS <= 0 || c.BytesUp == nil || *c.BytesUp != 2 || c.BytesDown == nil || *c.BytesDown != 3 {
+			t.Errorf("the call is %s", out)
 		}
 	}
-	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || errb != "" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errb)
-	}
-	if len(got.Calls) != 1 {
-		t.Fatalf("view service gives %s, want one call", out)
-	}
-	c := got.Calls[0]
-	if c.Caller != "worker" || c.Task != "w1" || c.Endpoint != "Ask" || c.TraceID != jsonTraceA || c.DurationNS <= 0 || c.Status != 0 {
-		t.Errorf("the call is %s", out)
-	}
-	if strings.Contains(out, "srv") || strings.Contains(out, "s1") {
-		t.Errorf("view service names the server's path: %s", out)
-	}
+	t.Run("in a realm", func(t *testing.T) {
+		out, calls := view(t, tetherCallHost(t, tetherCaller, false), "--realm", "team", "bsky.read")
+		if len(calls) != 1 || calls[0].Caller != "worker" || calls[0].Task != "w1" || calls[0].TraceID != jsonTraceA {
+			t.Fatalf("view service gives %s, want one call", out)
+		}
+		filled(t, calls[0], out)
+		if strings.Contains(out, "srv") || strings.Contains(out, "s1") {
+			t.Errorf("view service names the server's path: %s", out)
+		}
+	})
+	t.Run("on the host, beside a relayed call", func(t *testing.T) {
+		out, calls := view(t, tetherCallHost(t, "", true), "bsky.read")
+		if len(calls) != 2 {
+			t.Fatalf("view service gives %s, want the two calls", out)
+		}
+		for _, c := range calls {
+			filled(t, c, out)
+		}
+	})
 }
 
 // The trace of the call holds the connection's span and the server's span,
 // which stands below it at the caller's path, and names no path of the server.
 func TestViewTraceShowsACallByTheTether(t *testing.T) {
-	h := tetherCallHost(t)
+	h := tetherCallHost(t, tetherCaller, false)
 	code, out, errb := h.run("view", "trace", "--json", "--span", tetherConn, jsonTraceA)
 	if code != 0 || errb != "" || !strings.Contains(out, otlp.ConnectionSpanName) || !strings.Contains(out, `"name":"main.model/Ask"`) {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errb)

@@ -122,7 +122,13 @@ const servedName = `{"key":"sealab.service","value":{"stringValue":"model"}}`
 // the path to which the Linker handed the connection.
 func connectionBegins(t *testing.T, h http.Handler, caller, server string) {
 	t.Helper()
-	record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}},`+servedName+`]}]}]}]}`,
+	connectionBeginsWith(t, h, caller, server, servedName)
+}
+
+// connectionBeginsWith is connectionBegins with the attributes of the names.
+func connectionBeginsWith(t *testing.T, h http.Handler, caller, server, names string) {
+	t.Helper()
+	record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d","attributes":[{"key":%q,"value":{"stringValue":%q}},`+names+`]}]}]}]}`,
 		otlp.ConnectionStartedEvent, traceA, spanID(1), noon.UnixNano(), otlp.ServerPathAttr, server)
 	if code := exportWith(h, caller, "Logs", "application/json", record, "", service.SpeakerSystem); code != http.StatusOK {
 		t.Fatalf("the record of the begin: %d", code)

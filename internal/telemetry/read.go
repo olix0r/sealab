@@ -5,6 +5,7 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -143,12 +144,12 @@ func (s *Service) ReadServices() []service.Service {
 				Name: "Calls",
 				Description: "Returns the newest calls, at most 1000, that the servers of connections state of a service that a path and the paths below it hold: for each call the path that made the connection, the name, the endpoint, the trace, the span, the start, the duration and whether the call failed. " +
 					"It holds the calls on a connection that the Linker handed to a server, which the Linker does not see: the server states each with a span, which counts by the rule of Usage for a server's span, with or without the facts of a model call. " +
-					"The answer never names the server's path, and gives no status and no count of bytes. A call that the Linker relays is not in it: the Linker states that call with a span, which Follow gives. " +
+					"The answer never names the server's path. status, bytes_up and bytes_down are what the server's span states of its answer, and the server's word: a call whose span states none has none. At the path /, the root of the host, service is the host's name of the service. A call that the Linker relays is not in it: the Linker states that call with a span, which Follow gives. " +
 					"A call stays when the service no longer keeps its export, until its row goes under the bound of the rows. " +
 					"invalid_argument: the path is no path.",
 				Examples: []service.Example{{
 					Input:  `{"service":"model","path":"/k3v9x2ma"}`,
-					Output: `{"calls":[{"path":"/k3v9x2ma/p07dq4ze","service":"model","endpoint":"Messages","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"53995c3f42cd8ad8","start":"2026-12-14T12:00:02Z","duration_ns":1500000000}]}`,
+					Output: `{"calls":[{"path":"/k3v9x2ma/p07dq4ze","service":"model","endpoint":"Messages","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"53995c3f42cd8ad8","start":"2026-12-14T12:00:02Z","duration_ns":1500000000,"status":200,"bytes_up":512,"bytes_down":2048}]}`,
 				}},
 				Call: service.Typed(s.calls),
 			},
@@ -337,7 +338,7 @@ func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error)
 			// The facts of a connection are for the rule of connectionOf
 			// alone: its server's path can name ids above the caller's
 			// realm.
-			if sp.name == otlp.ConnectionSpanName && (f.Key == serverPathKey || f.Key == callerNameKey) {
+			if sp.name == otlp.ConnectionSpanName && (f.Key == serverPathKey || f.Key == callerNameKey || f.Key == hostNameKey) {
 				continue
 			}
 			if facts == nil {
@@ -381,9 +382,18 @@ func (s *Service) calls(ctx context.Context, in CallsInput) (CallsOutput, error)
 		out.Calls = append(out.Calls, ServedCall{
 			Path: relative(caller, c.caller), Service: c.name, Endpoint: c.endpoint[strings.LastIndexByte(c.endpoint, '/')+1:],
 			TraceID: c.traceID, SpanID: c.spanID, Start: instant(c.start), DurationNS: c.duration, Error: c.failed,
+			Status: int(c.status.Int64), BytesUp: stated(c.up), BytesDown: stated(c.down),
 		})
 	}
 	return out, nil
+}
+
+// stated returns the number of n, or nil for none.
+func stated(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int64
 }
 
 // line is one line of the answer of Follow.

@@ -278,9 +278,7 @@ func (sv *serviceView) readService(last serviceRead) serviceRead {
 	if r.facts, r.gone, r.err = sv.c.factsOf(sv.ctx, r.snap, sv.realm, sv.name); r.err != nil || r.gone {
 		return r
 	}
-	// The host's view holds no name of a server: a connection states the name
-	// by which its caller holds it.
-	if sv.realm != "" && r.snap.reader != "" && r.facts.path != "" {
+	if r.snap.reader != "" && r.facts.path != "" {
 		if r.served, r.err = sv.c.servedCalls(sv.ctx, r.snap.reader, r.facts.path, sv.name); r.err != nil {
 			return r
 		}
@@ -760,13 +758,11 @@ func ReadService(ctx context.Context, socket string, v rex.View, last int) (*Ser
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, failed(err)
 	}
-	if v.Realm != "" {
-		served, err := c.servedCalls(ctx, snap.reader, f.path, v.ID)
-		if err != nil {
-			return nil, failed(err)
-		}
-		calls = append(calls, served...)
+	served, err := c.servedCalls(ctx, snap.reader, f.path, v.ID)
+	if err != nil {
+		return nil, failed(err)
 	}
+	calls = append(calls, served...)
 	calls, rows.Omitted = newestCalls(calls, cmp.Or(last, defaultRows))
 	callers := callersOf(snap)
 	for _, c := range calls {

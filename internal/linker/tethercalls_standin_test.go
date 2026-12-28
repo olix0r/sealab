@@ -380,7 +380,7 @@ func TestARestoredConnectionCountsTowardItsServersBoundThroughTheTether(t *testi
 func TestAConnectionOfANameThatMovedUnderItIsNotHandedOverThroughTheTether(t *testing.T) {
 	x, tether, control, _ := serviceConnection(t)
 	c := callsOf(x.l, tether.task)
-	call, below, ok := c.server("alias")
+	call, at, ok := c.server("alias")
 	if !ok {
 		t.Fatal("the name leads to no server that reads the first line")
 	}
@@ -391,7 +391,7 @@ func TestAConnectionOfANameThatMovedUnderItIsNotHandedOverThroughTheTether(t *te
 	c.mu.Lock()
 	current := c.control
 	c.mu.Unlock()
-	if c.handToService(current, 2, "alias", call, below) {
+	if c.handToService(current, 2, "alias", call, at) {
 		t.Error("the Linker handed over a connection to the server that the name led to")
 	}
 	control.quiet(t)

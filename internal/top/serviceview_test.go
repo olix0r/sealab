@@ -137,8 +137,8 @@ func served(path, span string, ms int) readapi.ServedCall {
 }
 
 // A call by a tether, which Calls gives, is a line with the columns of a
-// relayed call, with "-" for the status and the bytes that no one states, and
-// the connection is no line. A read that gives a call again adds none, and a
+// relayed call, with "-" for the status and the bytes that the server states
+// none of, and the connection is no line. A read that gives a call again adds none, and a
 // call that comes later joins.
 func TestTheViewOfAServiceShowsTheCallsThatServersState(t *testing.T) {
 	h := serviceHost()
@@ -146,7 +146,9 @@ func TestTheViewOfAServiceShowsTheCallsThatServersState(t *testing.T) {
 	connection = strings.Replace(connection, `"name":"bsky.read/Tunnel"`, `"name":"sealab.connection"`, 1)
 	h.byPath[callRealmPath] = append(h.byPath[callRealmPath], speakerLine("system", leadPath, connection))
 	var mu sync.Mutex
-	calls := []readapi.ServedCall{served(leadPath, sid(20), 30000)}
+	filled := served(leadPath, sid(19), 20000)
+	filled.Endpoint, filled.Status, filled.BytesUp, filled.BytesDown = "Profile", 409, ptr(3<<10), ptr(0)
+	calls := []readapi.ServedCall{filled, served(leadPath, sid(20), 30000)}
 	var asked []readapi.CallsInput
 	h.calls = func(in readapi.CallsInput) readapi.CallsOutput {
 		mu.Lock()
@@ -155,8 +157,9 @@ func TestTheViewOfAServiceShowsTheCallsThatServersState(t *testing.T) {
 		return readapi.CallsOutput{Calls: slices.Clone(calls)}
 	}
 	sim := serviceScreen(t, h, teamService)
+	wait(t, sim, clockSec(20000), "lead", "Profile", "409", "0.7s", "3.0 KiB", "0 B")
 	wait(t, sim, clockSec(30000), "lead", "Timeline", "-", "0.7s", "-", "-")
-	wait(t, sim, "4 calls")
+	wait(t, sim, "5 calls")
 	screenLacks(t, sim, "Tunnel")
 	waitFor(t, "a second read of Calls", func() bool {
 		mu.Lock()
@@ -167,7 +170,7 @@ func TestTheViewOfAServiceShowsTheCallsThatServersState(t *testing.T) {
 	calls = append(calls, served(callerTwoPath, sid(21), 130000))
 	mu.Unlock()
 	wait(t, sim, clockSec(130000), "tttt0002", "Timeline")
-	wait(t, sim, "5 calls")
+	wait(t, sim, "6 calls")
 	mu.Lock()
 	defer mu.Unlock()
 	if want := (readapi.CallsInput{Service: "bsky.read", Path: callRealmPath}); asked[0] != want {
@@ -314,7 +317,12 @@ func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
 		speakerLine("system", "/rrrr0001/rrrr0002/tttt0003", hostCall(callSpan(traceB, sid(2), h.read, "Follow", 200, 10, 20, 60000, 40), h.read)),
 		speakerLine("system", leadPath, callSpan(traceC, sid(3), h.read, "Served", 200, 1, 1, 90000, 1)),
 	}}
-	h.calls = func(readapi.CallsInput) readapi.CallsOutput {
+	var mu sync.Mutex
+	var asked []readapi.CallsInput
+	h.calls = func(in readapi.CallsInput) readapi.CallsOutput {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, in)
 		return readapi.CallsOutput{Calls: []readapi.ServedCall{served(leadPath, sid(20), 30000)}}
 	}
 	s := rextest.New(t, "")
@@ -329,8 +337,12 @@ func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
 	// A span of a call into a server has no sealab.host_service when the root
 	// does not bind the name.
 	screenLacks(t, sim, "Served")
-	// The host's view shows no call that a server states.
-	screenLacks(t, sim, "Timeline")
+	wait(t, sim, clockSec(30000), "lead", "Timeline")
+	mu.Lock()
+	if want := (readapi.CallsInput{Service: h.read, Path: "/"}); asked[0] != want {
+		t.Errorf("Calls was asked %+v, want %+v", asked[0], want)
+	}
+	mu.Unlock()
 	if got := h.follows(); len(got) != 1 || got[0] != "/ traces" {
 		t.Errorf("Follow was called for %q", got)
 	}
@@ -396,15 +408,21 @@ func TestReadServiceGivesAFailedCallThatAServerStates(t *testing.T) {
 	}
 }
 
-// The view of a service of the host holds no call that a server states.
-func TestReadServiceOfTheHostAsksForNoCallThatAServerStates(t *testing.T) {
+// The rows of a service of the host hold the calls that servers state, with
+// the status and the bytes that each states.
+func TestReadServiceOfTheHostGivesTheCallsThatServersState(t *testing.T) {
 	h := serviceHost()
+	stated := served(leadPath, sid(20), 30000)
+	stated.Status, stated.BytesUp, stated.BytesDown = 200, ptr(0), ptr(7)
 	h.calls = func(readapi.CallsInput) readapi.CallsOutput {
-		return readapi.CallsOutput{Calls: []readapi.ServedCall{served(leadPath, sid(20), 30000)}}
+		return readapi.CallsOutput{Calls: []readapi.ServedCall{stated}}
 	}
 	rows, err := ReadService(context.Background(), serveHost(t, h), rex.View{Kind: rex.Service, ID: h.read}, 0)
-	if err != nil || len(rows.Calls) != 0 {
-		t.Errorf("the rows are %+v, %v, want none", rows, err)
+	if err != nil || len(rows.Calls) != 1 {
+		t.Fatalf("the rows are %+v, %v, want the server's call", rows, err)
+	}
+	if c := rows.Calls[0]; c.Status != 200 || c.BytesUp == nil || *c.BytesUp != 0 || c.BytesDown == nil || *c.BytesDown != 7 {
+		t.Errorf("the row is %+v", c)
 	}
 }
 

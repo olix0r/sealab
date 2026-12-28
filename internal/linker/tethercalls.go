@@ -201,15 +201,18 @@ type connRecord struct {
 	Parent  string                    `json:"parent,omitempty"`
 	TraceBy string                    `json:"trace_by,omitempty"`
 	Service string                    `json:"service"`
-	Server  string                    `json:"server"`
-	Began   time.Time                 `json:"began"`
+	// Host is the name of the host that Service leads to, as the span of a
+	// call that the Linker relays gives it, or "".
+	Host   string    `json:"host,omitempty"`
+	Server string    `json:"server"`
+	Began  time.Time `json:"began"`
 }
 
 // span returns the Linker's span of the connection, with no end.
 func (r connRecord) span() callSpan {
 	return callSpan{
 		path: r.Path, trace: r.Trace, parent: r.Parent, traceBy: r.TraceBy,
-		service: r.Service, server: r.Server, began: r.Began,
+		service: r.Service, target: r.Host, server: r.Server, began: r.Began,
 	}
 }
 
@@ -814,19 +817,19 @@ func (t *taskCalls) send(control *net.UnixConn, record []byte, fd int) error {
 	return err
 }
 
-// server returns the server that the name leads to now, when it reads the
-// first line, with the part of the path below the server.
-func (t *taskCalls) server(name string) (*serverCall, []string, bool) {
+// server returns what the name leads to now, when that is a server that reads
+// the first line, with that server's call.
+func (t *taskCalls) server(name string) (*serverCall, found, bool) {
 	parts, ok := splitPath("/" + name)
 	if !ok {
-		return nil, nil, false
+		return nil, found{}, false
 	}
 	f := t.c.realm.find(parts)
 	call, ok := f.h.(*serverCall)
 	if f.kind != paths.Server || !ok || call.task == "" || !t.l.readsFirstLine(t.ctx, call, t.c.realm.path) {
-		return nil, nil, false
+		return nil, found{}, false
 	}
-	return call, f.below, true
+	return call, f, true
 }
 
 // readsFirstLine reports whether the description of the server of call says
@@ -867,7 +870,7 @@ func (l *Linker) readsFirstLine(ctx context.Context, call *serverCall, caller se
 // open hands the tether one connection for the task's connection id to name,
 // which the tether asked for on control.
 func (t *taskCalls) open(control *net.UnixConn, id uint32, name string) {
-	if call, below, ok := t.server(name); ok && t.handToService(control, id, name, call, below) {
+	if call, f, ok := t.server(name); ok && t.handToService(control, id, name, call, f) {
 		return
 	}
 	if err := t.handToSelf(control, id, name); err != nil && t.ctx.Err() == nil {
@@ -894,7 +897,7 @@ func (l *Linker) taskPath(id string) sealabservice.RealmPath {
 // handToService connects to the server, writes the first line, and hands the
 // connection to the tether. It reports false when it did not, and the Linker
 // then serves the connection itself, which gives the reason as an answer.
-func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string, call *serverCall, below []string) bool {
+func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string, call *serverCall, at found) bool {
 	l, m := t.l, t.c.realm
 	release, ok := l.takeServeCall(call.key, call.caller)
 	if !ok {
@@ -916,9 +919,9 @@ func (t *taskCalls) handToService(control *net.UnixConn, id uint32, name string,
 		trace.TraceID, trace.Flags, parent, by = m.trace.TraceID, m.trace.Flags, m.trace.SpanID, m.traceBy
 	}
 	record := connRecord{
-		ServedRealm: call.key.realm, ServedName: call.key.name, Caller: call.caller, Below: strings.Join(below, "/"),
+		ServedRealm: call.key.realm, ServedName: call.key.name, Caller: call.caller, Below: strings.Join(at.below, "/"),
 		Path: m.path.String(), Trace: trace, Parent: parent, TraceBy: by,
-		Service: name, Server: server.String(), Began: l.clock.Now(),
+		Service: name, Host: at.host, Server: server.String(), Began: l.clock.Now(),
 	}
 	// The record of the begin is queued: no connection waits for the telemetry
 	// service.
@@ -1315,5 +1318,9 @@ func (h *hangups) close() {
 // connectionAttrs are the attributes of the Linker's record and span of a
 // connection.
 func connectionAttrs(sp callSpan) []any {
-	return []any{strAttr("sealab.service", sp.service), strAttr(otlp.ServerPathAttr, sp.server)}
+	attrs := []any{strAttr("sealab.service", sp.service), strAttr(otlp.ServerPathAttr, sp.server)}
+	if sp.target != "" {
+		attrs = append(attrs, strAttr("sealab.host_service", sp.target))
+	}
+	return attrs
 }

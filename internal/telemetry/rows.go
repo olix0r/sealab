@@ -70,10 +70,10 @@ func countedSize(speaker, from string, c modelCall) int64 {
 
 // servedSize returns the size of the row of a server's span in served.
 // served_key holds the speaker, the path, the trace and the id of the span,
-// served_link the link, served_trace the trace, and served_name the name and
-// the caller.
-func servedSize(speaker, path, trace, spanID string, link spanLink, caller, name string) int64 {
-	return int64(2*(len(speaker)+len(path)+len(spanID)+len(link.traceID)+len(link.spanID)+len(caller)+len(name))+3*len(trace)) + servedOverhead
+// served_link the link, served_trace the trace, served_name the name and the
+// caller, and served_host the host's name and the caller.
+func servedSize(speaker, path, trace, spanID string, link spanLink, caller string, names serverNames) int64 {
+	return int64(2*(len(speaker)+len(path)+len(spanID)+len(link.traceID)+len(link.spanID)+len(names.caller)+len(names.host))+3*(len(trace)+len(caller))) + servedOverhead
 }
 
 // waitingSize returns the size of the row of a call that waits, of the path

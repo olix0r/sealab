@@ -124,8 +124,8 @@ func callOf(sp map[string]any, path, at, name string) (intoCall, bool) {
 	return c, true
 }
 
-// servedInto returns the calls that Calls gives, as the lines of the view. A
-// server states no status and no count of bytes, so a line has none.
+// servedInto returns the calls that Calls gives, as the lines of the view, with
+// the status and the bytes that each server states.
 func servedInto(calls []readapi.ServedCall) []intoCall {
 	var out []intoCall
 	for _, c := range calls {
@@ -133,8 +133,18 @@ func servedInto(calls []readapi.ServedCall) []intoCall {
 		if err != nil {
 			continue
 		}
-		out = append(out, intoCall{trace: c.TraceID, span: c.SpanID, path: c.Path, endpoint: c.Endpoint,
-			start: start, dur: time.Duration(c.DurationNS), up: -1, down: -1, err: c.Error})
+		status := ""
+		if c.Status != 0 {
+			status = strconv.Itoa(c.Status)
+		}
+		count := func(n *int64) int64 {
+			if n == nil {
+				return -1
+			}
+			return *n
+		}
+		out = append(out, intoCall{trace: c.TraceID, span: c.SpanID, path: c.Path, endpoint: c.Endpoint, status: status,
+			start: start, dur: time.Duration(c.DurationNS), up: count(c.BytesUp), down: count(c.BytesDown), err: c.Error})
 	}
 	return out
 }

@@ -74,7 +74,7 @@ type Span struct {
 
 // CallsInput is the input of Calls.
 type CallsInput struct {
-	Service string `json:"service" jsonschema:"The name by which the callers hold the service, such as model, with no / before it."`
+	Service string `json:"service" jsonschema:"The name by which the callers hold the service, such as model, with no / before it. At the root of the host: the host's name of the service."`
 	Path    string `json:"path,omitempty" jsonschema:"The path whose calls to give: the caller's own path as /, or a path below it. The answer holds the calls of the path and of every path below it. When absent: /."`
 }
 
@@ -94,6 +94,9 @@ type ServedCall struct {
 	Start      string `json:"start" jsonschema:"When the call started, in RFC 3339, by the server's clock."`
 	DurationNS int64  `json:"duration_ns" jsonschema:"How long the call took, in nanoseconds."`
 	Error      bool   `json:"error,omitempty" jsonschema:"True when the server's span states the status of an error. Absent otherwise."`
+	Status     int    `json:"status,omitempty" jsonschema:"The status of the answer, as the server says that it answered. Absent when its span states none."`
+	BytesUp    *int64 `json:"bytes_up,omitempty" jsonschema:"The bytes of the body of the call, by the server's word. Absent when its span states none."`
+	BytesDown  *int64 `json:"bytes_down,omitempty" jsonschema:"The bytes of the body of the answer, by the server's word. Absent when its span states none."`
 }
 
 // Link is one link of a span: the span that it names, which can be of

@@ -2,15 +2,18 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -188,45 +191,103 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 	// request set the trace of the call: the client's, or the connection's.
 	trace, _ := ParseTraceParent(r.Header.Values(TraceHeader))
 	began := time.Now()
-	answer := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	body := &countedBody{ReadCloser: r.Body}
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = body
+	}
+	answer := &statusWriter{ResponseWriter: w}
 	whole := false
 	// Deferred, for an answer that serve cuts with a panic.
 	defer func() {
-		s.send(callSpan(conn, endpoint, trace, began, !whole || answer.status >= http.StatusInternalServerError, facts))
+		status, read := answer.status, body.n.Load()
+		if whole {
+			status = cmp.Or(status, http.StatusOK)
+			// The Linker reads the whole body of a call that it relays, also
+			// one that the handler leaves.
+			read = max(read, r.ContentLength)
+		}
+		s.send(callSpan(conn, endpoint, trace, began, !whole || status >= http.StatusInternalServerError, facts,
+			answered{status: status, up: read, down: answer.sent}))
 	}()
 	serve(answer)
 	whole = true
 }
 
-// statusWriter keeps the status of an answer. Unwrap lets
-// http.ResponseController reach the writer below.
+// countedBody counts the bytes that are read of the body of a call, which a
+// handler can read in a goroutine of its own.
+type countedBody struct {
+	io.ReadCloser
+	n atomic.Int64
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n.Add(int64(n))
+	return n, err
+}
+
+// statusWriter keeps the status of an answer, or 0 while none is sent, and
+// counts the bytes of its body. Unwrap lets http.ResponseController reach the
+// writer below.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
+	sent   int64
 }
 
 func (w *statusWriter) WriteHeader(status int) {
 	if status >= http.StatusOK {
-		w.status = status
+		w.status = cmp.Or(w.status, status)
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
+func (w *statusWriter) Write(p []byte) (int, error) {
+	w.status = cmp.Or(w.status, http.StatusOK)
+	n, err := w.ResponseWriter.Write(p)
+	w.sent += int64(n)
+	return n, err
+}
+
+// FlushError sends the head of an answer that has none yet, with 200.
+func (w *statusWriter) FlushError() error {
+	w.status = cmp.Or(w.status, http.StatusOK)
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// answered is what a span of a call states of its answer, under the names that
+// OpenTelemetry has, as far as the Linker states the same of a call that it
+// relays.
+type answered struct {
+	// status is the status of the answer, or 0 when none was sent.
+	status int
+	// up and down are the bytes of the body of the call and of the answer.
+	up, down int64
+}
 
 // callSpan returns the export of the span of one call of endpoint on the
 // connection conn: a span of the trace of the call, below the span that trace
 // names, with a link that marks the Linker's span of the connection. Each span
 // has the link, whatever its parent: by the link alone the telemetry service
 // counts the call for the caller of the connection.
-func callSpan(conn Connection, endpoint string, trace TraceParent, began time.Time, failed bool, facts *Facts) []byte {
+func callSpan(conn Connection, endpoint string, trace TraceParent, began time.Time, failed bool, facts *Facts, a answered) []byte {
 	str := func(k, v string) map[string]any {
 		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+	}
+	num := func(k string, v int64) map[string]any {
+		return map[string]any{"key": k, "value": map[string]any{"intValue": strconv.FormatInt(v, 10)}}
 	}
 	attrs := []any{}
 	for _, f := range facts.pairs {
 		attrs = append(attrs, str(f.Key, f.Value))
 	}
+	// After the facts: a reader takes the last value of a key.
+	if a.status != 0 {
+		attrs = append(attrs, num("http.response.status_code", int64(a.status)))
+	}
+	attrs = append(attrs, num("http.request.body.size", a.up), num("http.response.body.size", a.down))
 	span := map[string]any{
 		"traceId":      trace.TraceID,
 		"spanId":       NewSpanID(),

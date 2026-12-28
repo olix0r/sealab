@@ -418,9 +418,11 @@ The lower part is one line for each call into the name from the path of the real
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
 The calls that the Linker relayed are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
-With `--realm`, a call on a connection that the Linker handed to the service is a span that the server states, and the view reads those by `Calls` with the lists, each 2 seconds (see `telemetry.md`, "The read service").
-Such a call has no status and no bytes, which show as `-`.
-The view at the path `/` shows none of them.
+A call on a connection that the Linker handed to the service is a span that the server states, and the view reads those by `Calls` with the lists, each 2 seconds (see `telemetry.md`, "The read service").
+The status and the bytes of such a call are the server's word: the status is what the server says that it answered.
+Of a relayed call, the status is what the Linker saw.
+What the server's span does not state shows as `-`.
+At the path `/`, the view finds such a call by the host's name of the service, as it finds a relayed one.
 For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
 The Linker makes no span of a call of `/sys/realm`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
 Of a relayed call, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.

@@ -132,7 +132,9 @@ CREATE INDEX IF NOT EXISTS waiting_seq ON waiting(seq);
 -- connection by the rule of connectionOf, and each that waits for the record of
 -- its connection, with no caller. Its trace is the one that the sender gave, so
 -- a caller reads the span in the trace of the call also when join moved it. A
--- span counts once, as in counted.
+-- span counts once, as in counted. name is the caller's name of the server, and
+-- host the host's, or "". status and the bytes are the server's word of its
+-- answer, or NULL.
 CREATE TABLE IF NOT EXISTS served(
   span       INTEGER NOT NULL,
   seq        INTEGER NOT NULL,
@@ -144,11 +146,16 @@ CREATE TABLE IF NOT EXISTS served(
   link_span  TEXT NOT NULL,
   start      INTEGER NOT NULL,
   caller     TEXT NOT NULL,
-  name       TEXT NOT NULL) STRICT;
+  name       TEXT NOT NULL,
+  host       TEXT NOT NULL,
+  status     INTEGER,
+  bytes_up   INTEGER,
+  bytes_down INTEGER) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS served_key ON served(speaker, path, trace_id, span_id);
 CREATE INDEX IF NOT EXISTS served_link ON served(link_trace, link_span);
 CREATE INDEX IF NOT EXISTS served_trace ON served(trace_id, start, span);
 CREATE INDEX IF NOT EXISTS served_name ON served(name, caller);
+CREATE INDEX IF NOT EXISTS served_host ON served(host, caller);
 CREATE INDEX IF NOT EXISTS served_seq ON served(seq);
 CREATE TABLE IF NOT EXISTS span(
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -291,6 +298,9 @@ type tracedSpan struct {
 	// of a part of a realm's name. They are no facts. The row keeps them in
 	// the column facts: see factsColumn.
 	label, realm string
+	// status, up and down are what the span states of the answer of its call:
+	// the status and the bytes of both bodies. The row of served keeps them.
+	status, up, down sql.NullInt64
 	// links are the ids of the spans that the span links to, at most
 	// maxSpanLinks, in the order of the export.
 	links []spanLink
@@ -712,8 +722,7 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 }
 
 // connectionOf returns the key of the path whose call the span sp of a server
-// at path is, the name by which that path holds the server, and false for any
-// other span. It is the one rule of a server's span, for Usage, Trace and Calls.
+// at path is, the Linker's names of the server, and false for any other span. It is the one rule of a server's span, for Usage, Trace and Calls.
 // A span of a server is one model call
 // of the path C when (1) a marked link of it names the Linker's span of a
 // connection, of the speaker system, in C; (2) that span names path as the one
@@ -721,7 +730,7 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 // of the connection. The caller and the server are then the Linker's word, and
 // the amount alone is the server's. The parent of sp says nothing: for a call
 // that brings a trace context it is the client's span.
-func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (caller, name string, ok bool, err error) {
+func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (caller string, names serverNames, ok bool, err error) {
 	var from, facts string
 	var start, duration int64
 	var open bool
@@ -729,26 +738,32 @@ func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (c
 		sp.connection.traceID, sp.connection.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&from, &start, &duration, &open, &facts)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", "", false, nil
+		return "", names, false, nil
 	case err != nil:
-		return "", "", false, err
+		return "", names, false, err
 	}
 	conn := tracedSpan{start: start, duration: duration, open: open, facts: factsOf(facts)}
 	if !handedTo(conn, path, sp.start) {
-		return "", "", false, nil
+		return "", names, false, nil
 	}
-	return from, callerName(conn), true, nil
+	return from, namesOf(conn), true, nil
 }
 
-// callerName returns the name by which the caller of the connection conn holds
-// the service, or "" when the Linker's word of it has none.
-func callerName(conn tracedSpan) string {
+// serverNames are the names of the server of a connection: the one by which the
+// caller holds it, and the host's. Each is "" when the Linker's word of the
+// connection has none.
+type serverNames struct{ caller, host string }
+
+func namesOf(conn tracedSpan) (n serverNames) {
 	for _, f := range conn.facts {
-		if f.Key == callerNameKey {
-			return f.Value
+		switch f.Key {
+		case callerNameKey:
+			n.caller = f.Value
+		case hostNameKey:
+			n.host = f.Value
 		}
 	}
-	return ""
+	return n
 }
 
 // recorded reports whether the store holds the Linker's span or record of the
@@ -764,7 +779,7 @@ func recorded(ctx context.Context, tx *sql.Tx, link spanLink) (known bool, err e
 // and returns the size of the row. It keeps none, and returns 0, when the rule
 // has failed, or when the store holds the span already.
 func keepServed(ctx context.Context, tx *sql.Tx, seq, id int64, speaker, path string, sp tracedSpan) (int64, error) {
-	caller, name, ok, err := connectionOf(ctx, tx, sp, path)
+	caller, names, ok, err := connectionOf(ctx, tx, sp, path)
 	if err != nil {
 		return 0, err
 	}
@@ -774,15 +789,15 @@ func keepServed(ctx context.Context, tx *sql.Tx, seq, id int64, speaker, path st
 		}
 	}
 	trace := cmp.Or(sp.sent, sp.traceID)
-	res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO served(span, seq, speaker, path, trace_id, span_id, link_trace, link_span, start, caller, name) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		id, seq, speaker, path, trace, sp.spanID, sp.connection.traceID, sp.connection.spanID, sp.start, caller, name)
+	res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO served(span, seq, speaker, path, trace_id, span_id, link_trace, link_span, start, caller, name, host, status, bytes_up, bytes_down) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		id, seq, speaker, path, trace, sp.spanID, sp.connection.traceID, sp.connection.spanID, sp.start, caller, names.caller, names.host, sp.status, sp.up, sp.down)
 	if err != nil {
 		return 0, err
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return 0, err
 	}
-	return servedSize(speaker, path, trace, sp.spanID, sp.connection, caller, name), nil
+	return servedSize(speaker, path, trace, sp.spanID, sp.connection, caller, names), nil
 }
 
 // countServed takes the spans of servers that wait for the connection whose
@@ -816,17 +831,17 @@ func countServed(ctx context.Context, tx *sql.Tx, caller string, conn tracedSpan
 	for _, w := range all {
 		var delta int64
 		if handedTo(conn, w.path, w.start) {
-			name := callerName(conn)
-			if _, err := tx.ExecContext(ctx, "UPDATE served SET caller = ?, name = ? WHERE rowid = ?", caller, name, w.id); err != nil {
+			names := namesOf(conn)
+			if _, err := tx.ExecContext(ctx, "UPDATE served SET caller = ?, name = ?, host = ? WHERE rowid = ?", caller, names.caller, names.host, w.id); err != nil {
 				return 0, 0, err
 			}
-			delta = servedSize(w.speaker, w.path, w.trace, w.spanID, link, caller, name) - servedSize(w.speaker, w.path, w.trace, w.spanID, link, "", "")
+			delta = servedSize(w.speaker, w.path, w.trace, w.spanID, link, caller, names) - servedSize(w.speaker, w.path, w.trace, w.spanID, link, "", serverNames{})
 			grown += delta
 		} else {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM served WHERE rowid = ?", w.id); err != nil {
 				return 0, 0, err
 			}
-			size := servedSize(w.speaker, w.path, w.trace, w.spanID, link, "", "")
+			size := servedSize(w.speaker, w.path, w.trace, w.spanID, link, "", serverNames{})
 			delta, shrunk = -size, shrunk+size
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE arrival SET bytes = bytes + ? WHERE seq = ?", delta, w.seq); err != nil {
@@ -1016,11 +1031,13 @@ type servedCall struct {
 	caller, name, traceID, spanID, endpoint string
 	start, duration                         int64
 	failed                                  bool
+	status, up, down                        sql.NullInt64
 }
 
 // servedCalls returns the newest calls of the name, at most limit, that count
 // for a caller at and below path, the oldest first, and the latest time of an
-// export whose rows went, and whether any went.
+// export whose rows went, and whether any went. At the root, name is the host's
+// name of the server, and below it the caller's.
 func (s *store) servedCalls(ctx context.Context, path, name string, limit int) (out []servedCall, gone int64, anyGone bool, err error) {
 	from, before := span(key(path))
 	tx, err := s.r.BeginTx(ctx, nil)
@@ -1031,15 +1048,19 @@ func (s *store) servedCalls(ctx context.Context, path, name string, limit int) (
 	if gone, anyGone, err = rowsGone(ctx, tx); err != nil {
 		return nil, 0, false, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT v.caller, v.name, v.trace_id, v.span_id, s.name, v.start, s.duration, s.failed FROM served v JOIN span s ON s.id = v.span
-		WHERE v.name = ? AND v.caller >= ? AND v.caller < ? ORDER BY v.start DESC, v.span DESC LIMIT ?`, name, from, before, limit)
+	column := "v.name"
+	if path == "/" {
+		column = "v.host"
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT v.caller, v.name, v.trace_id, v.span_id, s.name, v.start, s.duration, s.failed, v.status, v.bytes_up, v.bytes_down FROM served v JOIN span s ON s.id = v.span
+		WHERE `+column+` = ? AND v.caller >= ? AND v.caller < ? ORDER BY v.start DESC, v.span DESC LIMIT ?`, name, from, before, limit)
 	if err != nil {
 		return nil, 0, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c servedCall
-		if err := rows.Scan(&c.caller, &c.name, &c.traceID, &c.spanID, &c.endpoint, &c.start, &c.duration, &c.failed); err != nil {
+		if err := rows.Scan(&c.caller, &c.name, &c.traceID, &c.spanID, &c.endpoint, &c.start, &c.duration, &c.failed, &c.status, &c.up, &c.down); err != nil {
 			return nil, 0, false, err
 		}
 		out = append(out, c)

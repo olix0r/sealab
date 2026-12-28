@@ -233,3 +233,83 @@ func TestCallsSaysWhenTheRowsThatWentArrived(t *testing.T) {
 		t.Errorf("Calls says %q, want the time of the last export that went, %s", got, instant(at))
 	}
 }
+
+// Calls gives the status and the bytes that a server's span states, and none
+// for a span that states none or states no count, whichever comes first, the
+// span or the Linker's word. Usage counts none of them.
+func TestCallsGivesTheStatusAndTheBytesThatTheServerStates(t *testing.T) {
+	stated := func(id int, attrs string) string {
+		s := linkedCall(id, 1, true, noon.Add(time.Duration(id)*time.Millisecond), "")
+		return s[:strings.Index(s, `,"attributes":[{"key":"gen_ai`)] + `,"attributes":[` + attrs + `]}`
+	}
+	num := func(key, value string) string { return `{"key":"` + key + `","value":{"intValue":"` + value + `"}}` }
+	for name, order := range map[string][]string{
+		"the record, then the spans": {"record", "spans"},
+		"the spans, then the record": {"spans", "record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, _ := newService(t, nil)
+			for _, step := range order {
+				switch step {
+				case "record":
+					connectionBegins(t, h, "/ab/t1", "/svc/s1")
+				case "spans":
+					sendSpans(t, h, "/svc/s1",
+						stated(2, num("http.response.status_code", "200")+","+num("http.request.body.size", "0")+","+num("http.response.body.size", "35")),
+						stated(3, ""),
+						stated(4, num("http.response.status_code", "99")+","+num("http.request.body.size", "-1")+`,{"key":"http.response.body.size","value":{"stringValue":"many"}}`))
+				}
+			}
+			got := readOf(t, h, "/ab", "Calls", `{"service":"model"}`)
+			var out struct{ Calls []map[string]any }
+			if err := json.Unmarshal([]byte(got), &out); err != nil || len(out.Calls) != 3 {
+				t.Fatalf("Calls gives %s: %v", got, err)
+			}
+			for i, want := range []string{"200 0 35", "<nil> <nil> <nil>", "<nil> <nil> <nil>"} {
+				c := out.Calls[i]
+				if got := fmt.Sprint(c["status"], c["bytes_up"], c["bytes_down"]); got != want {
+					t.Errorf("call %d states %s, want %s", i, got, want)
+				}
+			}
+			if got := readOf(t, h, "/ab", "Usage", `{}`); strings.Contains(got, `"calls":`) {
+				t.Errorf("Usage counts them: %s", got)
+			}
+		})
+	}
+}
+
+// At the root, the path of the host, Calls finds a call by the name of the host
+// that the Linker states of its connection, as a view of the host finds a call
+// that the Linker relays. Below the root it finds it by the caller's name.
+func TestCallsAtTheRootFindsACallByTheNameOfTheHost(t *testing.T) {
+	const hostName = `{"key":"sealab.host_service","value":{"stringValue":"main.model"}}`
+	for name, order := range map[string][]string{
+		"the record, then the span": {"record", "span"},
+		"the span, then the record": {"span", "record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, _ := newService(t, nil)
+			for _, step := range order {
+				switch step {
+				case "record":
+					connectionBeginsWith(t, h, "/ab/t1", "/svc/s1", servedName+","+hostName)
+				case "span":
+					sendSpans(t, h, "/svc/s1", linkedCall(2, 1, true, noon.Add(time.Second), "big"))
+				}
+			}
+			for _, c := range []struct {
+				scope, name string
+				want        int
+			}{{"/", "main.model", 1}, {"/", "model", 0}, {"/ab", "model", 1}, {"/ab", "main.model", 0}} {
+				if got := callLines(t, h, c.scope, c.name); len(got) != c.want {
+					t.Errorf("Calls as %s of %s gives %q, want %d", c.scope, c.name, got, c.want)
+				}
+			}
+			for _, sp := range traceOf(t, h, "/", `{"trace_id":"`+traceA+`"}`).Spans {
+				if sp.Name == "sealab.connection" && sp.Facts != nil {
+					t.Errorf("Trace gives the connection the facts %v", sp.Facts)
+				}
+			}
+		})
+	}
+}

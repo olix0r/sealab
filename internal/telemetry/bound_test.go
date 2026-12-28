@@ -96,18 +96,19 @@ func countedSizes(t *testing.T, f *fixture) (counted, kept map[int64]int64) {
 		counted[seq] += waitingSize(speaker, key(path), link, c)
 	}
 	rows.Close()
-	rows, err = f.s.store.r.Query("SELECT seq, speaker, path, trace_id, span_id, link_trace, link_span, caller, name FROM served")
+	rows, err = f.s.store.r.Query("SELECT seq, speaker, path, trace_id, span_id, link_trace, link_span, caller, name, host FROM served")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
 		var seq int64
-		var speaker, path, trace, span, caller, name string
+		var speaker, path, trace, span, caller string
+		var names serverNames
 		var link spanLink
-		if err := rows.Scan(&seq, &speaker, &path, &trace, &span, &link.traceID, &link.spanID, &caller, &name); err != nil {
+		if err := rows.Scan(&seq, &speaker, &path, &trace, &span, &link.traceID, &link.spanID, &caller, &names.caller, &names.host); err != nil {
 			t.Fatal(err)
 		}
-		counted[seq] += servedSize(speaker, path, trace, span, link, caller, name)
+		counted[seq] += servedSize(speaker, path, trace, span, link, caller, names)
 	}
 	rows.Close()
 	rows, err = f.s.store.r.Query("SELECT seq, bytes FROM arrival WHERE bytes != 0")

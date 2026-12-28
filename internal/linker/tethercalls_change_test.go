@@ -391,10 +391,10 @@ func TestAServerWhoseStartHasNotReturnedTakesAConnectionThroughTheTether(t *test
 	c := callsOf(x.l, x.task)
 	eventually(t, "the name of the daemon", func() bool { return c.c.held.has("early") })
 	// The test asks as the tether does.
-	if call, below, ok := c.server("early"); !ok {
+	if call, at, ok := c.server("early"); !ok {
 		t.Fatal("the name leads to no server that reads the first line")
 	} else {
-		c.handToService(nil, 1, "early", call, below)
+		c.handToService(nil, 1, "early", call, at)
 	}
 	select {
 	case conn := <-served:
