@@ -28,8 +28,11 @@ const (
 )
 
 // ConnectionLinkAttr marks the link of a server's span to the Linker's span of
-// the connection that the call came on. The telemetry service leaves a span
-// with such a link in its own trace, and counts its facts for the caller.
+// the connection that the call came on. The telemetry service counts the facts
+// of the span for the caller when that connection led to the path that sent the
+// span, and the span starts within the life of the connection. It leaves the
+// span in its own trace when it holds the record of the connection as the span
+// comes, and the same rule holds.
 const ConnectionLinkAttr = "sealab.connection"
 
 // StillBound is the time after which a connection with a first line, on which

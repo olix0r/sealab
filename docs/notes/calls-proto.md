@@ -120,7 +120,7 @@ The span of that connection stays open, and the server can then count calls for 
 1. **The join of traces moves the server's span.**
    The Linker adds `traceparent` to each call that it relays, so the telemetry service joins a task's spans into the task's trace.
    An export of the server would then leave the caller's trace.
-   A link to the span of the connection marks the span, and the join leaves it.
+   A link to the span of the connection marks the span, and the join leaves it when the rule for `Usage` holds for that link as the export comes.
 2. **The parent is not always the record.**
    A client that sends its own `traceparent` is the parent of the server's span.
    The same link names the connection then.
