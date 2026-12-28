@@ -474,6 +474,7 @@ The Runner does not start on a kernel before Linux 6.12, so no daemon of a fragm
 
 - The same holds for each service of a fragment, and for `git` when you state its rules (below). The tether of the service `NAME` is `/net/NAME` of the root, that of the renewal of a login is `/net/NAME-login`, and `sealab realm show` prints their rules.
 - **A daemon that is there keeps its network**, on a host that had it before the module had `sealab-tether`, or before the fragments stated a tether: a switch gives the realm the tether and leaves the daemon. The journal of `sealab-apply` names each such daemon, with the command that replaces it. `antigravity` has two: its service, and `renew` in `svc/antigravity-login`.
+- The realm of each inference service, and `svc` above it, bind `/telemetry/write`, so that the service takes the connections that the Linker hands over (`docs/reference/inference.md`, "A handed connection"). With `services.sealab.telemetry.enable = false`, they do not, and the service stays on the relay.
 - The inference fragments give the root no word for a network. State each one that a realm of your own takes, in `services.sealab.networks` (`docs/reference/realms.md`, "Networks of the host").
 
 The fragment `openai` states the inference service for OpenAI in the same form, for the harness Codex (`docs/reference/inference.md`, "The OpenAI service"):

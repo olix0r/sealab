@@ -32,6 +32,12 @@ let
       message = "sealab.lib.fragments.${fragment}: two uses state the realm svc/${realm}; give each a `name`, or a `realm`, of its own";
     }
   ];
+  # The binds of the realm of an inference service, and of `svc` above it,
+  # which lends them. With `/telemetry/write`, the service takes the
+  # connections that the Linker hands over (`docs/reference/inference.md`,
+  # "A handed connection"). A host with no telemetry service refuses the bind,
+  # so there the realms have none, and the service stays on the relay.
+  spans = { config, lib }: lib.optional config.services.sealab.telemetry.enable "/telemetry/write";
   # How a service reaches its provider. With `rules`, it is the tether
   # `/net/NAME` of the root, and the service reaches what they lead to and
   # nothing else. With none, it is the word `network`. The word `inet` is the
@@ -214,10 +220,12 @@ in
         inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
+          bind = spans { inherit config lib; };
           images = [ "ant" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
+            bind = spans { inherit config lib; };
             images = [ "ant" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -280,10 +288,12 @@ in
         inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
+          bind = spans { inherit config lib; };
           images = [ "oai" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
+            bind = spans { inherit config lib; };
             images = [ "oai" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -360,6 +370,7 @@ in
         ];
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
+          bind = spans { inherit config lib; };
           images = [
             "antigravity"
             "agy-login"
@@ -368,6 +379,7 @@ in
           tethers = out.realm.tethers ++ outLogin.realm.tethers;
           directories."${name}.key" = secret;
           realms.${realm} = {
+            bind = spans { inherit config lib; };
             images = [ "antigravity" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
