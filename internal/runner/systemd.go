@@ -58,6 +58,10 @@ const (
 	// that gives up on a Stop sooner leaves the unit's end unobserved.
 	StopTimeout = stopTimeout
 
+	// StopStepTimeout is stopStepTimeout, for the Linker: a task's end can
+	// wait for two such steps, one for each run of the Stop command.
+	StopStepTimeout = stopStepTimeout
+
 	// cldExited is the ExecMainCode of a process that exited, as opposed to
 	// one that a signal ended.
 	cldExited = 1

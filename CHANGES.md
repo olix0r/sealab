@@ -10,6 +10,22 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-28: `Run` waits longer for the end of a task whose connection was cut
+
+### New
+
+When the connection between the Linker and the `sealab-tether` of a task of `Run` is cut, the Linker waits for the Runner to give the end of the task.
+The wait is now longer than the two stop steps of the Runner that can come before that end.
+Before, the wait was as long as the two steps, so a slow stop could end the answer with an error frame in place of the status.
+
+### Do
+
+Restart the Linker after the install.
+
+### Going back
+
+Install the older version, and restart the Linker.
+
 ## 2026-12-28: the refusal of a word that is no image of the realm stays whole
 
 ### New

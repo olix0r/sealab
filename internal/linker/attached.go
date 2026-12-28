@@ -34,9 +34,9 @@ const (
 	// Its sealab-tether is gone, so a connection that it made waits already.
 	acceptAfterEnd = 100 * time.Millisecond
 	// endAfterCut is the time for the Runner to give the end of a task whose
-	// connection was cut. It is longer than the two runs of the stop command in
-	// a stop of the task's unit.
-	endAfterCut = 30 * time.Second
+	// connection was cut. It is longer, by a margin, than the two runs of the
+	// stop command in a stop of the task's unit.
+	endAfterCut = 2*runner.StopStepTimeout + 10*time.Second
 	// inputChunk is the part of the caller's body that one frame carries.
 	inputChunk = 32 << 10
 )

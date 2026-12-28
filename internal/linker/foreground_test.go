@@ -319,3 +319,11 @@ func TestRunForegroundIsNoEndpoint(t *testing.T) {
 		t.Fatalf("the Runner started %d tasks, want only the rig's own", starts)
 	}
 }
+
+// The Linker waits for the end of a task whose connection was cut for longer
+// than the two runs of the stop command of the task's unit can take.
+func TestTheWaitForACutTaskOutlastsTwoStopStepsOfTheRunner(t *testing.T) {
+	if two := 2 * runner.StopStepTimeout; endAfterCut <= two {
+		t.Fatalf("the Linker waits %v for the end of a cut task, and two stop steps take up to %v", endAfterCut, two)
+	}
+}
