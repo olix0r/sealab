@@ -556,11 +556,12 @@ func heldName(owner, b *child, r record) string {
 // that takes away a word of t, a volume of volumes, a tether, a bind or an
 // attribute that a held realm directly below takes: the realm would not
 // restore after it. It refuses too one that takes away a word of t that a held
-// daemon or task at or below x names. before and after are the tethers of x. had and next are
-// the held sets of x before and after, for the binds and the attributes. They
-// are nil for an unbind, which takes no attribute and reads the binds of held
-// realms in lostBelow, and for the root, whose names go all the same and which
-// holds each attribute.
+// daemon or task at or below x names, or a tether that such a task started
+// with. before and after are the tethers of x. had and next are the held sets
+// of x before and after, for the binds and the attributes. They are nil for an
+// unbind, which takes no attribute and reads the binds of held realms in
+// lostBelow, and for the root, whose names go all the same and which holds each
+// attribute.
 // The caller holds l.mu.
 func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, before, after map[string]string, had, next *held) error {
 	var holders []string
@@ -586,6 +587,13 @@ func (l *Linker) checkHeldRealmsLocked(x, b *child, t taken, volumes []string, b
 		var holds []string
 		for _, word := range namedWords(&child{parent: s.realm, rec: s.rec}, x, t) {
 			holds = append(holds, "--"+word)
+		}
+		// lostTether reads the records from the task's realm up to x. The
+		// record of a daemon holds no tether.
+		if len(t.tethers) > 0 && x.realmPath().Contains(s.realm.path) {
+			if path, lost := lostTether(s.realm, x, s.rec.Tethers, after); lost {
+				holds = append(holds, "--tether "+path)
+			}
 		}
 		if len(holds) > 0 {
 			holders = append(holders, heldServerName(s, b)+" "+strings.Join(holds, " "))

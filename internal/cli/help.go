@@ -366,8 +366,8 @@ reaches its path; with no NAME, a name waits for no task. A realm below that
 would lose what it holds refuses the call, and the message says what to unbind
 there first; but a name of the root goes also while a realm holds it. No unbind
 reaches a realm, a daemon or a task that the Linker holds: retire it first. With
-no NAME, it takes a name that the task's realm made, with --bind alone, or on the host a name, a
-word or a tether of the root. A call asks the Runner nothing.
+no NAME, it takes a name that the task's realm made, with --bind alone, or on
+the host a name, a word or a tether of the root. A call asks the Runner nothing.
 
 Examples:
   sealab realm unbind team --image base
@@ -963,9 +963,9 @@ Options:
 The command refuses while a realm directly below the owner holds the volume or
 a part of it: remove the realm first. A realm that the Linker holds counts too,
 but for one whose record does not parse or holds the intent to remove, and the
-operator retires it. It prints "volume NAME removed". Without --realm, the volume is one of the caller's
-realm, and on the host one that the host offers. The files of a volume made
-with --dir stay in their directory.
+operator retires it. It prints "volume NAME removed". Without --realm, the
+volume is one of the caller's realm, and on the host one that the host offers.
+The files of a volume made with --dir stay in their directory.
 
 Examples:
   sealab volume remove main.src

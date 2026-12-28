@@ -728,8 +728,9 @@ func (l *Linker) restore() error {
 		hold(r, reason)
 	}
 	// A daemon or a task that is held keeps its names in its realm, and the
-	// words that it names: no child stands for it, servedIn reads the names
-	// from here, and checkHeldRealmsLocked the words.
+	// words that it names, and a task its tethers: no child stands for it,
+	// servedIn reads the names from here, and checkHeldRealmsLocked the words
+	// and the tethers.
 	l.mu.Lock()
 	for _, r := range recs {
 		if r.IsRealm || r.Closing || r.Ended || l.realms[r.ID] != nil {

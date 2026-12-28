@@ -374,7 +374,8 @@ A daemon persists with its realm, and a task does not.
   While the Linker holds a realm, it refuses to take from the realm above it, or from the root, a volume, a word or a tether that the held realm takes.
   It also refuses to take a bind or an attribute from the realm above it.
   A held daemon or task that has not ended keeps each word of an image, a network and a device that it names, from each realm above it and from the root.
-  It cannot read what a record that does not parse takes, so it refuses no removal for that realm: before you remove a volume or a word, look in the journal for `held` with the reason `its record does not parse`.
+  A held task that has not ended keeps each tether that it started with, in the same way.
+  The Linker cannot read what a record that does not parse takes, so it refuses no removal for that realm: before you remove a volume or a word, look in the journal for `held` with the reason `its record does not parse`.
   A held realm whose record holds the intent to remove keeps nothing either: the operator asked for its removal.
   To retire a held realm, daemon or task, the operator stops the Linker, removes its record and that of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
   A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.

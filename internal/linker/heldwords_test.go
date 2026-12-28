@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -269,6 +271,110 @@ func TestAHeldOrRemovedTaskThatKeepsNoWord(t *testing.T) {
 				callOK(t, root, realmSvc+"/Remove", `{"realm":"a"}`)
 			}
 			callOK(t, root, realmSvc+"/Bind", c.body)
+		})
+	}
+}
+
+// A restart or a later check that holds a task keeps the tethers that it
+// started with: a call that takes one away is refused. A removal of a tether
+// that it did not start with, or in another realm, is taken.
+func TestARemovalKeepsTheTethersThatAHeldTaskStartedWith(t *testing.T) {
+	llm := `{"realm":"a","unbind":{"tethers":["/llm"]}}`
+	for name, c := range map[string]struct {
+		// kind is how the task is made and held: "task", "a task that a check
+		// holds" or "a task of a held task".
+		kind, body string
+		// taken says that the call is taken.
+		taken bool
+	}{
+		"a restore":                 {kind: "task", body: llm},
+		"a later check":             {kind: "a task that a check holds", body: llm},
+		"a task of a held task":     {kind: "a task of a held task", body: llm},
+		"an exact Bind":             {kind: "task", body: `{"realm":"a","exact":true,"bind":` + spawning + `,"images":{"img":"img"}}`},
+		"a tether that came late":   {kind: "task", body: `{"realm":"a","unbind":{"tethers":["/late"]}}`, taken: true},
+		"a tether of another realm": {kind: "task", body: `{"realm":"b","unbind":{"tethers":["/llm"]}}`, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fr := newFakeRunner()
+			l, _ := newTestLinker(t, fr, nil)
+			root := rootCaller(l)
+			giveRoot(t, root, `"tethers":{"/providers/anthropic":"`+anthropicOut+`","/providers/openai":"`+openaiOut+`"}`)
+			llmTether := `"tethers":{"/llm":"/providers/anthropic"}`
+			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img"},`+llmTether+`}`)
+			newNamed(t, root, `{"name":"b",`+llmTether+`}`)
+			id := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+			held := id
+			if c.kind == "a task of a held task" {
+				id = spawnIn(t, socketCaller(socketOf(l.dir, held)), `{"image":"img"}`)
+			}
+			// The realm a gains a tether after the task started.
+			callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":`+spawning+`,"images":{"img":"img"},"tethers":{"/llm":"/providers/anthropic","/late":"/providers/openai"}}`)
+			if c.kind == "a task that a check holds" {
+				setParent(fr, id, "zzzzzzzz")
+				reconciled(t, l)
+			} else {
+				if err := l.Close(); err != nil {
+					t.Fatal(err)
+				}
+				putRecord(t, l, held, map[string]any{"inherits": false})
+				root = rootCaller(relink(t, fr, l, nil))
+			}
+			got := mustCall(t, root, "POST", realmSvc+"/Bind", c.body)
+			if c.taken {
+				if got.status != http.StatusOK {
+					t.Fatalf("the call gets %d: %s", got.status, got.body)
+				}
+				return
+			}
+			wantCodeOf(t, got, http.StatusBadRequest, service.InvalidArgument)
+			if want := "the task " + id + " in the realm a --tether /llm"; !strings.Contains(string(got.body), want) {
+				t.Errorf("the refusal is %s, want it to say %q", got.body, want)
+			}
+		})
+	}
+}
+
+// A task that ended, and that a later check holds, keeps no word and no tether.
+func TestAnEndedTaskThatACheckHoldsKeepsNoWordAndNoTether(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	giveRoot(t, root, `"tethers":{"/providers/anthropic":"`+anthropicOut+`"}`)
+	newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img"},"tethers":{"/llm":"/providers/anthropic"}}`)
+	id := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+	endRun(fr, id, "failed", ptr(3))
+	reconciled(t, l)
+	setParent(fr, id, "zzzzzzzz")
+	reconciled(t, l)
+	if taskRuns(l, id) {
+		t.Fatal("the check does not hold the task")
+	}
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","unbind":{"images":["img"],"tethers":["/llm"]}}`)
+}
+
+// A held task below a task whose record is missing or does not parse keeps no
+// word and no tether: the records do not lead from it to its realm.
+func TestAHeldTaskBelowARecordThatCannotBeReadKeepsNothing(t *testing.T) {
+	for name, lose := range map[string]func(string) error{
+		"missing":        os.Remove,
+		"does not parse": func(path string) error { return os.WriteFile(path, []byte("{"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fr := newFakeRunner()
+			l, _ := newTestLinker(t, fr, nil)
+			root := rootCaller(l)
+			giveRoot(t, root, `"tethers":{"/providers/anthropic":"`+anthropicOut+`"}`)
+			newNamed(t, root, `{"name":"a","bind":`+spawning+`,"images":{"img":"img"},"tethers":{"/llm":"/providers/anthropic"}}`)
+			above := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+			spawnIn(t, socketCaller(socketOf(l.dir, above)), `{"image":"img"}`)
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := lose(filepath.Join(l.state, above+".json")); err != nil {
+				t.Fatal(err)
+			}
+			root = rootCaller(relink(t, fr, l, nil))
+			callOK(t, root, realmSvc+"/Bind", `{"realm":"a","unbind":{"images":["img"],"tethers":["/llm"]}}`)
 		})
 	}
 }
