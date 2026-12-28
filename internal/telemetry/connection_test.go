@@ -82,3 +82,23 @@ func TestNoCallerReadsThePathOfTheServerOfItsConnection(t *testing.T) {
 	}
 	noServer("with the span")
 }
+
+// The record of a connection's start makes an open row named for the
+// connection when the Linker sends it, and none when a task does.
+func TestTheRecordOfAConnectionsStartMakesAnOpenRow(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	send := func(span int, speaker string) {
+		t.Helper()
+		record := fmt.Sprintf(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":%q,"traceId":%q,"spanId":%q,"timeUnixNano":"%d"}]}]}]}`,
+			otlp.ConnectionStartedEvent, traceA, spanID(span), noon.UnixNano())
+		if code := exportWith(h, "/ab/t1", "Logs", "application/json", record, "", speaker); code != http.StatusOK {
+			t.Fatalf("the record of the speaker %q: %d", speaker, code)
+		}
+	}
+	send(1, service.SpeakerSystem)
+	send(2, "")
+	got := traceOf(t, h, "/ab/t1", `{"trace_id":"`+traceA+`"}`)
+	if len(got.Spans) != 1 || got.Spans[0].SpanID != spanID(1) || got.Spans[0].Name != otlp.ConnectionSpanName || !got.Spans[0].Open || got.Spans[0].DurationNS != 0 {
+		t.Errorf("Trace gives %+v, want the open span of the connection alone", got.Spans)
+	}
+}

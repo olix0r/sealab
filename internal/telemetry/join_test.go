@@ -315,3 +315,26 @@ func TestAMoveInProtobufIsTheMoveInJSON(t *testing.T) {
 		t.Errorf("the store keeps\n%v\nof protobuf and\n%v\nof JSON, want one text", a, b)
 	}
 }
+
+// A server's span of a call on a connection links to the Linker's span of the
+// connection with the attribute sealab.connection, and it keeps its trace. A
+// link with no such attribute keeps no span there.
+func TestASpanWithALinkToAConnectionKeepsItsTrace(t *testing.T) {
+	h, dir, _ := newService(t, nil)
+	linked := func(id int, name, attrs string) string {
+		return `{"traceId":"` + traceA + `","spanId":"` + spanID(id) + `","name":"` + name + `","links":[{"traceId":"` + traceB + `","spanId":"` + spanID(9) + `"` + attrs + `}]}`
+	}
+	body := tracesOf(
+		linked(1, "of-a-connection", `,"attributes":[{"key":"`+service.ConnectionLinkAttr+`","value":{"boolValue":true}}]`),
+		linked(2, "of-another-link", ""))
+	if code := exportWith(h, "/ab/t1", "Traces", "application/json", body, taskContext, ""); code != http.StatusOK {
+		t.Fatalf("the export: %d", code)
+	}
+	spans := keptSpans(t, dir)
+	if s := spanNamed(t, spans, "of-a-connection"); s["traceId"] != traceA || s["parentSpanId"] != nil {
+		t.Errorf("the span with a link to a connection is %v, want it unchanged", s)
+	}
+	if s := spanNamed(t, spans, "of-another-link"); s["traceId"] != taskTrace {
+		t.Errorf("the span with another link is %v, want it in the task's trace", s)
+	}
+}

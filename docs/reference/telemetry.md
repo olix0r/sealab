@@ -297,11 +297,11 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A row keeps the first 16 links whose ids are 32 and 16 hexadecimal digits that are not all zero; a link with other ids is dropped and does not count, and the links after the sixteenth are dropped, with no count and no mark in `Trace`.
   A link is how a span names a trace that it does not belong to, as a consumer names the message that it handles.
   A span has an identity, its trace, its id, its path and its speaker: an export that comes twice gives each span once, and the first export is the row.
-  One row is not the first export: the open row of the record of a task's start.
-  The service makes it of a log record with the event name `sealab.task.started` and valid ids from the speaker `system` alone: a span named `sealab.task`, which starts at the record's time, with the parent of `sealab.parent_span_id` and the word of `sealab.trace_by`, no duration and no error.
+  One row is not the first export: the open row of the record of the start of a task or of a connection.
+  The service makes it of a log record with the event name `sealab.task.started` or `sealab.connection.started` and valid ids from the speaker `system` alone: a span named `sealab.task` or `sealab.connection`, which starts at the record's time, with the parent of `sealab.parent_span_id` and the word of `sealab.trace_by`, no duration and no error.
   The span with the same identity takes the place of an open row when it comes, with its end, and so is the row; an open row that comes after its span makes nothing.
   A task's record makes no row, and the speaker in the identity keeps a task's span off the system's open row.
-  A row stays open for good when its span never comes: the Linker dropped it, or stopped before it sent it; `List` says whether the task runs.
+  A row stays open for good when its span never comes: the Linker dropped it, or stopped before it sent it; for a task, `List` says whether it runs.
   The row keeps its place in the order of `Trace` when the span takes it, because the Linker's span starts at the time of the record; a span that starts at another time moves the row, and a reader of `Trace` in parts whose cursor is past one of its two places sees it twice or not at all.
   A span stays when its export goes; under the bound of the rows it goes.
   A million spans with a name of 26 bytes and no link take 263 MiB of the database, with its two indexes; a row can hold up to 799 bytes of links more.
