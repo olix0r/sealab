@@ -230,6 +230,11 @@ func (d *daemonTest) restart() { d.restartAt(newFakeClock().now) }
 // restartAt is restart with a clock that is at now.
 func (d *daemonTest) restartAt(now time.Time) {
 	d.t.Helper()
+	// A Close that comes twice must not wait for the drains while the server
+	// of the host's socket ends and adds one.
+	if d.l.cascadeCtx.Err() != nil {
+		awaitRoot(d.l)
+	}
 	d.l.Close()
 	d.clk = newFakeClock()
 	d.clk.now = now
