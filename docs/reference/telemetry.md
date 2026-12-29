@@ -115,6 +115,8 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
   An export of another signal whose fields happen to fit is read as the signal of the endpoint, as protobuf names no signal in its bytes.
 - A body of protobuf grows as JSON, so a body below 1 MiB can pass `telemetry.MaxKept`, and then gets `invalid_argument`.
 - It writes two attributes on each resource of an export: `sealab.path`, the realm path of the caller as the Linker states it (the path of a task that a daemon started has the daemon's id before the task's), and `sealab.speaker`, which is `task` for a path below the root and `system` for the root, and `system` for an export that the Linker states as its own (see "The Linker's spans").
+  On a connection that the Linker hands to the service by `sealab.olix0r.net/connect/v1`, the `speaker` byte of `CONNECT` alone states that, and the header `Sealab-Speaker` says nothing.
+  No server of this build takes such a connection, so each export comes by the relay, where the header states it.
   It removes each attribute of the prefix `sealab.` that the client wrote on a resource.
   So the identity of an export is on its resources alone, and is the system's word; a span, a log record or a data point keeps every attribute that the client wrote.
   An export has at most 1024 resources, the constant `telemetry.MaxResources`: the service counts them before it writes on any, and one with more gets `invalid_argument`.
@@ -280,8 +282,10 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The row has no cost and no request id.
   The service makes it of the Linker's span of a call, or of a server's span that links the span of a connection, from the facts that the service of the call stated (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
   The span of a connection is a span `sealab.connection` of the speaker `system`, for a connection that a caller asks for.
+  It is the Linker's record of an ask of the protocol `sealab.olix0r.net/connect/v1`, with the attributes `sealab.service`, `sealab.host_service`, `sealab.server.path`, `sealab.connection.id`, `sealab.caller_label` and `http.response.status_code`.
   The Linker sends it when it has answered the ask, also when it refused the ask, and the span ends at that answer.
-  The Linker writes no log record `sealab.connection.started`: a store can hold those that the Linker of v0.1.0-rc.4 wrote.
+  The Linker writes no log record `sealab.connection.started`.
+  A store can hold those that the Linker of v0.1.0-rc.4 wrote, whose spans end with the connection, and each rule of this document for a connection is for them too.
   A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call.
   The one exception is a span from the host's socket with a link that has the attribute `sealab.connection`: the rule of a server's span below covers it.
   The row of a model call is one for each span, by its speaker, the path that sent it, its trace id as sent and its span id.
@@ -291,23 +295,24 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The time of the call is the start of the span.
   A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
   The input of the row is the stated input less the stated cache read and cache write, and at least 0.
-  A span of the speaker `task` that states one of these keys is one call of the path C when a link of it with the attribute `sealab.connection` names the Linker's span of a connection in C, that span names the path that sent the export, and the span starts within the life of the connection.
+  A span of the speaker `task` that states one of these keys is one call of the path C when a link of it with the attribute `sealab.connection` names the Linker's span of a connection in C, that span names the path that sent the export and states no status but 101, and the span starts at or after that span.
+  The end of the Linker's span bounds nothing: it ends with the answer to the ask, and the connection lives on.
   The service reads the first link of a span with that attribute.
   The parent of the span says nothing: a parent that is the Linker's span of the connection, with no such link, gives nothing.
-  The Linker's span of the connection says who called and who served, and the server says how much and how often: it can state any number of calls and any amount, for a caller that holds a connection to it, while the connection is open.
+  The Linker's span of the connection says who called and who served, and the server says how much and how often: it can state any number of calls and any amount, for a caller that it took a connection of, at any later time: the store knows no end of a connection.
   A task that serves a name and calls it counts for itself.
   Such a span can come before the Linker's record of its connection.
   When the store holds no record of the span that the link names, the service keeps the call, and counts it when the record comes, by the same rule.
   A call that waits is a row, with a size in the bound of the rows.
   The same rule holds for a span from the host's socket, in the path `/`, with a link that has the attribute: its speaker is `system`, and it is a call of the caller of the connection or of no path.
-  A service of the host there is named by the path `/` in the record, so a program of the host's socket has the trust that it has already: it states any amount and any number of calls, for a caller that holds a connection to such a service, while the connection is open.
+  A service of the host there is named by the path `/` in the record, so a program of the host's socket has the trust that it has already: it states any amount and any number of calls, for a caller that such a service took a connection of.
   Any other span of the speaker `task`, and a record of a harness such as the event `api_request` of Claude Code, make no call.
   A model call stays when its export goes; under the bound of the rows it goes.
 - **The spans.** A span is one row: its path, its trace, its id, its parent's id, its name, its start, its duration, whether it states an error, and the ids of the spans that it links to.
   The service reads it out of an export of traces, in the form of OTLP.
   A span is in a trace when its ids are 32 and 16 hexadecimal digits that are not all zero, as OTLP writes them in JSON; another span is in no trace.
   A row holds no event, and of a link the trace and the span alone; a name is cut to 256 bytes.
-  A row holds the facts of a span of the speaker `system`, as `key=value` pairs: each attribute whose key and value follow the rules of the facts of a call (`service.ValidFact`), the first 16 in the span's order.
+  A row holds the facts of a span of the speaker `system`, and of a span of a server with a marked link, as `key=value` pairs: each attribute whose key and value follow the rules of the facts of a call (`service.ValidFact`), the first 16 in the span's order.
   An attribute that breaks a rule is no fact.
   Of the other attributes, a row of the speaker `system` holds the word of `sealab.trace_by`.
   The span of a task's life has no facts: its `process.exit.code` and `error.type` are the Linker's word, and not a service's.
@@ -335,7 +340,7 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   `Usage` reads none of them.
   A span that comes before the Linker's record of its connection waits in the table with no caller, and the record gives it one or removes it.
   A span is one row by its speaker, the path that sent it, its trace id as sent and its span id.
-  `Trace` and `Calls` read the table, and it goes with the rows of its export.
+  `Trace`, `Calls` and `Follow` read the table, and it goes with the rows of its export.
 - **The bound of the rows.** The model calls, the calls that wait, the spans and the spans of servers have one bound for the whole store, `--max-rows-bytes`, 1 GiB by default (`internal/telemetry/rows.go`).
   The size of a row is the bytes of its text, counted once for the table and once for each index that holds it, and an overhead for its numbers and its places in the indexes: 30 bytes for a row of `counted`, and 100 bytes for each other row.
   So it is near the bytes that the row takes in the file: in a new store, within a tenth for a span and a model call of a short path and of a path of 145 bytes, the deepest that a realm path reaches; after rounds of trim and insert, a span of ids alone at a path of 145 bytes takes about 11.5 % more than it counts.
@@ -389,7 +394,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   `open` is true for the row of the record of the start of a task or of a connection: the span before its end comes, with `duration_ns` 0 (see "The store").
   The answer has `rows_after` when rows went under the bound of the rows: the time of the latest export whose rows went; a span of an export that the service took up to it can be gone, and a span that came twice goes with its first export.
   A span with the name `sealab.connection` has no `facts`.
-  `facts` is on a span of the speaker `system` alone, and holds the facts that the service of the call stated, as the Linker wrote them on its span; it is absent for a span of the speaker `task`, for the span of a task's life, and for a span with none.
+  `facts` holds the facts that the service of the call stated: on a span of the speaker `system`, as the Linker wrote them on its span, and on the span of a server that counts for the caller of its connection, as the server wrote them; it is absent for every other span of the speaker `task`, for the span of a task's life, and for a span with none.
   `label` and `realm_name` are on the span of a task's life, of the speaker `system` alone (see "The store").
   `links` holds `trace_id` and `span_id` of each span that the span links to: first those that its sender chose, in its sender's order, then the link that the intake adds to a span that it moved (see "The intake").
   It is absent for a span that names none.
@@ -401,7 +406,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   At the root of the host, a caller of the host's socket states the speaker `system` too.
   The answer holds also each span of a server that counts for a connection of a path that the caller can read (see "The store").
   An answer whose path in the question holds the server's path gives it as a span of the speaker `task` at the server's path.
-  Any other answer gives it with the speaker `server`, the path that made the connection, and no facts, and never gives the server's path, also when the caller can read that path.
+  Any other answer gives it with the speaker `server`, the path that made the connection, and never gives the server's path, also when the caller can read that path.
   A trace of which the caller can read no span gives an empty list, as a trace that the service does not know does.
   A sender chooses the ids of its spans, so two paths can state one `span_id` in one trace, and so can a task and the system in one path, and an answer then holds each: a span is one by its path, its speaker and its id together.
   A reader that builds a tree keys a span by the three, and takes a parent in another path as the sender's word.
@@ -450,10 +455,17 @@ So a task that holds the name reads what it sent itself, and the root is the one
   ```
   sealab service call /telemetry/read/Follow '{"once":true,"last":20,"signals":["traces"]}'
   ```
+  The exports of a path are those that the path and the paths below it sent, and those of a server at another path that hold a call on a connection of one of them.
+  For such an export of a server, the line has in `export` a form that the service makes of the rows: the spans that count for those callers and no other, with a resource for each caller and each name by which it holds the server, which has `sealab.path` as the caller, `sealab.speaker` as `server` and that name as `service.name`.
+  Each span has what `Trace` gives of it, its facts, and the status and the bytes of its answer.
+  The line's `path` is that of the first caller.
+  A form that would make the line longer than its bound holds only the first of those spans that fit, and says no count of the others; `Trace` gives them.
+  A span that waits for the Linker's span of its connection is in no such form: a reader whose cursor passed its export before that span came does not get it, and `Usage`, `Trace` and `Calls` do.
+  Such a line has no `gone` of its own when the server's export goes.
   The answer is a stream of JSON objects, one to a line, with the content type `application/x-ndjson`.
   A line has at most 2 MiB.
-  - A line with `export` is one export: the export whole, `path`, `signal`, `at`, the time at which the service took it, and `cursor`, which continues after the line.
-    Below its resources an export is as its sender wrote it, but for the attribute `sealab.server.path` of an export of the speaker `system` (see "The intake").
+  - A line with `export` is one export: `export`, which is the export whole, or for an export of a server at another path the form above, `path`, `signal`, `at`, the time at which the service took it, and `cursor`, which continues after the line.
+    Below its resources an export that a path of the question sent is as its sender wrote it, but for the attribute `sealab.server.path` of an export of the speaker `system` (see "The intake").
     A span that a task sent can hold the attribute `sealab.trace_by`, which is the Linker's word only in an export whose resource has `sealab.speaker` as `system`.
   - A line with `gone` alone says that exports of the caller's path are no longer kept, at the place in the stream where they were: after the cursor, or between two exports that the stream gives.
     One run of lost exports is one line, and the line says no count.

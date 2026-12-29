@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,7 +18,8 @@ import (
 )
 
 // The service reads two things out of an export of traces: the spans of its
-// traces, and the facts of the model calls that the Linker wrote on its spans.
+// traces, and the facts of the model calls that the Linker and the servers
+// wrote on their spans.
 // Usage sums the calls, and Trace gives the spans.
 
 func object(v any) map[string]any {
@@ -288,10 +290,10 @@ func (sp *tracedSpan) setAnswer(kv map[string]any) {
 	v := &sp.status
 	least, most := int64(100), int64(599)
 	switch kv["key"] {
-	case "http.response.status_code":
-	case "http.request.body.size":
+	case statusFact:
+	case upFact:
 		v, least, most = &sp.up, 0, math.MaxInt64
-	case "http.response.body.size":
+	case downFact:
 		v, least, most = &sp.down, 0, math.MaxInt64
 	default:
 		return
@@ -382,6 +384,10 @@ const (
 	serverPathKey = "server.path"
 	callerNameKey = "caller.name"
 	hostNameKey   = "host.name"
+	// refusedKey holds the status of the answer to an ask that the Linker or
+	// the server refused. A span of the Linker of v0.1.0-rc.4 states no
+	// status, and is of no refusal.
+	refusedKey = "refused"
 )
 
 // connectionServiceAttr is the Linker's attribute of the name by which the
@@ -393,11 +399,15 @@ const connectionServiceAttr = "sealab.service"
 const connectionHostAttr = "sealab.host_service"
 
 // connectionFact returns the fact of an attribute of the Linker's connection:
-// otlp.ServerPathAttr, connectionServiceAttr or connectionHostAttr. It returns false for any other
-// attribute, and for a value that is no path or that the column facts cannot
-// hold.
+// otlp.ServerPathAttr, connectionServiceAttr, connectionHostAttr, or a status
+// that is not 101. It returns false for any other attribute, and for a value
+// that is no path or that the column facts cannot hold.
 func connectionFact(kv map[string]any) (service.Fact, bool) {
 	switch kv["key"] {
+	case statusFact:
+		if n, ok := number(object(kv["value"])["intValue"]); ok && n != http.StatusSwitchingProtocols {
+			return service.Fact{Key: refusedKey, Value: strconv.FormatInt(n, 10)}, true
+		}
 	case otlp.ServerPathAttr:
 		p, err := service.ParseRealmPath(text(object(kv["value"])))
 		if err == nil {

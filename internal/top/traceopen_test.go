@@ -1,6 +1,7 @@
 package top
 
 import (
+	"encoding/json"
 	"reflect"
 	"strconv"
 	"strings"
@@ -241,5 +242,22 @@ func TestAServersSpanOfAnEndedTaskIsNoLostSpan(t *testing.T) {
 	tv := &traceView{traceData: &traceData{}}
 	if r, ok := tv.roleOf(tline{s: &tspan{key: spanKey{speaker: "server"}, name: "model/Ask"}}); !ok || r != roleTool {
 		t.Errorf("the line of a server's span has the role %v, %t", r, ok)
+	}
+}
+
+// Follow of a path gives also the spans of the servers of its connections, and
+// a server chooses their ids. The view takes nothing from them: not the tool of
+// a span with the ids of one of the task's own.
+func TestTheViewTakesNoAttributesOfAServersSpan(t *testing.T) {
+	var l followLine
+	if err := json.Unmarshal([]byte(`{"path":"`+dPath+`","export":{"resourceSpans":[`+
+		`{"resource":{},"scopeSpans":[{"spans":[`+otlpSpan(traceID, sid(3), "session", strAttr(toolAttr, "Bash"))+`]}]},`+
+		`{"resource":{"attributes":[`+strAttr("sealab.speaker", "server")+`]},"scopeSpans":[{"spans":[`+otlpSpan(traceID, sid(3), "Messages", strAttr(toolAttr, "Forged"))+`]}]}]}}`), &l); err != nil {
+		t.Fatal(err)
+	}
+	infos, traces := attrsOf(l, func(string) bool { return true }, false)
+	want := spanKey{traceID, dPath, "task", sid(3)}
+	if len(infos) != 1 || infos[want].tool != "Bash" || len(traces) != 1 {
+		t.Errorf("attrsOf gives %+v and the traces %q, want the span of the task alone", infos, traces)
 	}
 }

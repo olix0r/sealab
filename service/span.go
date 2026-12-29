@@ -39,9 +39,9 @@ const (
 // the connection that the call came on. By this link alone, and not by the
 // parent of the span, the telemetry service counts the facts of the span for
 // the caller, when that connection led to the path that sent the span, and the
-// span starts within the life of the connection. It leaves the
-// span in its own trace when it holds the record of the connection as the span
-// comes, and the same rule holds.
+// span starts at or after the Linker's span of the connection. It leaves the
+// span in its own trace when it holds the Linker's span as the server's comes,
+// and the same rule holds.
 const ConnectionLinkAttr = "sealab.connection"
 
 // SpanSender sends the span of a call that the Linker does not see, so that the

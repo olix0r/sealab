@@ -529,8 +529,8 @@ func (d *traceData) finishFollow(path string, e *followState, alive bool) {
 	var lacking []spanKey
 	if d.tr != nil {
 		for _, s := range d.tr.spans {
-			// The export of a server's span is under the server's path, so
-			// the Follow of this path never gives it.
+			// The view takes no span of a server from Follow, so it waits
+			// for none.
 			if _, ok := d.attrs[s.key]; s.key.path == path && s.key.speaker != speakerServer && !ok {
 				lacking = append(lacking, s.key)
 			}
@@ -580,9 +580,17 @@ func attrsOf(l followLine, accept func(trace string) bool, keep bool) (map[spanK
 	for _, rs := range export.ResourceSpans {
 		speaker := "task"
 		for _, a := range rs.Resource.Attributes {
-			if a["key"] == "sealab.speaker" && anyValue(a["value"]) == "system" {
-				speaker = "system"
+			if a["key"] == "sealab.speaker" {
+				if v := anyValue(a["value"]); v == "system" || v == speakerServer {
+					speaker = v
+				}
 			}
+		}
+		// A server chooses the ids of its spans, and Follow of the path of a
+		// caller gives them: such a span would take the place of one of the
+		// task's own.
+		if speaker == speakerServer {
+			continue
 		}
 		for _, ss := range rs.ScopeSpans {
 			for _, sp := range ss.Spans {
