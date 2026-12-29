@@ -1894,6 +1894,7 @@ An error is a JSON object with a `code` and a `message`, sent as `application/js
 Every error of the Linker's own has this shape, but for Go's refusals that "What the Linker does" names, and so has every error of a service in the convention of sealab's own services.
 A service in another format answers with the errors of that format, and the Linker relays them unchanged.
 A client of such a service therefore sees errors in two formats on one socket: the Linker's, in this shape, and the format's own.
+In an error answer of the Linker, of package `service` and of `sealab.serve`, a `message` above 4 KiB of UTF-8 is cut at a whole character and ends with "…".
 
 | Code | HTTP status | Meaning |
 | --- | --- | --- |

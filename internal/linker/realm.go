@@ -17,7 +17,6 @@ package linker
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -628,10 +627,10 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 	case asksUpgrade(r.Header):
 		// An upgraded connection is a byte tunnel that these rules no
 		// longer govern.
-		writeError(w, http.StatusBadRequest, "invalid_argument", "a connection cannot be upgraded")
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.InvalidArgument, "a connection cannot be upgraded"))
 	case r.Method != http.MethodGet && r.Method != http.MethodPost:
 		// This refuses CONNECT in both its forms and OPTIONS *.
-		writeError(w, http.StatusBadRequest, "invalid_argument", "the method is not GET or POST")
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.InvalidArgument, "the method is not GET or POST"))
 	case r.Method == http.MethodGet && path == "/":
 		m.serveRoot(w, r)
 	case m.all && r.Method == http.MethodGet && strings.HasPrefix(path, "/@"):
@@ -640,13 +639,13 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 		// endpoint this way.
 		view, parts, ok := m.view(strings.TrimPrefix(path, "/@"))
 		if !ok {
-			writeError(w, http.StatusNotFound, "not_found", "not found")
+			sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.NotFound, "not found"))
 			return
 		}
 		*server = true
 		view.serveRead(w, r, parts)
 	case !wellFormed:
-		writeError(w, http.StatusNotFound, "not_found", "not found")
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.NotFound, "not found"))
 	default:
 		f := m.find(parts)
 		asked := strings.Join(parts[:f.used], "/")
@@ -670,18 +669,18 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 		}
 		switch {
 		case f.kind == paths.NotFound:
-			writeError(w, http.StatusNotFound, "not_found", m.notFound(path))
+			sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.NotFound, "%s", m.notFound(path)))
 		case f.h == nil || f.kind != paths.Server:
 			// A bind leads to nothing now: no service of the host has the
 			// name, or no daemon and no task serves the path. Either may come
 			// back.
-			writeError(w, http.StatusServiceUnavailable, "unavailable", f.message)
+			sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.Unavailable, "%s", f.message))
 		case r.Method == http.MethodGet && len(f.below) == 0:
 			// The description passes the check of GET /, so the two
 			// answers agree.
 			m.serveDescription(w, r, asked, asked)
 		case badEndpoint(parts, f):
-			writeError(w, http.StatusNotFound, "not_found", "not found")
+			sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.NotFound, "not found"))
 		case r.Method == http.MethodGet && served:
 			// The answer of a server is checked at each path below it too.
 			m.serveDescription(w, r, strings.Join(parts, "/"), f.target, f.below...)
@@ -747,13 +746,13 @@ func (m *Realm) serveRead(w http.ResponseWriter, r *http.Request, parts []string
 	}
 	switch {
 	case f.kind == paths.NotFound || f.kind == paths.Server && (!isToken(f.target) || badEndpoint(parts, f)):
-		writeError(w, http.StatusNotFound, "not_found", "not found")
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.NotFound, "not found"))
 	case f.kind != paths.Server || f.h == nil:
-		writeError(w, http.StatusServiceUnavailable, "unavailable", f.message)
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.Unavailable, "%s", f.message))
 	// The server's answer for what the name leads to says that the rest of
 	// the path is below a set.
 	case len(parts) > f.used && !m.answersSet(r, strings.Join(parts[:f.used], "/"), m.find(parts[:f.used]).target):
-		writeError(w, http.StatusNotFound, "not_found", "not found")
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.NotFound, "not found"))
 	default:
 		m.serveDescription(w, r, strings.Join(parts, "/"), f.target, f.below...)
 	}
@@ -882,16 +881,6 @@ func validService(s string) bool { return sealabservice.ValidServiceName(s) }
 
 // validPart reports whether s is one part of a name, such as an endpoint name.
 func validPart(s string) bool { return sealabservice.ValidNamePart(s) }
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	body, _ := json.Marshal(struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}{code, message})
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	w.Write(append(body, '\n'))
-}
 
 // statusRecorder keeps the final status and the count of the answer's bytes
 // for the log line. Unwrap lets Upstream flush through it, so that a response

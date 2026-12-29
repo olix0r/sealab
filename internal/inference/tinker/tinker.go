@@ -298,9 +298,14 @@ func stale(status int, h http.Header) bool {
 	return false
 }
 
-// writeError answers with f as {"detail":"..."}. The provider's documents give
-// no error form of its own; this one is the form of the other providers of a
-// service that have no better.
+// ErrorBody returns the body of an error as {"detail":"..."}. The provider's
+// documents give no error form of its own; this one is the form of the other
+// providers of a service that have no better.
+func ErrorBody(message string) any {
+	return map[string]string{"detail": message}
+}
+
+// writeError answers with f in the form of ErrorBody.
 func writeError(w http.ResponseWriter, f inference.Failure) int64 {
-	return inference.WriteJSON(w, f.Status, map[string]string{"detail": f.Message})
+	return inference.WriteJSON(w, f.Status, ErrorBody(f.Message))
 }

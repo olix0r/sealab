@@ -74,7 +74,7 @@ A failure inside the relay answers in the provider's error format, `{"type":"err
 | The service has `--max-calls` calls in progress, or the caller's realm path has `--max-calls-per-realm` | 429 `rate_limit_error`, with `retry-after: 1` | `true` |
 | The key file cannot be read, or its mode is wrong | 500 `api_error` | `false` |
 | The provider cannot be reached, answers 101 or a redirect, or sends more than 5 informational answers or a head above 256 KiB | 502 `api_error` | `true` |
-| The answer does not begin within 11 minutes | 504 `api_error` | `true` |
+| The answer does not begin within 11 minutes | 504 `timeout_error` | `true` |
 | The body of the call breaks off | 400 `invalid_request_error` | |
 | The answer breaks off after its status, or no byte of it arrives for 11 minutes | the connection is cut, and the answer has no end on the wire | |
 

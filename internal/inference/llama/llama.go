@@ -36,7 +36,7 @@ const endpointProse = "Passes one call to POST /v1/messages of the server, with 
 	"The service removes the headers of one hop, trailers, each header of the call whose name starts with Sealab-, and Sealab-Realm of the answer, keeps the content length of an answer that is no 2xx and sends none for a 2xx, asks the server for no encoding, and drops informational answers. " +
 	"It answers 502 for a status 101 and for every redirect. " +
 	"A failure inside the service's relay has the Messages API's error format: 429 rate_limit_error, with retry-after: 1, when the service or the caller's realm has as many calls at once as its bound allows, " +
-	"502 api_error when it cannot reach the server, or the server redirects, 504 api_error when an answer does not begin within 11 minutes, and 400 invalid_request_error when the body of the call breaks off. " +
+	"502 api_error when it cannot reach the server, or the server redirects, 504 timeout_error when an answer does not begin within 11 minutes, and 400 invalid_request_error when the body of the call breaks off. " +
 	"A call that the service refuses before its relay, for its scope, its method or its path, gets sealab's own error form. " +
 	"An answer that breaks off after its status ends without its end on the wire, and a client treats it as failed."
 

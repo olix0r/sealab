@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -96,9 +97,11 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		var e service.Error
+		err = json.NewDecoder(resp.Body).Decode(&e)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("GET /v1/traces: the status is %d, want 404", resp.StatusCode)
+		if resp.StatusCode != http.StatusNotFound || err != nil || e.Code != service.NotFound || !strings.Contains(e.Message, "POST /v1/traces") {
+			t.Errorf("GET /v1/traces: %d %q %v, want sealab's not_found", resp.StatusCode, e.Error(), err)
 		}
 	})
 	if err != nil || status != 3 {

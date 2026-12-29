@@ -39,7 +39,7 @@ func WriteFrame(w io.Writer, kind byte, payload []byte) error {
 // WriteErrorFrame writes an error frame whose payload is the JSON that
 // WriteError writes for err.
 func WriteErrorFrame(w io.Writer, err error) error {
-	_, body := encodeError(err)
+	_, body := EncodeError(err)
 	return WriteFrame(w, FrameError, body)
 }
 

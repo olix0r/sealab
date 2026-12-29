@@ -71,13 +71,13 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var fetches sync.WaitGroup
 	if !m.place(ctx) {
-		writeError(w, http.StatusServiceUnavailable, service.Unavailable, "the realm is answering other requests for descriptions")
+		service.WriteError(w, service.Errorf(service.Unavailable, "the realm is answering other requests for descriptions"))
 		return
 	}
 	defer m.free(&fetches)
 	names, held, err := m.holds()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, service.Unavailable, err.Error())
+		service.WriteError(w, service.Errorf(service.Unavailable, "%s", err.Error()))
 		return
 	}
 	cut := false
@@ -101,7 +101,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 	var volumes []volumeEntry
 	if m.volumes != nil {
 		if volumes, err = m.volumes(ctx); err != nil {
-			writeError(w, http.StatusServiceUnavailable, service.Unavailable, "the host's volumes cannot be listed now")
+			service.WriteError(w, service.Errorf(service.Unavailable, "the host's volumes cannot be listed now"))
 			return
 		}
 	}
@@ -116,7 +116,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		Devices  []deviceEntry     `json:"devices,omitempty"`
 		Tethers  []tetherEntry     `json:"tethers,omitempty"`
 	}{about, self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held), shownTethers(held.tethers)}); err != nil {
-		writeError(w, http.StatusInternalServerError, service.Internal, "the realm cannot be described")
+		service.WriteError(w, service.Errorf(service.Internal, "the realm cannot be described"))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -142,7 +142,7 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, t
 	defer cancel()
 	var fetches sync.WaitGroup
 	if !m.place(ctx) {
-		writeError(w, http.StatusServiceUnavailable, service.Unavailable, "the realm is answering other requests for descriptions")
+		service.WriteError(w, service.Errorf(service.Unavailable, "the realm is answering other requests for descriptions"))
 		return
 	}
 	defer m.free(&fetches)
@@ -159,7 +159,7 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, t
 		return
 	}
 	if d.failure != "" {
-		writeError(w, http.StatusServiceUnavailable, service.Unavailable, d.failure)
+		service.WriteError(w, service.Errorf(service.Unavailable, "%s", d.failure))
 		return
 	}
 	if d.set != nil {

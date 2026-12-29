@@ -299,24 +299,36 @@ type apiError struct {
 	} `json:"error"`
 }
 
-// errorType is the provider's type of an error of the status.
+// errorType is the provider's type of an error of the status. A 4xx other than
+// a 429 is invalid_request_error, also a 401. The choice follows what the
+// provider's API is understood to answer, and no document that the repository
+// holds gives it.
 func errorType(status int) string {
-	switch status {
-	case http.StatusBadRequest, http.StatusUnauthorized:
-		return "invalid_request_error"
-	case http.StatusTooManyRequests:
+	switch {
+	case status == http.StatusTooManyRequests:
 		return "rate_limit_error"
+	case status >= 500:
+		return "server_error"
 	}
-	return "server_error"
+	return "invalid_request_error"
+}
+
+// ErrorBody returns the body of an error in the provider's format. An empty
+// code is null.
+func ErrorBody(status int, code, message string) any {
+	var e apiError
+	e.Error.Message = message
+	e.Error.Type = errorType(status)
+	if code != "" {
+		e.Error.Code = &code
+	}
+	return e
 }
 
 // writeError answers with f in the provider's format. Codex does not read
 // x-should-retry, so the answer carries none: it decides by the status.
 func writeError(w http.ResponseWriter, f inference.Failure) int64 {
-	var e apiError
-	e.Error.Message = f.Message
-	e.Error.Type = errorType(f.Status)
-	return inference.WriteJSON(w, f.Status, e)
+	return inference.WriteJSON(w, f.Status, ErrorBody(f.Status, "", f.Message))
 }
 
 // accountHeaders are the headers by which a caller selects the account that a

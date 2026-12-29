@@ -216,7 +216,7 @@ func (m *Realm) serveSet(w http.ResponseWriter, r *http.Request, s lister, key s
 	defer cancel()
 	var fetches sync.WaitGroup
 	if !m.place(ctx) {
-		writeError(w, http.StatusServiceUnavailable, service.Unavailable, "the realm is answering other requests for descriptions")
+		service.WriteError(w, service.Errorf(service.Unavailable, "the realm is answering other requests for descriptions"))
 		return
 	}
 	defer m.free(&fetches)

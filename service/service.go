@@ -79,7 +79,7 @@ func Errorf(code, format string, args ...any) error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// maxMessage bounds the message of an error that WriteError writes, in bytes.
+// maxMessage bounds the message of an error that EncodeError encodes, in bytes.
 // A message may quote a part of the body, and JSON can make each byte of it
 // six, so an error of a body of 1 MiB would pass the 1 MiB that a client
 // reads of one answer. With the bound, an error is at most a few tens of KiB.
@@ -90,15 +90,17 @@ const maxMessage = 4 << 10
 // client by accident. A message above maxMessage bytes is cut, at a whole
 // character, and ends with "…".
 func WriteError(w http.ResponseWriter, err error) {
-	status, body := encodeError(err)
+	status, body := EncodeError(err)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	w.Write(append(body, '\n'))
 }
 
-// encodeError returns the status and the JSON of the error that a client sees
-// for err, as WriteError and WriteErrorFrame both send it.
-func encodeError(err error) (status int, body []byte) {
+// EncodeError returns the status and the JSON of the error that a client sees
+// for err, as WriteError and WriteErrorFrame both send it: with no newline at
+// its end, and with the message cut as WriteError cuts it. It serves a writer
+// that has no http.ResponseWriter, such as one of a raw connection.
+func EncodeError(err error) (status int, body []byte) {
 	var e *Error
 	if !errors.As(err, &e) {
 		e = &Error{Code: Internal, Message: "the service failed"}

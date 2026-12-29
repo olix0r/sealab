@@ -304,3 +304,10 @@ func TestGETBelowAServedNameIsARequestOfTheLinker(t *testing.T) {
 		t.Errorf("the server was asked %v with the query %q", calls, query.Load())
 	}
 }
+
+// writeError answers as a server of a test does, with any status and code.
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `{"code":%q,"message":%q}`+"\n", code, message)
+}

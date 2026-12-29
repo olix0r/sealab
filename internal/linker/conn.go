@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // DefaultMaxConnections is the default bound on the open connections to one
@@ -290,11 +292,13 @@ func appendFrame(b []byte, typ, flags byte, stream uint32, payload []byte) []byt
 // newline: sealab's own form, docs/realm-contract.md, "Errors", or the form of
 // the listener's clients.
 func (l *boundListener) refusalBody(message string) string {
+	var b []byte
 	if l.failure != nil {
-		b, _ := json.Marshal(l.failure(http.StatusServiceUnavailable, "unavailable", message))
-		return string(b) + "\n"
+		b, _ = json.Marshal(l.failure(http.StatusServiceUnavailable, service.Unavailable, message))
+	} else {
+		_, b = service.EncodeError(&service.Error{Code: service.Unavailable, Message: message})
 	}
-	return fmt.Sprintf(`{"code":"unavailable","message":%q}`+"\n", message)
+	return string(b) + "\n"
 }
 
 // errStill is the cause of the end of a context of a connection that was

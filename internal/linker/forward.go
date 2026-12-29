@@ -98,7 +98,7 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if body != nil && body.stop() && r.ProtoMajor == 1 {
 			w.Header().Set("Connection", "close")
 		}
-		writeError(w, http.StatusServiceUnavailable, "unavailable", message)
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.Unavailable, "%s", message))
 	}
 	var conn net.Conn
 	// written is closed when the writer of the request returns.

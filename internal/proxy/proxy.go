@@ -41,6 +41,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
+	"tangled.org/olix0r.net/sealab/internal/inference/openai"
 	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/paths"
@@ -97,7 +98,9 @@ type Kind struct {
 	Connections int
 	// Failure is the body of an error in the provider's own error format,
 	// for a status, a code and one message. The code is sealab's own, or the
-	// proxy's: a form that has no member for it leaves it out.
+	// proxy's: a form that has no member for it leaves it out. Nil is for
+	// the address of OTLP, which has no provider: its listener then refuses
+	// in sealab's own form.
 	Failure func(status int, code, message string) any
 	// Handler is the provider's own handler of its wire. It maps the
 	// provider's calls to calls of the realm's name service on the realm
@@ -168,12 +171,10 @@ var Kinds = []Kind{{
 	Failure:        anthropicFailure,
 	Handler:        relayHandler,
 }, {
-	// No package of the repository holds the service of this protocol on this
-	// base, so the entry holds the strings. The client speaks to no unix
-	// socket, so the address is a port of the loopback, which is the
-	// task's own.
+	// The client speaks to no unix socket, so the address is a port of the
+	// loopback, which is the task's own.
 	Name:           "openai",
-	Protocol:       "openai.com/responses/v1",
+	Protocol:       openai.Protocol,
 	DefaultService: "openai",
 	Network:        "tcp",
 	Address:        "127.0.0.1:11811",
@@ -383,16 +384,13 @@ func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 // anthropicFailure is the body of an error in Anthropic's format. It has no
 // member for the code.
 func anthropicFailure(status int, _, message string) any {
-	return map[string]any{
-		"type":  "error",
-		"error": map[string]string{"type": anthropicErrorType(status), "message": message},
-	}
+	return anthropic.ErrorBody(status, message)
 }
 
 // tinkerFailure is the body of an error in the form of the Tinker service's own
 // failures. It has no member for the code.
 func tinkerFailure(_ int, _, message string) any {
-	return map[string]string{"detail": message}
+	return tinker.ErrorBody(message)
 }
 
 // googleFailure is the body of an error in Google's format. It has no member
@@ -403,43 +401,7 @@ func googleFailure(status int, _, message string) any {
 
 // openAIFailure is the body of an error in OpenAI's format, with the code.
 func openAIFailure(status int, code, message string) any {
-	return map[string]any{"error": map[string]any{
-		"message": message, "type": openAIErrorType(status), "param": nil, "code": code,
-	}}
-}
-
-// openAIErrorType is the type of OpenAI's error for a status.
-func openAIErrorType(status int) string {
-	switch {
-	case status == http.StatusUnauthorized:
-		return "authentication_error"
-	case status == http.StatusForbidden:
-		return "permission_error"
-	case status == http.StatusTooManyRequests:
-		return "rate_limit_error"
-	case status >= 500:
-		return "server_error"
-	}
-	return "invalid_request_error"
-}
-
-// anthropicErrorType is the type of the provider's error for a status.
-func anthropicErrorType(status int) string {
-	switch status {
-	case http.StatusBadRequest:
-		return "invalid_request_error"
-	case http.StatusUnauthorized:
-		return "authentication_error"
-	case http.StatusForbidden:
-		return "permission_error"
-	case http.StatusNotFound:
-		return "not_found_error"
-	case http.StatusRequestEntityTooLarge:
-		return "request_too_large"
-	case http.StatusTooManyRequests:
-		return "rate_limit_error"
-	}
-	return "api_error"
+	return openai.ErrorBody(status, code, message)
 }
 
 // maxSealabError is the most of an error answer that the proxy holds back,
@@ -1036,7 +998,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 		ln, err := net.Listen("tcp", cmp.Or(c.otlpAddress, OTLPAddress))
 		switch {
 		case err == nil:
-			srv := serve(ln, Kind{Failure: otlpFailure}, otlpHandler(c.Socket, name), linker.StillTimeout)
+			srv := serve(ln, Kind{}, otlpHandler(c.Socket, name), linker.StillTimeout)
 			defer srv.Close()
 		case errors.Is(err, syscall.EADDRINUSE):
 			// Another program of the container holds the address, such
@@ -1121,8 +1083,8 @@ func otlpHandler(socket, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		endpoint, ok := otlp.Endpoint(r.URL.Path)
 		if !ok || r.Method != http.MethodPost || r.URL.RawPath != "" {
-			Kind{Failure: otlpFailure}.Error(w, http.StatusNotFound, "not_found",
-				Name+" serves OTLP over HTTP for the name "+name+": POST /v1/traces, /v1/metrics and /v1/logs and nothing else")
+			service.WriteError(w, service.Errorf(service.NotFound,
+				"%s serves OTLP over HTTP for the name %s: POST /v1/traces, /v1/metrics and /v1/logs and nothing else", Name, name))
 			return
 		}
 		out := r.Clone(r.Context())
@@ -1131,12 +1093,6 @@ func otlpHandler(socket, name string) http.Handler {
 		out.Header.Del(service.ScopeHeader)
 		relay.ServeHTTP(w, out)
 	})
-}
-
-// otlpFailure is the body of an error of the address of OTLP: the code and
-// the message, as a service of sealab's gives them.
-func otlpFailure(_ int, code, message string) any {
-	return map[string]string{"code": code, "message": message}
 }
 
 // discover reads what the realm holds, as holds does, and ends at once when a

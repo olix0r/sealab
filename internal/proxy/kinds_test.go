@@ -104,9 +104,9 @@ type kindCase struct {
 
 var kindCases = []kindCase{
 	{"anthropic", "/v1/messages", "/anthropic/Messages", readAnthropic,
-		map[int]string{404: "not_found_error", 503: "api_error", 403: "permission_error", 500: "api_error", 502: "api_error", 409: "api_error"}, "not_found_error", false},
+		map[int]string{404: "not_found_error", 503: "api_error", 403: "permission_error", 500: "api_error", 502: "api_error", 409: "conflict_error", 504: "timeout_error", 401: "authentication_error", 413: "request_too_large", 429: "rate_limit_error"}, "not_found_error", false},
 	{"openai", "/v1/responses", "/openai/Responses", readOpenAI,
-		map[int]string{404: "invalid_request_error", 503: "server_error", 403: "permission_error", 401: "authentication_error", 429: "rate_limit_error", 500: "server_error", 502: "server_error", 409: "invalid_request_error"}, "invalid_request_error", true},
+		map[int]string{404: "invalid_request_error", 503: "server_error", 403: "invalid_request_error", 401: "invalid_request_error", 429: "rate_limit_error", 500: "server_error", 502: "server_error", 409: "invalid_request_error"}, "invalid_request_error", true},
 	{"antigravity", "/v1internal:loadCodeAssist", "/antigravity/LoadCodeAssist", readGoogle,
 		map[int]string{404: "NOT_FOUND", 503: "UNAVAILABLE", 403: "PERMISSION_DENIED", 401: "UNAUTHENTICATED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 502: "UNAVAILABLE", 409: "ABORTED"}, "NOT_FOUND", false},
 	{"tinker", "/api/v1/client/config", "/tinker/ClientConfig", readTinker,
@@ -244,7 +244,7 @@ func mustRequest(method, url string) *http.Request {
 func TestEachKindGivesAnErrorOfSealabsOwnInItsForm(t *testing.T) {
 	for _, c := range kindCases {
 		for status, wantType := range c.types {
-			code := map[int]string{404: "not_found", 503: "unavailable", 403: "permission_denied", 401: "unauthenticated", 429: "resource_exhausted", 500: "internal", 502: "bad_gateway", 409: "aborted"}[status]
+			code := map[int]string{404: "not_found", 503: "unavailable", 403: "permission_denied", 401: "unauthenticated", 429: "resource_exhausted", 500: "internal", 502: "bad_gateway", 409: "aborted", 413: "too_large", 504: "timeout"}[status]
 			t.Run(fmt.Sprintf("%s %d", c.name, status), func(t *testing.T) {
 				rl := &realm{answer: func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")

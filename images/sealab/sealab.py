@@ -99,6 +99,11 @@ _STATUS = {
     "unknown": 500,
 }
 
+# The most bytes of UTF-8 of the message of an error that serve writes, as
+# maxMessage of the package service bounds those of Go: a longer message is cut
+# at a whole character and ends with an ellipsis.
+_MAX_MESSAGE = 4 << 10
+
 
 class Error(Exception):
     """An error of a call. status is None when no whole answer came."""
@@ -673,6 +678,13 @@ def _refusal(code, message):
     # No endpoint can state unknown, so serve gives it only as internal.
     if code not in _STATUS or code == "unknown":
         code = "internal"
+    raw = str(message).encode("utf-8", "surrogatepass")
+    if len(raw) > _MAX_MESSAGE:
+        cut = _MAX_MESSAGE
+        # A byte of the form 10xxxxxx continues a character.
+        while cut > 0 and raw[cut] & 0xC0 == 0x80:
+            cut -= 1
+        message = raw[:cut].decode("utf-8", "surrogatepass") + "\u2026"
     return _STATUS[code], json.dumps({"code": code, "message": message}).encode()
 
 

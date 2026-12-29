@@ -131,7 +131,7 @@ const endpointProse = "Passes one call to the provider's POST /v1/messages, with
 	"It answers 502 for a status 101 and for every redirect. " +
 	"A failure inside the service's relay has the provider's error format: 429 rate_limit_error, with retry-after: 1, when the service or the caller's realm has as many calls at once as its bound allows, " +
 	"500 api_error when the service cannot read its key or does not know the kind of its key, " +
-	"502 api_error when it cannot reach the provider or the provider redirects, and 504 api_error when an answer does not begin within 11 minutes, and 400 invalid_request_error when the body of the call breaks off. " +
+	"502 api_error when it cannot reach the provider or the provider redirects, and 504 timeout_error when an answer does not begin within 11 minutes, and 400 invalid_request_error when the body of the call breaks off. " +
 	"A call that the service refuses before its relay, for its scope, its method or its path, gets sealab's own error form. " +
 	"An answer that breaks off after its status ends without its end on the wire, and a client treats it as failed."
 
@@ -210,29 +210,52 @@ type apiError struct {
 	} `json:"error"`
 }
 
-// errorType is the provider's type of an error of the status.
+// errorType is the provider's type of an error of the status, as the
+// provider's table of errors gives it. A status that the table does not hold is
+// api_error.
 func errorType(status int) string {
 	switch status {
 	case http.StatusBadRequest:
 		return "invalid_request_error"
+	case http.StatusUnauthorized:
+		return "authentication_error"
+	case http.StatusPaymentRequired:
+		return "billing_error"
+	case http.StatusForbidden:
+		return "permission_error"
+	case http.StatusNotFound:
+		return "not_found_error"
+	case http.StatusConflict:
+		return "conflict_error"
+	case http.StatusRequestEntityTooLarge:
+		return "request_too_large"
 	case http.StatusTooManyRequests:
 		return "rate_limit_error"
+	case http.StatusGatewayTimeout:
+		return "timeout_error"
+	case 529:
+		return "overloaded_error"
 	}
 	return "api_error"
+}
+
+// ErrorBody returns the body of an error in the provider's format.
+func ErrorBody(status int, message string) any {
+	var e apiError
+	e.Type = "error"
+	e.Error.Type = errorType(status)
+	e.Error.Message = message
+	return e
 }
 
 // writeError answers with f in the provider's format. The provider's clients
 // read x-should-retry to decide whether to try again.
 func writeError(w http.ResponseWriter, f inference.Failure) int64 {
-	var e apiError
-	e.Type = "error"
-	e.Error.Type = errorType(f.Status)
-	e.Error.Message = f.Message
 	switch f.Retry {
 	case inference.RetryLater:
 		w.Header().Set("X-Should-Retry", "true")
 	case inference.RetryNever:
 		w.Header().Set("X-Should-Retry", "false")
 	}
-	return inference.WriteJSON(w, f.Status, e)
+	return inference.WriteJSON(w, f.Status, ErrorBody(f.Status, f.Message))
 }

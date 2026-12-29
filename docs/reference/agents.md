@@ -186,6 +186,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.
   This holds for any method, but only on the name and on an endpoint that the service has.
 - A function that raises `sealab.Error(code, message)` answers that code and message with the status of "Errors", except that a code outside the table of "Errors", and `unknown`, answer `internal`, because the contract gives `unknown` only to an endpoint that states it.
+  A message above 4 KiB of UTF-8 is cut at a whole character and ends with "…".
   Any other exception, and an answer that is not a `dict`, gets `internal` with the message `the endpoint failed`.
   The traceback goes to standard error, and not to the caller.
 - Each call runs in its own thread, so calls run at once.
@@ -827,7 +828,7 @@ A kind whose client sends no warm-up has none.
 
 The harness expects the provider's error format, and reads sealab's `{"code","message"}` as a wrong model.
 When the realm socket answers a model call with an error of sealab's own, the proxy gives the client an error in the provider's format with the same status, such as `not_found_error` for a 404 and `api_error` for a 503 for `anthropic`.
-For `openai`, the error has the form `{"error":{"message":…,"type":…,"param":null,"code":…}}`, with sealab's code as `code`, and the type by the status: `authentication_error` for 401, `permission_error` for 403, `rate_limit_error` for 429, `server_error` for 500 and above, and `invalid_request_error` for any other.
+For `openai`, the error has the form `{"error":{"message":…,"type":…,"param":null,"code":…}}`, with sealab's code as `code`, and the type by the status: `rate_limit_error` for 429, `server_error` for 500 and above, and `invalid_request_error` for any other, also a 401.
 For `antigravity`, the error has Google's form `{"error":{"code":…,"message":…,"status":…}}`, where `code` is the HTTP status, and `status` is its canonical status, such as `NOT_FOUND` for 404, `UNAVAILABLE` for 503 and `RESOURCE_EXHAUSTED` for 429.
 That form has no member for sealab's code.
 For `tinker`, the error has the form `{"detail":…}` of the Tinker service's own failures, with the message alone: that form has no member for sealab's code or for a type.

@@ -212,7 +212,7 @@ func countedCaller(holder, from *child) string {
 func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	release, ok := s.l.takeServeCall(s.key, s.caller)
 	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "too many calls are open into this name")
+		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.Unavailable, "too many calls are open into this name"))
 		return
 	}
 	defer release()

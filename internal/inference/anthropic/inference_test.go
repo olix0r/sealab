@@ -667,7 +667,7 @@ func TestAnAnswerThatIsLateToBeginGetsAGatewayTimeout(t *testing.T) {
 	resp := in.call(t, context.Background(), nil, strings.NewReader("{}"))
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 504 || !strings.Contains(string(b), `"api_error"`) {
+	if resp.StatusCode != 504 || !strings.Contains(string(b), `"timeout_error"`) {
 		t.Fatalf("the answer is %d %s", resp.StatusCode, b)
 	}
 }

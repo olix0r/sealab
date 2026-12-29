@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: one writer of sealab's errors
+
+### New
+
+Changed: the message of an error `{"code","message"}` that the Linker or a server of `sealab.serve` answers with is at most 4 KiB of UTF-8 and then "…", as that of package `service` is: a longer message is cut at a whole character.
+Changed: a provider's error that sealab makes has one type for each status, from an inference service and from the proxy of a task.
+An inference service of `anthropic` or `llama` answers 504 with the type `timeout_error`, not `api_error`.
+
+### Do
+
+Install the Linker of this version, and restart it.
+Build each inference service of `anthropic` and `llama` again with this version, and start it.
+A server of `sealab.serve` takes the change from an image of this version.
+
 ## 2026-12-29: the Linker routes each request of a task again
 
 ### New
