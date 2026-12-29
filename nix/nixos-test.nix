@@ -652,7 +652,7 @@ pkgs.testers.runNixOSTest {
     with subtest("a fragment gives its service a tether when the description has sealab-tether"):
         # Each of the three daemons has the tether of its own realm alone.
         # `svc` was there before, for the git service, which keeps its network.
-        rules = {"openai": "out tcp to host:18080", "antigravity": "out tcp to host:18080", "antigravity-login": "out tls to oauth2.googleapis.com:443"}
+        rules = {"openai": "out tcp to host:18080", "antigravity": "out tcp to host:18080", "antigravity-login": "out tcp to oauth2.googleapis.com:443"}
         for name, text in rules.items():
             realm = json.loads(system.succeed(sealab + f"sealab realm show svc/{name} --json'"))
             assert realm["tethers"] == [{"name": f"/net/{name}", "text": text}], realm

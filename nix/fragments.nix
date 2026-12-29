@@ -343,7 +343,7 @@ in
       outLogin = outward {
         inherit lib;
         name = "${name}-login";
-        rules = "out tls to oauth2.googleapis.com:443";
+        rules = "out tcp to oauth2.googleapis.com:443";
       };
     in
     {

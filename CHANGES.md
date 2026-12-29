@@ -10,6 +10,21 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: the login of the Nix fragment `antigravity` renews again
+
+### New
+
+The realm `svc/NAME-login` of the fragment `antigravity` has the tether rule `out tcp to oauth2.googleapis.com:443`, in place of `out tls to oauth2.googleapis.com:443`.
+agy sends the TLS extension `encrypted_client_hello`, and a `tls` rule that states a name refuses a hello with it.
+So from v0.1.0-rc.1 to v0.1.0-rc.4 each renewal failed, and the service `antigravity` answered 401 about an hour after the last login.
+The `tcp` rule checks the address of the name alone.
+
+### Do
+
+Switch to this version.
+The next renewal, within two minutes, renews a login that Google still takes.
+If `sealab task list --realm svc/NAME-login` still shows each run failed, make a new login with `sealab-agy-login`, as `docs/reference/install.md`, "A fragment", says.
+
 ## 2026-12-29: `host unit --calls` and other leftovers are gone
 
 ### New
