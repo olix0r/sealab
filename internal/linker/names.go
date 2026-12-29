@@ -305,6 +305,9 @@ func (b *boundNames) unmarshal(data []byte, check func(side string, right bool) 
 			if err := check(name, false); err != nil {
 				return err
 			}
+			if err := check(name, true); err != nil {
+				return err
+			}
 			key := keyOf(name)
 			if _, twice := out[key]; twice {
 				return fmt.Errorf("services names %q twice", name)

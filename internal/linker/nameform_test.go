@@ -40,6 +40,10 @@ func TestTheLinkerRefusesARightSideThatIsNoPath(t *testing.T) {
 			{realmSvc + "/New", `{"name":"c","bind":{"/x":%q}}`},
 			{realmSvc + "/Bind", `{"realm":"a","bind":{"/x":%q}}`},
 			{realmSvc + "/Bind", `{"bind":{"/x":%q}}`},
+			// A list gives each entry as the right side too.
+			{realmSvc + "/New", `{"name":"c","bind":[%q]}`},
+			{realmSvc + "/Bind", `{"realm":"a","bind":[%q]}`},
+			{realmSvc + "/Bind", `{"bind":[%q]}`},
 		} {
 			body := fmt.Sprintf(c.body, side)
 			a := mustCall(t, root, "POST", c.path, body)

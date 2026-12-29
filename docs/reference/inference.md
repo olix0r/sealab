@@ -650,8 +650,8 @@ sealab task run -i --realm R tinker -- python3 - < program.py
 ```
 
 The entry point is `sealab-proxy --` with no `--require tinker`.
-In a realm without the service `tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no line that names the missing bind.
-The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with that name.
+In a realm that holds no service at `/model/tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no line that names the missing bind.
+The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with a line that names `/model/tinker`.
 
 The image is 1.2 GB, mostly torch.
 
