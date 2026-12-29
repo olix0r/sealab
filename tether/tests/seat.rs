@@ -19,6 +19,7 @@ use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::thread::JoinHandleExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -1260,7 +1261,7 @@ fn a_task_that_closes_both_streams_keeps_the_connection() {
     assert_eq!(ends, [(1, vec![]), (2, vec![])]);
     let wait = Some(Duration::from_millis(500));
     linker.0.set_read_timeout(wait).unwrap();
-    let none = linker.0.read(&mut [0]).unwrap_err();
+    let none = uninterrupted(|| linker.0.read(&mut [0])).unwrap_err();
     assert_eq!(none.kind(), io::ErrorKind::WouldBlock);
     linker.0.set_read_timeout(Some(WAIT)).unwrap();
     File::create(test.path("go")).unwrap();
@@ -1470,7 +1471,8 @@ impl Records {
 
     /// The connection of the tether to `listener`.
     fn accept(listener: &socket2::Socket) -> Records {
-        Records::greet(listener.accept().expect("the tether did not connect").0)
+        let accepted = uninterrupted(|| listener.accept());
+        Records::greet(accepted.expect("the tether did not connect").0)
     }
 
     /// Connects to the control socket of the tether, as a later Linker does.
@@ -1561,9 +1563,13 @@ fn first_record(socket: i32) -> (Vec<u8>, Vec<OwnedFd>) {
     message.msg_iovlen = 1;
     message.msg_control = control.as_mut_ptr().cast();
     message.msg_controllen = std::mem::size_of_val(&control) as _;
-    // SAFETY: `message` points at `iov` and `control`, which outlive the call.
-    let length = unsafe { libc::recvmsg(socket, &mut message, libc::MSG_CMSG_CLOEXEC) };
-    assert!(length > 0, "no record: {}", io::Error::last_os_error());
+    let got = uninterrupted(|| {
+        // SAFETY: `message` points at `iov` and `control`, which outlive the call.
+        let length = unsafe { libc::recvmsg(socket, &mut message, libc::MSG_CMSG_CLOEXEC) };
+        usize::try_from(length).map_err(|_| io::Error::last_os_error())
+    });
+    let length = got.expect("no record");
+    assert!(length > 0, "no record: the end of the connection");
     let mut passed = Vec::new();
     // SAFETY: as in `datagram`.
     unsafe {
@@ -1573,7 +1579,7 @@ fn first_record(socket: i32) -> (Vec<u8>, Vec<OwnedFd>) {
             passed.push(OwnedFd::from_raw_fd(data.read_unaligned()));
         }
     }
-    (bytes[..length as usize].to_vec(), passed)
+    (bytes[..length].to_vec(), passed)
 }
 
 fn send_with(socket: i32, bytes: &[u8], fd: i32) {
@@ -1654,8 +1660,70 @@ fn read_exact(stream: &mut UnixStream, text: &[u8]) {
     assert_eq!(got, text);
 }
 
+/// Calls again while a signal interrupts. The kernel does not restart a socket
+/// call that has a timeout. A `SIGCHLD` interrupts one when the main thread of
+/// the test binary blocks it at that moment, because the signal then stays
+/// pending, though nothing handles it.
+fn uninterrupted<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    loop {
+        match call() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            done => return done,
+        }
+    }
+}
+
 fn read_end(stream: &mut UnixStream) {
-    assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0, "no end of the stream");
+    let got = uninterrupted(|| stream.read(&mut [0; 1]));
+    assert_eq!(got.unwrap(), 0, "no end of the stream");
+}
+
+/// Runs `wait` in a thread that a signal interrupts many times, and then does
+/// `end`, which ends the wait.
+fn interrupted<T: Send + 'static>(
+    wait: impl FnOnce() -> T + Send + 'static,
+    end: impl FnOnce(),
+) -> T {
+    extern "C" fn taken(_: libc::c_int) {}
+    let handler = taken as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    // SAFETY: the handler does nothing.
+    assert_ne!(
+        unsafe { libc::signal(libc::SIGUSR1, handler) },
+        libc::SIG_ERR
+    );
+    let waiter = std::thread::spawn(wait);
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(2));
+        // SAFETY: the thread is not joined, so its handle names it.
+        unsafe { libc::pthread_kill(waiter.as_pthread_t(), libc::SIGUSR1) };
+    }
+    end();
+    waiter.join().expect("the wait did not go on")
+}
+
+/// A signal that interrupts a socket call with a timeout makes the call fail.
+#[test]
+fn a_bounded_wait_on_a_socket_goes_on_after_a_signal() {
+    let (mut stream, peer) = UnixStream::pair().unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    interrupted(move || read_end(&mut stream), || drop(peer));
+
+    let test = Test::new("signal");
+    let listener = Records::listen(&test);
+    let path = socket2::SockAddr::unix(test.path("linker.sock")).unwrap();
+    let other = record_socket();
+    let linker = interrupted(
+        move || Records::accept(&listener),
+        || other.connect(&path).unwrap(),
+    );
+    let record = interrupted(
+        move || first_record(linker.0.as_raw_fd()).0,
+        || {
+            other.send(&[9]).unwrap();
+        },
+    );
+    // The greeting of `accept` waits at `other`, and `linker` gets this.
+    assert_eq!(record, [9]);
 }
 
 #[test]
@@ -1855,19 +1923,20 @@ fn a_tether_takes_no_socket_from_a_linker_of_another_version() {
     let test = Test::new("calls-version");
     let listener = Records::listen(&test);
     let seat = test.seat_with_calls();
-    let (other, _) = listener.accept().expect("the tether did not connect");
+    let accepted = uninterrupted(|| listener.accept());
+    let (other, _) = accepted.expect("the tether did not connect");
     other.set_read_timeout(Some(WAIT)).unwrap();
     other.send(&[1, 0, 0, 0, 2]).unwrap();
     // It says its own version, asks for nothing, and ends the connection.
     let mut buf = [0u8; 8];
-    let said = (&other).read(&mut buf).unwrap();
+    let said = uninterrupted(|| (&other).read(&mut buf)).unwrap();
     assert_eq!(
         buf[..said],
         [6, 0, 0, 0, 1],
         "the tether said {:?}",
         &buf[..said]
     );
-    let ended = (&other).read(&mut buf).unwrap();
+    let ended = uninterrupted(|| (&other).read(&mut buf)).unwrap();
     assert_eq!(ended, 0, "the tether said {:?}", &buf[..ended]);
     drop(listener);
     let linker = Records::connect(&test);
@@ -2071,8 +2140,11 @@ fn a_handed_caller_gets_both_streams_and_then_the_status() {
 #[test]
 fn a_stop_says_stopped_in_the_status_of_a_handed_caller() {
     let test = Test::new("handed-stop");
-    let task = "trap 'kill $!; exit 0' TERM; echo up; sleep 120 & wait";
-    let (seat, _linker, mut caller) = test.handed(task, &[]);
+    // The script starts nothing in the background. A shell can lose a signal
+    // that it sends to a new child, and that child then holds both pipes, so
+    // the tether fails the run with no status.
+    let task = format!("trap 'exit 0' TERM; echo up; {GO}");
+    let (seat, _linker, mut caller) = test.handed(&task, &[]);
     seat.started(&test);
     assert_eq!(caller.frame(), Some((1, b"up\n".to_vec())));
     // SAFETY: the call takes integers alone.
