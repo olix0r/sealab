@@ -410,8 +410,9 @@ def stream(name, endpoint, body):
     exception has seen the whole answer.
 
     The connection closes when the generator ends, when it is closed, and when
-    the caller leaves the loop by an exception. A program that keeps the
-    generator and leaves the loop with break closes it with .close().
+    the caller leaves the loop by an exception. Switched, a connection whose
+    answer was read whole stays open for the next call of NAME. A program that
+    keeps the generator and leaves the loop with break closes it with .close().
     """
     below, target = _route(name, endpoint)
     path = (target or "") + below
@@ -489,8 +490,9 @@ class span:
     At its end the span sends itself as OTLP to 127.0.0.1:4318, which the
     proxy of a task relays to the realm's telemetry service; the span of a
     delivered call goes to /telemetry/write (serve). The send is best
-    effort: it waits at most _OTLP_TIMEOUT seconds in all, and no error of it
-    reaches the caller. A span object is entered once.
+    effort, and no error of it reaches the caller. It waits at most
+    _OTLP_TIMEOUT seconds in all, and for the span of a delivered call at most
+    that long for each step. A span object is entered once.
 
     s.set(KEY, VALUE) states an attribute of the span, between the entry and
     the end. The attributes are the program's word, and the operator reads
@@ -951,8 +953,10 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
     a task serves. GET of /NAME gives the description. A path below an
     endpoint that takes a rest goes to it, and rest() gives what follows its
-    part. Each call runs in its own thread, in a span named for the
-    endpoint, a child of the trace context of the header traceparent.
+    part. Each call runs in a span named for the endpoint, a child of the
+    trace context of the header traceparent, and of the trace of CONNECT when a
+    delivered call has no such header. With the switch off, each connection
+    runs in its own thread too.
 
     A function that raises Error answers that error, but the code unknown and
     any code outside the table of "Errors" answer internal. Any other exception
@@ -1040,8 +1044,13 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
 
         def _below(self):
             """Put the name and the rest of a delivered connection before the
-            path, and give True."""
+            path, and give True. Answer not_found and give False for a path that
+            does not start with "/": joined to the rest, it would name a sibling
+            of what the rest leads to."""
             if self.record is not None:
+                if not self.path.startswith("/"):
+                    self._error("not_found", "no such path")
+                    return False
                 self.path = "/" + name + self.record.rest + ("" if self.path == "/" else self.path)
             return True
 
@@ -1178,15 +1187,20 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                             # A delivered call is answered inside its span,
                             # which then says whether the answer was cut.
                             if record is not None:
+                                self._began = None
                                 try:
                                     self._answer(status, answer)
                                 except OSError:
-                                    s._failed, sent, began = True, 0, None
-                                    self.close_connection = True
+                                    s._failed = self.close_connection = True
+                                    # After the head, the bytes of the body
+                                    # that went are not known.
+                                    began = self._began
+                                    sent = 0 if began is None else None
                             if began is not None:
                                 s.set("http.response.status_code", began)
                             s.set("http.request.body.size", self._read)
-                            s.set("http.response.body.size", sent)
+                            if sent is not None:
+                                s.set("http.response.body.size", sent)
                             # A status below 500 is no error of the server.
                             s._quiet = status < 500
             except Error:
@@ -1247,6 +1261,8 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             if self.close_connection:
                 self.send_header("Connection", "close")
             self.end_headers()
+            # The head is on the wire: the answer began.
+            self._began = status
             self.wfile.write(data)
 
     final = os.path.join(directory, name + ".sock")

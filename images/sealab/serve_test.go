@@ -44,7 +44,7 @@ func (s *served) log() string {
 // serveProgram serves the name graph with these endpoints. It reads the
 // directory from SERVE_DIR.
 const serveProgram = `
-import os, sys, threading, sealab
+import os, subprocess, sys, threading, sealab
 if "OTLP_PORT" in os.environ: sealab._OTLP = ("127.0.0.1", int(os.environ["OTLP_PORT"]))
 
 def cluster(body):
@@ -74,6 +74,7 @@ def nodict(body):
 
 if "CONN_TIMEOUT" in os.environ: sealab._CONN_TIMEOUT = float(os.environ["CONN_TIMEOUT"])
 if "MAX_CONNECTIONS" in os.environ: sealab._MAX_CONNECTIONS = int(os.environ["MAX_CONNECTIONS"])
+if "OTLP_TIMEOUT" in os.environ: sealab._OTLP_TIMEOUT = float(os.environ["OTLP_TIMEOUT"])
 # serve marks no span as one of a linked call. LINK does, so that the sender
 # of the status and the bytes has a test.
 if "LINK" in os.environ:
@@ -96,6 +97,36 @@ def release(body):
     gate.set()
     return {}
 
+def large(body):
+    return {"large": "x" * (8 << 20)}
+
+# The sockets above its standard three that a program holds, then "end", which
+# shows that the program ran.
+SOCKETS = """
+import os, stat
+for fd in range(3, 256):
+    try:
+        if stat.S_ISSOCK(os.fstat(fd).st_mode):
+            print(fd)
+    except OSError:
+        pass
+print("end")
+"""
+
+def descriptors(body):
+    child = subprocess.run([sys.executable, "-S", "-c", SOCKETS], close_fds=False, capture_output=True, text=True)
+    return {"sockets": child.stdout.split()}
+
+# The endpoints of MORE are apart, so that the description stays as it is for
+# the other tests.
+more = {}
+if "MORE" in os.environ:
+    more = {
+        "WhoAll": sealab.Endpoint(who, "Has a name that starts with Who."),
+        "Large": sealab.Endpoint(large, "Gives 8 MiB."),
+        "Descriptors": sealab.Endpoint(descriptors, "Lists the sockets of a program."),
+    }
+
 schema = {"type": "object"}
 sealab.serve(os.environ.get("NAME", "graph"), "Answers questions about the follow graph.", {
     "Cluster": sealab.Endpoint(cluster, "Gives the cluster of a DID.", schema, {"type": "object"}, [{"input": {}, "output": {}}]),
@@ -110,6 +141,7 @@ sealab.serve(os.environ.get("NAME", "graph"), "Answers questions about the follo
     "Rest": sealab.Endpoint(rest, "Says the rest of the path.", takes_rest=True),
     "Block": sealab.Endpoint(block, "Waits."),
     "Release": sealab.Endpoint(release, "Releases."),
+    **more,
 }, directory=os.environ["SERVE_DIR"], %s)
 `
 

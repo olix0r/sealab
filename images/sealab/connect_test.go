@@ -41,7 +41,8 @@ type linker struct {
 	socket string
 	// wire is the value of Sealab-Wire, h2c when empty.
 	wire string
-	// refuse gives the status and the body that refuse an ask of path, or 0.
+	// refuse gives the status and the body that refuse an ask of path, or 0. A
+	// status below 0 closes the connection with no answer.
 	refuse func(path string) (int, string)
 	// early is sent in the same write as the head of the 101.
 	early string
@@ -142,6 +143,10 @@ func startLinker(t *testing.T, l *linker) *linker {
 				l.mu.Unlock()
 				if l.refuse != nil {
 					if status, body := l.refuse(req.URL.Path); status != 0 {
+						if status < 0 {
+							c.Close()
+							return
+						}
 						fmt.Fprintf(c, "HTTP/1.1 %d No\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, len(body), body)
 						c.Close()
 						return
@@ -952,5 +957,139 @@ print(json.dumps({"codes": codes}))
 `)
 	if c, _ := got["codes"].([]any); len(c) != 2 {
 		t.Errorf("got %v", got)
+	}
+}
+
+// An answer that is cut after its head began: the span keeps the status, and
+// does not say how many bytes of the body went.
+func TestServeSendsTheStatusOfAnAnswerThatIsCutAfterItsHead(t *testing.T) {
+	exports := make(chan string, 1)
+	l := startLinker(t, &linker{handler: func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		exports <- string(b)
+		io.WriteString(w, "{}")
+	}})
+	s := connectServed(t, l, "MORE=1")
+	d := deliver(t, s, record{}).switched()
+	io.WriteString(d.client, request("POST", "/Large", "{}"))
+	if line, err := d.br.ReadString('\n'); line != "HTTP/1.1 200 OK\r\n" {
+		t.Fatalf("%q, %v", line, err)
+	}
+	d.client.Close()
+	got := spanSent(t, exports)
+	st, _ := got.span["status"].(map[string]any)
+	_, sized := got.attrs["http.response.body.size"]
+	if number(got, "http.response.status_code") != "200" || st["code"] != 2.0 || sized {
+		t.Errorf("the span has the status %v and the attributes %v", got.span["status"], got.attrs)
+	}
+}
+
+// The rest of CONNECT is whole parts of a path, and a request reaches nothing
+// beside it.
+func TestServeRefusesAPathThatDoesNotStartWithASlash(t *testing.T) {
+	s := connectServed(t, nil, "MORE=1")
+	for _, c := range []struct{ rest, method, path string }{
+		{"/Rest/tenant1", "POST", "0/secret"},
+		{"/Who", "POST", "All"},
+		{"/Who", "GET", "All"},
+		{"/Who", "PUT", "All"},
+		{"/Rest/tenant1", "POST", "\u00e9"},
+	} {
+		d := deliver(t, s, record{rest: c.rest}).switched()
+		if status, body := d.do(c.method, c.path, "{}"); status != 404 || decode(t, body)["code"] != "not_found" {
+			t.Errorf("rest %q, %s %s: %d %s", c.rest, c.method, c.path, status, body)
+		}
+	}
+}
+
+// A delivery and its connection wait for a bounded time.
+func TestServeBoundsTheWaitsOfADelivery(t *testing.T) {
+	s := connectServed(t, nil, "CONN_TIMEOUT=1")
+	ends := func(what string, r io.Reader) {
+		t.Helper()
+		if b, err := io.ReadAll(r); err != nil {
+			t.Errorf("%s: it is open after %q: %v", what, b, err)
+		}
+	}
+
+	l, err := net.Dial("unixpacket", s.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	l.SetDeadline(time.Now().Add(5 * time.Second))
+	ends("a delivery with no CONNECT", l)
+
+	d := deliver(t, s, record{})
+	d.client.SetDeadline(time.Now().Add(5 * time.Second))
+	d.answer()
+	ends("a delivery with no SWITCHED", d.br)
+
+	d = deliver(t, s, record{}).switched()
+	d.client.SetDeadline(time.Now().Add(5 * time.Second))
+	ends("an idle connection", d.br)
+}
+
+// A program that an endpoint starts does not hold the client's connection open.
+func TestServeGivesADeliveredDescriptorToNoProgram(t *testing.T) {
+	s := connectServed(t, nil, "MORE=1")
+	status, body := deliver(t, s, record{}).switched().do("POST", "/Descriptors", "{}")
+	if held, ok := decode(t, body)["sockets"].([]any); status != 200 || !ok || !slices.Equal(held, []any{"end"}) {
+		t.Errorf("%d %s", status, body)
+	}
+}
+
+// The span is sent before the next call of its connection is read, so a
+// telemetry service that does not answer holds that call for the bound alone.
+func TestServeBoundsTheSendOfASpan(t *testing.T) {
+	release := make(chan struct{})
+	l := startLinker(t, &linker{handler: func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}})
+	t.Cleanup(func() { close(release) })
+	s := connectServed(t, l, "OTLP_TIMEOUT=1")
+	d := deliver(t, s, record{}).switched()
+	d.client.SetDeadline(time.Now().Add(5 * time.Second))
+	for range 2 {
+		if status, body := d.do("POST", "/Who", "{}"); status != 200 {
+			t.Fatalf("%d %s", status, body)
+		}
+	}
+}
+
+// An ask that gets no answer, and a socket that takes none, are unavailable.
+func TestAnAskWithNoAnswerIsUnavailable(t *testing.T) {
+	l := startLinker(t, &linker{refuse: func(string) (int, string) { return -1, "" }})
+	for what, env := range map[string][]string{
+		"no answer": nil,
+		"no socket": {"SEALAB_SOCKET=" + filepath.Join(t.TempDir(), "none")},
+	} {
+		got := connected(t, l, fmt.Sprintf(attempt, `call("a", "B", {})`), env...)
+		if got["code"] != "unavailable" || got["status"] != nil {
+			t.Errorf("%s: got %v", what, got)
+		}
+	}
+}
+
+// Only not_found of /sys/service sends the lookup to the service itself, and
+// only not_found of both sends the call to today's name.
+func TestAConnectedLookupOfAServiceOfTheSystemHasThreeEnds(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		refuse map[string]int
+		code   any
+		asks   []string
+	}{
+		{"/sys/service fails", map[string]int{"/sys/service": 503}, "unavailable", []string{"GET /sys/service"}},
+		{"neither is held", map[string]int{"/sys/service": 404, "/sys/task": 404}, nil, []string{"GET /sys/service", "GET /sys/task", "GET /sealab.task"}},
+	} {
+		l := startLinker(t, &linker{refuse: func(path string) (int, string) {
+			code := map[int]string{404: "not_found", 503: "unavailable"}[c.refuse[path]]
+			return c.refuse[path], fmt.Sprintf(`{"code":%q,"message":"m"}`, code)
+		}})
+		got := connected(t, l, fmt.Sprintf(attempt, `call("sealab.task", "List", {})`))
+		if asks, _ := l.paths(); got["code"] != c.code || !slices.Equal(asks, c.asks) {
+			t.Errorf("%s: got %v and the asks %q", c.what, got, asks)
+		}
 	}
 }
