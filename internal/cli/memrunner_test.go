@@ -305,9 +305,13 @@ func askForCaller(path string) (*net.UnixConn, error) {
 }
 
 // takeCaller reads what the Linker sends on control until Done, and returns the
-// connection of the caller that came with it.
+// connection of the caller that came with it. The record of the caller also
+// holds the bytes that the Linker has read from the caller; a read of the
+// connection gives those first. A tether that drops them loses the start of
+// the caller's input whenever the input comes before the hand-over.
 func takeCaller(control *net.UnixConn) (net.Conn, error) {
 	var conn net.Conn
+	var early []byte
 	buf, oob := make([]byte, 4096), make([]byte, syscall.CmsgSpace(4))
 	for {
 		n, oobn, _, _, err := control.ReadMsgUnix(buf, oob)
@@ -322,6 +326,7 @@ func takeCaller(control *net.UnixConn) (net.Conn, error) {
 				if err != nil {
 					return nil, err
 				}
+				early = bytes.Clone(buf[1:n])
 			}
 		}
 		// Done.
@@ -329,10 +334,19 @@ func takeCaller(control *net.UnixConn) (net.Conn, error) {
 			if conn == nil {
 				return nil, errors.New("the Linker sent no caller")
 			}
-			return conn, nil
+			return &earlyConn{Conn: conn, r: io.MultiReader(bytes.NewReader(early), conn)}, nil
 		}
 	}
 }
+
+// earlyConn is a connection whose reads give the bytes of r, which begin with
+// those that the Linker read before the hand-over.
+type earlyConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *earlyConn) Read(b []byte) (int, error) { return c.r.Read(b) }
 
 // tether stands in for the sealab-tether of an attached task, over the
 // connection to its caller: the out of the image's plan as output, its err as
