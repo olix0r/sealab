@@ -24,6 +24,7 @@
 | The demo | [reference/demo.md](reference/demo.md) |
 | The files of a release, and how to build and check them | [reference/releasing.md](reference/releasing.md) |
 | The contract between the Linker, a service and a client | [realm-contract.md](realm-contract.md) |
+| The protocol `sealab.olix0r.net/connect/v1`, which sealab does not speak yet: an ask, the hand-over to a server, and the calls after it | [reference/connect.md](reference/connect.md) |
 
 ## Words
 
