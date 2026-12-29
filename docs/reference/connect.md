@@ -67,7 +67,7 @@ The server states the value, not the description, because the value then costs n
 
 A client keeps each byte that it reads after the head of the `101`: the server sent it.
 A client can send bytes before it reads the `101`.
-The server gets them, also those that the Linker read, but for the [start object](#a-tasks-connection) of a task.
+The server gets them, also those that the Linker read, but the Linker that serves `/sys/task/Run` keeps the [start object](#a-tasks-connection).
 
 ## Refusals
 
@@ -233,6 +233,8 @@ Its `CONNECT` holds the bridge as `caller`, and the caller on A as `label` only.
 No server decides a right by `label`.
 
 For a `rest` that is empty or names a set on N, the bridge on A accepts with `http/1.1` and answers `GET /` with that set, which the bridge on N reads from its `/sys/service`.
+For an empty `rest`, the bridge on N builds the set from `List`: one entry for each first part of the paths in `services`, with `set` when the path goes on below that part.
+For another `rest` that its Linker refuses with `not_found`, it calls `Describe` with that `rest`: an answer with `entries` is the set, and with any other answer the refusal stands.
 So a realm on N without `/sys/service` gives no set.
 
 ## Records
