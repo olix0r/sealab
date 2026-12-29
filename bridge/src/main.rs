@@ -72,7 +72,8 @@ sealab-bridge key prints the public key of FILE, and makes FILE if it is missing
 
 At least one of --listen, --serve and --connect is required. One link carries
 all, and at least 256 calls of --listen or connections of --serve at once in
-each direction: one above the limit of the link waits until enough others end.
+each direction: one above the limit of the link waits until enough others end,
+or, for --serve, until the Linker ends the delivery.
 With neither --relay nor --lookup the bridge uses no relay, no lookup service,
 no port mapping and no DNS: it tells no address of its host, and it sends UDP
 to --peer-addr and to an address that a datagram came from, and to nothing else.

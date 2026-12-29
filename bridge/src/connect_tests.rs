@@ -636,6 +636,141 @@ async fn a_far_not_found_stands_when_describe_gives_no_set() {
     p.close().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_set_answers_a_request_that_the_client_sends_after_the_connect() {
+    let p = pair().await;
+    let (delivery, mut client) = delivery(&p.serve, &connect_message(CALLER, "/model", b"")).await;
+    let (mut conn, _) = ask(&p.linker).await;
+    let request = b"GET / HTTP/1.1\r\nHost: sealab\r\n\r\n";
+    client.write_all(request).await.unwrap();
+    assert_eq!(read(&mut conn, request.len()).await, request);
+    refuse(conn, "404 Not Found", "not_found", "a set").await;
+    let described = json!({"entries": [{"service": "/model/more", "set": true}]});
+    service(
+        &p.linker,
+        "Describe",
+        json!({"service": "/model"}),
+        described,
+    )
+    .await;
+    let want = json!({"entries": [{"service": "more", "set": true}]});
+    assert_eq!(set(&delivery, client).await, want);
+    p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_ends_its_write_side_before_the_answer_gets_the_answer() {
+    let p = pair().await;
+    let (delivery, mut client) = delivery(&p.serve, &connect_message(CALLER, "/cider", b"")).await;
+    client.write_all(b"all of it").await.unwrap();
+    client.shutdown().await.unwrap();
+    let (mut conn, _) = ask(&p.linker).await;
+    assert_eq!(to_end(&mut conn).await, b"all of it");
+    switch(&mut conn, "Sealab-Wire: h2c\r\n").await;
+    conn.write_all(b"the answer").await.unwrap();
+    drop(conn);
+    assert_eq!(message(&delivery).await, [2, 1, 0, 0]);
+    delivery.send(&[4]).await.unwrap();
+    assert_eq!(to_end(&mut client).await, b"the answer");
+    p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_far_linker_that_is_down_refuses_the_delivery_as_unavailable() {
+    let Pair {
+        a,
+        b,
+        serve,
+        linker,
+    } = pair().await;
+    // The file of the socket stays, and nothing listens on it.
+    drop(linker);
+    for rest in ["/cider", ""] {
+        let (delivery, _client) = delivery(&serve, &connect_message(CALLER, rest, b"")).await;
+        assert_eq!(code(&message(&delivery).await), "unavailable", "{rest:?}");
+    }
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trace_that_breaks_the_ask_is_left_out_of_it() {
+    let p = pair().await;
+    let mut message = connect_message(CALLER, "/cider", b"");
+    let mut trace = *b"00-\r\nX: y";
+    let at = 1 + 16;
+    message[at..at + trace.len()].swap_with_slice(&mut trace);
+    let (_delivery, _client) = delivery(&p.serve, &message).await;
+    let (_conn, got) = ask(&p.linker).await;
+    let want = format!(
+        "GET /cider HTTP/1.1\r\nHost: sealab\r\nConnection: Upgrade\r\nUpgrade: sealab-connect/1\r\nSealab-Caller-Label: {CALLER}\r\n\r\n"
+    );
+    assert_eq!(got, want);
+    p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_link_carries_256_connections_of_serve_at_once() {
+    let p = pair().await;
+    let mut open = Vec::new();
+    for i in 0..256 {
+        let (delivery, client) = delivery(&p.serve, &connect_message(CALLER, "/cider", b"")).await;
+        let (mut conn, _) = ask(&p.linker).await;
+        switch(&mut conn, "Sealab-Wire: h2c\r\n").await;
+        assert_eq!(message(&delivery).await, [2, 1, 0, 0], "connection {i}");
+        delivery.send(&[4]).await.unwrap();
+        open.push((client, conn));
+    }
+    for (client, conn) in &mut open {
+        client.write_all(b"to").await.unwrap();
+        assert_eq!(read(conn, 2).await, b"to");
+        conn.write_all(b"fro").await.unwrap();
+        assert_eq!(read(client, 3).await, b"fro");
+    }
+    p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_link_carries_listen_and_serve_in_both_directions() {
+    let (dir_a, dir_b) = (dir(), dir());
+    let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
+    let linker_a = UnixListener::bind(dir_a.join("sealab.sock")).unwrap();
+    let linker_b = UnixListener::bind(dir_b.join("sealab.sock")).unwrap();
+    let all = |dir: &Path, key: &SecretKey, peer: &SecretKey, to| Config {
+        key: key.clone(),
+        peer: peer.public(),
+        listen: Some(dir.join("listen.sock")),
+        serve: Some(dir.join("serve.sock")),
+        connect: Some(dir.join("sealab.sock")),
+        net: net(0, to),
+    };
+    let b = Bridge::start(all(&dir_b, &key_b, &key_a, None))
+        .await
+        .unwrap();
+    // Only a dials, so both directions use one link.
+    let to_b = Some(SocketAddr::new(LOOPBACK, b.port));
+    let a = Bridge::start(all(&dir_a, &key_a, &key_b, to_b))
+        .await
+        .unwrap();
+    soon("link", async { tokio::join!(a.up(), b.up()) }).await;
+
+    for (from, far) in [(&dir_a, &linker_b), (&dir_b, &linker_a)] {
+        let mut caller = UnixStream::connect(from.join("listen.sock")).await.unwrap();
+        caller.write_all(b"a call").await.unwrap();
+        let (mut conn, _) = soon("call", far.accept()).await.unwrap();
+        assert_eq!(read(&mut conn, 6).await, b"a call");
+
+        let serve = from.join("serve.sock");
+        let (delivery, _client) = delivery(&serve, &connect_message(CALLER, "/cider", b"")).await;
+        let (mut conn, got) = ask(far).await;
+        assert!(got.starts_with("GET /cider HTTP/1.1\r\n"), "{got}");
+        switch(&mut conn, "Sealab-Wire: h2c\r\n").await;
+        assert_eq!(message(&delivery).await, [2, 1, 0, 0]);
+    }
+    a.close().await;
+    b.close().await;
+}
+
 #[test]
 fn the_command_line_takes_serve_as_the_one_socket() {
     let peer = SecretKey::generate().public().to_string();

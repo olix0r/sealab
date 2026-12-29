@@ -295,7 +295,7 @@ The listing states what the other host says that it holds, and nothing about tru
 ## What the holder of the peer key can do
 
 On the host that lends, the holder of the key of `us` calls each path that the realm `us` holds, as often as that realm's limits allow.
-The bridge checks no path: the realm is the wall.
+The bridge checks only the form of the path of a connection of `--serve`, and grants nothing by a path: the realm is the wall.
 So give that realm only what the other host may use, and never `/sys/realm` or `/sys/task` unless those are the lending.
 A path that the realm does not hold answers `not_found`.
 
@@ -330,7 +330,8 @@ sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--serve SOCKET]
 - `--listen SOCKET` listens on the unix socket and copies each connection to a new stream.
   The socket has mode 0666, which a served name needs (`docs/realm-contract.md`, "A call into a served name"), and the program makes it under another name and renames it into place.
 - `--serve SOCKET` takes the deliveries of `sealab.olix0r.net/connect/v1` ("The protocol connect/v1").
-- `--connect SOCKET` copies each stream of the peer to a new connection of the unix socket.
+- `--connect SOCKET` copies each stream of the peer's `--listen` to a new connection of the unix socket.
+  For a connection of the peer's `--serve`, it asks the Linker at the socket for the rest of the name ("The protocol connect/v1").
 - `--port PORT` and `--addr IP` name the local UDP socket.
   The default is a port that the system picks, on `0.0.0.0`.
 - `--peer-addr IP:PORT` names where the peer accepts.
@@ -339,7 +340,8 @@ sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--serve SOCKET]
 The program needs at least one of `--listen`, `--serve` and `--connect`.
 One process may take all three, and one link carries both directions.
 One link carries at least 256 calls of `--listen` or connections of `--serve` at once in each direction, and 256 is the number of calls that the Linker lets into one served name at once.
-A call or a connection above the limit of the link waits, with no answer, until enough others end.
+A call of `--listen` above the limit of the link waits, with no answer, until enough others end.
+A connection of `--serve` above the limit waits until enough others end or its Linker ends the delivery, which `connect/v1` has it do after 30 seconds.
 A program with `--peer-addr`, `--relay` or `--lookup` dials, and any program accepts its peer.
 When both programs dial, they hold two connections, and a new call goes to the newest connection that is open.
 
@@ -373,8 +375,8 @@ A realm that does not hold `/sys/service` gives no set.
 
 The link carries one stream for each connection.
 With `--listen`, a stream holds the bytes of the connection and nothing else.
-With `--serve`, the stream starts with the rest, the caller, the trace and the bytes that the Linker had read, and the peer's answer comes before the server's bytes.
-The peer tells the two apart by the first byte.
+With `--serve`, the stream starts with the byte 1, then the rest, the caller, the trace and the bytes that the Linker had read, and the peer's answer comes before the server's bytes.
+The peer tells the two apart by that first byte, which starts no request of HTTP.
 
 ### What leaves the host
 
