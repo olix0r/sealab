@@ -162,7 +162,13 @@ struct Seat {
 }
 
 /// Starts the tether as podman does, and sends the byte.
-fn seat(mut command: Command) -> Seat {
+fn seat(command: Command) -> Seat {
+    seat_naming(command, None)
+}
+
+/// As `seat`, and with `pipe`, `SEALAB_TETHER_SERVE` holds the number of the
+/// start pipe, 0, or of the sync pipe, 1.
+fn seat_naming(mut command: Command, pipe: Option<usize>) -> Seat {
     // SAFETY: the call takes integers alone.
     assert_eq!(
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
@@ -174,6 +180,9 @@ fn seat(mut command: Command) -> Seat {
     command
         .env("_OCI_STARTPIPE", numbers[0].to_string())
         .env("_OCI_SYNCPIPE", numbers[1].to_string());
+    if let Some(at) = pipe {
+        command.env("SEALAB_TETHER_SERVE", numbers[at].to_string());
+    }
     // SAFETY: the closure calls `fcntl` alone, which is async-signal-safe.
     unsafe {
         command.pre_exec(move || {
@@ -1064,8 +1073,8 @@ fn gone(task: i32) {
 /// connection does not take. The task writes into it with `dd`, not `cat`: the
 /// `cat` of GNU coreutils 9.12 sets its output pipe to 512 KiB, which is too
 /// small for the bytes.
-fn widen(task: i32) {
-    let pipe = hold(task, 1);
+fn widen(task: i32, fd: i32) {
+    let pipe = hold(task, fd);
     // SAFETY: the call takes integers alone.
     let size = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETPIPE_SZ, 1 << 20) };
     assert_eq!(size, 1 << 20, "{}", io::Error::last_os_error());
@@ -1155,7 +1164,7 @@ fn a_receiver_that_reads_late_gets_each_byte_after_the_tasks_end() {
     test.task(&format!("{GO}; dd if=out bs=64k status=none; exit 6"));
     let (seat, mut linker) = attached(&test);
     let task = seat.started(&test);
-    widen(task);
+    widen(task, 1);
     File::create(test.path("go")).unwrap();
     gone(task);
     std::thread::sleep(Duration::from_millis(2500));
@@ -1381,7 +1390,7 @@ fn a_lost_network_under_a_full_receiver_leaves_the_bytes_in_the_files() {
         "until [ -e wide ]; do sleep 0.01; done; dd if=out bs=64k status=none; : > printed; {GO}"
     ));
     let (seat, _linker) = attached_by(&test, test.network(&up()));
-    widen(seat.started(&test));
+    widen(seat.started(&test), 1);
     File::create(test.path("wide")).unwrap();
     until(|| test.path("printed").exists(), || "not printed".into());
     assert!(test.read("stdout").len() < input.len(), "not full");
@@ -1536,6 +1545,12 @@ fn first_record(socket: i32) -> (Vec<u8>, Vec<OwnedFd>) {
 }
 
 fn send_with(socket: i32, bytes: &[u8], fd: i32) {
+    send_passing(socket, bytes, &[fd]);
+}
+
+/// Sends one record with each descriptor of `fds`, of which there are two at
+/// most.
+fn send_passing(socket: i32, bytes: &[u8], fds: &[i32]) {
     let mut control = [0u64; 16];
     let mut iov = libc::iovec {
         iov_base: bytes.as_ptr() as *mut _,
@@ -1546,17 +1561,25 @@ fn send_with(socket: i32, bytes: &[u8], fd: i32) {
     message.msg_iov = &mut iov;
     message.msg_iovlen = 1;
     message.msg_control = control.as_mut_ptr().cast();
-    // SAFETY: `control` is larger than the space of one descriptor, so the
+    let size = 4 * fds.len() as u32;
+    // SAFETY: `control` is larger than the space of two descriptors, so the
     // header and its data lie inside it.
     unsafe {
-        message.msg_controllen = libc::CMSG_SPACE(4) as _;
+        message.msg_controllen = libc::CMSG_SPACE(size) as _;
         let header = libc::CMSG_FIRSTHDR(&message);
         (*header).cmsg_level = libc::SOL_SOCKET;
         (*header).cmsg_type = libc::SCM_RIGHTS;
-        (*header).cmsg_len = libc::CMSG_LEN(4) as _;
-        libc::CMSG_DATA(header)
-            .cast::<libc::c_int>()
-            .write_unaligned(fd);
+        (*header).cmsg_len = libc::CMSG_LEN(size) as _;
+        for (at, fd) in fds.iter().enumerate() {
+            libc::CMSG_DATA(header)
+                .cast::<libc::c_int>()
+                .add(at)
+                .write_unaligned(*fd);
+        }
+        if fds.is_empty() {
+            message.msg_control = std::ptr::null_mut();
+            message.msg_controllen = 0;
+        }
         assert!(libc::sendmsg(socket, &message, 0) >= 0);
     }
 }
@@ -1832,4 +1855,488 @@ fn a_handed_start_that_no_linker_serves_fails_after_its_bound() {
         (Duration::from_secs(9)..Duration::from_secs(15)).contains(&waited),
         "the start failed after {waited:?}, want 10 s"
     );
+}
+
+/// The number under which the tether of a served task gets its listening socket:
+/// above each number that this process has open.
+const SERVE_AT: i32 = 900;
+
+/// The id of a served task.
+const TASK_ID: &str = "k3v9x2ma";
+
+/// The test in the place of the Runner, which binds the task's socket, and of
+/// the Linker, which delivers on it, as `docs/reference/connect.md` says.
+struct Bound {
+    /// Open until the tether has inherited it.
+    _listener: socket2::Socket,
+}
+
+/// One delivery, at the Linker's end, and the client's end of its connection.
+struct Delivery(socket2::Socket);
+
+/// A `CONNECT` as the page lays it out.
+fn connect_record(name: &str, rest: &str, early: &[u8]) -> Vec<u8> {
+    let trace = b"00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01";
+    let mut record = vec![1];
+    record.extend([7; 16]);
+    record.extend(trace);
+    record.push(0);
+    for text in [
+        b"/k3v9x2ma".as_slice(),
+        name.as_bytes(),
+        rest.as_bytes(),
+        b"",
+        early,
+    ] {
+        record.extend((text.len() as u16).to_be_bytes());
+        record.extend(text);
+    }
+    record
+}
+
+impl Bound {
+    /// Binds the task's socket, and gives `command` the variables and the
+    /// descriptor of a served task.
+    fn new(test: &Test, command: &mut Command) -> Bound {
+        let socket = record_socket();
+        let path = test.path("task.sock");
+        socket
+            .bind(&socket2::SockAddr::unix(path).unwrap())
+            .unwrap();
+        socket.listen(8).unwrap();
+        let fd = socket.as_raw_fd();
+        command
+            .env("SEALAB_TETHER_SERVE", SERVE_AT.to_string())
+            .env("SEALAB_TETHER_TASK", TASK_ID);
+        // SAFETY: the closure calls `dup2` alone, which is async-signal-safe.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::dup2(fd, SERVE_AT) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Bound { _listener: socket }
+    }
+
+    /// Connects, and sends `record` with one end of a new connection. It gives
+    /// the delivery and the client's end.
+    fn deliver(&self, test: &Test, record: &[u8]) -> (Delivery, Linker) {
+        let (given, client) = UnixStream::pair().unwrap();
+        let delivery = self.send(test, record, &[given.as_raw_fd()]);
+        (delivery, handed_end(client))
+    }
+
+    /// Connects, and sends `record` with each descriptor of `fds`.
+    fn send(&self, test: &Test, record: &[u8], fds: &[i32]) -> Delivery {
+        let socket = record_socket();
+        let path = test.path("task.sock");
+        socket
+            .connect(&socket2::SockAddr::unix(path).unwrap())
+            .unwrap();
+        socket.set_read_timeout(Some(WAIT)).unwrap();
+        send_passing(socket.as_raw_fd(), record, fds);
+        Delivery(socket)
+    }
+}
+
+impl Delivery {
+    /// The next message of the tether, or nothing at the end of the delivery.
+    fn answer(&self) -> Vec<u8> {
+        let mut bytes = [0; 8192];
+        // SAFETY: the kernel writes at most `bytes.len()` bytes of `bytes`.
+        let got = uninterrupted(|| {
+            let length = unsafe {
+                libc::recv(
+                    self.0.as_raw_fd(),
+                    bytes.as_mut_ptr().cast(),
+                    bytes.len(),
+                    0,
+                )
+            };
+            usize::try_from(length).map_err(|_| io::Error::last_os_error())
+        });
+        bytes[..got.expect("no answer")].to_vec()
+    }
+
+    fn accepted(&self) {
+        let id = TASK_ID.as_bytes();
+        let expected = [&[2, 3, 0, id.len() as u8][..], id].concat();
+        assert_eq!(self.answer(), expected);
+    }
+
+    fn switched(&self) {
+        self.0.send(&[4]).unwrap();
+    }
+}
+
+/// Starts a served task, and gives the delivery and the client of it, after
+/// `SWITCHED`.
+fn served(test: &Test, task: &str, early: &[u8]) -> (Seat, Linker) {
+    test.task(task);
+    served_by(test, test.command(&test.line()), early)
+}
+
+fn served_by(test: &Test, mut command: Command, early: &[u8]) -> (Seat, Linker) {
+    let bound = Bound::new(test, &mut command);
+    let seat = seat(command);
+    let (delivery, client) = bound.deliver(test, &connect_record("task", "/Run", early));
+    delivery.accepted();
+    delivery.switched();
+    (seat, client)
+}
+
+/// Each frame up to the end of the connection.
+fn frames(client: &mut Linker) -> Vec<(u8, Vec<u8>)> {
+    std::iter::from_fn(|| client.frame()).collect()
+}
+
+fn json(bytes: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(bytes).unwrap()
+}
+
+#[test]
+fn a_served_task_takes_input_and_gives_both_streams_and_then_the_status() {
+    let test = Test::new("served");
+    // The first frame came with the delivery, and the rest comes after it.
+    let early = [&header(5, 4)[..], b"one\n"].concat();
+    test.task("cat; echo note >&2; exit 3");
+    let mut command = test.command(&test.line());
+    // Each of these alone would fail the start: nothing listens there.
+    command
+        .env("SEALAB_TETHER_CALLER", test.path("nobody"))
+        .env("SEALAB_TETHER_LINKER", test.path("nobody"));
+    let (seat, mut client) = served_by(&test, command, &early);
+    // A frame of kind 0 says nothing, whatever it holds.
+    client.0.write_all(&header(0, 3)).unwrap();
+    client.0.write_all(b"xyz").unwrap();
+    seat.started(&test);
+    // The tether closed the one copy of its listening socket.
+    let path = socket2::SockAddr::unix(test.path("task.sock")).unwrap();
+    let late = record_socket().connect(&path).map_err(|error| error.kind());
+    assert_eq!(late.unwrap_err(), io::ErrorKind::ConnectionRefused);
+    client.0.write_all(&input_of(b"two\n")).unwrap();
+    let (sent, status) = to_status(&mut client);
+    assert_eq!(sent.ended, [true, true]);
+    assert_eq!(sent.streams[0], b"one\ntwo\n");
+    assert_eq!(sent.streams[1], b"note\n");
+    assert_eq!(
+        status,
+        serde_json::json!({"state": "failed", "exit_code": 3})
+    );
+    assert_eq!(client.frame(), None);
+    exited(&test, 3);
+}
+
+#[test]
+fn a_served_task_does_not_start_and_its_client_gets_no_byte_before_switched() {
+    let test = Test::new("served-waits");
+    test.task("echo up");
+    let mut command = test.command(&test.line());
+    let bound = Bound::new(&test, &mut command);
+    let seat = seat(command);
+    let (delivery, mut client) = bound.deliver(&test, &connect_record("task", "/Run", b""));
+    delivery.accepted();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!test.path("argv").exists(), "the runtime ran");
+    client.0.set_nonblocking(true).unwrap();
+    let early = client.0.read(&mut [0; 1]).map_err(|error| error.kind());
+    assert_eq!(early.unwrap_err(), io::ErrorKind::WouldBlock);
+    client.0.set_nonblocking(false).unwrap();
+    delivery.switched();
+    seat.started(&test);
+    let (sent, _) = to_status(&mut client);
+    assert_eq!(sent.streams[0], b"up\n");
+    exited(&test, 0);
+}
+
+#[test]
+fn a_delivery_that_ends_before_switched_fails_the_start() {
+    let test = Test::new("served-void");
+    test.task("echo up");
+    let mut command = test.command(&test.line());
+    let bound = Bound::new(&test, &mut command);
+    let seat = seat(command);
+    let (delivery, mut client) = bound.deliver(&test, &connect_record("task", "/Run", b""));
+    delivery.accepted();
+    drop(delivery);
+    let why = seat.refused(&test);
+    assert!(why.contains("SWITCHED"), "{why}");
+    assert_eq!(client.frame(), None);
+    assert!(!test.path("argv").exists(), "the runtime ran");
+}
+
+#[test]
+fn a_message_that_is_no_switched_fails_the_start() {
+    for message in [&[9][..], &[4, 0], &[4, 0, 0]] {
+        let test = Test::new("served-other");
+        test.task("echo up");
+        let mut command = test.command(&test.line());
+        let bound = Bound::new(&test, &mut command);
+        let seat = seat(command);
+        let (delivery, mut client) = bound.deliver(&test, &connect_record("task", "/Run", b""));
+        delivery.accepted();
+        delivery.0.send(message).unwrap();
+        let why = seat.refused(&test);
+        assert!(why.contains("SWITCHED"), "{message:?}: {why}");
+        assert_eq!(client.frame(), None, "{message:?}");
+        assert!(!test.path("argv").exists(), "{message:?}: the runtime ran");
+    }
+}
+
+#[test]
+fn a_delivery_that_the_tether_does_not_take_leaves_the_next_one() {
+    let test = Test::new("served-next");
+    test.task("echo up");
+    let mut command = test.command(&test.line());
+    let bound = Bound::new(&test, &mut command);
+    let seat = seat(command);
+    let good = connect_record("task", "/Run", b"");
+    // A name or a rest that the tether does not serve gets a refusal.
+    for (name, rest) in [("tusk", "/Run"), ("task", "/Show"), ("task", "")] {
+        let (delivery, mut client) = bound.deliver(&test, &connect_record(name, rest, b""));
+        let answer = delivery.answer();
+        assert_eq!(&answer[..12], b"\x03\x00\x09not_found", "{name} {rest}");
+        assert_eq!(delivery.answer(), b"", "the delivery stays open");
+        assert_eq!(client.frame(), None);
+    }
+    // A record that breaks the page gets no answer.
+    let cut = good[..good.len() - 1].to_vec();
+    let long = [&good[..], b"x"].concat();
+    let mut speaker = good.clone();
+    speaker[72] = 2;
+    let mut unknown = good.clone();
+    unknown[0] = 9;
+    for record in [cut, long, speaker, unknown] {
+        let (delivery, mut client) = bound.deliver(&test, &record);
+        assert_eq!(delivery.answer(), b"", "{record:?}");
+        assert_eq!(client.frame(), None);
+    }
+    // A CONNECT carries exactly one descriptor.
+    let (first, second) = UnixStream::pair().unwrap();
+    for fds in [&[][..], &[first.as_raw_fd(), second.as_raw_fd()]] {
+        let delivery = bound.send(&test, &good, fds);
+        assert_eq!(delivery.answer(), b"", "{} descriptors", fds.len());
+    }
+    drop((first, second));
+    let (delivery, mut client) = bound.deliver(&test, &good);
+    delivery.accepted();
+    delivery.switched();
+    seat.started(&test);
+    let (sent, _) = to_status(&mut client);
+    assert_eq!(sent.streams[0], b"up\n");
+    // The tether says a line for each record that it does not take.
+    assert_eq!(ended(&test).code(), Some(0), "{}", test.text("journal"));
+}
+
+#[test]
+fn a_served_task_that_no_delivery_reaches_is_not_started() {
+    let test = Test::new("served-none");
+    test.task("echo up");
+    let mut command = test.command(&test.line());
+    let _bound = Bound::new(&test, &mut command);
+    let why = seat(command).refused(&test);
+    assert!(why.contains("within 10 s"), "{why}");
+    assert!(!test.path("argv").exists(), "the runtime ran");
+}
+
+#[test]
+fn a_served_client_of_a_failed_start_gets_the_log_and_then_the_status() {
+    let test = Test::new("served-failed");
+    fs::write(test.path("before"), "echo no such command >&2; exit 127\n").unwrap();
+    let (seat, mut client) = served(&test, "true", b"");
+    assert!(seat.refused(&test).contains("no such command"));
+    let got = frames(&mut client);
+    let (status, rest) = got.split_last().expect("no frame");
+    assert_eq!(status.0, 3, "{got:?}");
+    assert_eq!(json(&status.1), serde_json::json!({"state": "failed"}));
+    let log: Vec<u8> = rest
+        .iter()
+        .filter(|f| f.0 == 2)
+        .flat_map(|f| f.1.clone())
+        .collect();
+    let log = String::from_utf8_lossy(&log);
+    assert!(log.contains("no such command"), "{log}");
+    // The end of each stream comes once, after its bytes.
+    for kind in [1, 2] {
+        let of_kind: Vec<bool> = rest
+            .iter()
+            .filter(|f| f.0 == kind)
+            .map(|f| f.1.is_empty())
+            .collect();
+        assert_eq!(of_kind.iter().filter(|empty| **empty).count(), 1, "{got:?}");
+        assert_eq!(of_kind.last(), Some(&true), "{got:?}");
+    }
+}
+
+/// The words of `up` go to the file of standard error, by no pipe.
+#[test]
+fn a_served_client_of_a_network_that_fails_gets_its_words() {
+    let test = Test::new("served-network");
+    test.task("true");
+    let mut command = test.network("echo cannot make the island >&2; exit 3");
+    // As the unit does: the file of standard error holds the tether's words.
+    let log = OpenOptions::new().append(true).open(test.path("stderr"));
+    command.stderr(log.unwrap());
+    let (seat, mut client) = served_by(&test, command, b"");
+    seat.refused(&test);
+    let got = frames(&mut client);
+    let log: Vec<u8> = got
+        .iter()
+        .filter(|f| f.0 == 2)
+        .flat_map(|f| f.1.clone())
+        .collect();
+    let log = String::from_utf8_lossy(&log);
+    assert!(log.contains("cannot make the island"), "{log}");
+    assert!(log.contains("sealab: the network ended"), "{log}");
+    assert_eq!(got.last().map(|f| f.0), Some(3), "{got:?}");
+}
+
+/// The task takes no input, so the tether reads none, and no read sees the end.
+#[test]
+fn a_served_client_that_closes_its_write_side_has_left() {
+    let test = Test::new("served-half");
+    let task = format!("trap ': > stopped; exit 0' TERM; echo up; {GO}");
+    let (seat, mut client) = served(&test, &task, b"");
+    seat.started(&test);
+    assert_eq!(client.frame(), Some((1, b"up\n".to_vec())));
+    client.0.write_all(&header(5, 100 << 10)).unwrap();
+    client.0.write_all(&vec![b'a'; 100 << 10]).unwrap();
+    client.0.shutdown(std::net::Shutdown::Write).unwrap();
+    until(|| test.path("stopped").exists(), || "no SIGTERM".into());
+    assert_eq!(ended(&test).code(), Some(0), "{}", test.text("stderr"));
+}
+
+#[test]
+fn a_fault_of_the_tether_is_the_last_frame_of_a_served_client() {
+    let test = Test::new("served-fault");
+    test.task(&format!("echo up; {GO}"));
+    let command = test.network(&up());
+    let (seat, mut client) = served_by(&test, command, b"");
+    seat.started(&test);
+    assert_eq!(client.frame(), Some((1, b"up\n".to_vec())));
+    File::create(test.path("up.go")).unwrap();
+    let got = frames(&mut client);
+    let (kind, bytes) = got.last().expect("no frame");
+    assert_eq!(*kind, 4, "{got:?}");
+    assert_eq!(
+        json(bytes),
+        serde_json::json!({
+            "code": "internal",
+            "message": "the network of this task ended, so the task ends",
+        })
+    );
+}
+
+#[test]
+fn a_line_whose_serve_variable_holds_no_socket_exits_2() {
+    let test = Test::new("served-line");
+    test.task("true");
+    for value in ["", "x", "2", "901"] {
+        let mut command = test.command(&test.line());
+        command.env("SEALAB_TETHER_SERVE", value);
+        let got = seat(command);
+        assert_eq!(
+            got.first.code(),
+            Some(2),
+            "{value:?}: {}",
+            test.text("journal")
+        );
+        assert!(test.text("journal").contains("SEALAB_TETHER_SERVE"));
+    }
+    for pipe in [0, 1] {
+        let got = seat_naming(test.command(&test.line()), Some(pipe));
+        let journal = test.text("journal");
+        assert_eq!(got.first.code(), Some(2), "pipe {pipe}: {journal}");
+        let why = "SEALAB_TETHER_SERVE holds the descriptor";
+        assert!(journal.contains(why), "pipe {pipe}: {journal}");
+    }
+}
+
+#[test]
+fn a_served_task_with_no_id_of_a_task_is_not_started() {
+    for id in ["", "K3V9", "a-b", &"a".repeat(33)] {
+        let test = Test::new("served-id");
+        test.task("echo up");
+        let mut command = test.command(&test.line());
+        let _bound = Bound::new(&test, &mut command);
+        command.env("SEALAB_TETHER_TASK", id);
+        let why = seat(command).refused(&test);
+        assert!(why.contains("SEALAB_TETHER_TASK"), "{id:?}: {why}");
+    }
+}
+
+/// The runtime leaves a writer behind, which fills the connection.
+#[test]
+fn a_served_client_that_takes_nothing_holds_no_failed_start() {
+    let test = Test::new("served-full");
+    let before = "head -c 4194304 /dev/zero >&2 & sleep 0.2; exit 1\n";
+    fs::write(test.path("before"), before).unwrap();
+    let (seat, mut client) = served(&test, "true", b"");
+    seat.refused(&test);
+    assert_eq!(ended(&test).code(), Some(1));
+    let mut got = Vec::new();
+    client.0.read_to_end(&mut got).unwrap();
+    // The connection is cut: no status follows the bytes that it took.
+    assert!(!got.ends_with(br#"{"state":"failed"}"#));
+}
+
+/// The bytes of the frames of `kind`.
+fn of_kind(frames: &[(u8, Vec<u8>)], kind: u8) -> Vec<u8> {
+    let of_kind = frames.iter().filter(|frame| frame.0 == kind);
+    of_kind.flat_map(|frame| frame.1.clone()).collect()
+}
+
+/// The client reads nothing for a while, so the tether holds bytes for it and
+/// the pipe holds more, and then it reads all.
+#[cfg(debug_assertions)]
+#[test]
+fn a_served_client_that_is_behind_a_failed_start_gets_each_byte_of_the_pipes() {
+    let test = Test::new("served-behind");
+    let input = [bytes(800_000, 23), b"last\n".to_vec()].concat();
+    fs::write(test.path("out"), &input).unwrap();
+    let before = "echo $$ > runtime.pid\n\
+                  until [ -e wide ]; do sleep 0.01; done\n\
+                  dd if=out bs=64k status=none >&2; : > printed; exit 1\n";
+    fs::write(test.path("before"), before).unwrap();
+    let (seat, mut client) = served(&test, "true", b"");
+    until(
+        || test.text("runtime.pid").ends_with('\n'),
+        || "no pid".into(),
+    );
+    widen(test.text("runtime.pid").trim().parse().unwrap(), 2);
+    File::create(test.path("wide")).unwrap();
+    until(|| test.path("printed").exists(), || "not printed".into());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(test.read("stderr").len() < input.len(), "not full");
+    let got = frames(&mut client);
+    seat.refused(&test);
+    assert!(test.read("stderr") == input, "the file differs");
+    assert!(of_kind(&got, 2) == input, "standard error differs");
+    assert_eq!(got.last().map(|frame| frame.0), Some(3));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_served_client_that_is_behind_a_lost_network_gets_each_byte_of_the_pipes() {
+    let test = Test::new("served-behind-lost");
+    let input = bytes(800_000, 29);
+    fs::write(test.path("out"), &input).unwrap();
+    test.task(&format!(
+        "until [ -e wide ]; do sleep 0.01; done; dd if=out bs=64k status=none; : > printed; {GO}"
+    ));
+    let command = test.network(&up());
+    let (seat, mut client) = served_by(&test, command, b"");
+    widen(seat.started(&test), 1);
+    File::create(test.path("wide")).unwrap();
+    until(|| test.path("printed").exists(), || "not printed".into());
+    assert!(test.read("stdout").len() < input.len(), "not full");
+    File::create(test.path("up.go")).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let got = frames(&mut client);
+    killed(&test, "the network of this task ended");
+    assert!(test.read("stdout") == input, "the file differs");
+    assert!(of_kind(&got, 1) == input, "standard output differs");
+    assert_eq!(got.last().map(|frame| frame.0), Some(4));
 }

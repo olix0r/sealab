@@ -272,6 +272,15 @@ impl<'a> Reader<'a> {
         Ok(SocketAddr::new(self.addr()?, self.u16()?))
     }
 
+    /// A string of a delivery, of `least` to `most` bytes.
+    fn string(&mut self, least: usize, most: usize) -> Result<Vec<u8>, BadRecord> {
+        let len = self.u16()? as usize;
+        if !(least..=most).contains(&len) {
+            return Err(BadRecord);
+        }
+        Ok(self.take(len)?.to_vec())
+    }
+
     /// Each byte that is left: a datagram, of any content.
     fn data(&mut self) -> Result<Vec<u8>, BadRecord> {
         if self.0.len() > MAX_DATAGRAM {
@@ -683,6 +692,56 @@ impl ToLinker {
     }
 }
 
+/// The most bytes of a `CONNECT` of `sealab.olix0r.net/connect/v1`.
+pub const CONNECT_MOST: usize = 11454;
+
+/// The message of the Linker after the `101`.
+pub const SWITCHED: u8 = 4;
+
+/// What the tether uses of a `CONNECT`, the message of a delivery.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Connect {
+    pub name: Vec<u8>,
+    pub rest: Vec<u8>,
+    /// What the Linker has read from the client after the head.
+    pub early: Vec<u8>,
+}
+
+impl Connect {
+    /// A message that is cut, breaks a bound or has a byte past its last field
+    /// is no `CONNECT`.
+    pub fn decode(bytes: &[u8]) -> Result<Connect, BadRecord> {
+        let mut r = Reader(bytes);
+        if r.u8()? != 1 {
+            return Err(BadRecord);
+        }
+        // The id and the trace.
+        r.take(16 + 55)?;
+        r.bool()?;
+        r.string(1, 1024)?;
+        let name = r.string(1, 107)?;
+        let rest = r.string(0, 1024)?;
+        r.string(0, 1024)?;
+        let early = r.string(0, MAX_EARLY)?;
+        r.end(Connect { name, rest, early })
+    }
+}
+
+/// `ACCEPT` for a connection of frames that runs the task `id`.
+pub fn accept_record(id: &str) -> Vec<u8> {
+    [&[2, 3][..], &string(id)].concat()
+}
+
+/// `REFUSE` with a code of the protocol's table.
+pub fn refuse_record(code: &str, message: &str) -> Vec<u8> {
+    [&[3][..], &string(code), &string(message)].concat()
+}
+
+/// A string of the protocol: two bytes of length, and the bytes.
+fn string(text: &str) -> Vec<u8> {
+    [&(text.len() as u16).to_be_bytes(), text.as_bytes()].concat()
+}
+
 /// One end of a socket of records between two processes.
 pub struct Chan(OwnedFd);
 
@@ -760,6 +819,32 @@ impl AsFd for Chan {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_connect_has_each_string_within_its_bound() {
+        // The caller, the name, the rest, the label and the early bytes.
+        let record = |lengths: [usize; 5]| {
+            let mut record = vec![1];
+            record.extend([0; 16 + 55 + 1]);
+            for length in lengths {
+                record.extend((length as u16).to_be_bytes());
+                record.extend(vec![b'a'; length]);
+            }
+            record
+        };
+        let most = [1024, 107, 1024, 1024, MAX_EARLY];
+        assert_eq!(record(most).len(), CONNECT_MOST);
+        assert!(Connect::decode(&record(most)).is_ok());
+        assert!(Connect::decode(&record([1, 1, 0, 0, 0])).is_ok());
+        for at in 0..5 {
+            let mut over = most;
+            over[at] += 1;
+            assert_eq!(Connect::decode(&record(over)), Err(BadRecord), "{at}");
+        }
+        // The caller and the name are not empty.
+        assert_eq!(Connect::decode(&record([0, 1, 0, 0, 0])), Err(BadRecord));
+        assert_eq!(Connect::decode(&record([1, 0, 0, 0, 0])), Err(BadRecord));
+    }
+
     use super::*;
 
     #[test]

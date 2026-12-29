@@ -38,6 +38,7 @@ mod refused;
 mod resolver;
 mod seat;
 mod seccomp;
+mod serve;
 mod streams;
 mod sys;
 mod up;

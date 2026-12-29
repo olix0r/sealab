@@ -1,7 +1,9 @@
 //! The connection of an attached task to its caller, as the seat holds it: the
 //! bytes of both streams go out in frames, and the frames of standard input go
-//! into the task's pipe. The connection is one that the seat makes, or one that
-//! the Linker hands it, on which the seat also sends the task's status.
+//! into the task's pipe. The connection is one that the seat makes, one that
+//! the Linker hands it, or one that a delivery serves to it. On the last two the
+//! seat also sends the task's status. On a served one it alone writes, so it
+//! also ends a failed start and reports its own fault.
 //!
 //! A frame is one byte of kind, four bytes of length with the high byte first,
 //! and the payload.
@@ -24,7 +26,10 @@ use std::time::{Duration, Instant};
 pub const STDOUT: u8 = 1;
 pub const STDERR: u8 = 2;
 pub const STATUS: u8 = 3;
+pub const ERROR: u8 = 4;
 pub const STDIN: u8 = 5;
+/// A frame that says nothing: a reader skips it.
+pub const ALIVE: u8 = 0;
 
 /// The most bytes of a frame of standard input.
 pub const MOST: u32 = 1 << 20;
@@ -46,6 +51,8 @@ struct Frames {
     have: usize,
     /// The bytes of the payload that have not come.
     left: u32,
+    /// The payload is no input.
+    skip: bool,
 }
 
 impl Frames {
@@ -55,7 +62,9 @@ impl Frames {
         while !bytes.is_empty() {
             if self.left > 0 {
                 let length = bytes.len().min(self.left as usize);
-                input.extend_from_slice(&bytes[..length]);
+                if !self.skip {
+                    input.extend_from_slice(&bytes[..length]);
+                }
                 self.left -= length as u32;
                 bytes = &bytes[length..];
                 continue;
@@ -68,10 +77,11 @@ impl Frames {
                 self.have = 0;
                 let [kind, length @ ..] = self.header;
                 self.left = u32::from_be_bytes(length);
-                if kind != STDIN || self.left > MOST {
+                if !matches!(kind, STDIN | ALIVE) || self.left > MOST {
                     return false;
                 }
-                *over |= self.left == 0;
+                self.skip = kind == ALIVE;
+                *over |= kind == STDIN && self.left == 0;
             }
         }
         true
@@ -93,10 +103,17 @@ pub struct Caller {
     over: bool,
     frames: Frames,
     chunk: Vec<u8>,
-    /// The Linker handed the connection, and the status is not queued.
+    /// The seat owes the status, and it is not queued.
     owes_status: bool,
-    /// The Linker handed the connection.
+    /// The connection gets each frame that is queued before `close` ends it.
     handed: bool,
+    /// A delivery served the connection.
+    served: bool,
+    /// The start of a served connection is not done: the end of a stream waits
+    /// for its outcome, since a failed start can still add to the log.
+    starting: bool,
+    /// The streams that have ended while `starting`.
+    held: Vec<u8>,
     /// The bits of what was queued: `SAID_LOG` and the two beside it.
     said: u8,
     /// Each queued frame went before `close` dropped the connection.
@@ -128,6 +145,48 @@ impl Caller {
         Ok((caller, input))
     }
 
+    /// Takes a connection that a delivery serves to the seat, with the bytes
+    /// of the frames that came before it.
+    pub fn served(connection: OwnedFd, early: &[u8]) -> io::Result<(Caller, PipeReader)> {
+        let (mut caller, input) = Caller::handed(connection, early)?;
+        caller.served = true;
+        caller.starting = true;
+        Ok((caller, input))
+    }
+
+    pub fn is_served(&self) -> bool {
+        self.served
+    }
+
+    /// The task runs, so a stream that ends says so at once.
+    pub fn started(&mut self) {
+        self.starting = false;
+        for kind in std::mem::take(&mut self.held) {
+            self.queue(kind, &[]);
+        }
+    }
+
+    /// Ends a served connection whose start failed: `log` when it got no byte
+    /// of standard error, the end of both streams, and the status.
+    pub fn fail_start(&mut self, log: &[u8], wait: Duration) {
+        self.starting = false;
+        if self.said & SAID_LOG == 0 && !log.is_empty() {
+            self.queue(STDERR, log);
+        }
+        self.queue(STDOUT, &[]);
+        self.queue(STDERR, &[]);
+        // The command never ran, so it has no exit status.
+        self.queue(STATUS, br#"{"state":"failed"}"#);
+        self.close(wait);
+    }
+
+    /// Ends a served connection with the fault of the tether.
+    pub fn fault(&mut self, message: &str, wait: Duration) {
+        let error = serde_json::json!({ "code": "internal", "message": message });
+        self.queue(ERROR, error.to_string().as_bytes());
+        self.close(wait);
+    }
+
     fn new(connection: OwnedFd) -> io::Result<(Caller, PipeReader)> {
         sys::set_nonblocking(connection.as_fd())?;
         let (input, pipe) = io::pipe()?;
@@ -146,6 +205,9 @@ impl Caller {
             chunk: vec![0; CHUNK],
             owes_status: false,
             handed: false,
+            served: false,
+            starting: false,
+            held: Vec::new(),
             said: 0,
             whole: false,
         };
@@ -160,7 +222,9 @@ impl Caller {
 
     /// Adds one frame of a stream. An empty one says that the stream has ended.
     pub fn queue(&mut self, kind: u8, bytes: &[u8]) {
-        if self.connection.is_some() {
+        if self.starting && bytes.is_empty() {
+            self.held.push(kind);
+        } else if self.connection.is_some() {
             self.said |= match (kind, bytes.is_empty()) {
                 (STDERR, false) => SAID_LOG,
                 (STDOUT, true) => SAID_OUTPUT_END,
@@ -229,10 +293,13 @@ impl Caller {
     /// the connection wakes it with no event asked for.
     pub fn watch(&self) -> [(Option<BorrowedFd<'_>>, i16); 2] {
         let pending = self.written < self.input.len();
-        let mut events = 0;
-        if !pending {
-            events |= libc::POLLIN;
-        }
+        // With no read, `POLLRDHUP` alone says that the caller closed its
+        // write side.
+        let mut events = if pending {
+            libc::POLLRDHUP
+        } else {
+            libc::POLLIN
+        };
         if self.full() {
             events |= libc::POLLOUT;
         }
@@ -251,7 +318,7 @@ impl Caller {
         self.send();
         if self.written < self.input.len() {
             // No read sees the end while the task takes no input.
-            if connection & (libc::POLLHUP | libc::POLLERR) != 0 {
+            if connection & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) != 0 {
                 self.drop_connection();
             }
         } else if connection & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
