@@ -46,13 +46,6 @@ type UnitSpec struct {
 	// program learns the name from its own arguments, and binds the second
 	// socket in that directory, where the Linker finds it.
 	Also string
-	// Calls is another service of the host that the program calls, a ValidName
-	// that is neither Name nor Also, or empty. The unit makes the directory of
-	// that name and mounts it read-only, and passes no flag for it. The program
-	// can then make each call of that service, in any scope, because a service
-	// trusts whatever reaches its socket: docs/realm-contract.md, "What a
-	// service does", says which services it is for.
-	Calls string
 	// Image is the program's image, by its full name. Its entry point is the
 	// program, which takes --name and --socket, and --key with a secret.
 	Image string
@@ -143,8 +136,7 @@ func programArgs(u UnitSpec) ([]string, string, error) {
 // The unit carries what a service of the host needs from systemd and podman:
 // the mount of the service's own directory of the services, where its
 // program binds its socket and the Linker finds it, and of the directory of
-// a second name that the program serves; a read-only mount of the directory
-// of a service that the program calls; a read-only root, no
+// a second name that the program serves; a read-only root, no
 // capability and no new privileges (with a GPU, AddDevice for all GPUs and
 // a writable root: its start hooks write into the root); with a data
 // directory, a read-only mount of it; no pull of the image; a read-only
@@ -159,9 +151,6 @@ func Unit(u UnitSpec) (string, error) {
 	}
 	if u.Also != "" && (!ValidName(u.Also) || u.Also == u.Name) {
 		return "", fmt.Errorf("--also is not the name of a second service of the host: a name in the form of the first, and not the first")
-	}
-	if u.Calls != "" && (!ValidName(u.Calls) || u.Calls == u.Name || u.Calls == u.Also) {
-		return "", fmt.Errorf("--calls is not the name of another service of the host: a name in the form of the first, and neither the first nor that of --also")
 	}
 	if !runner.ValidImage(u.Image) {
 		return "", fmt.Errorf("--image is not the full name of an image, such as localhost/sealab-svc-anthropic:dev")
@@ -182,7 +171,6 @@ func Unit(u UnitSpec) (string, error) {
 
 	own := "%t/" + ServicesDir + "/" + u.Name
 	also := "%t/" + ServicesDir + "/" + u.Also
-	calls := "%t/" + ServicesDir + "/" + u.Calls
 	state := "%S/" + StateDir + "/" + u.Name
 	mkdir := cmp.Or(u.Programs, UsrBin) + "/mkdir"
 	exec := []string{"--name", u.Name, "--socket", own + "/" + SocketName}
@@ -215,16 +203,11 @@ func Unit(u UnitSpec) (string, error) {
 	line("Image=%s", u.Image)
 	line("# The image holds the program as its entry point, so Exec gives its arguments alone.")
 	line("Exec=%s", strings.Join(exec, " "))
-	line("# The service's own directory. The Linker's unit mounts it too, and so does the unit of a service that calls this one.")
+	line("# The service's own directory. The Linker's unit mounts it too.")
 	line("Volume=%s:%s", own, own)
 	if u.Also != "" {
 		line("# The directory of the second name that the program serves.")
 		line("Volume=%s:%s", also, also)
-	}
-	if u.Calls != "" {
-		line("# The directory of the service %s, which the program calls, read-only.", u.Calls)
-		line("# The program can make each call of it, in any scope.")
-		line("Volume=%s:%s:ro", calls, calls)
 	}
 	if u.Secret != "" {
 		line("# The secret's directory, read-only and not copied. The mount is of the")
@@ -268,9 +251,6 @@ func Unit(u UnitSpec) (string, error) {
 	line("ExecStartPre=%s -p -m 0700 %s", mkdir, own)
 	if u.Also != "" {
 		line("ExecStartPre=%s -p -m 0700 %s", mkdir, also)
-	}
-	if u.Calls != "" {
-		line("ExecStartPre=%s -p -m 0700 %s", mkdir, calls)
 	}
 	if u.State {
 		line("ExecStartPre=%s -p -m 0700 %%S/%s", mkdir, StateDir)

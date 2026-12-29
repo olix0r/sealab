@@ -549,7 +549,7 @@ A task of the realm whose start names no network has the realm's tethers, and re
 | one or more | no | the realm's tethers |
 | one or more | yes | that network, and not the tethers |
 
-- The table holds for `Run`, `Spawn`, a task of a daemon, a start of a task in its own realm and a foreground start.
+- The table holds for `Run`, `Spawn`, a task of a daemon and a start of a task in its own realm.
 - No call of a start takes a tether, a path of a tether or a switch for one: the rules come from what the realm holds.
   A start gives the Runner the rules of the tethers, sorted, each one once, and one in each text.
 - The tethers of a task are those of its start.
@@ -1811,9 +1811,6 @@ A call into a server has no timeout but the stillness.
 These rules bind every service, whatever its format.
 
 - It listens on a unix socket that only the Linker can reach. Whatever can reach that socket can state any scope.
-  There is one exception: the operator may mount the directory of one service into the unit of another, which then calls it.
-  The caller then holds all of that service, in any scope, and no realm's grant bounds it.
-  So this is only for a service that gives no scope any power, such as one that reads public data, and never for a service that acts as an account, holds a key or a credential for its callers, or keeps the objects of a realm.
 - It refuses a request that has no `Sealab-Realm` header, more than one, or a value that is not a realm path. It never takes a missing header to mean the root.
 - It refuses a call whose stated realm does not exist, when it can know which realms exist.
 - It answers `GET /<service>` with its description, as "Descriptions" defines it.

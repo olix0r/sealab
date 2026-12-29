@@ -62,42 +62,33 @@ func TestTheLinkerHasTheFlagOfTheBoundOnConnections(t *testing.T) {
 	}
 }
 
-// A host may have no sealab-tether, so its flag has no default. --rasta is its
-// earlier name, and the help says so.
+// A host may have no sealab-tether, so its flag has no default.
 func TestTheRunnerHasTheFlagOfSealabTetherWithNoDefault(t *testing.T) {
 	code, out, _ := run("runner", "--help")
-	for _, name := range []string{"-sealab-tether", "-rasta"} {
-		i := strings.Index(out, "\n  "+name+" ")
-		if code != 0 || i < 0 {
-			t.Fatalf("exit %d, no %s in the help %s", code, name, out)
-		}
-		// The help of one flag ends where the next starts.
-		if own, _, _ := strings.Cut(out[i+1:], "\n  -"); strings.Contains(own, "(default") {
-			t.Errorf("%s has a default: %s", name, own)
-		}
+	i := strings.Index(out, "\n  -sealab-tether ")
+	if code != 0 || i < 0 {
+		t.Fatalf("exit %d, no -sealab-tether in the help %s", code, out)
 	}
-	if !strings.Contains(out, "--rasta is its earlier name") {
-		t.Errorf("the help does not say what --rasta is: %s", out)
+	// The help of one flag ends where the next starts.
+	if own, _, _ := strings.Cut(out[i+1:], "\n  -"); strings.Contains(own, "(default") {
+		t.Errorf("-sealab-tether has a default: %s", own)
 	}
 }
 
 // The Runner refuses every task with tethers when it does not have the path of
-// sealab-tether, which a unit of an earlier install gives as --rasta.
+// sealab-tether.
 func TestTheRunnerGetsThePathOfSealabTether(t *testing.T) {
 	output := t.TempDir()
 	if err := os.Chmod(output, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"--sealab-tether", "--rasta"} {
-		args := []string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), name, "/opt/tether"}
-		r, _, _, err := parseRunner(args, io.Discard, io.Discard)
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
-		}
-		if r.SealabTether != "/opt/tether" {
-			t.Errorf("%s: the Runner has the program %q, want /opt/tether", name, r.SealabTether)
-		}
+	args := []string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether"}
+	r, _, _, err := parseRunner(args, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.SealabTether != "/opt/tether" {
+		t.Errorf("the Runner has the program %q, want /opt/tether", r.SealabTether)
 	}
 }
 
@@ -227,15 +218,15 @@ func TestTheRunnerDoesNotStartWithoutItsSealabImage(t *testing.T) {
 	}
 }
 
-// Two paths leave no rule for which program runs.
-func TestTheRunnerRefusesBothNamesOfSealabTether(t *testing.T) {
+// The flag --sealab-tether is the one name of the program's path.
+func TestTheRunnerHasNoFlagRasta(t *testing.T) {
 	output := t.TempDir()
 	if err := os.Chmod(output, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether", "--rasta", "/opt/rasta"}
-	if _, _, _, err := parseRunner(args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "keep --sealab-tether") {
-		t.Errorf("parseRunner says %v", err)
+	code, _, errb := run("runner", "--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), "--rasta", "/opt/tether")
+	if code == 0 || !strings.Contains(errb, "flag provided but not defined: -rasta") {
+		t.Errorf("exit %d, stderr %q", code, errb)
 	}
 }
 
@@ -246,7 +237,7 @@ func TestTheRunnerRefusesARelativePathOfAProgram(t *testing.T) {
 	if err := os.Chmod(output, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"--podman", "--systemd-cat", "--sealab-tether", "--rasta"} {
+	for _, name := range []string{"--podman", "--systemd-cat", "--sealab-tether"} {
 		code, _, errb := run("runner", "--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), name, "bin/x")
 		if want := name + ` "bin/x" is not an absolute path`; code != 1 || !strings.Contains(errb, want) {
 			t.Errorf("%s: exit %d, stderr %q, want %q", name, code, errb, want)

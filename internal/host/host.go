@@ -20,8 +20,7 @@ import (
 const (
 	// ServicesDir is the directory of the host's services, below
 	// $XDG_RUNTIME_DIR. Each service has a directory of its own in it, which
-	// its unit and the Linker's unit mount, and the unit of a service that
-	// calls it (UnitSpec.Calls), and no task mounts.
+	// its unit and the Linker's unit mount, and no task mounts.
 	ServicesDir = "sealab/services"
 	// SocketName is a service's socket in its own directory.
 	SocketName = "service.sock"

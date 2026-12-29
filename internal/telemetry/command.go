@@ -62,8 +62,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs.Usage = func() {}
 	name := fs.String("name", "", "the name of the service of the host that takes the exports; the Linker sends its spans to the name sealab.telemetry.write alone")
 	socket := fs.String("socket", "", "the unix socket of that service, in a directory that no task mounts")
-	readName := fs.String("read-name", "", "the name of the service of the host that answers a reader, such as sealab.telemetry.read; without it, the program serves no reader")
-	readSocket := fs.String("read-socket", "", "the unix socket of the read service, in a directory of its own that no task mounts; without it, the socket is where the Linker finds the read name: in the directory of that name beside the directory of --socket, under the file name of --socket")
+	readName := fs.String("read-name", "", "the name of the service of the host that answers a reader, such as sealab.telemetry.read; its socket is where the Linker finds that name: in the directory of that name beside the directory of --socket, under the file name of --socket; without it, the program serves no reader")
 	dir := fs.String("state", "", "the directory of the store, the database "+storeFile+" and the files that SQLite keeps beside it; it exists, and the group and others have no access to it")
 	forward := fs.String("forward-socket", "", "the unix socket of the next receiver of OTLP over HTTP, such as a standard collector; each kept export goes to it too")
 	maxBytes := fs.Int64("max-bytes", DefaultMaxBytes, "the most bytes of exports to keep; above it the oldest exports go, and the rows that the service read out of them stay")
@@ -85,9 +84,6 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *forward != "" && !filepath.IsAbs(*forward) {
 		return errors.New("it needs an absolute --forward-socket")
 	}
-	if *readName == "" && *readSocket != "" {
-		return errors.New("it needs --read-socket with --read-name alone: a socket serves a name")
-	}
 	// The read name becomes a part of a path below, so it is checked first:
 	// an error about that path would name a directory that the name made up.
 	if *readName != "" && !service.ValidServiceName(*readName) {
@@ -96,17 +92,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *readName != "" && *readName == *name {
 		return errors.New("the read service needs another name than the service that takes the exports")
 	}
-	derived := *readName != "" && *readSocket == ""
-	if derived {
+	var readSocket string
+	if *readName != "" {
 		// The Linker finds a service at one file name in the directory of
 		// its name, and the directories of all names are in one directory.
-		*readSocket = filepath.Join(filepath.Dir(filepath.Dir(*socket)), *readName, filepath.Base(*socket))
+		readSocket = filepath.Join(filepath.Dir(filepath.Dir(*socket)), *readName, filepath.Base(*socket))
 	}
-	if *readSocket != "" && !filepath.IsAbs(*readSocket) {
-		return errors.New("it needs an absolute --read-socket")
-	}
-	if *readSocket != "" && filepath.Clean(*readSocket) == filepath.Clean(*socket) {
-		return errors.New("it needs a --read-socket of its own: one socket serves one name")
+	if readSocket == filepath.Clean(*socket) {
+		return errors.New("--socket is in the directory of the read name: each name has a directory of its own")
 	}
 	if *maxBytes < 1 {
 		return errors.New("it needs --max-bytes of at least 1")
@@ -114,11 +107,11 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *maxRows < 1 {
 		return errors.New("it needs --max-rows-bytes of at least 1")
 	}
-	if derived {
+	if readSocket != "" {
 		// A socket in a directory that is absent would fail at its bind, with
 		// an error of the system that names no cause.
-		if st, err := os.Stat(filepath.Dir(*readSocket)); err != nil || !st.IsDir() {
-			return fmt.Errorf("the directory %s of the read service is absent: its unit makes and mounts it with --also %s, or --read-socket names the socket", filepath.Dir(*readSocket), *readName)
+		if st, err := os.Stat(filepath.Dir(readSocket)); err != nil || !st.IsDir() {
+			return fmt.Errorf("the directory %s of the read service is absent: its unit makes and mounts it with --also %s", filepath.Dir(readSocket), *readName)
 		}
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
@@ -153,7 +146,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	// too. The operator keeps the second name apart from every other unit:
 	// a unit has one name of its own, and nothing else does that for the
 	// second.
-	for _, path := range []string{*socket, *readSocket} {
+	for _, path := range []string{*socket, readSocket} {
 		if path != "" && served(path) {
 			return fmt.Errorf("the socket %s is served by another program: a name has one program, so stop the other one, or give this service another name", path)
 		}
@@ -161,7 +154,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	ctx, stop := ossignal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log.Info("the telemetry service serves", slog.String("service", *name), slog.String("read_service", *readName), slog.String("state", *dir), slog.Bool("forward", *forward != ""))
-	if *readSocket == "" {
+	if readSocket == "" {
 		return service.ServeUnix(ctx, *socket, server(s.Services()))
 	}
 	// Each service has its socket, and one that cannot serve ends both.
@@ -169,7 +162,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer cancel()
 	done := make(chan error, 2)
 	go func() { done <- service.ServeUnix(ctx, *socket, server(s.Services())) }()
-	go func() { done <- service.ServeUnix(ctx, *readSocket, server(s.ReadServices())) }()
+	go func() { done <- service.ServeUnix(ctx, readSocket, server(s.ReadServices())) }()
 	err = <-done
 	cancel()
 	return errors.Join(err, <-done)

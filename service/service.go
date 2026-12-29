@@ -164,12 +164,11 @@ type Call struct {
 	check         *jsonschema.Resolved
 	// f receives the body, which is "{}" when the client sent none.
 	f func(ctx context.Context, body []byte) (any, error)
-	// stream is the handler of an endpoint that Stream or Duplex makes, and
+	// stream is the handler of an endpoint that Stream or Switching makes, and
 	// nil for one that Typed makes.
 	stream http.Handler
-	// duplex says that Duplex made the call: its body and its answer overlap.
-	duplex bool
-	// switches says that Switching made the call.
+	// switches says that Switching made the call: its body and its answer
+	// overlap, and its handler can take the connection.
 	switches bool
 }
 
@@ -208,27 +207,20 @@ func Stream(h http.Handler) Call {
 	return Call{stream: h}
 }
 
-// Duplex makes the Call of an endpoint whose body and answer overlap. It is
-// served and described as a Stream call is, with three differences: h reads
-// the body as long as it likes, also after its answer began, because the body
-// is not wrapped; Handler calls EnableFullDuplex on the connection's writer
-// before h runs, which HTTP/1.1 needs for that; and the writer offers
-// SetReadDeadline besides SetWriteDeadline, so that h can end a read of the
-// body that waits. docs/realm-contract.md, "A stream", names the one call
-// that uses it.
-func Duplex(h http.Handler) Call {
-	if h == nil {
-		panic("service: Duplex of a nil handler")
-	}
-	return Call{stream: h, duplex: true}
-}
-
-// Switching is Duplex for an endpoint whose h can also answer 101 and take the
-// connection, by Switch. The Linker's Run is the one such endpoint.
+// Switching makes the Call of an endpoint whose body and answer overlap, and
+// whose h can also answer 101 and take the connection, by Switch. The Linker's
+// Run is the one such endpoint. It is served and described as a Stream call is,
+// with these differences: h reads the body as long as it likes, also after its
+// answer began, because the body is not wrapped; Handler calls
+// EnableFullDuplex on the connection's writer before h runs, which HTTP/1.1
+// needs for that; and the writer offers SetReadDeadline besides
+// SetWriteDeadline, so that h can end a read of the body that waits.
+// docs/realm-contract.md, "A stream", names that call.
 func Switching(h http.Handler) Call {
-	c := Duplex(h)
-	c.switches = true
-	return c
+	if h == nil {
+		panic("service: Switching of a nil handler")
+	}
+	return Call{stream: h, switches: true}
 }
 
 // Switch answers 101 with the headers of w, and returns the connection of the
@@ -563,7 +555,7 @@ const maxBody = 1 << 20
 // docs/realm-contract.md, "What a service does", requires. A call's endpoint
 // reads the path with Scope.
 //
-// An endpoint that Stream or Duplex makes is matched the same way, and its handler runs
+// An endpoint that Stream or Switching makes is matched the same way, and its handler runs
 // only for a POST of its path, or of a path below it that it takes, in a valid
 // scope.
 //
@@ -692,7 +684,7 @@ func serveStream(c Call, w http.ResponseWriter, r *http.Request, scope RealmPath
 	r = r.WithContext(hop.WithOwn(r.Context(), hop.RemoveOwn(r.Header)))
 	sw := &streamWriter{w: w}
 	var out http.ResponseWriter = sw
-	if c.duplex {
+	if c.switches {
 		// HTTP/2 always overlaps a body and its answer: its EnableFullDuplex
 		// returns nil. An HTTP/1.1 server needs the switch; another writer may
 		// answer ErrNotSupported.
@@ -700,10 +692,7 @@ func serveStream(c Call, w http.ResponseWriter, r *http.Request, scope RealmPath
 			WriteError(w, Errorf(Internal, "the service failed"))
 			return
 		}
-		out = &duplexWriter{sw}
-		if c.switches {
-			out = &switchWriter{duplexWriter{sw}}
-		}
+		out = &switchWriter{sw}
 	} else if r.Body != nil {
 		r.Body = &streamBody{ReadCloser: r.Body, sw: sw}
 	}
@@ -792,18 +781,14 @@ func (s *streamWriter) SetWriteDeadline(t time.Time) error {
 	return http.NewResponseController(s.w).SetWriteDeadline(t)
 }
 
-// duplexWriter is the ResponseWriter of a call that Duplex makes. It also sets
-// the deadline of a read, so that a handler can end a read of the body that
-// waits.
-type duplexWriter struct{ *streamWriter }
-
-// switchWriter is the writer of a Switching endpoint.
-type switchWriter struct{ duplexWriter }
+// switchWriter is the writer of a Switching endpoint. It also sets the deadline
+// of a read, so that a handler can end a read of the body that waits.
+type switchWriter struct{ *streamWriter }
 
 // SetReadDeadline sets the deadline of the reads of the body; a deadline in
 // the past ends a read that blocks. http.ResponseController.SetReadDeadline
 // calls it.
-func (d *duplexWriter) SetReadDeadline(t time.Time) error {
+func (d *switchWriter) SetReadDeadline(t time.Time) error {
 	return http.NewResponseController(d.w).SetReadDeadline(t)
 }
 

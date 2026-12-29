@@ -832,7 +832,8 @@ The unit mounts the secret's directory read-only at `/run/sealab/secret`, and th
 The rules on the file and its directory, and the flag `--kind`, stand above (see "The key file").
 Each service sees only its own secret.
 The socket of each service is in a directory of its own, below `$XDG_RUNTIME_DIR/sealab/services`, which the Linker's unit also mounts.
-No task mounts it, and the unit of another service mounts it only when the operator gives that unit `--calls` with the service's name (see `docs/reference/services.md`, "sealab host unit"), which is never for a service that holds a key.
+No task mounts it.
+Give no other unit the service's name with `--also`, and no other unit its directory with `--data`: that unit mounts the directory, and its program then reaches the socket (see `docs/reference/services.md`, "sealab host unit").
 
 To point the service at a credential of another kind or at a stand-in of the provider, print its unit again with the program's flags after `--`, put it in place of the old one, reload systemd and restart the service:
 

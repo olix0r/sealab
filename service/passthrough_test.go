@@ -35,7 +35,7 @@ func TestAStreamHandlerGetsNoSealabHeader(t *testing.T) {
 		io.Copy(w, resp.Body)
 		resp.Body.Close()
 	})
-	for name, call := range map[string]service.Call{"Stream": service.Stream(pass), "Duplex": service.Duplex(pass)} {
+	for name, call := range map[string]service.Call{"Stream": service.Stream(pass), "Switching": service.Switching(pass)} {
 		t.Run(name, func(t *testing.T) {
 			h := service.Handler(service.Service{
 				Name: "test.Pass", Description: "Passes.",

@@ -28,10 +28,10 @@ Set it with the content: outputs that are whole can make an export larger than t
 The Antigravity CLI `agy` sends to the same address, with `ANTIGRAVITY_OTEL_ENABLED=true` in the realm's environment (see `agents.md`, "The Antigravity CLI").
 `agy` reads no trace context, and each of its spans starts a trace of its own; the intake puts them in the task's trace (see "The intake"), with a link to the place that each came from.
 
-The command is `sealab-svc-telemetry --name SERVICE --socket PATH --state DIR [--read-name SERVICE [--read-socket PATH]] [--forward-socket PATH] [--max-bytes 536870912] [--max-rows-bytes 1073741824]`.
+The command is `sealab-svc-telemetry --name SERVICE --socket PATH --state DIR [--read-name SERVICE] [--forward-socket PATH] [--max-bytes 536870912] [--max-rows-bytes 1073741824]`.
 `--max-bytes` bounds the exports, and `--max-rows-bytes` the rows that the service reads out of them ("The store").
 Without `--read-name` it serves the intake alone.
-With `--read-name` and no `--read-socket`, the read service's socket is where the Linker finds a service of that name: in the directory of the name, beside the directory of `--socket`, under the file name of `--socket`.
+With `--read-name`, the read service's socket is where the Linker finds a service of that name: in the directory of the name, beside the directory of `--socket`, under the file name of `--socket`.
 The command ends at its start when that directory is absent, and names it.
 
 ## The build

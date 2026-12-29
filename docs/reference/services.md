@@ -23,7 +23,7 @@ This rule is of the host's directory alone: in a realm, a name that starts with 
 `sealab host unit` prints a Quadlet unit (a file that podman turns into a unit of systemd) for one service on standard output, and does nothing else: it writes no file, keeps no state and calls no `systemctl`.
 
 ```
-sealab host unit NAME --image IMAGE [--also NAME] [--calls NAME] [--secret DIR] [--network | --host-network] [--state] [--gpu] [--data DIR] [-- ARG...]
+sealab host unit NAME --image IMAGE [--also NAME] [--secret DIR] [--network | --host-network] [--state] [--gpu] [--data DIR] [-- ARG...]
 ```
 
 - `NAME` is the service's name.
@@ -34,15 +34,6 @@ sealab host unit NAME --image IMAGE [--also NAME] [--calls NAME] [--secret DIR] 
   The unit, its container and its state have the first name alone.
   The command checks that the second name is a service name and is not the first. It cannot check that no other unit has the name: the operator keeps it apart (see `docs/reference/telemetry.md`, "The image and the unit").
   An empty `--also` is no second name, as an empty `--secret` is no secret.
-- `--calls NAME` is another service of the host that the program calls.
-  The unit makes the directory of that name and mounts it read-only, and passes no flag for it: the program learns the name from its own arguments.
-  The unit gets no network for it and no order with the other unit, so each of the two starts and stops alone, and the program finds the socket while the other service is up.
-  The program then holds all of that service: it can make each call, and state any scope.
-  So `--calls` is only for a service that gives no scope any power, such as one that reads public data, and never for one that acts as an account or holds a key (see `docs/realm-contract.md`, "What a service does").
-  The Linker does not see such a call, so it has no span and no line in the Linker's log.
-  The command checks that the name is a service name, and neither `NAME` nor that of `--also`. It cannot check what the service does.
-  A directory of that service that is removed and made again is found only after the next start of this unit.
-  An empty `--calls` is no service to call.
 - `--secret DIR` is the directory of the program's secret on the host, for a program that takes a key. The unit mounts it read-only at `/run/sealab/secret`, and passes `--key /run/sealab/secret/key`.
 - `--network` gives the program podman's default network, and mounts the host's certificate authorities read-only. The unit then waits for a default route of the host before each start, because podman makes the network at the start from the host's routes of that moment, and a start before the host has a route gives the program no route out until the next start. Without `--network`, the program has no network.
 - `--host-network` gives the program the host's own network, where `localhost` is the host, and mounts the host's certificate authorities read-only. A unit has one network: the command refuses both flags.
@@ -259,7 +250,7 @@ Its handler learns the caller with `service.Scope`, as every handler does, and r
 It reads the body before it writes the answer: once the handler has written the status, a read of the body fails.
 The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the `Sealab-Realm` check, the path never normalized, `POST` alone, no redirect and no `101`.
 A `3xx` or a `101` that the handler writes becomes `internal`, and the handler cannot take the connection.
-A handler of `service.Stream` or of `service.Duplex` gets a request with no header whose name starts with `Sealab-`, in any case of letters.
+A handler of `service.Stream` or of `service.Switching` gets a request with no header whose name starts with `Sealab-`, in any case of letters.
 A server that hands a request on through these handlers hands on no `Sealab-Duplex`, so an attached `Run` through a server in the middle needs a server that passes bytes, as `sealab-bridge` does.
 The handler must hold at most 1 MiB of a body or of an answer in memory.
 A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.

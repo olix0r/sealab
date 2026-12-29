@@ -157,10 +157,9 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, at most 1 GiB, and the bound of an answer with the end of its log")
-	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which carries the streams of each task in the place of podman's monitor, and makes a task's network from its tethers; the Runner does not start without it; --rasta is its earlier name")
+	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which carries the streams of each task in the place of podman's monitor, and makes a task's network from its tethers; the Runner does not start without it")
 	sealabImage := fs.String("sealab-image", "", "the full name of the image sealab in the host's storage, such as localhost/sealab:dev, which each task then gets at /run/sealab-bin, so that its image needs no part of sealab; without it, each image holds sealab itself")
 	caFile := fs.String("ca-file", host.CAFile, "the absolute path of the host's bundle of certificate authorities, which a task with a network or with tethers gets, read-only, at "+runner.CAPath+"; with --ca-file=, no task gets one")
-	rasta := fs.String("rasta", "", "the earlier name of --sealab-tether")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
 	cgroup := fs.String("cgroup", runner.DefaultCgroup, "the directory of the host's cgroup tree, where the Runner reads the memory and the processor time of a task and of a realm; without the tree, it gives neither")
 	if err := parse(fs, args, stdout); err != nil {
@@ -184,15 +183,8 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	if !filepath.IsAbs(*podman) {
 		return fail(fmt.Errorf("--podman %q is not an absolute path", *podman))
 	}
-	tetherFlag, tether := "--sealab-tether", *sealabTether
-	if *rasta != "" {
-		if tether != "" {
-			return fail(errors.New("--rasta is the earlier name of --sealab-tether: keep --sealab-tether alone"))
-		}
-		tetherFlag, tether = "--rasta", *rasta
-	}
-	if tether != "" && !filepath.IsAbs(tether) {
-		return fail(fmt.Errorf("%s %q is not an absolute path", tetherFlag, tether))
+	if *sealabTether != "" && !filepath.IsAbs(*sealabTether) {
+		return fail(fmt.Errorf("--sealab-tether %q is not an absolute path", *sealabTether))
 	}
 	if !filepath.IsAbs(*systemdCat) {
 		return fail(fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat))
@@ -212,12 +204,12 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	} else if !info.IsDir() {
 		return fail(fmt.Errorf("the realms directory %s is not a directory", *realms))
 	}
-	if tether == "" {
+	if *sealabTether == "" {
 		return fail(errors.New("the Runner does not start: it needs --sealab-tether PATH, because every install needs sealab-tether, which writes the log of each task; docs/reference/install.md, \"Install\", says how to build it"))
 	}
 	return &runner.Runner{
 		Podman:       *podman,
-		SealabTether: tether,
+		SealabTether: *sealabTether,
 		SealabImage:  *sealabImage,
 		CAFile:       *caFile,
 		Realms:       *realms,

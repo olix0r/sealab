@@ -325,8 +325,8 @@ func TestAStreamHandlerCanEndABlockedWriteByADeadline(t *testing.T) {
 	}
 }
 
-// A Duplex call reads its body after its answer began, on HTTP/1.1 too.
-func TestADuplexHandlerReadsTheBodyAfterItAnswers(t *testing.T) {
+// A Switching call reads its body after its answer began, on HTTP/1.1 too.
+func TestASwitchingHandlerReadsTheBodyAfterItAnswers(t *testing.T) {
 	read := make(chan string, 1)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "answer")
@@ -342,7 +342,7 @@ func TestADuplexHandlerReadsTheBodyAfterItAnswers(t *testing.T) {
 		read <- string(b)
 	})
 	s := formatService(nil)
-	s.Endpoints = append(s.Endpoints, Endpoint{Name: "Both", Description: "Both ways.", Call: Duplex(h)})
+	s.Endpoints = append(s.Endpoints, Endpoint{Name: "Both", Description: "Both ways.", Call: Switching(h)})
 	srv := httptest.NewServer(Handler(s))
 	defer srv.Close()
 	pr, pw := io.Pipe()
@@ -375,15 +375,15 @@ func TestADuplexHandlerReadsTheBodyAfterItAnswers(t *testing.T) {
 	}
 }
 
-// A Duplex handler ends a read of the body that waits by a read deadline in
+// A Switching handler ends a read of the body that waits by a read deadline in
 // the past, and a Stream handler's writer offers none.
-func TestADuplexHandlerCanEndAWaitingReadByADeadline(t *testing.T) {
+func TestASwitchingHandlerCanEndAWaitingReadByADeadline(t *testing.T) {
 	var streamErr error
 	ended := make(chan error, 1)
 	s := formatService(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		streamErr = http.NewResponseController(w).SetReadDeadline(time.Now())
 	}))
-	s.Endpoints = append(s.Endpoints, Endpoint{Name: "Both", Description: "Both ways.", Call: Duplex(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Endpoints = append(s.Endpoints, Endpoint{Name: "Both", Description: "Both ways.", Call: Switching(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rc := http.NewResponseController(w)
 		go func() {
 			time.Sleep(50 * time.Millisecond)

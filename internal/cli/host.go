@@ -13,7 +13,7 @@ import (
 
 func hostVerbs() []*verb {
 	return []*verb{
-		{command{noun: "host", verb: "unit", flags: map[string]kind{"image": valueFlag, "also": valueFlag, "calls": valueFlag, "secret": valueFlag, "network": boolFlag, "host-network": boolFlag, "state": boolFlag, "gpu": boolFlag, "data": valueFlag}, hints: map[string]string{"realm": "a unit runs a service of the host, outside every realm"}}, hostUnitHelp, hostUnit},
+		{command{noun: "host", verb: "unit", flags: map[string]kind{"image": valueFlag, "also": valueFlag, "secret": valueFlag, "network": boolFlag, "host-network": boolFlag, "state": boolFlag, "gpu": boolFlag, "data": valueFlag}, hints: map[string]string{"realm": "a unit runs a service of the host, outside every realm"}}, hostUnitHelp, hostUnit},
 	}
 }
 
@@ -30,7 +30,7 @@ func hostUnit(c *client, a *args) error {
 	if program == nil {
 		program = []string{}
 	}
-	unit, err := host.Unit(host.UnitSpec{Name: a.pos[0], Also: a.vals["also"], Calls: a.vals["calls"], Image: a.vals["image"], Secret: a.vals["secret"], Network: a.bools["network"], HostNetwork: a.bools["host-network"], State: a.bools["state"], GPU: a.bools["gpu"], Data: a.vals["data"], Args: program, Programs: host.ProgramDir(installRoot)})
+	unit, err := host.Unit(host.UnitSpec{Name: a.pos[0], Also: a.vals["also"], Image: a.vals["image"], Secret: a.vals["secret"], Network: a.bools["network"], HostNetwork: a.bools["host-network"], State: a.bools["state"], GPU: a.bools["gpu"], Data: a.vals["data"], Args: program, Programs: host.ProgramDir(installRoot)})
 	if err != nil {
 		return usagef("%v", err)
 	}

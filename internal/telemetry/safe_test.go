@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -315,12 +314,12 @@ func TestTheCountOfTheKeptBytesHoldsWhenExportsComeAtOnce(t *testing.T) {
 // attached.
 func TestTheCommandStopsWhileAReaderFollows(t *testing.T) {
 	dir := t.TempDir()
-	socket, readSocket := filepath.Join(dir, "s.sock"), filepath.Join(dir, "r.sock")
+	socket, readSocket := sockets(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--read-socket", readSocket, "--state", dir}, io.Discard, io.Discard)
+		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, io.Discard)
 	}()
 	client := unixClient(readSocket)
 	var resp *http.Response
@@ -522,12 +521,12 @@ func TestFollowSaysEachLossAtItsPlace(t *testing.T) {
 // for the reader ends, and the command stops in order.
 func TestTheCommandStopsWhileAReaderOfFollowDoesNotRead(t *testing.T) {
 	dir := t.TempDir()
-	socket, readSocket := filepath.Join(dir, "s.sock"), filepath.Join(dir, "r.sock")
+	socket, readSocket := sockets(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--read-socket", readSocket, "--state", dir}, io.Discard, io.Discard)
+		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, io.Discard)
 	}()
 	client := unixClient(socket)
 	// The exports are more than the buffers of a socket hold.

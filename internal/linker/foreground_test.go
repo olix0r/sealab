@@ -296,30 +296,6 @@ func TestRunRefusesAFirstLineAboveTheBound(t *testing.T) {
 	}
 }
 
-// RunForeground is no endpoint: the service answers the path as it answers
-// any path that it does not have, with not_found, whatever the protocol.
-func TestRunForegroundIsNoEndpoint(t *testing.T) {
-	fr, inside, socket := runRig(t)
-	a := mustCall(t, inside, "POST", taskSvc+"/RunForeground", runBody)
-	if a.status != http.StatusNotFound || !bytes.Contains(a.body, []byte(service.NotFound)) {
-		t.Fatalf("answer %d %s, want not_found", a.status, a.body)
-	}
-	resp, err := clientH2(socket).Post("http://sealab"+taskSvc+"/RunForeground", "application/octet-stream", strings.NewReader(runBody))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound || resp.Header.Get(TaskHeader) != "" {
-		t.Fatalf("answer %d on HTTP/2, want 404 with no task", resp.StatusCode)
-	}
-	fr.mu.Lock()
-	starts := len(fr.starts)
-	fr.mu.Unlock()
-	if starts != 1 {
-		t.Fatalf("the Runner started %d tasks, want only the rig's own", starts)
-	}
-}
-
 // The Linker waits for the end of a task whose connection was cut for longer
 // than the two runs of the stop command of the task's unit can take.
 func TestTheWaitForACutTaskOutlastsTwoStopStepsOfTheRunner(t *testing.T) {

@@ -857,16 +857,6 @@ func TestBothServicesDescribeThemselvesCompletely(t *testing.T) {
 	}
 }
 
-// An attached task starts as any task does, with Start and a caller: the
-// Runner takes no byte of a task.
-func TestTheRunnerServesNoStartForeground(t *testing.T) {
-	h, f, _ := newRunner(t, "ab12")
-	w := servicetest.Serve(h, "/", "POST", "/"+WriteService+"/StartForeground", `{"id":"ab12","image":"localhost/i"}`)
-	if w.Code != http.StatusNotFound || len(f.order) != 0 {
-		t.Errorf("answer %d %s, made %q; want 404 and nothing", w.Code, w.Body, f.order)
-	}
-}
-
 func TestAMalformedBodySaysWhichMemberIsWrong(t *testing.T) {
 	h, f, _ := newRunner(t)
 	for body, want := range map[string]string{

@@ -10,6 +10,25 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: `host unit --calls` and other leftovers are gone
+
+### New
+
+`sealab host unit` has no flag `--calls`: a program that calls a service holds its name in its realm.
+The Runner has no flag `--rasta`, and `sealab-svc-telemetry` has no flag `--read-socket`.
+Package `service` has no `Duplex`, `WithFacts` or `Facts.AddAll`. `Switching` stays.
+
+### Do
+
+No unit of v0.1.0-rc.1 to v0.1.0-rc.4 passes one of these flags. A unit or a script that you wrote can.
+Look for them before the update.
+In the Runner's unit, put `--sealab-tether PATH` in place of `--rasta PATH`: with `--rasta`, the Runner does not start.
+In the telemetry service's unit, remove `--read-socket PATH`: with it, the service does not start.
+The read socket is then in the directory of the read name: the unit must mount that directory, as a unit with `--also` does.
+In a script that runs `sealab host unit`, remove `--calls NAME`: the command refuses it.
+A unit that you printed with it holds no flag, only a mount of the other service's directory, and goes on calling.
+To end that way of calling, move the program to a daemon that holds the name.
+
 ## 2026-12-29: one writer of sealab's errors
 
 ### New
