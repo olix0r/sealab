@@ -73,6 +73,7 @@ def nodict(body):
     return [1]
 
 if "CONN_TIMEOUT" in os.environ: sealab._CONN_TIMEOUT = float(os.environ["CONN_TIMEOUT"])
+if "MAX_CONNECTIONS" in os.environ: sealab._MAX_CONNECTIONS = int(os.environ["MAX_CONNECTIONS"])
 # serve marks no span as one of a linked call. LINK does, so that the sender
 # of the status and the bytes has a test.
 if "LINK" in os.environ:
