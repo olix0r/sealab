@@ -151,7 +151,7 @@ func TestTheGuideSaysWhatRealmShowPrintsInATask(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.volumes = []string{"team.src"}
 	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--image", "agent", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "/sealab.task", "--image", "agent", "--image", "runs")
 	code, show, errb := h.in(h.task(t, "dev"), "realm", "show")
 	if code != 0 {
 		t.Fatalf("realm show in a task: exit %d, %s", code, errb)
@@ -184,7 +184,7 @@ func TestTheRealmThatTheGuideMakesRunsTheImageThatTheGuideGives(t *testing.T) {
 	h.runner.volumes = []string{"team.src"}
 	h.runner.plan["localhost/base:dev"] = memPlan{exit: exitCode(0)}
 	h.must(t, "realm", "bind", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "/sys/service", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "base", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "/sys/service", "--bind", "/sealab.task", "--bind", "/sealab.realm", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")
 	for _, line := range []string{newCmd[1], runCmd[1]} {
 		code, out, errb := h.in(maker, shellWords(t, strings.TrimPrefix(line, "sealab "))...)
@@ -428,7 +428,7 @@ func TestTheGuideNamesTheToolsThatTheClaudeImageRefuses(t *testing.T) {
 // agent topic gives each harness's service name before its start example.
 func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 	_, guide, _ := run("skill", "agent")
-	wants := []string{"An agent's realm must hold the service of its harness at `/model/KIND`, or at `/KIND` when it holds nothing below `/model`:"}
+	wants := []string{"An agent's realm must hold the service of its harness at `/model/KIND`:"}
 	for _, h := range [][2]string{{"Claude Code", "anthropic"}, {"Codex", "openai"}, {"agy", "antigravity"}} {
 		k, ok := proxy.Lookup(h[1])
 		if !ok {
@@ -588,7 +588,7 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	h.runner.volumes = []string{"team.src", "team.traces"}
 	h.must(t, "realm", "bind", "--image", "agent=localhost/agent:dev", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "dev", "--bind", "/model/anthropic=/team.anthropic", "--bind", "/sys/service", "--bind", "sealab.task", "--bind", "sealab.realm",
+	h.must(t, "realm", "new", "dev", "--bind", "/model/anthropic=/team.anthropic", "--bind", "/sys/service", "--bind", "/sealab.task", "--bind", "/sealab.realm",
 		"--volume", "team.src:src", "--volume", "team.traces:traces", "--workdir", "/vol/src",
 		"--image", "agent", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")

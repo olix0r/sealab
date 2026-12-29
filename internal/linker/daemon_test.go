@@ -656,15 +656,15 @@ func TestAChangeOfTheRealmIsRefusedWhileTheTaskOfADaemonRuns(t *testing.T) {
 		}
 	}
 	// A change that adds a name is taken.
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":["`+serviceA+`"]}`)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a/b","bind":["`+serviceA+`"]}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":["/`+serviceA+`"]}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a/b","bind":["/`+serviceA+`"]}`)
 	callOK(t, d.root, taskSvc+"/StopDaemon", `{"daemon":"live","realm":"a/b"}`)
 	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","memory_max":268435456}`)
 }
 
 func TestADaemonHoldsWhatItsRealmHolds(t *testing.T) {
 	d := newDaemonTest(t)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","env":{"A":"realm","B":"realm"},"bind":["`+serviceA+`"]}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","env":{"A":"realm","B":"realm"},"bind":["/`+serviceA+`"]}`)
 	d.make("live", `,"env":{"B":"daemon"}`)
 	ids := d.starts(1)
 	s := d.fr.started()[0]

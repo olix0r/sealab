@@ -32,7 +32,7 @@ bin/sealab realm show daftpunk
 `--bind LEFT=RIGHT` binds the realm's path `LEFT` to the maker's path `RIGHT`, and `--bind PATH` binds `PATH` under itself.
 `RIGHT` is a path, such as `/model`, or a local path, such as `./svc/bsky`, which leads down by the names of realms to a name that a daemon or a task serves, or to a realm, which is a set.
 A local path reads no bind: `./c` does not lead through a bind of `c`, and gets `invalid_argument` with a message that names the bind, and the path to give in its place when there is one (see `docs/realm-contract.md`, "A realm's services").
-A name with no `/` first is taken too: `a=b` is `/a=/b`, `a` is `/a`, and `a=r/s` is `/a=./r/s`.
+A side that is a name, with no `/` or `./` first, is refused, and the error gives the path to write: `/a` for `a`, and on the right `./r/s` for `r/s`.
 So `--bind /bsky=./svc/bsky` lends each name below `svc/bsky`, now and later, and `--bind /bsky/read=./svc/bsky/read` lends one.
 Of the binds of a realm, the longest left side that matches a path wins.
 Only a set takes a longer bind below it.
@@ -88,7 +88,7 @@ A source that the maker does not hold gets `not_found`, the same answer as a pat
 To supply a missing source in `PARENT/NAME`, bind that path in `PARENT` from a path that its maker holds.
 The system's services are at `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version` and `/sys/volume`, and the telemetry service is at `/telemetry/write` and `/telemetry/read`.
 A realm binds them as it binds any path: under its own path, under another path such as `/t=/sys/task`, or with the set, `--bind /sys` (see `docs/realm-contract.md`, "The system's paths").
-The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are read as five of those paths, so `--bind sealab.task` is `--bind /sys/task`.
+The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are read as five of those paths, so `--bind /sealab.task` is `--bind /sys/task`.
 `/sys/version` and `/sys/service` have no such name.
 `/sys/version` says which build the Linker and the Runner are, with the platform of each, and whether the Runner has a path for `sealab-tether`, and nothing else (see `docs/realm-contract.md`, "The system's services").
 The volume service is bound only with the realm service: a `New` or a `Bind` whose binds lead to the one and not to the other gets `invalid_argument`, by whatever paths they lead there.
@@ -541,11 +541,11 @@ A text is one JSON object:
 - `protocol` is the protocol of `/sys/realm`, and a text must have it.
 - `volumes` lists the names of the volumes that the realm owns.
 - `bind` maps each inward bind of the realm to its local path, `./REALM/.../NAME`.
-  The command also reads the form with no `./` and no `/` first on the left.
+  A side that is a name, with no `/` or `./` first, is refused, and the error gives the path to write.
 - `realms` maps the name of each realm directly below to the members of `New` other than `name`, and to `daemons`.
   `daemons` maps the name of each daemon to the members of `NewDaemon` other than `name` and `realm`.
   Its `bind` holds what its maker lends, in a form that `New` takes.
-  A right side such as `r/s`, with neither `/` nor `./` first, is refused: it reads as an inward name, which is in the text of that realm.
+  A right side such as `r/s`, with neither `/` nor `./` first, is refused, and the error gives the path `./r/s`.
 
 A text says nothing of the realm itself, whose names, limits and own daemons belong to the text of the realm above.
 It says nothing of the volumes that a realm directly below owns, of its inward names, or of the realms below it.
@@ -690,7 +690,7 @@ A daemon that another stops between apply's read of it and its removal is remove
 So let one caller at a time apply a text to a realm.
 
 A wrong text is refused before the first call, with the place in the text.
-Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a right side such as `r/s`, with neither `/` nor `./` first, in the `bind` of a stated realm, a name in the `volumes` at the top that no volume can have, and a name in an `env` that no variable has.
+Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a side of a bind that is a name, with neither `/` nor `./` first, a name in the `volumes` at the top that no volume can have, and a name in an `env` that no variable has.
 The refusal of the last does not write the name, which can hold a value.
 A text over 1 MiB is refused.
 The command reads JSON alone: it refuses a text whose first byte that is not white space is not `{`.

@@ -14,7 +14,7 @@ import (
 // chainFixture: svc/bsky/mods, where the daemon serves inbox, and team.
 
 const (
-	holdsSystem = `"bind":["sealab.realm","sealab.task"]`
+	holdsSystem = `"bind":["/sealab.realm","/sealab.task"]`
 	rootPath    = "svc/bsky/mods/inbox"
 )
 
@@ -57,11 +57,11 @@ func TestACallGoesThroughAPathOfThreeRealms(t *testing.T) {
 	}))
 	f.hold(t, "svc")
 	f.hold(t, "team")
-	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"m":"`+rootPath+`"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["m"]}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"maker":"bsky/mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"/m":"./`+rootPath+`"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["/m"]}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/maker":"./bsky/mods/inbox"}}`)
 	svc := f.taskIn(t, "svc")
-	if a := bindOwn(t, svc, `{"bind":{"own":"bsky/mods/inbox"}}`); a.status != http.StatusOK {
+	if a := bindOwn(t, svc, `{"bind":{"/own":"./bsky/mods/inbox"}}`); a.status != http.StatusOK {
 		t.Fatalf("the Bind of the task answers %d %s", a.status, a.body)
 	}
 	f.wantCall(t, f.taskIn(t, "team"), "m", http.StatusOK)
@@ -103,10 +103,10 @@ func TestACallGoesThroughAPathOfThreeRealms(t *testing.T) {
 func TestTheRecordHoldsAPathAndARestoreKeepsIt(t *testing.T) {
 	f := newChainFixture(t)
 	s := f.bind(t, f.daemon, "inbox", answersOK)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"one":"mods/inbox"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"two":"bsky/mods/inbox"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"m":"`+rootPath+`"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["m"]}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"/one":"./mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/two":"./bsky/mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"/m":"./`+rootPath+`"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["/m"]}`)
 	f.restart(t, nil)
 	f.root = rootCaller(f.l)
 	for realm, want := range map[string][2]string{"svc/bsky": {"one", "mods/inbox"}, "svc": {"two", "bsky/mods/inbox"}} {
@@ -156,11 +156,11 @@ func TestARestoreChecksTheFormOfAPathAlone(t *testing.T) {
 func TestAPathThatEndsAtAnInwardNameIsRefused(t *testing.T) {
 	f := newChainFixture(t)
 	s := f.bind(t, f.daemon, "inbox", answersOK)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"held":"mods/inbox"}}`)
-	refusedAtBind(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"bind":{"m":"svc/bsky/held"}}`), "the bind through held",
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"/held":"./mods/inbox"}}`)
+	refusedAtBind(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"bind":{"/m":"./svc/bsky/held"}}`), "the bind through held",
 		"./svc/bsky/held meets the bind of /held of the realm svc/bsky, and a local path reads no bind: give ./svc/bsky/mods/inbox")
-	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"m":"svc/bsky/mods/inbox"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["m"]}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"/m":"./svc/bsky/mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["/m"]}`)
 	f.wantCall(t, f.taskIn(t, "team"), "m", http.StatusOK)
 	if got := posts(s); len(got) != 1 || got[0].path != "/inbox/Call" {
 		t.Errorf("the server got %v, want one call of /inbox/Call", got)
@@ -180,23 +180,23 @@ func TestABindSaysWhichPartOfAPathIsMissing(t *testing.T) {
 		"bsky/mods/missing": "the realm bsky/mods holds no served name missing",
 		"bsky/missing":      "the realm bsky holds no served name missing",
 	} {
-		a := bindOwn(t, svc, `{"bind":{"x":"`+source+`"}}`)
+		a := bindOwn(t, svc, `{"bind":{"/x":"./`+source+`"}}`)
 		wantCodeOf(t, a, http.StatusNotFound, "not_found")
 		if m := messageOf(a); !strings.Contains(m, want) {
 			t.Errorf("%s: the message is %q, want %q", source, m, want)
 		}
 	}
-	a := mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"bind":{"x":"svc/gone/inbox"}}`)
+	a := mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"bind":{"/x":"./svc/gone/inbox"}}`)
 	wantCodeOf(t, a, http.StatusNotFound, "not_found")
 	if m, want := messageOf(a), "the realm svc has no realm gone below it"; !strings.Contains(m, want) {
 		t.Errorf("the message is %q, want %q", m, want)
 	}
 	long := strings.Repeat("x/", runner.MaxDepth-1)
-	wantCodeOf(t, bindOwn(t, svc, `{"bind":{"x":"`+long+`inbox"}}`), http.StatusNotFound, "not_found")
+	wantCodeOf(t, bindOwn(t, svc, `{"bind":{"/x":"./`+long+`inbox"}}`), http.StatusNotFound, "not_found")
 	for _, source := range []string{strings.Repeat("x/", maxPathParts) + "inbox", "bsky//inbox", "/bsky/mods/inbox", "bsky/../inbox", "bsky/mods/"} {
-		a := bindOwn(t, svc, `{"bind":{"x":"`+source+`"}}`)
+		a := bindOwn(t, svc, `{"bind":{"/x":"./`+source+`"}}`)
 		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-		if m, want := messageOf(a), "NAME=REALM/.../NAME2, a path of at most 32 parts"; !strings.Contains(m, want) {
+		if m, want := messageOf(a), "/PATH=./REALM/.../NAME2, a path of at most 32 parts"; !strings.Contains(m, want) {
 			t.Errorf("%s: the message is %q, want %q", source, m, want)
 		}
 	}
@@ -209,7 +209,7 @@ func TestABindSaysWhichPartOfAPathIsMissing(t *testing.T) {
 // it is there and the last one offers the name, and drops it else. An exact
 // Bind that gives the path as the realm holds it keeps it, whatever it leads to.
 func TestAnExactBindKeepsAPathAsItKeepsAnInwardName(t *testing.T) {
-	const rest = `"images":{"img":"img"},"bind":{"sealab.realm":"sealab.realm","sealab.task":"sealab.task"`
+	const rest = `"images":{"img":"img"},"bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"`
 	for _, c := range []struct {
 		name  string
 		gone  string // what goes before the Bind: a realm, the daemon or nothing
@@ -225,7 +225,7 @@ func TestAnExactBindKeepsAPathAsItKeepsAnInwardName(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newChainFixture(t)
 			f.hold(t, "svc")
-			callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"m":"bsky/mods/inbox"}}`)
+			callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/m":"./bsky/mods/inbox"}}`)
 			callOK(t, f.root, taskSvc+"/StopDaemon", `{"realm":"svc/bsky/mods","daemon":"mods"}`)
 			waitFor(t, func() bool { return !f.taskLives() })
 			switch c.gone {
@@ -237,7 +237,7 @@ func TestAnExactBindKeepsAPathAsItKeepsAnInwardName(t *testing.T) {
 			}
 			give := ""
 			if c.give {
-				give = `,"m":"bsky/mods/inbox"`
+				give = `,"/m":"./bsky/mods/inbox"`
 			}
 			callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,`+rest+give+`}}`)
 			if got := f.sourcesOf(t, "svc")["m"]; (got == "bsky/mods/inbox") != c.keeps {
@@ -252,9 +252,9 @@ func TestAnExactBindKeepsAPathAsItKeepsAnInwardName(t *testing.T) {
 func TestATasksExactBindKeepsAPathThatItGives(t *testing.T) {
 	f := newChainFixture(t)
 	f.hold(t, "svc")
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"m":"bsky/mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/m":"./bsky/mods/inbox"}}`)
 	callOK(t, f.root, realmSvc+"/Remove", `{"realm":"svc/bsky"}`)
-	callOK(t, f.taskIn(t, "svc"), realmSvc+"/Bind", `{"exact":true,"bind":{"m":"bsky/mods/inbox"}}`)
+	callOK(t, f.taskIn(t, "svc"), realmSvc+"/Bind", `{"exact":true,"bind":{"/m":"./bsky/mods/inbox"}}`)
 	if got := f.sourcesOf(t, "svc")["m"]; got != "bsky/mods/inbox" {
 		t.Errorf("m has the source %q", got)
 	}
@@ -268,8 +268,8 @@ func TestARealmOnAPathMayBeNamedSealab(t *testing.T) {
 	}
 	d := callOK(t, f.root, taskSvc+"/NewDaemon", `{"name":"d","realm":"svc/sealab/deep","image":"img","args":["run"],"serve":["x"]}`)["id"].(string)
 	f.bind(t, d, "x", answersOK)
-	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"m":"svc/sealab/deep/x"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["m"]}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"/m":"./svc/sealab/deep/x"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["/m"]}`)
 	f.wantCall(t, f.taskIn(t, "team"), "m", http.StatusOK)
 }
 
@@ -280,13 +280,13 @@ func TestARealmOnAPathMayBeNamedSealab(t *testing.T) {
 func TestALentNameOfAPathIsLentAsAnyName(t *testing.T) {
 	f := newChainFixture(t)
 	f.hold(t, "svc")
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"m":"bsky/mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/m":"./bsky/mods/inbox"}}`)
 	ids := map[string]string{}
 	for _, n := range []string{"svc/c", "svc/c/d", "svc/c/e", "svc/f"} {
-		ids[n] = newNamed(t, f.root, `{"name":"`+n+`","bind":["m"]}`)
+		ids[n] = newNamed(t, f.root, `{"name":"`+n+`","bind":["/m"]}`)
 	}
-	wantCodeOf(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"realm":"svc/c","bind":{"n":"bsky/mods/inbox"}}`), http.StatusNotFound, "not_found")
-	callOK(t, f.root, realmSvc+"/New", `{"name":"svc/g","bind":{"n":"bsky/mods/inbox"},"images":{"img":"img"}}`)
+	wantCodeOf(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"realm":"svc/c","bind":{"/n":"./bsky/mods/inbox"}}`), http.StatusNotFound, "not_found")
+	callOK(t, f.root, realmSvc+"/New", `{"name":"svc/g","bind":{"/n":"./bsky/mods/inbox"},"images":{"img":"img"}}`)
 	s := f.bind(t, f.daemon, "inbox", answersOK)
 	f.wantCall(t, f.taskIn(t, "svc/c/d"), "m", http.StatusOK)
 	f.wantCall(t, f.taskIn(t, "svc/f"), "m", http.StatusOK)

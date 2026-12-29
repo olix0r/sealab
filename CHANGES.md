@@ -46,6 +46,24 @@ Install the earlier version of the Linker, the Runner, `sealab-tether` and the t
 Build again the images and the servers of that version, and stop and start each task and daemon.
 Take back both hosts that a bridge joins, with the flags and the binds of that version.
 
+## 2026-12-29: a bind is written as paths, and a model is at /model/KIND
+
+### New
+
+Changed: the command line and the Linker take only a path on each side of a bind, and only a path in `sealab realm unbind --bind PATH`.
+A task's proxy finds a model only at `/model/KIND`.
+
+### Do
+
+v0.1.0-rc.1 to rc.4 accepted two forms of a side of a bind, a path (`/a=/b`, `/a=./r/s`) and a name (`a=b`, `a=r/s`), and a proxy found a model at `/model/KIND` or at `/KIND`.
+Now a bind with a name on either side is refused, and the error gives the path to write.
+In each script, unit, Nix option and text for `sealab realm apply`, write `/a` for `a`, `/a=/b` for `a=b`, and `/a=./r/s` for `a=r/s`.
+A proxy now finds no model in a realm that holds `/anthropic` alone, so bind `/model/anthropic` in its place, as in `--bind /model/anthropic=/team.anthropic`, or `bind = [ "/model/anthropic=/anthropic" ]` in Nix, and so for each other kind.
+If a variable `SEALAB_PROXY_KIND_SERVICE` holds a name that only the list of the realm holds, write its path, with the `/`.
+A record that holds the name form still reads, so no realm needs to be made again for its form.
+If you work on sealab's code in a track, the next `nix run .#work-env -- TRACK` takes `/anthropic` and `/antigravity` from the realm of the track.
+Run it while no task runs in that realm or below it, and first take the two from each realm below the track that holds them.
+
 ## 2026-12-29: a `tls` rule to a name takes a hello with ECH
 
 ### New

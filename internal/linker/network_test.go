@@ -218,7 +218,7 @@ func TestARecordFromBeforeTheNetworksRestoresUnchanged(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	realm := newNamed(t, root, `{"name":"top","bind":["sealab.task"],"env":{"A":"1"},"workdir":"/work"}`)
+	realm := newNamed(t, root, `{"name":"top","bind":["/sealab.task"],"env":{"A":"1"},"workdir":"/work"}`)
 	task := spawnIn(t, root, `{"realm":"top","image":"img","label":"one"}`)
 	before := []any{showOf(t, root, "top"), taskShown(t, root, "top", task)}
 	if err := l.Close(); err != nil {

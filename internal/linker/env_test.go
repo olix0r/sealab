@@ -42,7 +42,7 @@ func TestEachTaskOfARealmHasItsEnvironment(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	dev := newNamed(t, root, `{"name":"dev","bind":["sealab.task"],"env":{"GOCACHE":"/vol/gocache","MODE":"realm"}}`)
+	dev := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"],"env":{"GOCACHE":"/vol/gocache","MODE":"realm"}}`)
 	id := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	wantEnv(t, "a task of the realm", startedEnv(t, fr), map[string]string{"GOCACHE": "/vol/gocache", "MODE": "realm"})
 	spawnIn(t, root, `{"realm":"dev","image":"img","env":{"MODE":"task","MORE":"x"}}`)
@@ -70,7 +70,7 @@ func TestARealmBelowGetsNoEnvironmentFromAbove(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["sealab.realm","sealab.task"],"env":{"MODE":"dev"}}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task"],"env":{"MODE":"dev"}}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	newBelow(t, task, `{"name":"bare"}`)
 	spawnIn(t, task, `{"realm":"bare","image":"img"}`)
@@ -116,7 +116,7 @@ func TestAnEnvironmentIsCheckedAtNew(t *testing.T) {
 	if m := fr.made(); len(m) != 1 {
 		t.Fatalf("the Runner made %+v, want fits alone", m)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"fits","bind":["`+serviceA+`"],"env":{"B":"y"}}`), http.StatusBadRequest, service.InvalidArgument)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"fits","bind":["/`+serviceA+`"],"env":{"B":"y"}}`), http.StatusBadRequest, service.InvalidArgument)
 	spawnIn(t, root, `{"realm":"fits","image":"img"}`)
 	wantEnv(t, "a task of fits after the refused Bind", startedEnv(t, fr), fits)
 }
@@ -132,7 +132,7 @@ func TestAnEnvironmentOverItsBoundIsRefusedFirst(t *testing.T) {
 	}
 	raw, _ := json.Marshal(many)
 	for what, rest := range map[string]string{
-		"a name that the source does not hold": `"bind":["no.such"]`,
+		"a name that the source does not hold": `"bind":["/no.such"]`,
 		"a volume that the host does not give": `"volumes":["team.gone:gone"]`,
 	} {
 		a := mustCall(t, rootCaller(l), "POST", realmSvc+"/New", `{"name":"big","env":`+string(raw)+`,`+rest+`}`)
@@ -155,7 +155,7 @@ func TestShowGivesTheArgsEnvAndWorkdirThatTheStartGave(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["sealab.task"],"env":{"MODE":"realm","R":"1"},"workdir":"/vol/realm"}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sealab.task"],"env":{"MODE":"realm","R":"1"},"workdir":"/vol/realm"}`)
 	id := spawnIn(t, root, `{"realm":"dev","image":"img","args":["sh","-c","echo hi"],"env":{"MODE":"task"},"workdir":"/vol/task"}`)
 	bare := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 

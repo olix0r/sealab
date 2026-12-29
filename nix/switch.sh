@@ -506,7 +506,7 @@ sealab_bind() {
   local path=$1 json held entry name status=0 flags=()
   shift
   json=$(sealab_read realm show "$path") || return 1
-  # Show gives each name as a path, and a description may state either form.
+  # Show gives each name as a path, and both sides compare with no first "/".
   held=$("$sealabJq" -r '.services[]?.name | ltrimstr("/")' <<<"$json") || return 1
   for entry in "$@"; do
     name=${entry%%=*}

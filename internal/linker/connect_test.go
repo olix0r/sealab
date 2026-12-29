@@ -738,7 +738,7 @@ func TestAnUnreadListKeepsItsPlace(t *testing.T) {
 		fmt.Fprintf(w, `{"service":%q,"description":%q,"endpoints":[]}`, serviceA, strings.Repeat("d", 200<<10))
 	}), nil)
 	// The answer is larger than what the connection holds.
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":{"a":"`+serviceA+`","b":"`+serviceA+`","c":"`+serviceA+`","d":"`+serviceA+`"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":{"/a":"/`+serviceA+`","/b":"/`+serviceA+`","/c":"/`+serviceA+`","/d":"/`+serviceA+`"}}`)
 	task := spawnIn(t, root, `{"realm":"c","image":"img"}`)
 	list := func() *askConn {
 		a := sendAsk(t, socketOf(dir, task), askHead("/sys/service")+"POST /List HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}")

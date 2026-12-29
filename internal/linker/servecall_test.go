@@ -414,9 +414,11 @@ func TestTheRootRefusesATokenAsASource(t *testing.T) {
 	f.wired(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
 	root := rootCaller(f.l)
-	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"inbox":"@`+f.b+`:inbox"}}`)
-	wantCodeOf(t, a, http.StatusNotFound, "not_found")
-	leaks(t, "the answer", string(a.body))
+	given := "@" + f.b + ":inbox"
+	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"/inbox":"`+given+`"}}`)
+	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
+	// The refusal quotes what the caller gave, and holds no other token.
+	leaks(t, "the answer", strings.ReplaceAll(string(a.body), given, ""))
 }
 
 // A name that a realm kept (its own entry has the empty target) reaches the
@@ -530,8 +532,8 @@ func TestAShowOfATaskGivesTheProtocolOfAServedName(t *testing.T) {
 		io.WriteString(w, describes)
 	}))
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["/`+RealmService+`"]}`)
 	inA := spawnIn(t, root, `{"realm":"a","image":"img"}`)
 	inB := spawnIn(t, root, `{"realm":"a/b","image":"img"}`)
 	for _, c := range []struct{ task, show, name string }{{inA, `{}`, "bot"}, {inA, `{"realm":"b"}`, "inbox"}, {inB, `{}`, "inbox"}, {inB, `{"realm":"c"}`, "inbox"}} {

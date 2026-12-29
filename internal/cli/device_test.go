@@ -12,7 +12,7 @@ import (
 func TestARealmATaskAndADaemonShowTheirDevices(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--device", "gpu=nvidia.com/gpu=0")
-	h.must(t, "realm", "new", "team", "--bind", "/sys/service", "--image", "runs", "--bind", "sealab.realm", "--device", "gpu")
+	h.must(t, "realm", "new", "team", "--bind", "/sys/service", "--image", "runs", "--bind", "/sealab.realm", "--device", "gpu")
 	h.must(t, "realm", "bind", "--device", "two=nvidia.com/gpu=1")
 	h.must(t, "realm", "bind", "team", "--device", "two")
 	plain := h.task(t, "team")

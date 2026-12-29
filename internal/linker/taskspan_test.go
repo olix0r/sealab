@@ -214,7 +214,7 @@ func TestTheSpanOfALifeStatesHowTheTaskEnded(t *testing.T) {
 	g.wantLife(t, "a task that the Runner lost", id, path, trace, parent, span, "stopped", "", reasonLost, by, true)
 
 	// A removal of the realm removes a task that runs.
-	newNamed(t, rootCaller(g.l), `{"name":"gone","bind":["`+seesService+`"]}`)
+	newNamed(t, rootCaller(g.l), `{"name":"gone","bind":["/`+seesService+`"]}`)
 	id, _ = g.spawn(t, "", `{"realm":"gone","image":"img"}`)
 	trace, parent, span = g.lifeOf(t, id)
 	path = g.pathOf(t, id)
@@ -381,7 +381,7 @@ func TestATaskThatStartsATaskInAnotherRealmHasItInItsTrace(t *testing.T) {
 	id, _ := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
 	trace, _, span := g.lifeOf(t, id)
 	from := socketCaller(socketOf(g.dir, id))
-	callOK(t, from, realmSvc+"/New", `{"name":"other","bind":["`+seesService+`"],"images":{"img":"img"}}`)
+	callOK(t, from, realmSvc+"/New", `{"name":"other","bind":["/`+seesService+`"],"images":{"img":"img"}}`)
 	out := callOK(t, from, taskSvc+"/Spawn", `{"realm":"other","image":"img"}`)
 	far, _ := out["id"].(string)
 	spawn := g.lineWhere(t, "the Spawn into the other realm", func(l map[string]any) bool { return l["endpoint"] == "Spawn" && l["realm"] == id })
@@ -515,7 +515,7 @@ func TestTheSpanOfALifeComesAgainWhenTheRecordOfTheEndWasNotWritten(t *testing.T
 // Linker never put it among its tasks.
 func TestATaskWhoseRealmGoesDuringItsStartHasNoSpanOfItsLife(t *testing.T) {
 	g := newTraceRigWith(t, "", make(chan sent, 64))
-	newNamed(t, rootCaller(g.l), `{"name":"brief","bind":["`+seesService+`"]}`)
+	newNamed(t, rootCaller(g.l), `{"name":"brief","bind":["/`+seesService+`"]}`)
 	var went atomic.Bool
 	g.fr.onStart = func(runner.StartInput) error {
 		if !went.Swap(true) {
@@ -537,7 +537,7 @@ func TestATaskWhoseRealmGoesDuringItsStartHasNoSpanOfItsLife(t *testing.T) {
 // that says removed, with no exit status and no error.
 func TestARemovalOfARealmStatesRemovedForATaskThatEndedUnseen(t *testing.T) {
 	g := newTraceRigWith(t, "", make(chan sent, 64))
-	newNamed(t, rootCaller(g.l), `{"name":"gone","bind":["`+seesService+`"]}`)
+	newNamed(t, rootCaller(g.l), `{"name":"gone","bind":["/`+seesService+`"]}`)
 	id, _ := g.spawn(t, "", `{"realm":"gone","image":"img"}`)
 	trace, parent, span := g.lifeOf(t, id)
 	path := g.pathOf(t, id)

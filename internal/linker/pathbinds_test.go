@@ -150,7 +150,7 @@ func TestPoint2TodaysFormsAreTaken(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "a/r")
 	f.daemonIn(t, "a/r", "s", "s")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"x":"test.A","bot":"r/s"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"/x":"/test.A","/bot":"./r/s"}}`)
 	got := bindsOf(t, root, "a")
 	for _, want := range []string{"/x=/test.A", "/bot=./r/s", "/test.B=/test.B"} {
 		if !slices.Contains(got, want) {
@@ -257,7 +257,7 @@ func TestPoint4ALongerBindIsTakenBelowASetOnly(t *testing.T) {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", body), http.StatusBadRequest, "invalid_argument")
 	}
 	newNamed(t, root, `{"name":"d","bind":{"/s":"./svc/bsky","/s/other":"/test.B"}}`)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"e","bind":["test.A","/test.A"]}`), http.StatusBadRequest, "invalid_argument")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"e","bind":["/test.A","/test.A"]}`), http.StatusBadRequest, "invalid_argument")
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"d","bind":{"/s/read/x":"/test.B"}}`), http.StatusBadRequest, "invalid_argument")
 	bound := map[string]string{}
 	for i := range 128 {
@@ -276,8 +276,8 @@ func TestPoint5TheGuardNarrowsOneNameOfASet(t *testing.T) {
 	f.daemonIn(t, "svc/ant", "anthropic", "anthropic")
 	f.daemonIn(t, "svc/llama", "llama", "llama")
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/model/anthropic":"./svc/ant/anthropic","/model/llama":"./svc/llama/llama"}}`)
-	newNamed(t, root, `{"name":"foo","bind":["/model","sealab.realm","sealab.task"]}`)
-	newNamed(t, root, `{"name":"foo/guard","bind":["/model/anthropic","sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"foo","bind":["/model","/sealab.realm","/sealab.task"]}`)
+	newNamed(t, root, `{"name":"foo/guard","bind":["/model/anthropic","/sealab.realm","/sealab.task"]}`)
 	budget := f.daemonIn(t, "foo/guard", "budget", "budget")
 	newNamed(t, root, `{"name":"foo/work","bind":{"/model":"/model","/model/anthropic":"./guard/budget","/sealab.realm":"/sealab.realm"}}`)
 	newNamed(t, root, `{"name":"foo/trusted","bind":["/model"]}`)
@@ -309,7 +309,7 @@ func TestPoint5TheRestOfThePathGoesToTheServer(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "svc")
 	f.daemonIn(t, "svc", "g", "git")
-	newNamed(t, root, `{"name":"d","bind":{"/a/b":"./svc/git","test.A":"test.A"}}`)
+	newNamed(t, root, `{"name":"d","bind":{"/a/b":"./svc/git","/test.A":"/test.A"}}`)
 	task := f.taskIn(t, "d")
 	reaches(t, task, "/a/b/Call/x/y.git/info", "svc /git/Call/x/y.git/info")
 	reaches(t, task, "/test.A/Call/x", hostAnswer("test.A", "/Call/x"))

@@ -48,7 +48,7 @@ func TestARealmBindsTheTelemetryServiceAsAnyName(t *testing.T) {
 	}
 	// A task of a realm that holds the name reaches the service, which
 	// learns the task's path.
-	id := startTask(t, rootCaller(l), `["`+host.TelemetryWriteName+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+host.TelemetryWriteName+`"]`)
 	a := mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+host.TelemetryWriteName+"/Traces", `{}`)
 	if a.status != http.StatusOK {
 		t.Fatalf("the call of %s answers %d %s", host.TelemetryWriteName, a.status, a.body)
@@ -65,7 +65,7 @@ func TestARealmBindsTheTelemetryServiceAsAnyName(t *testing.T) {
 		t.Fatalf("the service learns the path %q, want %q", got, want)
 	}
 	// A realm that does not hold it does not reach it.
-	other := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	other := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	if a := mustCall(t, socketCaller(socketOf(dir, other)), "POST", "/"+host.TelemetryWriteName+"/Traces", `{}`); a.status != http.StatusNotFound {
 		t.Fatalf("a realm without the name gets %d %s, want not_found", a.status, a.body)
 	}
@@ -227,7 +227,7 @@ func TestTheLinkerSendsASpanOfAnAsk(t *testing.T) {
 	})
 	// The task is started through the host's socket: New makes no span,
 	// and Spawn makes one, in the path of the root.
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	run := next(t, got)
 	if run.path != "/" || run.speaker != service.SpeakerSystem || !slices.Equal(run.names(), []string{keyShown(TaskService) + "/Spawn"}) {
 		t.Fatalf("the start of a task gives the spans %v of %q as %q, want the one of Spawn, of /, as the system", run.names(), run.path, run.speaker)
@@ -294,7 +294,7 @@ func TestWhichCallsMakeASpan(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+RealmService+`","`+TaskService+`","`+VolumeService+`","/`+ServicePath+`","`+serviceA+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+RealmService+`","/`+TaskService+`","/`+VolumeService+`","/`+ServicePath+`","/`+serviceA+`"]`)))
 	next(t, got)
 	for _, call := range []struct{ path, body string }{
 		{"/" + RealmService + "/List", `{}`},
@@ -317,7 +317,7 @@ func TestWithNoTelemetryServiceNoSpanIsMade(t *testing.T) {
 	got := make(chan sent, 16)
 	var table *fakeHost
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { table = c.Services.(*fakeHost) })
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`"]`)))
 	for range 3 {
 		mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
 	}
@@ -338,7 +338,7 @@ func TestACallerCannotStateTheSpeaker(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services.(*fakeHost).put("test.Sees", seeing(seen, `{}`))
 	})
-	id := startTask(t, rootCaller(l), `["test.Sees"]`)
+	id := startTask(t, rootCaller(l), `["/test.Sees"]`)
 	socket := socketOf(dir, id)
 	const states = "Sealab-Speaker: system\r\nsealab-speaker: system\r\n"
 	if a := askLines(t, socket, "/test.Sees", "Call", states, states, `{}`); a.status != http.StatusOK {
@@ -373,7 +373,7 @@ func TestATelemetryServiceThatDoesNotAnswerHoldsNoCall(t *testing.T) {
 		}))
 	})
 	// The span of the Spawn is the export that waits.
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`"]`)))
 	done := make(chan int, 1)
 	go func() {
 		for range spanQueue + 100 {
@@ -436,7 +436,7 @@ func TestTheLinkersExportIsADeliveryOfTheSystem(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	next(t, got)
 	task, path := socketCaller(socketOf(dir, id)), "/"+realmOfTask(t, l, id)+"/"+id
 	for i := range 3 {

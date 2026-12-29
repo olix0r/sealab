@@ -273,7 +273,7 @@ set by another SOURCE, or a word to the same thing of the host. So is a change
 of --live. Any other is refused while a task runs, at or below the realm, or
 when a realm below loses what it holds. A daemon that waits refuses no change.
 With no NAME, it adds a name to the task's realm, or to the root on
-the host: SOURCE is REALM/.../NAME2, a path down to a realm that serves NAME2.
+the host: SOURCE is ./REALM/.../NAME2, a path down to a realm that serves NAME2.
 NAME2 may be a set. A local path reads no bind. In a task it takes only --bind
 and --exact, and --exact takes only such names away. With NAME, the path starts
 below NAME.
@@ -287,11 +287,11 @@ Examples:
   sealab realm bind team --cpus 12
   sealab realm bind team blog --cpus 2
   sealab realm bind team --live 32
-  sealab realm bind team --bind search=team.search
+  sealab realm bind team --bind /search=/team.search
   sealab realm bind team --image base
   sealab realm bind team --exact --bind /git=/git/sealab --cpus 12
-  sealab realm bind --bind bot=bot/inbox
-  sealab realm bind --bind bot=svc/bot/inbox
+  sealab realm bind --bind /bot=./bot/inbox
+  sealab realm bind --bind /bot=./svc/bot/inbox
   sealab realm bind --image base=localhost/sealab-base:dev
   sealab realm bind --device gpu=nvidia.com/gpu=0
   sealab realm bind --tether /llm='out tls to api.anthropic.com:443'
@@ -369,7 +369,7 @@ Examples:
   sealab realm unbind team --image base
   sealab realm unbind team --tether /llm
   sealab realm unbind --tether /llm
-  sealab realm unbind --bind bot
+  sealab realm unbind --bind /bot
 
 Usage:
   sealab realm unbind [options] [NAME]...

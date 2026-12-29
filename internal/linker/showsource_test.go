@@ -63,9 +63,9 @@ func TestShowOfARealmBelowTheBaseNamesNothingAboveTheBase(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	c := newNamed(t, root, `{"name":"a/b/c"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["`+RealmService+`"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b/c","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["/`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b/c","bind":["/`+RealmService+`"]}`)
 	d := newNamed(t, root, `{"name":"a/b/c/d"}`)
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
@@ -84,7 +84,7 @@ func TestShowOfARealmBelowTheBaseNamesNothingAboveTheBase(t *testing.T) {
 func TestAnAbsoluteSourceForATaskStartsAtItsRealm(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/`+RealmService+`"]}`)
 	c := newNamed(t, root, `{"name":"a/b/c"}`)
 	k := newNamed(t, root, `{"name":"a/k"}`)
 	f.restart(t, map[string]map[string]any{
@@ -111,8 +111,8 @@ func TestAnAbsoluteSourceForATaskStartsAtItsRealm(t *testing.T) {
 func TestShowOfTheCallersRealmSaysThatNothingServesAName(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["/`+RealmService+`"]}`)
 	k := newNamed(t, root, `{"name":"a/k"}`)
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},

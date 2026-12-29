@@ -63,8 +63,8 @@ func restFixture(t *testing.T) (*serveFixture, string) {
 	f.bind(t, d, "git", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, strings.TrimSuffix(r.URL.Path, "/At"))
 	}))
-	newNamed(t, rootCaller(f.l), `{"name":"d","bind":{"/a/b":"./svc/git","/set":"./svc","test.A":"test.A"}}`)
-	newNamed(t, rootCaller(f.l), `{"name":"d/e","bind":{"/a/b":"/a/b","/set":"/set","test.A":"test.A"}}`)
+	newNamed(t, rootCaller(f.l), `{"name":"d","bind":{"/a/b":"./svc/git","/set":"./svc","/test.A":"/test.A"}}`)
+	newNamed(t, rootCaller(f.l), `{"name":"d/e","bind":{"/a/b":"/a/b","/set":"/set","/test.A":"/test.A"}}`)
 	return f, socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"d/e","image":"img"}`))
 }
 
@@ -200,7 +200,7 @@ func TestAServiceOfTheHostGetsTheBytesOfARest(t *testing.T) {
 // bind leads on, whatever the form of the parts after the bind.
 func TestATaskExplainsARestOfItsOwnPath(t *testing.T) {
 	f, _ := restFixture(t)
-	newNamed(t, rootCaller(f.l), `{"name":"c","bind":{"/a/b":"./svc/git","/set":"./svc","test.A":"test.A","sealab.realm":"sealab.realm"}}`)
+	newNamed(t, rootCaller(f.l), `{"name":"c","bind":{"/a/b":"./svc/git","/set":"./svc","/test.A":"/test.A","/sealab.realm":"/sealab.realm"}}`)
 	task := f.taskIn(t, "c")
 	for path, from := range map[string]string{"/test.A/Call/100": "/test.A", "/set/git/100": "/set", "/a/b/Call/100": "/a/b", "/test.A/100": "/test.A", "/a/b/1Call": "/a/b", "/set/100": "/set"} {
 		got, _ := explain(t, task, `{"path":"`+path+`"}`)
@@ -218,9 +218,9 @@ func TestATaskExplainsARestBelowARightSideThatPassesAServer(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "o", "o/r", "o/r/y", "o/r/z")
 	f.daemonIn(t, "o/r/y", "s", "s")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{"/b":"./r","/set":"./r/z","sealab.realm":"sealab.realm"}}`)
-	newNamed(t, root, `{"name":"o/j","bind":{"/m":"/set","/m/u":"/b/y/s","sealab.realm":"sealab.realm"}}`)
-	newNamed(t, root, `{"name":"o/k","bind":{"/u":"/b/y/s","sealab.realm":"sealab.realm"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{"/b":"./r","/set":"./r/z","/sealab.realm":"/sealab.realm"}}`)
+	newNamed(t, root, `{"name":"o/j","bind":{"/m":"/set","/m/u":"/b/y/s","/sealab.realm":"/sealab.realm"}}`)
+	newNamed(t, root, `{"name":"o/k","bind":{"/u":"/b/y/s","/sealab.realm":"/sealab.realm"}}`)
 	// The daemon that serves r starts after the binds.
 	f.daemonIn(t, "o", "r", "r")
 	task := f.taskIn(t, "o/k")

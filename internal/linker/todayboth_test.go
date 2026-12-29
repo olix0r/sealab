@@ -25,7 +25,7 @@ func TestARecordWithANameOfTodayAndItsPathToOneRightSideHoldsOneBind(t *testing.
 	})
 	root = rootCaller(f.l)
 	// A body gives no such pair: the two are one left side.
-	for _, bind := range []string{`{"/sealab.task":"/sys/task","/sys/task":"/sys/task"}`, `["sealab.task","/sys/task"]`} {
+	for _, bind := range []string{`{"/sealab.task":"/sys/task","/sys/task":"/sys/task"}`, `["/sealab.task","/sys/task"]`} {
 		if m := refusedWith(t, root, "/sys/realm/New", `{"name":"both","bind":`+bind+`}`, "invalid_argument"); !strings.Contains(m, "bind gives /sys/task twice") {
 			t.Errorf("the refusal of the bind %s is %q", bind, m)
 		}
@@ -93,7 +93,7 @@ func TestARecordWithANameOfTodayAndItsPathToAnotherRightSideHoldsBoth(t *testing
 	f.restart(t, nil)
 	check()
 	// A bind of the name from that realm lends what the name leads to there.
-	newNamed(t, rootCaller(f.l), `{"name":"top/new","bind":["sealab.task"]}`)
+	newNamed(t, rootCaller(f.l), `{"name":"top/new","bind":["/sealab.task"]}`)
 	callOK(t, f.taskIn(t, "top/new"), "/sys/task/List", `{}`)
 }
 
@@ -113,7 +113,7 @@ func TestABindOfANameOfTodayInARealmThatHoldsItBindsTheName(t *testing.T) {
 		kid: {"services": map[string]string{"/sealab.task": "/sealab.task"}},
 	})
 	root = rootCaller(f.l)
-	callOK(t, root, "/sys/realm/Bind", `{"realm":"top","exact":true,"images":{"img":"img"},"bind":["sealab.task","sealab.realm","/team.x"]}`)
+	callOK(t, root, "/sys/realm/Bind", `{"realm":"top","exact":true,"images":{"img":"img"},"bind":["/sealab.task","/sealab.realm","/team.x"]}`)
 	want := []string{"/sealab.task=/sys/task", "/sys/realm=/sys/realm", "/team.x=/team.x"}
 	if got := bindsOf(t, root, "top"); !slices.Equal(got, want) {
 		t.Errorf("Show of top after the Bind gives %v, want %v", got, want)

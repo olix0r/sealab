@@ -39,8 +39,8 @@ func TestApplyOfAPathOfTheSystemsSettlesWhateverTheCallerHolds(t *testing.T) {
 		want  map[string]string
 	}{
 		{"the caller holds the task service under another path", []string{"--bind", "/t=/sys/task"}, `{"/sys/task":"/t"}`, map[string]string{"/sys/task": "/t"}},
-		{"the caller holds no task service", []string{"--bind", "/foo=team.posts"}, `{"/sys/task":"/foo"}`, map[string]string{"/sys/task": "/foo"}},
-		{"the caller's path leads to another service", []string{"--bind", "/sys/task=team.posts"}, `{"/x":"/sys/task"}`, map[string]string{"/x": "/sys/task"}},
+		{"the caller holds no task service", []string{"--bind", "/foo=/team.posts"}, `{"/sys/task":"/foo"}`, map[string]string{"/sys/task": "/foo"}},
+		{"the caller's path leads to another service", []string{"--bind", "/sys/task=/team.posts"}, `{"/x":"/sys/task"}`, map[string]string{"/x": "/sys/task"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -76,7 +76,7 @@ func TestApplyReadsANameOfTodayInTheInwardNamesAsItsPath(t *testing.T) {
 	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	id := h.task(t, "dev")
 	socket := socketOf(h, id)
-	const text = `{` + protocolOf + `,"bind":{"sealab.telemetry.write":"./a/guard"},"realms":{"a":{"images":{"runs":"runs"},"daemons":{"g":{"image":"runs","serve":["guard"]}}}}}`
+	const text = `{` + protocolOf + `,"bind":{"/sealab.telemetry.write":"./a/guard"},"realms":{"a":{"images":{"runs":"runs"},"daemons":{"g":{"image":"runs","serve":["guard"]}}}}}`
 	code, out, errb := applyAt(socket, text, "-")
 	if code != 0 || !strings.Contains(out, "inward /telemetry/write: made\n") || errb != "" {
 		t.Errorf("apply: exit %d, stdout %q, stderr %q", code, out, errb)
@@ -100,7 +100,7 @@ func TestApplySendsAPathAndANameThatTheCallerHoldsApart(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
 	t.Cleanup(h.serve(t, "team.posts", "example.org/posts/v1"))
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task=team.posts", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task=/team.posts", "--image", "runs")
 	var sent []string
 	socket := inFront(t, h, h.task(t, "dev"), func(answer map[string]any) {
 		if answer["task"] != nil {
@@ -116,7 +116,7 @@ func TestApplySendsAPathAndANameThatTheCallerHoldsApart(t *testing.T) {
 		io.WriteString(w, `{"code":"internal","message":"a stand-in makes no realm"}`)
 		return true
 	})
-	applyAt(socket, `{`+protocolOf+`,"realms":{"a":{"bind":{"/x":"/sys/task","/y":"sealab.task","sealab.task":"sealab.task"}}}}`, "-")
+	applyAt(socket, `{`+protocolOf+`,"realms":{"a":{"bind":{"/x":"/sys/task","/y":"/sealab.task","/sealab.task":"/sealab.task"}}}}`, "-")
 	if want := []string{`{"name":"a","bind":{"/sealab.task":"/sealab.task","/x":"/sys/task","/y":"/sealab.task"}}`}; !reflect.DeepEqual(sent, want) {
 		t.Errorf("apply sent %q, want %q", sent, want)
 	}

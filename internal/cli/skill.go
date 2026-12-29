@@ -98,8 +98,8 @@ The table needs services that your realm can lack: `+"`/sys/task`"+` for tasks, 
 A whole body ('{...}', @FILE, -) replaces KEY=VALUE; an endpoint with no schemas takes only it.
 In Python: `+"`sealab.call(SERVICE, ENDPOINT, BODY)`"+`.
 
-- `+"`sealab task run`"+` ends the task with your call. For a task longer than your tool call, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
-- An agent's realm needs its model at /model/KIND or /KIND: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
+- `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
+- An agent's realm needs its model at /model/KIND: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
 
 Read more: %[5]s
 `+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" describes one.
@@ -164,7 +164,7 @@ In a task, the limits that `+"`sealab realm show`"+` prints are the least of you
 A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
 A realm holds names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.
-With `+"`/sys/realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/.../SERVED`"+`, each REALM directly below the one before.
+With `+"`/sys/realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind PATH=./REALM/.../SERVED`"+`, each REALM directly below the one before.
 `+"`/sys/task`"+`, `+"`/sys/realm`"+`, `+"`/sys/volume`"+`, `+"`/sys/version`"+`, `+"`/sys/service`"+`, `+"`/telemetry/write`"+` and `+"`/telemetry/read`"+` bind under any path, `+"`/sys/volume`"+` only in a realm that holds the realm service too.
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. A task has at most %[2]d such volumes.
@@ -180,7 +180,7 @@ On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
 `+"`sealab realm bind REALM`"+` adds names, words, moves a bind or word to the same source, or changes `+"`--live`"+`, at any time.
 Other changes need no running or starting task and no unstopped daemon in REALM or below.
 `+"`--exact`"+` replaces.
-Without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+` adds, and `+"`--exact`"+` replaces.
+Without REALM, on the host too: `+"`--bind PATH=./REALM/.../SERVED`"+` adds, and `+"`--exact`"+` replaces.
 `+"`sealab realm unbind REALM --image WORD`"+` takes one thing away.
 `+"`sealab realm apply FILE`"+` applies JSON, exact in stated realms; `+"`--replace`"+` replaces daemons; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
@@ -224,7 +224,7 @@ A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEM
 - A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + `, without ` + "`--local`" + `, is a server, whose realm holds SERVED, a label; the earlier ` + "`_`" + ` or dot form is still read.
 - A server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
 - ` + "`sealab.caller()`" + ` in a call is the caller's path from the lowest shared realm.
-- With ` + "`/sys/realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind SERVICE=REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends SERVICE below.
+- With ` + "`/sys/realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind PATH=./REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends PATH below.
 - ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + ` or ` + "`task ID`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
 
 A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it.
@@ -259,7 +259,7 @@ You open a view, and the person in Rex drives it.
 		return fmt.Sprintf(`# Agents
 
 `+"`agent`"+` is the realm's word for the image of the agents, and the program after `+"`--`"+`, `+"`claude`, `codex`"+` or `+"`agy`"+`, chooses the harness.
-An agent's realm must hold the service of its harness at `+"`/model/KIND`"+`, or at `+"`/KIND`"+` when it holds nothing below `+"`/model`"+`:
+An agent's realm must hold the service of its harness at `+"`/model/KIND`"+`:
 
 - Claude Code: KIND is %[1]s, with the protocol %[2]s.
 - Codex: KIND is %[4]s, with the protocol %[5]s.

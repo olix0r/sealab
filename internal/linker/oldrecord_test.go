@@ -80,9 +80,9 @@ func TestARestoreKeepsABindOfTheOldName(t *testing.T) {
 	f := newServeFixture(t)
 	f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"inbox"}}})
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"`+name+`":"./a/b/inbox"}}`)
-	newNamed(t, root, `{"name":"c","bind":["`+name+`"]}`)
-	newNamed(t, root, `{"name":"c/d","bind":["`+name+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/`+name+`":"./a/b/inbox"}}`)
+	newNamed(t, root, `{"name":"c","bind":["/`+name+`"]}`)
+	newNamed(t, root, `{"name":"c/d","bind":["/`+name+`"]}`)
 	f.restart(t, nil)
 	for _, realm := range []string{"c", "c/d"} {
 		out := callOK(t, rootCaller(f.l), realmSvc+"/Show", `{"realm":"`+realm+`"}`)

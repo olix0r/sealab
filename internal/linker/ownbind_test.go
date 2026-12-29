@@ -20,7 +20,7 @@ func newOwnFixture(t *testing.T) *ownFixture {
 	t.Helper()
 	f := &ownFixture{serveFixture: newServeFixture(t)}
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["sealab.realm"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/sealab.realm"]}`)
 	f.daemon2 = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv2","realm":"a/b","image":"img","args":["run"],"serve":["inbox","other"]}`)["id"].(string)
 	return f
 }
@@ -48,7 +48,7 @@ func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
 	f := newOwnFixture(t)
 	task := f.inA(t)
 	s := f.bind(t, f.daemon2, "inbox", answersOK)
-	a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"}}`)
+	a := bindOwn(t, task, `{"bind":{"/bot":"./b/inbox"}}`)
 	if a.status != http.StatusOK {
 		t.Fatalf("Bind answers %d %s", a.status, a.body)
 	}
@@ -88,17 +88,17 @@ func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
 func TestABindWithNoRealmNeedsARealmThatTheCallerHolds(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)
-	a := bindOwn(t, root, `{"bind":{"bot":"b/inbox"}}`)
+	a := bindOwn(t, root, `{"bind":{"/bot":"./b/inbox"}}`)
 	wantCodeOf(t, a, http.StatusNotFound, "not_found")
 	if m := messageOf(a); !strings.Contains(m, "the host has no realm b below it") {
 		t.Errorf("the message is %q, want it to say that the host has no realm b", m)
 	}
 	below := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b","image":"img"}`)))
-	wantCodeOf(t, bindOwn(t, below, `{"bind":{"bot":"b/inbox"}}`), http.StatusNotFound, "not_found")
+	wantCodeOf(t, bindOwn(t, below, `{"bind":{"/bot":"./b/inbox"}}`), http.StatusNotFound, "not_found")
 	// A realm whose own task holds no sealab.realm.
 	newNamed(t, root, `{"name":"a/plain"}`)
 	plain := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/plain","image":"img"}`)))
-	wantCodeOf(t, bindOwn(t, plain, `{"bind":{"bot":"b/inbox"}}`), http.StatusNotFound, "not_found")
+	wantCodeOf(t, bindOwn(t, plain, `{"bind":{"/bot":"./b/inbox"}}`), http.StatusNotFound, "not_found")
 	if got := ownOf(t, f); len(got) != 0 {
 		t.Errorf("the record of a holds %v", got)
 	}
@@ -119,7 +119,7 @@ func TestAnOwnBindTakesOnlyBind(t *testing.T) {
 		{"processes_max", `"processes_max":100`},
 		{"cpu_max", `"cpu_max":2000`},
 	} {
-		a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"},`+c.body+`}`)
+		a := bindOwn(t, task, `{"bind":{"/bot":"./b/inbox"},`+c.body+`}`)
 		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
 		if m := messageOf(a); !strings.Contains(m, c.member) {
 			t.Errorf("the message for %s is %q", c.member, m)
@@ -137,7 +137,7 @@ func TestAnOwnBindTakesOnlyBind(t *testing.T) {
 func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":{"above":"test.B"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":{"/above":"/test.B"}}`)
 	newNamed(t, root, `{"name":"a/b/c"}`)
 	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"deep","realm":"a/b/c","image":"img","args":["run"],"serve":["deep"]}`)["id"].(string)
 	f.restart(t, map[string]map[string]any{f.b: {"own": map[string]string{"in2": "c/deep"}}, d: {}})
@@ -147,26 +147,26 @@ func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 		{"no name", "b/missing", "holds no served name missing"},
 		{"served below b", "b/deep", "holds no served name deep"},
 	} {
-		a := bindOwn(t, task, `{"bind":{"bot":"`+c.source+`"}}`)
+		a := bindOwn(t, task, `{"bind":{"/bot":"./`+c.source+`"}}`)
 		wantCodeOf(t, a, http.StatusNotFound, "not_found")
 		if m := messageOf(a); !strings.Contains(m, c.want) {
 			t.Errorf("%s: the message is %q, want %q", c.name, m, c.want)
 		}
 	}
-	refusedAtBind(t, bindOwn(t, task, `{"bind":{"bot":"b/above"}}`), "a name from above",
+	refusedAtBind(t, bindOwn(t, task, `{"bind":{"/bot":"./b/above"}}`), "a name from above",
 		"./b/above meets the bind of /above of the realm b, and a local path reads no bind")
-	refusedAtBind(t, bindOwn(t, task, `{"bind":{"up":"b/in2"}}`), "an inward name",
+	refusedAtBind(t, bindOwn(t, task, `{"bind":{"/up":"./b/in2"}}`), "an inward name",
 		"./b/in2 meets the bind of /in2 of the realm b, and a local path reads no bind: give ./b/c/deep")
-	callOK(t, task, realmSvc+"/Bind", `{"bind":{"up":"./b/c/deep"}}`)
-	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a/b","bind":{"in3":"c/deep"}}`)
+	callOK(t, task, realmSvc+"/Bind", `{"bind":{"/up":"./b/c/deep"}}`)
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a/b","bind":{"/in3":"./c/deep"}}`)
 	for _, source := range []string{"inbox", "b/", "/inbox", "b//deep", "b/c/Bad name"} {
-		wantCodeOf(t, bindOwn(t, task, `{"bind":{"bot":"`+source+`"}}`), http.StatusBadRequest, "invalid_argument")
+		wantCodeOf(t, bindOwn(t, task, `{"bind":{"/bot":"`+source+`"}}`), http.StatusBadRequest, "invalid_argument")
 	}
 	if got := ownOf(t, f); len(got) != 1 || got["up"] != "b/c/deep" {
 		t.Errorf("the record of a holds %v, want up alone", got)
 	}
 	// A name that starts with sealab is a name like any other.
-	callOK(t, task, realmSvc+"/Bind", `{"bind":{"sealab.x":"b/inbox"}}`)
+	callOK(t, task, realmSvc+"/Bind", `{"bind":{"/sealab.x":"./b/inbox"}}`)
 	if got := ownOf(t, f); len(got) != 2 || got["sealab.x"] != "b/inbox" {
 		t.Errorf("the record of a holds %v, want up and sealab.x", got)
 	}
@@ -181,7 +181,7 @@ func TestAnOwnBindOnlyAdds(t *testing.T) {
 	f.restart(t, map[string]map[string]any{f.a: {"own": map[string]string{"inward": "b/other", "kept": ""}}})
 	task := f.inA(t)
 	for _, name := range []string{serviceA, "test.B", "served", "inward", "kept"} {
-		a := bindOwn(t, task, `{"bind":{"fresh":"b/inbox","`+name+`":"b/inbox"}}`)
+		a := bindOwn(t, task, `{"bind":{"/fresh":"./b/inbox","/`+name+`":"./b/inbox"}}`)
 		wantCodeOf(t, a, http.StatusConflict, "already_exists")
 	}
 	if got := ownOf(t, f); len(got) != 2 {
@@ -196,14 +196,14 @@ func TestAnOwnBindCountsTowardTheBound(t *testing.T) {
 	// a holds serviceA, test.B and sealab.realm: leave room for one more.
 	bind := map[string]string{}
 	for i := 0; i < maxNames-4; i++ {
-		bind["m"+strings.Repeat("x", 1)+string(rune('a'+i/26))+string(rune('a'+i%26))] = "test.B"
+		bind["/m"+strings.Repeat("x", 1)+string(rune('a'+i/26))+string(rune('a'+i%26))] = "/test.B"
 	}
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":`+jsonOf(bind)+`}`)
 	task := f.inA(t)
-	if a := bindOwn(t, task, `{"bind":{"one":"b/inbox"}}`); a.status != http.StatusOK {
+	if a := bindOwn(t, task, `{"bind":{"/one":"./b/inbox"}}`); a.status != http.StatusOK {
 		t.Fatalf("the Bind that makes %d names answers %d %s", maxNames, a.status, a.body)
 	}
-	wantCodeOf(t, bindOwn(t, task, `{"bind":{"two":"b/other"}}`), http.StatusBadRequest, "invalid_argument")
+	wantCodeOf(t, bindOwn(t, task, `{"bind":{"/two":"./b/other"}}`), http.StatusBadRequest, "invalid_argument")
 	if got := len(nameList(showOf(t, root, "a"))); got != maxNames {
 		t.Errorf("a holds %d names, want %d", got, maxNames)
 	}
@@ -223,7 +223,7 @@ func TestAnInwardNameSurvivesTheRemovalOfWhatItLeadsTo(t *testing.T) {
 		}
 	}
 	f.bind(t, f.daemon2, "inbox", answersOK)
-	if a := bindOwn(t, f.inA(t), `{"bind":{"bot":"b/inbox"}}`); a.status != http.StatusOK {
+	if a := bindOwn(t, f.inA(t), `{"bind":{"/bot":"./b/inbox"}}`); a.status != http.StatusOK {
 		t.Fatalf("Bind answers %d %s", a.status, a.body)
 	}
 	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a/b"}`)
@@ -277,7 +277,7 @@ func TestInwardBindThatIsRecordedAnswersWithNoError(t *testing.T) {
 	for range maxDescribing {
 		<-entered
 	}
-	a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"}}`)
+	a := bindOwn(t, task, `{"bind":{"/bot":"./b/inbox"}}`)
 	if got := ownOf(t, f); got["bot"] == "b/inbox" && a.status != http.StatusOK {
 		t.Fatalf("the record of a holds bot=b/inbox, and Bind answered %d %s", a.status, a.body)
 	}
@@ -294,7 +294,7 @@ func TestInwardBindOfANameThatADaemonInItsStartServesIsRefused(t *testing.T) {
 	made := make(chan answer, 1)
 	go func() { made <- mustCall(t, root, "POST", taskSvc+"/NewDaemon", serveBody("ghost", "bot")) }()
 	<-entered
-	a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"}}`)
+	a := bindOwn(t, task, `{"bind":{"/bot":"./b/inbox"}}`)
 	release()
 	if got := <-made; got.status != http.StatusOK {
 		t.Fatalf("NewDaemon answers %d %s", got.status, got.body)

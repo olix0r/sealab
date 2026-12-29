@@ -93,7 +93,7 @@ func TestAnAnswerFetchesEachDescriptionOnce(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services = hostOf(map[string]http.Handler{serviceA: counted})
 	})
-	services := strings.TrimSuffix(aliases(20, serviceA), "}") + `,"` + RealmService + `":"` + RealmService + `"}`
+	services := strings.TrimSuffix(aliases(20, serviceA), "}") + `,"/` + RealmService + `":"/` + RealmService + `"}`
 	id := startTask(t, rootCaller(l), services)
 	c := socketCaller(socketOf(dir, id))
 	realm := realmOfTask(t, l, id)
@@ -164,7 +164,7 @@ func TestTheLinkerHidesTheNameOfAServiceOfTheHostOnlyInWhatItWrites(t *testing.T
 		fmt.Fprintf(w, `{"by":%q}`, name)
 	})
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = hostOf(map[string]http.Handler{name: svc}) })
-	id := startTask(t, rootCaller(l), `{"anthropic":"`+name+`","`+RealmService+`":"`+RealmService+`"}`)
+	id := startTask(t, rootCaller(l), `{"/anthropic":"/`+name+`","/`+RealmService+`":"/`+RealmService+`"}`)
 	child := socketCaller(socketOf(dir, id))
 
 	e := readRoot(t, mustCall(t, child, "GET", "/", "")).entry(t, "anthropic")
@@ -195,7 +195,7 @@ func TestADescriptionOfAServiceWhoseProgramDoesNotAnswerSaysSo(t *testing.T) {
 	if got := entryError(t, readRoot(t, mustCall(t, root, "GET", "/", "")), "team.down"); got != want {
 		t.Fatalf("the root's entry says %q, want %q", got, want)
 	}
-	newNamed(t, root, `{"name":"a","bind":{"anthropic":"team.down","sealab.task":"sealab.task"}}`)
+	newNamed(t, root, `{"name":"a","bind":{"/anthropic":"/team.down","/sealab.task":"/sealab.task"}}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"a","image":"img"}`)))
 	if got := entryError(t, readRoot(t, mustCall(t, task, "GET", "/", "")), "anthropic"); got != "the program that serves anthropic does not answer" {
 		t.Fatalf("the task's entry says %q", got)

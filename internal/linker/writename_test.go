@@ -32,7 +32,7 @@ func TestARestoreKeepsARealmThatHoldsTheNameBesideTheIntake(t *testing.T) {
 	fr := newFakeRunner()
 	table := func(c *Config) { c.Services.(*fakeHost).put(write, answering("intake")) }
 	l1, dir := newTestLinker(t, fr, table)
-	id := startTask(t, rootCaller(l1), `["`+write+`"]`)
+	id := startTask(t, rootCaller(l1), `["/`+write+`"]`)
 	realm := realmOfTask(t, l1, id)
 	data, err := os.ReadFile(recordFile(l1, realm))
 	if err != nil {

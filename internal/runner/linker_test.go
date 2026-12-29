@@ -46,7 +46,7 @@ const script = `sock=/run/sealab/sealab.sock
 names=$(sealab realm show --json 2>&1 | jq -c '[.services[].service]' 2>&1)
 called=$(sealab service call "/$HELD/Call" '{}' 2>&1)
 refused=$(sealab service call "/$UNHELD/Call" '{}' 2>&1)
-made=$(sealab realm new below --bind sealab.task --image base 2>&1) || made="failed: $made"
+made=$(sealab realm new below --bind /sys/task --image base 2>&1) || made="failed: $made"
 child=$(sealab task run --detach --realm below base -- sh -c 'echo child line' 2>/tmp/run) || child="failed: $(cat /tmp/run)"
 waited=$(sealab task wait --json --for 60s "$child" 2>&1)
 child_output=$(sealab task output "$child" 2>&1)
@@ -136,7 +136,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		ID string `json:"id"`
 	}
 	root.call(t, "a. Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"base":%q}}`, baseImage), &struct{}{})
-	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["sealab.realm","sealab.task","/sys/service",%q],"images":{"base":"base"}}`, heldService), &made)
+	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["/sealab.realm","/sealab.task","/sys/service",%q],"images":{"base":"base"}}`, "/"+heldService), &made)
 	run, err := json.Marshal(map[string]any{
 		"realm": "once",
 		"image": "base",

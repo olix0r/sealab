@@ -12,7 +12,7 @@ const inet = "pasta:--map-guest-addr,none,-T,22"
 func TestARealmAndATaskShowTheirNetwork(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--network", "inet="+inet)
-	h.must(t, "realm", "new", "team", "--bind", "/sys/service", "--image", "runs", "--bind", "sealab.task", "--bind", "sealab.realm", "--network", "inet")
+	h.must(t, "realm", "new", "team", "--bind", "/sys/service", "--image", "runs", "--bind", "/sealab.task", "--bind", "/sealab.realm", "--network", "inet")
 	h.must(t, "realm", "bind", "--network", "db=backend")
 	h.must(t, "realm", "bind", "team", "--network", "db")
 	plain := h.task(t, "team")

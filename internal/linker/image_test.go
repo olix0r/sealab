@@ -92,7 +92,7 @@ func TestAWordAndANameMayBeSpelledAlike(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
 	giveRoot(t, root, `"images":{"anthropic":"localhost/x"}`)
-	newNamed(t, root, `{"name":"top","bind":{"anthropic":"`+serviceA+`"},"images":{"anthropic":"anthropic"}}`)
+	newNamed(t, root, `{"name":"top","bind":{"/anthropic":"/`+serviceA+`"},"images":{"anthropic":"anthropic"}}`)
 	if got := showImages(t, root, "top"); len(got) != 1 {
 		t.Fatalf("images %v", got)
 	}
@@ -290,7 +290,7 @@ func TestAMixedBindShowsAWaitingReaderOneSet(t *testing.T) {
 		}))
 	})
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":["`+RealmService+`","`+TaskService+`","`+slow+`"]}`)
+	newNamed(t, root, `{"name":"top","bind":["/`+RealmService+`","/`+TaskService+`","/`+slow+`"]}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"img"}`)))
 
 	type shownSet struct {
@@ -320,7 +320,7 @@ func TestAMixedBindShowsAWaitingReaderOneSet(t *testing.T) {
 	<-entered
 	<-entered
 	giveRoot(t, root, `"images":{"a":"localhost/x"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"second":"`+serviceA+`"},"images":{"a":"a"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"/second":"/`+serviceA+`"},"images":{"a":"a"}}`)
 	close(release)
 	readers.Wait()
 

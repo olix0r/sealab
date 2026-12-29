@@ -110,14 +110,14 @@ var (
 		to   map[string]string
 	}{
 		{},
-		{`["sealab.realm","sealab.task"]`, map[string]string{RealmService: RealmService, TaskService: TaskService}},
-		{`["sealab.realm"]`, map[string]string{RealmService: RealmService}},
-		{`["sealab.task"]`, map[string]string{TaskService: TaskService}},
-		{`["test.A"]`, map[string]string{serviceA: serviceA}},
-		{`{"x":"test.A"}`, map[string]string{"x": serviceA}},
-		{`["x"]`, map[string]string{"x": "x"}},
-		{`{"test.A":"x"}`, map[string]string{serviceA: "x"}},
-		{`{"sealab.realm":"sealab.realm","sealab.task":"sealab.task","x":"test.A"}`, map[string]string{RealmService: RealmService, TaskService: TaskService, "x": serviceA}},
+		{`["/sealab.realm","/sealab.task"]`, map[string]string{RealmService: RealmService, TaskService: TaskService}},
+		{`["/sealab.realm"]`, map[string]string{RealmService: RealmService}},
+		{`["/sealab.task"]`, map[string]string{TaskService: TaskService}},
+		{`["/test.A"]`, map[string]string{serviceA: serviceA}},
+		{`{"/x":"/test.A"}`, map[string]string{"x": serviceA}},
+		{`["/x"]`, map[string]string{"x": "x"}},
+		{`{"/test.A":"/x"}`, map[string]string{serviceA: "x"}},
+		{`{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task","/x":"/test.A"}`, map[string]string{RealmService: RealmService, TaskService: TaskService, "x": serviceA}},
 	}
 	// imageSets holds the images of New and Bind: each word with the word of
 	// the realm above, or of the root. The last set gives a full name.
@@ -1168,7 +1168,7 @@ func (d *driver) taskOfHandle(h string) *mTask {
 // for an object outside its scope: the id is the one reference that it can
 // write.
 func (d *driver) lawScopeOfActs() error {
-	const bound = `["` + TaskService + `"]`
+	const bound = `["/` + TaskService + `"]`
 	for _, p := range d.callers() {
 		key, c := p.key, p.task
 		for _, r := range d.m.realms {

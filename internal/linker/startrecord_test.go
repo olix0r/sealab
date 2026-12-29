@@ -210,7 +210,7 @@ func TestATaskThatEndsAsItStartsHasItsStartAndItsLife(t *testing.T) {
 	lp.Store(l)
 	g.l = l
 	off.Store(true)
-	newNamed(t, rootCaller(l), `{"name":"dev","bind":["`+RealmService+`","`+TaskService+`","`+seesService+`"]}`)
+	newNamed(t, rootCaller(l), `{"name":"dev","bind":["/`+RealmService+`","/`+TaskService+`","/`+seesService+`"]}`)
 	off.Store(false)
 	for range 5 {
 		id, _ := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
@@ -257,7 +257,7 @@ func TestANewOfARealmLooksUpNoTelemetryService(t *testing.T) {
 	}
 	// Each ask looks it up for its span.
 	ask := lookups(func() { callOK(t, rootCaller(g.l), realmSvc+"/List", `{}`) })
-	if n := lookups(func() { newNamed(t, rootCaller(g.l), `{"name":"more","bind":["`+RealmService+`"]}`) }); n != ask {
+	if n := lookups(func() { newNamed(t, rootCaller(g.l), `{"name":"more","bind":["/`+RealmService+`"]}`) }); n != ask {
 		t.Errorf("a New of a realm looked up the telemetry service %d times, and a List %d times, want the same", n, ask)
 	}
 	g.noLogs(t, "a New of a realm")

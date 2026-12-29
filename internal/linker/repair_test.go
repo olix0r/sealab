@@ -12,7 +12,7 @@ import (
 func TestAnOwnBindDropsNoLastBindBelowAPathThatARealmBelowHolds(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r")
 	f.daemonIn(t, "o/r", "s", "s")
 	o := f.taskIn(t, "o")
@@ -36,7 +36,7 @@ func TestTheRootTakesNoBindBelowAServiceOfTheHost(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "svc")
 	f.daemonIn(t, "svc", "s", "s")
-	newNamed(t, root, `{"name":"d","bind":["test.A"]}`)
+	newNamed(t, root, `{"name":"d","bind":["/test.A"]}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/test.A/x":"./svc/s"}}`), http.StatusBadRequest, "invalid_argument")
 	if got, _ := listedPaths(t, f.taskIn(t, "d"), "/", "services"); !slices.Equal(got, []string{"/test.A"}) {
 		t.Errorf("GET / of d gives %v", got)
@@ -186,7 +186,7 @@ func TestTheHostReadsASetOfARealm(t *testing.T) {
 func TestAnInwardBindOfTheRealmItself(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	f.daemonIn(t, "o", "d", "mine")
 	f.daemonIn(t, "o/r/x", "s", "s")
@@ -206,7 +206,7 @@ func TestAnInwardBindOfTheRealmItself(t *testing.T) {
 func TestARefusalOfABindNamesThePathItself(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	f.daemonIn(t, "o/r/x", "s", "s")
 	o := f.taskIn(t, "o")

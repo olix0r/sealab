@@ -21,7 +21,7 @@ func TestABindThatIsRecordedAnswersWhenTheTasksCannotBeRead(t *testing.T) {
 	fr.mu.Lock()
 	fr.listErr = service.Errorf(service.Unavailable, "the Runner cannot be reached")
 	fr.mu.Unlock()
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":["`+serviceA+`"]}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":["/`+serviceA+`"]}`)
 	if a.status != http.StatusOK {
 		t.Fatalf("Bind answered %d %s", a.status, a.body)
 	}
@@ -53,7 +53,7 @@ func TestANewThatMakesTheRealmAnswersWhenNoProtocolCanBeRead(t *testing.T) {
 		l.root.describing <- struct{}{}
 	}
 	root := rootCaller(l)
-	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":["`+serviceA+`"],"images":{"img":"img"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":["/`+serviceA+`"],"images":{"img":"img"}}`)
 	if a.status != http.StatusOK {
 		t.Fatalf("New answered %d %s", a.status, a.body)
 	}

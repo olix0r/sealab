@@ -250,8 +250,8 @@ The member `bind` of `/sys/realm/New` and of `/sys/realm/Bind` gives the binds:
 
 A left side is a path.
 A right side is a path of the source, such as `/team.anthropic`, or a local path, such as `./svc/bsky`.
-A name with no `/` first is taken too: `a=b` is `/a=/b`, `a` is `/a=/a`, and `a=r/s` is `/a=./r/s`.
-Such a name on the left is a service name, so a label with a `-` is written there as a path, such as `/apple-press`.
+A side that is a name, with no `/` or `./` first, is refused with `invalid_argument`, and the message gives the path to write: `/a` for `a`, and on the right `./r/s` for `r/s`.
+A record can hold such a name, and it restores as that path.
 `/` alone on either side gets `invalid_argument`.
 
 A local path leads down by the names of realms, one realm at each part.
@@ -830,7 +830,6 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A call from a task that does not hold `/sys/realm` answers `not_found`.
   A call that gives another member answers `invalid_argument`, and the message names the member.
 - Each bind of such a `Bind` has the form `/PATH=./REALM/.../NAME2`.
-  `NAME=REALM/.../NAME2` is read as `/NAME=./REALM/.../NAME2`.
   With no `REALM`, as in `./NAME2`, the last realm is the caller's own.
   The first `REALM` is the name of a realm directly below the caller's realm, and each next one is the name of a realm directly below the one before.
   The path has at most 15 realms, no `..` and no empty part, and it can go on below `NAME2`.
@@ -1366,8 +1365,8 @@ Five service names are read as five of the paths:
 
 `/sys/version` and `/sys/service` have no such name: `sealab.version` and `sealab.service` are names like any other.
 
-- The Linker reads such a name as its path on each side of a bind, in a record, in the first part of the path of an ask, and in the paths of `Describe` and `Explain`.
-  The command line reads it so in a flag and in a text of `sealab realm apply`.
+- The Linker reads such a name as its path in a record, in the first part of the path of an ask, and in the paths of `Describe` and `Explain`.
+  On a side of a bind that a client gives, the Linker and the command line read it so with a `/` first alone, such as `/sealab.task`, and refuse `sealab.task`.
 - A record that holds such a name restores.
   The Linker writes the record in paths at the next change of its realm, not at the restore.
 - A realm whose record holds both such a name and its path, from before the paths, keeps the two apart, and reads the name as its own bind.

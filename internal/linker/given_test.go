@@ -56,6 +56,8 @@ func givenOf(t *testing.T, c caller, ref string) givenBody {
 // makeAgainFrom makes the realm name with what givenOf returned.
 func makeAgainFrom(t *testing.T, c caller, name string, g givenBody) {
 	t.Helper()
+	// givenOf reads each path of Show as its name.
+	g.Bind = asPaths(g.Bind)
 	body, _ := json.Marshal(struct {
 		Name string `json:"name"`
 		givenBody
@@ -77,7 +79,7 @@ func TestShowGivesWhatTheMakerGaveAndNewTakesItAgain(t *testing.T) {
 	l, dir := newTestLinker(t, volumeRunner("host.src", "host.data"), nil)
 	root := rootCaller(l)
 	callOK(t, root, realmSvc+"/Bind", `{"networks":{"inet":"pasta"},"devices":{"gpu":"nvidia.com/gpu=0"}}`)
-	newNamed(t, root, `{"name":"p","bind":{"team":"`+serviceA+`","sealab.realm":"sealab.realm","sealab.task":"sealab.task"},"images":{"base":"img"},"networks":{"net":"inet"},"devices":{"card":"gpu"},"volumes":["host.src:src:ro","host.data/sub:part"]}`)
+	newNamed(t, root, `{"name":"p","bind":{"/team":"/`+serviceA+`","/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"},"images":{"base":"img"},"networks":{"net":"inet"},"devices":{"card":"gpu"},"volumes":["host.src:src:ro","host.data/sub:part"]}`)
 	want := givenBody{
 		Bind:     map[string]string{"team": serviceA, sysRealm: sysRealm, sysTask: sysTask},
 		Images:   map[string]string{"base": "img"},
@@ -93,7 +95,7 @@ func TestShowGivesWhatTheMakerGaveAndNewTakesItAgain(t *testing.T) {
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"p","image":"base"}`)))
 	// The realm p holds src read-only, so c has it read-only whatever its
 	// maker asks, and given keeps what the maker asked.
-	callOK(t, task, realmSvc+"/New", `{"name":"c","bind":{"svc":"team"},"images":{"tool":"base"},"networks":{"wan":"net"},"devices":{"accel":"card"},"volumes":["src:code:rw","part/deeper:sub:ro"]}`)
+	callOK(t, task, realmSvc+"/New", `{"name":"c","bind":{"/svc":"/team"},"images":{"tool":"base"},"networks":{"wan":"net"},"devices":{"accel":"card"},"volumes":["src:code:rw","part/deeper:sub:ro"]}`)
 	want = givenBody{
 		Bind:     map[string]string{"svc": "team"},
 		Images:   map[string]string{"tool": "base"},
@@ -110,7 +112,7 @@ func TestShowGivesWhatTheMakerGaveAndNewTakesItAgain(t *testing.T) {
 	wantGiven(t, "the realm that the task made again", givenOf(t, task, "c2"), want)
 
 	// Bind answers as Show does.
-	shown := callOK(t, task, realmSvc+"/Bind", `{"realm":"c","bind":{"more":"team"}}`)
+	shown := callOK(t, task, realmSvc+"/Bind", `{"realm":"c","bind":{"/more":"/team"}}`)
 	if e := nameEntryOf(t, shown, "more"); e["given"] != "team" {
 		t.Errorf("the answer of Bind gives %v for more", e)
 	}
@@ -123,8 +125,8 @@ func TestShowGivesWhatTheMakerGaveAndNewTakesItAgain(t *testing.T) {
 func TestShowGivesNoGivenForARealmTwoLevelsDown(t *testing.T) {
 	l, dir := newTestLinker(t, volumeRunner("host.src"), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"one":"`+serviceA+`","two":"`+serviceA+`","sealab.realm":"sealab.realm","sealab.task":"sealab.task"},"images":{"img":"img","same":"img"},"volumes":["host.src:src:ro"]}`)
-	newNamed(t, root, `{"name":"a/b","bind":{"x":"two"},"images":{"img":"same"},"volumes":["src:src:rw"]}`)
+	newNamed(t, root, `{"name":"a","bind":{"/one":"/`+serviceA+`","/two":"/`+serviceA+`","/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"},"images":{"img":"img","same":"img"},"volumes":["host.src:src:ro"]}`)
+	newNamed(t, root, `{"name":"a/b","bind":{"/x":"/two"},"images":{"img":"same"},"volumes":["src:src:rw"]}`)
 	none := givenBody{Bind: map[string]string{}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{}, Volumes: []string{}}
 	wantGiven(t, "Show of a/b for the host", givenOf(t, root, "a/b"), none)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"a","image":"img"}`)))
@@ -141,10 +143,10 @@ func TestShowGivesNoGivenForARealmTwoLevelsDown(t *testing.T) {
 func TestShowGivesTheWordForALentNameThatLeadsToAServer(t *testing.T) {
 	l, dir := newTestLinker(t, volumeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"p","bind":["sealab.realm","sealab.task"],"images":{"img":"img"}}`)
+	newNamed(t, root, `{"name":"p","bind":["/sealab.realm","/sealab.task"],"images":{"img":"img"}}`)
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"p","image":"img","args":["run"],"serve":["inbox"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"p","image":"img"}`)))
-	callOK(t, task, realmSvc+"/New", `{"name":"c","bind":{"in":"inbox"}}`)
+	callOK(t, task, realmSvc+"/New", `{"name":"c","bind":{"/in":"/inbox"}}`)
 	want := givenBody{Bind: map[string]string{"in": "inbox"}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{}, Volumes: []string{}}
 	got := givenOf(t, task, "c")
 	wantGiven(t, "a lent served name", got, want)
@@ -159,7 +161,7 @@ func TestOnlyARecordedWordIsGiven(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	b := callOK(t, root, realmSvc+"/Show", `{"realm":"a/b"}`)["id"].(string)
-	k := newNamed(t, root, `{"name":"k","bind":["sealab.realm","sealab.task"]}`)
+	k := newNamed(t, root, `{"name":"k","bind":["/sealab.realm","/sealab.task"]}`)
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
 		f.a:      {"own": map[string]string{"bot": "b/inbox"}},
@@ -180,9 +182,9 @@ func TestOnlyARecordedWordIsGiven(t *testing.T) {
 
 	// A task of p holds sealab.realm, has names, words and a volume of its
 	// own, and a realm below.
-	newNamed(t, root, `{"name":"p","bind":["sealab.realm","sealab.task","`+serviceA+`"]}`)
+	newNamed(t, root, `{"name":"p","bind":["/sealab.realm","/sealab.task","/`+serviceA+`"]}`)
 	own := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"p","image":"img"}`)))
-	newBelow(t, own, `{"name":"q","bind":["`+serviceA+`"]}`)
+	newBelow(t, own, `{"name":"q","bind":["/`+serviceA+`"]}`)
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"p","image":"img","args":["run"],"serve":["other"]}`)
 	if e := nameEntryOf(t, showOf(t, root, "p"), "other"); e["source"] != "daemon srv" || e["given"] != nil {
 		t.Errorf("Show gives %v for a served name", e)

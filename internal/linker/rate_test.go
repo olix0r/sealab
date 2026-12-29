@@ -133,7 +133,7 @@ func TestABucketLeftAloneFillsToWhatItHoldsAndNoMore(t *testing.T) {
 
 func TestEveryCallOnATasksSocketTakesATurn(t *testing.T) {
 	l, dir, clk := rateLinker(t, 4)
-	socket := socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`","/sys/task"]`))
+	socket := socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`","/sys/task"]`))
 	// An ask takes one, and so does each call on a connection to a name below
 	// /sys: List takes two.
 	inside := socketCaller(socket)

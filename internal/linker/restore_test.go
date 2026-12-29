@@ -119,8 +119,8 @@ func TestNewAndSpawnWriteARecordThatOnlyTheHostUserReads(t *testing.T) {
 func TestARestartRestoresEveryRealmAndTask(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
-	childID := startTask(t, rootCaller(l1), `["`+RealmService+`","`+TaskService+`","`+serviceA+`"]`)
-	grandID := startTaskBelow(t, socketCaller(socketOf(dir, childID)), `["`+serviceA+`"]`)
+	childID := startTask(t, rootCaller(l1), `["/`+RealmService+`","/`+TaskService+`","/`+serviceA+`"]`)
+	grandID := startTaskBelow(t, socketCaller(socketOf(dir, childID)), `["/`+serviceA+`"]`)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestARestartRestoresEveryRealmAndTask(t *testing.T) {
 		wantCodeOf(t, mustCall(t, grand, "POST", path, `{}`), http.StatusNotFound, service.NotFound)
 	}
 	// The task still binds only what it holds.
-	wantCodeOf(t, mustCall(t, child, "POST", realmSvc+"/New", `{"name":"x","bind":["test.B"]}`), http.StatusNotFound, service.NotFound)
+	wantCodeOf(t, mustCall(t, child, "POST", realmSvc+"/New", `{"name":"x","bind":["/test.B"]}`), http.StatusNotFound, service.NotFound)
 
 	restored := map[string]map[string]any{}
 	for _, line := range logLines(t, &log, "task restored") {
@@ -173,7 +173,7 @@ func TestARestartRestoresEveryRealmAndTask(t *testing.T) {
 func TestARestartAfterACrashRestoresEveryTask(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
-	childID := startTask(t, rootCaller(l1), `["`+RealmService+`","`+TaskService+`","`+serviceA+`"]`)
+	childID := startTask(t, rootCaller(l1), `["/`+RealmService+`","/`+TaskService+`","/`+serviceA+`"]`)
 	grandID := spawnIn(t, socketCaller(socketOf(dir, childID)), `{"image":"img2"}`)
 
 	var log lockedBuffer

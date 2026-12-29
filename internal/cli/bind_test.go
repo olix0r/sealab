@@ -7,7 +7,7 @@ import "testing"
 // makes.
 func TestBindTakesTheOptionsOfNewAndExact(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sealab.task", "--image", "runs")
 	wantLines(t, "realm bind --cpus", h.must(t, "realm", "bind", "dev", "--cpus", "2"), `limits  memory 2G, processes 512, cpus 2, live -`)
 	id := h.task(t, "dev")
 	h.runner.mu.Lock()
@@ -23,7 +23,7 @@ func TestBindTakesTheOptionsOfNewAndExact(t *testing.T) {
 	h.runner.end(id, 0, "")
 	h.must(t, "task", "wait", id)
 	h.must(t, "realm", "bind", "--image", "other=localhost/other:dev")
-	out := h.must(t, "realm", "bind", "dev", "--exact", "--bind", "sealab.realm", "--image", "other")
+	out := h.must(t, "realm", "bind", "dev", "--exact", "--bind", "/sealab.realm", "--image", "other")
 	wantLines(t, "realm bind --exact", out, `/sys/realm +sealab\.olix0r\.net/realm/v1 +/sys/realm`, `limits  memory 2G, processes 512, cpus -, live -`)
 	wantAbsent(t, "realm bind --exact", out, `sealab.task`, `runs=localhost/runs:dev`)
 	code, out, errb := h.sealab("realm", "bind", "dev")

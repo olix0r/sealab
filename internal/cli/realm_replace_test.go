@@ -89,7 +89,7 @@ func made(t *testing.T, text string) (*testHost, string, *writing) {
 // that a task of a stated daemon ran ends with it, and blocks nothing.
 func TestReplaceTakesABlockedRealmDownOnce(t *testing.T) {
 	t.Parallel()
-	const members = `"bind":["sealab.task"],"images":{"base":"base","runs":"runs"},"env":{"A":"text-secret"}`
+	const members = `"bind":["/sealab.task"],"images":{"base":"base","runs":"runs"},"env":{"A":"text-secret"}`
 	text := oneRealm(members, `"d":{"image":"base","args":["a"]},"e":{"image":"base"}`)
 	h, _, w := made(t, text)
 	h.eventually(t, `task .*`, "daemon", "show", "d", "--realm", "blog/r")
@@ -98,7 +98,7 @@ func TestReplaceTakesABlockedRealmDownOnce(t *testing.T) {
 		t.Fatal(errb)
 	}
 	// The env goes, so the Bind is exact.
-	next := oneRealm(`"bind":["sealab.task"],"images":{"base":"base","runs":"runs"}`, `"d":{"image":"base","args":["b"]},"e":{"image":"base"}`)
+	next := oneRealm(`"bind":["/sealab.task"],"images":{"base":"base","runs":"runs"}`, `"d":{"image":"base","args":["b"]},"e":{"image":"base"}`)
 	w.wantReplace(t, "a blocked change", next, 0, "realm r: changed\ndaemon r/d: replaced\ndaemon r/e: replaced\n")
 	want := []string{"Bind", "RemoveDaemon", "RemoveDaemon", "Bind", "NewDaemon", "NewDaemon"}
 	if got := w.kinds(); !slices.Equal(got, want) {
@@ -268,7 +268,7 @@ func TestReplaceChecksForTaskServiceBeforeItWrites(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "blog", "--bind", "/sys/service", "--bind", "sealab.realm", "--image", "base", "--image", "runs")
+	h.must(t, "realm", "new", "blog", "--bind", "/sys/service", "--bind", "/sealab.realm", "--image", "base", "--image", "runs")
 	h.must(t, "realm", "new", "blog/r", "--image", "base")
 	h.must(t, "daemon", "new", "d", "--realm", "blog/r", "base")
 	w := frontReplace(t, h, h.task(t, "blog"))
@@ -335,7 +335,7 @@ func TestReplaceRemovesNothingForARefusalThatIsNoWork(t *testing.T) {
 	t.Parallel()
 	_, _, w := made(t, oneRealm(rMembers, rDaemon))
 	// The daemon serves the name x, so no maker binds it.
-	w.wantReplace(t, "a name that the daemon serves", oneRealm(rMembers+`,"bind":{"x":"posts.read"}`, rDaemon), 3,
+	w.wantReplace(t, "a name that the daemon serves", oneRealm(rMembers+`,"bind":{"/x":"/posts.read"}`, rDaemon), 3,
 		"bind r /x: missing: text \"/posts.read\", realm -\n", "sealab: realm r: already_exists: ")
 	if got, want := w.kinds(), []string{"Bind"}; !slices.Equal(got, want) {
 		t.Errorf("apply wrote %v, want %v", got, want)
@@ -346,8 +346,8 @@ func TestReplaceRemovesNothingForARefusalThatIsNoWork(t *testing.T) {
 // own new daemon makes. Two applies with --replace finish it.
 func TestReplaceFinishesInTwoRunsWhatPlainApplyCannot(t *testing.T) {
 	t.Parallel()
-	h, _, w := made(t, oneRealm(`"bind":{"find":"posts.read"},"images":{"base":"base"}`, ``))
-	text := `{` + protocolOf + `,"bind":{"api":"r/own"},"realms":{"r":{"bind":{"find":"api"},"images":{"base":"base"},"daemons":{"d":{"image":"base","serve":["own"]}}}}}`
+	h, _, w := made(t, oneRealm(`"bind":{"/find":"/posts.read"},"images":{"base":"base"}`, ``))
+	text := `{` + protocolOf + `,"bind":{"/api":"./r/own"},"realms":{"r":{"bind":{"/find":"/api"},"images":{"base":"base"},"daemons":{"d":{"image":"base","serve":["own"]}}}}}`
 	for range 2 {
 		if code, _, errb := w.apply(text); code != 3 {
 			t.Fatalf("plain apply: exit %d, stderr:\n%s", code, errb)
@@ -451,10 +451,10 @@ func TestReplaceReplacesAWaitingDaemonThatDiffersInATakenDownRealm(t *testing.T)
 func TestReplaceKeepsEachNameOfTheDaemon(t *testing.T) {
 	t.Parallel()
 	text := func(env string) string {
-		return `{` + protocolOf + `,"bind":{"find":"r/x"},"realms":{"r":{"images":{"base":"base"},"env":{"A":"` + env + `"},"daemons":{"d":{"image":"base","serve":["x","y"]}}},"s":{"bind":["find"]}}}`
+		return `{` + protocolOf + `,"bind":{"/find":"./r/x"},"realms":{"r":{"images":{"base":"base"},"env":{"A":"` + env + `"},"daemons":{"d":{"image":"base","serve":["x","y"]}}},"s":{"bind":["/find"]}}}`
 	}
 	h, id, w := made(t, text("1"))
-	h.must(t, "realm", "new", "blog/r/low", "--bind", "x")
+	h.must(t, "realm", "new", "blog/r/low", "--bind", "/x")
 	names := func() string {
 		return said([]any{sourcesOf(t, h, "blog/r"), sourcesOf(t, h, "blog/r/low"), sourcesOf(t, h, "blog/s"), sourcesOf(t, h, "blog")})
 	}

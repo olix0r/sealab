@@ -35,8 +35,8 @@ func TestACallAnswersAsPathsResolvesTheSameTree(t *testing.T) {
 			io.WriteString(w, "served "+name)
 		}))
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"top":"a/b/inbox"}}`)
-	newNamed(t, root, `{"name":"d","bind":{"top":"top","gone":"test.B"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/top":"./a/b/inbox"}}`)
+	newNamed(t, root, `{"name":"d","bind":{"/top":"/top","/gone":"/test.B"}}`)
 
 	bind := func(left, right string) paths.Bind {
 		b := paths.Bind{Left: parsePath(left), Right: parsePath(right)}
@@ -204,7 +204,7 @@ func TestTheWayDownIsTheAnswerOfPaths(t *testing.T) {
 	if status, body := bot(); status != http.StatusServiceUnavailable {
 		t.Errorf("paths.Resolve names no daemon, and the call answers %d %q", status, body)
 	}
-	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"more":"b/other"}}`); a.status != http.StatusNotFound {
+	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/more":"./b/other"}}`); a.status != http.StatusNotFound {
 		t.Errorf("paths.Resolve finds no source, and Bind answers %d %s", a.status, a.body)
 	}
 }
@@ -255,11 +255,11 @@ func TestLentIsTheNameThatTheBaseHolds(t *testing.T) {
 func TestAListingResolvesTheNamesThatStoodUnderTheLock(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"d","bind":["test.A","test.B"]}`)
+	newNamed(t, root, `{"name":"d","bind":["/test.A","/test.B"]}`)
 	f.l.mu.Lock()
 	entries, setTos := f.l.realmEntriesLocked(nil, nil)
 	f.l.mu.Unlock()
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"d","bind":{"test.A":"test.B"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"d","bind":{"/test.A":"/test.B"}}`)
 	setTos()
 	for _, e := range entries {
 		if err := bareEntries(e.Services); err != nil {

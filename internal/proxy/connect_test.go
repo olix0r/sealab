@@ -131,51 +131,64 @@ func TestARefusedModelAskIsAnErrorOfTheProvider(t *testing.T) {
 	}
 }
 
-// A realm with no /sys/service gives no list, and each model that it holds
-// describes itself: at the path of the set of the models, or at its name.
+// A realm with no /sys/service describes no set, and each model that it holds
+// describes itself at its path below /model. A service at the name of the model
+// alone, such as /anthropic, is no model.
 func TestTheProxyFindsAModelInARealmWithoutSysService(t *testing.T) {
-	for _, path := range []string{"/model/anthropic", "/anthropic"} {
-		t.Run(path, func(t *testing.T) {
-			l := connecttest.New(t)
-			l.Serve(path, "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet {
-					io.WriteString(w, `{"service":"m","protocol":"`+anthropic.Protocol+`"}`)
-					return
-				}
-				io.WriteString(w, r.URL.Path)
-			}))
-			r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
-			r.c.Require = []string{"anthropic"}
-			ended := make(chan error, 1)
-			go func() {
-				_, err := Run(t.Context(), r.c)
-				ended <- err
-			}()
-			client := r.anthropicAddress()
-			var resp *http.Response
-			var err error
-			for range 100 {
-				if resp, err = client.Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}")); err == nil {
-					break
-				}
-				select {
-				case err := <-ended:
-					t.Fatalf("the proxy ended: %v; %s", err, r.errput())
-				case <-time.After(50 * time.Millisecond):
-				}
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if string(got) != "/Messages" {
-				t.Errorf("%d %q", resp.StatusCode, got)
-			}
-			os.WriteFile(r.path("done"), nil, 0o600)
-			if err := <-ended; err != nil {
-				t.Error(err)
-			}
-		})
+	const path = "/model/anthropic"
+	l := connecttest.New(t)
+	l.Serve(path, "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			io.WriteString(w, `{"service":"m","protocol":"`+anthropic.Protocol+`"}`)
+			return
+		}
+		io.WriteString(w, r.URL.Path)
+	}))
+	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
+	r.c.Require = []string{"anthropic"}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := Run(t.Context(), r.c)
+		ended <- err
+	}()
+	client := r.anthropicAddress()
+	var resp *http.Response
+	var err error
+	for range 100 {
+		if resp, err = client.Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}")); err == nil {
+			break
+		}
+		select {
+		case err := <-ended:
+			t.Fatalf("the proxy ended: %v; %s", err, r.errput())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(got) != "/Messages" {
+		t.Errorf("%d %q", resp.StatusCode, got)
+	}
+	os.WriteFile(r.path("done"), nil, 0o600)
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+}
+
+// In a realm with no /sys/service, a service at /anthropic alone is no model,
+// and the line says to bind /model/anthropic.
+func TestAModelAtItsNameAloneIsNotServedWithoutSysService(t *testing.T) {
+	l := connecttest.New(t)
+	l.Serve("/anthropic", "h2c", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"service":"m","protocol":"`+anthropic.Protocol+`"}`)
+	}))
+	r := newRun(t, l.Socket, `: > "$DIR/ran"`)
+	r.c.Require = []string{"anthropic"}
+	status, err := r.runBounded(t)
+	if status != 1 || err == nil || !strings.Contains(err.Error(), "holds no name /model/anthropic") {
+		t.Errorf("status %d, %v", status, err)
 	}
 }

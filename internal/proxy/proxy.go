@@ -64,9 +64,10 @@ const (
 	// the same in every task and no task shares it with another.
 	DefaultDir = "/tmp/sealab-proxy"
 	// ReadTimeout bounds each read of the realm socket. To the list of the
-	// realm, the Linker answers after at most its own bound, so the read waits for that bound
-	// and a margin: a read that gives up first reads nothing from a healthy
-	// realm that holds one slow service.
+	// realm and to the description of a set, the Linker answers after at most
+	// its own bound, so the read waits for that bound and a margin: a read that
+	// gives up first reads nothing from a healthy realm that holds one slow
+	// service.
 	ReadTimeout = linker.DescribeTimeout + 2*time.Second
 )
 
@@ -633,11 +634,10 @@ type realmHolds struct {
 	// Name is the name of the realm, which is "" when the list gives none or is
 	// not read.
 	Name string
-	// Entries are those of the set /model when Set, and else those of the list.
+	// Entries are those of the set /model.
 	Entries []entry
-	Set     bool
-	// NoList says that the realm has no /sys/service, so that it gives no
-	// list, and the proxy asks each path that it looks for.
+	// NoList says that the realm has no /sys/service, so that it describes no
+	// set and gives no list, and the proxy asks each path that it looks for.
 	NoList bool
 	// Telemetry is the name by which the proxy calls the intake of telemetry,
 	// or "" when it serves none.
@@ -647,17 +647,10 @@ type realmHolds struct {
 // modelSet is the path of the set of the models.
 const modelSet = "/model"
 
-// form is the name by which the realm holds the model named name.
-func (h realmHolds) form(name string) string {
-	if h.Set {
-		return modelSet + "/" + name
-	}
-	return name
-}
-
 // get reads the list of the realm, for the path "/", or the description at
 // path, and waits at most timeout for the answer (see connectclient.Client).
 // An answer that is an error of sealab's own is a *service.Error
+// within the error.
 // within the error.
 func get(ctx context.Context, socket, path string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -717,32 +710,34 @@ func listing(ctx context.Context, socket string, timeout time.Duration) (realmHo
 	return h, nil
 }
 
-// holds reads what the proxy serves: the set of the models, or the list when
-// the description of the set gives no set with entries, and the intake of telemetry. Each
-// request waits at most timeout.
+// holds reads what the proxy serves: the set of the models, and the intake of
+// telemetry. Each request waits at most timeout. A failed read of the set is
+// the error, and the rest is read all the same: telemetry is not in the set.
 func holds(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
 	var set struct {
 		Entries []entry `json:"entries"`
 	}
-	// An error, or an answer that is no JSON, leaves the set with no entries,
-	// and so does the description of a service with the name model. The
-	// search of the list follows, and its own failure is the one to tell.
-	if body, err := get(ctx, socket, modelSet, timeout); err == nil && json.Unmarshal(body, &set) != nil {
-		set.Entries = nil
-	}
-	h := realmHolds{Entries: set.Entries, Set: set.Entries != nil}
+	// A realm with no model answers not_found, and the description of a
+	// service with the name model holds no model. A realm with no /sys/service
+	// answers not_found too: its list says which of the two it is.
 	var root *realmHolds
-	if !h.Set {
+	var noList bool
+	body, setErr := get(ctx, socket, modelSet, timeout)
+	switch {
+	case isNotFound(setErr):
+		setErr = nil
 		r, err := listing(ctx, socket, timeout)
 		switch {
 		case isNotFound(err):
-			h.NoList = true
-		case err != nil:
-			return realmHolds{}, err
-		default:
-			h, root = r, &r
+			noList = true
+		case err == nil:
+			root = &r
 		}
+	case setErr != nil:
+	case json.Unmarshal(body, &set) != nil:
+		setErr = fmt.Errorf("the realm socket %s answered GET %s with no JSON", socket, modelSet)
 	}
+	h := realmHolds{Entries: set.Entries, NoList: noList}
 	// An intake that does not answer costs the command nothing.
 	intake := find.TelemetryWrite
 	name, err := new(find.Cache).Find(intake, func(url string) ([]byte, error) {
@@ -753,22 +748,22 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 	case name == intake.Path:
 		h.Telemetry = name
 	default:
-		if root == nil {
-			r, err := listing(ctx, socket, timeout)
-			if err != nil {
-				break
+		if root == nil && !noList {
+			if r, err := listing(ctx, socket, timeout); err == nil {
+				root = &r
 			}
-			root = &r
 		}
-		h.Telemetry, _ = telemetryService(*root)
+		if root != nil {
+			h.Telemetry, _ = telemetryService(*root)
+		}
 	}
-	return h, nil
+	return h, setErr
 }
 
 // service returns what the realm must hold for the kind: the value of the
 // kind's variable, or the default when it is not set or is empty. The value
 // is a path of the realm, with its "/", or a name, which the proxy looks for
-// in the set of the models and then in the list. The second result is true
+// in the set of the models. The second result is true
 // when the variable names it. A value that is neither is an error.
 func (k Kind) service(environ []string) (string, bool, error) {
 	name := variable(environ, k.ServiceVar())
@@ -847,8 +842,8 @@ func (k Kind) judge(h realmHolds, service string) (absent bool, err error) {
 		}
 		// The variable of a kind holds a name, and with a set the proxy
 		// looks for it in the set.
-		under, bind, value := "another name", "OTHER", "that name"
-		if h.Set {
+		under, bind, value := "another path", "/OTHER", "that path"
+		if strings.HasPrefix(service, modelSet+"/") {
 			under, bind, value = "another name of the set", modelSet+"/OTHER", "OTHER"
 		}
 		return false, fmt.Errorf("this realm's name %[1]s is held by a service of another protocol (%[2]s), and the kind %[3]s speaks %[4]s: the maker of this realm binds a service of the protocol %[4]s under %[6]s, with sealab realm bind REALM --bind %[7]s=SOURCE, and sets %[5]s to %[8]s", service, now, k.Name, k.Protocol, k.ServiceVar(), under, bind, value)
@@ -955,33 +950,29 @@ func Run(ctx context.Context, c Config) (int, error) {
 	for i, k := range kinds {
 		service, named := chosenFor[i].service, chosenFor[i].named
 		need := named || slices.Contains(c.Require, k.Name)
-		problem, absent := readErr, false
-		if readErr != nil {
-			problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
+		var problem error
+		absent := false
+		in, timeout := held, cmp.Or(c.ReadTimeout, ReadTimeout)
+		if strings.HasPrefix(service, "/") {
+			// A path is in no set and in no list for the proxy: the
+			// realm says what is there.
+			in = at(ctx, c.Socket, service, timeout)
 		} else {
-			in, timeout := held, cmp.Or(c.ReadTimeout, ReadTimeout)
-			if held.NoList && !strings.HasPrefix(service, "/") {
-				// The model of the set, or else the name.
-				path := modelSet + "/" + service
-				if len(at(ctx, c.Socket, path, timeout).Entries) == 0 {
-					path = "/" + service
-				}
-				service = path
-			}
-			if strings.HasPrefix(service, "/") {
-				// A path is in no set and in no list for the proxy: the
-				// realm says what is there.
+			service = modelSet + "/" + service
+			switch {
+			case readErr != nil:
+				problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
+			case held.NoList:
 				in = at(ctx, c.Socket, service, timeout)
-				in.Name = held.Name
-			} else {
-				service = held.form(service)
 			}
+		}
+		if problem == nil {
 			absent, problem = k.judge(in, service)
-			if absent && need && held.Set {
+			if absent && need {
 				// The line for a person gives the realm's name, which the
 				// list alone says.
 				if root, err := listing(ctx, c.Socket, timeout); err == nil {
-					held.Name, in.Name = root.Name, root.Name
+					in.Name = root.Name
 					_, problem = k.judge(in, service)
 				}
 			}
@@ -1012,8 +1003,9 @@ func Run(ctx context.Context, c Config) (int, error) {
 		defer srv.Close()
 	}
 	if readErr != nil {
-		fmt.Fprintf(c.Stderr, "%s: no kind is served: %v\n", Name, readErr)
-	} else if name := held.Telemetry; name != "" {
+		fmt.Fprintf(c.Stderr, "%s: no kind that the proxy looks for in the set is served: %v\n", Name, readErr)
+	}
+	if name := held.Telemetry; name != "" {
 		ln, err := net.Listen("tcp", cmp.Or(c.otlpAddress, OTLPAddress))
 		switch {
 		case err == nil:
@@ -1116,7 +1108,7 @@ func otlpHandler(upstream http.Handler, name string) http.Handler {
 // stop arrives first: it then returns the signal. Each request waits at most
 // ReadTimeout, and a stop of the task must not wait for it, because the
 // Runner kills the container 10 seconds after its stop. A read that failed
-// gives the error and no names.
+// gives the error of holds, with what holds read beside it.
 func discover(ctx context.Context, c Config) (h realmHolds, sig os.Signal, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

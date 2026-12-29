@@ -205,7 +205,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	}
 	body, err := json.Marshal(map[string]any{
 		"name":   "path",
-		"bind":   []string{inference, intake},
+		"bind":   map[string]string{"/model/" + inference: "/" + inference, "/" + intake: "/" + intake},
 		"images": map[string]string{"agent": "agent"},
 		"env":    env,
 	})

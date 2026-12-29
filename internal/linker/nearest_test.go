@@ -16,7 +16,7 @@ import (
 
 // outerNames is what the host binds into outer: test.A as anthropic, and both of
 // the system's services.
-const outerNames = `{"anthropic":"` + serviceA + `","` + RealmService + `":"` + RealmService + `","` + TaskService + `":"` + TaskService + `"}`
+const outerNames = `{"/anthropic":"/` + serviceA + `","/` + RealmService + `":"/` + RealmService + `","/` + TaskService + `":"/` + TaskService + `"}`
 
 // tasksIn makes the realm name on the host with bind, runs n tasks in it, and
 // returns the realm's id, the tasks' ids and a caller for each task.
@@ -71,7 +71,7 @@ func TestARealmMadeInsideARealmBelongsToThatRealm(t *testing.T) {
 	root := rootCaller(l)
 	outer, ids, cs := tasksIn(t, l, dir, "outer", outerNames, 1)
 
-	made := callOK(t, cs[0], realmSvc+"/New", `{"name":"nest","bind":["anthropic"]}`)
+	made := callOK(t, cs[0], realmSvc+"/New", `{"name":"nest","bind":["/anthropic"]}`)
 	nest, _ := made["id"].(string)
 	if made["name"] != "nest" || made["memory_max"] != nil || made["processes_max"] != nil {
 		t.Fatalf("New answered %v: the name as the task wrote it, and no limit of its own", made)
@@ -129,7 +129,7 @@ func TestEveryTaskOfARealmActsOnTheRealmsOfThatRealm(t *testing.T) {
 		t.Fatalf("the second task lists %v", got)
 	}
 	wantCodeOf(t, mustCall(t, two, "POST", realmSvc+"/New", `{"name":"nest"}`), http.StatusConflict, service.AlreadyExists)
-	bound := callOK(t, two, realmSvc+"/Bind", `{"realm":"nest","bind":{"m":"anthropic"}}`)
+	bound := callOK(t, two, realmSvc+"/Bind", `{"realm":"nest","bind":{"/m":"/anthropic"}}`)
 	if got := namesIn(bound, "services", "to"); !slices.Equal(got, []string{"anthropic"}) {
 		t.Fatalf("Bind answered %v: m leads to the task's own anthropic", bound)
 	}
@@ -142,9 +142,9 @@ func TestEveryTaskOfARealmActsOnTheRealmsOfThatRealm(t *testing.T) {
 
 	// plain holds sealab.task alone, and the host made plain/nest with a
 	// task in it.
-	_, _, ps := tasksIn(t, l, dir, "plain", `["`+TaskService+`"]`, 1)
+	_, _, ps := tasksIn(t, l, dir, "plain", `["/`+TaskService+`"]`, 1)
 	inPlain := ps[0]
-	newNamed(t, root, `{"name":"plain/nest","bind":["`+TaskService+`"]}`)
+	newNamed(t, root, `{"name":"plain/nest","bind":["/`+TaskService+`"]}`)
 	x := spawnIn(t, root, `{"realm":"plain/nest","image":"img"}`)
 	wantCodeOf(t, mustCall(t, inPlain, "POST", realmSvc+"/New", `{"name":"other"}`), http.StatusNotFound, service.NotFound)
 	for _, c := range []struct{ path, body string }{
@@ -160,7 +160,7 @@ func TestEveryTaskOfARealmActsOnTheRealmsOfThatRealm(t *testing.T) {
 	}
 	// A Bind of sealab.realm into plain gives its task the realms of plain
 	// at its next call.
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"plain","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"plain","bind":["/`+RealmService+`"]}`)
 	if got := namesIn(callOK(t, inPlain, taskSvc+"/List", `{}`), "tasks", "id"); !slices.Equal(got, []string{x}) {
 		t.Fatalf("after the Bind, the task of plain lists %v", got)
 	}
@@ -175,7 +175,7 @@ func TestATaskRunInANamedRealmBelongsToThatRealm(t *testing.T) {
 	root := rootCaller(l)
 	_, ids, cs := tasksIn(t, l, dir, "outer", outerNames, 2)
 	one, two := cs[0], cs[1]
-	nest := newBelow(t, one, `{"name":"nest","bind":["anthropic","`+TaskService+`"]}`)
+	nest := newBelow(t, one, `{"name":"nest","bind":["/anthropic","/`+TaskService+`"]}`)
 	x := spawnIn(t, one, `{"realm":"nest","image":"img","label":"job"}`)
 	if rec := readRecordMap(t, l, x); rec["parent"] != nest {
 		t.Fatalf("the record of the task is %v: its parent is nest", rec)
@@ -216,7 +216,7 @@ func TestATaskRunInANamedRealmBelongsToThatRealm(t *testing.T) {
 	}
 
 	// A realm below nest is the realms of outer too, and so are its tasks.
-	newBelow(t, two, `{"name":"nest/deeper","bind":["`+TaskService+`"]}`)
+	newBelow(t, two, `{"name":"nest/deeper","bind":["/`+TaskService+`"]}`)
 	y := spawnIn(t, two, `{"realm":"nest/deeper","image":"img"}`)
 	if got := callOK(t, one2(t, l, dir), taskSvc+"/Show", `{"task":"`+y+`"}`); got["realm"] != "nest/deeper" {
 		t.Fatalf("a later task of outer reads the task in nest/deeper as %v", got)
@@ -273,7 +273,7 @@ func TestTasksDirectlyInOneRealmDoNotSeeEachOther(t *testing.T) {
 	if got := namesIn(callOK(t, a, taskSvc+"/List", `{}`), "tasks", "id"); len(got) != 0 {
 		t.Fatalf("a task of outer lists %v", got)
 	}
-	newBelow(t, a, `{"name":"shared","bind":["`+TaskService+`"]}`)
+	newBelow(t, a, `{"name":"shared","bind":["/`+TaskService+`"]}`)
 	z := spawnIn(t, a, `{"realm":"shared","image":"img"}`)
 	if got := namesIn(callOK(t, b, taskSvc+"/List", `{}`), "tasks", "id"); !slices.Equal(got, []string{bsOwn, z}) && !slices.Equal(got, []string{z, bsOwn}) {
 		t.Fatalf("the other task of outer lists %v, want its own and the task in shared", got)
@@ -290,29 +290,29 @@ func TestATaskOfARealmGainsNothingAboveOrBesideIt(t *testing.T) {
 	root := rootCaller(l)
 	outer, _, cs := tasksIn(t, l, dir, "outer", outerNames, 1)
 	c := cs[0]
-	side := newNamed(t, root, `{"name":"side","bind":["`+TaskService+`"]}`)
+	side := newNamed(t, root, `{"name":"side","bind":["/`+TaskService+`"]}`)
 	sideTask := spawnIn(t, root, `{"realm":"side","image":"img"}`)
 	newNamed(t, root, `{"name":"side/nest"}`)
 
 	var bodies []string
 	keep := func(a answer) answer { bodies = append(bodies, string(a.body)); return a }
-	made := keep(mustCall(t, c, "POST", realmSvc+"/New", `{"name":"nest","bind":["anthropic","`+TaskService+`"],"images":{"img":"img"}}`))
+	made := keep(mustCall(t, c, "POST", realmSvc+"/New", `{"name":"nest","bind":["/anthropic","/`+TaskService+`"],"images":{"img":"img"}}`))
 	if made.status != http.StatusOK {
 		t.Fatalf("New answered %d %s", made.status, made.body)
 	}
 	// A name that outer does not hold, under its own name or another.
 	for _, body := range []string{
-		`{"name":"x","bind":["` + serviceA + `"]}`,
-		`{"name":"x","bind":{"m":"` + serviceA + `"}}`,
+		`{"name":"x","bind":["/` + serviceA + `"]}`,
+		`{"name":"x","bind":{"/m":"/` + serviceA + `"}}`,
 	} {
-		wantIdentical(t, mustCall(t, c, "POST", realmSvc+"/New", body), mustCall(t, c, "POST", realmSvc+"/New", `{"name":"x","bind":["no.such"]}`))
+		wantIdentical(t, mustCall(t, c, "POST", realmSvc+"/New", body), mustCall(t, c, "POST", realmSvc+"/New", `{"name":"x","bind":["/no.such"]}`))
 	}
-	wantIdentical(t, mustCall(t, c, "POST", realmSvc+"/Bind", `{"realm":"nest","bind":["`+serviceA+`"]}`), mustCall(t, c, "POST", realmSvc+"/Bind", `{"realm":"nest","bind":["no.such"]}`))
+	wantIdentical(t, mustCall(t, c, "POST", realmSvc+"/Bind", `{"realm":"nest","bind":["/`+serviceA+`"]}`), mustCall(t, c, "POST", realmSvc+"/Bind", `{"realm":"nest","bind":["/no.such"]}`))
 	// Neither outer nor a realm beside it, by name or by id.
 	for _, ref := range []string{"outer", outer, "side", side, "side/nest"} {
 		for _, call := range []struct{ path, body string }{
 			{realmSvc + "/Show", `{"realm":"` + ref + `"}`},
-			{realmSvc + "/Bind", `{"realm":"` + ref + `","bind":["anthropic"]}`},
+			{realmSvc + "/Bind", `{"realm":"` + ref + `","bind":["/anthropic"]}`},
 			{realmSvc + "/Remove", `{"realm":"` + ref + `"}`},
 			{taskSvc + "/List", `{"realm":"` + ref + `"}`},
 			{taskSvc + "/Spawn", `{"realm":"` + ref + `","image":"img"}`},
@@ -356,7 +356,7 @@ func TestTheRuleOnDepthReadsTheRealmThatATaskIsIn(t *testing.T) {
 	// A task at depth 15 in a realm at depth 14: the realm that it makes is
 	// at depth 15, and its tasks would be at the greatest depth.
 	at15 := socketCaller(socketOf(dir, deepTask(t, l, dir, runner.MaxDepth-1)))
-	deep := newBelow(t, at15, `{"name":"deep","bind":["`+TaskService+`"]}`)
+	deep := newBelow(t, at15, `{"name":"deep","bind":["/`+TaskService+`"]}`)
 	if d := childOf(l, deep).path.Depth(); d != runner.MaxDepth-1 {
 		t.Fatalf("the realm is at depth %d", d)
 	}
@@ -393,7 +393,7 @@ func TestARealmMadeInsideSurvivesItsMakersEndAndARestart(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, quickRetries)
 	outer, ids, cs := tasksIn(t, l1, dir, "outer", outerNames, 1)
-	nest := newBelow(t, cs[0], `{"name":"nest","bind":["anthropic","`+TaskService+`"]}`)
+	nest := newBelow(t, cs[0], `{"name":"nest","bind":["/anthropic","/`+TaskService+`"]}`)
 	x := spawnIn(t, cs[0], `{"realm":"nest","image":"img","label":"job"}`)
 	endTaskNow(t, l1, fr, ids[0])
 
@@ -445,7 +445,7 @@ func TestALabelWithNoRealmNamesATaskThatTheCallerRan(t *testing.T) {
 	_, _, cs := tasksIn(t, l, dir, "outer", outerNames, 2)
 	one, two := cs[0], cs[1]
 	own := spawnIn(t, one, `{"image":"img","label":"job"}`)
-	newBelow(t, one, `{"name":"nest","bind":["`+TaskService+`"]}`)
+	newBelow(t, one, `{"name":"nest","bind":["/`+TaskService+`"]}`)
 	inNest := spawnIn(t, one, `{"realm":"nest","image":"img","label":"job"}`)
 
 	if got := callOK(t, one, taskSvc+"/Show", `{"task":"job"}`); got["id"] != own {

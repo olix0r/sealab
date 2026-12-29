@@ -35,7 +35,7 @@ func TestServiceWithRealmOnTheHostReadsASetThatIsHeldFromAbove(t *testing.T) {
 // realm apply --print keeps a bind whose two sides are one, and --check agrees.
 func TestRealmApplyPrintKeepsABindWhoseSidesAreOne(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "o", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "o", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	h.must(t, "realm", "new", "o/r", "--image", "runs=runs")
 	h.must(t, "daemon", "new", "q", "--realm", "o/r", "--serve", "q", "runs", "--", "serve")
 	id := h.task(t, "o")

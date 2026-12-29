@@ -25,7 +25,7 @@ func onBindFixture(t *testing.T) (*serveFixture, caller) {
 	t.Helper()
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	f.daemonIn(t, "o", "mine", "mine")
 	f.daemonIn(t, "o/r", "q", "q")
@@ -48,7 +48,7 @@ func TestALocalPathThatLandsOnABindIsRefused(t *testing.T) {
 		want       string
 	}{
 		{o, "/Bind", `{"bind":{"/b":"./c"}}`, "./c meets the bind of /c, and a local path reads no bind: give ./r"},
-		{o, "/Bind", `{"bind":{"b":"c/q"}}`, "./c/q meets the bind of /c, and a local path reads no bind: give ./r/q"},
+		{o, "/Bind", `{"bind":{"/b":"./c/q"}}`, "./c/q meets the bind of /c, and a local path reads no bind: give ./r/q"},
 		{o, "/New", `{"name":"j","bind":{"/z":"./c/q"}}`, "./c/q meets the bind of /c, and a local path reads no bind: give ./r/q"},
 		{o, "/New", `{"name":"j","bind":{"/z":"./c/x/s"}}`, "give ./r/x/s"},
 		{o, "/New", `{"name":"j","bind":{"/z":"./r/f"}}`, "./r/f meets the bind of /f of the realm r, and a local path reads no bind: give ./r/x"},
@@ -147,7 +147,7 @@ func TestALongerBindBelowReachesTheServerThatItsMakerReaches(t *testing.T) {
 func TestARefusalNamesOnlyAPathThatLeadsWhereTheMetBindLeads(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/x", "o/z")
 	f.daemonIn(t, "o", "mine", "mine")
 	f.daemonIn(t, "o/r", "q", "q")
@@ -247,7 +247,7 @@ func reviewFixture(t *testing.T) (*serveFixture, caller) {
 	t.Helper()
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	f.daemonIn(t, "o/r", "q", "q")
 	f.daemonIn(t, "o/r/x", "s", "s")
@@ -361,7 +361,7 @@ func TestARestoredPathThroughNoRealmReachesTheDaemonOfItsName(t *testing.T) {
 func TestAPathThatReachesNoServerHasNoDescription(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/y")
 	f.daemonIn(t, "o/r", "q", "q")
 	f.daemonIn(t, "o/r/y", "s", "s")

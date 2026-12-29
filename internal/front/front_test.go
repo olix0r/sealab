@@ -353,7 +353,7 @@ func TestWithNoAddressOfItsKindTheFrontStartsNoHarness(t *testing.T) {
 			f.tcp = ln.Addr().String()
 			ln.Close()
 			r := f.run(t, name, goodEnv, "task")
-			want := name + ": the proxy serves no address of the kind " + k[0] + ": the realm needs the service " + k[1] + "\n"
+			want := name + ": the proxy serves no address of the kind " + k[0] + ": the realm needs the service /model/" + k[1] + "\n"
 			if r.status != 1 || r.stderr != want || f.ran() {
 				t.Errorf("%s: status %d, stderr %q, harness ran %v", name, r.status, r.stderr, f.ran())
 			}

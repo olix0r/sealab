@@ -38,11 +38,11 @@ func (f *chainFixture) taskLives() bool {
 // by its realms: a bind of a level below is no step of the path.
 func (f *chainFixture) up(t *testing.T) {
 	t.Helper()
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"mods":"mods/inbox"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"bsky.mods":"bsky/mods/inbox"}}`)
-	refusedAtBind(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"bind":{"bsky.mods":"svc/bsky.mods"}}`), "the bind through svc",
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"/mods":"./mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/bsky.mods":"./bsky/mods/inbox"}}`)
+	refusedAtBind(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"bind":{"/bsky.mods":"./svc/bsky.mods"}}`), "the bind through svc",
 		"./svc/bsky.mods meets the bind of /bsky.mods of the realm svc, and a local path reads no bind: give ./svc/bsky/mods/inbox")
-	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"bsky.mods":"svc/bsky/mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"/bsky.mods":"./svc/bsky/mods/inbox"}}`)
 }
 
 func (f *chainFixture) sourcesOf(t *testing.T, realm string) map[string]string {
@@ -67,7 +67,7 @@ func TestAMakerBindsAServedNameUpThroughTheRealmsBetween(t *testing.T) {
 	f := newChainFixture(t)
 	s := f.bind(t, f.daemon, "inbox", answersOK)
 	f.up(t)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["bsky.mods"]}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["/bsky.mods"]}`)
 	call := func(l *Linker) {
 		t.Helper()
 		before := len(s.calls())
@@ -105,7 +105,7 @@ func TestAChainWithAMissingStepAnswersUnavailable(t *testing.T) {
 	f := newChainFixture(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
 	f.up(t)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["bsky.mods"]}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["/bsky.mods"]}`)
 	team := socketCaller(socketOf(f.dir, spawnIn(t, f.root, `{"realm":"team","image":"img"}`)))
 	away := func() {
 		t.Helper()
@@ -132,7 +132,7 @@ func TestAChainThatMovesToAnotherNameOfItsDaemonShowsThatProtocol(t *testing.T) 
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	for _, n := range []string{"svc", "svc/bsky", "svc/bsky/mods"} {
-		newNamed(t, root, `{"name":"`+n+`","bind":["sealab.realm","sealab.task"],"images":{"img":"img"}}`)
+		newNamed(t, root, `{"name":"`+n+`","bind":["/sealab.realm","/sealab.task"],"images":{"img":"img"}}`)
 	}
 	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"mods","realm":"svc/bsky/mods","image":"img","args":["run"],"serve":["inbox","outbox"]}`)["id"].(string)
 	f.daemonLive(t, d)
@@ -141,10 +141,10 @@ func TestAChainThatMovesToAnotherNameOfItsDaemonShowsThatProtocol(t *testing.T) 
 			io.WriteString(w, strings.ReplaceAll(describes, "inbox", n))
 		}))
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"m":"mods/inbox"}}`)
-	refusedAtBind(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"svc","bind":{"up":"bsky/m"}}`), "the bind through bsky",
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"/m":"./mods/inbox"}}`)
+	refusedAtBind(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"svc","bind":{"/up":"./bsky/m"}}`), "the bind through bsky",
 		"./bsky/m meets the bind of /m of the realm bsky, and a local path reads no bind: give ./bsky/mods/inbox")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"svc","bind":{"up":"bsky/mods/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/up":"./bsky/mods/inbox"}}`)
 	want := func(moved string) {
 		t.Helper()
 		for realm, name := range map[string]string{"svc": "up", "svc/bsky": "m"} {
@@ -159,22 +159,22 @@ func TestAChainThatMovesToAnotherNameOfItsDaemonShowsThatProtocol(t *testing.T) 
 	}
 	want("x.example/inbox/v1")
 	inside := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"svc/bsky","image":"img"}`)))
-	callOK(t, inside, realmSvc+"/Bind", `{"exact":true,"bind":{"m":"mods/outbox"}}`)
+	callOK(t, inside, realmSvc+"/Bind", `{"exact":true,"bind":{"/m":"./mods/outbox"}}`)
 	want("x.example/outbox/v1")
 }
 
 // The maker's Bind takes a source that the realm below serves, and no other. It says what is missing, and changes nothing.
 func TestAMakersInwardBindIsChecked(t *testing.T) {
 	f := newChainFixture(t)
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"mods":"mods/inbox"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"/mods":"./mods/inbox"}}`)
 	for body, want := range map[string][2]string{
-		`{"realm":"svc","bind":{"x":"gone/inbox"}}`:               {"not_found", "no realm gone below it"},
-		`{"realm":"svc","bind":{"x":"bsky/inbox"}}`:               {"not_found", "inbox"},
-		`{"realm":"svc","bind":{"x":"bsky//mods"}}`:               {"invalid_argument", "REALM/.../NAME2"},
-		`{"realm":"svc","bind":{"x":"/mods"}}`:                    {"not_found", "holds no such name"},
-		`{"realm":"svc/bsky","bind":{"mods":"mods/inbox"}}`:       {"already_exists", "mods"},
-		`{"realm":"svc/bsky/mods","bind":{"inbox":"mods/inbox"}}`: {"already_exists", "inbox"},
-		`{"name":"new","bind":{"x":"bsky/mods"}}`:                 {"", ""},
+		`{"realm":"svc","bind":{"/x":"./gone/inbox"}}`:               {"not_found", "no realm gone below it"},
+		`{"realm":"svc","bind":{"/x":"./bsky/inbox"}}`:               {"not_found", "inbox"},
+		`{"realm":"svc","bind":{"/x":"bsky//mods"}}`:                 {"invalid_argument", "REALM/.../NAME2"},
+		`{"realm":"svc","bind":{"/x":"/mods"}}`:                      {"not_found", "holds no such name"},
+		`{"realm":"svc/bsky","bind":{"/mods":"./mods/inbox"}}`:       {"already_exists", "mods"},
+		`{"realm":"svc/bsky/mods","bind":{"/inbox":"./mods/inbox"}}`: {"already_exists", "inbox"},
+		`{"name":"new","bind":{"/x":"./bsky/mods"}}`:                 {"", ""},
 	} {
 		path, code := realmSvc+"/Bind", want[0]
 		if strings.HasPrefix(body, `{"name"`) {
@@ -189,19 +189,19 @@ func TestAMakersInwardBindIsChecked(t *testing.T) {
 		t.Errorf("svc holds %v", own)
 	}
 	// A name of today is a path like any other on the left of an inward bind.
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"sealab.task":"bsky/mods"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"/sealab.task":"./bsky/mods"}}`)
 	if got, want := f.sourcesOf(t, "svc"), (map[string]string{sysTask: "bsky/mods"}); !maps.Equal(got, want) {
 		t.Errorf("svc holds %v, want %v", got, want)
 	}
 }
 
-// An inward name that is no service name gets the form of one, in the words of
-// NewDaemon's serve.
-func TestAnInwardNameThatIsNoServiceNameGetsTheForm(t *testing.T) {
+// An inward name that is no path gets the form of a path, and not the form of a
+// name, which the next call refuses.
+func TestAnInwardNameThatIsNoPathGetsTheForm(t *testing.T) {
 	f := newChainFixture(t)
-	for _, body := range []string{`{"realm":"svc","bind":{"a-b":"bsky/mods"}}`, `{"bind":{"a-b":"svc/mods"}}`} {
+	for _, body := range []string{`{"realm":"svc","bind":{"9a":"./bsky/mods"}}`, `{"bind":{"9a":"./svc/mods"}}`} {
 		wantMessage(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", body),
-			`bind gives "a-b", which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores`)
+			`bind gives "9a", which is not a path: /PART, or ./PART on the right, with more parts after a "/", each a letter, then letters, digits, ".", "_" or "-", at most 32 parts`)
 	}
 }
 
@@ -214,14 +214,14 @@ func TestAnExactBindOfTheMakerKeepsAChain(t *testing.T) {
 	callOK(t, f.root, taskSvc+"/StopDaemon", `{"realm":"svc/bsky/mods","daemon":"mods"}`)
 	// The answer of StopDaemon can come before the Linker lets go of the task.
 	waitFor(t, func() bool { return !f.taskLives() })
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"memory_max":4294967296,"bind":{"sealab.task":"sealab.task"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"memory_max":4294967296,"bind":{"/sealab.task":"/sealab.task"}}`)
 	if got, want := f.sourcesOf(t, "svc"), (map[string]string{"bsky.mods": "bsky/mods/inbox", sysTask: ""}); !maps.Equal(got, want) {
 		t.Errorf("svc holds %v, want %v", got, want)
 	}
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"other":"mods/inbox"}}`)
-	refusedAtBind(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"bind":{"bsky.mods":"bsky/other","more":"bsky/mods"}}`), "the exact Bind",
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"/other":"./mods/inbox"}}`)
+	refusedAtBind(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"bind":{"/bsky.mods":"./bsky/other","/more":"./bsky/mods"}}`), "the exact Bind",
 		"./bsky/other meets the bind of /other of the realm bsky, and a local path reads no bind: give ./bsky/mods/inbox")
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"bind":{"bsky.mods":"bsky/mods","more":"bsky/mods"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"bind":{"/bsky.mods":"./bsky/mods","/more":"./bsky/mods"}}`)
 	if got, want := f.sourcesOf(t, "svc"), (map[string]string{"bsky.mods": "bsky/mods", "more": "bsky/mods"}); !maps.Equal(got, want) {
 		t.Errorf("svc holds %v, want %v", got, want)
 	}

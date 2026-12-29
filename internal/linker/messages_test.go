@@ -30,7 +30,7 @@ func TestTheRefusalsOfNamesLabelsAndRunsSayTheFaultAndTheThing(t *testing.T) {
 		drawFrom("a1000000", "b1000000", "c1000000", "d1000000", "e1000000")(c)
 	})
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"x":"`+serviceA+`"}}`)
+	newNamed(t, root, `{"name":"a","bind":{"/x":"/`+serviceA+`"}}`)
 	id := spawnIn(t, root, `{"realm":"a","image":"img","label":"one"}`)
 	refuse := func(path, body string, status int, code, msg string) {
 		t.Helper()
@@ -42,7 +42,7 @@ func TestTheRefusalsOfNamesLabelsAndRunsSayTheFaultAndTheThing(t *testing.T) {
 	refuse(taskSvc+"/Spawn", `{"realm":"a","image":"img","label":"`+id+`"}`, http.StatusBadRequest, service.InvalidArgument, "label "+id+" is the id of a realm or a task")
 	refuse(realmSvc+"/New", `{"name":"`+id+`"}`, http.StatusBadRequest, service.InvalidArgument, "name "+id+" is the id of a realm or a task")
 	refuse(taskSvc+"/Spawn", `{"image":"img"}`, http.StatusBadRequest, service.InvalidArgument, "on the host, realm is required")
-	refuse(realmSvc+"/Bind", `{"realm":"a","bind":{"x":"test.B"}}`, http.StatusBadRequest, service.InvalidArgument, "the task b1000000 (label one) runs in the realm a: only a change that adds names, images, networks, devices or tethers, that leads a bind or a word to the same source or a path of a tether to the same text, or that changes live_max, is taken while a task runs")
+	refuse(realmSvc+"/Bind", `{"realm":"a","bind":{"/x":"/test.B"}}`, http.StatusBadRequest, service.InvalidArgument, "the task b1000000 (label one) runs in the realm a: only a change that adds names, images, networks, devices or tethers, that leads a bind or a word to the same source or a path of a tether to the same text, or that changes live_max, is taken while a task runs")
 	refuse(realmSvc+"/Bind", `{"realm":"a"}`, http.StatusBadRequest, service.InvalidArgument, "bind gives no name, image, network, device, tether, volume, variable, working directory or limit, and no exact")
 	refuse(taskSvc+"/Remove", `{"task":"one","realm":"a"}`, http.StatusBadRequest, service.InvalidArgument, "task one has not ended")
 }

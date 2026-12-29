@@ -22,7 +22,7 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 	cardRoot, card := `"devices":{"card":"`+gpu+`"}`, `,"devices":{"card":"card"}`
 	llmRoot := `"tethers":{"/providers/anthropic":"` + anthropicOut + `"}`
 	llm, lent := `,"tethers":{"/llm":"/providers/anthropic"}`, `,"tethers":{"/llm":"/llm"}`
-	more := `["` + RealmService + `","` + TaskService + `","` + serviceA + `"]`
+	more := `["/` + RealmService + `","/` + TaskService + `","/` + serviceA + `"]`
 	bare := `{"realm":"a","exact":true,"bind":` + spawning + `,"volumes":["host.src:src"],` + words + `}`
 	for name, c := range map[string]struct {
 		realm, call, body, want string
@@ -50,7 +50,7 @@ func TestARemovalKeepsWhatARealmThatARestoreHoldsHolds(t *testing.T) {
 		"an exact Bind of tethers":         {held: "a", root: llmRoot, lends: llm, takes: lent, call: realmSvc + "/Bind", body: keep, want: "a/%s --tether /llm"},
 		"an exact Bind of a root's tether": {root: llmRoot, takes: llm, call: realmSvc + "/Bind", body: `{"exact":true,"images":{"i":"localhost/i","img":"localhost/img","img2":"localhost/img2"}}`, want: "%s --tether /llm"},
 
-		"an exact Bind of binds": {held: "a", binds: more, takes: `,"bind":["` + serviceA + `"]`, call: realmSvc + "/Bind", body: bare, want: "a/%s --bind /" + serviceA},
+		"an exact Bind of binds": {held: "a", binds: more, takes: `,"bind":["/` + serviceA + `"]`, call: realmSvc + "/Bind", body: bare, want: "a/%s --bind /" + serviceA},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fr := newFakeRunner()

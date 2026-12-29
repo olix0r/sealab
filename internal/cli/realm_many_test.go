@@ -236,11 +236,11 @@ func TestBindOfSeveralRealms(t *testing.T) {
 	// The refusal of one realm leaves the change of the next one whole: the
 	// message of a not_found takes the inward source out of its own copy.
 	s.fail["Bind b"] = apiError{Code: "not_found", Message: "no such source"}
-	code, out, errb := s.run("realm", "bind", "b", "a", "--bind", "x=in/x", "--cpus", "2")
+	code, out, errb := s.run("realm", "bind", "b", "a", "--bind", "/x=./in/x", "--cpus", "2")
 	want(t, "bind", code, out, errb, 1, one, "sealab: not_found: realm b: no such source\n")
 	s.mu.Lock()
 	for i, call := range s.calls {
-		if strings.HasPrefix(call, "Bind ") && !strings.Contains(s.bodies[i], `"x":"in/x"`) {
+		if strings.HasPrefix(call, "Bind ") && !strings.Contains(s.bodies[i], `"/x":"./in/x"`) {
 			t.Errorf("%s has the body %s", call, s.bodies[i])
 		}
 	}
@@ -290,7 +290,7 @@ func TestSeveralRealmsMisused(t *testing.T) {
 // and in a task, so remove finds a realm below another by either.
 func TestRemoveOfSeveralRealmsOnAHost(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "team", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	h.must(t, "realm", "new", "team/a")
 	h.must(t, "realm", "new", "team/a/b")
 	h.must(t, "realm", "new", "team2")

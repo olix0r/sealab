@@ -92,11 +92,11 @@ func quoted(argv []string) string {
 func TestAFileInAnOwnedVolumeIsThereAfterABindWithExact(t *testing.T) {
 	h := newRebindHost(t)
 	const images = `"images":{"base":"base"}`
-	h.root.call(t, "New of the owner", "/sealab.realm/New", `{"name":"own","bind":["sealab.realm","sealab.task","sealab.volume"],`+images+`,"env":{"A":"1"}}`, &struct{}{})
+	h.root.call(t, "New of the owner", "/sealab.realm/New", `{"name":"own","bind":["/sealab.realm","/sealab.task","/sealab.volume"],`+images+`,"env":{"A":"1"}}`, &struct{}{})
 	h.root.call(t, "New of the volume", "/sealab.volume/New", `{"realm":"own","name":"data"}`, &struct{}{})
 	h.root.call(t, "New of the realm below", "/sealab.realm/New", `{"name":"own/low","volumes":["data:data"],"images":{"base":"base"}}`, &struct{}{})
 	h.run(t, "write", "own/low", "sh", "-c", "echo kept > /vol/data/file")
-	h.root.call(t, "Bind with exact", "/sealab.realm/Bind", `{"realm":"own","exact":true,"bind":["sealab.realm","sealab.task","sealab.volume"],`+images+`}`, &struct{}{})
+	h.root.call(t, "Bind with exact", "/sealab.realm/Bind", `{"realm":"own","exact":true,"bind":["/sealab.realm","/sealab.task","/sealab.volume"],`+images+`}`, &struct{}{})
 	if got := h.run(t, "read", "own/low", "cat", "/vol/data/file"); got != "kept\n" {
 		t.Fatalf("the file reads %q after the change, want %q", got, "kept\n")
 	}
@@ -106,13 +106,13 @@ func TestAFileInAnOwnedVolumeIsThereAfterABindWithExact(t *testing.T) {
 // the name again.
 func TestARealmBelowReachesTheNewSourceOfANameAfterABindAgain(t *testing.T) {
 	h := newRebindHost(t)
-	h.root.call(t, "New of the realm above", "/sealab.realm/New", fmt.Sprintf(`{"name":"up","bind":{"via":%q},"images":{"base":"base"}}`, heldService), &struct{}{})
-	h.root.call(t, "New of the realm below", "/sealab.realm/New", `{"name":"up/down","bind":{"n":"via"},"images":{"base":"base"}}`, &struct{}{})
+	h.root.call(t, "New of the realm above", "/sealab.realm/New", fmt.Sprintf(`{"name":"up","bind":{"/via":%q},"images":{"base":"base"}}`, "/"+heldService), &struct{}{})
+	h.root.call(t, "New of the realm below", "/sealab.realm/New", `{"name":"up/down","bind":{"/n":"/via"},"images":{"base":"base"}}`, &struct{}{})
 	call := []string{"sealab", "service", "call", "/n/Call", "{}"}
 	if got := h.run(t, "before", "up/down", call...); !strings.Contains(got, h.held.token) {
 		t.Fatalf("the call before the change gives %q, without the token of %s", got, heldService)
 	}
-	h.root.call(t, "Bind again", "/sealab.realm/Bind", fmt.Sprintf(`{"realm":"up","bind":{"via":%q}}`, unheldService), &struct{}{})
+	h.root.call(t, "Bind again", "/sealab.realm/Bind", fmt.Sprintf(`{"realm":"up","bind":{"/via":%q}}`, "/"+unheldService), &struct{}{})
 	if got := h.run(t, "after", "up/down", call...); !strings.Contains(got, h.unheld.token) {
 		t.Fatalf("the call after the change gives %q, without the token of %s", got, unheldService)
 	}

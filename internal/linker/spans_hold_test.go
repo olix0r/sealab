@@ -85,7 +85,7 @@ func TestAnAskOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 		}
 	}
 	none(t, got)
-	startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	if s := next(t, got); s.path != "/" || !slices.Equal(s.names(), []string{keyShown(TaskService) + "/Spawn"}) {
 		t.Fatalf("the start of a task from the root gives the spans %v of %q, want the one of Spawn, of /", s.names(), s.path)
 	}
@@ -274,7 +274,7 @@ func TestATelemetryDirectoryThatNoProgramServesHoldsNoCall(t *testing.T) {
 		c.Services = HostDir(d, nil)
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
 	})
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+name+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+name+`"]`)))
 	began := time.Now()
 	if a := mustCall(t, task, "POST", "/"+name+"/Echo", `{}`); a.status != http.StatusOK {
 		t.Fatalf("the call answers %d %s", a.status, a.body)

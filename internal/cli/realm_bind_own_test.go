@@ -11,27 +11,27 @@ import (
 // name that a daemon of a realm below serves.
 func TestRealmBindWithNoRealmBindsTheCallersOwnRealm(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	h.must(t, "realm", "new", "daftpunk/nest", "--image", "runs=runs")
 	h.must(t, "daemon", "new", "inbox", "--realm", "daftpunk/nest", "--serve", "inbox", "runs", "--", "serve")
 	id := h.task(t, "daftpunk")
 
-	code, out, errb := h.in(id, "realm", "bind", "--bind", "bot=nest/inbox")
+	code, out, errb := h.in(id, "realm", "bind", "--bind", "/bot=./nest/inbox")
 	if code != 0 {
 		t.Fatalf("realm bind with no realm: exit %d, %s", code, errb)
 	}
 	wantLines(t, "realm bind with no realm", out, `/bot +.*`)
 	wantLines(t, "realm show", h.must(t, "realm", "show", "daftpunk"), `/bot +.*`)
 
-	code, _, errb = h.in(id, "realm", "bind", "--bind", "more=nest/missing")
+	code, _, errb = h.in(id, "realm", "bind", "--bind", "/more=./nest/missing")
 	if code == 0 || !strings.Contains(errb, "not_found") || !strings.Contains(errb, "holds no served name missing") {
 		t.Errorf("realm bind of a name that nothing serves: exit %d, %q", code, errb)
 	}
-	code, _, errb = h.in(id, "realm", "bind", "--bind", "more=nowhere/inbox")
+	code, _, errb = h.in(id, "realm", "bind", "--bind", "/more=./nowhere/inbox")
 	if code == 0 || !strings.Contains(errb, "no realm nowhere below it") {
 		t.Errorf("realm bind of a realm that is not below: exit %d, %q", code, errb)
 	}
-	code, _, errb = h.sealab("realm", "bind", "--bind", "bot=nest/inbox")
+	code, _, errb = h.sealab("realm", "bind", "--bind", "/bot=./nest/inbox")
 	if code == 0 || !strings.Contains(errb, "not_found") || !strings.Contains(errb, "the host has no realm nest below it") {
 		t.Errorf("realm bind on the host of a realm that is not directly below the root: exit %d, %q", code, errb)
 	}
@@ -41,11 +41,11 @@ func TestRealmBindWithNoRealmBindsTheCallersOwnRealm(t *testing.T) {
 // does: a task line, and no column SOURCE.
 func TestRealmBindWithNoRealmPrintsTheCallersOwnRealm(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	h.must(t, "realm", "new", "daftpunk/nest", "--image", "runs=runs")
 	h.must(t, "daemon", "new", "inbox", "--realm", "daftpunk/nest", "--serve", "inbox", "runs", "--", "serve")
 	id := h.task(t, "daftpunk")
-	code, out, errb := h.in(id, "realm", "bind", "--bind", "bot=nest/inbox")
+	code, out, errb := h.in(id, "realm", "bind", "--bind", "/bot=./nest/inbox")
 	if code != 0 {
 		t.Fatalf("realm bind: exit %d: %s", code, errb)
 	}
@@ -60,15 +60,15 @@ func TestRealmBindWithNoRealmPrintsTheCallersOwnRealm(t *testing.T) {
 // between is refused with the path to give, and the root takes that path.
 func TestRealmBindBringsANameUpThroughTheRealmBetween(t *testing.T) {
 	h, _ := servedHost(t)
-	h.must(t, "realm", "new", "svc", "--image", "runs", "--bind", "sealab.task")
-	h.must(t, "realm", "new", "svc/team", "--image", "runs", "--bind", "sealab.task")
+	h.must(t, "realm", "new", "svc", "--image", "runs", "--bind", "/sealab.task")
+	h.must(t, "realm", "new", "svc/team", "--image", "runs", "--bind", "/sealab.task")
 	h.must(t, "daemon", "new", "mail", "--realm", "svc/team", "--serve", "inbox", "runs")
-	wantLines(t, "realm bind svc", h.must(t, "realm", "bind", "svc", "--bind", "up=team/inbox"), `/up +.* +\./team/inbox`)
-	code, _, errb := h.sealab("realm", "bind", "--bind", "top=svc/up")
+	wantLines(t, "realm bind svc", h.must(t, "realm", "bind", "svc", "--bind", "/up=./team/inbox"), `/up +.* +\./team/inbox`)
+	code, _, errb := h.sealab("realm", "bind", "--bind", "/top=./svc/up")
 	if want := "./svc/up meets the bind of /up of the realm svc, and a local path reads no bind: give ./svc/team/inbox"; code == 0 || !strings.Contains(errb, want) {
 		t.Errorf("realm bind of the root through svc: exit %d, %q", code, errb)
 	}
-	wantLines(t, "realm bind of the root", h.must(t, "realm", "bind", "--bind", "top=./svc/team/inbox"), `/top +.* +\./svc/team/inbox`)
+	wantLines(t, "realm bind of the root", h.must(t, "realm", "bind", "--bind", "/top=./svc/team/inbox"), `/top +.* +\./svc/team/inbox`)
 }
 
 // On the host, realm bind with no realm binds a name for the root, and prints
@@ -76,9 +76,9 @@ func TestRealmBindBringsANameUpThroughTheRealmBetween(t *testing.T) {
 // with --realm the name of a realm that leads to it.
 func TestRealmBindOnTheHostGivesTheRootAName(t *testing.T) {
 	h, _ := servedHost(t)
-	wantLines(t, "realm bind on the host", h.must(t, "realm", "bind", "--bind", "bot=team/inbox"),
+	wantLines(t, "realm bind on the host", h.must(t, "realm", "bind", "--bind", "/bot=./team/inbox"),
 		`SERVICE +PROTOCOL +SOURCE`, `/bot +x.example/inbox/v1 +\./team/inbox`, `/sys/task +sealab.olix0r.net/task/v1 +-`)
-	h.must(t, "realm", "new", "x", "--bind", "mail=bot", "--image", "runs")
+	h.must(t, "realm", "new", "x", "--bind", "/mail=/bot", "--image", "runs")
 	wantLines(t, "realm show", h.must(t, "realm", "show", "x"), `/mail +x.example/inbox/v1 +/team/inbox`)
 	for _, c := range []struct {
 		name  string
@@ -127,7 +127,7 @@ func TestRealmShowOnTheHostPrintsTheRoot(t *testing.T) {
 	h, _ := servedHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	h.runner.volumes = []string{"team.src"}
-	h.must(t, "realm", "bind", "--bind", "bot=team/inbox", "--network", "inet=pasta", "--device", "gpu=nvidia.com/gpu=0")
+	h.must(t, "realm", "bind", "--bind", "/bot=./team/inbox", "--network", "inet=pasta", "--device", "gpu=nvidia.com/gpu=0")
 	out := h.must(t, "realm", "show")
 	wantLines(t, "realm show on the host", out, `realm   the root`,
 		`SERVICE +PROTOCOL +SOURCE`, `/bot +x.example/inbox/v1 +\./team/inbox`, `/team.anthropic +anthropic.com/messages/v1 +-`,
@@ -142,7 +142,7 @@ func TestRealmShowOnTheHostPrintsTheRoot(t *testing.T) {
 // On the host, realm show marks a name whose service does not answer.
 func TestRealmShowOnTheHostMarksANameThatDoesNotAnswer(t *testing.T) {
 	h, _ := servedHost(t)
-	h.must(t, "realm", "bind", "--bind", "bot=team/inbox")
+	h.must(t, "realm", "bind", "--bind", "/bot=./team/inbox")
 	h.must(t, "realm", "remove", "team")
 	wantLines(t, "realm show on the host", h.must(t, "realm", "show"), `/bot +does not answer +\./team/inbox`)
 }

@@ -54,7 +54,7 @@ It holds three harnesses, Claude Code, the Codex CLI and the Antigravity CLI `ag
 Its stage `lower`, the image without the binary, is `localhost/sealab-work-lower:dev`.
 The image of an agent that works on sealab is `images/agent` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-agent:dev` (see `docs/reference/install.md`, "Install").
 
-A try on a host, with a realm that holds `anthropic`:
+A try on a host, with a realm that holds `/model/anthropic`:
 
 ```
 bin/sealab realm new try --bind /model/anthropic=/main.anthropic --bind /sys/service --image agent
@@ -265,7 +265,7 @@ With a task, a front does this, in order:
    | `codex` | `openai` | `/model/openai` |
    | `agy` | `antigravity` | `/model/antigravity` |
 
-   A realm that holds nothing below `/model` can hold the service at `/KIND`, and a variable can name another path (see "The proxy").
+   A variable can name another path (see "The proxy").
 
 3. The front of `claude` serves the inbox of the task (see "The inbox").
    The fronts of `codex` and `agy` serve no inbox: a queue that nobody reads takes a message and loses it.
@@ -719,7 +719,6 @@ With the Runner's flag `--sealab-image`, it is the entry point of each task (`do
 With no command it is a usage error, and so is an unknown kind.
 
 A realm holds the service of a model at `/model/KIND`, such as `/model/anthropic`, where KIND is the name of a kind in the table below.
-A realm that holds nothing below `/model` can hold the service at `/KIND`.
 
 A kind is one entry of `Kinds` in `internal/proxy`: a name, the protocol, the calls, the default name of the realm's service, the local address, what is the provider's own, and the handler of that address.
 A kind has one call or more, and each call is a path of the provider with the endpoint of the realm's service that it reaches.
@@ -743,7 +742,7 @@ The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (se
 The entry of the kind `openai` holds its strings, and `internal/proxy` imports no package of that service.
 The service of the protocol `google.com/antigravity/v1` is `sealab-svc-antigravity` (see `docs/reference/inference.md`, "The Antigravity service").
 The entry of the kind `antigravity` takes its paths and its endpoints from the provider of that service, which states them once.
-Google was seen to answer 403 to a call that `agy` did not make, such as `sealab service call /antigravity/FetchAvailableModels`.
+Google was seen to answer 403 to a call that `agy` did not make, such as `sealab service call /model/antigravity/FetchAvailableModels`.
 An answer of `LoadCodeAssist` named the reason `GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT`.
 The Codex CLI speaks to no unix socket, so the address of `openai` is a fixed port of the loopback, which an image must know.
 The address of `antigravity` is a fixed port of the loopback for the same reason as that of `openai`: `agy` dials an origin.
@@ -755,33 +754,36 @@ Any user of the task can connect to it, as any can call the realm socket.
 A kind whose client sends no warm-up has none.
 
 1. It reads what the realm holds at its start, and not again.
-   It reads `/sys/service/Describe` of `/model`, whose member `entries` lists the models, and `/sys/service/List` when the first gives no such member.
-   In a realm that does not hold `/sys/service`, it asks for `/model/NAME`, and else for `/NAME`, with the default name of each kind.
+   It reads `/sys/service/Describe` of `/model`, whose member `entries` lists the models.
    It also reads the description of each path that a variable names.
-   An error of the read of `/model`, such as `not_found` or `unavailable`, gives none.
-   It waits at most 7 seconds for each answer: the Linker's own bound for `List`, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
-   The Linker answers `List` after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
-   With a set `/model`, the realm's name of a kind is `/model/` and the name that step 2 chooses, and the entries of the set alone say what the realm holds.
+   The error `not_found` of the read of `/model` means that the realm holds no model, or that it does not hold `/sys/service`.
+   In a realm that does not hold `/sys/service`, it asks for the path of each kind that it looks for.
+   Another error, or an answer that is no JSON, is a failed read.
+   It waits at most 7 seconds for each answer: the Linker's own bound for `List` and for `Describe` of a set, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
+   The Linker answers each after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
    A stop, TERM, INT or QUIT, that arrives while it reads, or after the read and before the start, ends the proxy at once, with 128 and the signal's number, and the command does not start.
    The proxy drops every other signal that arrives before the start: the command reads its files at its start.
 2. It chooses the realm's name of each kind: the value of the variable `SEALAB_PROXY_KIND_SERVICE`, with the kind's name in capitals, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, or the default name when the variable is not set or is empty.
    The value of the variable is a name, or a path of the realm with its `/`, such as `/llm/claude`.
-   For a path, the proxy reads the description of that path alone, and looks in no set.
+   For a name, the realm's name of the kind is `/model/` and that name, and the entries of the set alone say whether the realm holds it.
+   In a realm that does not hold `/sys/service`, the proxy reads the description of that path alone.
+   For a path, the realm's name of the kind is the path, the proxy reads the description of that path alone, and it looks in no set.
    The proxy finds each kind by its name, and a protocol grants it nothing.
    The check that the name has the kind's protocol only catches a name that is bound to a service of another API.
    The protocol is what the service states in its own description (see `docs/reference/realms.md`, "A realm's services").
    - The name is there with the protocol: the proxy serves the kind's address.
    - The variable is set, and the name is absent or has another protocol or none: the proxy ends with status 1 before the command starts, with one line that says what the maker of the realm must run.
-     For an absent name, the line gives `sealab realm bind REALM --bind NAME=SOURCE`.
-     A bind of a held name to another server is refused while a task runs, and the proxy runs in a task of the realm, so for a name that a service of another protocol holds, the line says that the name is held by a service of another protocol, and says that the maker binds a service of the kind's protocol under another name and sets the variable to it.
+     For an absent name, the line gives `sealab realm bind REALM --bind PATH=SOURCE`, where PATH is the realm's name of the kind.
+     A bind of a held name to another server is refused while a task runs, and the proxy runs in a task of the realm, so for a name that a service of another protocol holds, the line says that the name is held by a service of another protocol, and says that the maker binds a service of the kind's protocol under another name of the set, or under another path, and sets the variable to it.
      When the service of the name does not answer, its entry has no protocol, and the line says that it is unavailable now, with the Linker's reason, and gives no bind.
      A command line holds `REALM`, never the realm's name: `List` gives the name from the host's root or its last part, and a maker that is a task of the realm above knows its child by the last part.
      The line says the realm in words, and says "of the root" of a name with a `/` alone.
    - The variable holds a value that is neither a path of the realm nor a valid name of a service: the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
    - The variable is not set and the default name is absent: the kind is not served, and the proxy prints nothing.
    - The variable is not set and the default name has another protocol: the kind is not served, and one line on standard error says so.
-   - The realm socket is absent, or gives no answer to the `List` of step 1 within 7 seconds, as when four other reads of descriptions run in the realm at once, or answers it with an error other than `not_found`: no kind is served, and one line on standard error says so.
-     The command runs, unless the variable is set or the kind is required: that is the error above.
+   - The realm socket is absent, or gives no answer to the read of `/model` of step 1 within 7 seconds, as when four other reads of descriptions run in the realm at once, or answers it with an error other than `not_found`, or with no JSON: no kind that the proxy looks for in the set is served, and one line on standard error says so.
+     A kind whose variable gives a path is served from the description of that path.
+     The command runs, unless the proxy cannot serve a kind that is required or whose variable is set: that is the error above.
    - `--require KIND` makes a kind that is not served an error before the command starts, with the same line.
 3. It serves each address before it starts the command, so that a program that starts later finds it.
    The address is fixed and the same in every task, so that a front or an image can state the program's variables ahead, and a process that starts later needs nothing from the proxy's environment.
@@ -798,7 +800,7 @@ A kind whose client sends no warm-up has none.
    - It has the same name as the first proxy: it leaves the address of the first, and serves the kinds that the first one does not.
    - It has another name than the first proxy: its listen fails, because a call that went to the first proxy would reach the first proxy's service and not the one that this proxy chose.
    A listen that fails follows the rule of the selection: for a kind that is required or whose variable is set it is an error before the command starts, and for another kind one line on standard error names the address, and the command runs.
-4. It maps each path of the table to the endpoint ENDPOINT of `/NAME`, with its query: it asks for `/NAME` on the realm socket, and sends `POST /ENDPOINT` on that connection, where `NAME` is the realm's name of the kind.
+4. It maps each path of the table to the endpoint ENDPOINT of `PATH`, with its query: it asks for `PATH` on the realm socket, and sends `POST /ENDPOINT` on that connection, where `PATH` is the realm's name of the kind.
    It finds the realm socket as the command line does: a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` when it exists, else the host's socket below `XDG_RUNTIME_DIR`.
    For `tinker`, it maps `GET /api/v1/get_server_capabilities?<query>` to `POST /GetServerCapabilities?<query>` and `GET /api/v1/samplers/ID?<query>` to `POST /Samplers?id=ID&<query>`.
    The proxy passes the query as it is, and the service decides which query an endpoint takes.
@@ -836,7 +838,7 @@ For `antigravity`, the error has Google's form `{"error":{"code":…,"message":�
 That form has no member for sealab's code.
 For `tinker`, the error has the form `{"detail":…}` of the Tinker service's own failures, with the message alone: that form has no member for sealab's code or for a type.
 The refusal of a connection above the bound is a 503 in the kind's error format, with the message `the proxy's address ADDR has N open connections, its bound; close one`, where N is the bound of the kind.
-An error of sealab's own from the realm socket gives the message `sealab: the realm socket answered CODE (MESSAGE) to NAME/ENDPOINT`, and for `not_found` it adds `sealab realm bind REALM --bind NAME=SOURCE`.
+An error of sealab's own from the realm socket gives the message `sealab: the realm socket answered CODE (MESSAGE) to PATH/ENDPOINT`, and for `not_found` it adds `sealab realm bind REALM --bind PATH=SOURCE`.
 The proxy holds an answer until its end when it can be sealab's error: a status of 400 or more, the content type `application/json`, and a body of at most 4 KiB.
 It reads the body as the repository's strict decoder does, `Decode` in `service`: the members `code` and `message` exactly, each once and in that case, and nothing after the object.
 An answer that is not so passes as it came.

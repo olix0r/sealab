@@ -84,7 +84,7 @@ func TestARestoreFollowsNoChain(t *testing.T) {
 // realm that the path starts at.
 func TestExplainNamesTheBindThatALocalPathMeets(t *testing.T) {
 	f := noChainFixture(t)
-	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"o","bind":{"sealab.realm":"sealab.realm"}}`)
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"o","bind":{"/sealab.realm":"/sealab.realm"}}`)
 	chainRecords(t, f)
 	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"o","bind":{"/s":"./r"}}`)
 	task := f.taskIn(t, "o")

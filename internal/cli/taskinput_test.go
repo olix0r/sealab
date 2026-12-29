@@ -18,7 +18,7 @@ func echoHost(t *testing.T) *testHost {
 	h.runner.plan["localhost/echo:dev"] = memPlan{echo: true, exit: exitCode(0)}
 	h.runner.plan["localhost/fails:dev"] = memPlan{echo: true, exit: exitCode(3)}
 	h.must(t, "realm", "bind", "--image", "echo=localhost/echo:dev", "--image", "fails=localhost/fails:dev")
-	h.must(t, "realm", "new", "echoes", "--bind", "/sys/service", "--bind", "sealab.task", "--image", "echo", "--image", "fails")
+	h.must(t, "realm", "new", "echoes", "--bind", "/sys/service", "--bind", "/sealab.task", "--image", "echo", "--image", "fails")
 	return h
 }
 

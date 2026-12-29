@@ -238,6 +238,18 @@ type record struct {
 	CronSince time.Time `json:"cron_since,omitzero"`
 }
 
+// UnmarshalJSON reads a record, whose names can be in the name form.
+func (r *record) UnmarshalJSON(data []byte) error {
+	type plain record
+	in := struct {
+		*plain
+		Services recordNames `json:"services"`
+	}{plain: (*plain)(r), Services: recordNames(r.Services)}
+	err := json.Unmarshal(data, &in)
+	r.Services = boundNames(in.Services)
+	return err
+}
+
 // absState is the check of stateDir that reads no file: Check runs it too.
 func absState(state string) error {
 	if !filepath.IsAbs(state) {

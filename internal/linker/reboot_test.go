@@ -106,7 +106,7 @@ func TestARealmComesBackAfterAReboot(t *testing.T) {
 	root := rootCaller(l1)
 	top := newNamed(t, root, `{"name":"top","bind":`+spawning+`,"memory_max":1073741824,"processes_max":256,"cpu_max":2500}`)
 	tk := spawnIn(t, root, `{"realm":"top","image":"img","label":"maker"}`)
-	low := newBelow(t, socketCaller(socketOf(dir, tk)), `{"name":"low","bind":["`+TaskService+`"]}`)
+	low := newBelow(t, socketCaller(socketOf(dir, tk)), `{"name":"low","bind":["/`+TaskService+`"]}`)
 	inLow := spawnIn(t, root, `{"realm":"top/low","image":"img"}`)
 	ended := spawnIn(t, root, `{"realm":"top","image":"img"}`)
 	endRun(fr, ended, "exited", ptr(0))
@@ -291,7 +291,7 @@ func TestASpawnInARealmThatTheRunnerLostMakesItAgain(t *testing.T) {
 func TestARealmWhoseNamesFailTheChecksIsNotMadeAgain(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, quickRetries)
-	top := newNamed(t, rootCaller(l1), `{"name":"top","bind":["`+serviceA+`"]}`)
+	top := newNamed(t, rootCaller(l1), `{"name":"top","bind":["/`+serviceA+`"]}`)
 	l1.Close()
 	m := readRecordMap(t, l1, top)
 	m["services"] = map[string]any{"no//path": serviceA}

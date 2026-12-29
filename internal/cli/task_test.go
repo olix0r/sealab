@@ -25,7 +25,7 @@ func newTaskHost(t *testing.T) *testHost {
 	h.runner.plan["localhost/hello:dev"] = memPlan{out: "hello\n", exit: exitCode(0)}
 	h.runner.plan["localhost/fail:dev"] = memPlan{out: "two tests failed\n", exit: exitCode(3)}
 	h.must(t, "realm", "bind", "--image", "hello=localhost/hello:dev", "--image", "fail=localhost/fail:dev")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "sealab.task", "--image", "runs", "--image", "hello", "--image", "fail")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/sealab.task", "--image", "runs", "--image", "hello", "--image", "fail")
 	return h
 }
 
@@ -641,9 +641,9 @@ func TestTaskListPrintsTheWordAndTaskShowTheWordWithTheFullName(t *testing.T) {
 // A label that names a task of a realm below is refused with the realm.
 func TestTaskWaitOfALabelInARealmBelowNamesTheRealm(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	id := h.task(t, "dev")
-	if code, out, errb := h.in(id, "realm", "new", "below", "--bind", "/sys/service", "--bind", "sealab.task", "--image", "runs"); code != 0 {
+	if code, out, errb := h.in(id, "realm", "new", "below", "--bind", "/sys/service", "--bind", "/sealab.task", "--image", "runs"); code != 0 {
 		t.Fatalf("realm new inside: exit %d, %q %q", code, out, errb)
 	}
 	if code, out, errb := h.in(id, "task", "run", "--detach", "--realm", "below", "--label", "w", "runs"); code != 0 {

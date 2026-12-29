@@ -546,7 +546,7 @@ bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
 bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro
 bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
-bin/sealab realm bind --bind jev=jev/jev
+bin/sealab realm bind --bind /jev=./jev/jev
 ```
 
 Every task of that realm reads the key, so the realm holds this daemon alone.
@@ -640,7 +640,7 @@ Build the base image and its stage `lower` first (see `docs/reference/install.md
 podman build -t localhost/sealab-tinker:dev -f images/tinker/Containerfile .
 ```
 
-A realm that holds the service `tinker` and the image runs a Python program in a task:
+A realm that holds the service at `/model/tinker` and the image runs a Python program in a task:
 
 ```
 sealab realm bind --image tinker=localhost/sealab-tinker:dev
@@ -649,8 +649,8 @@ sealab task run -i --realm R tinker -- python3 - < program.py
 ```
 
 The entry point is `sealab-proxy --` with no `--require tinker`.
-In a realm without the service `tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no line that names the missing bind.
-The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with that name.
+In a realm that holds no service at `/model/tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no line that names the missing bind.
+The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with a line that names `/model/tinker`.
 
 The image is 1.2 GB, mostly torch.
 
@@ -742,7 +742,7 @@ bin/sealab realm new llama --image svc=llama --device gpu --memory 16G \
   --volume llama.models:models:ro
 bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --name llama \
   -- --model /vol/models/m.gguf --device CUDA0
-bin/sealab realm bind --bind llama=llama/llama
+bin/sealab realm bind --bind /llama=./llama/llama
 ```
 
 To give Claude Code this model, bind the service at the path of its kind: `--bind /model/anthropic=/llama`.

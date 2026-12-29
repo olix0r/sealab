@@ -113,9 +113,9 @@ func TestABindWritesALabelAsAPath(t *testing.T) {
 	id := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"press","realm":"a","image":"img","args":["run"],"serve":["apple-press"]}`)["id"].(string)
 	f.daemonLive(t, id)
 	f.listen(t, lastTaskOf(f.fr, id), "apple-press", presses("pressed"))
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"other-press":"test.B"}}`), http.StatusBadRequest, "invalid_argument")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"other-press":"/test.B"}}`), http.StatusBadRequest, "invalid_argument")
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/apple-press":"./a/apple-press"}}`)
 	reaches(t, root, "/apple-press/Go", "pressed /apple-press/Go")
-	newNamed(t, root, `{"name":"c","bind":{"x":"apple-press"}}`)
+	newNamed(t, root, `{"name":"c","bind":{"/x":"/apple-press"}}`)
 	reaches(t, f.taskOf(t, "c"), "/x/Go", "pressed /apple-press/Go")
 }

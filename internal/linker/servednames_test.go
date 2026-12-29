@@ -51,7 +51,7 @@ func newServeFixture(t *testing.T) *serveFixture {
 	l, dir := newTestLinker(t, f.fr, f.config)
 	f.l, f.dir = l, dir
 	root := rootCaller(l)
-	f.a = newNamed(t, root, `{"name":"a","bind":["`+serviceA+`","test.B"]}`)
+	f.a = newNamed(t, root, `{"name":"a","bind":["/`+serviceA+`","/test.B"]}`)
 	f.b = newNamed(t, root, `{"name":"a/b"}`)
 	f.daemon = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"a/b","image":"img","args":["run"]}`)["id"].(string)
 	return f
@@ -223,7 +223,7 @@ func TestAnExactBindKeepsAnInwardNameThatSomethingServesOrHolds(t *testing.T) {
 		cRealm: {"services": map[string]string{"held": "held"}},
 	})
 	root = rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["/`+serviceA+`"]}`)
 	got := nameList(showOf(t, root, "a"))
 	for name, want := range map[string]bool{"served": true, "held": true, "nobody": false} {
 		if slices.Contains(got, name) != want {
@@ -246,7 +246,7 @@ func TestABindDoesNotReplaceAnInwardOrAServedName(t *testing.T) {
 	// inbox is a served name of a/b.
 	for _, c := range []struct{ realm, name string }{{"a", "bot"}, {"a/b", "inbox"}} {
 		for _, exact := range []string{"false", "true"} {
-			body := `{"realm":"` + c.realm + `","exact":` + exact + `,"bind":{"` + c.name + `":"test.B"}}`
+			body := `{"realm":"` + c.realm + `","exact":` + exact + `,"bind":{"/` + c.name + `":"/test.B"}}`
 			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", body), http.StatusConflict, "already_exists")
 		}
 	}
@@ -284,7 +284,7 @@ func TestThreeKindsOfNamesCountTogether(t *testing.T) {
 	if got := nameList(showOf(t, root, "a")); len(got) != maxNames {
 		t.Fatalf("a holds %d names, want %d", len(got), maxNames)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"one.more":"test.B"}}`), http.StatusBadRequest, "invalid_argument")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/one.more":"/test.B"}}`), http.StatusBadRequest, "invalid_argument")
 	// A record with one name more than the bound is held.
 	f.restart(t, map[string]map[string]any{d: {"serve": append(serve, "extra")}})
 	if a := mustCall(t, rootCaller(f.l), "POST", realmSvc+"/Show", `{"realm":"a"}`); a.status != http.StatusNotFound {
