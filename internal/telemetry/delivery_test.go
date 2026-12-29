@@ -59,6 +59,32 @@ func TestTheCommandTakesDeliveries(t *testing.T) {
 	}
 }
 
+// With no --read-name the one socket takes deliveries too.
+func TestTheCommandWithNoReaderTakesDeliveries(t *testing.T) {
+	t.Setenv("SEALAB_CONNECT", "1")
+	socket, _ := sockets(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--state", t.TempDir()}, io.Discard, io.Discard)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/ab/cd", Name: svcName, Speaker: true}))
+	resp, err := h2.Post("http://sealab/Traces", "application/json", strings.NewReader(tracesOf(callSpan(spanID(1), call{"m", noon, 1, 2, 3, 4}))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("Traces: %d", resp.StatusCode)
+	}
+}
+
 func TestTheServiceThatTakesExportsIsUnrecorded(t *testing.T) {
 	s, err := New(Config{Name: svcName, ReadName: readName, Dir: t.TempDir(), MaxBytes: DefaultMaxBytes, MaxRowsBytes: DefaultMaxRowsBytes})
 	if err != nil {

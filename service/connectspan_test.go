@@ -101,7 +101,11 @@ type exported struct {
 				Links                       []struct {
 					TraceID, SpanID string
 				}
-				Status struct{ Code int }
+				Status     struct{ Code int }
+				Attributes []struct {
+					Key   string
+					Value struct{ IntValue string }
+				}
 			}
 		}
 	}
@@ -182,6 +186,113 @@ func TestAConnectionAboveTheBoundIsRefused(t *testing.T) {
 		}
 		if time.Now().After(end) {
 			t.Fatal("a connection that ended still counts")
+		}
+	}
+}
+
+// A call whose client left before the answer began states no status and no
+// bytes of an answer. A call whose answer the client's leaving cut has the
+// status 2, also when the handler returns as usual. An answer has begun when a
+// part of it was flushed, or is too long for the buffer of the server.
+func TestTheSpanOfACallWhoseClientLeft(t *testing.T) {
+	r := newRealm(t, true)
+	entered := make(chan struct{}, 1)
+	wait := func(ctx context.Context) {
+		entered <- struct{}{}
+		<-ctx.Done()
+	}
+	stream := func(name string, write func(http.ResponseWriter)) service.Endpoint {
+		return service.Endpoint{Name: name, Description: "d", Call: service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			write(w)
+			wait(r.Context())
+		}))}
+	}
+	socket, _ := serveConnect(t, service.Handler(service.Service{Name: "messages", Description: "d", Endpoints: []service.Endpoint{
+		{Name: "Wait", Description: "d", Call: service.Typed(func(ctx context.Context, _ struct{}) (whoOutput, error) {
+			wait(ctx)
+			return whoOutput{}, nil
+		})},
+		stream("Held", func(w http.ResponseWriter) { io.WriteString(w, "part") }),
+		stream("Cut", func(w http.ResponseWriter) {
+			io.WriteString(w, "part")
+			http.NewResponseController(w).Flush()
+		}),
+		stream("Long", func(w http.ResponseWriter) { w.Write(make([]byte, 8192)) }),
+	}}))
+	cases := []struct {
+		endpoint string
+		// reads says that the client reads a part of the answer before it
+		// leaves.
+		reads bool
+		// want is the status code of the answer, the bytes of its body, and
+		// the code of the status of the span.
+		want string
+	}{{"Wait", false, "- 0 0"}, {"Held", false, "- 0 0"}, {"Cut", true, "200 4 2"}, {"Long", true, "200 8192 2"}}
+	sent := 0
+	for _, version := range []string{"HTTP/2", "HTTP/1.1"} {
+		for _, c := range cases {
+			conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"})
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if version == "HTTP/2" {
+				h2 := servicetest.H2Client(conn)
+				ctx, leave := context.WithCancel(context.Background())
+				req, err := http.NewRequestWithContext(ctx, "POST", "http://sealab/"+c.endpoint, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				read, done := make(chan struct{}), make(chan struct{})
+				go func() {
+					defer close(done)
+					resp, err := h2.Do(req)
+					if err != nil {
+						return
+					}
+					defer resp.Body.Close()
+					io.ReadFull(resp.Body, make([]byte, 4))
+					close(read)
+					<-ctx.Done()
+				}()
+				<-entered
+				if c.reads {
+					<-read
+				}
+				leave()
+				<-done
+			} else {
+				io.WriteString(conn, "POST /"+c.endpoint+" HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+				<-entered
+				if c.reads {
+					resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := io.ReadFull(resp.Body, make([]byte, 4)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				conn.Close()
+			}
+			sent++
+			var bodies []string
+			for end := time.Now().Add(5 * time.Second); len(bodies) < sent; time.Sleep(10 * time.Millisecond) {
+				if _, bodies = r.got(); time.Now().After(end) {
+					t.Fatalf("%s %s: no span", version, c.endpoint)
+				}
+			}
+			_, body, _ := strings.Cut(bodies[sent-1], " ")
+			var e exported
+			if err := json.Unmarshal([]byte(body), &e); err != nil {
+				t.Fatal(err)
+			}
+			sp := e.ResourceSpans[0].ScopeSpans[0].Spans[0]
+			values := map[string]string{"http.response.status_code": "-"}
+			for _, a := range sp.Attributes {
+				values[a.Key] = a.Value.IntValue
+			}
+			got := values["http.response.status_code"] + " " + values["http.response.body.size"] + " " + itoa(sp.Status.Code)
+			if sp.Name != c.endpoint || got != c.want {
+				t.Errorf("%s %s: the span of %s states %q, want %q", version, c.endpoint, sp.Name, got, c.want)
+			}
 		}
 	}
 }

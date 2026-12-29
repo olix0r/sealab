@@ -50,7 +50,7 @@ const (
 
 // deliveryTimeout bounds a delivery, from its accept to SWITCHED. The Linker
 // waits this long for the answer to CONNECT.
-const deliveryTimeout = 30 * time.Second
+var deliveryTimeout = 30 * time.Second
 
 // maxConns bounds the connections of one server, with the deliveries that are
 // not yet connections: each holds a descriptor.

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -110,7 +111,17 @@ func get(t *testing.T, client *http.Client, method, path, body string, header ..
 // the connection are HTTP/2 by prior knowledge, with the path of the endpoint
 // alone and the caller from CONNECT.
 func TestADeliveryServesHTTP2WithTheCallerOfConnect(t *testing.T) {
-	socket, _ := serveConnect(t, service.Handler(messages()))
+	h := service.Handler(messages())
+	connection := make(chan service.Connection, 1)
+	socket, _ := serveConnect(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, ok := service.ConnectionOf(r.Context()); ok {
+			select {
+			case connection <- c:
+			default:
+			}
+		}
+		h.ServeHTTP(w, r)
+	}))
 	example, err := hex.DecodeString("01" + "9f1c2e4ab7d04c0e8a53d1f06b2e7c19" +
 		hex.EncodeToString([]byte("00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01")) + "00" +
 		"0012" + hex.EncodeToString([]byte("/k3v9x2ma/p07dq4ze")) +
@@ -129,6 +140,18 @@ func TestADeliveryServesHTTP2WithTheCallerOfConnect(t *testing.T) {
 	want := `{"caller":"/k3v9x2ma/p07dq4ze","label":"","trace":"00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01"}`
 	if status != 200 || proto != "HTTP/2.0" || body != want {
 		t.Errorf("POST /Who: %d %s %s, want 200 HTTP/2.0 %s", status, proto, body, want)
+	}
+	trace, _ := service.ParseTraceParent([]string{"00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01"})
+	caller, err := service.ParseRealmPath("/k3v9x2ma/p07dq4ze")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stated := service.Connection{
+		ID:    [16]byte{0x9f, 0x1c, 0x2e, 0x4a, 0xb7, 0xd0, 0x4c, 0x0e, 0x8a, 0x53, 0xd1, 0xf0, 0x6b, 0x2e, 0x7c, 0x19},
+		Trace: trace, Caller: caller, Name: "messages",
+	}
+	if c := <-connection; !reflect.DeepEqual(c, stated) {
+		t.Errorf("ConnectionOf gives %+v, want %+v", c, stated)
 	}
 	// The client's own trace context stands.
 	_, _, body = get(t, h2, "POST", "/Who", "{}", "Traceparent", "00-"+strings.Repeat("c", 32)+"-"+strings.Repeat("d", 16)+"-01")
@@ -415,5 +438,92 @@ func TestASwitchThatIsNotKnownFailsTheStart(t *testing.T) {
 	err := service.ServeAt(ctx, filepath.Join(connectDir(t), "s.sock"), "messages", service.NewServer(http.NotFoundHandler()))
 	if err == nil || !strings.Contains(err.Error(), "SEALAB_CONNECT") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A path below an endpoint that takes a rest reaches it on a delivered
+// connection, with each byte as the client sent it.
+func TestARestBelowAnEndpointOfADelivery(t *testing.T) {
+	socket, _ := serveConnect(t, service.Handler(service.Service{Name: "messages", Description: "d", Endpoints: []service.Endpoint{
+		{Name: "Get", Description: "d", TakesRest: true, Call: service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, service.Rest(r.Context())+" "+r.URL.RawQuery)
+		}))},
+	}}))
+	h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"}))
+	for path, want := range map[string]string{"/Get/a/b?q=1": "a/b q=1", "/Get/a%2Fb/c": "a%2Fb/c"} {
+		if status, _, body := get(t, h2, "POST", path, ""); status != 200 || body != want {
+			t.Errorf("POST %s: %d %q, want 200 %q", path, status, body, want)
+		}
+	}
+}
+
+// A delivery with no CONNECT, or with no SWITCHED, is closed at the bound of a
+// delivery.
+func TestADeliveryThatStallsIsClosed(t *testing.T) {
+	t.Cleanup(service.SetDeliveryTimeout(200 * time.Millisecond))
+	socket, _ := serveConnect(t, service.Handler(messages()))
+	d := servicetest.Delivery{Caller: "/a", Name: "messages"}
+	client, server := servicetest.Pair(t)
+	// Send waits for a server that does not listen yet, so it comes first.
+	accepted := servicetest.Send(t, socket, d.Message(), server)
+	if reply := servicetest.Reply(t, accepted); len(reply) == 0 || reply[0] != 2 {
+		t.Fatalf("the server answers %q", reply)
+	}
+	silent, err := net.Dial("unixpacket", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	closed(t, "a delivery with no CONNECT", silent)
+	closed(t, "the client of a delivery with no SWITCHED", client)
+}
+
+// A delivered connection on which no whole head of a first request, or preface
+// of HTTP/2, comes within the time of a head is closed.
+func TestADeliveredConnectionWithNoFirstRequestIsClosed(t *testing.T) {
+	t.Setenv("SEALAB_CONNECT", "1")
+	socket := filepath.Join(connectDir(t), "messages.sock")
+	srv := service.NewServer(service.Handler(messages()))
+	srv.ReadHeaderTimeout = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- service.ServeAt(ctx, socket, "messages", srv) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for _, sent := range []string{"", "POST /Who HTTP/1.1\r\n", "PRI * HTTP/2.0\r\n"} {
+		conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"})
+		io.WriteString(conn, sent)
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if b, err := io.ReadAll(conn); os.IsTimeout(err) {
+			t.Errorf("after %q the connection stays, with %q", sent, b)
+		}
+	}
+}
+
+// A served name takes deliveries, on a socket of the mode 0666.
+func TestAServedNameTakesDeliveries(t *testing.T) {
+	t.Setenv("SEALAB_CONNECT", "1")
+	dir := connectDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.ServeNamedIn(ctx, dir, "messages", service.NewServer(service.Handler(messages())))
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	socket := filepath.Join(dir, "messages.sock")
+	h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"}))
+	if status, _, body := get(t, h2, "POST", "/Who", "{}"); status != 200 {
+		t.Errorf("POST /Who: %d %s", status, body)
+	}
+	info, err := os.Stat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o666 {
+		t.Errorf("the socket has the mode %o, want 666", info.Mode().Perm())
 	}
 }

@@ -271,9 +271,6 @@ type spannedCall struct {
 	// connection names the trace of the caller's task, and the Linker's span
 	// of the connection that the call came on.
 	connection TraceParent
-	// unanswered, when it is not nil, reports at the end of a call that the
-	// connection ended before a byte of the answer went out.
-	unanswered func() bool
 }
 
 type spannedCallKey struct{}
@@ -298,7 +295,7 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = body
 	}
-	answer := &statusWriter{ResponseWriter: w}
+	answer := &statusWriter{ResponseWriter: w, ctx: r.Context()}
 	whole := false
 	// Deferred, for an answer that serve cuts with a panic.
 	defer func() {
@@ -308,11 +305,14 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 			// The Linker reads a small body that the handler leaves, and a part of a large one. The length that the caller stated stands for it here, so the two counts can differ for such a call.
 			read = max(read, r.ContentLength)
 		}
-		failed := !whole || status >= http.StatusInternalServerError
+		// The server ends the context of a request when its client leaves, and
+		// serve can then return as usual.
+		left := r.Context().Err() != nil
 		// Nobody got the answer, whatever serve wrote.
-		if c.unanswered != nil && c.unanswered() {
+		if left && !answer.began {
 			status, down = 0, 0
 		}
+		failed := !whole || status >= http.StatusInternalServerError || left && answer.began
 		c.sender.send(callSpan(c, endpoint, trace, began, failed, facts, answered{status: status, up: read, down: down}))
 	}()
 	serve(answer)
@@ -332,13 +332,20 @@ func (b *countedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// statusWriter keeps the status of an answer, or 0 while none is sent, and
-// counts the bytes of its body. Unwrap lets http.ResponseController reach the
-// writer below.
+// answerBuffer is the most of an answer that net/http holds before it sends a
+// part of it.
+const answerBuffer = 4 << 10
+
+// statusWriter keeps the status of an answer, or 0 while none is sent, counts
+// the bytes of its body, and sees whether the answer began while ctx held: a
+// part of it was flushed, or is more than answerBuffer. Unwrap lets
+// http.ResponseController reach the writer below.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
 	sent   int64
+	ctx    context.Context
+	began  bool
 }
 
 func (w *statusWriter) WriteHeader(status int) {
@@ -352,13 +359,16 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 	w.status = cmp.Or(w.status, http.StatusOK)
 	n, err := w.ResponseWriter.Write(p)
 	w.sent += int64(n)
+	w.began = w.began || w.sent > answerBuffer && w.ctx.Err() == nil
 	return n, err
 }
 
 // FlushError sends the head of an answer that has none yet, with 200.
 func (w *statusWriter) FlushError() error {
 	w.status = cmp.Or(w.status, http.StatusOK)
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	w.began = w.began || err == nil && w.ctx.Err() == nil
+	return err
 }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

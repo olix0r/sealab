@@ -380,44 +380,6 @@ func statedAnswers(t *testing.T, bodies []string) []string {
 	return got
 }
 
-// The span of a call whose connection ended with no byte of the answer sent
-// states no status and no bytes of an answer, whatever the endpoint wrote. It
-// states the bytes of the call. An answer that went out keeps what it states.
-func TestTheSpanOfAnUnansweredCallStatesNoAnswer(t *testing.T) {
-	stub := newTelemetryStub(t)
-	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
-	h := Handler(Service{Name: "model", Description: "d", Endpoints: []Endpoint{
-		{Name: "Held", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			io.WriteString(w, "part")
-		}))},
-		{Name: "Sent", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			io.WriteString(w, "part")
-		}))},
-	}})
-	socket := serveSpanned(t, h, func(r *http.Request) (spannedCall, bool) {
-		lost := strings.HasSuffix(r.URL.Path, "/Held")
-		return spannedCall{sender: spans, service: "model", connection: testConnection, unanswered: func() bool { return lost }}, true
-	})
-	for _, path := range []string{"Held", "Sent"} {
-		conn, err := net.Dial("unix", socket)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		fmt.Fprintf(conn, "POST /model/%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 2\r\n%s: /ab/cd\r\n\r\n{}", path, ScopeHeader)
-		io.Copy(io.Discard, conn)
-	}
-	want := []string{"Held - 2 0", "Sent 200 2 4"}
-	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
-	spans.Close()
-	got := statedAnswers(t, stub.got())
-	slices.Sort(got)
-	if !slices.Equal(got, want) {
-		t.Errorf("the spans state %q, want %q", got, want)
-	}
-}
-
 // A sender reaches the telemetry service when the realm socket answers for the
 // name, whatever the answer, unless it is not_found.
 func TestReachesSaysWhetherTheRealmHoldsTheTelemetryService(t *testing.T) {

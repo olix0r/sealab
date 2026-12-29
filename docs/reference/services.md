@@ -245,6 +245,7 @@ No Linker of this version speaks that protocol, so leave the variable unset.
 Unset or empty, the socket serves as this document says, and any other value ends the start with an error.
 The inference services, the services of git, items and telemetry, and the inbox of a front read the variable.
 On a delivered connection the server speaks HTTP/2 by prior knowledge and HTTP/1.1, and the path names the endpoint alone, such as `POST /File`, with `GET /` for the description.
+The server closes a delivered connection on which no whole head of a first request, or preface of HTTP/2, comes within 10 seconds, and it sets no bound on the idle time after the first request, unless the program sets `IdleTimeout` or `ReadTimeout`.
 `service.Scope` gives the caller that the Linker states of the connection, whatever a header says, and `service.ConnectionOf` gives the rest of what the Linker states.
 The server sends a span for each call to the `/telemetry/write` of its realm, and no span for a service whose `Unrecorded` is set.
 A program with no realm, such as a unit of the host, sends none.
