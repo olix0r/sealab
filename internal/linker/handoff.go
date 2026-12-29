@@ -1,20 +1,27 @@
 package linker
 
-// With Config.Calls, the tether of an attached task takes one descriptor more
-// on the connection of its start: the end of the connection on which it sends
-// the frames of the task's streams and takes those of its input. For a caller
-// that asks, it is the caller's own connection, and no byte of the task passes
-// the Linker. For each other caller it is one end of a pair, and the Linker
-// relays the other.
+// The tether of an attached task takes its caller's connection from the Linker,
+// before the task runs. The Linker listens for it at a socket of its own in
+// callersDir. There the tether sends Start, and the Linker gives it the end of
+// the connection on which it sends the frames of the task's streams and takes
+// those of its input. For a caller that asks, it is the caller's own
+// connection, and no byte of the task passes the Linker. For each other caller
+// it is one end of a pair, and the Linker relays the other. A tether never
+// takes a second connection, so a restart of the Linker does not end a task
+// whose tether holds its caller's own.
 
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -31,6 +38,26 @@ const (
 	attachHeader   = "Sealab-Attach"
 	attachValue    = "frames"
 	attachProtocol = "sealab-frames"
+)
+
+// The records between the Linker and a tether, each one packet that starts with
+// its kind: tether/src/wire.rs. A record of a tether that says another version
+// ends the connection.
+const (
+	// Those of the Linker: its version, a u32; the caller's connection, with
+	// the bytes read from it already and one descriptor; and the end.
+	handVersionKind = 1
+	handDoneKind    = 4
+	handCallerKind  = 6
+	// Those of the tether: it asks for the caller's connection; its version,
+	// a u32; and what it sent its caller when its start fails.
+	tetherStartKind   = 3
+	tetherVersionKind = 6
+	tetherFailedKind  = 7
+
+	handVersion = 1
+	// handWait is the bound of one send to a tether.
+	handWait = time.Second
 )
 
 // What a tether whose start fails says that it sent its caller: the bits of
@@ -51,12 +78,15 @@ type callerEnd struct {
 }
 
 // handoff is the passing of the caller's end from the call of Run to the
-// control connection of the task's tether.
+// task's tether.
 type handoff struct {
-	// asked gets the channel for the end when the tether asks for its sockets.
+	// ln takes the tether, once, at path.
+	ln   *net.UnixListener
+	path string
+	// asked gets the channel for the end when the tether asks for it.
 	asked chan chan<- callerEnd
 	// failed gets what the tether sent its caller when its start fails, and
-	// gone closes when the control connection that took the end has ended.
+	// gone closes when the connection of the tether has ended.
 	failed chan byte
 	gone   chan struct{}
 
@@ -65,8 +95,115 @@ type handoff struct {
 	quitOnce, lateOnce sync.Once
 }
 
-func newHandoff() *handoff {
-	return &handoff{asked: make(chan chan<- callerEnd), failed: make(chan byte, 1), gone: make(chan struct{}), quit: make(chan struct{}), late: make(chan struct{})}
+// listenTether listens for the tether of the new task id, with mode 0600, and
+// serves it until its connection or the Linker ends. The caller calls it before
+// the Runner gets the start, and closes the handoff.
+func (l *Linker) listenTether(id string) (*handoff, error) {
+	path := filepath.Join(l.callers, id)
+	os.Remove(path)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	h := &handoff{ln: ln, path: path, asked: make(chan chan<- callerEnd), failed: make(chan byte, 1), gone: make(chan struct{}), quit: make(chan struct{}), late: make(chan struct{})}
+	go h.serve(l.cascadeCtx, l.log.With("realm", id))
+	return h, nil
+}
+
+// serve takes the tether, gives it the caller's end when it asks, and reads
+// what it says until its connection or ctx ends.
+func (h *handoff) serve(ctx context.Context, log *slog.Logger) {
+	defer close(h.gone)
+	conn, err := h.ln.AcceptUnix()
+	if err != nil {
+		return
+	}
+	// One connection for a socket: the close removes it.
+	h.ln.Close()
+	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	if err := sendRecord(conn, binary.BigEndian.AppendUint32([]byte{handVersionKind}, handVersion), -1); err != nil {
+		log.Warn("the connection to a tether ended", "error", err)
+		return
+	}
+	given := false
+	buf := make([]byte, 16)
+	for {
+		n, err := conn.Read(buf)
+		if err != nil || n == 0 {
+			return
+		}
+		switch {
+		case n == 1 && buf[0] == tetherStartKind && !given:
+			given = true
+			if err := give(conn, h.ask(ctx)); err != nil {
+				log.Warn("a tether did not take its caller's connection", "error", err)
+				return
+			}
+		case n == 5 && buf[0] == tetherVersionKind:
+			if binary.BigEndian.Uint32(buf[1:5]) != handVersion {
+				log.Warn("a tether speaks another version, and the Linker leaves it")
+				return
+			}
+		case n == 2 && buf[0] == tetherFailedKind && given:
+			select {
+			case h.failed <- buf[1]:
+			default:
+			}
+		default:
+			log.Warn("a tether sent a record that the Linker does not take")
+			return
+		}
+	}
+}
+
+// give sends the tether on conn the caller's end, when there is one, and then
+// the end of what the Linker sends.
+func give(conn *net.UnixConn, end callerEnd) error {
+	if end.sent != nil {
+		defer end.sent()
+	}
+	if end.conn != nil {
+		var sendErr error
+		err := withFD(end.conn, func(fd int) {
+			sendErr = sendRecord(conn, append([]byte{handCallerKind}, end.early...), fd)
+		})
+		if err := cmp.Or(err, sendErr); err != nil {
+			return err
+		}
+	}
+	return sendRecord(conn, []byte{handDoneKind}, -1)
+}
+
+// sendRecord writes one record to a tether, with fd when it is not negative,
+// within handWait.
+func sendRecord(conn *net.UnixConn, record []byte, fd int) error {
+	var oob []byte
+	if fd >= 0 {
+		oob = unix.UnixRights(fd)
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(handWait)); err != nil {
+		return err
+	}
+	_, _, err := conn.WriteMsgUnix(record, oob, nil)
+	return err
+}
+
+// withFD calls f with the descriptor of c, which stays open until f returns.
+func withFD(c net.Conn, f func(fd int)) error {
+	u, ok := c.(*net.UnixConn)
+	if !ok {
+		return errors.New("the connection is no unix socket")
+	}
+	raw, err := u.SyscallConn()
+	if err != nil {
+		return err
+	}
+	return raw.Control(func(s uintptr) { f(int(s)) })
 }
 
 // ask returns the end that the call of Run gives the tether, and a zero one
@@ -109,9 +246,13 @@ func (h *handoff) SetDeadline(t time.Time) error {
 	return nil
 }
 
-// Close ends each Accept and ask that has not met.
+// Close ends each Accept and ask that has not met, and the wait for a tether
+// that has not connected, whose socket it removes.
 func (h *handoff) Close() error {
-	h.quitOnce.Do(func() { close(h.quit) })
+	h.quitOnce.Do(func() {
+		close(h.quit)
+		h.ln.Close()
+	})
 	return nil
 }
 
@@ -137,20 +278,6 @@ func connPair() (net.Conn, net.Conn, error) {
 		return nil, nil, err
 	}
 	return conns[0], conns[1], nil
-}
-
-// expect has the control connection of the task id, whose start is in
-// progress, give the tether the end of h.
-func (l *Linker) expect(id string, h *handoff) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for c := range l.launching {
-		if c.id == id && c.calls != nil {
-			c.calls.mu.Lock()
-			c.calls.hand = h
-			c.calls.mu.Unlock()
-		}
-	}
 }
 
 // switchProtocols answers 101 for the task id, and returns the connection of

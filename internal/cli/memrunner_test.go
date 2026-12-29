@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -257,18 +259,79 @@ func (s *memRunner) Start(_ context.Context, scope service.RealmPath, in runner.
 	if p, ok := s.plan[in.Image]; ok {
 		s.printOutLocked(t, p.out)
 		s.printErrLocked(t, p.err)
-		if p.exit != nil {
+		// The task of an attached one does not run before its tether has
+		// taken the caller.
+		if p.exit != nil && in.Caller == "" {
 			s.endLocked(t, *p.exit, "self")
 		}
 	}
 	if in.Caller != "" {
-		conn, err := net.Dial("unix", in.Caller)
+		control, err := askForCaller(in.Caller)
 		if err != nil {
 			return err
 		}
-		go s.tether(conn, in.ID, s.plan[in.Image])
+		plan := s.plan[in.Image]
+		go func() {
+			defer control.Close()
+			conn, err := takeCaller(control)
+			if err != nil {
+				return
+			}
+			if plan.exit != nil {
+				s.mu.Lock()
+				if t, ok := s.tasks[in.ID]; ok {
+					s.endLocked(t, *plan.exit, "self")
+				}
+				s.mu.Unlock()
+			}
+			s.tether(conn, in.ID, plan)
+		}()
 	}
 	return nil
+}
+
+// askForCaller connects to path as the sealab-tether of an attached task does,
+// and sends Start.
+func askForCaller(path string) (*net.UnixConn, error) {
+	control, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := control.Write([]byte{3}); err != nil {
+		control.Close()
+		return nil, err
+	}
+	return control, nil
+}
+
+// takeCaller reads what the Linker sends on control until Done, and returns the
+// connection of the caller that came with it.
+func takeCaller(control *net.UnixConn) (net.Conn, error) {
+	var conn net.Conn
+	buf, oob := make([]byte, 4096), make([]byte, syscall.CmsgSpace(4))
+	for {
+		n, oobn, _, _, err := control.ReadMsgUnix(buf, oob)
+		if err != nil || n == 0 {
+			return nil, errors.Join(errors.New("the Linker sent no caller"), err)
+		}
+		if msgs, err := syscall.ParseSocketControlMessage(oob[:oobn]); err == nil && len(msgs) == 1 {
+			if fds, err := syscall.ParseUnixRights(&msgs[0]); err == nil && len(fds) == 1 {
+				f := os.NewFile(uintptr(fds[0]), "caller")
+				conn, err = net.FileConn(f)
+				f.Close()
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		// Done.
+		if buf[0] == 4 {
+			if conn == nil {
+				return nil, errors.New("the Linker sent no caller")
+			}
+			return conn, nil
+		}
+	}
 }
 
 // tether stands in for the sealab-tether of an attached task, over the
@@ -318,6 +381,18 @@ func (s *memRunner) tether(conn net.Conn, id string, p memPlan) {
 	}
 	write(service.FrameOutput, nil)
 	write(service.FrameLog, nil)
+	// The tether sends the status of a task that ran. The Linker reads none of
+	// it for a caller whose connection it relays.
+	s.mu.Lock()
+	var status []byte
+	if t, ok := s.tasks[id]; ok {
+		status, _ = json.Marshal(struct {
+			State    string `json:"state"`
+			ExitCode *int   `json:"exit_code,omitempty"`
+		}{t.task.State, t.task.ExitCode})
+	}
+	s.mu.Unlock()
+	write(service.FrameStatus, status)
 }
 
 func (s *memRunner) endLocked(t *memTask, code int, reason string) {

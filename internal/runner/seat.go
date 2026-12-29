@@ -50,7 +50,8 @@ const (
 	// caller.
 	callerVariable = "SEALAB_TETHER_CALLER="
 	forVariable    = "SEALAB_TETHER_FOR="
-	callsVariable  = "SEALAB_TETHER_CALLS="
+	// linkerVariable gives it the socket at which the Linker hands over the
+	// caller's connection.
 	linkerVariable = "SEALAB_TETHER_LINKER="
 )
 
@@ -114,10 +115,10 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	if in.Caller != "" {
 		env = append(env, callerVariable+in.Caller)
 	}
-	// With the sockets of the task's calls, sealab-tether takes them from the
-	// Linker at CallsLinker, and listens at Calls for a later one.
-	if in.Calls != "" {
-		env = append(env, callsVariable+in.Calls, linkerVariable+in.CallsLinker)
+	// With handed, the caller's path is also that of the Linker's socket, at
+	// which sealab-tether takes the caller's connection.
+	if in.Handed {
+		env = append(env, linkerVariable+in.Caller)
 	}
 	if len(in.Tethers) > 0 {
 		facts, _ := r.outputs().logPath(in.ID, StreamTether)

@@ -415,36 +415,30 @@ func TestAttachedTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
 	}
 }
 
-// A task whose start names the sockets of its calls has their paths in the
-// variables of its unit.
-func TestATaskWithCallsIsTheUnitOfTheSeatWithItsSocketsOfTheLinker(t *testing.T) {
-	const control = "/run/user/1000/sealab/linker/calls/ab12.sock"
-	const linker = "/run/user/1000/sealab/linker/calls/ab12"
-	_, h, f, _ := runRunner(t, 0, "ab12")
-	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","calls":"`+control+`","calls_linker":"`+linker+`"}`, &struct{}{})
-	env := f.started["sealab-realm-ab12.service"].Env
-	for _, want := range []string{"SEALAB_TETHER_CALLS=" + control, "SEALAB_TETHER_LINKER=" + linker} {
-		if !slices.Contains(env, want) {
-			t.Errorf("the unit's variables are %q, want %q among them", env, want)
+// A start with handed gives the unit the path of the caller as the socket of
+// the Linker too, at which sealab-tether takes the caller's connection.
+func TestAHandedCallerIsTheSocketOfTheLinkerInTheUnit(t *testing.T) {
+	const caller = "/run/user/1000/sealab/linker/callers/ab12"
+	for body, want := range map[string]bool{`,"handed":true`: true, ``: false} {
+		_, h, f, _ := runRunner(t, 0, "ab12")
+		call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","caller":"`+caller+`"`+body+`}`, &struct{}{})
+		env := f.started["sealab-realm-ab12.service"].Env
+		if !slices.Contains(env, "SEALAB_TETHER_CALLER="+caller) {
+			t.Errorf("handed %v: the unit's variables are %q, with no caller", want, env)
+		}
+		if got := slices.Contains(env, "SEALAB_TETHER_LINKER="+caller); got != want {
+			t.Errorf("handed %v: the unit's variables are %q", want, env)
 		}
 	}
 }
 
-// Each path of a task's calls is one of a unix socket, and a start names both
-// or neither.
-func TestStartRefusesCallsWithNoSocketPath(t *testing.T) {
-	const good = "/run/calls/ab12"
-	for body, want := range map[string]string{
-		`"calls":"calls/ab12.sock","calls_linker":"` + good + `"`: "is no path of a control socket",
-		`"calls":"` + good + `","calls_linker":"calls/ab12"`:      "is no path of the Linker's socket",
-		`"calls":"` + good + `"`:                                  "calls and calls_linker",
-		`"calls_linker":"` + good + `"`:                           "calls and calls_linker",
-	} {
-		_, h, f, _ := runRunner(t, 0, "ab12")
-		w := call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i",`+body+`}`, nil)
-		wantError(t, w, service.InvalidArgument, want)
-		if len(f.order) != 0 {
-			t.Errorf("%s: made %q", body, f.order)
-		}
+// The Linker hands over a caller's connection, so a start with handed names the
+// socket of a caller.
+func TestStartRefusesHandedWithNoCaller(t *testing.T) {
+	_, h, f, _ := runRunner(t, 0, "ab12")
+	w := call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","handed":true}`, nil)
+	wantError(t, w, service.InvalidArgument, "handed comes with caller")
+	if len(f.order) != 0 {
+		t.Errorf("made %q", f.order)
 	}
 }

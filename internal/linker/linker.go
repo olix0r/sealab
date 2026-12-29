@@ -267,10 +267,6 @@ type Config struct {
 	MaxRealms int
 	MaxStarts int
 	MaxEnded  int
-	// Calls gives each task one socket for each name of its realm, which its
-	// tether holds: see tethercalls.go, also for what a Linker without it
-	// removes. The Runner's tether must serve them.
-	Calls bool
 	// MaxConnections bounds the open connections to each realm socket,
 	// the root's included. Zero means DefaultMaxConnections.
 	MaxConnections int
@@ -289,14 +285,6 @@ type Config struct {
 	// cutWait replaces endAfterCut.
 	aliveEvery time.Duration
 	cutWait    time.Duration
-	// beforeHandOver, when not nil, runs before the Linker sends a tether the
-	// connection to a service. Tests set it.
-	beforeHandOver func()
-	// reconciling, when not nil, runs when a change of a task's names has read
-	// what the Linker knows of its tether. Tests set it.
-	reconciling func()
-	// version replaces callsVersion when it is not zero.
-	version uint32
 	// noWatch keeps the Linker from watching the Runner, so that a test
 	// ends tasks with reconcile alone. waitHold and watchPause replace
 	// the constants of those names when they are not zero.
@@ -344,15 +332,7 @@ type Linker struct {
 	dir    string
 	// callers is the directory of the sockets of the attached tasks, and
 	// aliveEvery the time after which a quiet Run gets an alive frame.
-	callers string
-	// controls is the directory of the sockets between the Linker and the
-	// tethers, callsDir, or "" for a Linker without Config.Calls. watcher
-	// sees the end of each connection that the Linker handed to a service,
-	// and firstLines holds by task and name whether a server reads the first
-	// line.
-	controls   string
-	watcher    *hangups
-	firstLines sync.Map
+	callers    string
 	aliveEvery time.Duration
 	// cutWait is the time for the Runner to give the end of a task whose
 	// connection was cut.
@@ -444,13 +424,6 @@ type Linker struct {
 	// resolve is paths.Resolve, which says where a call goes down. A test sets
 	// another, to see that the Linker goes where the answer says.
 	resolve func(*paths.Realm, []string, paths.Path) paths.Answer
-	// beforeHandOver is Config.beforeHandOver, and reconciling is
-	// Config.reconciling.
-	beforeHandOver func()
-	reconciling    func()
-	// version is what the Linker says to a tether: Config.version, or
-	// callsVersion.
-	version uint32
 	// serveCalls counts the open calls into each served name. Its own lock
 	// guards it, so that the end of a call never waits for mu.
 	serveCalls serveCalls
@@ -535,11 +508,6 @@ type child struct {
 	held *heldSet
 	srv  *http.Server
 	ln   net.Listener
-	// realm is the Realm of the socket, and calls the Linker's part in the
-	// calls of a task through its tether, or nil. calls is guarded by
-	// Linker.mu.
-	realm *Realm
-	calls *taskCalls
 	// served closes when the socket's server returns.
 	served chan struct{}
 	// closing is guarded by Linker.mu. It says that the child is being
@@ -764,21 +732,8 @@ func New(cfg Config) (*Linker, error) {
 	if n := len(filepath.Join(callers, strings.Repeat("0", idLength))); n > maxSocketPath {
 		return nil, fmt.Errorf("linker: the socket directory %s is too long: a socket path of an attached task would be %d bytes, and a unix socket binds at %d bytes at most", cfg.SocketDir, n, maxSocketPath)
 	}
-	controls := ""
-	var watcher *hangups
-	if cfg.Calls {
-		controls = filepath.Join(cfg.SocketDir, callsDir)
-		if n := len(filepath.Join(controls, strings.Repeat("0", idLength)+".sock")); n > maxSocketPath {
-			return nil, fmt.Errorf("linker: the socket directory %s is too long: a control socket path would be %d bytes, and a unix socket binds at %d bytes at most", cfg.SocketDir, n, maxSocketPath)
-		}
-		if err := os.MkdirAll(controls, 0o700); err != nil {
-			return nil, fmt.Errorf("linker: %w", err)
-		}
-		var err error
-		if watcher, err = newHangups(); err != nil {
-			return nil, fmt.Errorf("linker: %w", err)
-		}
-	} else if err := os.RemoveAll(filepath.Join(cfg.SocketDir, callsDir)); err != nil {
+	// v0.1.0-rc.4 kept the control sockets of the calls of tasks there.
+	if err := os.RemoveAll(filepath.Join(cfg.SocketDir, "calls")); err != nil {
 		return nil, fmt.Errorf("linker: %w", err)
 	}
 	if err := os.MkdirAll(callers, 0o700); err != nil {
@@ -795,8 +750,6 @@ func New(cfg Config) (*Linker, error) {
 		runner:    cfg.Runner,
 		dir:       dir,
 		callers:   callers,
-		controls:  controls,
-		watcher:   watcher,
 		state:     state,
 		log:       log,
 		realms:    map[string]*child{},
@@ -825,8 +778,6 @@ func New(cfg Config) (*Linker, error) {
 		waitHold:     above0(cfg.waitHold, waitHold),
 		watchPause:   above0(cfg.watchPause, watchPause),
 	}
-	l.beforeHandOver, l.reconciling = cfg.beforeHandOver, cfg.reconciling
-	l.version = cmp.Or(cfg.version, callsVersion)
 	if l.maxRealms+l.maxEnded > runner.MaxListTasks {
 		return nil, fmt.Errorf("linker: a cap of %d live realms and tasks with %d ended tasks passes the %d tasks that the Runner lists; the greatest cap is %d", l.maxRealms, l.maxEnded, runner.MaxListTasks, runner.MaxListTasks-l.maxEnded)
 	}
@@ -871,9 +822,7 @@ func New(cfg Config) (*Linker, error) {
 		go l.watch(ctx)
 	}
 	l.superviseDaemons()
-	if cfg.Calls {
-		l.probe.Go(func() { l.checkTelemetryCalls(ctx) })
-	}
+	l.probe.Go(func() { l.checkTelemetryCalls(ctx) })
 	return l, nil
 }
 
@@ -1042,16 +991,6 @@ func (l *Linker) Close() error {
 	}
 	l.closed = true
 	all := slices.Collect(maps.Values(l.realms))
-	calls := l.allLocked()
-	l.mu.Unlock()
-
-	// The calls of the tasks stop while the Linker holds each realm: with a
-	// realm gone, a name leads nowhere, and a change of names would cut a
-	// connection that goes on.
-	for _, c := range calls {
-		l.stopCalls(c, false)
-	}
-	l.mu.Lock()
 	clear(l.realms)
 	l.mu.Unlock()
 
@@ -1062,9 +1001,6 @@ func (l *Linker) Close() error {
 	l.cascade.Wait()
 	for _, c := range all {
 		c.stopServing()
-	}
-	if l.watcher != nil {
-		l.watcher.close()
 	}
 	l.spans.close()
 	return nil

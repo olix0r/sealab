@@ -583,3 +583,45 @@ func TestHostUnitNamesMkdirWhereTheHostHasIt(t *testing.T) {
 		t.Errorf("%s", out.String())
 	}
 }
+
+// A unit of v0.1.0-rc.4 can hold the flag --calls. The Linker takes it with any
+// value, does nothing with it, and says so in its log. At its start it removes
+// the directory calls of that version.
+func TestALinkerWithTheFlagCallsStartsAndWarns(t *testing.T) {
+	for flag, warns := range map[string]bool{"": false, "--calls": true, "--calls=true": true, "--calls=false": true} {
+		dir, err := os.MkdirTemp("", "dpx-calls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		services, old := filepath.Join(dir, "s"), filepath.Join(dir, "calls")
+		for _, d := range []string{services, old, filepath.Join(dir, "r")} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(old, "ab12.conns"), []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"--socket", filepath.Join(dir, "linker.sock"), "--realms", filepath.Join(dir, "r"), "--state", filepath.Join(dir, "t"), "--services", services, "--runner", filepath.Join(dir, "u")}
+		if flag != "" {
+			args = append(args, flag)
+		}
+		f, err := parseLinker(args, io.Discard, io.Discard)
+		if err != nil {
+			t.Fatalf("%q: %v", flag, err)
+		}
+		log := &syncBuffer{}
+		l, err := startLinker(f, slog.New(slog.NewTextHandler(log, nil)))
+		if err != nil {
+			t.Fatalf("%q: %v", flag, err)
+		}
+		l.Close()
+		if got := strings.Contains(log.String(), "--calls does nothing"); got != warns {
+			t.Errorf("%q: the log:\n%s", flag, log.String())
+		}
+		if _, err := os.Lstat(old); !os.IsNotExist(err) {
+			t.Errorf("%q: after the start, the directory calls: %v", flag, err)
+		}
+	}
+}

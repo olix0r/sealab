@@ -241,8 +241,9 @@ type linkerFlags struct {
 	// check asks whether a Linker can start over state and services, in
 	// place of a start.
 	check bool
-	// calls gives each task a socket for each name of its realm.
-	calls bool
+	// callsGiven says that the command got the flag --calls, which does
+	// nothing.
+	callsGiven bool
 }
 
 func runLinker(args []string, stdout, stderr io.Writer, getenv Getenv) error {
@@ -276,11 +277,12 @@ func parseLinker(args []string, stdout, stderr io.Writer) (linkerFlags, error) {
 	fs.IntVar(&f.maxRealms, "max-realms", linker.DefaultMaxRealms, "the greatest number of live realms and tasks, below the root; a New, a Run or a Spawn past it is refused; at most "+strconv.Itoa(runner.MaxListTasks-linker.DefaultMaxEnded))
 	fs.IntVar(&f.maxStarts, "max-starts", linker.DefaultMaxStarts, "the greatest number of starts in flight; a New, a Run or a Spawn past it is refused")
 	fs.IntVar(&f.maxConns, "max-connections", linker.DefaultMaxConnections, "the greatest number of open connections to one realm socket, the root's included, counted for each realm apart; a connection past it gets unavailable and is closed")
-	fs.BoolVar(&f.calls, "calls", true, "give each task one socket for each name of its realm, below /run/sealab/call, which its sealab-tether holds. --calls=false turns this off: at its start the Linker removes those sockets, and each task calls by sealab.sock with no new start. A connection that a service holds goes on until it ends, with no copy at the Linker. See docs/reference/host.md, \"The sockets of a task's calls\"")
+	fs.BoolVar(new(bool), "calls", true, "does nothing: a unit of v0.1.0-rc.4 can hold this flag, and the Linker starts with it")
 	fs.BoolVar(&f.check, "check", false, "start nothing: say whether a Linker of this binary can start with the records and the services of this host, and change nothing. --state and --services name other places than those of the units, and the command needs no other flag. The status is 1 when it cannot start, and 0 also when the check cannot run, which it then says")
 	if err := parse(fs, args, stdout); err != nil {
 		return f, err
 	}
+	fs.Visit(func(given *flag.Flag) { f.callsGiven = f.callsGiven || given.Name == "calls" })
 	if f.check {
 		if fs.NArg() != 0 {
 			return f, usagef("linker --check takes no argument")
@@ -309,6 +311,9 @@ func startLinker(f linkerFlags, log *slog.Logger) (*linker.Linker, error) {
 	if err != nil {
 		return nil, err
 	}
+	if f.callsGiven {
+		log.Warn("the flag --calls does nothing: remove it from the unit of the Linker")
+	}
 	return linker.New(linker.Config{
 		Services:       linker.HostDir(dir, log),
 		Read:           linker.Upstream(f.runner),
@@ -320,6 +325,5 @@ func startLinker(f linkerFlags, log *slog.Logger) (*linker.Linker, error) {
 		MaxRealms:      f.maxRealms,
 		MaxStarts:      f.maxStarts,
 		MaxConnections: f.maxConns,
-		Calls:          f.calls,
 	})
 }

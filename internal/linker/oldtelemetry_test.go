@@ -12,8 +12,8 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
-// oldTelemetryWarning starts the warning of a telemetry service that counts no
-// call on a connection.
+// oldTelemetryWarning starts the warning of a telemetry service that is older
+// than the Linker.
 const oldTelemetryWarning = "the telemetry service lacks an endpoint"
 
 // readDescribing stands in for the read service: it answers its description, with
@@ -30,37 +30,30 @@ func readDescribing(asked *atomic.Int32, names ...string) http.Handler {
 	})
 }
 
-// With calls on, the Linker warns once of a read service with no endpoint
-// Calls.
+// The Linker warns once of a read service with no endpoint Calls.
 func TestTheLinkerWarnsOfATelemetryServiceWithNoCalls(t *testing.T) {
 	for _, test := range []struct {
 		name      string
-		calls     bool
 		endpoints []string
-		asked     int32
 		warnings  int
 	}{
-		{"older", true, []string{"Usage", "Trace"}, 1, 1},
-		{"of this version", true, []string{"Usage", "Calls"}, 1, 0},
-		{"calls off", false, []string{"Usage"}, 0, 0},
+		{"older", []string{"Usage", "Trace"}, 1},
+		{"of this version", []string{"Usage", "Calls"}, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var asked atomic.Int32
 			log := &syncBuffer{}
 			l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
-				c.Calls = test.calls
 				c.Log = slog.New(slog.NewJSONHandler(log, nil))
 				c.Services.(*fakeHost).put(host.TelemetryReadName, readDescribing(&asked, test.endpoints...))
 				c.retryFirst, c.retryMax = time.Millisecond, time.Millisecond
 			})
-			if test.calls {
-				waitFor(t, func() bool { return asked.Load() > 0 })
-			}
-			// Time for a Linker that asks again, or that asks with calls off.
+			waitFor(t, func() bool { return asked.Load() > 0 })
+			// Time for a Linker that asks again.
 			time.Sleep(50 * time.Millisecond)
 			l.Close()
-			if n := asked.Load(); n != test.asked {
-				t.Errorf("the Linker asked %d times, want %d", n, test.asked)
+			if n := asked.Load(); n != 1 {
+				t.Errorf("the Linker asked %d times, want 1", n)
 			}
 			if n := strings.Count(log.String(), oldTelemetryWarning); n != test.warnings {
 				t.Errorf("%d warnings, want %d:\n%s", n, test.warnings, log.String())
@@ -75,7 +68,6 @@ func TestTheLinkerWarnsOfATelemetryServiceThatStartsLater(t *testing.T) {
 	log := &syncBuffer{}
 	var table *fakeHost
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Calls = true
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
 		table = c.Services.(*fakeHost)
 		c.retryFirst, c.retryMax = time.Millisecond, time.Millisecond

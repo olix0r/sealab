@@ -289,7 +289,12 @@ func ownTether(t *testing.T, body io.Reader) (*fakeRunner, *http.Response, strin
 	fr.mu.Unlock()
 	resp := runCall(t, socket, body)
 	starts := fr.started()
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: starts[len(starts)-1].Caller, Net: "unix"})
+	control, err := askForCaller(starts[len(starts)-1].Caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { control.Close() })
+	conn, err := takeCaller(control)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -21,12 +19,12 @@ import (
 // An attached task, a task of Run, gives its caller its streams through a
 // connection with the task's sealab-tether, which sends frames of the task's
 // standard output and standard error, and takes frames of its standard input.
-// With no Config.Calls, the tether makes that connection to a unix socket that
-// the Linker makes, and the Linker relays it. handoff.go is the other case. The
-// Runner carries no byte of the task.
+// The Linker hands the tether that connection, or one end of a pair whose other
+// end it relays: see handoff.go. The Runner carries no byte of the task.
 
 const (
-	// callersDir is the directory of the sockets of the attached tasks, below
+	// callersDir is the directory of the sockets at which the Linker takes the
+	// tethers of new attached tasks, below
 	// the directory of the root's socket. No task mounts it.
 	callersDir = "callers"
 	// aliveEvery is the time after which the answer of Run gets an alive frame
@@ -46,30 +44,6 @@ const (
 // errStreamsCut is the end of a connection of a task before both its streams
 // ended.
 var errStreamsCut = service.Errorf(service.Internal, "the connection to the task ended before its output did")
-
-// listenCaller makes the socket at which the tether of the task id connects,
-// with mode 0600, and listens there. Close of the listener removes it.
-func (l *Linker) listenCaller(id string) (*net.UnixListener, error) {
-	path := filepath.Join(l.callers, id)
-	os.Remove(path)
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		return nil, err
-	}
-	return ln, nil
-}
-
-// callerSocket is where the Linker takes the connection of an attached task's
-// tether: the socket of listenCaller, or the handoff of a tether with calls.
-type callerSocket interface {
-	Accept() (net.Conn, error)
-	SetDeadline(time.Time) error
-	Close() error
-}
 
 // taskEnd is what the Runner says of the end of a task, or why it cannot.
 type taskEnd struct {
@@ -189,7 +163,7 @@ func sendInput(conn net.Conn, input io.Reader) {
 // that dies gives "tether".
 // relayAttached panics with http.ErrAbortHandler when ctx ends and when it
 // cannot write a frame.
-func (l *Linker) relayAttached(ctx context.Context, w http.ResponseWriter, ln callerSocket, input io.Reader, scope service.RealmPath, c *child) (runner.Task, error) {
+func (l *Linker) relayAttached(ctx context.Context, w http.ResponseWriter, ln *handoff, input io.Reader, scope service.RealmPath, c *child) (runner.Task, error) {
 	rc := http.NewResponseController(w)
 	alive := time.NewTimer(l.aliveEvery)
 	defer alive.Stop()

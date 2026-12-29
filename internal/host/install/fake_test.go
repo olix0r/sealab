@@ -107,7 +107,7 @@ func newFake(t *testing.T) *fake {
 	t.Helper()
 	dir := t.TempDir()
 	f := &fake{t: t, images: map[string]bool{}, active: map[string]bool{}, tags: map[string]string{}, stale: map[string]bool{}, loaded: map[string]bool{}, source: map[string]string{}, envs: map[string]string{}, words: map[string]string{}, realms: map[string]string{}, fail: map[string]error{},
-		tether: "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n"}
+		tether: "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\nhanded: SEALAB_TETHER_LINKER\n"}
 	root := filepath.Join(dir, "root")
 	put(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.12.1-amd64\n", 0o644)
 	for _, p := range []string{"usr/bin/podman", "usr/bin/systemd-cat", "usr/bin/mkdir", "bin/sh", "usr/lib/systemd/user-generators/podman-user-generator"} {

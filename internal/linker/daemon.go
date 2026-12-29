@@ -1018,7 +1018,6 @@ func (l *Linker) refreshHeldLocked(x *child) {
 		return
 	}
 	x.held.store(bound, h.heldWords, h.volumes...)
-	l.namesChangedLocked()
 }
 
 // makeServeDir makes the directory serve in the task's directory dir, or sets

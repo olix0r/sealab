@@ -79,11 +79,6 @@ type callSpan struct {
 	// receiver and the first to another (docs/notes/observability.md, "A span is
 	// work that has ended").
 	start bool
-	// server is set for the span of a connection to a service that reads the
-	// first line, and for the record of its begin: the path of the task that
-	// serves. service is then the name that the task opened, and the members of
-	// a call below are unset.
-	server string
 }
 
 // taskLife is what the span of a task's life states of the task: its label,
@@ -188,11 +183,10 @@ func (t *taskLife) errorType() string {
 	return runner.StateFailed
 }
 
-// spanSender sends the Linker's spans, the records of tasks' starts and the
-// records of the begins of connections to the telemetry service of the host,
-// host.TelemetryWriteName, when the host has one. A record of either kind is
-// in the queue as a span is, and is dropped and counted as one; the comments
-// below say span for all three.
+// spanSender sends the Linker's spans, and the records of tasks' starts, to
+// the telemetry service of the host, host.TelemetryWriteName, when the host has
+// one. A record of a start is in the queue as a span is, and is dropped and
+// counted as one; the comments below say span for both.
 //
 // A call never waits for it. add puts a span in a queue and returns, and one
 // goroutine sends what the queue holds. A span that finds the queue full,
@@ -471,10 +465,6 @@ func exportOf(spans []callSpan) map[string]any {
 			list = append(list, lifeSpan(sp))
 			continue
 		}
-		if sp.server != "" {
-			list = append(list, connectionSpan(sp))
-			continue
-		}
 		attrs := []any{strAttr("sealab.service", sp.service)}
 		if sp.target != "" {
 			attrs = append(attrs, strAttr("sealab.host_service", sp.target))
@@ -530,28 +520,6 @@ func exportOf(spans []callSpan) map[string]any {
 	}}}
 }
 
-// connectionSpan returns the span of a connection in the form of OTLP.
-func connectionSpan(sp callSpan) map[string]any {
-	attrs := connectionAttrs(sp)
-	if sp.traceBy != "" {
-		attrs = append(attrs, strAttr(sealabservice.TraceByAttr, sp.traceBy))
-	}
-	span := map[string]any{
-		"traceId": sp.trace.TraceID,
-		"spanId":  sp.trace.SpanID,
-		"name":    otlp.ConnectionSpanName,
-		// The Linker serves the connection of the task: SPAN_KIND_SERVER.
-		"kind":              2,
-		"startTimeUnixNano": strconv.FormatInt(sp.began.UnixNano(), 10),
-		"endTimeUnixNano":   strconv.FormatInt(sp.began.Add(sp.duration).UnixNano(), 10),
-		"attributes":        attrs,
-	}
-	if sp.parent != "" {
-		span["parentSpanId"] = sp.parent
-	}
-	return span
-}
-
 // wholeNumber reads v as a whole number of an int64: digits only, and no
 // leading zero unless v is "0". Any other value is a word.
 func wholeNumber(v string) (int64, bool) {
@@ -574,16 +542,7 @@ func wholeNumber(v string) (int64, bool) {
 func recordsOf(starts []callSpan) map[string]any {
 	list := make([]any, 0, len(starts))
 	for _, sp := range starts {
-		var attrs []any
-		event := startEvent
-		if sp.server != "" {
-			attrs, event = connectionAttrs(sp), otlp.ConnectionStartedEvent
-			if sp.traceBy != "" {
-				attrs = append(attrs, strAttr(sealabservice.TraceByAttr, sp.traceBy))
-			}
-		} else {
-			attrs = sp.taskAttrs(nil)
-		}
+		attrs := sp.taskAttrs(nil)
 		// A log record has no parent: the attribute holds it, so that the
 		// store's open row of the span of the life has its place in the
 		// trace.
@@ -594,7 +553,7 @@ func recordsOf(starts []callSpan) map[string]any {
 		rec := map[string]any{
 			"timeUnixNano":         at,
 			"observedTimeUnixNano": at,
-			"eventName":            event,
+			"eventName":            startEvent,
 			"severityNumber":       9,
 			"severityText":         "INFO",
 			"traceId":              sp.trace.TraceID,

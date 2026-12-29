@@ -435,7 +435,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 	return service.Service{
 		Name:        TaskService,
 		Protocol:    TaskProtocol,
-		Attach:      l.controls != "",
+		Attach:      true,
 		Description: fmt.Sprintf("Runs tasks in realms and reads them. A task is a program in a container with a read-only root and /tmp to write in. Its start gives it its network. A start that gives a word of its realm's networks starts the task on that network. A start that gives none gives the task the realm's tethers: it reaches what they lead to, and nothing else; in a realm with no tether, such a task has no network. The word states what the task is for, and is no wall inside the realm: another task of the realm may give it. It has the devices whose words its start gives. A task whose only device is /dev/kvm has a read-only root too. The root of a task with another device is not read-only: what the task writes there is on the host's disk, no limit counts it, and it goes with the task. A task holds what its realm holds, under the same names, and sees its realm's socket at %[1]s. A task runs in a realm that the caller made, and belongs to it: it holds its names, and it does not end when the caller ends. A task of Run ends with its call. With no realm named, a task runs in the caller's realm, below the caller: it holds the caller's names, and it ends when the caller ends. The host names a realm always. A task is starting, running, exited, failed or stopped. A task that ended stays, with its state, its exit status and what it printed, until a Remove of it, of a task above it or of its realm, or until a bound drops it: a realm holds at most %[2]d ended tasks that ran directly in it, a task at most %[2]d that it ran with no realm named, and the host at most %[3]d in all. The one that ended first goes when one more ends. The caller can read the tasks it ran with no realm named, the tasks in realms it made, and the tasks below them. A calling task can also read itself by id. Any other task answers not_found, exactly as one that does not exist. Inside a realm, the realms that the caller made are the realms below the caller's realm, and reading them needs /sys/realm too: two tasks directly in one realm see neither each other nor each other's tasks. The caller stops and removes the tasks that the caller ran with no realm named, and the tasks that were run in a realm that the caller made.", socket, maxEndedInRealm, l.maxEnded),
 		Endpoints: []service.Endpoint{
 			{
@@ -1553,12 +1553,6 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 		if who == x.part {
 			start.TetherFor = x.fullName()
 		}
-		if l.controls != "" {
-			if err := l.listenCalls(c); err != nil {
-				return err
-			}
-			start.Calls, start.CallsLinker = l.controlPath(id), l.linkerPath(id)
-		}
 		err := begin(ctx, holder.realmPath(), start)
 		if isNotFound(err) {
 			// The Linker holds each realm and task on the path live, as
@@ -1911,7 +1905,7 @@ func (l *Linker) run(caller *child) http.Handler {
 		// duplexHeader.
 		// A caller that asks for the connection sends the object alone as its
 		// body, and the input after the answer.
-		asks := l.controls != "" && r.ProtoMajor == 1 && hop.Own(r.Context()).Get(attachHeader) == attachValue && r.ContentLength >= 0 && r.ContentLength <= maxRunBody+1
+		asks := r.ProtoMajor == 1 && hop.Own(r.Context()).Get(attachHeader) == attachValue && r.ContentLength >= 0 && r.ContentLength <= maxRunBody+1
 		if r.ProtoMajor != 2 && !asks && hop.Own(r.Context()).Get(duplexHeader) == "" {
 			service.WriteError(w, service.Errorf(service.InvalidArgument, "Run takes HTTP/2 by prior knowledge alone: its body and its answer overlap; Spawn takes the same object as JSON on HTTP/1.1, starts the task, and answers with its id"))
 			return
@@ -1955,36 +1949,23 @@ func (l *Linker) run(caller *child) http.Handler {
 			rc.SetReadDeadline(time.Unix(1, 0))
 			input.wait()
 		}()
-		// The socket is made at the start, which knows the task's id, and made
-		// anew at a second try of the start.
-		// A tether with calls takes the caller's end from hand instead.
-		var ln callerSocket
+		// The socket of the tether is made at the start, which knows the
+		// task's id, and made anew at a second try of the start.
 		var hand *handoff
-		if l.controls != "" {
-			hand = newHandoff()
-			ln = hand
-		}
 		defer func() {
-			if ln != nil {
-				ln.Close()
+			if hand != nil {
+				hand.Close()
 			}
 		}()
 		c, err := l.runWith(ctx, caller, in, func(ctx context.Context, scope service.RealmPath, start runner.StartInput) error {
 			if hand != nil {
-				// The same path says to the tether that the caller's end comes
-				// on the connection of its start.
-				l.expect(start.ID, hand)
-				start.Caller = start.CallsLinker
-				return l.runner.Start(ctx, scope, start)
+				hand.Close()
 			}
-			if ln != nil {
-				ln.Close()
-			}
-			own, err := l.listenCaller(start.ID)
-			if err != nil {
+			var err error
+			if hand, err = l.listenTether(start.ID); err != nil {
 				return fmt.Errorf("the socket of the task %s cannot be made: %w", start.ID, err)
 			}
-			ln, start.Caller = own, own.Addr().String()
+			start.Caller, start.Handed = hand.path, true
 			return l.runner.Start(ctx, scope, start)
 		})
 		if err != nil {
@@ -2026,7 +2007,7 @@ func (l *Linker) run(caller *child) http.Handler {
 			}
 		}()
 		// The state of the task, as Wait gives it, is the last frame.
-		run, err := l.relayAttached(ctx, w, ln, input, scope, c)
+		run, err := l.relayAttached(ctx, w, hand, input, scope, c)
 		ended = runner.Ended(run.State)
 		if err == nil {
 			var status []byte

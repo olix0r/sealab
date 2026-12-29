@@ -182,19 +182,27 @@ func (f *fakeRunner) Start(_ context.Context, scope service.RealmPath, in runner
 	return nil
 }
 
-// tetherLocked connects to the caller's socket of the task id, as sealab-tether
-// does before the runtime runs, and reads the frames of input.
+// tetherLocked connects to the Linker's socket of the task id, as sealab-tether
+// does before the runtime runs. It takes the caller's connection when the
+// Linker hands it over, and reads the frames of input there.
 func (f *fakeRunner) tetherLocked(id, path string) error {
-	conn, err := net.Dial("unix", path)
+	control, err := askForCaller(path)
 	if err != nil {
 		return err
 	}
-	fed := &fedInput{done: make(chan struct{})}
-	if f.inputs == nil {
-		f.inputs, f.pipes = map[string]*fedInput{}, map[string]net.Conn{}
-	}
-	f.inputs[id], f.pipes[id] = fed, conn
 	go func() {
+		defer control.Close()
+		conn, err := takeCaller(control)
+		if err != nil {
+			return
+		}
+		fed := &fedInput{done: make(chan struct{})}
+		f.mu.Lock()
+		if f.inputs == nil {
+			f.inputs, f.pipes = map[string]*fedInput{}, map[string]net.Conn{}
+		}
+		f.inputs[id], f.pipes[id] = fed, conn
+		f.mu.Unlock()
 		defer close(fed.done)
 		for {
 			kind, p, err := service.ReadFrame(conn)

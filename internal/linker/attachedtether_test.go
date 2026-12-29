@@ -2,18 +2,22 @@ package linker
 
 // The attached task whose caller asks for the connection, with the real
 // sealab-tether and the real Linker: the caller speaks frames with the task's
-// tether. The tests skip with no sealab-tether, as tethercalls_test.go says.
+// tether. A test plays podman for the tether. The tests skip with no
+// sealab-tether: build it with cargo, or name it with SEALAB_TETHER_BIN.
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,9 +25,128 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// attachRig is a Linker with Config.Calls whose Runner starts a real tether
-// for each task, and the socket of a task that holds the task service. The
-// program of each later task is script, in the directory seat.
+// theTether returns the path of the sealab-tether that the tests run.
+func theTether(t *testing.T) string {
+	t.Helper()
+	path, err := filepath.Abs(cmp.Or(os.Getenv("SEALAB_TETHER_BIN"), "../../tether/target/debug/sealab-tether"))
+	if err == nil {
+		_, err = os.Stat(path)
+	}
+	if err != nil {
+		t.Skipf("no sealab-tether: %v", err)
+	}
+	return path
+}
+
+// startTether starts the tether of one task as the Runner and podman do, with
+// the directory dir of the seat and script as the task's program, and returns
+// when the task runs.
+func startTether(t *testing.T, dir, bin string, in runner.StartInput, script string) error {
+	runtime, err := filepath.Abs("../../tether/tests/common/runtime.sh")
+	if err != nil {
+		return err
+	}
+	// The Runner makes the two files of the streams before the start.
+	for name, text := range map[string]string{"task": script, "stdout": "", "stderr": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"bundle", "exits"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			return err
+		}
+	}
+	notify, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: filepath.Join(dir, "systemd"), Net: "unixgram"})
+	if err != nil {
+		return err
+	}
+	t.Cleanup(func() { notify.Close() })
+	// systemd closes each descriptor of a notification, which the tether
+	// waits for.
+	go func() {
+		buf, oob := make([]byte, 512), make([]byte, 512)
+		for {
+			_, oobn, _, _, err := notify.ReadMsgUnix(buf, oob)
+			if err != nil {
+				return
+			}
+			msgs, _ := syscall.ParseSocketControlMessage(oob[:oobn])
+			for _, m := range msgs {
+				fds, _ := syscall.ParseUnixRights(&m)
+				for _, fd := range fds {
+					syscall.Close(fd)
+				}
+			}
+		}
+	}()
+	startR, startW, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	syncR, syncW, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	at := func(name string) string { return filepath.Join(dir, name) }
+	cmd := exec.Command(bin, "--api-version", "1", "-c", in.ID, "-u", in.ID, "-r", runtime, "-b", at("bundle"),
+		"-p", at("task.pid"), "--exit-dir", at("exits"), "--conmon-pidfile", at("seat.pid"))
+	cmd.Dir = dir
+	cmd.ExtraFiles = []*os.File{startR, syncW}
+	cmd.Env = append(os.Environ(),
+		"_OCI_STARTPIPE=3", "_OCI_SYNCPIPE=4",
+		"SEALAB_TETHER_STDOUT="+at("stdout"), "SEALAB_TETHER_STDOUT_KEEP=1048576",
+		"SEALAB_TETHER_STDERR="+at("stderr"), "SEALAB_TETHER_STDERR_KEEP=1048576",
+		"SEALAB_TETHER_NOTIFY="+at("systemd"))
+	// As the Runner does: see StartInput.Handed.
+	if in.Caller != "" {
+		cmd.Env = append(cmd.Env, "SEALAB_TETHER_CALLER="+in.Caller)
+	}
+	if in.Handed {
+		cmd.Env = append(cmd.Env, "SEALAB_TETHER_LINKER="+in.Caller)
+	}
+	journal, err := os.Create(at("journal"))
+	if err != nil {
+		return err
+	}
+	cmd.Stderr = journal
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	startR.Close()
+	syncW.Close()
+	t.Cleanup(func() {
+		// The task first, so that the seat ends by itself.
+		for _, file := range []string{"task.pid", "seat.pid"} {
+			text, err := os.ReadFile(at(file))
+			if pid, perr := strconv.Atoi(strings.TrimSpace(string(text))); err == nil && perr == nil {
+				if file == "task.pid" {
+					pid = -pid
+				}
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		syncR.Close()
+		if t.Failed() {
+			said, _ := os.ReadFile(at("journal"))
+			t.Logf("the tether of %s said:\n%s", in.ID, said)
+		}
+	})
+	startW.Write([]byte{0})
+	startW.Close()
+	if err := cmd.Wait(); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(syncR).ReadString('\n')
+	if err != nil || strings.Contains(line, `"data":-1`) {
+		return service.Errorf(service.Internal, "the tether did not start: %q %v", line, err)
+	}
+	return nil
+}
+
+// attachRig is a Linker whose Runner starts a real tether for each task, and
+// the socket of a task that holds the task service. The program of each later
+// task is script, in the directory seat.
 type attachRig struct {
 	*serveFixture
 	socket string
@@ -37,7 +160,7 @@ func newAttachRig(t *testing.T, script, before string) *attachRig {
 	bin := theTether(t)
 	sockets := shortDir(t)
 	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}}
-	f.more = func(c *Config) { c.Calls, c.SocketDir = true, sockets }
+	f.more = func(c *Config) { c.SocketDir = sockets }
 	f.l, f.dir = newTestLinker(t, f.fr, f.config)
 	x := &attachRig{serveFixture: f, seat: shortDir(t)}
 	x.socket = socketOf(f.dir, startTask(t, rootCaller(f.l), spawning))
@@ -51,10 +174,9 @@ func newAttachRig(t *testing.T, script, before string) *attachRig {
 	// Start returns before the tether is ready, as the Runner's does: the
 	// tether takes the caller's connection while the call of Run goes on.
 	f.fr.onStart = func(in runner.StartInput) error {
-		callDir := filepath.Join(f.dir, in.ID, callName)
 		over := t.Context()
 		go func() {
-			err := startTetherIn(t, x.seat, bin, in, callDir, script)
+			err := startTether(t, x.seat, bin, in, script)
 			state, code := "failed", 127
 			if err == nil {
 				// The unit ends with the status that the tether writes.
@@ -313,93 +435,6 @@ func TestAnAskedRunOutlivesARestartOfTheLinker(t *testing.T) {
 	}
 }
 
-// The switch turns the road off for each later start, and ends no asked call:
-// the connection is the tether's, and a Linker without Config.Calls, which
-// removes the task's sockets of names, does not touch it. The task's end is in
-// Show, as for each task that such a Linker restores.
-func TestAnAskedRunOutlivesARestartWithTheSwitchOff(t *testing.T) {
-	x := newAttachRig(t, "echo one; while [ ! -e go ]; do sleep 0.01; done; cat; exit 5\n", "")
-	c := askRun(t, x.socket, nil)
-	id := c.switched(t)
-	c.until(t, "one")
-	sockets := filepath.Dir(x.l.controls)
-	x.more = func(c *Config) { c.SocketDir = sockets }
-	x.restart(t, nil)
-	if names := socketNames(filepath.Join(x.dir, id, callName)); len(names) != 0 {
-		t.Errorf("the task has the sockets %v", names)
-	}
-	c.Write(input("after\n"))
-	c.Write(input(""))
-	if err := os.WriteFile(filepath.Join(x.seat, "go"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, _, status := c.rest(t)
-	if out != "after\n" {
-		t.Errorf("after the restart, the output %q", out)
-	}
-	wantTaskEnd(t, status, "failed", 5)
-	a := mustCall(t, rootCaller(x.l), http.MethodPost, taskSvc+"/Wait", `{"task":"`+id+`","timeout_seconds":10}`)
-	if !strings.Contains(string(a.body), `"state":"failed"`) {
-		t.Errorf("Wait answers %d %s", a.status, a.body)
-	}
-	if got := x.fr.stopped(); len(got) != 0 {
-		t.Errorf("the Runner got a Stop of %v", got)
-	}
-}
-
-// A task calls Run on the socket of the name in its directory, so the
-// connection that the Linker hands the task's tether is its end of a pair, and
-// the caller's tether holds the other. The bytes pass the two tethers, also
-// after a restart of the Linker. A restart with the switch off takes the
-// caller's socket of the name, and not the connection that the caller's tether
-// holds.
-func TestAnAskedRunOnTheSocketOfItsNamePassesBothTethers(t *testing.T) {
-	for what, off := range map[string]bool{"a restart": false, "a restart with the switch off": true} {
-		t.Run(what, func(t *testing.T) { askedRunPassesBothTethers(t, off) })
-	}
-}
-
-func askedRunPassesBothTethers(t *testing.T, off bool) {
-	x := newAttachRig(t, "echo one; while [ ! -e go ]; do sleep 0.01; done; cat\n", "")
-	// The caller is a task with a tether too.
-	bin := theTether(t)
-	var caller string
-	x.fr.mu.Lock()
-	asked := x.fr.onStart
-	x.fr.onStart = func(in runner.StartInput) error {
-		x.fr.onStart = asked
-		go startTether(t, bin, in, filepath.Join(x.dir, in.ID, callName))
-		return nil
-	}
-	x.fr.mu.Unlock()
-	caller = startTask(t, rootCaller(x.l), spawning)
-	socket := filepath.Join(x.dir, caller, callName, "sys", "task.sock")
-	waitFor(t, func() bool {
-		_, err := os.Stat(socket)
-		return err == nil
-	})
-	c := askRunAt(t, socket, "/Run", nil)
-	c.switched(t)
-	c.until(t, "one")
-	if off {
-		sockets := filepath.Dir(x.l.controls)
-		x.more = func(c *Config) { c.SocketDir = sockets }
-	}
-	x.restart(t, nil)
-	if _, err := os.Stat(socket); isGone(socket) != off {
-		t.Errorf("after the restart, the caller's socket of the name: %v", err)
-	}
-	c.Write(input("after\n"))
-	if err := os.WriteFile(filepath.Join(x.seat, "go"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, _, status := c.rest(t)
-	if out != "after\n" {
-		t.Errorf("after the restart, the output %q", out)
-	}
-	wantTaskEnd(t, status, "exited", 0)
-}
-
 // A start that fails after the 101 gives the runtime's words, and the status
 // that the Runner holds. The tether says what the caller has of them, and the
 // Linker sends the rest alone: the words once, and one empty frame for each
@@ -456,7 +491,7 @@ func TestAnAskedRunOfAStartThatFailsGivesTheWordsAndTheStatus(t *testing.T) {
 func TestAnAskedRunGetsNoFrameOfTheLinkerWhileTheRunnerIsAway(t *testing.T) {
 	x := newAttachRig(t, "echo one; while [ ! -e go ]; do sleep 0.01; done; echo last; exit 5\n", "")
 	x.more = func(c *Config) {
-		c.Calls, c.SocketDir = true, shortDir(t)
+		c.SocketDir = shortDir(t)
 		c.restoreWait, c.watchPause = 100*time.Millisecond, 10*time.Millisecond
 	}
 	x.restart(t, nil)
@@ -482,7 +517,7 @@ func TestAnAskedRunGetsNoFrameOfTheLinkerWhileTheRunnerIsAway(t *testing.T) {
 
 // A caller that does not ask gets the frames from the Linker, and the tether
 // takes an end of the Linker's own.
-func TestARunThatDoesNotAskKeepsTodaysRoadWithCalls(t *testing.T) {
+func TestARunThatDoesNotAskHasItsFramesFromTheLinker(t *testing.T) {
 	x := newAttachRig(t, "cat; echo oops >&2\n", "")
 	resp := runCall(t, x.socket, strings.NewReader(runBody+"\nhello\n"))
 	id := resp.Header.Get(TaskHeader)
@@ -495,40 +530,9 @@ func TestARunThatDoesNotAskKeepsTodaysRoadWithCalls(t *testing.T) {
 	if status.ID != id {
 		t.Errorf("status of %q, want %q", status.ID, id)
 	}
-	// The tether took the caller's end on the connection of its start.
+	// The tether took the caller's end from the Linker.
 	starts := x.fr.started()
-	if got := starts[len(starts)-1]; got.Caller == "" || got.Caller != got.CallsLinker {
-		t.Errorf("the start got the caller %q and the Linker %q", got.Caller, got.CallsLinker)
-	}
-}
-
-// The description of the task service says that Run takes an asked call, with
-// Config.Calls alone. Without it, such a call is refused as each other call of
-// HTTP/1.1, and the task's start is today's.
-func TestAnAskedRunWithoutCallsIsRefused(t *testing.T) {
-	describe := func(socket string) map[string]any {
-		var d map[string]any
-		a := mustCall(t, socketCaller(socket), http.MethodGet, "/"+TaskService, "")
-		if err := json.Unmarshal(a.body, &d); err != nil {
-			t.Fatal(err)
-		}
-		return d
-	}
-	x := newAttachRig(t, "true\n", "")
-	if got := describe(x.socket)["attach"]; got != 1.0 {
-		t.Errorf("with Calls, the description says attach %v, want 1", got)
-	}
-
-	fr, _, socket := runRig(t)
-	if got, ok := describe(socket)["attach"]; ok {
-		t.Errorf("without Calls, the description says attach %v", got)
-	}
-	c := askRun(t, socket, nil)
-	body, _ := io.ReadAll(c.resp.Body)
-	if c.resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "HTTP/2") {
-		t.Errorf("answer %d %s", c.resp.StatusCode, body)
-	}
-	if got := len(fr.started()); got != 1 {
-		t.Errorf("%d starts, want the one of the task itself", got)
+	if got := starts[len(starts)-1]; got.Caller == "" || !got.Handed {
+		t.Errorf("the start got the caller %q, handed %v", got.Caller, got.Handed)
 	}
 }

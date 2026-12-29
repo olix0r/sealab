@@ -18,13 +18,12 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// askedWithNoTether sends an asked call of Run to a Linker with Config.Calls,
-// and returns when the Linker waits for the task's tether, with the task's id.
+// askedWithNoTether sends an asked call of Run, and returns when the Linker
+// waits for the task's tether, with the task's id.
 func askedWithNoTether(t *testing.T) (*fakeRunner, net.Conn, string) {
 	t.Helper()
 	fr := newFakeRunner()
-	sockets := shortDir(t)
-	l, dir := newTestLinker(t, fr, func(c *Config) { c.Calls, c.SocketDir = true, sockets })
+	l, dir := newTestLinker(t, fr, nil)
 	socket := socketOf(dir, startTask(t, rootCaller(l), spawning))
 	fr.mu.Lock()
 	fr.noTether = true
@@ -86,13 +85,12 @@ func TestAnAskedRunOfATaskThatExitsWithNoTetherEndsInAnErrorFrame(t *testing.T) 
 	wantErrorFrame(t, &http.Response{Body: io.NopCloser(c.br)})
 }
 
-// With Config.Calls, a call of HTTP/1.1 is taken as asked with the header's one
+// A call of HTTP/1.1 is taken as asked with the header's one
 // value and a body with its Content-Length. Each other is refused, and no task
 // starts. An asked call that cannot start gets the error as JSON, and no 101.
 func TestAnAskedRunThatIsNotTakenStartsNoTask(t *testing.T) {
 	fr := newFakeRunner()
-	sockets := shortDir(t)
-	l, dir := newTestLinker(t, fr, func(c *Config) { c.Calls, c.SocketDir = true, sockets })
+	l, dir := newTestLinker(t, fr, nil)
 	socket := socketOf(dir, startTask(t, rootCaller(l), spawning))
 	line := runBody + "\n"
 	sized := func(line string) string {
