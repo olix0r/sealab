@@ -650,6 +650,32 @@ func TestTheLinkerServesANameBelowSys(t *testing.T) {
 	sendAsk(t, socketOf(f.dir, task), askHead("/sys/realm")).wantRefusal(t, 404, "not_found")
 }
 
+// A connection that switched does not switch again: a second ask on it gets a
+// refusal, and the connection serves its name on.
+func TestAConnectionBelowSysTakesNoSecondAsk(t *testing.T) {
+	f := newServeFixture(t)
+	task := startTask(t, rootCaller(f.l), `["/sys/task","/sys/version"]`)
+	a := sendAsk(t, socketOf(f.dir, task), askHead("/sys/version"))
+	a.wantSwitch(t, "h2c", "")
+	for _, c := range []struct {
+		request string
+		status  int
+		says    string
+	}{
+		{askHead("/sys/task"), http.StatusBadRequest, "a connection cannot be upgraded"},
+		{"GET / HTTP/1.1\r\nHost: sealab\r\n\r\n", http.StatusOK, VersionProtocol},
+	} {
+		if _, err := io.WriteString(a.conn, c.request); err != nil {
+			t.Fatal(err)
+		}
+		resp := a.response(t)
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != c.status || !strings.Contains(string(body), c.says) {
+			t.Errorf("%q: %d %s, %v, want %d with %q", c.request, resp.StatusCode, body, err, c.status, c.says)
+		}
+	}
+}
+
 // A connection to a name below /sys ends with the task's socket, and with the
 // Linker.
 func TestAConnectionBelowSysEndsWithItsSocket(t *testing.T) {
