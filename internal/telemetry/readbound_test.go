@@ -253,3 +253,20 @@ func TestAFollowThatIsReadOutlivesTheBoundOfAWrite(t *testing.T) {
 		}
 	}
 }
+
+// An error of a Follow that nobody reads gives its place back too: the body can
+// make it as long as what HTTP/2 does not buffer.
+func TestAFollowWhoseErrorNobodyReadsGivesItsPlaceBack(t *testing.T) {
+	f := newFixture(t, nil)
+	f.s.writeTimeout = 500 * time.Millisecond
+	client := serveReads(t, f)
+	c := client("/ab/t1")
+	c.Transport.(*http.Transport).HTTP2.MaxReceiveBufferPerStream = 1
+	body := `{"` + strings.Repeat("m", 5<<10) + `":1}`
+	for range maxPathReads {
+		if resp := readCall(t, c, "Follow", strings.NewReader(body)); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("Follow gets %d, want 400", resp.StatusCode)
+		}
+	}
+	freed(t, c, "the errors that nobody reads")
+}

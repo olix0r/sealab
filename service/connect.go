@@ -46,7 +46,9 @@ const (
 var deliveryTimeout = 30 * time.Second
 
 // maxConns bounds the connections of the callers of one server, with the
-// deliveries that are not yet connections: each holds a descriptor.
+// deliveries that are not yet connections: each holds a descriptor. It bounds
+// those of the caller / apart, in places of their own, so that callers that
+// take every place do not shut the root out.
 var maxConns int64 = 1024
 
 // maxSpeakerConns bounds in the same way the connections on which the Linker sends
@@ -212,9 +214,9 @@ type deliveries struct {
 	errs   chan error
 	done   chan struct{}
 	once   sync.Once
-	// live counts the connections of callers and their deliveries, and speakers
-	// those of the Linker's own export.
-	live, speakers atomic.Int64
+	// live counts the connections of callers and their deliveries, roots those
+	// of the caller /, and speakers those of the Linker's own export.
+	live, roots, speakers atomic.Int64
 
 	mu      sync.Mutex
 	pending map[*net.UnixConn]bool
@@ -316,8 +318,11 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 		return nil, err
 	}
 	places, bound := &l.live, maxConns
-	if record.Speaker {
+	switch {
+	case record.Speaker:
 		places, bound = &l.speakers, maxSpeakerConns
+	case record.Caller.IsRoot():
+		places = &l.roots
 	}
 	over := places.Add(1) > bound
 	release := sync.OnceFunc(func() { places.Add(-1) })

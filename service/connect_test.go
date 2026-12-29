@@ -461,7 +461,8 @@ func TestAnIdleConnectionEnds(t *testing.T) {
 }
 
 // An ask can name an endpoint, or with TakesRest a path below it, as its rest: a
-// bind can lead there. The path of each request follows that rest.
+// bind can lead there. The path of each request follows that rest, but for
+// GET /, which gives the description.
 func TestARestOfTheAskComesBeforeThePathOfACall(t *testing.T) {
 	socket, _ := serveConnect(t, service.Handler(service.Service{Name: "graph", Description: "d", Endpoints: []service.Endpoint{
 		{Name: "Get", Description: "d", TakesRest: true, Call: service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

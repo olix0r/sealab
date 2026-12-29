@@ -18,6 +18,14 @@ func SetMaxConns(n int64) (restore func()) {
 	return func() { maxConns = before }
 }
 
+// SetAnswerTimeout sets the bound on an answer of Handler, and returns the
+// function that puts the earlier one back.
+func SetAnswerTimeout(d time.Duration) (restore func()) {
+	before := answerTimeout
+	answerTimeout = d
+	return func() { answerTimeout = before }
+}
+
 // SetDeliveryTimeout sets the bound on a delivery, and returns the function
 // that puts the earlier one back.
 func SetDeliveryTimeout(d time.Duration) (restore func()) {

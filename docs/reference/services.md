@@ -250,12 +250,14 @@ A handler states a fact of a call with `service.FactsOf`, and the fact goes in t
 A program with no realm, such as a unit of the host, sends no span.
 `Admit` of an `Endpoint` takes or refuses each call before anything reads the body, and a call that it refuses has a span too.
 `IOTimeout` of an `Endpoint` bounds the read of the body and the write of the answer of a call of a typed endpoint.
+An answer that `service.Handler` states itself, which is a description, the refusal of `Admit` or an error, has 30 seconds to reach its caller, or the endpoint's `IOTimeout`.
+A server of package `service` gives the connections of the root places of their own, as many as those of all other callers together have, so that no other caller shuts the root out.
 
 `service.Handler` gives a `GET` of `/<service>` the description.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
 A path below any other endpoint gets `not_found`, as does one with an empty part, `.` or `..` after the endpoint.
 `service.Rest` gives its bytes as the caller sent them.
-An ask can have a rest that names an endpoint, and with `TakesRest` a path below it: the path of each request then follows that rest.
+An ask can have a rest that names an endpoint, and with `TakesRest` a path below it: the path of each request then follows that rest, but for `GET /`, which gives the description of the service.
 An ask with any other rest gets `not_found`, and no connection.
 
 A service in Go offers an endpoint in another format with `service.Stream`.

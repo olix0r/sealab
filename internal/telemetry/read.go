@@ -444,9 +444,17 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 	}
 	rc := http.NewResponseController(w)
 	rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
+	// An error before the stream has the bound of a write too: it can quote
+	// the body, and be above what HTTP/2 buffers.
+	refuse := func(err error) {
+		rc.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+		defer rc.SetWriteDeadline(time.Time{})
+		service.WriteError(w, err)
+		rc.Flush()
+	}
 	path, names, cursor, last, once, fresh, err := followOf(caller, r.Body)
 	if err != nil {
-		service.WriteError(w, err)
+		refuse(err)
 		return
 	}
 	// The server watches the connection for its end while the call goes on.
@@ -454,7 +462,7 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 	if last > 0 {
 		if cursor, err = s.store.before(ctx, path.String(), names, last); err != nil {
 			s.log.LogAttrs(ctx, 0, "follow", slogErr(err))
-			service.WriteError(w, service.Errorf(service.Unavailable, "the store cannot be read"))
+			refuse(service.Errorf(service.Unavailable, "the store cannot be read"))
 			return
 		}
 	}
@@ -466,7 +474,7 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 	if once {
 		if end, err = s.store.newest(ctx); err != nil {
 			s.log.LogAttrs(ctx, 0, "follow", slogErr(err))
-			service.WriteError(w, service.Errorf(service.Unavailable, "the store cannot be read"))
+			refuse(service.Errorf(service.Unavailable, "the store cannot be read"))
 			return
 		}
 	}

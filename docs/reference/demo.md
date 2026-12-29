@@ -36,7 +36,7 @@ A failed step of the set-up stops it with status 2.
 
 1. The host's services are units of systemd.
 2. The Linker finds a service by its socket.
-3. A realm holds one service, two images and two limits.
+3. A realm holds two services, two images and two limits.
 4. Tasks run at once, fail, wait, stop and go.
 5. A task asks its realm what it holds.
 6. A task reaches nothing that its realm does not hold, and a bind changes that while the task runs.

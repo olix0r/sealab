@@ -17,6 +17,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,9 +91,12 @@ const maxMessage = 4 << 10
 // character, and ends with "…".
 func WriteError(w http.ResponseWriter, err error) {
 	status, body := EncodeError(err)
+	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/json")
+	// The answer keeps its length also when it is flushed.
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
-	w.Write(append(body, '\n'))
+	w.Write(body)
 }
 
 // EncodeError returns the status and the JSON of the error that a client sees
@@ -142,7 +146,8 @@ type Endpoint struct {
 	// IOTimeout, when not 0, bounds the read of the body and the write of the
 	// answer of a call of an endpoint that Typed makes: a caller that stalls
 	// either does not hold the call for longer. A handler of Stream bounds its
-	// own reads and writes.
+	// own reads and writes. It also bounds the write of the refusal of Admit,
+	// in the place of the 30 seconds that Handler otherwise gives it.
 	IOTimeout time.Duration
 }
 
@@ -513,6 +518,10 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 	return fields
 }
 
+// answerTimeout bounds the write of an answer that Handler states itself, for an
+// endpoint with no IOTimeout.
+var answerTimeout = 30 * time.Second
+
 // maxBody bounds the body of a call.
 const maxBody = 1 << 20
 
@@ -535,6 +544,10 @@ const maxBody = 1 << 20
 // An endpoint that Stream makes is matched the same way, and its handler runs
 // only for a POST of its path, or of a path below it that it takes, in a valid
 // scope.
+//
+// An answer that Handler states itself, which is a description, the refusal of
+// Admit or an error, has 30 seconds to reach its caller, or the endpoint's
+// IOTimeout: a caller that does not read it holds no call for longer.
 //
 // Handler panics on an endpoint without a Call, on an example that is not
 // JSON, and on an endpoint that Stream makes with examples.
@@ -579,7 +592,7 @@ func Handler(services ...Service) http.Handler {
 	return &handler{serves: serves, serve: func(w http.ResponseWriter, r *http.Request) {
 		scope, err := scopeOf(r.Header.Values(ScopeHeader))
 		if err != nil {
-			WriteError(w, err)
+			writeErrorBy(w, err, answerTimeout)
 			return
 		}
 		path := r.URL.EscapedPath()
@@ -591,16 +604,21 @@ func Handler(services ...Service) http.Handler {
 		}
 		if body, ok := descriptions[path]; ok {
 			if r.Method != http.MethodGet {
-				WriteError(w, Errorf(InvalidArgument, "a description is read with GET"))
+				writeErrorBy(w, Errorf(InvalidArgument, "a description is read with GET"), answerTimeout)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Write(body)
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			rc := http.NewResponseController(w)
+			bounded(answerTimeout, rc.SetWriteDeadline, func() {
+				w.Write(body)
+				rc.Flush()
+			})
 			return
 		}
 		path, rest, ok := find(path)
 		if !ok {
-			WriteError(w, Errorf(NotFound, "not found"))
+			writeErrorBy(w, Errorf(NotFound, "not found"), answerTimeout)
 			return
 		}
 		if rest != "" {
@@ -608,7 +626,7 @@ func Handler(services ...Service) http.Handler {
 		}
 		stream, isStream := streams[path]
 		if r.Method != http.MethodPost {
-			WriteError(w, Errorf(InvalidArgument, "a call is made with POST"))
+			writeErrorBy(w, Errorf(InvalidArgument, "a call is made with POST"), answerTimeout)
 			return
 		}
 		facts := &Facts{}
@@ -616,7 +634,7 @@ func Handler(services ...Service) http.Handler {
 			if admit := admits[path]; admit != nil {
 				release, err := admit(withScope(r.Context(), scope))
 				if err != nil {
-					WriteError(w, err)
+					writeErrorBy(w, err, cmp.Or(timeouts[path], answerTimeout))
 					return
 				}
 				defer release()
@@ -650,22 +668,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.serve(w,
 // endpoint's IOTimeout.
 func serveTyped(call func(context.Context, []byte) (any, error), timeout time.Duration, w http.ResponseWriter, r *http.Request, scope RealmPath, facts *Facts) {
 	rc := http.NewResponseController(w)
-	// bounded runs a read or a write with a deadline of timeout. The deadline
-	// goes after it: the server watches the connection while the call runs.
-	bounded := func(set func(time.Time) error, f func()) {
-		if timeout > 0 {
-			set(time.Now().Add(timeout))
-			defer set(time.Time{})
-		}
-		f()
-	}
+	fail := func(err error) { writeErrorBy(w, err, cmp.Or(timeout, answerTimeout)) }
 	var body []byte
 	var err error
-	bounded(rc.SetReadDeadline, func() {
+	bounded(timeout, rc.SetReadDeadline, func() {
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	})
 	if err != nil {
-		WriteError(w, Errorf(InvalidArgument, "the body cannot be read"))
+		fail(Errorf(InvalidArgument, "the body cannot be read"))
 		return
 	}
 	// JSON's own whitespace, and not Unicode's: a body of U+00A0 is
@@ -674,7 +684,7 @@ func serveTyped(call func(context.Context, []byte) (any, error), timeout time.Du
 		body = []byte("{}")
 	}
 	if err := checkBody(body, nil); err != nil {
-		WriteError(w, err)
+		fail(err)
 		return
 	}
 	ctx := withFacts(withScope(r.Context(), scope), facts)
@@ -683,20 +693,42 @@ func serveTyped(call func(context.Context, []byte) (any, error), timeout time.Du
 	}
 	out, err := call(ctx, body)
 	if err != nil {
-		WriteError(w, err)
+		fail(err)
 		return
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
-		WriteError(w, err)
+		fail(err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	bounded(rc.SetWriteDeadline, func() {
+	bounded(timeout, rc.SetWriteDeadline, func() {
 		w.Write(append(encoded, '\n'))
 		if timeout > 0 {
 			rc.Flush()
 		}
+	})
+}
+
+// bounded runs a read or a write with a deadline of timeout, when timeout is
+// above 0. The deadline goes after it: the server watches the connection while
+// the call runs.
+func bounded(timeout time.Duration, set func(time.Time) error, f func()) {
+	if timeout > 0 {
+		set(time.Now().Add(timeout))
+		defer set(time.Time{})
+	}
+	f()
+}
+
+// writeErrorBy is WriteError with timeout for the answer to reach the caller.
+// It flushes within that bound: HTTP/2 holds a small answer until the handler
+// returns, and no deadline ends that write.
+func writeErrorBy(w http.ResponseWriter, err error, timeout time.Duration) {
+	rc := http.NewResponseController(w)
+	bounded(timeout, rc.SetWriteDeadline, func() {
+		WriteError(w, err)
+		rc.Flush()
 	})
 }
 
@@ -771,7 +803,7 @@ func (s *streamWriter) WriteHeader(status int) {
 		s.wrote, s.refused = true, true
 		s.answered.Store(true)
 		clear(s.w.Header())
-		WriteError(s.w, Errorf(Internal, "the service failed"))
+		writeErrorBy(s.w, Errorf(Internal, "the service failed"), answerTimeout)
 		return
 	case status >= 100 && status < 200:
 		return

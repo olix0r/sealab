@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
@@ -59,16 +59,13 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 			io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","code":400,"status":"INVALID_ARGUMENT","message":"a stand-in"}}`)
 		}
 	})
-	// A unix socket's path holds 107 bytes, and the image's user is another
-	// than the test's, so the directory and the socket are open.
-	dir, err := os.MkdirTemp("", "rm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	// The image's user is another than the test's, so the directory and the
+	// socket are open. A socket keeps its server under its new name.
+	l := connecttest.New(t)
+	l.Realm(handler)
+	dir = filepath.Dir(l.Socket)
 	sock := filepath.Join(dir, "sealab.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
+	if err := os.Rename(l.Socket, sock); err != nil {
 		t.Fatal(err)
 	}
 	for path, mode := range map[string]os.FileMode{dir: 0o755, sock: 0o666} {
@@ -76,9 +73,6 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 			t.Fatal(err)
 		}
 	}
-	srv := &http.Server{Handler: handler}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
 	return dir, func() map[string]string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -175,5 +169,35 @@ func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
 		if !found {
 			t.Errorf("%s: no call of the kind %s holds the task; the task ended with %v:\n%s", name, kind, err, both)
 		}
+	}
+}
+
+// The stand-in takes a model call of the proxy of this tree. The test of the
+// built image needs podman, and this one does not.
+func TestTheStandInOfTheRealmTakesAModelCall(t *testing.T) {
+	curl, err := exec.LookPath("curl")
+	if err != nil {
+		t.Skip("curl is missing")
+	}
+	dir, calls := standInRealm(t)
+	addresses, err := os.MkdirTemp("", "px")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(addresses) })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	status, err := proxy.Run(ctx, proxy.Config{
+		Socket: filepath.Join(dir, "sealab.sock"),
+		Dir:    addresses,
+		Path:   curl,
+		Args: []string{"curl", "-sS", "--max-time", "30", "--unix-socket", filepath.Join(addresses, "anthropic.sock"),
+			"-d", `{"messages":"sealabtask"}`, "-H", "Content-Type: application/json", "http://sealab/v1/messages"},
+	})
+	if err != nil || status != 0 {
+		t.Fatalf("the proxy ran with status %d: %v", status, err)
+	}
+	if got := calls(); !strings.Contains(got["/model/anthropic/Messages"], "sealabtask") {
+		t.Errorf("the stand-in recorded %q", got)
 	}
 }

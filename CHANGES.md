@@ -21,8 +21,9 @@ A server of the host is in no realm and sends no span, so the views and `Usage` 
 The telemetry service keeps the records of 65,536 connections, and a call on a connection whose record has gone counts for no caller.
 The server bounds its connections, and the Linker bounds no calls into one served name.
 A server of the package `service` ends a connection on which no call runs for 2 minutes, and a client then asks again.
-The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and 32 reads of one path and 128 of all paths, with 64 more for the root, and refuses one more with `unavailable`.
+The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and 32 reads of one path and 128 of all paths, with 64 more for the root, whose connections to a server also have places of their own, and refuses one more with `unavailable`.
 A call of `Follow` counts until it ends; a body and an answer of a read have 30 seconds, and a write of `Follow` waits at most 1 minute for its reader, as `IOTimeout` of an `Endpoint` of package `service` lets a server bound its own typed calls.
+An answer that a server of package `service` states itself, which is a description, a refusal or an error, has 30 seconds to reach its caller, or the endpoint's `IOTimeout`.
 A task that lists what its realm holds needs `/sys/service`, which a realm holds only when its maker binds it, and the first task that `sealab host install` prints binds it: `sealab realm new first --bind /sys/service --image sealab`.
 
 ### Do
