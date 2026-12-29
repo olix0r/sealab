@@ -34,7 +34,7 @@ Before you change anything:
 
 - Write down what ` + "`sealab realm show`" + ` prints, and keep the list of the installed binary: ` + "`sealab skill changes > FILE`" + `. A step back keeps the older FILE.
 - For each Do part, look at what it touches here: scripts, units, the description, realms and daemons, and ask your user before you change one.
-- Look with ` + "`sealab task list`" + ` for a ` + "`sealab task run`" + ` that somebody waits for: the restart can end it. Wait, or tell its owner.
+- Look with ` + "`sealab task list`" + ` for an earlier version's ` + "`sealab task run`" + ` without ` + "`--detach`" + `: the restart can end it. Wait, or tell its owner.
 
 ## With Nix
 

@@ -113,7 +113,7 @@ bin/sealab realm new daftpunk --bind /cider=/peers/apple/cider
 ```
 
 An ask for `/cider/Press` there reaches the server of `/peers/apple` with `/cider/Press` as the `rest` of `CONNECT`.
-Only a server that takes a `rest` serves it, such as a bridge: a server of package `service` answers `not_found`.
+Only a server that takes that `rest` serves it: a bridge hands each one to the far Linker, and a server of package `service` takes one that names an endpoint, or a path below an endpoint with `TakesRest`, and answers `not_found` to any other.
 A bind below a server limits a caller to the paths below it.
 It limits no query string, header or body, which pass as the caller wrote them.
 What those paths can do is the server's matter: lend one when you know that server.

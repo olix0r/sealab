@@ -315,3 +315,11 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		wantACommand(t, m[1])
 	}
 }
+
+// A restart ends no task but one that an earlier version attached to its call,
+// so the step that warns of a restart names that task alone.
+func TestTheUpgradeStepsSayWhichTaskARestartCanEnd(t *testing.T) {
+	if want := "an earlier version's `sealab task run` without `--detach`"; !strings.Contains(upgradeSteps, want) {
+		t.Errorf("the steps do not warn of %q:\n%s", want, upgradeSteps)
+	}
+}
