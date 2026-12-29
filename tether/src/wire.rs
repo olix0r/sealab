@@ -630,75 +630,37 @@ impl Moved {
     }
 }
 
-/// The word of the version of the records between the tether and the Linker.
-/// The two speak one version: a Linker leaves a tether of another version.
-pub const CALLS_VERSION: u32 = 1;
-
-/// The longest name of a socket of a task's calls, in bytes.
-pub const MAX_CALL_NAME: usize = 128;
+/// The version of the records between the tether and the Linker that hands it
+/// the caller of an attached task. The two speak one version.
+pub const HANDED_VERSION: u32 = 1;
 
 /// The most bytes of input in a `Caller`: more than the Linker has read past
 /// one request.
 pub const MAX_EARLY: usize = 8 * 1024;
 
-/// A record from the Linker to the tether, on a control connection of a task's
-/// calls.
+/// A record from the Linker to the tether, on the connection of a start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FromLinker {
-    /// The first record of a connection of the Linker.
+    /// The first record of a connection.
     Version { version: u32 },
-    /// The task's realm holds `name`. The listening end of its socket comes
-    /// with this record.
-    Name { name: String },
-    /// The open connection for the request `id` comes with this record.
-    Conn { id: u32 },
-    /// Each socket of a `Start` has come.
+    /// Each descriptor of a `Start` has come.
     Done,
-    /// The task's realm holds `name` no more.
-    Gone { name: String },
     /// The connection to the caller of an attached task comes with this record,
-    /// before the `Done` of a `Start`. `input` is what the Linker has read from
-    /// it: the first bytes of the frames of the caller.
+    /// before the `Done`. `input` is what the Linker has read from it: the
+    /// first bytes of the frames of the caller.
     Caller { input: Vec<u8> },
 }
 
 /// A record from the tether to the Linker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToLinker {
-    /// The task opened a connection to `name`.
-    Open { id: u32, name: String },
-    /// An open connection from before this Linker. A copy of its far end comes
-    /// with this record.
-    Have { id: u32, name: String },
-    /// The tether is at its start, and holds no socket: it asks for each.
+    /// The tether is at its start, and asks for the caller.
     Start,
-    /// A `Have` of each open connection has come before this record.
-    Kept,
-    /// The tether holds the listening end of the socket of `name`.
-    Held { name: String },
     /// The tether speaks `version`, and not the one that the Linker said.
     Version { version: u32 },
-    /// The start of an attached task failed, and the caller has each frame
-    /// that the tether queued. `said` is what those were: `Caller` in
-    /// `caller`.
+    /// The start failed, and the caller has each frame that the tether queued.
+    /// `said` is what those were: `Caller` in `caller`.
     Failed { said: u8 },
-}
-
-/// A name of a socket: parts of letters, digits, `.`, `_` and `-`, with `/`
-/// between them, none of them empty, `.` or `..`. It goes into a path.
-fn call_name(bytes: &[u8]) -> Result<String, BadRecord> {
-    let good = |part: &[u8]| {
-        !part.is_empty()
-            && part != b"."
-            && part != b".."
-            && part
-                .iter()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
-    };
-    if bytes.len() > MAX_CALL_NAME || !bytes.split(|b| *b == b'/').all(good) {
-        return Err(BadRecord);
-    }
-    String::from_utf8(bytes.to_vec()).map_err(|_| BadRecord)
 }
 
 impl FromLinker {
@@ -709,17 +671,7 @@ impl FromLinker {
                 let version = r.u32()?;
                 r.end(FromLinker::Version { version })
             }
-            2 => Ok(FromLinker::Name {
-                name: call_name(r.0)?,
-            }),
-            3 => {
-                let id = r.u32()?;
-                r.end(FromLinker::Conn { id })
-            }
             4 => r.end(FromLinker::Done),
-            5 => Ok(FromLinker::Gone {
-                name: call_name(r.0)?,
-            }),
             6 if r.0.len() <= MAX_EARLY => Ok(FromLinker::Caller {
                 input: r.0.to_vec(),
             }),
@@ -730,19 +682,11 @@ impl FromLinker {
 
 impl ToLinker {
     pub fn encode(&self) -> Vec<u8> {
-        let (kind, id, name) = match self {
-            ToLinker::Open { id, name } => (1, id, name),
-            ToLinker::Have { id, name } => (2, id, name),
-            ToLinker::Start => return vec![3],
-            ToLinker::Kept => return vec![4],
-            ToLinker::Held { name } => return [&[5], name.as_bytes()].concat(),
-            ToLinker::Version { version } => return [&[6][..], &version.to_be_bytes()].concat(),
-            ToLinker::Failed { said } => return vec![7, *said],
-        };
-        let mut out = vec![kind];
-        out.extend_from_slice(&id.to_be_bytes());
-        out.extend_from_slice(name.as_bytes());
-        out
+        match self {
+            ToLinker::Start => vec![3],
+            ToLinker::Version { version } => [&[6][..], &version.to_be_bytes()].concat(),
+            ToLinker::Failed { said } => vec![7, *said],
+        }
     }
 }
 

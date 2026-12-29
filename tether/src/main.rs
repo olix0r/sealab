@@ -13,7 +13,6 @@
 
 mod allow;
 mod caller;
-mod calls;
 mod claim;
 mod confine;
 mod decide;
@@ -21,6 +20,7 @@ mod dns;
 mod facts;
 mod flow;
 mod gate;
+mod handed;
 mod hello;
 mod island;
 mod join;

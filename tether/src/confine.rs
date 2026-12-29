@@ -27,14 +27,12 @@ pub enum Who {
     Resolver,
     /// The tether in the monitor's seat: the pid of the task and of `up`, which
     /// it may stop, and the descriptor of the directory of `--exit-dir`. The
-    /// task of an `attached` tether it may also kill. With `calls` it serves
-    /// the sockets of the task's calls.
+    /// task of an `attached` tether it may also kill.
     Seat {
         task: u32,
         up: Option<u32>,
         exit: i32,
         attached: bool,
-        calls: bool,
     },
 }
 
@@ -50,7 +48,6 @@ impl Who {
             up: Some(3),
             exit: 4,
             attached: true,
-            calls: false,
         },
     ];
 
@@ -313,22 +310,6 @@ fn keeper(stops: &[Option<u32>], kills_too: Option<u32>) -> Vec<Rule> {
     ]
 }
 
-/// What the seat needs beside `keeper` for the sockets of a task's calls: the
-/// connections of the Linker and of the task, on listening ends that the Linker
-/// made, and the descriptors that pass between the two. It makes no socket,
-/// binds none and connects none.
-fn seat_calls() -> [Rule; 6] {
-    let now = NOSIGNAL | DONTWAIT;
-    [
-        Rule::Any(libc::SYS_accept4),
-        Rule::Any(libc::SYS_recvmsg),
-        Rule::When(libc::SYS_sendmsg, vec![vec![Arg::Int(2, now)]]),
-        Rule::When(libc::SYS_recvfrom, vec![vec![Arg::Null(4)]]),
-        send_to_peer(true),
-        Rule::Any(libc::SYS_shutdown),
-    ]
-}
-
 /// The allow list of a process. `forks` adds what the build that misbehaves
 /// needs for a child of each attempt.
 pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
@@ -412,12 +393,8 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             up,
             exit,
             attached,
-            calls,
         } => {
             rules.extend(keeper(&[Some(task), up], attached.then_some(task)));
-            if calls {
-                rules.extend(seat_calls());
-            }
             let dir = exit as u32;
             rules.extend([
                 // The one file of the status, in the directory of `--exit-dir`.
@@ -731,7 +708,6 @@ pub mod tests {
             up,
             exit: dir,
             attached: false,
-            calls: false,
         };
         let act = |up, nr, args: &[u64]| action(seat(up), nr, args);
         let (term, kill) = (libc::SIGTERM as u64, libc::SIGKILL as u64);
@@ -748,7 +724,6 @@ pub mod tests {
             up: Some(up),
             exit: dir,
             attached: true,
-            calls: false,
         };
         let (of_task, of_up) = ([task, kill], [pid, kill]);
         assert_eq!(action(attached, libc::SYS_kill, &of_task), ALLOW);
@@ -788,7 +763,6 @@ pub mod tests {
                 up: None,
                 exit: std::os::fd::AsRawFd::as_raw_fd(&exits),
                 attached: false,
-                calls: false,
             };
             walls(who, &[]).unwrap();
             sys::create_at(exits.as_fd(), c".id").unwrap();
@@ -840,7 +814,6 @@ pub mod tests {
             up: None,
             exit: 4,
             attached: false,
-            calls: false,
         };
         let held = 1 << sys::CAP_KILL | 1 << sys::CAP_NET_ADMIN;
         assert_eq!(kept(seat, held), Some(sys::CAP_KILL));
@@ -848,37 +821,6 @@ pub mod tests {
         assert_eq!(kept(seat, 0), None);
         // The gate needs its own, and its start fails without it.
         assert_eq!(kept(Who::Gate, 0), Some(sys::CAP_NET_ADMIN));
-    }
-
-    #[test]
-    fn a_seat_with_calls_accepts_and_passes_descriptors_and_makes_no_socket() {
-        let seat = Who::Seat {
-            task: 100,
-            up: None,
-            exit: 4,
-            attached: false,
-            calls: true,
-        };
-        let unix = [libc::AF_UNIX as u64, libc::SOCK_STREAM as u64, 0];
-        for (nr, args) in [
-            (libc::SYS_socket, &unix[..]),
-            (libc::SYS_bind, &[]),
-            (libc::SYS_listen, &[]),
-            (libc::SYS_mkdirat, &[5]),
-            (libc::SYS_fchmod, &[]),
-            (libc::SYS_connect, &[]),
-        ] {
-            assert_eq!(action(seat, nr, args), KILL, "{}", name(nr));
-        }
-        let now = (NOSIGNAL | DONTWAIT) as u64;
-        for (nr, args) in [
-            (libc::SYS_accept4, &[][..]),
-            (libc::SYS_shutdown, &[]),
-            (libc::SYS_recvmsg, &[]),
-            (libc::SYS_sendmsg, &[5, 1, now]),
-        ] {
-            assert_eq!(action(seat, nr, args), ALLOW, "{}", name(nr));
-        }
     }
 
     #[test]

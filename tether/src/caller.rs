@@ -16,7 +16,7 @@ use crate::sys;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -194,12 +194,8 @@ impl Caller {
             self.send();
             while let Some(connection) = self.connection.as_ref().filter(|_| self.full()) {
                 let left = deadline.saturating_duration_since(Instant::now());
-                let mut fds = [libc::pollfd {
-                    fd: connection.as_raw_fd(),
-                    events: libc::POLLOUT,
-                    revents: 0,
-                }];
-                if left.is_zero() || sys::wait_all(&mut fds, Some(left)).is_err() {
+                let fds = [(Some(connection.as_fd()), libc::POLLOUT)];
+                if left.is_zero() || sys::wait(fds, Some(left)).is_err() {
                     break;
                 }
                 self.send();

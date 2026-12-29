@@ -38,94 +38,11 @@ fn check(ret: c_int) -> io::Result<c_int> {
     }
 }
 
-/// A unix socket of `kind`, `SOCK_STREAM` or `SOCK_SEQPACKET`, that listens at
-/// `path`, and does not wait at an `accept`. The mode of the socket's file is
-/// 0666 less the umask.
-pub fn listen_unix(path: &std::path::Path, kind: c_int) -> io::Result<OwnedFd> {
-    let socket = socket2::Socket::new(
-        socket2::Domain::UNIX,
-        socket2::Type::from(kind | libc::SOCK_NONBLOCK),
-        None,
-    )?;
-    // SAFETY: the call takes integers alone.
-    check(unsafe { libc::fchmod(socket.as_raw_fd(), 0o666) })?;
-    socket.bind(&socket2::SockAddr::unix(path)?)?;
-    socket.listen(64)?;
-    Ok(socket.into())
-}
-
 /// A unix socket of `kind` that is connected to the listener at `path`.
 pub fn connect_unix(path: &std::path::Path, kind: c_int) -> io::Result<OwnedFd> {
     let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::from(kind), None)?;
     socket.connect(&socket2::SockAddr::unix(path)?)?;
     Ok(socket.into())
-}
-
-/// The next connection of a listener, or `None` when none waits.
-pub fn accept(listener: BorrowedFd<'_>) -> io::Result<Option<OwnedFd>> {
-    // SAFETY: the kernel writes no address: both pointers are null.
-    let fd = unsafe {
-        libc::accept4(
-            listener.as_raw_fd(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            libc::SOCK_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        let error = io::Error::last_os_error();
-        return match error.kind() {
-            io::ErrorKind::WouldBlock
-            | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::Interrupted => Ok(None),
-            _ => Err(error),
-        };
-    }
-    // SAFETY: `fd` is a new descriptor that nothing else owns.
-    Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
-}
-
-/// Writes what of `bytes` the stream takes now.
-pub fn send_now(sock: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<usize> {
-    // SAFETY: the kernel reads `bytes.len()` bytes of `bytes`.
-    let sent = unsafe {
-        libc::send(
-            sock.as_raw_fd(),
-            bytes.as_ptr().cast(),
-            bytes.len(),
-            libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
-        )
-    };
-    usize::try_from(sent).map_err(|_| io::Error::last_os_error())
-}
-
-/// `recv` of one record that waits now, with its descriptors.
-pub fn recv_record_now(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
-    let got = receive(sock, buf, libc::MSG_DONTWAIT)?;
-    if got.flags & libc::MSG_TRUNC != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a record is longer than any record",
-        ));
-    }
-    Ok((got.len, got.passed))
-}
-
-/// Ends one direction of a connection, for each holder of its socket.
-pub fn shutdown(sock: BorrowedFd<'_>, how: c_int) {
-    // SAFETY: the call takes integers alone. A socket that has no peer any more
-    // has no direction left to end.
-    let _ = unsafe { libc::shutdown(sock.as_raw_fd(), how) };
-}
-
-/// Sends one record with `sendmsg` that does not wait, and with it each
-/// descriptor of `pass`.
-pub fn send_now_with(
-    sock: BorrowedFd<'_>,
-    bytes: &[u8],
-    pass: &[BorrowedFd<'_>],
-) -> io::Result<()> {
-    send_flags(sock, bytes, pass, libc::MSG_DONTWAIT)
 }
 
 /// The most descriptors that one record carries: the two sockets of an opening.
@@ -136,15 +53,6 @@ pub const SEND: c_int = libc::MSG_NOSIGNAL;
 
 /// Sends one record with `sendmsg`, and with it each descriptor of `pass`.
 pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: &[BorrowedFd<'_>]) -> io::Result<()> {
-    send_flags(sock, bytes, pass, 0)
-}
-
-fn send_flags(
-    sock: BorrowedFd<'_>,
-    bytes: &[u8],
-    pass: &[BorrowedFd<'_>],
-    flags: c_int,
-) -> io::Result<()> {
     if pass.len() > MAX_PASSED {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -180,7 +88,7 @@ fn send_flags(
     loop {
         // SAFETY: `msg` points at `iov` and `control`, which live to the end of
         // this function, and `iov` points at `bytes`. The kernel reads them only.
-        let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, SEND | flags) };
+        let sent = unsafe { libc::sendmsg(sock.as_raw_fd(), &msg, SEND) };
         if sent < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -986,23 +894,6 @@ pub fn wait_readable<const N: usize>(
 ) -> io::Result<[bool; N]> {
     let seen = wait(fds.map(|fd| (fd, libc::POLLIN)), limit)?;
     Ok(seen.map(|events| events != 0))
-}
-
-/// `poll` over any count of descriptors, for `limit` at most, or with no bound.
-/// It writes the events of each into its `revents`.
-pub fn wait_all(fds: &mut [libc::pollfd], limit: Option<Duration>) -> io::Result<()> {
-    let limit = limit.map_or(-1, |limit| {
-        limit.as_nanos().div_ceil(1_000_000).min(c_int::MAX as u128) as c_int
-    });
-    // SAFETY: the kernel reads and writes `fds.len()` entries of `fds`.
-    if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, limit) } < 0 {
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-        fds.iter_mut().for_each(|fd| fd.revents = 0);
-    }
-    Ok(())
 }
 
 /// `poll` over these descriptors, each with the events that it asks for, for

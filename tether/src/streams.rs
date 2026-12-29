@@ -8,12 +8,11 @@
 #![forbid(unsafe_code)]
 
 use crate::caller::{self, Caller};
-use crate::calls::Calls;
 use crate::log::{self, Tail, CHUNK};
 use crate::{seat, sys};
 use std::fs::{self, File};
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::ExitStatus;
@@ -96,8 +95,6 @@ pub struct Streams {
     pub words: Option<Vec<u8>>,
     /// Takes each byte of both pipes after its file, for an attached task.
     pub caller: Option<Caller>,
-    /// The sockets of the task's calls, and their connections.
-    pub calls: Option<Calls>,
     signals: File,
     /// A SIGTERM has come.
     pub stop: bool,
@@ -135,7 +132,6 @@ impl Streams {
             facts: None,
             words: None,
             caller: None,
-            calls: None,
             signals: File::from(signals),
             stop: false,
             chunk: vec![0; CHUNK],
@@ -160,37 +156,17 @@ impl Streams {
         fn read(pipe: Option<BorrowedFd<'_>>) -> (Option<BorrowedFd<'_>>, i16) {
             (pipe, libc::POLLIN)
         }
-        let mut fds: Vec<_> = [
+        let fds = [
             read(result.as_ref().filter(|_| !full).map(|pipe| pipe.as_fd())),
             read(log.as_ref().filter(|_| !full).map(|pipe| pipe.as_fd())),
             read(facts.as_ref().map(|pipe| pipe.as_fd())),
             read(Some(self.signals.as_fd())),
             connection,
             input,
-        ]
-        .into_iter()
-        .map(|(fd, events)| libc::pollfd {
-            // The kernel skips a negative descriptor.
-            fd: fd.map_or(-1, |fd| fd.as_raw_fd()),
-            events,
-            revents: 0,
-        })
-        .collect();
-        let mut limit = limit;
-        if let Some(calls) = &mut self.calls {
-            calls.watch(&mut fds);
-            if let Some(at) = calls.deadline() {
-                let left = at.saturating_duration_since(Instant::now());
-                limit = Some(limit.map_or(left, |limit| limit.min(left)));
-            }
-        }
-        sys::wait_all(&mut fds, limit).map_err(|error| format!("cannot wait: {error}"))?;
-        let [result, log, facts, signal] = [0, 1, 2, 3].map(|at| fds[at].revents != 0);
-        let connection = fds[4].revents;
-        if let Some(calls) = &mut self.calls {
-            calls.serve(&fds[6..]);
-            calls.expire(Instant::now());
-        }
+        ];
+        let seen = sys::wait(fds, limit).map_err(|error| format!("cannot wait: {error}"))?;
+        let [result, log, facts, signal] = [0, 1, 2, 3].map(|at| seen[at] != 0);
+        let connection = seen[4];
         if signal {
             // One `struct signalfd_siginfo`, which starts with the number.
             let mut info = [0; 128];

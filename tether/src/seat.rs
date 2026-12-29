@@ -29,8 +29,8 @@
 #![forbid(unsafe_code)]
 
 use crate::caller::Caller;
-use crate::calls;
 use crate::confine::{self, Who};
+use crate::handed;
 use crate::log::{self, Tail};
 use crate::streams::{self, Streams, PIPES_WAIT};
 use crate::{processes, sys, up};
@@ -50,9 +50,10 @@ use std::time::{Duration, Instant};
 /// believed that podman takes no monitor without it, or with a version that is
 /// too old, and reads no further. `sealab host install` asks for the other
 /// two lines: the second says that the tether connects to the caller of an
-/// attached task, and the third names the version of its calls,
-/// `CALLS_VERSION` of `wire`.
-pub const VERSION: &str = "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n";
+/// attached task, and the third that it takes a caller that the Linker hands
+/// it.
+pub const VERSION: &str =
+    "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\nhanded: SEALAB_TETHER_LINKER\n";
 
 /// The names of the variables that say what the line does not: the table of
 /// "What the seat does" in `docs/reference.md`, which a test holds to this
@@ -78,7 +79,6 @@ pub mod var {
         FACTS = "SEALAB_TETHER_FACTS";
         FACTS_KEEP = "SEALAB_TETHER_FACTS_KEEP";
         CALLER = "SEALAB_TETHER_CALLER";
-        CALLS = "SEALAB_TETHER_CALLS";
         LINKER = "SEALAB_TETHER_LINKER";
         /// What the island serves, such as the realm and the name of its task,
         /// for a reader of a process list.
@@ -325,21 +325,22 @@ struct Start {
     streams: Option<Streams>,
     /// `up`, while this process has not reaped it.
     up: Option<u32>,
-    /// The sockets of the task's calls, and their connection to the Linker.
-    calls: Option<calls::Calls>,
+    /// The Linker that handed the tether the caller.
+    linker: Option<handed::Linker>,
 }
 
-/// The Linker hands the tether the connection to the caller.
-fn handed() -> bool {
-    std::env::var_os(var::CALLER)
-        .is_some_and(|caller| Some(caller) == std::env::var_os(var::LINKER))
+/// The path of the Linker that hands the tether the connection to the caller,
+/// when one does.
+fn handed_by() -> Option<OsString> {
+    let caller = std::env::var_os(var::CALLER)?;
+    (Some(&caller) == std::env::var_os(var::LINKER).as_ref()).then_some(caller)
 }
 
 /// Connects to the caller of an attached task, and gives the task's end of the
 /// pipe of its standard input. A task with no caller is not attached, and a
 /// handed caller comes later.
 fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
-    let Some(path) = std::env::var_os(var::CALLER).filter(|_| !handed()) else {
+    let Some(path) = std::env::var_os(var::CALLER).filter(|_| handed_by().is_none()) else {
         return Ok(None);
     };
     Caller::connect(&path).map(Some).map_err(|error| {
@@ -507,18 +508,12 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         input = Some(pipe);
     }
     start.streams = Some(streams);
-    // Each socket of the task's calls is in place before the task runs, and so
-    // is a handed caller.
-    start.calls = calls::plan()?
-        .map(|plan| plan.start(handed()))
-        .transpose()?;
-    if handed() {
-        let (connection, early) = start
-            .calls
-            .as_mut()
-            .and_then(calls::Calls::take_caller)
-            .ok_or("the Linker gave no connection to the caller")?;
-        let (caller, pipe) = Caller::handed(connection, &early).map_err(step("take the caller"))?;
+    // A handed caller is in place before the task runs.
+    if let Some(path) = handed_by() {
+        let handed = handed::take(&path)?;
+        start.linker = Some(handed.linker);
+        let (caller, pipe) =
+            Caller::handed(handed.caller, &handed.early).map_err(step("take the caller"))?;
         start.streams.as_mut().expect("the streams are made").caller = Some(caller);
         input = Some(pipe);
     }
@@ -585,8 +580,8 @@ fn refuse(start: &mut Start, sync: &mut File, what: &str) {
         // What the pipes hold comes before the reason.
         let _ = streams.drain();
         let said = streams.caller.as_ref().and_then(Caller::said);
-        if let Some((calls, said)) = start.calls.as_mut().zip(said) {
-            calls.failed(said);
+        if let Some((linker, said)) = start.linker.as_ref().zip(said) {
+            linker.failed(said);
         }
         // The words of a runtime that failed. The file of standard error has
         // them, so the tether's line does not. It is believed that podman takes
@@ -629,7 +624,6 @@ fn hold(
         up,
         exit: exit_dir.as_raw_fd(),
         attached: streams.caller.is_some(),
-        calls: streams.calls.is_some(),
     };
     confine::confine(who, &[], false)?;
 
@@ -798,7 +792,6 @@ pub fn main(args: &[OsString]) -> i32 {
     };
     drop(sync);
     let mut streams = start.streams.expect("a task has streams");
-    streams.calls = start.calls;
     // Before the confinement, whose filter has no `getpid`.
     let own = std::process::id();
     hold(&line, started, &mut streams, start.up).unwrap_or_else(|what| {
@@ -860,8 +853,8 @@ mod tests {
     }
 
     #[test]
-    fn the_version_names_the_version_of_the_calls() {
-        let line = format!("calls: {}", crate::wire::CALLS_VERSION);
+    fn the_version_names_the_variable_of_a_handed_caller() {
+        let line = format!("handed: {}", var::LINKER);
         assert!(VERSION.lines().any(|l| l == line), "{VERSION:?}");
     }
 
