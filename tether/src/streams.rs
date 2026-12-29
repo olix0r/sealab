@@ -218,12 +218,38 @@ impl Streams {
     /// Takes what the pipes hold now, and waits for no end of theirs. It drops
     /// the connection of a caller first: a full receiver would hold the pipes.
     /// A handed connection gets what is queued before, within `PIPES_WAIT`.
+    /// A served one stays and gets what the pipes hold, unless its receiver is
+    /// still behind after `PIPES_WAIT`.
     pub fn drain(&mut self) -> Result<(), String> {
-        if let Some(caller) = &mut self.caller {
+        if let Some(caller) = self.caller.as_mut().filter(|caller| !caller.is_served()) {
             caller.close(PIPES_WAIT);
         }
-        let deadline = Instant::now() + PIPES_WAIT;
-        while self.pass(Some(Duration::ZERO))? && Instant::now() < deadline {}
+        let mut deadline = Instant::now() + PIPES_WAIT;
+        loop {
+            // A pass that starts full reads neither pipe of the task, so its
+            // `false` does not say that they are empty, also when it leaves
+            // room.
+            let full = self.full();
+            // A full receiver gets the time that is left.
+            let limit = match full {
+                true => deadline.saturating_duration_since(Instant::now()),
+                false => Duration::ZERO,
+            };
+            let more = self.pass(Some(limit))?;
+            if Instant::now() >= deadline {
+                if !self.full() {
+                    if !full {
+                        break;
+                    }
+                    continue;
+                }
+                // What the pipes hold then goes to the files alone.
+                self.caller.iter_mut().for_each(Caller::drop_connection);
+                deadline = Instant::now() + PIPES_WAIT;
+            } else if !more && !full && !self.full() {
+                break;
+            }
+        }
         Ok(())
     }
 

@@ -14,6 +14,11 @@
 //! connection on the connection of its start, and the tether also sends the
 //! task's status there.
 //!
+//! With `SEALAB_TETHER_SERVE` the task is attached too, and the other two
+//! variables count for nothing. The variable holds the number of a listening
+//! socket that the tether inherits, and `serve` takes the client's connection
+//! from the delivery on it.
+//!
 //! It keeps the two files as `streams` says. A status of the
 //! tether is the task's status, or 1 for a start that failed, or 2 for a line
 //! that it cannot read. A fault while the task runs is a SIGKILL to itself.
@@ -31,12 +36,12 @@
 use crate::caller::Caller;
 use crate::confine::{self, Who};
 use crate::handed;
-use crate::log::{self, Tail};
+use crate::log::{self, Tail, CHUNK};
 use crate::streams::{self, Streams, PIPES_WAIT};
-use crate::{processes, sys, up};
+use crate::{processes, serve, sys, up};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, PipeReader, Read, Write};
+use std::io::{self, PipeReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
@@ -80,6 +85,9 @@ pub mod var {
         FACTS_KEEP = "SEALAB_TETHER_FACTS_KEEP";
         CALLER = "SEALAB_TETHER_CALLER";
         LINKER = "SEALAB_TETHER_LINKER";
+        SERVE = "SEALAB_TETHER_SERVE";
+        /// The id of a served task, which the tether gives in `ACCEPT`.
+        TASK = "SEALAB_TETHER_TASK";
         /// What the island serves, such as the realm and the name of its task,
         /// for a reader of a process list.
         FOR = "SEALAB_TETHER_FOR";
@@ -235,6 +243,48 @@ fn pipes() -> Result<(OwnedFd, OwnedFd), String> {
     Ok((ready_fd, sync_fd))
 }
 
+/// Takes the listening socket of a served task, when `SEALAB_TETHER_SERVE`
+/// names one. `taken` holds the descriptors that have an owner.
+fn listener(taken: [RawFd; 2]) -> Result<Option<OwnedFd>, String> {
+    let name = var::SERVE;
+    if std::env::var_os(name).is_none() {
+        return Ok(None);
+    }
+    let number = pipe_number(name)?;
+    if taken.contains(&number) {
+        return Err(format!("{name} holds the descriptor {number} of a pipe"));
+    }
+    sys::inherited(number)
+        .map(Some)
+        .map_err(|error| format!("{name} is {number}: {error}"))
+}
+
+/// The id of a served task, in the form that the protocol takes.
+fn task_id() -> Result<String, String> {
+    let id = variable(var::TASK)?;
+    let id = id.to_str().filter(|id| {
+        (1..=32).contains(&id.len())
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    });
+    id.map(str::to_string)
+        .ok_or_else(|| format!("{} holds no id of a task", var::TASK))
+}
+
+/// The last bytes of the file of standard error, one frame of them at most.
+fn log_end() -> Vec<u8> {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut file = File::open(std::env::var_os(var::STDERR).unwrap_or_default())?;
+        let size = file.metadata()?.len();
+        file.seek(SeekFrom::Start(size.saturating_sub(CHUNK as u64)))?;
+        let mut bytes = Vec::new();
+        file.take(CHUNK as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().unwrap_or_default()
+}
+
 /// The line `ready` in the bytes of `up`, however the reads cut it.
 #[derive(Default)]
 struct Ready {
@@ -327,6 +377,8 @@ struct Start {
     up: Option<u32>,
     /// The Linker that handed the tether the caller.
     linker: Option<handed::Linker>,
+    /// The listening socket of a served task, until its delivery.
+    serve: Option<OwnedFd>,
 }
 
 /// The path of the Linker that hands the tether the connection to the caller,
@@ -503,17 +555,27 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
     )
     .map_err(step("make the two streams"))?;
     let mut input = None;
-    if let Some((caller, pipe)) = attach()? {
+    let serving = start.serve.is_some();
+    let attached = if serving { None } else { attach()? };
+    if let Some((caller, pipe)) = attached {
         streams.caller = Some(caller);
         input = Some(pipe);
     }
     start.streams = Some(streams);
     // A handed caller is in place before the task runs.
-    if let Some(path) = handed_by() {
+    if let Some(path) = handed_by().filter(|_| !serving) {
         let handed = handed::take(&path)?;
         start.linker = Some(handed.linker);
         let (caller, pipe) =
             Caller::handed(handed.caller, &handed.early).map_err(step("take the caller"))?;
+        start.streams.as_mut().expect("the streams are made").caller = Some(caller);
+        input = Some(pipe);
+    }
+    // So is a served client, before the runtime: each failure from here
+    // reaches it as frames.
+    if let Some(listener) = start.serve.take() {
+        let (client, early) = serve::take(listener, &task_id()?)?;
+        let (caller, pipe) = Caller::served(client, &early).map_err(step("take the client"))?;
         start.streams.as_mut().expect("the streams are made").caller = Some(caller);
         input = Some(pipe);
     }
@@ -570,6 +632,7 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         format!("cannot tell systemd at \"{socket}\": {error}")
     })?;
     writeln!(sync, "{}", serde_json::json!({ "data": task })).map_err(step("tell podman"))?;
+    streams.caller.iter_mut().for_each(Caller::started);
     Ok(Started { task, exit_dir })
 }
 
@@ -593,6 +656,11 @@ fn refuse(start: &mut Start, sync: &mut File, what: &str) {
         }
     }
     say(what);
+    // Only the tether writes to a served client. The log has its line now.
+    let caller = start.streams.as_mut().and_then(|s| s.caller.as_mut());
+    if let Some(caller) = caller.filter(|caller| caller.is_served()) {
+        caller.fail_start(&log_end(), PIPES_WAIT);
+    }
     let _ = writeln!(
         sync,
         "{}",
@@ -770,6 +838,8 @@ pub fn main(args: &[OsString]) -> i32 {
     // Each argument is read, and no thread runs yet.
     processes::show_row(None);
     let (ready, sync) = pipes().unwrap_or_else(|what| fail(&what));
+    let numbers = [ready.as_raw_fd(), sync.as_raw_fd()];
+    let serve = listener(numbers).unwrap_or_else(|what| fail(&what));
     let mut sync = File::from(sync);
     // podman sends one byte when it has placed this process. Then the first
     // process ends, and the one that stays goes on.
@@ -782,7 +852,10 @@ pub fn main(args: &[OsString]) -> i32 {
         return 1;
     }
 
-    let mut start = Start::default();
+    let mut start = Start {
+        serve,
+        ..Start::default()
+    };
     let started = match begin(&line, &mut start, &mut sync) {
         Ok(started) => started,
         Err(what) => {
@@ -796,6 +869,10 @@ pub fn main(args: &[OsString]) -> i32 {
     let own = std::process::id();
     hold(&line, started, &mut streams, start.up).unwrap_or_else(|what| {
         say(&what);
+        let caller = streams.caller.as_mut();
+        if let Some(caller) = caller.filter(|caller| caller.is_served()) {
+            caller.fault(&what, PIPES_WAIT);
+        }
         sys::kill(own, sys::SIGKILL);
         // The signal has ended the process before this.
         std::process::abort()

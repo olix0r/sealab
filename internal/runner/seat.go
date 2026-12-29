@@ -53,6 +53,11 @@ const (
 	// linkerVariable gives it the socket at which the Linker hands over the
 	// caller's connection.
 	linkerVariable = "SEALAB_TETHER_LINKER="
+	// serveVariable gives sealab-tether the number of the descriptor of the
+	// listening socket of a task's connection, and taskVariable the id of that
+	// task.
+	serveVariable = "SEALAB_TETHER_SERVE="
+	taskVariable  = "SEALAB_TETHER_TASK="
 )
 
 // notifyScript is the script of the shell that stands before podman on the
