@@ -10,7 +10,7 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
-## 2026-12-29: an older telemetry service counts no call of a server that reads the first line
+## 2026-12-29: an older telemetry service counts no call that goes by the tether
 
 ### New
 
@@ -19,9 +19,9 @@ It reads that once, at its start or when the service first answers.
 
 ### Do
 
-Build and restart the telemetry service with this version.
-With an older one and calls on, no `Usage` counts a call of a server that reads the first line, and no view lists it among the calls of its service.
-On a host where you installed the telemetry service by hand, build its image and restart `sealab-svc-sealab.telemetry.write` (`docs/reference/telemetry.md`, "The image and the unit").
+`sealab host install` of a release loads the telemetry image of the version and restarts the telemetry service itself, so an install from the files of a release needs no step.
+A telemetry service that you built from the source, that runs from a unit of your own, or that an install with `--no-telemetry` left alone, must be of this version: build its image and restart `sealab-svc-sealab.telemetry.write` (`docs/reference/telemetry.md`, "The image and the unit").
+With an older one and calls on, no `Usage` counts a call that goes by the tether to a server, and no view lists it among the calls of its service; a call that the Linker relays is counted as before.
 
 ## 2026-12-28: the bytes of `task run` pass no Linker
 
