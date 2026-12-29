@@ -26,10 +26,9 @@ import (
 //
 // In JSON it is an object from the left side to the right, such as
 // {"/model/anthropic":"/team.anthropic","/bsky":"./svc/bsky"}, or a list of
-// paths, which binds each under itself. A side may be written as a name, such
-// as anthropic for /anthropic, and a right side REALM/.../NAME is
-// ./REALM/.../NAME. A list that names a left side twice is refused, because a
-// left side of the realm appears once. It encodes as an object of paths.
+// paths, which binds each under itself. A client gives each side as a path. A
+// list that names a left side twice is refused, because a left side of the
+// realm appears once. It encodes as an object of paths.
 type boundNames map[string]string
 
 var errNamesForm = errors.New("bind is a list of paths or an object of paths")
@@ -72,21 +71,21 @@ func noPath(to string) bool {
 	return strings.Contains(to, "/") && !validKey(strings.TrimPrefix(to, localPrefix))
 }
 
-// keyOf returns the key of the left side as a client writes it. A name of
-// today stays the name: boundNames.read reads it as its path.
+// keyOf returns the key of the left side as a client or a record writes it. A
+// name of today stays the name: boundNames.read reads it as its path.
 func keyOf(left string) string {
 	if rest, ok := strings.CutPrefix(left, "/"); ok && validKey(rest) {
 		return rest
 	}
-	// A left side with no "/" first is a name, the form from before.
+	// A left side with no "/" first is a name, the form of a record.
 	if strings.Contains(left, "/") || !validService(left) {
 		return noKey + left
 	}
 	return left
 }
 
-// sideOf returns the value of the right side as a client writes it. One that
-// is no path keeps a form that noPath refuses.
+// sideOf returns the value of the right side as a client or a record writes
+// it. One that is no path keeps a form that noPath refuses.
 func sideOf(right string) string {
 	if rest, ok := strings.CutPrefix(right, "/"); ok {
 		if validKey(rest) {
@@ -253,10 +252,37 @@ func (b boundNames) checkCount(others int) error {
 	return nil
 }
 
-// UnmarshalJSON reads an object of paths or a list of paths. It reads null as
-// no bind, as encoding/json does for a map: the record of a task holds it,
-// and the schema refuses it in a body.
+// UnmarshalJSON reads the binds that a client gives: an object of paths or a
+// list of paths. A side that is a name is refused with the path to write.
 func (b *boundNames) UnmarshalJSON(data []byte) error {
+	return b.unmarshal(data, func(side string, right bool) error {
+		if write, ok := paths.NameForm(side, right); ok {
+			return errNameForm(side, write)
+		}
+		return nil
+	})
+}
+
+// errNameForm refuses a side of a bind that a client gives as a name.
+func errNameForm(side, write string) error {
+	return fmt.Errorf("bind gives %q, which is a name: write the path %s", side, write)
+}
+
+// recordNames are the boundNames of a record, which can hold the name form: a
+// side as a name, such as anthropic for /anthropic, and a right side
+// REALM/.../NAME for ./REALM/.../NAME. Do not read a record as a client's
+// input: a realm with such a record would not restore.
+type recordNames boundNames
+
+// UnmarshalJSON reads what boundNames reads, and the name form.
+func (n *recordNames) UnmarshalJSON(data []byte) error {
+	return (*boundNames)(n).unmarshal(data, func(string, bool) error { return nil })
+}
+
+// unmarshal reads an object of paths or a list of paths, and each side that
+// check accepts. It reads null as no bind, as encoding/json does for a map:
+// the record of a task holds it, and the schema refuses it in a body.
+func (b *boundNames) unmarshal(data []byte, check func(side string, right bool) error) error {
 	data = bytes.TrimSpace(data)
 	var given map[string]string
 	switch {
@@ -270,6 +296,9 @@ func (b *boundNames) UnmarshalJSON(data []byte) error {
 		}
 		out := make(boundNames, len(names))
 		for _, name := range names {
+			if err := check(name, false); err != nil {
+				return err
+			}
 			key := keyOf(name)
 			if _, twice := out[key]; twice {
 				return fmt.Errorf("services names %q twice", name)
@@ -289,7 +318,14 @@ func (b *boundNames) UnmarshalJSON(data []byte) error {
 			return errNamesForm
 		}
 		out := make(boundNames, len(given))
-		for left, right := range given {
+		for _, left := range slices.Sorted(maps.Keys(given)) {
+			right := given[left]
+			if err := check(left, false); err != nil {
+				return err
+			}
+			if err := check(right, true); err != nil {
+				return err
+			}
 			key := keyOf(left)
 			if _, twice := out[key]; twice {
 				return fmt.Errorf("services names %q twice", left)
@@ -383,7 +419,7 @@ func (b boundNames) checkInward(what string) error {
 	for _, name := range b.names() {
 		target, local := strings.CutPrefix(b[name], localPrefix)
 		if _, _, ok := splitTarget(target); !ok || !local {
-			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/.../NAME2, a path of at most %d parts", name, target, what, maxPathParts)
+			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes /PATH=./REALM/.../NAME2, a path of at most %d parts", name, target, what, maxPathParts)
 		}
 		if !validKey(name) {
 			return errNoPath(strings.TrimPrefix(name, noKey))

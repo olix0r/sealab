@@ -53,7 +53,7 @@ A realm without the volume and the four variables builds from the image's own mo
 An agent in a realm that holds those services, images and volumes makes the driver's realm below itself, and lends its own volumes, with a directory of its records that it makes first:
 
     mkdir -p /vol/trace/track
-    sealab realm new track --bind git --bind /model/anthropic --bind /sys/realm --bind /sys/task \
+    sealab realm new track --bind /git --bind /model/anthropic --bind /sys/realm --bind /sys/task \
       --image agent --image work --image base \
       --volume src:src --volume trace/track:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
       --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \

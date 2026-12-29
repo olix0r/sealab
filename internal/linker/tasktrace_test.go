@@ -67,7 +67,7 @@ func newTraceRigMore(t *testing.T, realm string, got chan sent, more func(*Confi
 	}
 	g.l, g.dir = newTestLinker(t, g.fr, g.mod)
 	if realm == "" {
-		realm = `{"name":"dev","bind":["` + RealmService + `","` + TaskService + `","` + seesService + `"]}`
+		realm = `{"name":"dev","bind":["/` + RealmService + `","/` + TaskService + `","/` + seesService + `"]}`
 	}
 	newNamed(t, rootCaller(g.l), realm)
 	return g
@@ -280,7 +280,7 @@ func TestACallWithNoTraceContextIsInTheTraceOfItsTask(t *testing.T) {
 func TestTheTraceOfATaskIsTheTraceContextOfItsEnvironment(t *testing.T) {
 	const own = "00-11111111111111111111111111111111-2222222222222222-01"
 	chosen, _ := service.ParseTraceParent([]string{own})
-	g := newTraceRig(t, `{"name":"dev","bind":["`+seesService+`"],"env":{"TRACEPARENT":"`+own+`"}}`)
+	g := newTraceRig(t, `{"name":"dev","bind":["/`+seesService+`"],"env":{"TRACEPARENT":"`+own+`"}}`)
 	id, got := g.spawn(t, "00-"+clientTrace+"-"+clientSpan+"-01", `{"realm":"dev","image":"img"}`)
 	if want := g.under(t, id, chosen); got != want {
 		t.Fatalf("the task has %+v, want the trace of its realm's environment below the span of its life: %+v", got, want)
@@ -602,7 +602,7 @@ func TestTheLineAndTheSpanOfACallSayWhoChoseItsTrace(t *testing.T) {
 	g.wantBy(t, "a call of the task that it started", call(below, "Below", ""), service.TraceByMaker, pathOf(below), x.TraceID, g.spanBelow(t, below, fmt.Sprint(spawn["span_id"])))
 
 	// A realm's maker names the trace of each task of the realm.
-	newNamed(t, rootCaller(g.l), `{"name":"made","bind":["`+seesService+`"],"env":{"TRACEPARENT":"`+own+`"}}`)
+	newNamed(t, rootCaller(g.l), `{"name":"made","bind":["/`+seesService+`"],"env":{"TRACEPARENT":"`+own+`"}}`)
 	r, _ := g.spawn(t, "", `{"realm":"made","image":"img"}`)
 	g.wantBy(t, "a call of a task whose realm names a trace", call(r, "Realm", ""), service.TraceByMaker, pathOf(r), x.TraceID, g.spanBelow(t, r, x.SpanID))
 

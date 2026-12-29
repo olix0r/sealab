@@ -85,8 +85,8 @@ func wantBound(t *testing.T, socket string, max int) []*keptConn {
 // that a closed connection frees serves a new one.
 func TestEachRealmSocketBoundsItsOwnConnections(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.MaxConnections = 3 })
-	a := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
-	b := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	a := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
+	b := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 
 	open := wantBound(t, socketOf(dir, a), 3)
 

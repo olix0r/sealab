@@ -11,7 +11,7 @@ import (
 func TestUnbindTakesKeysAndSaysWhatElseChanges(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--image", "other=localhost/other:dev", "--image", "spare=localhost/spare:dev", "--tether", "/a=out tls to a.example:443")
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.task", "--image", "runs", "--image", "other", "--tether", "/a", "--bind", "/p=/sys", "--bind", "/p/q=/sys/task")
+	h.must(t, "realm", "new", "dev", "--bind", "/sealab.task", "--image", "runs", "--image", "other", "--tether", "/a", "--bind", "/p=/sys", "--bind", "/p/q=/sys/task")
 	h.must(t, "realm", "new", "two", "--image", "other", "--image", "runs")
 	out := h.must(t, "realm", "unbind", "dev", "--image", "other", "--bind", "/p/q", "--tether", "/a")
 	wantAbsent(t, "realm unbind", out, `other=localhost/other:dev`, `/a `)

@@ -43,10 +43,10 @@ func TestARealmBelowAnotherBindsOnlyWhatItsParentHoldsAndHasNoLimitOfItsOwn(t *t
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	top := newI(t, root, `{"name":"top","bind":{"anthropic":"`+serviceA+`"}}`)
+	top := newI(t, root, `{"name":"top","bind":{"/anthropic":"/`+serviceA+`"}}`)
 	// The root holds test.A, and top does not hold it under that name.
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"top/sub","bind":["`+serviceA+`"]}`), 404, "not_found")
-	newI(t, root, `{"name":"top/sub","bind":{"m":"anthropic"}}`)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"top/sub","bind":["/`+serviceA+`"]}`), 404, "not_found")
+	newI(t, root, `{"name":"top/sub","bind":{"/m":"/anthropic"}}`)
 	made := fr.made()
 	if len(made) != 2 {
 		t.Fatalf("%d Makes", len(made))
@@ -67,13 +67,13 @@ func TestTheHostRunsATaskOnlyInANamedRealm(t *testing.T) {
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Spawn", `{"image":"i"}`), 400, "invalid_argument")
-	newI(t, root, `{"name":"daftpunk","bind":{"anthropic":"`+serviceA+`"}}`)
+	newI(t, root, `{"name":"daftpunk","bind":{"/anthropic":"/`+serviceA+`"}}`)
 	id := spawnIn(t, root, `{"realm":"daftpunk","image":"i","label":"one"}`)
 	if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic"}) {
 		t.Fatalf("the task holds %v", got)
 	}
 	// A task cannot narrow or rename.
-	for _, bad := range []string{`{"realm":"daftpunk","image":"i","services":["anthropic"]}`, `{"realm":"daftpunk","image":"i","bind":["anthropic"]}`} {
+	for _, bad := range []string{`{"realm":"daftpunk","image":"i","services":["anthropic"]}`, `{"realm":"daftpunk","image":"i","bind":["/anthropic"]}`} {
 		wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Spawn", bad), 400, "invalid_argument")
 	}
 }
@@ -81,7 +81,7 @@ func TestTheHostRunsATaskOnlyInANamedRealm(t *testing.T) {
 func TestATaskInsideARealmRunsATaskWithItsOwnNames(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newI(t, root, `{"name":"work","bind":{"anthropic":"`+serviceA+`","sealab.task":"sealab.task"}}`)
+	newI(t, root, `{"name":"work","bind":{"/anthropic":"/`+serviceA+`","/sealab.task":"/sealab.task"}}`)
 	t1 := spawnIn(t, root, `{"realm":"work","image":"i"}`)
 	inside := socketCaller(socketOf(dir, t1))
 	t2 := spawnIn(t, inside, `{"image":"i"}`)
@@ -95,7 +95,7 @@ func TestATaskInsideARealmRunsATaskWithItsOwnNames(t *testing.T) {
 func TestEachServiceNeedsItsNameAndGETRootAlwaysSaysWhereTheCallerIs(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newI(t, root, `{"name":"bare","bind":{"anthropic":"`+serviceA+`"}}`)
+	newI(t, root, `{"name":"bare","bind":{"/anthropic":"/`+serviceA+`"}}`)
 	id := spawnIn(t, root, `{"realm":"bare","image":"i"}`)
 	inside := socketCaller(socketOf(dir, id))
 	for _, path := range []string{taskSvc + "/Spawn", taskSvc + "/List", realmSvc + "/New", realmSvc + "/List", realmSvc + "/Show", volumeSvc + "/List"} {
@@ -122,15 +122,15 @@ func TestBindAddsANameThatARunningTaskReachesAtItsNextCall(t *testing.T) {
 	id := spawnIn(t, root, `{"realm":"grow","image":"i"}`)
 	inside := socketCaller(socketOf(dir, id))
 	wantCodeOf(t, mustCall(t, inside, "POST", "/anthropic/Call", `{}`), 404, "not_found")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"anthropic":"`+serviceA+`"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"/anthropic":"/`+serviceA+`"}}`)
 	if a := mustCall(t, inside, "POST", "/anthropic/Call", `{}`); a.status != 200 || !strings.Contains(string(a.body), "/"+serviceA+"/Call") {
 		t.Fatalf("after Bind the task's call answered %d %s", a.status, a.body)
 	}
 	// A Bind of a name to another source waits for the tasks, and a Bind of
 	// the same name to the same source changes nothing.
 	l.host.(*fakeHost).put("test.B", answering("test.B"))
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":{"anthropic":"test.B"}}`), 400, "invalid_argument")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"anthropic":"`+serviceA+`"}}`)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":{"/anthropic":"/test.B"}}`), 400, "invalid_argument")
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"/anthropic":"/`+serviceA+`"}}`)
 }
 
 func TestATasksLabelIsUniqueInItsRealmAndFreeAgainWhenItsTaskIsRemoved(t *testing.T) {

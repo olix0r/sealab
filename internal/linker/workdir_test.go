@@ -40,7 +40,7 @@ func TestEachTaskOfARealmStartsInItsWorkingDirectory(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	dev := newNamed(t, root, `{"name":"dev","bind":["sealab.task"],"workdir":"/vol/src/ws"}`)
+	dev := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"],"workdir":"/vol/src/ws"}`)
 	id := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	wantWorkdir(t, "a task of the realm", fr, "/vol/src/ws")
 	own := spawnIn(t, root, `{"realm":"dev","image":"img","workdir":"/vol/src/other"}`)
@@ -75,7 +75,7 @@ func TestARealmBelowGetsNoWorkingDirectoryFromAbove(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["sealab.realm","sealab.task"],"workdir":"/vol/src"}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task"],"workdir":"/vol/src"}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"dev","image":"img"}`)))
 	newBelow(t, task, `{"name":"bare"}`)
 	spawnIn(t, task, `{"realm":"bare","image":"img"}`)
@@ -113,7 +113,7 @@ func TestAWorkingDirectoryIsCheckedAtNewAndAtSpawn(t *testing.T) {
 	if s := fr.started(); len(s) != 0 {
 		t.Fatalf("the Runner started %+v", s)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"dev","bind":["`+serviceA+`"],"workdir":"/tmp/x"}`), http.StatusBadRequest, service.InvalidArgument)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"dev","bind":["/`+serviceA+`"],"workdir":"/tmp/x"}`), http.StatusBadRequest, service.InvalidArgument)
 	spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	wantWorkdir(t, "a task of dev after the refused Bind", fr, "/")
 }

@@ -37,7 +37,7 @@ func TestGETOfASetListsABindThatGoesOnBelowAServer(t *testing.T) {
 func moveFixture(t *testing.T) (*serveFixture, caller) {
 	t.Helper()
 	f := newServeFixture(t)
-	newNamed(t, rootCaller(f.l), `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, rootCaller(f.l), `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	f.daemonIn(t, "o/r", "q", "q")
 	return f, f.taskIn(t, "o")
@@ -98,7 +98,7 @@ func TestAMakerMovesNoBindFromUnderARealmBelow(t *testing.T) {
 	stopAll(t, root, "o")
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"o","bind":{"/b":"./r"}}`)
 	newNamed(t, root, `{"name":"o/k","bind":["/b/q"]}`)
-	moved := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{"sealab.realm":"sealab.realm","sealab.task":"sealab.task","/b":"./r/x"}}`)
+	moved := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task","/b":"./r/x"}}`)
 	wantCodeOf(t, moved, http.StatusBadRequest, "invalid_argument")
 	if want := "the realm o/k below would lose what it holds through the realm above: its name /b/q is bound to /b/q, which its source does not hold"; messageOf(moved) != want {
 		t.Errorf("the refusal says %q, want %q", messageOf(moved), want)
@@ -127,7 +127,7 @@ func TestTheRootMovesABindThatARealmHolds(t *testing.T) {
 func TestARefusalNamesALocalPathThatStartsAboveTheReader(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/k", "o/k/j")
 	f.daemonIn(t, "o/r", "q", "q")
 	f.daemonIn(t, "o/k/j", "s", "s")
@@ -238,7 +238,7 @@ func TestABindMakesNoServerAboveALongerBindOfARealmBelow(t *testing.T) {
 		own bool
 	}{
 		"an own Bind":      {`{"bind":` + set + `}`, `{"exact":true,"bind":` + server + `}`, "o/k", `{"/v":"/b","/v/y":"./z/w"}`, true},
-		"a maker's Bind":   {`{"realm":"o","bind":` + set + `}`, `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{"sealab.realm":"sealab.realm","sealab.task":"sealab.task","/b":"./r/q"}}`, "o/k", `{"/v":"/b","/v/y":"./z/w"}`, false},
+		"a maker's Bind":   {`{"realm":"o","bind":` + set + `}`, `{"realm":"o","exact":true,"images":{"img":"img"},"bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task","/b":"./r/q"}}`, "o/k", `{"/v":"/b","/v/y":"./z/w"}`, false},
 		"the root":         {`{"bind":{"/b":"./o/r"}}`, `{"exact":true,"images":{"img":"localhost/img"},"bind":{"/b":"./o/r/q"}}`, "h", `{"/v":"/b","/v/y":"./o/z/w"}`, false},
 		"a given path":     {`{"bind":{"/b":"./r","/c":"./z"}}`, `{"exact":true,"bind":{"/b":"./r/q","/c":"./z"}}`, "o/k", `{"/v":"/b","/v/y":"/c/w"}`, true},
 		"two realms below": {`{"bind":` + set + `}`, `{"exact":true,"bind":` + server + `}`, "o/k/j", `{"/v":"/b","/v/y":"./z/w"}`, true},

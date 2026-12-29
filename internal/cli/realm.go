@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
-	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 )
@@ -280,7 +279,7 @@ func (c *client) printRealms(names []string, sep string, call realmCall) error {
 }
 
 // binds reads the values of flag, each LEFT=SOURCE, or LEFT for LEFT=LEFT. noun
-// is what a left side is: a name, for --bind and --tether, or a word, for
+// is what a left side is: a path, for --bind and --tether, or a word, for
 // --image, --network and --device.
 func binds(flag, noun string, values []string) (map[string]string, error) {
 	out := map[string]string{}
@@ -362,7 +361,7 @@ func realmNew(c *client, a *args) error {
 	case len(a.pos) == 0:
 		return usagef("\"sealab realm new\" needs NAME")
 	case len(a.pos) > 1 && strings.Contains(a.pos[1], "="):
-		return usagef("%q is no argument of \"sealab realm new\"; use --bind NAME=SOURCE for a service or --image WORD=SOURCE for an image", a.pos[1])
+		return usagef("%q is no argument of \"sealab realm new\"; use --bind PATH=SOURCE for a service or --image WORD=SOURCE for an image", a.pos[1])
 	case len(a.pos) > 1:
 		return usagef("\"sealab realm new\" takes one NAME, and %q is a second", a.pos[1])
 	}
@@ -386,7 +385,7 @@ func realmNew(c *client, a *args) error {
 	case isCode(err, "not_found"):
 		return c.whyNotFound(err, name, m.Bind)
 	case err != nil:
-		return saysPath(err, m.Bind)
+		return err
 	}
 	return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, false, nil) })
 }
@@ -418,7 +417,7 @@ func (m members) empty() bool {
 func parseMembers(a *args) (members, error) {
 	var m members
 	var err error
-	if m.Bind, err = binds("bind", "name", a.multi["bind"]); err != nil {
+	if m.Bind, err = binds("bind", "path", a.multi["bind"]); err != nil {
 		return m, err
 	}
 	if m.Images, err = binds("image", "word", a.multi["image"]); err != nil {
@@ -430,7 +429,7 @@ func parseMembers(a *args) (members, error) {
 	if m.Devices, err = binds("device", "word", a.multi["device"]); err != nil {
 		return m, err
 	}
-	if m.Tethers, err = binds("tether", "name", a.multi["tether"]); err != nil {
+	if m.Tethers, err = binds("tether", "path", a.multi["tether"]); err != nil {
 		return m, err
 	}
 	if m.Env, err = envs(a.multi["env"]); err != nil {
@@ -458,21 +457,6 @@ func parseMembers(a *args) (members, error) {
 		}
 	}
 	return m, nil
-}
-
-// saysPath adds to the Linker's refusal of a name of bound that is a path but
-// for its first "/" the path to write.
-func saysPath(err error, bound map[string]string) error {
-	var e *apiError
-	if !errors.As(err, &e) || e.Code != "invalid_argument" {
-		return err
-	}
-	for _, n := range sortedNames(bound) {
-		if _, perr := paths.Parse("/" + n); perr == nil && strings.HasPrefix(e.Message, fmt.Sprintf("bind gives %q, which is not a service name:", n)) {
-			e.Message += ". Write /" + n + "."
-		}
-	}
-	return err
 }
 
 // parentOf returns PARENT of PARENT/NAME, or "".
@@ -949,7 +933,7 @@ func (c *client) bindRealm(name string, m members, exact bool) ([]byte, func(io.
 		})
 		return nil, nil, c.whyNotFound(err, name, bound)
 	case err != nil:
-		return nil, nil, saysPath(err, m.Bind)
+		return nil, nil, err
 	}
 	return answer, func(w io.Writer) error { return printRealm(w, &out, name == "", nil) }, nil
 }

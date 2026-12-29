@@ -96,7 +96,7 @@ func bindCheckFixture(t *testing.T, binds ...map[string]string) (*serveFixture, 
 	t.Helper()
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/x")
 	// A change of o waits for its daemons, so the binds come first.
 	for _, bind := range binds {
@@ -169,7 +169,7 @@ func TestAMakersBindIsRefusedBelowAServerThatItsCallLeadsTo(t *testing.T) {
 func TestABindIsTakenBesideALongerBindBelowASetThatGainedAServer(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	newNamed(t, root, `{"name":"o","bind":["sealab.realm","sealab.task"]}`)
+	newNamed(t, root, `{"name":"o","bind":["/sealab.realm","/sealab.task"]}`)
 	f.realms(t, "o/r", "o/r/z", "o/r/x")
 	f.daemonIn(t, "o", "mine", "mine")
 	f.daemonIn(t, "o/r/x", "s", "s")

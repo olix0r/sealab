@@ -25,6 +25,23 @@ type Path struct {
 // hold a dot, and has no greatest length.
 var part = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]*$`)
 
+// NameForm returns the path to write for side, a side of a bind that a client
+// gives as a name, such as a or r/s, which is no path: /a, and on the right
+// ./r/s for a name with a "/". It reports false for any other side.
+func NameForm(side string, right bool) (string, bool) {
+	if strings.HasPrefix(side, "/") || strings.HasPrefix(side, "./") {
+		return "", false
+	}
+	write := "/" + side
+	if _, err := Parse(write); err != nil {
+		return "", false
+	}
+	if right && strings.Contains(side, "/") {
+		write = "./" + side
+	}
+	return write, true
+}
+
 // Parse reads /PART/... as a given path and ./PART/... as a local one.
 func Parse(s string) (Path, error) {
 	rest, local := strings.CutPrefix(s, "./")

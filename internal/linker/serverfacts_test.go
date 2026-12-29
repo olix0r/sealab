@@ -52,8 +52,8 @@ func TestEveryWayToAServerHasItsFacts(t *testing.T) {
 	inA, inB, inC := f.wired(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"post":"a/b/inbox"}}`)
-	newNamed(t, root, `{"name":"y","bind":{"mail":"post"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/post":"./a/b/inbox"}}`)
+	newNamed(t, root, `{"name":"y","bind":{"/mail":"/post"}}`)
 	for _, way := range []struct {
 		what, name string
 		who        caller

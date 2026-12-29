@@ -60,7 +60,7 @@ func servedHostWith(t *testing.T, serve http.HandlerFunc, more ...string) (h *te
 	t.Cleanup(func() { srv.Close() })
 	// The answer of a change reads the description, and a read that fails is not
 	// repeated at once, so the socket is bound first.
-	args := []string{"realm", "new", "team/kid", "--bind", "inbox", "--image", "runs=runs"}
+	args := []string{"realm", "new", "team/kid", "--bind", "/inbox", "--image", "runs=runs"}
 	for _, name := range more {
 		args = append(args, "--bind", name)
 	}
@@ -178,7 +178,7 @@ func TestDaemonListShowsTheServedNames(t *testing.T) {
 func TestServiceCallRefusesANameThatBecameServedBetweenTheReads(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "team", "--bind", "anthropic=team.anthropic", "--image", "runs")
+	h.must(t, "realm", "new", "team", "--bind", "/anthropic=/team.anthropic", "--image", "runs")
 	shows := 0
 	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/Show") {

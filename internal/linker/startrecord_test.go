@@ -212,7 +212,7 @@ func TestATaskThatEndsAsItStartsHasItsStartAndItsLife(t *testing.T) {
 	lp.Store(l)
 	g.l = l
 	off.Store(true)
-	newNamed(t, rootCaller(l), `{"name":"dev","bind":["`+RealmService+`","`+TaskService+`","`+seesService+`"]}`)
+	newNamed(t, rootCaller(l), `{"name":"dev","bind":["/`+RealmService+`","/`+TaskService+`","/`+seesService+`"]}`)
 	off.Store(false)
 	for range 5 {
 		id, _ := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
@@ -262,7 +262,7 @@ func TestANewOfARealmLooksUpNoTelemetryService(t *testing.T) {
 	g := newTraceRigWith(t, "", make(chan sent, 64))
 	fh := g.l.host.(*fakeHost)
 	before := fh.telemetryLookups()
-	newNamed(t, rootCaller(g.l), `{"name":"more","bind":["`+RealmService+`"]}`)
+	newNamed(t, rootCaller(g.l), `{"name":"more","bind":["/`+RealmService+`"]}`)
 	if n := fh.telemetryLookups() - before; n != 0 {
 		t.Errorf("a New of a realm looked up the telemetry service %d times, want none", n)
 	}

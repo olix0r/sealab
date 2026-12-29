@@ -66,7 +66,7 @@ func TestTheRootBindsAServedNameAndKeepsItAfterARestart(t *testing.T) {
 	root := rootCaller(f.l)
 	f.bind(t, f.server, "inbox", stating("inbox", proto))
 	wantCodeOf(t, mustCall(t, root, "POST", "/inbox/Call", `{}`), http.StatusNotFound, "not_found")
-	shown := callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
+	shown := callOK(t, root, realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`)
 	if e := nameEntryOf(t, shown, "bot"); e["source"] != "svc/inbox" || e["protocol"] != proto {
 		t.Errorf("the answer of Bind gives %v for bot", e)
 	}
@@ -104,7 +104,7 @@ func TestTheRootBindsAServedNameAndKeepsItAfterARestart(t *testing.T) {
 func TestARootBindRefusesWhatAnOwnBindRefuses(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"held":"svc/other"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/held":"./svc/other"}}`)
 	for _, c := range []struct {
 		body   string
 		status int
@@ -112,14 +112,14 @@ func TestARootBindRefusesWhatAnOwnBindRefuses(t *testing.T) {
 		want   string
 	}{
 		{`{}`, http.StatusBadRequest, "invalid_argument", "no name"},
-		{`{"bind":{"x":"svc/inbox"},"cpu_max":1000}`, http.StatusBadRequest, "invalid_argument", "cpu_max"},
-		{`{"bind":{"x":"inbox"}}`, http.StatusBadRequest, "invalid_argument", "REALM/.../NAME2"},
-		{`{"bind":{"sealab.task":"svc/inbox"}}`, http.StatusConflict, "already_exists", "/sys/task, which the root holds for the system"},
-		{`{"bind":{"x":"none/inbox"}}`, http.StatusNotFound, "not_found", "no realm none below"},
-		{`{"bind":{"x":"svc/missing"}}`, http.StatusNotFound, "not_found", "no served name missing"},
-		{`{"bind":{"x":"b/inbox"}}`, http.StatusNotFound, "not_found", "no realm b below"},
-		{`{"bind":{"held":"svc/inbox"}}`, http.StatusConflict, "already_exists", "the host holds the name held"},
-		{`{"bind":{"fresh":"svc/inbox","test.B":"svc/inbox"}}`, http.StatusConflict, "already_exists", "the host holds the name test.B"},
+		{`{"bind":{"/x":"./svc/inbox"},"cpu_max":1000}`, http.StatusBadRequest, "invalid_argument", "cpu_max"},
+		{`{"bind":{"/x":"/inbox"}}`, http.StatusBadRequest, "invalid_argument", "REALM/.../NAME2"},
+		{`{"bind":{"/sealab.task":"./svc/inbox"}}`, http.StatusConflict, "already_exists", "/sys/task, which the root holds for the system"},
+		{`{"bind":{"/x":"./none/inbox"}}`, http.StatusNotFound, "not_found", "no realm none below"},
+		{`{"bind":{"/x":"./svc/missing"}}`, http.StatusNotFound, "not_found", "no served name missing"},
+		{`{"bind":{"/x":"./b/inbox"}}`, http.StatusNotFound, "not_found", "no realm b below"},
+		{`{"bind":{"/held":"./svc/inbox"}}`, http.StatusConflict, "already_exists", "the host holds the name held"},
+		{`{"bind":{"/fresh":"./svc/inbox","/test.B":"./svc/inbox"}}`, http.StatusConflict, "already_exists", "the host holds the name test.B"},
 	} {
 		a := mustCall(t, root, "POST", realmSvc+"/Bind", c.body)
 		wantCodeOf(t, a, c.status, c.code)
@@ -131,7 +131,7 @@ func TestARootBindRefusesWhatAnOwnBindRefuses(t *testing.T) {
 		t.Errorf("the record of the root holds %v", own)
 	}
 	// The Linker's own form of the name is no name that a maker lends.
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"m":"@root:held"}}`), http.StatusNotFound, "not_found")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"/m":"@root:held"}}`), http.StatusNotFound, "not_found")
 }
 
 // The root lends the name as it lends a service of the host, under itself and
@@ -140,10 +140,10 @@ func TestTheRootLendsANameThatItBound(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
 	f.bind(t, f.server, "inbox", stating("inbox", proto))
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
-	newNamed(t, root, `{"name":"x","bind":["bot","sealab.realm"]}`)
-	newNamed(t, root, `{"name":"y","bind":{"mail":"bot"}}`)
-	newNamed(t, root, `{"name":"x/z","bind":{"deep":"bot"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`)
+	newNamed(t, root, `{"name":"x","bind":["/bot","/sealab.realm"]}`)
+	newNamed(t, root, `{"name":"y","bind":{"/mail":"/bot"}}`)
+	newNamed(t, root, `{"name":"x/z","bind":{"/deep":"/bot"}}`)
 	for _, c := range []struct{ realm, name string }{{"x", "bot"}, {"y", "mail"}, {"x/z", "deep"}} {
 		if got := pathSeen(t, mustCall(t, f.taskIn(t, c.realm), "POST", "/"+c.name+"/Call", `{}`)); got != "/inbox/Call" {
 			t.Errorf("a call of %s saw the path %s", c.realm, got)
@@ -176,7 +176,7 @@ func TestAServiceOfTheHostMovesIntoARealmAndBack(t *testing.T) {
 	want("/test.B/Call")
 	f.without("test.B")
 	wantCodeOf(t, mustCall(t, task, "POST", "/test.B/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"test.B":"svc/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/test.B":"./svc/inbox"}}`)
 	want("/inbox/Call")
 	if e := readRoot(t, mustCall(t, task, "GET", "/", "")).entry(t, "test.B"); e["error"] != nil {
 		t.Errorf("GET / of the task gives %s", e)
@@ -195,8 +195,8 @@ func TestTheSpanOfACallIntoANameOfTheRootNamesItAsAServiceOfTheHost(t *testing.T
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
 	f.bind(t, f.server, "inbox", answering("inbox"))
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
-	newNamed(t, root, `{"name":"y","bind":{"mail":"bot"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`)
+	newNamed(t, root, `{"name":"y","bind":{"/mail":"/bot"}}`)
 	task := f.taskIn(t, "y")
 	mustCall(t, root, "POST", "/bot/Host", `{}`)
 	mustCall(t, task, "POST", "/mail/Task", `{}`)
@@ -246,7 +246,7 @@ func TestTheRootsBindingHoldsAgainstALaterServiceOfTheHost(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
 	f.bind(t, f.server, "inbox", answering("inbox"))
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`)
 	const line = "a service of the host has a name that the root binds"
 	mustCall(t, root, "POST", "/bot/Call", `{}`)
 	if n := strings.Count(f.log.String(), line); n != 0 {
@@ -267,7 +267,7 @@ func TestTheRootsBindingHoldsAgainstALaterServiceOfTheHost(t *testing.T) {
 	// With the binding gone and made again, a service that appears is news.
 	callOK(t, root, realmSvc+"/Bind", `{"exact":true,`+rootImages+`}`)
 	f.without("bot")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`)
 	f.host().put("bot", answering("bot"))
 	mustCall(t, root, "POST", "/bot/Call", `{}`)
 	if n := strings.Count(f.log.String(), line); n != 2 {
@@ -281,10 +281,10 @@ func TestTheRootsBindingHoldsAgainstALaterServiceOfTheHost(t *testing.T) {
 func TestAnExactRootBindTakesNamesAway(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"one":"svc/inbox","two":"svc/other"}}`)
-	newNamed(t, root, `{"name":"x","bind":["one","two"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/one":"./svc/inbox","/two":"./svc/other"}}`)
+	newNamed(t, root, `{"name":"x","bind":["/one","/two"]}`)
 	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv","realm":"svc"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"two":"svc/other"},"exact":true,`+rootImages+`}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/two":"./svc/other"},"exact":true,`+rootImages+`}`)
 	if own := rootOwn(t, f.l); len(own) != 1 || own["two"] != "svc/other" {
 		t.Errorf("the record of the root holds %v", own)
 	}
@@ -294,9 +294,9 @@ func TestAnExactRootBindTakesNamesAway(t *testing.T) {
 	}
 	wantCodeOf(t, mustCall(t, f.taskIn(t, "x"), "POST", "/one/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
 	// A new target needs a server, as a new name does.
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"two":"svc/inbox"},"exact":true}`), http.StatusNotFound, "not_found")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/two":"./svc/inbox"},"exact":true}`), http.StatusNotFound, "not_found")
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"again","realm":"svc","image":"img","args":["run"],"serve":["inbox"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"two":"svc/inbox"},"exact":true,`+rootImages+`}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/two":"./svc/inbox"},"exact":true,`+rootImages+`}`)
 	f.restart(t, nil)
 	if own := rootOwn(t, f.l); len(own) != 1 || own["two"] != "svc/inbox" {
 		t.Errorf("after a restart the record of the root holds %v", own)
@@ -311,17 +311,17 @@ func TestAnExactOwnBindTakesInwardNamesAway(t *testing.T) {
 	f.restart(t, map[string]map[string]any{f.a: {"own": map[string]string{"kept": ""}}})
 	root = rootCaller(f.l)
 	task := f.inA(t)
-	callOK(t, task, realmSvc+"/Bind", `{"bind":{"bot":"b/inbox","adm":"b/other"}}`)
+	callOK(t, task, realmSvc+"/Bind", `{"bind":{"/bot":"./b/inbox","/adm":"./b/other"}}`)
 	if e := nameEntryOf(t, callOK(t, task, realmSvc+"/Show", `{}`), "bot"); e["source"] != "b/inbox" {
 		t.Errorf("Show of the own realm gives %v for bot", e)
 	}
-	newNamed(t, root, `{"name":"a/c","bind":["adm"]}`)
+	newNamed(t, root, `{"name":"a/c","bind":["/adm"]}`)
 	a := bindOwn(t, task, `{"exact":true}`)
 	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
 	if m := messageOf(a); !strings.Contains(m, "adm") {
 		t.Errorf("the message is %q", m)
 	}
-	callOK(t, task, realmSvc+"/Bind", `{"exact":true,"bind":{"adm":"b/other"}}`)
+	callOK(t, task, realmSvc+"/Bind", `{"exact":true,"bind":{"/adm":"./b/other"}}`)
 	if own := ownOf(t, f); len(own) != 2 || own["adm"] != "b/other" || own["kept"] != "" {
 		t.Errorf("the record of a holds %v", own)
 	}
@@ -329,7 +329,7 @@ func TestAnExactOwnBindTakesInwardNamesAway(t *testing.T) {
 	if got := nameList(showOf(t, root, "a")); !slices.Contains(got, serviceA) || !slices.Contains(got, "kept") {
 		t.Errorf("a holds %v", got)
 	}
-	wantCodeOf(t, bindOwn(t, task, `{"exact":true,"bind":{"adm":"b/other","`+serviceA+`":"b/inbox"}}`), http.StatusConflict, "already_exists")
+	wantCodeOf(t, bindOwn(t, task, `{"exact":true,"bind":{"/adm":"./b/other","/`+serviceA+`":"./b/inbox"}}`), http.StatusConflict, "already_exists")
 }
 
 // The names that the root binds count with the names of the host toward the
@@ -339,10 +339,10 @@ func TestTheNamesOfTheRootCountTowardTheBound(t *testing.T) {
 	root := rootCaller(f.l)
 	bind := map[string]string{}
 	for i := range maxNames - len(readRoot(t, mustCall(t, root, "GET", "/", "")).names()) {
-		bind["m"+string(rune('a'+i/26))+string(rune('a'+i%26))] = "svc/inbox"
+		bind["/m"+string(rune('a'+i/26))+string(rune('a'+i%26))] = "./svc/inbox"
 	}
 	callOK(t, root, realmSvc+"/Bind", `{"bind":`+jsonOf(bind)+`}`)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"more":"svc/inbox"}}`), http.StatusBadRequest, "invalid_argument")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/more":"./svc/inbox"}}`), http.StatusBadRequest, "invalid_argument")
 	if n := len(rootOwn(t, f.l)); n != len(bind) {
 		t.Errorf("the record of the root holds %d names, want %d", n, len(bind))
 	}
@@ -374,16 +374,16 @@ func TestARootBindAnswersAsItsRecordSays(t *testing.T) {
 		}
 	}
 	lists.Store(0)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`), http.StatusServiceUnavailable, "unavailable")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`), http.StatusServiceUnavailable, "unavailable")
 	lists.Store(100)
 	wantCodeOf(t, mustCall(t, root, "POST", "/bot/Call", `{}`), http.StatusNotFound, "not_found")
 	noVolumes.Store(true)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/bot":"./svc/inbox"}}`)
 	noVolumes.Store(false)
 	wantLacks("volumes, which could not be listed")
 	// The Bind reads one list before its record, and the answer reads the next.
 	lists.Store(1)
-	if got := nameList(callOK(t, root, realmSvc+"/Bind", `{"bind":{"adm":"svc/other"}}`)); len(got) != 0 {
+	if got := nameList(callOK(t, root, realmSvc+"/Bind", `{"bind":{"/adm":"./svc/other"}}`)); len(got) != 0 {
 		t.Errorf("the answer gives the names %v, which it could not list", got)
 	}
 	if own := rootOwn(t, f.l); len(own) != 2 {
@@ -396,7 +396,7 @@ func TestARootBindAnswersAsItsRecordSays(t *testing.T) {
 	for range maxDescribing {
 		f.l.root.describing <- struct{}{}
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"usr":"svc/other"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/usr":"./svc/other"}}`)
 	wantLacks("protocols, which could not be read")
 }
 
@@ -440,8 +440,8 @@ func TestTheHostAndEachRealmBelowAreCallersOfANameOfTheRoot(t *testing.T) {
 		answering("inbox").ServeHTTP(w, r)
 	}))
 	f.without("test.B")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"test.B":"svc/inbox"}}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["test.B"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/test.B":"./svc/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["/test.B"]}`)
 	inA, inB := f.taskIn(t, "a"), f.taskIn(t, "a/b")
 	// open counts the open calls into the name, from one caller.
 	open := func(caller string) int {
@@ -476,7 +476,7 @@ func TestANameOfTheRootIsUnavailableBeforeTheRestoreIsWhole(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
 	f.without("test.B")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"test.B":"svc/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/test.B":"./svc/inbox"}}`)
 	id := spawnIn(t, root, `{"realm":"a","image":"img"}`)
 	if err := f.l.Close(); err != nil {
 		t.Fatal(err)
@@ -528,7 +528,7 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 			showOf(t, root, "bare")
 			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"svc"}`), http.StatusNotFound, "not_found")
 			wantCodeOf(t, mustCall(t, root, "POST", "/bot/Call", `{}`), http.StatusNotFound, "not_found")
-			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"new":"svc/inbox"}}`), http.StatusInternalServerError, "internal")
+			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/new":"./svc/inbox"}}`), http.StatusInternalServerError, "internal")
 			if got, err := os.ReadFile(path); err != nil || string(got) != data {
 				t.Errorf("the record is %s, %v", got, err)
 			}
@@ -543,7 +543,7 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 // stays as it is: the path would lead a realm that holds it from the root to
 // the wrong service.
 func TestARecordOfTheRootThatBindsAPathOfTheSystemsFailsTheStart(t *testing.T) {
-	const data = `{"id":"root-realm","own":{"sealab.task":"svc/inbox"}}`
+	const data = `{"id":"root-realm","own":{"/sealab.task":"svc/inbox"}}`
 	f := newRootFixture(t)
 	path := recordFile(f.l, "root-realm")
 	if err := f.l.Close(); err != nil {
@@ -566,7 +566,7 @@ func TestARecordOfTheRootThatBindsAPathOfTheSystemsFailsTheStart(t *testing.T) {
 func TestARecordFromBeforeTheRootHadOneRestoresUnchanged(t *testing.T) {
 	const id, below = "h2n6c4vr", "k3v9x2ma"
 	records := map[string]string{
-		id:    `{"id":"h2n6c4vr","parent":"root","name":"daftpunk","services":{"m":"test.B","sealab.realm":"sealab.realm"},"own":{"bot":"nest/inbox"},"images":{"img":"localhost/img"},"memory_max":2147483648,"processes_max":512,"no_run":true}`,
+		id:    `{"id":"h2n6c4vr","parent":"root","name":"daftpunk","services":{"m":"/test.B","sealab.realm":"sealab.realm"},"own":{"bot":"nest/inbox"},"images":{"img":"localhost/img"},"memory_max":2147483648,"processes_max":512,"no_run":true}`,
 		below: `{"id":"k3v9x2ma","parent":"h2n6c4vr","name":"nest","services":{"up":"m"},"no_run":true}`,
 	}
 	state := filepath.Join(shortDir(t), "state")
@@ -611,8 +611,8 @@ func TestAServerBehindANameOfTheRootReceivesTheWholePathOfItsCaller(t *testing.T
 	root := rootCaller(f.l)
 	f.bind(t, f.server, "inbox", saysCaller)
 	f.without("test.B")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"test.B":"svc/inbox"}}`)
-	c := newNamed(t, root, `{"name":"a/c","bind":{"moved":"test.B"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/test.B":"./svc/inbox"}}`)
+	c := newNamed(t, root, `{"name":"a/c","bind":{"/moved":"/test.B"}}`)
 	inA := spawnIn(t, root, `{"realm":"a","image":"img"}`)
 	inC := spawnIn(t, root, `{"realm":"a/c","image":"img"}`)
 	for _, x := range []struct {

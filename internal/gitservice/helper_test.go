@@ -308,6 +308,9 @@ func TestTheHelperTakesAPathOfTheRealm(t *testing.T) {
 	if _, err := run("git/none"); err == nil || !strings.Contains(err.Error(), "--bind /git/none=SOURCE") {
 		t.Errorf("a list of a path that the realm does not hold: %v", err)
 	}
+	if _, err := run("none"); err == nil || !strings.Contains(err.Error(), "--bind /none=SOURCE") {
+		t.Errorf("a list of a name of one part that the realm does not hold: %v", err)
+	}
 	for _, name := range []string{"git//x", "./git", "git/", ""} {
 		if _, err := run(name); err == nil || !strings.Contains(err.Error(), "does not name a service") {
 			t.Errorf("a list of sealab::%s: %v", name, err)

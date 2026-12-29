@@ -371,7 +371,7 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 		t.Fatalf("the entry of %s is\n%+v\nwant\n%+v", sysRealm, got, d)
 	}
 
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	child := readRoot(t, mustCall(t, socketCaller(socketOf(dir, id)), "GET", "/", ""))
 	if got := child.names(); !slices.Equal(got, []string{serviceA}) {
 		t.Fatalf("the task's services %v, want only %s", got, serviceA)

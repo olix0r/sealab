@@ -181,11 +181,11 @@ func TestABindOfTheRootIsTakenWholeOrNotAtAll(t *testing.T) {
 			t.Errorf("%s: the message is %q, want %q", c.members, m, c.want)
 		}
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"images":{"a":"localhost/a"},"bind":{"bot":"svc/none"}}`), http.StatusNotFound, service.NotFound)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"images":{"a":"localhost/a"},"bind":{"/bot":"./svc/none"}}`), http.StatusNotFound, service.NotFound)
 	if after := readRecordMap(t, f.l, rootRecordID); !jsonEqual(before, after) {
 		t.Errorf("the record of the root is %v, was %v", after, before)
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"images":{"a":"localhost/a"},"bind":{"bot":"svc/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"images":{"a":"localhost/a"},"bind":{"/bot":"./svc/inbox"}}`)
 	if after := readRecordMap(t, f.l, rootRecordID); !jsonEqual(after["own"], map[string]string{"bot": "svc/inbox"}) || len(after["images"].(map[string]any)) != len(before["images"].(map[string]any))+1 {
 		t.Errorf("the record of the root is %v", after)
 	}
@@ -291,7 +291,7 @@ func TestARealmMovesToAWordOfTheRootWhileItsTasksRun(t *testing.T) {
 	// With exact, a word that stays may move too, and one that goes waits.
 	spawnIn(t, root, `{"realm":"team","image":"base"}`)
 	giveRoot(t, rootCaller(l), `"images":{"work":"localhost/work:dev"},"networks":{"inet":"pasta"}`)
-	exact := `{"realm":"team","exact":true,"bind":["sealab.realm"],"images":{"base":"base","work":"work"},"networks":{"db":"lan","inet":"inet"}`
+	exact := `{"realm":"team","exact":true,"bind":["/sealab.realm"],"images":{"base":"base","work":"work"},"networks":{"db":"lan","inet":"inet"}`
 	if m := refused(t, root, exact+`}`); !strings.Contains(m, "the realm team") {
 		t.Errorf("the refusal is %q", m)
 	}
@@ -394,11 +394,13 @@ func TestAChangeOfAWordOfTheRootWaitsForARemovalThatHasNotLanded(t *testing.T) {
 func TestAnExactBindOfTheRootActsOnEveryKind(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
-	exact := func(images string) string { return `{"exact":true,"bind":{"bot":"svc/inbox"},"images":` + images + `}` }
-	giveRoot(t, rootCaller(f.l), `"bind":{"bot":"svc/inbox","adm":"svc/other"},"images":{"held":"localhost/held","free":"localhost/free"},"networks":{"inet":"pasta"},"devices":{"gpu":"`+gpu+`"}`)
+	exact := func(images string) string {
+		return `{"exact":true,"bind":{"/bot":"./svc/inbox"},"images":` + images + `}`
+	}
+	giveRoot(t, rootCaller(f.l), `"bind":{"/bot":"./svc/inbox","/adm":"./svc/other"},"images":{"held":"localhost/held","free":"localhost/free"},"networks":{"inet":"pasta"},"devices":{"gpu":"`+gpu+`"}`)
 	callOK(t, root, realmSvc+"/New", `{"name":"holds","images":{"h":"held"}}`)
 	kept := readRecordMap(t, f.l, rootRecordID)
-	if m := refused(t, root, `{"exact":true,"bind":{"bot":"svc/inbox"}}`); !strings.Contains(m, "the realm ") || !strings.Contains(m, "image") {
+	if m := refused(t, root, `{"exact":true,"bind":{"/bot":"./svc/inbox"}}`); !strings.Contains(m, "the realm ") || !strings.Contains(m, "image") {
 		t.Errorf("the refusal is %q", m)
 	}
 	if got := readRecordMap(t, f.l, rootRecordID); !jsonEqual(got, kept) {

@@ -56,7 +56,7 @@ func factsWays(t *testing.T, handler http.Handler) ([]factsSocket, chan sent) {
 		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 		c.Services.(*fakeHost).put(serviceA, Upstream(socket))
 	})
-	task := socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`))
+	task := socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`"]`))
 	root := filepath.Join(shortDir(t), "root.sock")
 	ln, err := net.Listen("unix", root)
 	if err != nil {
@@ -291,7 +291,7 @@ func TestALinkerThatMakesNoSpanStillGivesTheCallerTheFacts(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services.(*fakeHost).put(serviceA, Upstream(socket))
 	})
-	sock := socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`))
+	sock := socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`"]`))
 	call := func(what, sock, name, want string) {
 		t.Helper()
 		resp, err := unixClient(sock).Post("http://sealab/"+name+"/Call", "application/json", strings.NewReader("{}"))
@@ -573,7 +573,7 @@ func TestTheCallerOfAServerGetsItsFacts(t *testing.T) {
 	_, inB, _ := f.wired(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"post":"a/b/inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/post":"./a/b/inbox"}}`)
 	sock := filepath.Join(shortDir(t), "root.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

@@ -547,7 +547,7 @@ bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
 bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro
 bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
-bin/sealab realm bind --bind jev=jev/jev
+bin/sealab realm bind --bind /jev=./jev/jev
 ```
 
 Every task of that realm reads the key, so the realm holds this daemon alone.
@@ -743,7 +743,7 @@ bin/sealab realm new llama --image svc=llama --device gpu --memory 16G \
   --volume llama.models:models:ro
 bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --name llama \
   -- --model /vol/models/m.gguf --device CUDA0
-bin/sealab realm bind --bind llama=llama/llama
+bin/sealab realm bind --bind /llama=./llama/llama
 ```
 
 To give Claude Code this model, bind the service at the path of its kind: `--bind /model/anthropic=/llama`.

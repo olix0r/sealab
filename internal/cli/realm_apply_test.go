@@ -84,12 +84,12 @@ func applyHost(t *testing.T) (*testHost, string) {
 	t.Cleanup(h.serve(t, "team.posts", "example.org/posts/v1"))
 	h.runner.volumes = []string{"team.code", "team.docs"}
 	h.must(t, "realm", "bind", "--network", "inet=pasta:--map-guest-addr,none", "--device", "gpu=nvidia.com/gpu=0")
-	h.must(t, "realm", "new", "blog", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
+	h.must(t, "realm", "new", "blog", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--bind", "/sealab.volume", "--bind", "/posts.read=/team.posts",
 		"--image", "runs", "--network", "inet", "--device", "gpu", "--volume", "team.code:code", "--volume", "team.docs:docs:ro")
 	id := h.task(t, "blog")
 	for _, args := range [][]string{
 		{"volume", "new", "index"},
-		{"realm", "new", "search", "--bind", "posts.read", "--bind", "sealab.task", "--image", "runs", "--network", "inet", "--device", "gpu",
+		{"realm", "new", "search", "--bind", "/posts.read", "--bind", "/sealab.task", "--image", "runs", "--network", "inet", "--device", "gpu",
 			"--volume", "code:code:ro", "--volume", "code/sub:sub", "--volume", "docs:docs", "--volume", "index:index",
 			"--env", "DATA_DIR=/vol/index", "--env", "TOKEN=live-secret", "--workdir", "/vol/code",
 			"--memory", "256M", "--processes", "64", "--cpus", "1.5"},
@@ -97,8 +97,8 @@ func applyHost(t *testing.T) (*testHost, string) {
 			"--network", "inet", "--device", "gpu", "runs", "--", "python3", "lookup.py"},
 		{"daemon", "new", "nightly", "--realm", "search", "--cron", "0  3 * * *", "runs"},
 		{"daemon", "new", "tick", "--realm", "search", "--cron", "0 1 * * *", "runs"},
-		{"realm", "bind", "--bind", "find=search/find", "--bind", "seek=search/find"},
-		{"realm", "new", "other", "--bind", "posts=posts.read", "--bind", "find", "--image", "tools=runs"},
+		{"realm", "bind", "--bind", "/find=./search/find", "--bind", "/seek=./search/find"},
+		{"realm", "new", "other", "--bind", "/posts=/posts.read", "--bind", "/find", "--image", "tools=runs"},
 		// A realm further below is in no text of blog.
 		{"realm", "new", "search/deeper"},
 	} {
@@ -210,8 +210,8 @@ func TestApplyPrintsTheInsideAndCheckOfThatTextFindsNoDifference(t *testing.T) {
 		`"bind": [
         "/posts.read",
         "/sys/task"
-      ],`, `"bind": {"sealab.task": "sealab.task", "posts.read": "posts.read"},`).Replace(printedInside)
-	for _, form := range []string{`"cron": "0  3 * * *"`, `"index:index:rw",`, `"bind": {"sealab.task": "sealab.task", "posts.read": "posts.read"},`} {
+      ],`, `"bind": {"/sealab.task": "/sealab.task", "/posts.read": "/posts.read"},`).Replace(printedInside)
+	for _, form := range []string{`"cron": "0  3 * * *"`, `"index:index:rw",`, `"bind": {"/sealab.task": "/sealab.task", "/posts.read": "/posts.read"},`} {
 		if !strings.Contains(other, form) {
 			t.Fatalf("the other text lacks %s:\n%s", form, other)
 		}
@@ -233,11 +233,11 @@ func TestApplyCheckWritesEachDifferenceOnALineInAFixedOrder(t *testing.T) {
 	const text = `{
   "protocol": "sealab.olix0r.net/realm/v1",
   "volumes": ["cache"],
-  "bind": {"find": "search/nothing", "api": "search/find"},
+  "bind": {"/find": "./search/nothing", "/api": "./search/find"},
   "realms": {
     "extra": {},
     "search": {
-      "bind": {"posts.read": "sealab.task", "extra": "posts.read"},
+      "bind": {"/posts.read": "/sealab.task", "/extra": "/posts.read"},
       "images": {"base": "base2", "more": "runs"},
       "devices": {"gpu": "gpu"},
       "volumes": ["code:code", "code/sub:sub", "docs:docs", "new:new:ro"],
@@ -385,7 +385,7 @@ func TestApplyPrintNamesANameThatNothingServes(t *testing.T) {
 	t.Parallel()
 	h, id := applyHost(t)
 	h.must(t, "daemon", "new", "mail", "--realm", "blog", "--serve", "inbox", "runs")
-	if code, _, errb := h.in(id, "realm", "bind", "search", "--bind", "inbox"); code != 0 {
+	if code, _, errb := h.in(id, "realm", "bind", "search", "--bind", "/inbox"); code != 0 {
 		t.Fatal(errb)
 	}
 	h.must(t, "daemon", "remove", "mail", "--realm", "blog")
@@ -411,7 +411,7 @@ func TestApplyPrintNamesAStoppedDaemonsNameOnlyWhenItIsAnInwardName(t *testing.T
 	t.Parallel()
 	h, id := applyHost(t)
 	h.must(t, "daemon", "new", "mail", "--realm", "blog", "--serve", "inbox", "runs")
-	if code, _, errb := h.in(id, "realm", "bind", "search", "--bind", "inbox"); code != 0 {
+	if code, _, errb := h.in(id, "realm", "bind", "search", "--bind", "/inbox"); code != 0 {
 		t.Fatal(errb)
 	}
 	socket := readOnly(t, h, id, nil)
@@ -448,7 +448,7 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 		{"unknown member of a daemon", daemon(`"image":"x","name":"d"`), `realms.a.daemons.d: unknown member "name"`},
 		{"twice", `{` + p + `,` + p + `}`, `the text: the member "protocol" is given twice`},
 		{"twice below", in(`"env":{"K":"1","K":"2"}`), `realms.a.env: the member "K" is given twice`},
-		{"a name twice in a list", in(`"bind":["x","x"]`), `realms.a.bind[1]: "x" is given twice`},
+		{"a name twice in a list", in(`"bind":["/x","/x"]`), `realms.a.bind[1]: "/x" is given twice`},
 		{"a volume twice", `{` + p + `,"volumes":["x","x"]}`, `volumes[1]: "x" is given twice`},
 		{"a name that no volume has", `{` + p + `,"volumes":["a-b"]}`, `volumes[0]: "a-b" ` + noVolumeName},
 		{"a name of the system's", `{` + p + `,"volumes":["sealab.telemetry.write"]}`, `volumes[0]: "sealab.telemetry.write" ` + noVolumeName},
@@ -457,7 +457,7 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 		{"unknown protocol", `{"protocol":"x/v2"}`, `protocol: "x/v2" is no protocol that apply knows; it knows "sealab.olix0r.net/realm/v1"`},
 		{"a number for a string", `{"protocol":1}`, `protocol: want a string, not a number`},
 		{"null", `{` + p + `,"realms":null}`, `realms: want an object, not null`},
-		{"a list for an object", `{` + p + `,"bind":["a"]}`, `bind: want an object, not a list`},
+		{"a list for an object", `{` + p + `,"bind":["/a"]}`, `bind: want an object, not a list`},
 		{"a number for a list", `{` + p + `,"volumes":1}`, `volumes: want a list, not a number`},
 		{"a string for a number", in(`"processes_max":"64"`), `realms.a.processes_max: want a whole number of 0 or more, not a string`},
 		{"a fraction", in(`"memory_max":1.5`), `realms.a.memory_max: want a whole number of 0 or more, not 1.5`},
@@ -466,10 +466,10 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 		{"a mount at the top", `{` + p + `,"volumes":["code:code"]}`, `volumes[0]: "code:code" is a mount, and the top lists the names of the volumes that the realm owns`},
 		{"a bare name in a realm", in(`"volumes":["code"]`), `realms.a.volumes[0]: "code" is no mount: a realm takes SOURCE:NAME, SOURCE:NAME:ro or SOURCE:NAME:rw`},
 		{"a wrong mode", in(`"volumes":["c:c:x"]`), `realms.a.volumes[0]: "c:c:x" is no mount: a realm takes SOURCE:NAME, SOURCE:NAME:ro or SOURCE:NAME:rw`},
-		{"a path in bind", in(`"bind":{"find":"search/find"}`), `realms.a.bind.find: "search/find" is a path, and a stated realm takes only a name that its maker lends; its inward names are in its own text`},
-		{"a path in a list of bind", in(`"bind":["search/find"]`), `realms.a.bind[0]: "search/find" is a path, and a stated realm takes only a name that its maker lends; its inward names are in its own text`},
-		{"a bare name at the top", `{` + p + `,"bind":{"a":"b"}}`, `bind.a: "b" is no path REALM/.../NAME with no leading "/"`},
-		{"a leading slash", `{` + p + `,"bind":{"a":"/b/c"}}`, `bind.a: "/b/c" is no path REALM/.../NAME with no leading "/"`},
+		{"a path in bind", in(`"bind":{"/find":"search/find"}`), `realms.a.bind["/find"]: "search/find" is a name: write the path ./search/find`},
+		{"a path in a list of bind", in(`"bind":["./search/find"]`), `realms.a.bind[0]: "./search/find" is a local path, and a list binds each path under itself`},
+		{"a given path at the top", `{` + p + `,"bind":{"/a":"/b"}}`, `bind["/a"]: "/b" is no local path ./REALM/.../NAME`},
+		{"a given path of parts at the top", `{` + p + `,"bind":{"/a":"/b/c"}}`, `bind["/a"]: "/b/c" is no local path ./REALM/.../NAME`},
 		{"an empty source", in(`"images":{"base":""}`), `realms.a.images.base: the source is empty`},
 		{"a path as a realm", `{` + p + `,"realms":{"a/b":{}}}`, `realms["a/b"]: "a/b" is not the name of a realm: one part, a lower-case letter, then lower-case letters, digits or "-", at most 63 bytes`},
 		{"a wrong daemon name", in(`"daemons":{"D":{"image":"x"}}`), `realms.a.daemons.D: "D" is not the name of a daemon: one part, a lower-case letter, then lower-case letters, digits or "-", at most 63 bytes`},
@@ -506,7 +506,7 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 func TestApplyMisuse(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	socket := readOnly(t, h, h.task(t, "dev"), nil)
 	usage := usageOf(realmApplyHelp)
 	const text = `{"protocol":"sealab.olix0r.net/realm/v1"}`
@@ -538,9 +538,9 @@ func TestApplyMisuse(t *testing.T) {
 func TestApplyRefusesATextThatGivesAPathInTwoForms(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	socket := readOnly(t, h, h.task(t, "dev"), nil)
-	const text = `{"protocol":"sealab.olix0r.net/realm/v1","realms":{"a":{"bind":{"sealab.task":"/sys/task","/sys/task":"/sys/realm"}}}}`
+	const text = `{"protocol":"sealab.olix0r.net/realm/v1","realms":{"a":{"bind":{"/sealab.task":"/sys/task","/sys/task":"/sys/realm"}}}}`
 	for _, args := range [][]string{{"--check", "-"}, {"-"}} {
 		code, out, errb := applyAt(socket, text, args...)
 		wantRefusal(t, strings.Join(args, " "), code, out, errb, 1, "invalid_argument: standard input: realms.a.bind: the path /sys/task is given twice", "")
@@ -620,7 +620,7 @@ func TestTheSampleOfCheckInTheReferenceIsWhatItWrites(t *testing.T) {
 	search := object(realms["search"])
 	daemons := object(search["daemons"])
 	text["volumes"] = []string{"cache", "index"}
-	object(text["bind"])["/find"] = "search/nothing"
+	object(text["bind"])["/find"] = "./search/nothing"
 	delete(realms, "other")
 	object(search["env"])["DATA_DIR"] = "/vol/other"
 	search["processes_max"] = 128

@@ -336,9 +336,9 @@ func TestTodaysNamesAreReadAsTheirPaths(t *testing.T) {
 	f := newServeFixture(t)
 	f.l.host.(*fakeHost).put(host.TelemetryReadName, answering(host.TelemetryReadName))
 	root := rootCaller(f.l)
-	list := newNamed(t, root, `{"name":"list","bind":["sealab.realm","sealab.task","sealab.volume","sealab.telemetry.write","sealab.telemetry.read"]}`)
-	object := newNamed(t, root, `{"name":"object","bind":{"/sealab.realm":"/sealab.realm","sealab.task":"sealab.task"}}`)
-	newNamed(t, root, `{"name":"other","bind":{"/t":"sealab.task","/sys/realm":"/sys/realm"}}`)
+	list := newNamed(t, root, `{"name":"list","bind":["/sealab.realm","/sealab.task","/sealab.volume","/sealab.telemetry.write","/sealab.telemetry.read"]}`)
+	object := newNamed(t, root, `{"name":"object","bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"}}`)
+	newNamed(t, root, `{"name":"other","bind":{"/t":"/sealab.task","/sys/realm":"/sys/realm"}}`)
 	check := func() {
 		t.Helper()
 		f.l.host.(*fakeHost).put(host.TelemetryReadName, answering(host.TelemetryReadName))

@@ -50,7 +50,7 @@ func newUnbindLinker(t *testing.T, fr *fakeRunner, mod func(*Config)) (*Linker, 
 	l, _ := newBareLinker(t, fr, mod)
 	root := rootCaller(l)
 	giveRoot(t, root, `"images":{"img":"localhost/img","old":"localhost/old"},"networks":{"inet":"`+inet+`","lan":"lan"},"devices":{"gpu":"`+gpu+`"},"tethers":{"/a":"out a","/b":"out b"}`)
-	svc := callOK(t, root, realmSvc+"/New", `{"name":"svc","bind":["`+serviceA+`"],"images":{"img":"img","old":"old"},"networks":{"inet":"inet","lan":"lan"},"devices":{"gpu":"gpu"},"tethers":{"/a":"/a","/b":"/b"}}`)["id"].(string)
+	svc := callOK(t, root, realmSvc+"/New", `{"name":"svc","bind":["/`+serviceA+`"],"images":{"img":"img","old":"old"},"networks":{"inet":"inet","lan":"lan"},"devices":{"gpu":"gpu"},"tethers":{"/a":"/a","/b":"/b"}}`)["id"].(string)
 	return l, root, svc
 }
 
@@ -280,7 +280,7 @@ func TestADaemonIsNotMadeWithAWordThatABindTookDuringTheCall(t *testing.T) {
 func TestUnbindOfABindWaitsForTheTasksThatReachIt(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":["`+serviceA+`","/sys/task"]}`)
+	newNamed(t, root, `{"name":"top","bind":["/`+serviceA+`","/sys/task"]}`)
 	newNamed(t, root, `{"name":"top/near","bind":{"/b":"/sys/task"}}`)
 	newNamed(t, root, `{"name":"aside"}`)
 	spawnIn(t, root, `{"realm":"aside","image":"img"}`)
@@ -367,7 +367,7 @@ func TestUnbindOfARootTetherAsksTheRunnerNothing(t *testing.T) {
 func TestUnbindOfTheRootTakesWordsAndNames(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
-	giveRoot(t, root, `"bind":{"bot":"svc/inbox","adm":"svc/other"},"images":{"held":"localhost/held","free":"localhost/free"},"networks":{"inet":"pasta"}`)
+	giveRoot(t, root, `"bind":{"/bot":"./svc/inbox","/adm":"./svc/other"},"images":{"held":"localhost/held","free":"localhost/free"},"networks":{"inet":"pasta"}`)
 	out := unbound(t, root, "", `{"bind":["/adm"],"images":["free"],"networks":["inet"]}`)
 	if out["unbound"] != nil {
 		t.Errorf("the answer says %v", out["unbound"])
@@ -570,7 +570,7 @@ func TestUnbindSaysWhereAPathBelowAnInwardNameLeads(t *testing.T) {
 func TestUnbindTakesANameOfTheRootThatARealmHolds(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
-	giveRoot(t, root, `"bind":{"bot":"svc/inbox"}`)
+	giveRoot(t, root, `"bind":{"/bot":"./svc/inbox"}`)
 	newNamed(t, root, `{"name":"user","bind":["/bot"]}`)
 	f.taskIn(t, "user")
 	unbound(t, root, "", `{"bind":["/bot"]}`)
@@ -584,8 +584,8 @@ func TestUnbindKeepsABindThatAHeldRealmBelowHolds(t *testing.T) {
 	fr := newFakeRunner()
 	l1, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l1)
-	top := newNamed(t, root, `{"name":"top","bind":["`+serviceA+`"]}`)
-	low := newNamed(t, root, `{"name":"top/low","bind":["`+serviceA+`"]}`)
+	top := newNamed(t, root, `{"name":"top","bind":["/`+serviceA+`"]}`)
+	low := newNamed(t, root, `{"name":"top/low","bind":["/`+serviceA+`"]}`)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -605,8 +605,8 @@ func TestUnbindKeepsABindThatAHeldRealmBelowHolds(t *testing.T) {
 // by a Bind that only adds a name. /team is a set: the root's name for a realm.
 func TestAChangeAboveDoesNotGiveARealmBelowTheVolumeServiceAlone(t *testing.T) {
 	for _, tc := range []struct{ name, top, low, members string }{
-		{"unbind", `{"/p":"/sys","/p/volume":"` + serviceA + `"}`, `{"/v":"/p/volume"}`, `"unbind":{"bind":["/p/volume"]}`},
-		{"replace", `{"/r":"/sys/realm","/p":"/team","/p/vol":"` + serviceA + `"}`, `{"/q":"/p"}`, `"bind":{"/p/vol":"/sys/volume"}`},
+		{"unbind", `{"/p":"/sys","/p/volume":"/` + serviceA + `"}`, `{"/v":"/p/volume"}`, `"unbind":{"bind":["/p/volume"]}`},
+		{"replace", `{"/r":"/sys/realm","/p":"/team","/p/vol":"/` + serviceA + `"}`, `{"/q":"/p"}`, `"bind":{"/p/vol":"/sys/volume"}`},
 		{"add", `{"/r":"/sys/realm","/p":"/team"}`, `{"/q":"/p"}`, `"bind":{"/p/vol":"/sys/volume"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -742,8 +742,8 @@ func TestUnbindAndAnExactBindKeepABindThatARealmHeldByAReconcileHolds(t *testing
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	top := newNamed(t, root, `{"name":"top","bind":["`+serviceA+`"]}`)
-	holdByReconcile(t, fr, l, newNamed(t, root, `{"name":"top/low","bind":["`+serviceA+`"]}`))
+	top := newNamed(t, root, `{"name":"top","bind":["/`+serviceA+`"]}`)
+	holdByReconcile(t, fr, l, newNamed(t, root, `{"name":"top/low","bind":["/`+serviceA+`"]}`))
 	kept := readRecordMap(t, l, top)
 	wantSays(t, unbindRefused(t, root, "top", `{"bind":["/`+serviceA+`"]}`, http.StatusBadRequest, service.InvalidArgument), "a realm below holds the name "+serviceA+",")
 	if got := readRecordMap(t, l, top); !jsonEqual(got, kept) {
@@ -771,8 +771,8 @@ func TestABindOfAnOwnTaskKeepsANameThatARealmHeldByAReconcileHolds(t *testing.T)
 			top := newNamed(t, root, `{"name":"top","bind":["/sys/realm"]}`)
 			newNamed(t, root, `{"name":"top/set"}`)
 			inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"img"}`)))
-			callOK(t, inside, realmSvc+"/Bind", `{"bind":{"x":"./set"}}`)
-			holdByReconcile(t, fr, l, newNamed(t, root, `{"name":"top/low","bind":["x"]}`))
+			callOK(t, inside, realmSvc+"/Bind", `{"bind":{"/x":"./set"}}`)
+			holdByReconcile(t, fr, l, newNamed(t, root, `{"name":"top/low","bind":["/x"]}`))
 			kept := readRecordMap(t, l, top)
 			a := mustCall(t, inside, "POST", realmSvc+"/Bind", body)
 			wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)

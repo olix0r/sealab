@@ -16,7 +16,7 @@ func TestListAndShowWithUsageGiveTheUsageOfARunningTask(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["sealab.task"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
 	id := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	mem, cpu := uint64(16<<20), uint64(0)
 	fr.mu.Lock()
@@ -81,7 +81,7 @@ func TestRealmListWithUsageGivesTheUsageOfEachRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"dev","bind":["sealab.task"]}`)
+	id := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
 	realmUsage(fr, id, 16<<20, 0)
 	first := func(in string) map[string]any {
 		return callOK(t, root, realmSvc+"/List", in)["realms"].([]any)[0].(map[string]any)
@@ -105,7 +105,7 @@ func TestRealmShowWithUsageGivesTheUsageOfTheRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"dev","bind":["sealab.task"]}`)
+	id := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
 	below := newBelow(t, root, `{"name":"dev/sub"}`)
 	realmUsage(fr, id, 5, 6)
 	realmUsage(fr, below, 7, 8)
@@ -131,7 +131,7 @@ func TestRealmShowWithUsageWhenTheRunnerHasNoRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"dev","bind":["sealab.task"]}`)
+	id := newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
 	fr.forget(id)
 	got := callOK(t, root, realmSvc+"/Show", `{"realm":"dev","usage":true}`)
 	if got["id"] != id || got["memory_bytes"] != nil || got["cpu_usec"] != nil {
@@ -145,7 +145,7 @@ func TestRealmListAndShowWithUsageFailWhenTheRunnerFails(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["sealab.task"]}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sealab.task"]}`)
 
 	fr.listErr = errDown
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/List", `{"usage":true}`), http.StatusServiceUnavailable, service.Unavailable)

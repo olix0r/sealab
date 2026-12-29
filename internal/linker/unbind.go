@@ -54,6 +54,9 @@ func (in unbindInput) keys(holds func(name string) bool) (taken, error) {
 	}
 	out := taken{images: once(in.Images), networks: once(in.Networks), devices: once(in.Devices), tethers: once(in.Tethers)}
 	for _, left := range in.Bind {
+		if write, ok := paths.NameForm(left, false); ok {
+			return taken{}, service.Errorf(service.InvalidArgument, "%v", errNameForm(left, write))
+		}
 		key := keyOf(left)
 		if path := todayKey(key); path != key && !holds(key) {
 			key = path

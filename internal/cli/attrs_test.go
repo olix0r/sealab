@@ -29,7 +29,7 @@ func TestTheAttrFlagIsRefusedByName(t *testing.T) {
 func TestApplyRefusesTheMemberAttrs(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--image", "runs=localhost/runs:dev")
-	h.must(t, "realm", "new", "blog", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "blog", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	socket := h.realms + "/" + h.task(t, "blog") + "/sealab.sock"
 	for _, attrs := range []string{`{"sealab.telemetry/facts":"enabled"}`, `{}`} {
 		text := `{"protocol":"sealab.olix0r.net/realm/v1","realms":{` +
@@ -53,7 +53,7 @@ func TestApplyRefusesTheMemberAttrs(t *testing.T) {
 func TestTheOldNameOfTheAttributeIsNoGrant(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	code, out, errb := h.sealab("realm", "new", "a", "--bind", "sealab.telemetry.facts")
+	code, out, errb := h.sealab("realm", "new", "a", "--bind", "/sealab.telemetry.facts")
 	wantRefusal(t, "new", code, out, errb, 1,
-		"not_found: the host holds no name sealab.telemetry.facts to bind; the host holds /sys/realm, /sys/task, /sys/version, /sys/volume", "")
+		"not_found: the host holds no name /sealab.telemetry.facts to bind; the host holds /sys/realm, /sys/task, /sys/version, /sys/volume", "")
 }

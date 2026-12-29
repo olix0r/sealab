@@ -374,11 +374,8 @@ func (h *Helper) call(ctx context.Context, endpoint string, body io.Reader, read
 // explain says why Refs was not found: the realm holds no name h.Name, or a
 // name of a service that is not of Protocol.
 func (h *Helper) explain(ctx context.Context, notFound *service.Error) error {
-	// A bind takes a path of two parts or more with its "/" alone.
-	left := h.Name
-	if strings.Contains(left, "/") {
-		left = "/" + left
-	}
+	// A bind takes a path, with its "/".
+	left := "/" + h.Name
 	bind := fmt.Sprintf("the maker of this realm binds %[1]s to a service of the protocol %[2]s: sealab realm bind REALM --bind %[1]s=SOURCE; `sealab realm show` shows what this realm holds", left, Protocol)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sealab/", nil)
 	if err != nil {

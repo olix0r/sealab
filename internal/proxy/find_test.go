@@ -10,8 +10,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// The proxy takes a model from the set /model, and searches GET / when there
-// is no set. It takes the intake of telemetry by its path, and else by today's
+// The proxy takes a model from the set /model. It takes the intake of telemetry by its path, and else by today's
 // name. With the paths it reads no GET /.
 func TestTheProxyFindsItsServicesByTheirPathsFirst(t *testing.T) {
 	for _, c := range []struct {
@@ -20,7 +19,6 @@ func TestTheProxyFindsItsServicesByTheirPathsFirst(t *testing.T) {
 		model, telemetry, fail string
 	}{
 		{says: "paths", layout: findtest.Paths, model: "/model/anthropic", telemetry: "/telemetry/write"},
-		{says: "names", layout: findtest.Names, model: "/anthropic", telemetry: "/sealab.telemetry.write"},
 		{says: "another protocol", layout: findtest.Other, telemetry: "/sealab.telemetry.write", fail: "this realm's name /model/anthropic is held by a service of another protocol (the protocol example.com/other/v1), and the kind anthropic speaks anthropic.com/messages/v1: " +
 			"the maker of this realm binds a service of the protocol anthropic.com/messages/v1 under another name of the set, with sealab realm bind REALM --bind /model/OTHER=SOURCE, and sets SEALAB_PROXY_ANTHROPIC_SERVICE to OTHER"},
 	} {
@@ -118,45 +116,71 @@ func TestAKindThatTheSetLacksIsNamedByItsPath(t *testing.T) {
 	}
 }
 
-// Only a set with entries takes the place of GET /. At any other answer to
-// GET /model the proxy searches GET / for the model, as it does for
-// not_found.
-func TestAnyAnswerThatIsNoSetLeavesTheSearchOfTheList(t *testing.T) {
-	for says, answer := range map[string]struct {
-		status int
-		body   string
+// The proxy takes a model from the set /model alone. A realm that holds the
+// service in its list, at /anthropic, holds no model, and the line says to bind
+// /model/anthropic.
+func TestAModelThatOnlyTheListHoldsIsNotServed(t *testing.T) {
+	const variable = "SEALAB_PROXY_ANTHROPIC_SERVICE="
+	for says, c := range map[string]struct {
+		status       int
+		body, env    string
+		model, wants string
 	}{
-		"a server named model": {http.StatusOK, `{"service":"/model","description":"A server.","endpoints":[]}`},
-		"unavailable":          {http.StatusServiceUnavailable, `{"code":"unavailable","message":"down"}`},
-		"another error":        {http.StatusInternalServerError, `broken`},
-		"no JSON":              {http.StatusOK, `broken`},
+		"no set":               {env: "", model: "/model/anthropic"},
+		"no set, a variable":   {env: "anthropic", model: "/model/anthropic"},
+		"a server named model": {status: http.StatusOK, body: `{"service":"/model","description":"A server.","endpoints":[]}`, model: "/model/anthropic"},
+	} {
+		t.Run(says, func(t *testing.T) {
+			s := &findtest.Stand{Layout: findtest.Names}
+			odd := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/model" && c.status != 0 {
+					w.WriteHeader(c.status)
+					io.WriteString(w, c.body)
+					return
+				}
+				s.ServeHTTP(w, r)
+			})
+			r := newRun(t, servicetest.Listen(t, odd), `: > "$DIR/ran"`)
+			r.c.otlpAddress = freeAddress(t)
+			r.c.Require = []string{"anthropic"}
+			if c.env != "" {
+				r.c.Environ = append(r.c.Environ, variable+c.env)
+			}
+			status, err := r.runBounded(t)
+			for _, want := range []string{"holds no name " + c.model, "--bind " + c.model + "=SOURCE", "the realm work,"} {
+				if status != 1 || err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("status %d, %v, want %q", status, err, want)
+				}
+			}
+		})
+	}
+}
+
+// An answer of GET /model that is neither not_found nor JSON is the failure
+// that the line gives: it says nothing of the models that the realm holds.
+func TestAFailedReadOfTheModelsIsTheError(t *testing.T) {
+	for says, c := range map[string]struct {
+		status     int
+		body, want string
+	}{
+		"unavailable": {http.StatusServiceUnavailable, `{"code":"unavailable","message":"down"}`, "GET /model with status 503"},
+		"no JSON":     {http.StatusOK, `broken`, "answered GET /model with no JSON"},
 	} {
 		t.Run(says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: findtest.Names}
 			odd := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/model" {
-					w.WriteHeader(answer.status)
-					io.WriteString(w, answer.body)
+					w.WriteHeader(c.status)
+					io.WriteString(w, c.body)
 					return
 				}
 				s.ServeHTTP(w, r)
 			})
-			r := newRun(t, servicetest.Listen(t, odd), holdScript)
-			r.c.otlpAddress = freeAddress(t)
+			r := newRun(t, servicetest.Listen(t, odd), `: > "$DIR/ran"`)
 			r.c.Require = []string{"anthropic"}
-			status, err := r.during(t, func() {
-				resp, err := r.anthropicAddress().Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}"))
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				resp.Body.Close()
-			})
-			if err != nil || status != 3 {
-				t.Fatalf("status %d, %v: %s", status, err, r.errput())
-			}
-			if s.Count("POST /anthropic/Messages") != 1 {
-				t.Errorf("saw %v, want a call of /anthropic", s.Seen())
+			status, err := r.runBounded(t)
+			if status != 1 || err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("status %d, %v, want %q", status, err, c.want)
 			}
 		})
 	}

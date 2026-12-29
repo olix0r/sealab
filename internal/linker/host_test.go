@@ -53,7 +53,7 @@ func TestNoRealmReachesTheRunner(t *testing.T) {
 			t.Errorf("%s lists %v", name, r.names())
 		}
 		for _, svc := range []string{writeService, readService} {
-			wantCodeOf(t, mustCall(t, c, "POST", realmSvc+"/New", `{"name":"x","bind":["`+svc+`"]}`), http.StatusNotFound, service.NotFound)
+			wantCodeOf(t, mustCall(t, c, "POST", realmSvc+"/New", `{"name":"x","bind":["/`+svc+`"]}`), http.StatusNotFound, service.NotFound)
 		}
 	}
 	if len(*seen) != 0 {
@@ -84,7 +84,7 @@ func TestTheHostGivesNoNameOfTheSystem(t *testing.T) {
 		}
 	}
 	for _, name := range []string{readService, writeService, "Sealab.runner.Write", "sealabx"} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":["`+name+`"]}`), http.StatusNotFound, service.NotFound)
+		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":["/`+name+`"]}`), http.StatusNotFound, service.NotFound)
 	}
 	if len(*seen) != 0 {
 		t.Fatalf("a request reached the Runner's socket through a name of the host: %v", *seen)
@@ -94,8 +94,8 @@ func TestTheHostGivesNoNameOfTheSystem(t *testing.T) {
 func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
-	a := startTask(t, rootCaller(l1), `["`+RealmService+`","`+TaskService+`","`+serviceA+`"]`)
-	b := startTaskBelow(t, socketCaller(socketOf(dir, a)), `["`+serviceA+`"]`)
+	a := startTask(t, rootCaller(l1), `["/`+RealmService+`","/`+TaskService+`","/`+serviceA+`"]`)
+	b := startTaskBelow(t, socketCaller(socketOf(dir, a)), `["/`+serviceA+`"]`)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 func TestARecordThatNamesTheRunnersWriteRestoresAndTheNameLeadsToNothing(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
-	tk := startTask(t, rootCaller(l1), `["`+serviceA+`"]`)
+	tk := startTask(t, rootCaller(l1), `["/`+serviceA+`"]`)
 	a := realmOfTask(t, l1, tk)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestTheListingCarriesTheProtocolThatAServiceOfTheHostStates(t *testing.T) {
 	}
 
 	// A realm's listing carries it too, and a name that is gone has none.
-	id := startTask(t, rootCaller(l), `{"anthropic":"`+serviceA+`"}`)
+	id := startTask(t, rootCaller(l), `{"/anthropic":"/`+serviceA+`"}`)
 	child := socketCaller(socketOf(dir, id))
 	if err := json.Unmarshal(readRoot(t, mustCall(t, child, "GET", "/", "")).entry(t, "anthropic")["protocol"], &got); err != nil || got != proto {
 		t.Fatalf("the child's entry has the protocol %q", got)
@@ -239,10 +239,10 @@ func TestAServiceOfTheDirectoryAppearsGoesAndReturnsWhileARealmLives(t *testing.
 	root := rootCaller(l)
 	const name = "team.anthropic"
 	sock := filepath.Join(services, name, host.SocketName)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"anthropic":"`+name+`"}}`), http.StatusNotFound, service.NotFound)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"/anthropic":"/`+name+`"}}`), http.StatusNotFound, service.NotFound)
 
 	stop := serveSocket(t, sock, stating(name, "example.org/first/v1"))
-	id := startTask(t, root, `{"anthropic":"`+name+`"}`)
+	id := startTask(t, root, `{"/anthropic":"/`+name+`"}`)
 	child := socketCaller(socketOf(dir, id))
 	if got := pathSeen(t, mustCall(t, child, "POST", "/anthropic/Call", `{}`)); got != "/"+name+"/Call" {
 		t.Fatalf("the service saw the path %s", got)
@@ -296,7 +296,7 @@ func TestAListingAboveTheBoundAnswersUnavailableAndACallByNameStillWorks(t *test
 	serveSocket(t, filepath.Join(services, name, host.SocketName), stating(name, "example.org/first/v1"))
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = HostDir(d, nil) })
 	root := rootCaller(l)
-	id := startTask(t, root, `{"anthropic":"`+name+`"}`)
+	id := startTask(t, root, `{"/anthropic":"/`+name+`"}`)
 	for i := range host.MaxEntries {
 		if err := os.WriteFile(filepath.Join(services, fmt.Sprintf("f%d", i)), nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -323,7 +323,7 @@ func TestAListingAboveTheBoundAnswersUnavailableAndACallByNameStillWorks(t *test
 	if a := mustCall(t, root, "GET", "/"+name, ""); a.status != http.StatusOK {
 		t.Fatalf("GET /%s answered %d %s", name, a.status, a.body)
 	}
-	startTask(t, root, `{"anthropic":"`+name+`"}`)
+	startTask(t, root, `{"/anthropic":"/`+name+`"}`)
 	if got := callOK(t, root, realmSvc+"/Show", `{"realm":"`+realmOfTask(t, l, id)+`"}`)["services"].([]any); len(got) != 1 || got[0].(map[string]any)["to"] != name {
 		t.Fatalf("Show of the realm: %v", got)
 	}

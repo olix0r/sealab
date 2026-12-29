@@ -73,7 +73,7 @@ func newCallRig(t *testing.T, h http.Handler) *callRig {
 		c.Services = hostOf(map[string]http.Handler{serviceA: h, host.TelemetryWriteName: telemetryStandIn(g.spans, http.StatusOK)})
 	})
 	g.l = l
-	g.socket = socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`))
+	g.socket = socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`"]`))
 	return g
 }
 

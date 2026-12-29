@@ -12,8 +12,8 @@ const realmNameAttr = "sealab.realm.name"
 // no signal of the task's path holds a part of a name above it.
 func TestTheLifeOfATaskNamesItsRealmAlone(t *testing.T) {
 	g := newTraceRigWith(t, "", make(chan sent, 256))
-	newNamed(t, rootCaller(g.l), `{"name":"top","bind":["`+RealmService+`","`+TaskService+`","`+seesService+`"]}`)
-	newNamed(t, rootCaller(g.l), `{"name":"top/viewnear","bind":["`+TaskService+`","`+seesService+`"]}`)
+	newNamed(t, rootCaller(g.l), `{"name":"top","bind":["/`+RealmService+`","/`+TaskService+`","/`+seesService+`"]}`)
+	newNamed(t, rootCaller(g.l), `{"name":"top/viewnear","bind":["/`+TaskService+`","/`+seesService+`"]}`)
 	var exports []string
 	note := func(sp map[string]any) { b, _ := json.Marshal(sp); exports = append(exports, string(b)) }
 	start := func(realm string) (id, span string) {

@@ -46,11 +46,11 @@ func BenchmarkCall(b *testing.B) {
 		return out.ID
 	}
 	for _, name := range []string{"a", "a/b", "a/b/c"} {
-		call(realmSvc+"/New", `{"name":"`+name+`","bind":["sealab.realm"],"images":{"img":"img"}}`)
+		call(realmSvc+"/New", `{"name":"`+name+`","bind":["/sealab.realm"],"images":{"img":"img"}}`)
 	}
 	daemon := call(taskSvc+"/NewDaemon", `{"name":"srv","realm":"a/b/c","image":"img","args":["run"],"serve":["echo"]}`)
-	call(realmSvc+"/Bind", `{"realm":"a/b","bind":{"again":"c/echo"}}`)
-	call(realmSvc+"/Bind", `{"realm":"a","bind":{"bot":"b/c/echo"}}`)
+	call(realmSvc+"/Bind", `{"realm":"a/b","bind":{"/again":"./c/echo"}}`)
+	call(realmSvc+"/Bind", `{"realm":"a","bind":{"/bot":"./b/c/echo"}}`)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 		var started bool
 		for _, c := range fr.callLog() {

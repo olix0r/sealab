@@ -524,7 +524,7 @@ func TestTheRootRefusesATokenAsASource(t *testing.T) {
 	f.wired(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
 	root := rootCaller(f.l)
-	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"inbox":"@`+f.b+`:inbox"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"/inbox":"@`+f.b+`:inbox"}}`)
 	wantCodeOf(t, a, http.StatusNotFound, "not_found")
 	leaks(t, "the answer", string(a.body))
 }
@@ -604,8 +604,8 @@ func TestCallerThatIsBeingRemovedSharesTheBoundOfCalls(t *testing.T) {
 		c:        {"services": map[string]string{"inbox": "inbox"}},
 	}, nil)
 	root = rootCaller(f.l)
-	x := newNamed(t, root, `{"name":"a/b/c/x","bind":["inbox"]}`)
-	newNamed(t, root, `{"name":"a/b/c/y","bind":["inbox"]}`)
+	x := newNamed(t, root, `{"name":"a/b/c/x","bind":["/inbox"]}`)
+	newNamed(t, root, `{"name":"a/b/c/y","bind":["/inbox"]}`)
 	release := make(chan struct{})
 	arrived := make(chan struct{}, 2*maxServeCallsFrom)
 	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -768,8 +768,8 @@ func TestAShowOfATaskGivesTheProtocolOfAServedName(t *testing.T) {
 		io.WriteString(w, describes)
 	}))
 	root := rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["/`+RealmService+`"]}`)
 	inA := spawnIn(t, root, `{"realm":"a","image":"img"}`)
 	inB := spawnIn(t, root, `{"realm":"a/b","image":"img"}`)
 	for _, c := range []struct{ task, show, name string }{{inA, `{}`, "bot"}, {inA, `{"realm":"b"}`, "inbox"}, {inB, `{}`, "inbox"}, {inB, `{"realm":"c"}`, "inbox"}} {

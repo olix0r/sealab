@@ -46,7 +46,7 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 		c.Services.(*fakeHost).put(serviceA, service.Handler(svc.Services()...))
 		c.Services.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
 	})
-	holds := `["` + RealmService + `","` + TaskService + `","` + serviceA + `","` + readService + `"]`
+	holds := `["/` + RealmService + `","/` + TaskService + `","/` + serviceA + `","/` + readService + `"]`
 	a := startTask(t, rootCaller(l), holds)
 	b := startTaskBelow(t, socketCaller(socketOf(dir, a)), holds)
 	want := map[string]string{
@@ -133,7 +133,7 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 		c.Services.(*fakeHost).put(host.TelemetryWriteName, service.Handler(svc.Services()...))
 		c.Services.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
 	})
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	if a := mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+serviceA+"/Echo", `{}`); a.status != http.StatusOK {
 		t.Fatalf("the call answers %d %s", a.status, a.body)
 	}
@@ -319,7 +319,7 @@ func TestATasksExportOfProtobufPassesTheLinker(t *testing.T) {
 		c.Services.(*fakeHost).put(serviceA, service.Handler(svc.Services()...))
 		c.Services.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
 	})
-	a := startTask(t, rootCaller(l), `["`+serviceA+`","`+readService+`"]`)
+	a := startTask(t, rootCaller(l), `["/`+serviceA+`","/`+readService+`"]`)
 	const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
 	ids := func(s string) []byte {
 		b, err := hex.DecodeString(s)

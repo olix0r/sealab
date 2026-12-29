@@ -30,9 +30,9 @@ func messageOf(a answer) string {
 func TestANameBoundAgainReachesItsNewSourceFromARealmBelow(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = namesTable() })
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"anthropic.cheap":"`+serviceA+`"}}`)
-	newNamed(t, root, `{"name":"a/b","bind":{"anthropic":"anthropic.cheap"}}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"anthropic.cheap":"test.B"}}`)
+	newNamed(t, root, `{"name":"a","bind":{"/anthropic.cheap":"/`+serviceA+`"}}`)
+	newNamed(t, root, `{"name":"a/b","bind":{"/anthropic":"/anthropic.cheap"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"/anthropic.cheap":"/test.B"}}`)
 	c := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"a/b","image":"img"}`)))
 	if got := pathSeen(t, mustCall(t, c, "POST", "/anthropic/Call", `{}`)); got != "/test.B/Call" {
 		t.Fatalf("the service saw the path %s, want /test.B/Call", got)
@@ -63,7 +63,7 @@ func TestAChangeIsRefusedWhileATaskRunsAndAnAddedNameIsNot(t *testing.T) {
 		if n := len(fr.limited()); n != 0 {
 			t.Fatalf("the Runner got %d Limits", n)
 		}
-		callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":["`+serviceA+`"]}`)
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":["/`+serviceA+`"]}`)
 		if got := showOf(t, root, "grow")["services"]; len(got.([]any)) != 1 {
 			t.Fatalf("the added name is not there: %v", got)
 		}
@@ -84,7 +84,7 @@ func TestExactDropsWhatTheCallDoesNotNameAndKeepsTheRest(t *testing.T) {
 	fr := volumeRunner("team.src")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	dev := newNamed(t, root, `{"name":"dev","bind":["sealab.realm","sealab.task","sealab.volume"],"volumes":["team.src:src"],"env":{"A":"1"},"workdir":"/vol/src","memory_max":1073741824,"processes_max":100,"cpu_max":2000}`)
+	dev := newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task","/sealab.volume"],"volumes":["team.src:src"],"env":{"A":"1"},"workdir":"/vol/src","memory_max":1073741824,"processes_max":100,"cpu_max":2000}`)
 	task := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	volumeOf(t, socketCaller(socketOf(dir, task)), "New", `{"name":"own"}`)
 	newNamed(t, root, `{"name":"dev/sub","images":{}}`)
@@ -115,10 +115,10 @@ func TestAChangeThatLeavesARealmBelowWithNothingToReachIsRefused(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"n":"`+serviceA+`","m":"test.B"}}`)
-	newNamed(t, root, `{"name":"a/b","bind":["n"]}`)
+	newNamed(t, root, `{"name":"a","bind":{"/n":"/`+serviceA+`","/m":"/test.B"}}`)
+	newNamed(t, root, `{"name":"a/b","bind":["/n"]}`)
 	before := showOf(t, root, "a")
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"m":"test.B"},"images":{"img":"img"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"/m":"/test.B"},"images":{"img":"img"}}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	if !strings.Contains(messageOf(a), "a/b") {
 		t.Errorf("the refusal %q does not name the realm below", messageOf(a))
@@ -127,7 +127,7 @@ func TestAChangeThatLeavesARealmBelowWithNothingToReachIsRefused(t *testing.T) {
 		t.Fatalf("Show changed:\n%v\n%v", before, after)
 	}
 	// The realm above may drop a name that no realm below holds.
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"n":"`+serviceA+`"},"images":{"img":"img"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"/n":"/`+serviceA+`"},"images":{"img":"img"}}`)
 }
 
 // A limit that Bind changes is set on the realm's slice, and the next task
@@ -158,7 +158,7 @@ func TestABindWhoseLimitFailsChangesNothing(t *testing.T) {
 	fr.mu.Lock()
 	fr.limitErr = service.Errorf(service.Unavailable, "the Runner is away")
 	fr.mu.Unlock()
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"dev","cpu_max":2500,"bind":["`+serviceA+`"]}`), http.StatusServiceUnavailable, service.Unavailable)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"dev","cpu_max":2500,"bind":["/`+serviceA+`"]}`), http.StatusServiceUnavailable, service.Unavailable)
 	if after := showOf(t, root, "dev"); !jsonEqual(before, after) {
 		t.Fatalf("Show changed:\n%v\n%v", before, after)
 	}
@@ -191,8 +191,8 @@ func TestARestoreAfterAChangeGivesTheChangedRealm(t *testing.T) {
 	fr := volumeRunner("team.src")
 	l1, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l1)
-	newNamed(t, root, `{"name":"dev","bind":["`+serviceA+`"],"cpu_max":1000,"env":{"A":"1","B":"2"}}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["`+TaskService+`"],"volumes":["team.src:src:ro"],"env":{"B":"3"},"workdir":"/vol/src","cpu_max":2500}`)
+	newNamed(t, root, `{"name":"dev","bind":["/`+serviceA+`"],"cpu_max":1000,"env":{"A":"1","B":"2"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["/`+TaskService+`"],"volumes":["team.src:src:ro"],"env":{"B":"3"},"workdir":"/vol/src","cpu_max":2500}`)
 	before := showOf(t, root, "dev")
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestBindSetsVolumesAndVariablesByNameAndRefusesAnOwnedName(t *testing.T) {
 	fr := volumeRunner("team.src", "team.cache")
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["sealab.realm","sealab.task","sealab.volume"],"volumes":["team.src:src","team.cache:cache"],"env":{"A":"1"}}`)
+	newNamed(t, root, `{"name":"dev","bind":["/sealab.realm","/sealab.task","/sealab.volume"],"volumes":["team.src:src","team.cache:cache"],"env":{"A":"1"}}`)
 	task := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	volumeOf(t, socketCaller(socketOf(dir, task)), "New", `{"name":"own"}`)
 	endRun(fr, task, runner.StateExited, nil)
@@ -234,11 +234,11 @@ func TestABindThatChangesNothingIsNoError(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"dev","bind":["`+serviceA+`"],"cpu_max":1000}`)
+	newNamed(t, root, `{"name":"dev","bind":["/`+serviceA+`"],"cpu_max":1000}`)
 	spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"dev"}`), http.StatusBadRequest, service.InvalidArgument)
 	before := showOf(t, root, "dev")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["`+serviceA+`"],"cpu_max":1000,"images":{"img":"img"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["/`+serviceA+`"],"cpu_max":1000,"images":{"img":"img"}}`)
 	if after := showOf(t, root, "dev"); !jsonEqual(before, after) {
 		t.Fatalf("Show changed:\n%v\n%v", before, after)
 	}
@@ -279,7 +279,7 @@ func TestABindThatChangesALimitHoldsTheLimitsOfTheRealmUntilItEnds(t *testing.T)
 	if !strings.Contains(messageOf(a), "changed during the call") {
 		t.Errorf("the answer %q does not say that the realm changed", messageOf(a))
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["`+serviceA+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["/`+serviceA+`"]}`)
 	release()
 	if a := <-first; a.status != http.StatusOK {
 		t.Fatalf("the first Bind answered %d %s", a.status, a.body)
@@ -429,12 +429,12 @@ func TestABindThatWouldTakeANameFromARealmBeingMadeIsRefused(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"n":"`+serviceA+`","m":"test.B"}}`)
+	newNamed(t, root, `{"name":"a","bind":{"/n":"/`+serviceA+`","/m":"/test.B"}}`)
 	var a answer
 	makeOfB(fr, func() {
-		a = mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"m":"test.B"}}`)
+		a = mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"/m":"/test.B"}}`)
 	})
-	newNamed(t, root, `{"name":"a/b","bind":["n"]}`)
+	newNamed(t, root, `{"name":"a/b","bind":["/n"]}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	if !strings.Contains(messageOf(a), "a/b") {
 		t.Errorf("the refusal %q does not name a/b", messageOf(a))
@@ -450,12 +450,12 @@ func TestARealmBeingMadeReachesTheNewSourceOfANameBoundAgain(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"n":"`+serviceA+`"}}`)
+	newNamed(t, root, `{"name":"a","bind":{"/n":"/`+serviceA+`"}}`)
 	var a answer
 	makeOfB(fr, func() {
-		a = mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"n":"test.B"}}`)
+		a = mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/n":"/test.B"}}`)
 	})
-	newNamed(t, root, `{"name":"a/b","bind":["n"]}`)
+	newNamed(t, root, `{"name":"a/b","bind":["/n"]}`)
 	if a.status != http.StatusOK {
 		t.Fatalf("the Bind answered %d %s", a.status, a.body)
 	}
@@ -718,10 +718,10 @@ func TestTheLogOfABindOfTheCallersRealmNamesTheRealm(t *testing.T) {
 	log := &lockedBuffer{}
 	l, dir := newTestLinker(t, newFakeRunner(), logTo(log))
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"r","bind":["`+RealmService+`"]}`)
-	newNamed(t, root, `{"name":"r/below","bind":["`+RealmService+`"]}`)
+	id := newNamed(t, root, `{"name":"r","bind":["/`+RealmService+`"]}`)
+	newNamed(t, root, `{"name":"r/below","bind":["/`+RealmService+`"]}`)
 	task := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"r","image":"img"}`)))
-	callOK(t, task, realmSvc+"/Bind", `{"bind":{"low":"./below"}}`)
+	callOK(t, task, realmSvc+"/Bind", `{"bind":{"/low":"./below"}}`)
 	lines := logLines(t, log, "names bound")
 	if len(lines) != 1 || lines[0]["realm"] != id || lines[0]["name"] != "r" {
 		t.Errorf("the log lines are %v, want one with the realm %s of the name r", lines, id)

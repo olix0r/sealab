@@ -647,7 +647,7 @@ func TestASecondProxyOfAnotherNameIsAFailedListenForEachKind(t *testing.T) {
 						second.c.Require = []string{k.Name}
 					}
 					status, err := second.runBounded(t)
-					want := "for the name " + c.holder
+					want := "for the name /model/" + c.holder
 					if c.require || c.secondName != "" {
 						if err == nil || status != 1 || second.ran() || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), want) {
 							t.Errorf("status %d, %v, ran %v, want a line with %q", status, err, second.ran(), want)
@@ -693,7 +693,7 @@ func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/anthropic/Messages", "/antigravity/LoadCodeAssist", "/openai/Responses", "/tinker/ClientConfig"}; !slices.Equal(got, want) {
+	if want := []string{"/model/anthropic/Messages", "/model/antigravity/LoadCodeAssist", "/model/openai/Responses", "/model/tinker/ClientConfig"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 	o := r.kind("openai")
@@ -729,7 +729,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/alta/Messages", "/alti/LoadCodeAssist", "/alto/Responses", "/tinke/ClientConfig"}; !slices.Equal(got, want) {
+	if want := []string{"/model/alta/Messages", "/model/alti/LoadCodeAssist", "/model/alto/Responses", "/model/tinke/ClientConfig"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 }
@@ -793,7 +793,7 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 			r := newRun(t, servicetest.Listen(t, c.realm), holdScript)
 			r.c.Require = []string{"anthropic", "openai"}
 			status, err := r.runBounded(t)
-			if err == nil || status != 1 || !strings.Contains(err.Error(), "holds no name "+c.names) || r.ran() {
+			if err == nil || status != 1 || !strings.Contains(err.Error(), "holds no name /model/"+c.names) || r.ran() {
 				t.Errorf("status %d, %v, ran %v", status, err, r.ran())
 			}
 		})

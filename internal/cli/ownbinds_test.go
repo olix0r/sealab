@@ -29,7 +29,7 @@ func TestServeLocalIsShownAsALocalName(t *testing.T) {
 // realm explain prints each step from a path to its server.
 func TestRealmExplainPrintsEachStep(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 	h.must(t, "realm", "new", "daftpunk/nest", "--image", "runs=runs")
 	h.must(t, "daemon", "new", "mail", "--realm", "daftpunk/nest", "--serve", "inbox", "runs", "--", "serve")
 	id := h.task(t, "daftpunk")

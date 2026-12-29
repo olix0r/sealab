@@ -456,7 +456,7 @@ func (d *nmDriver) run(op *nmOp) {
 	case "new":
 		code, commit := m.planNew(op.realm, op.bind)
 		want = code
-		body := jsonOf(map[string]any{"name": op.realm, "bind": op.bind, "images": map[string]string{"img": "img"}})
+		body := jsonOf(map[string]any{"name": op.realm, "bind": asPaths(op.bind), "images": map[string]string{"img": "img"}})
 		a := mustCall(d.t, root, "POST", realmSvc+"/New", body)
 		got = d.code(a)
 		if got == "ok" && want == "ok" {
@@ -476,7 +476,7 @@ func (d *nmDriver) run(op *nmOp) {
 	case "bind", "exact":
 		code, commit := m.planBind(r, op.bind, op.kind == "exact")
 		want = code
-		body := map[string]any{"realm": op.realm, "bind": op.bind, "exact": op.kind == "exact"}
+		body := map[string]any{"realm": op.realm, "bind": asPaths(op.bind), "exact": op.kind == "exact"}
 		if op.kind == "exact" {
 			body["images"] = map[string]string{"img": "img"}
 		}
@@ -491,7 +491,7 @@ func (d *nmDriver) run(op *nmOp) {
 		}
 		code, commit := m.planOwn(r, op.name, op.target)
 		want = code
-		got = d.code(mustCall(d.t, d.taskOf(r), "POST", realmSvc+"/Bind", jsonOf(map[string]any{"bind": map[string]string{op.name: op.target}})))
+		got = d.code(mustCall(d.t, d.taskOf(r), "POST", realmSvc+"/Bind", jsonOf(map[string]any{"bind": asPaths(map[string]string{op.name: op.target})})))
 		if want == "ok" && got == "ok" {
 			commit()
 		}

@@ -68,7 +68,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 func TestServiceVerbsForARealm(t *testing.T) {
 	h := newTestHost(t)
 	stop := h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/anthropic=/team.anthropic", "--bind", "/sealab.task")
 	out := h.must(t, "service", "list", "--realm", "daftpunk")
 	want := "SERVICE     PROTOCOL                   ENDPOINTS\n" +
 		"/anthropic  anthropic.com/messages/v1  Ask\n" +
@@ -120,7 +120,7 @@ func TestServiceVerbsForARealm(t *testing.T) {
 func TestServiceVerbsInsideARealm(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/anthropic=/team.anthropic", "--bind", "/sealab.task", "--image", "runs")
 	id := h.task(t, "daftpunk")
 	_, out, _ := h.in(id, "service", "list")
 	want := "SERVICE     PROTOCOL                   ENDPOINTS\n" +
@@ -148,7 +148,7 @@ func TestServiceVerbsInsideARealm(t *testing.T) {
 // neither the host's nor a task's lists one, describes one or calls one.
 func TestNoSocketReachesTheRunner(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sealab.task", "--bind", "/sealab.realm", "--image", "runs")
 	id := h.task(t, "daftpunk")
 	for _, sealab := range []func(...string) (int, string, string){h.sealab, func(a ...string) (int, string, string) { return h.in(id, a...) }} {
 		_, out, _ := sealab("service", "list", "--json")
@@ -166,11 +166,11 @@ func TestNoSocketReachesTheRunner(t *testing.T) {
 	}
 	// A realm cannot bind a service of the Runner, from the host or from a
 	// task.
-	code, _, errb := h.sealab("realm", "new", "x", "--bind", runner.WriteService)
+	code, _, errb := h.sealab("realm", "new", "x", "--bind", "/"+runner.WriteService)
 	if code != 1 || !strings.Contains(errb, "not_found") {
 		t.Errorf("realm new --bind %s: exit %d, %q", runner.WriteService, code, errb)
 	}
-	code, _, errb = h.in(id, "realm", "new", "x", "--bind", "w="+runner.ReadService)
+	code, _, errb = h.in(id, "realm", "new", "x", "--bind", "/w=/"+runner.ReadService)
 	if code != 1 || !strings.Contains(errb, "not_found") {
 		t.Errorf("realm new --bind from a task: exit %d, %q", code, errb)
 	}
@@ -181,12 +181,12 @@ func TestNoSocketReachesTheRunner(t *testing.T) {
 // service describe and service call refuse it.
 func TestANameHeldFromAboveTheBaseIsNotRead(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "a", "--bind", "sealab.realm", "--image", "runs")
+	h.must(t, "realm", "new", "a", "--bind", "/sealab.realm", "--image", "runs")
 	h.must(t, "daemon", "new", "srv", "--realm", "a", "--serve", "inbox", "runs")
 	h.eventually(t, `state   running`, "daemon", "show", "srv", "--realm", "a")
-	h.must(t, "realm", "new", "a/b", "--bind", "inbox", "--bind", "sealab.realm", "--image", "runs=runs")
+	h.must(t, "realm", "new", "a/b", "--bind", "/inbox", "--bind", "/sealab.realm", "--image", "runs=runs")
 	b := h.task(t, "a/b")
-	if code, _, errb := h.in(b, "realm", "new", "c", "--bind", "inbox"); code != 0 {
+	if code, _, errb := h.in(b, "realm", "new", "c", "--bind", "/inbox"); code != 0 {
 		t.Fatalf("realm new c: exit %d: %s", code, errb)
 	}
 	code, out, errb := h.in(b, "service", "list", "--realm", "c")
@@ -214,7 +214,7 @@ func TestServiceCallRefusesANameGoneBetweenTheReads(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "foo", "x.example/foo/v1")
 	h.serve(t, "bar", "x.example/bar/v1")
-	h.must(t, "realm", "new", "team", "--bind", "foo=bar", "--image", "runs")
+	h.must(t, "realm", "new", "team", "--bind", "/foo=/bar", "--image", "runs")
 	shows := 0
 	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/Show") {

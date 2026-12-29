@@ -25,7 +25,7 @@ func TestEachWayToAskForHelpPrintsItsText(t *testing.T) {
 		{[]string{"realm", "--help"}, nounHelp("realm")},
 		{[]string{"help", "task"}, nounHelp("task")},
 		{[]string{"realm", "new", "--help"}, realmNewHelp},
-		{[]string{"realm", "new", "daftpunk", "--bind", "x", "-h"}, realmNewHelp},
+		{[]string{"realm", "new", "daftpunk", "--bind", "/x", "-h"}, realmNewHelp},
 		{[]string{"realm", "list", "--help"}, realmListHelp},
 		{[]string{"realm", "show", "--help"}, realmShowHelp},
 		{[]string{"help", "realm", "show"}, realmShowHelp},

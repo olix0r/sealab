@@ -729,7 +729,7 @@ const (
 	taskSvc  = "/" + TaskService
 	// spawning binds the system's two services, so that a task in the realm
 	// makes realms and runs tasks.
-	spawning = `["` + RealmService + `","` + TaskService + `"]`
+	spawning = `["/` + RealmService + `","/` + TaskService + `"]`
 )
 
 // rootHolds is what the root realm holds in these tests, as a bind names it:
@@ -1145,7 +1145,7 @@ func TestATasksSocketAcceptsBeforeTheTaskStarts(t *testing.T) {
 		return nil
 	}
 	l, dir := newTestLinker(t, fr, nil)
-	startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	if dialErr != nil {
 		t.Fatalf("the task's socket did not answer when the Runner started the task: %v", dialErr)
 	}
@@ -1192,7 +1192,7 @@ func TestSpawnGivesTheRunnerTheInputAndNoMount(t *testing.T) {
 
 func TestATaskReachesOnlyWhatItsRealmHolds(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	task := socketCaller(socketOf(dir, id))
 	a := mustCall(t, task, "POST", "/"+serviceA+"/Call", `{}`)
 	if a.status != http.StatusOK || !strings.Contains(string(a.body), `"service":"`+serviceA+`"`) {
@@ -1214,7 +1214,7 @@ func TestSpawnRefusesMountsAndEveryMemberThatItDoesNotTake(t *testing.T) {
 	for _, member := range []string{
 		`"mounts":[{"source":"/","target":"/host","read_only":false}]`,
 		`"networks":{"x":"host"}`,
-		`"services":["` + serviceA + `"]`,
+		`"services":["/` + serviceA + `"]`,
 		`"memory_max":1073741824`,
 		`"keep":true`,
 	} {
@@ -1244,10 +1244,10 @@ func TestSpawnRequiresAnImageAndRefusesNull(t *testing.T) {
 func TestATaskBindsOnlyWhatItHolds(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
-	parentID := startTask(t, rootCaller(l), `["`+RealmService+`","`+TaskService+`","`+serviceA+`"]`)
+	parentID := startTask(t, rootCaller(l), `["/`+RealmService+`","/`+TaskService+`","/`+serviceA+`"]`)
 	parent := socketCaller(socketOf(dir, parentID))
 
-	childID := startTaskBelow(t, parent, `["`+serviceA+`"]`)
+	childID := startTaskBelow(t, parent, `["/`+serviceA+`"]`)
 	child := socketCaller(socketOf(dir, childID))
 	if got := heldNames(t, child); !slices.Equal(got, []string{serviceA}) {
 		t.Fatalf("the task's task lists %v", got)
@@ -1260,8 +1260,8 @@ func TestATaskBindsOnlyWhatItHolds(t *testing.T) {
 	n := len(fr.makes)
 	fr.mu.Unlock()
 	l.host.(*fakeHost).put("test.B", answering("test.B"))
-	notHeld := mustCall(t, parent, "POST", realmSvc+"/New", `{"name":"x","bind":["test.B"]}`)
-	missing := mustCall(t, parent, "POST", realmSvc+"/New", `{"name":"x","bind":["no.such.Service"]}`)
+	notHeld := mustCall(t, parent, "POST", realmSvc+"/New", `{"name":"x","bind":["/test.B"]}`)
+	missing := mustCall(t, parent, "POST", realmSvc+"/New", `{"name":"x","bind":["/no.such.Service"]}`)
 	wantCodeOf(t, notHeld, http.StatusNotFound, service.NotFound)
 	wantIdentical(t, notHeld, missing)
 	if got := len(fr.made()); got != n {
@@ -1441,7 +1441,7 @@ func TestACallerActsOnlyOnWhatItMade(t *testing.T) {
 		{"a task names its realm", child, realmSvc + "/Remove", `{"realm":"top"}`, unknownRealm},
 		{"a task of another realm removes the task's realm", apart, realmSvc + "/Remove", `{"realm":"` + childRealm + `"}`, unknownRealm},
 		{"a task of another realm runs in the task's realm", apart, taskSvc + "/Spawn", `{"realm":"` + childRealm + `","image":"img"}`, unknownRealm},
-		{"a task of another realm binds the task's realm", apart, realmSvc + "/Bind", `{"realm":"` + childRealm + `","bind":["` + TaskService + `"]}`, unknownRealm},
+		{"a task of another realm binds the task's realm", apart, realmSvc + "/Bind", `{"realm":"` + childRealm + `","bind":["/` + TaskService + `"]}`, unknownRealm},
 		{"a task of another realm shows the task's realm", apart, realmSvc + "/Show", `{"realm":"` + childRealm + `"}`, unknownRealm},
 		{"a task of another realm names the task's realm", apart, realmSvc + "/Show", `{"realm":"mine"}`, unknownRealm},
 		{"a sibling reads the task", sibling, taskSvc + "/Show", `{"task":"` + childID + `"}`, mustCall(t, root, "POST", taskSvc+"/Show", `{"task":"000000000000"}`)},
@@ -1685,7 +1685,7 @@ func TestConcurrentSpawnsAndRemovals(t *testing.T) {
 		wg.Go(func() {
 			root := rootCaller(l)
 			name := fmt.Sprintf("c%d", i)
-			if a, _ := root("POST", realmSvc+"/New", `{"name":"`+name+`","bind":["`+serviceA+`"],"images":{"img":"img"}}`); a.status != http.StatusOK {
+			if a, _ := root("POST", realmSvc+"/New", `{"name":"`+name+`","bind":["/`+serviceA+`"],"images":{"img":"img"}}`); a.status != http.StatusOK {
 				errs <- fmt.Errorf("New: %d %s", a.status, a.body)
 				return
 			}
@@ -1731,7 +1731,7 @@ func TestATaskLogsItsCallsUnderItsID(t *testing.T) {
 	var buf syncBuffer
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Log = log })
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+serviceA+"/Call", `{}`)
 
 	var calls []string
@@ -1808,7 +1808,7 @@ func TestNewRefusesABadConfiguration(t *testing.T) {
 
 func TestATasksSocketIsServedAsTheRootIs(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	got := exchange(t, socketOf(dir, id), "OPTIONS * HTTP/1.1\r\nHost: sealab\r\n\r\n", 1, "OPTIONS")
 	if len(got) != 1 {
 		t.Fatalf("%d responses, want 1", len(got))
@@ -1994,7 +1994,7 @@ func TestEachTaskStatesItsPathAndARestartRebuildsIt(t *testing.T) {
 	fr := newFakeRunner()
 	echo := func(c *Config) { c.Services.(*fakeHost).put(serviceA, echoScope()) }
 	l1, dir := newTestLinker(t, fr, echo)
-	holds := `["` + RealmService + `","` + TaskService + `","` + serviceA + `"]`
+	holds := `["/` + RealmService + `","/` + TaskService + `","/` + serviceA + `"]`
 	a := startTask(t, rootCaller(l1), holds)
 	b := startTaskBelow(t, socketCaller(socketOf(dir, a)), holds)
 	c := spawnIn(t, socketCaller(socketOf(dir, b)), `{"image":"img"}`)

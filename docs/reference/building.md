@@ -304,7 +304,7 @@ It holds no `-`, because `src.TRACK` is the name of a volume.
 
 The root holds these already:
 
-- The realm `sealab`, with `/anthropic`, `/antigravity`, `/git`, `/model/anthropic`, `/model/antigravity`, `/sys/realm`, `/sys/task` and `/telemetry/write`.
+- The realm `sealab`, with `/git`, `/model/anthropic`, `/model/antigravity`, `/sys/realm`, `/sys/task` and `/telemetry/write`.
 - In that realm, the tether `/net/crates`, and the volume `trace`.
 
 The command does these, and each step leaves what is there:
@@ -324,7 +324,7 @@ The word `dev` stands for the words `agent`, `work` and `base` of other realms.
 Go reads the modules of the image, so the realm has no volume `gomod`.
 A module that `go.mod` does not name needs a new image.
 
-The realm holds `/antigravity` and `/model/antigravity` for `agy`, as `/anthropic` and `/model/anthropic` for `claude`.
+The realm holds `/model/antigravity` for `agy`, as `/model/anthropic` for `claude`.
 `codex` needs `/model/openai`, which a track does not have.
 `images/agent/Containerfile` names the version of each harness, and the sums of `claude` and `agy`, by `ARG`, which the flake reads (`nix/packages.nix`, `containerArg`), while the two sums of `codex` are in `nix/packages.nix`.
 A commit that changes them gives a new image, and `nix run .#work-env -- TRACK` in its checkout loads it.

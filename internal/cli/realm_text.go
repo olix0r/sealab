@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
@@ -88,10 +88,7 @@ func parseText(data []byte) (*realmText, error) {
 	if err := json.Unmarshal(b, &t); err != nil {
 		return nil, err
 	}
-	if err := t.check(); err != nil {
-		return &t, err
-	}
-	return &t, t.paths()
+	return &t, t.check()
 }
 
 // refuseAttrs refuses the member attrs of a realm of the text top by name: a
@@ -111,45 +108,31 @@ func refuseAttrs(top map[string]any) error {
 // isLocal reports whether the right side of a bind is a local path.
 func isLocal(source string) bool { return strings.HasPrefix(source, "./") }
 
-// paths writes each bind of t as two paths, the form that Show gives: a name
-// alone is the path of that one part, and the path of an inward name is local.
-func (t *realmText) paths() error {
-	bind, err := pathBinds("bind", t.Bind, func(to string) string { return "./" + strings.TrimPrefix(to, "./") })
-	if err != nil {
+// named refuses a side of a bind that is a name, with the path to write: apply
+// sends each bind to the Linker and compares it as the text gives it.
+func (t *realmText) named() error {
+	check := func(place string, bind map[string]string) error {
+		for _, name := range sortedNames(bind) {
+			for _, side := range []struct {
+				text  string
+				right bool
+			}{{name, false}, {bind[name], true}} {
+				if write, ok := paths.NameForm(side.text, side.right); ok {
+					return fmt.Errorf("%s: %q is a name: write the path %s", below(place, name), side.text, write)
+				}
+			}
+		}
+		return nil
+	}
+	if err := check("bind", t.Bind); err != nil {
 		return err
 	}
-	t.Bind = bind
 	for _, name := range sortedNames(t.Realms) {
-		r := t.Realms[name]
-		r.Bind, err = pathBinds(below(below("realms", name), "bind"), r.Bind, func(to string) string {
-			if isLocal(to) {
-				return to
-			}
-			return find.URL(to)
-		})
-		if err != nil {
+		if err := check(below(below("realms", name), "bind"), t.Realms[name].Bind); err != nil {
 			return err
 		}
-		t.Realms[name] = r
 	}
 	return nil
-}
-
-// pathBinds returns bind with each left side as a path, and each right side as
-// right writes it.
-func pathBinds(place string, bind map[string]string, right func(string) string) (map[string]string, error) {
-	if bind == nil {
-		return nil, nil
-	}
-	out := map[string]string{}
-	for _, name := range sortedNames(bind) {
-		left := find.URL(name)
-		if _, twice := out[left]; twice {
-			return nil, fmt.Errorf("%s: the path %s is given twice", place, left)
-		}
-		out[left] = right(bind[name])
-	}
-	return out, nil
 }
 
 // within says what the members of an object in a text are, and so what a refusal
@@ -299,8 +282,8 @@ func bindObjects(top map[string]any) error {
 				switch {
 				case !ok:
 					return fmt.Errorf("%s: want a string, not %s", at1(place, i), kindOf(e))
-				case strings.Contains(name, "/") && !strings.HasPrefix(name, "/"):
-					return pathBound(at1(place, i), name)
+				case isLocal(name):
+					return fmt.Errorf("%s: %q is a local path, and a list binds each path under itself", at1(place, i), name)
 				case out[name] != nil:
 					return fmt.Errorf("%s: %q is given twice", at1(place, i), name)
 				}
@@ -312,10 +295,6 @@ func bindObjects(top map[string]any) error {
 		}
 	}
 	return nil
-}
-
-func pathBound(place, source string) error {
-	return fmt.Errorf("%s: %q is a path, and a stated realm takes only a name that its maker lends; its inward names are in its own text", place, source)
 }
 
 // fit refuses a value that does not fit the type t, byte for byte in the names
@@ -390,6 +369,9 @@ func fit(place string, v any, t reflect.Type) error {
 
 // check refuses what fits the types and cannot be the inside of a realm.
 func (t *realmText) check() error {
+	if err := t.named(); err != nil {
+		return err
+	}
 	for i, v := range t.Volumes {
 		if strings.Contains(v, ":") {
 			return fmt.Errorf("%s: %q is a mount, and the top lists the names of the volumes that the realm owns", at1("volumes", i), v)
@@ -404,8 +386,8 @@ func (t *realmText) check() error {
 		return err
 	}
 	for _, name := range sortedNames(t.Bind) {
-		if to := t.Bind[name]; strings.HasPrefix(to, "/") || !strings.Contains(to, "/") {
-			return fmt.Errorf("%s: %q is no path REALM/.../NAME with no leading \"/\"", below("bind", name), to)
+		if to := t.Bind[name]; !isLocal(to) {
+			return fmt.Errorf("%s: %q is no local path ./REALM/.../NAME", below("bind", name), to)
 		}
 	}
 	for _, name := range sortedNames(t.Realms) {
@@ -421,11 +403,6 @@ func (t *realmText) check() error {
 }
 
 func (r statedRealm) check(place string) error {
-	for _, name := range sortedNames(r.Bind) {
-		if to := r.Bind[name]; strings.Contains(to, "/") && !strings.HasPrefix(to, "/") && !isLocal(to) {
-			return pathBound(below(below(place, "bind"), name), r.Bind[name])
-		}
-	}
 	for _, m := range []struct {
 		member  string
 		sources map[string]string

@@ -262,7 +262,7 @@ func TestViewRealmOpenOpensAPaneForTheIdAndTheHost(t *testing.T) {
 func TestViewRealmAtATasksSocketNeedsARealm(t *testing.T) {
 	withProgram(t)
 	h := newTaskHost(t)
-	h.must(t, "realm", "bind", "daftpunk", "--bind", "sealab.realm")
+	h.must(t, "realm", "bind", "daftpunk", "--bind", "/sealab.realm")
 	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"))
 	s := rextest.New(t, "")
 	code, out, errb := inRex(filepath.Join(h.realms, id, "sealab.sock"), s, "view", "realm", "--open", "right")

@@ -123,7 +123,7 @@ func TestNewDaemonCountsItsNamesTowardTheBound(t *testing.T) {
 	root := rootCaller(f.l)
 	bind := map[string]string{}
 	for i := 0; i < maxNames-4; i++ {
-		bind[fmt.Sprintf("m%d", i)] = "test.B"
+		bind[fmt.Sprintf("/m%d", i)] = "/test.B"
 	}
 	callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"a","bind":%s}`, jsonOf(bind)))
 	if got := len(nameList(showOf(t, root, "a"))); got != maxNames-4+2 {
@@ -472,7 +472,7 @@ func serveBelow(t *testing.T, f *serveFixture) (root caller, daemon, c string) {
 	root = rootCaller(f.l)
 	daemon = callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "inbox", "other"))["id"].(string)
 	c = newNamed(t, root, `{"name":"a/c"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/c","bind":{"inbox":"inbox"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/c","bind":{"/inbox":"/inbox"}}`)
 	return root, daemon, c
 }
 
@@ -515,7 +515,7 @@ func TestNewDaemonServesAKeptNameAgainAndItCountsOnce(t *testing.T) {
 	// a holds 2 names of its maker and the kept one: fill it to the bound.
 	bind := map[string]string{}
 	for i := 0; i < maxNames-3; i++ {
-		bind[fmt.Sprintf("m%d", i)] = "test.B"
+		bind[fmt.Sprintf("/m%d", i)] = "/test.B"
 	}
 	callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"a","bind":%s}`, jsonOf(bind)))
 	if got := len(nameList(showOf(t, root, "a"))); got != maxNames {
@@ -550,7 +550,7 @@ func TestAHeldDaemonKeepsItsNamesInItsRealm(t *testing.T) {
 	if got := nameList(showOf(t, root, "a/b")); !slices.Contains(got, "y") || !slices.Contains(got, "x") {
 		t.Fatalf("a/b holds %v, want x and y", got)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a/b","bind":{"y":"test.B"}}`), http.StatusConflict, "already_exists")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a/b","bind":{"/y":"/test.B"}}`), http.StatusConflict, "already_exists")
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/NewDaemon", `{"name":"other","realm":"a/b","image":"img","serve":["y"]}`), http.StatusConflict, "already_exists")
 }
 
@@ -585,7 +585,7 @@ func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.
 		c:   {"services": map[string]string{"e2": "e2"}},
 	})
 	root = rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`","`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["/`+serviceA+`","/`+RealmService+`"]}`)
 	got := nameList(showOf(t, root, "a"))
 	for name, want := range map[string]bool{"e1": true, "e2": true, "e3": false} {
 		if slices.Contains(got, name) != want {
@@ -662,7 +662,7 @@ func TestRemoveDaemonKeepsANameThatARealmHeldByAReconcileHolds(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "inbox"))
-	c := newNamed(t, root, `{"name":"a/c","bind":["inbox"]}`)
+	c := newNamed(t, root, `{"name":"a/c","bind":["/inbox"]}`)
 	setParent(f.fr, c, "zzzzzzzz")
 	if err := f.l.reconcile(t.Context()); err != nil {
 		t.Fatal(err)
@@ -695,7 +695,7 @@ func TestServingDaemonThatFailsToStartLeavesNoNameInItsRealm(t *testing.T) {
 	made := make(chan answer, 1)
 	go func() { made <- mustCall(t, root, "POST", taskSvc+"/NewDaemon", serveBody("ghost", "foo")) }()
 	<-entered
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"zz":"test.B"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"/zz":"/test.B"}}`)
 	f.fr.mu.Lock()
 	f.fr.makeErr = service.Errorf(service.InvalidArgument, "the fake refuses")
 	f.fr.mu.Unlock()
@@ -704,7 +704,7 @@ func TestServingDaemonThatFailsToStartLeavesNoNameInItsRealm(t *testing.T) {
 	f.fr.mu.Lock()
 	f.fr.makeErr = nil
 	f.fr.mu.Unlock()
-	if a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["foo"]}`); a.status == http.StatusOK {
+	if a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["/foo"]}`); a.status == http.StatusOK {
 		f.restores(t, "a/sub", "New of a/sub with foo answered 200 after the daemon that serves foo failed to be made")
 	}
 }
@@ -720,7 +720,7 @@ func TestNewBelowARealmDuringRemoveDaemonBindsNoNameThatGoes(t *testing.T) {
 	root = rootCaller(f.l)
 	var made answer
 	hs.at("daemon removed", d, func() {
-		made = mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["foo"]}`)
+		made = mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["/foo"]}`)
 	})
 	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a"}`)
 	if made.status == 0 {
@@ -744,7 +744,7 @@ func TestReconcileThatHoldsAServingDaemonKeepsItsNames(t *testing.T) {
 	if ds := callOK(t, root, taskSvc+"/ListDaemons", `{"realm":"a"}`)["daemons"].([]any); len(ds) != 1 {
 		t.Fatalf("after the reconcile the daemons are %v, want only srv in a/b", ds)
 	}
-	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"foo":"test.B"}}`); a.status == http.StatusOK {
+	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/foo":"/test.B"}}`); a.status == http.StatusOK {
 		f.restores(t, "a", "Bind of foo in a answered 200 after reconcile held the daemon that serves foo")
 	}
 }
@@ -844,7 +844,7 @@ func TestBindOfANameThatADaemonInItsStartServesIsRefused(t *testing.T) {
 	made := make(chan answer, 1)
 	go func() { made <- mustCall(t, root, "POST", taskSvc+"/NewDaemon", serveBody("ghost", "foo")) }()
 	<-entered
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"foo":"test.B"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/foo":"/test.B"}}`)
 	release()
 	if got := <-made; got.status != http.StatusOK {
 		t.Fatalf("NewDaemon answers %d %s", got.status, got.body)

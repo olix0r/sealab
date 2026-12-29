@@ -19,7 +19,7 @@ func TestABindReachesEveryTaskOfTheRealmAndTheTasksThatTheyRan(t *testing.T) {
 	a := spawnIn(t, root, `{"realm":"grow","image":"img"}`)
 	b := spawnIn(t, socketCaller(socketOf(dir, a)), `{"image":"img"}`)
 	c := spawnIn(t, root, `{"realm":"grow/below","image":"img"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"anthropic":"`+serviceA+`"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"/anthropic":"/`+serviceA+`"}}`)
 	for _, id := range []string{a, b} {
 		if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic", sysRealm, sysTask}) {
 			t.Fatalf("task %s holds %v", id, got)
@@ -29,7 +29,7 @@ func TestABindReachesEveryTaskOfTheRealmAndTheTasksThatTheyRan(t *testing.T) {
 		t.Fatalf("the task of the realm below holds %v", got)
 	}
 	// The realm below may now bind the name.
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow/below","bind":["anthropic"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow/below","bind":["/anthropic"]}`)
 	if got := heldNames(t, socketCaller(socketOf(dir, c))); !slices.Equal(got, []string{"anthropic"}) {
 		t.Fatalf("the task of the realm below holds %v", got)
 	}
@@ -45,7 +45,7 @@ func TestABindThatCannotBeRecordedChangesNothing(t *testing.T) {
 	newNamed(t, root, `{"name":"grow"}`)
 	tk := spawnIn(t, root, `{"realm":"grow","image":"img"}`)
 	store.on.Store(true)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":["`+serviceA+`"]}`), http.StatusInternalServerError, service.Internal)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":["/`+serviceA+`"]}`), http.StatusInternalServerError, service.Internal)
 	if got := heldNames(t, socketCaller(socketOf(dir, tk))); len(got) != 0 {
 		t.Fatalf("the task holds %v after a Bind that failed", got)
 	}
@@ -65,7 +65,7 @@ func TestABindThatRacesATasksStartReachesTheTask(t *testing.T) {
 	fr.onStart = func(runner.StartInput) error {
 		// The task's record is written and the Runner is asked: the
 		// task has not entered yet.
-		callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"anthropic":"`+serviceA+`"}}`)
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"/anthropic":"/`+serviceA+`"}}`)
 		return nil
 	}
 	fr.mu.Unlock()
@@ -88,7 +88,7 @@ func TestABindThatRacesARestartReachesTheTasks(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l1)
-	realm := newNamed(t, root, `{"name":"grow","bind":["`+TaskService+`"]}`)
+	realm := newNamed(t, root, `{"name":"grow","bind":["/`+TaskService+`"]}`)
 	a := spawnIn(t, root, `{"realm":"grow","image":"img"}`)
 	b := spawnIn(t, socketCaller(socketOf(dir, a)), `{"image":"img"}`)
 	if err := l1.Close(); err != nil {
@@ -140,7 +140,7 @@ func TestABindOfARealmThatGoesIsRefused(t *testing.T) {
 	done := make(chan answer)
 	go func() { done <- removeOf(t, root, "grow") }()
 	<-stopping
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":["`+serviceA+`"]}`), http.StatusNotFound, service.NotFound)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":["/`+serviceA+`"]}`), http.StatusNotFound, service.NotFound)
 	close(release)
 	<-done
 }

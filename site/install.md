@@ -148,7 +148,7 @@ install -d -m 700 ~/.config/sealab/secrets/anthropic
 })
 {
   services.sealab.realms.reef = {
-    bind = [ "/anthropic" ];
+    bind = [ "/model/anthropic=/anthropic" ];
     images = [ "agent" ];
   };
 }

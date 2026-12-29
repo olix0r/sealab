@@ -231,12 +231,12 @@ func (d *pdriver) step(o pop) error {
 	case pNew:
 		a := o.args(hostIsTop(o.Path))
 		path, out = realmSvc+"/New", new(realmOutput)
-		body = sparse(map[string]any{"name": o.Path}, "bind", a.bind, "images", a.images, "volumes", a.volumes, "env", a.env, "workdir", a.workdir,
+		body = sparse(map[string]any{"name": o.Path}, "bind", asPaths(a.bind), "images", a.images, "volumes", a.volumes, "env", a.env, "workdir", a.workdir,
 			"memory_max", a.mem, "processes_max", a.procs, "cpu_max", a.cpu)
 	case pBind:
 		a := o.args(hostIsTop(o.Path))
 		path, out = realmSvc+"/Bind", new(realmOutput)
-		body = sparse(map[string]any{"realm": o.Path}, "bind", a.bind, "images", a.images, "volumes", a.volumes, "env", a.env, "workdir", a.workdir,
+		body = sparse(map[string]any{"realm": o.Path}, "bind", asPaths(a.bind), "images", a.images, "volumes", a.volumes, "env", a.env, "workdir", a.workdir,
 			"memory_max", a.mem, "processes_max", a.procs, "cpu_max", a.cpu, "exact", a.exact)
 	case pSpawn:
 		path, out, body = taskSvc+"/Spawn", new(spawnOutput), map[string]any{"realm": o.Path, "image": o.Word}

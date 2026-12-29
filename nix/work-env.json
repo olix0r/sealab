@@ -4,8 +4,6 @@
   "realms": {
     "@TRACK@": {
       "bind": [
-        "/anthropic",
-        "/antigravity",
         "/git",
         "/model/anthropic",
         "/model/antigravity",

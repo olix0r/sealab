@@ -53,7 +53,7 @@ func TestTheCommandsServeALabel(t *testing.T) {
 	h.must(t, "task", "run", "--detach", "--realm", "team", "--serve", "a-b-c", "--local", "runs")
 }
 
-// A name of --bind that is a path but for its "/" is refused with the path to
+// A label that is a name, a path but for its "/", is refused with the path to
 // write.
 func TestARefusedBindOfALabelSaysToWriteThePath(t *testing.T) {
 	h := newTestHost(t)
@@ -65,12 +65,12 @@ func TestARefusedBindOfALabelSaysToWriteThePath(t *testing.T) {
 		{"realm", "bind", "team", "--bind", "apple-press=/sys/task"},
 	} {
 		code, _, errb := h.sealab(args...)
-		if code == 0 || !strings.Contains(errb, "invalid_argument: ") || !strings.HasSuffix(strings.TrimSpace(errb), ". Write /apple-press.") {
+		if code == 0 || !strings.Contains(errb, "invalid_argument: ") || !strings.HasSuffix(strings.TrimSpace(errb), "write the path /apple-press") {
 			t.Errorf("%q: exit %d: %q", args, code, errb)
 		}
 	}
 	// A name that no "/" makes a path gets no such sentence.
-	if code, _, errb := h.sealab("realm", "new", "work", "--bind", "9a=/sys/task"); code == 0 || strings.Contains(errb, "Write ") {
+	if code, _, errb := h.sealab("realm", "new", "work", "--bind", "9a=/sys/task"); code == 0 || strings.Contains(errb, "write the path") {
 		t.Errorf("--bind 9a: exit %d: %q", code, errb)
 	}
 }

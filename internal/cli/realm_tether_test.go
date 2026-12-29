@@ -17,7 +17,7 @@ func tetherHost(t *testing.T) *testHost {
 	t.Helper()
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--tether", "/providers/anthropic="+anthropicOut, "--tether", "/providers/eq=out a=b")
-	h.must(t, "realm", "new", "team", "--image", "runs", "--bind", "sealab.realm", "--bind", "sealab.task", "--tether", "/providers")
+	h.must(t, "realm", "new", "team", "--image", "runs", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--tether", "/providers")
 	return h
 }
 
@@ -165,7 +165,7 @@ const cloudflared = `
 func TestATetherOfSeveralRulesHasALineForEach(t *testing.T) {
 	h := tetherHost(t)
 	h.must(t, "realm", "bind", "--tether", "/net/cloudflared="+cloudflared)
-	h.must(t, "realm", "new", "net", "--image", "runs", "--bind", "sealab.realm", "--bind", "sealab.task", "--tether", "/net")
+	h.must(t, "realm", "new", "net", "--image", "runs", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--tether", "/net")
 	const one, two, dns = "out udp to region1.v2.argotunnel.com:7844", "out udp to region2.v2.argotunnel.com:7844", "out tls to 1.1.1.1:853"
 	lines := []string{`/net/cloudflared +` + one + ` +/net=/net`, ` +` + two, ` +` + dns}
 	wantLines(t, "the maker", h.must(t, "realm", "show", "net"), lines...)

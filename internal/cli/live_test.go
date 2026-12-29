@@ -10,7 +10,7 @@ import (
 // realm that the caller is in shows the bound that binds it.
 func TestLiveMapsToLiveMaxAndPrintsInTheLimits(t *testing.T) {
 	h := newTestHost(t)
-	out := h.must(t, "realm", "new", "team", "--live", "32", "--bind", "sealab.task", "--image", "runs", "--json")
+	out := h.must(t, "realm", "new", "team", "--live", "32", "--bind", "/sealab.task", "--image", "runs", "--json")
 	var got struct {
 		LiveMax uint64 `json:"live_max"`
 	}

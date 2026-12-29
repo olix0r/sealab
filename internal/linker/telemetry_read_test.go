@@ -29,7 +29,7 @@ func TestTheLinkerSendsNoSpanToTheReadService(t *testing.T) {
 		table = c.Services.(*fakeHost)
 		table.put(host.TelemetryReadName, readStandIn)
 	})
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`","`+host.TelemetryReadName+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`","/`+host.TelemetryReadName+`"]`)))
 	for range 3 {
 		mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
 		mustCall(t, task, "POST", "/"+host.TelemetryReadName+"/Traces", `{}`)

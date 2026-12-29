@@ -197,7 +197,7 @@ func TestAStopCutsARelayedStream(t *testing.T) {
 func TestAStopCutsARelayedStreamOfAServedName(t *testing.T) {
 	f := newServeFixture(t)
 	f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"inbox"}}})
-	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"bind":{"bot":"a/b/inbox"}}`)
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"bind":{"/bot":"./a/b/inbox"}}`)
 	f.bind(t, f.daemon, "inbox", http.HandlerFunc(endless))
 	c, stop := stoppable(t, f.l)
 	resp := stopPost(t, c, "/bot/Follow", `{}`)

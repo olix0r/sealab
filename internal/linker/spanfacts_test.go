@@ -25,7 +25,7 @@ func callWithFacts(t *testing.T, handler http.Handler, h2 bool) (*http.Response,
 		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 		c.Services.(*fakeHost).put(serviceA, Upstream(socket))
 	})
-	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	next(t, got) // the span of Spawn
 	sock := socketOf(dir, id)
 	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

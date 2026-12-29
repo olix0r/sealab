@@ -200,7 +200,7 @@ func TestTheNamesOfATaskCountTowardTheBound(t *testing.T) {
 	root := rootCaller(f.l)
 	bind := map[string]string{}
 	for i := 0; i < maxNames-3; i++ {
-		bind[fmt.Sprintf("m%d", i)] = "test.B"
+		bind[fmt.Sprintf("/m%d", i)] = "/test.B"
 	}
 	callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"a","bind":%s}`, jsonOf(bind)))
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Spawn", servingBody("a", "x", "y")), http.StatusBadRequest, "invalid_argument")
@@ -208,7 +208,7 @@ func TestTheNamesOfATaskCountTowardTheBound(t *testing.T) {
 	if got := len(nameList(showOf(t, root, "a"))); got != maxNames {
 		t.Fatalf("a holds %d names, want %d", got, maxNames)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"z":"test.B"}}`), http.StatusBadRequest, "invalid_argument")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/z":"/test.B"}}`), http.StatusBadRequest, "invalid_argument")
 }
 
 // A name is a name of the task's realm from the accept of the start: the
@@ -223,7 +223,7 @@ func TestTheNameOfATaskInItsStartIsAName(t *testing.T) {
 	go func() { made <- mustCall(t, root, "POST", taskSvc+"/Spawn", servingBody("a", "foo")) }()
 	awaitStart(t, entered)
 	before := f.callName(t, caller, "foo")
-	below := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["foo"]}`)
+	below := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["/foo"]}`)
 	release()
 	<-made
 	wantCodeOf(t, before, http.StatusServiceUnavailable, "unavailable")
@@ -276,7 +276,7 @@ func TestAFailedStartKeepsTheNameThatARealmBelowTook(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no serving task reached the Runner")
 	}
-	newNamed(t, root, `{"name":"a/c","bind":["foo"]}`)
+	newNamed(t, root, `{"name":"a/c","bind":["/foo"]}`)
 	close(out)
 	wantCodeOf(t, <-made, http.StatusBadRequest, "invalid_argument")
 	f.fr.mu.Lock()
@@ -301,7 +301,7 @@ func TestACallReachesTheSocketOfAServingTask(t *testing.T) {
 	root := rootCaller(f.l)
 	f.daemonLive(t, f.daemon)
 	task := spawnIn(t, root, servingBody("a", "foo"))
-	below := newNamed(t, root, `{"name":"a/c","bind":["foo"]}`)
+	below := newNamed(t, root, `{"name":"a/c","bind":["/foo"]}`)
 	if !slices.ContainsFunc(f.fr.started(), func(s runner.StartInput) bool { return s.ID == task && s.Serve }) {
 		t.Fatalf("the Runner started no task %s with serve", task)
 	}
@@ -344,7 +344,7 @@ func TestTheNameOfATaskGoesWhenTheTaskEnds(t *testing.T) {
 			root := rootCaller(f.l)
 			f.daemonLive(t, f.daemon)
 			task := spawnIn(t, root, servingBody("a", "held", "free"))
-			newNamed(t, root, `{"name":"a/c","bind":["held"]}`)
+			newNamed(t, root, `{"name":"a/c","bind":["/held"]}`)
 			inC := spawnIn(t, root, `{"realm":"a/c","image":"img"}`)
 			end(t, f, root, task)
 			names := nameList(showOf(t, root, "a"))
@@ -375,7 +375,7 @@ func TestAServingTaskKeepsItsNamesThroughARestart(t *testing.T) {
 	root := rootCaller(f.l)
 	f.daemonLive(t, f.daemon)
 	task := spawnIn(t, root, servingBody("a", "foo"))
-	newNamed(t, root, `{"name":"a/c","bind":["foo"]}`)
+	newNamed(t, root, `{"name":"a/c","bind":["/foo"]}`)
 	inC := spawnIn(t, root, `{"realm":"a/c","image":"img"}`)
 	f.restart(t, nil)
 	root = rootCaller(f.l)
@@ -394,7 +394,7 @@ func TestAServingTaskThatEndedWhileTheLinkerWasAwayLeavesItsNameToTheRealmBelow(
 	root := rootCaller(f.l)
 	f.daemonLive(t, f.daemon)
 	task := spawnIn(t, root, servingBody("a", "held", "free"))
-	newNamed(t, root, `{"name":"a/c","bind":["held"]}`)
+	newNamed(t, root, `{"name":"a/c","bind":["/held"]}`)
 	code := 0
 	endRun(f.fr, task, "exited", &code)
 	for range 2 {
@@ -503,7 +503,7 @@ func TestARemoveOfAServingTaskKeepsANameThatARealmBelowHolds(t *testing.T) {
 	root := rootCaller(f.l)
 	f.daemonLive(t, f.daemon)
 	task := spawnIn(t, root, servingBody("a", "held", "free"))
-	newNamed(t, root, `{"name":"a/c","bind":["held"]}`)
+	newNamed(t, root, `{"name":"a/c","bind":["/held"]}`)
 	code := 0
 	endRun(f.fr, task, "exited", &code)
 	callOK(t, root, taskSvc+"/Remove", `{"task":"`+task+`"}`)
@@ -524,10 +524,10 @@ func TestReconcileThatHoldsAServingTaskKeepsItsNames(t *testing.T) {
 	if err := f.l.reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"foo":"test.B"}}`), http.StatusConflict, "already_exists")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/foo":"/test.B"}}`), http.StatusConflict, "already_exists")
 	// A restart holds the task again, and keeps the name.
 	f.restart(t, nil)
-	wantCodeOf(t, mustCall(t, rootCaller(f.l), "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"foo":"test.B"}}`), http.StatusConflict, "already_exists")
+	wantCodeOf(t, mustCall(t, rootCaller(f.l), "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"/foo":"/test.B"}}`), http.StatusConflict, "already_exists")
 }
 
 // A start whose record cannot be written leaves no name in the realm, though
@@ -570,7 +570,7 @@ func TestAStopThatFailsChangesNoRecordOfTheRealm(t *testing.T) {
 	})
 	root := rootCaller(f.l)
 	task.Store(spawnIn(t, root, servingBody("a", "foo")))
-	newNamed(t, root, `{"name":"a/c","bind":["foo"]}`)
+	newNamed(t, root, `{"name":"a/c","bind":["/foo"]}`)
 	before := readRecordMap(t, f.l, f.a)["own"]
 	on.Store(true)
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Stop", `{"task":"`+task.Load().(string)+`"}`), http.StatusInternalServerError, "internal")
@@ -591,8 +591,8 @@ func TestAnInwardNameLeadsToTheNameOfATask(t *testing.T) {
 	newNamed(t, root, `{"name":"a/c"}`)
 	inA := spawnIn(t, root, `{"realm":"a","image":"img"}`)
 	task := spawnIn(t, root, servingBody("a/c", "foo"))
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"in":"c/foo"}}`)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"top":"a/c/foo"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"/in":"./c/foo"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/top":"./a/c/foo"}}`)
 	served := func() {
 		t.Helper()
 		wantAnswer(t, f.callName(t, inA, "in"), `{"ok":true}`)
@@ -626,7 +626,7 @@ func TestAStopAndARemoveThatCannotKeepANameAreRefused(t *testing.T) {
 			})
 			root := rootCaller(f.l)
 			task := spawnIn(t, root, servingBody("a", "foo"))
-			newNamed(t, root, `{"name":"a/c","bind":["foo"]}`)
+			newNamed(t, root, `{"name":"a/c","bind":["/foo"]}`)
 			if verb == "Remove" {
 				// The task ended, and the Linker has not seen the end.
 				code := 0

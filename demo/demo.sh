@@ -206,7 +206,7 @@ pong() {
 }
 # pong_call   the Linker's line of a model call of the task PONG_ID, with
 # status 200, that the service of the host SVC_team served.
-pong_call() { jhas "$PONG_J" sealab-linker 'msg=call' "realm=$PONG_ID " "service=anthropic endpoint=Messages status=200 host_service=$SVC_team"; }
+pong_call() { jhas "$PONG_J" sealab-linker 'msg=call' "realm=$PONG_ID " "service=model/anthropic endpoint=Messages status=200 host_service=$SVC_team"; }
 # pong_keys   the key and the check of each call of ping.json since PONG_R.
 pong_keys() { rec_since "$PONG_R" | jq -r 'select(.script == "ping.json") | "\(.auth.key) \(.auth.passed)"' | sort -u; }
 
@@ -609,18 +609,18 @@ pause
 
 # ---- 3. a realm with a name --------------------------------------------------------
 
-head_ "3. A realm named $R, which holds anthropic."
-note "The operator makes the realm $R. It holds one name, anthropic, which leads to the host's $SVC_team. It has no process: nothing runs in it until a task runs."
+head_ "3. A realm named $R, which holds /model/anthropic."
+note "The operator makes the realm $R. It holds one name, /model/anthropic, which leads to the host's $SVC_team. It has no process: nothing runs in it until a task runs."
 note "Its limits bind all of its tasks together: 512 MiB of memory, and 256 processes and threads."
-cmd "sealab realm new $R --bind anthropic=$SVC_team --memory 512M --processes 256 --image base --image agent"
-sl new3 15 realm new "$R" --bind "anthropic=$SVC_team" --memory 512M --processes 256 --image base --image agent
+cmd "sealab realm new $R --bind /model/anthropic=/$SVC_team --memory 512M --processes 256 --image base --image agent"
+sl new3 15 realm new "$R" --bind "/model/anthropic=/$SVC_team" --memory 512M --processes 256 --image base --image agent
 [ "$(status_of new3)" = 0 ] && MADE_REALM=yes
 shows new3
 [ "$MADE_REALM" = yes ] || halt 2 "sealab realm new $R failed"
 "$S" realm show "$R" --json > "$T/realm3.json"
 R1=$(jq -r .id "$T/realm3.json")
-eq "the realm holds one name, anthropic, which leads to $SVC_team, with its protocol" \
-  "$(jq -r '[.services[] | "\(.name)=\(.to) \(.protocol)"] | join(", ")' "$T/realm3.json")" "/anthropic=/$SVC_team $PROTOCOL"
+eq "the realm holds one name, /model/anthropic, which leads to $SVC_team, with its protocol" \
+  "$(jq -r '[.services[] | "\(.name)=\(.to) \(.protocol)"] | join(", ")' "$T/realm3.json")" "/model/anthropic=/$SVC_team $PROTOCOL"
 pause
 note "The realm is a slice of systemd's, and its limits are the slice's. The kernel holds them."
 cmd "systemctl --user show -p MemoryMax -p MemorySwapMax -p TasksMax $(slice_of "$R1")"
@@ -733,12 +733,12 @@ pause
 cmd "sealab task run --realm $R base -- sealab service list"
 sl list5 60 task run --realm "$R" base -- sealab service list
 shows list5
-cmd "sealab task run --realm $R base -- sealab service describe anthropic"
-sl desc5 60 task run --realm "$R" base -- sealab service describe anthropic
+cmd "sealab task run --realm $R base -- sealab service describe /model/anthropic"
+sl desc5 60 task run --realm "$R" base -- sealab service describe /model/anthropic
 shows desc5
 pause
-cmd "sealab task run --realm $R base -- sealab service describe anthropic/Messages"
-sl ep5 60 task run --realm "$R" base -- sealab service describe anthropic/Messages
+cmd "sealab task run --realm $R base -- sealab service describe /model/anthropic/Messages"
+sl ep5 60 task run --realm "$R" base -- sealab service describe /model/anthropic/Messages
 shows ep5
 pause
 note "The same, as a program reads it: --json."
@@ -746,15 +746,15 @@ cmd "sealab task run --realm $R --label asks-json base -- sealab realm show --js
 sl json5 60 task run --realm "$R" --label asks-json base -- sealab realm show --json
 shows json5
 eq "each command exits 0" "$(status_of top5) $(status_of show5) $(status_of list5) $(status_of desc5) $(status_of ep5) $(status_of json5)" "0 0 0 0 0 0"
-eq "the task learns its realm, $R, its own id, and one name, anthropic, with its protocol" \
-  "$(jq -r '"\(.name) \(.task) \([.services[] | "\(.name) \(.protocol)"] | join(","))"' "$T/json5.out" 2>/dev/null)" "$R $(task_id "$R" asks-json) /anthropic $PROTOCOL"
-eq "nothing that the task read names $SVC_team: it knows the service as anthropic" "$(cat "$T/show5.out" "$T/show5.err" "$T/list5.out" "$T/list5.err" "$T/desc5.out" "$T/desc5.err" "$T/ep5.out" "$T/ep5.err" "$T/json5.out" "$T/json5.err" | grep -c -F "$SVC_team")" 0
+eq "the task learns its realm, $R, its own id, and one name, /model/anthropic, with its protocol" \
+  "$(jq -r '"\(.name) \(.task) \([.services[] | "\(.name) \(.protocol)"] | join(","))"' "$T/json5.out" 2>/dev/null)" "$R $(task_id "$R" asks-json) /model/anthropic $PROTOCOL"
+eq "nothing that the task read names $SVC_team: it knows the service as /model/anthropic" "$(cat "$T/show5.out" "$T/show5.err" "$T/list5.out" "$T/list5.err" "$T/desc5.out" "$T/desc5.err" "$T/ep5.out" "$T/ep5.err" "$T/json5.out" "$T/json5.err" | grep -c -F "$SVC_team")" 0
 pause
 
 # ---- 6. the walls ------------------------------------------------------------------
 
 head_ "6. The walls are where the operator put them."
-note "$R holds anthropic, and not /sys/task. A task of $R tries to run a task of its own, and reads the refusal: once as a person reads it, and once as --json, as a program reads it."
+note "$R holds /model/anthropic, and not /sys/task. A task of $R tries to run a task of its own, and reads the refusal: once as a person reads it, and once as --json, as a program reads it."
 note "Then it waits until a call of /sys/task succeeds, and tries again: a name that its maker binds reaches a task that runs, at its next call."
 WALLS='sealab task run base -- sh -c "echo helper \$(hostname)"; echo "status $?"
 sealab task run --detach --json base -- sh -c "echo helper \$(hostname)"; echo
@@ -827,8 +827,8 @@ eq "the command exits 0, and the same task, with no restart, ran its helper: bot
   "$(status_of bind6) $(end_of "$TW") $(end_of "$TWH")" "0 exited 0 self exited 0 self"
 pause
 
-note "A task of $R calls anthropic, which it holds, through the proxy: a task of the image agent, which runs claude with the agent's task."
-note "The harness speaks the provider's format, and the proxy gives it the name anthropic. A call by hand lacks what the provider requires, such as the header anthropic-version."
+note "A task of $R calls /model/anthropic, which it holds, through the proxy: a task of the image agent, which runs claude with the agent's task."
+note "The harness speaks the provider's format, and the proxy gives it the name /model/anthropic. A call by hand lacks what the provider requires, such as the header anthropic-version."
 pong pong6 pong
 TP6=$PONG_ID J6P=$PONG_J R6=$PONG_R
 eq "the agent's task ends with status 0$MARK" "$(status_of pong6) $(end_of "$TP6")" "0 exited 0 self"
@@ -853,11 +853,11 @@ sl wallj 60 task run --realm "$R" base -- sealab service call --json "$SVC_main/
 eq "it exits 1 with not_found" "$(status_of wallj) $(code_of wallj)" "1 not_found"
 pause
 note "The operator's log, the Linker's, says which service of the host served each call. No realm can read it."
-cmd "journalctl --user -u sealab-linker   (the calls of anthropic)"
+cmd "journalctl --user -u sealab-linker   (the calls of /model/anthropic)"
 { jlines "$J6P" sealab-linker 'msg=call' "realm=$TP6 " 'endpoint=Messages'
   jlines "$J6" sealab-linker 'msg=call' "realm=$T6 "; } > "$T/l6"
 show "$T/l6"
-check "the agent's model call: service=anthropic, status 200, host_service=$SVC_team" pong_call
+check "the agent's model call: service=model/anthropic, status 200, host_service=$SVC_team" pong_call
 check "the call of $SVC_main by its own name: status 404, and no service of the host served it" eval 'jhas "$J6" sealab-linker "realm=$T6 " "service=$SVC_main endpoint=Messages status=404" && ! jhas "$J6" sealab-linker "realm=$T6 " "service=$SVC_main " host_service'
 if [ "$WAY" = standin ]; then
   note "What reached the stand-in for the provider. The task sent no credential; the program behind $SVC_team set its key, which the record names by its file."
@@ -873,18 +873,18 @@ pause
 # ---- 7. realms below a realm -----------------------------------------------------------
 
 head_ "7. A realm below another, and one that a task makes."
-note "A realm below another holds nothing until its maker binds a name, and binds only names that the realm above holds. $R/helper holds /sys/task, and not anthropic."
+note "A realm below another holds nothing until its maker binds a name, and binds only names that the realm above holds. $R/helper holds /sys/task, and not /model/anthropic."
 cmd "sealab realm new $R/helper --bind /sys/task --image base"
 sl new7 15 realm new "$R/helper" --bind /sys/task --image base
 shows new7
 R7=$("$S" realm show "$R/helper" --json | jq -r .id)
-note "A task of $R/helper reads its realm, and calls anthropic."
-cmd "sealab task run --realm $R/helper base -- sh -c 'sealab realm show; sealab service call anthropic/Messages \"\$1\"' sh '$BODY'"
-"$S" task run --realm "$R/helper" base -- sh -c 'sealab realm show; sealab service call anthropic/Messages "$1"' sh "$BODY" 2>&1 | indent
-sl in7 60 task run --realm "$R/helper" base -- sh -c 'sealab realm show --json; echo; sealab service call --json anthropic/Messages "$1"; echo "status $?"' sh "$BODY"
+note "A task of $R/helper reads its realm, and calls /model/anthropic."
+cmd "sealab task run --realm $R/helper base -- sh -c 'sealab realm show; sealab service call /model/anthropic/Messages \"\$1\"' sh '$BODY'"
+"$S" task run --realm "$R/helper" base -- sh -c 'sealab realm show; sealab service call /model/anthropic/Messages "$1"' sh "$BODY" 2>&1 | indent
+sl in7 60 task run --realm "$R/helper" base -- sh -c 'sealab realm show --json; echo; sealab service call --json /model/anthropic/Messages "$1"; echo "status $?"' sh "$BODY"
 eq "The child's only service is /sys/task, its image is base, and the limits of $R bind it." \
   "$(head -n 1 "$T/in7.out" | jq -r '"\([.services[].name] | join(",")) \([.images[].image] | join(",")) \(.memory_max) \(.processes_max)"' 2>/dev/null)" "/sys/task base 536870912 256"
-eq "its call of anthropic exits 1 with not_found" "$(grep '^status ' "$T/in7.out") $(grep '^{"code"' "$T/in7.out" | jq -r .code 2>/dev/null)" "status 1 not_found"
+eq "its call of /model/anthropic exits 1 with not_found" "$(grep '^status ' "$T/in7.out") $(grep '^{"code"' "$T/in7.out" | jq -r .code 2>/dev/null)" "status 1 not_found"
 pause
 
 note "The memory limit of $R binds the realms below it. A task of $R/helper takes 700 MiB, more than the 512 MiB of $R. The kernel kills it."
@@ -900,9 +900,9 @@ check "the kernel counted the kill on the slice of $R ($KILLS0 to $KILLS1)" test
 pause
 
 note "What $R/helper cannot be given: a name that $R does not hold, such as the host's $SVC_main, or /sys/realm."
-cmd "sealab realm new $R/more --bind anthropic=$SVC_main"
-"$S" realm new "$R/more" --bind "anthropic=$SVC_main" 2>&1 | indent
-sl new7b 15 realm new "$R/more" --bind "anthropic=$SVC_main" --json
+cmd "sealab realm new $R/more --bind /model/anthropic=/$SVC_main"
+"$S" realm new "$R/more" --bind "/model/anthropic=/$SVC_main" 2>&1 | indent
+sl new7b 15 realm new "$R/more" --bind "/model/anthropic=/$SVC_main" --json
 cmd "sealab realm bind $R/helper --bind /sys/realm"
 "$S" realm bind "$R/helper" --bind /sys/realm 2>&1 | indent
 sl bind7 15 realm bind "$R/helper" --bind /sys/realm --json
@@ -914,15 +914,15 @@ note "A task makes a realm from the inside when its realm holds /sys/realm. The 
 cmd "sealab realm bind $R --bind /sys/realm"
 sl bind7b 15 realm bind "$R" --bind /sys/realm
 shows bind7b
-note "A task of $R makes the realm nest, which holds anthropic, and ends. The realm belongs to $R, and not to the task: it stays."
-cmd "sealab task run --realm $R --label maker base -- sealab realm new nest --bind anthropic"
-sl maker7 60 task run --realm "$R" --label maker base -- sealab realm new nest --bind anthropic
+note "A task of $R makes the realm nest, which holds /model/anthropic, and ends. The realm belongs to $R, and not to the task: it stays."
+cmd "sealab task run --realm $R --label maker base -- sealab realm new nest --bind /model/anthropic"
+sl maker7 60 task run --realm "$R" --label maker base -- sealab realm new nest --bind /model/anthropic
 shows maker7
 cmd "sealab realm show $R/nest"
 sl nest7 15 realm show "$R/nest"
 shows nest7
-eq "the task exited 0; after its end the host reads $R/nest, whose anthropic leads, through anthropic of $R, to $SVC_team" \
-  "$(status_of maker7) $(end_of "$(task_id "$R" maker)") $("$S" realm show "$R/nest" --json 2>/dev/null | jq -r '[.services[] | "\(.name)=\(.to)"] | join(",")')" "0 exited 0 self /anthropic=/$SVC_team"
+eq "the task exited 0; after its end the host reads $R/nest, whose /model/anthropic leads, through /model/anthropic of $R, to $SVC_team" \
+  "$(status_of maker7) $(end_of "$(task_id "$R" maker)") $("$S" realm show "$R/nest" --json 2>/dev/null | jq -r '[.services[] | "\(.name)=\(.to)"] | join(",")')" "0 exited 0 self /model/anthropic=/$SVC_team"
 pause
 
 # ---- 8. an agent as a task -------------------------------------------------------------
@@ -1009,18 +1009,18 @@ pause
 head_ "9. What the operator can change under a live realm."
 note "A realm holds a name. The operator decides which program serves behind it, and can change that while the realm lives."
 note "Ver accepted this tradeoff for now: \"agree on the authority tradeoff for now (we could rely on an opaque id but limited benefit now)\"."
-note "First the operator stops $SVC_team, and a task of $R calls anthropic."
+note "First the operator stops $SVC_team, and a task of $R calls /model/anthropic."
 "$S" realm show "$R" --json | jq -c .services > "$T/names9.before"
 cmd "systemctl --user stop $UNIT_team"
 systemctl --user stop "$UNIT_team" || bad "systemctl --user stop $UNIT_team"
 J9=$(jcur)
-DOWN='sealab service list; sealab service call anthropic/Messages "$1"; echo "status $?"; sealab service call --json anthropic/Messages "$1"; echo'
-cmd "sealab task run --realm $R --label down base -- sh -c 'sealab service list; sealab service call anthropic/Messages \"\$1\"' sh '$BODY'"
+DOWN='sealab service list; sealab service call /model/anthropic/Messages "$1"; echo "status $?"; sealab service call --json /model/anthropic/Messages "$1"; echo'
+cmd "sealab task run --realm $R --label down base -- sh -c 'sealab service list; sealab service call /model/anthropic/Messages \"\$1\"' sh '$BODY'"
 sl down9 60 task run --realm "$R" --label down base -- sh -c "$DOWN" sh "$BODY"
 { sed '/^{"code"/d' "$T/down9.out"; cat "$T/down9.err"; } | indent
 T9=$(task_id "$R" down)
-eq "the realm keeps anthropic, and its call exits 1 with unavailable" "$(grep '^status ' "$T/down9.out") $(grep '^{"code"' "$T/down9.out" | jq -r .code 2>/dev/null)" "status 1 unavailable"
-check "the Linker logged the task's requests of anthropic with status 503, and host_service=$SVC_team" jhas "$J9" sealab-linker "realm=$T9 " "service=anthropic " "status=503 host_service=$SVC_team"
+eq "the realm keeps /model/anthropic, and its call exits 1 with unavailable" "$(grep '^status ' "$T/down9.out") $(grep '^{"code"' "$T/down9.out" | jq -r .code 2>/dev/null)" "status 1 unavailable"
+check "the Linker logged the task's requests of /model/anthropic with status 503, and host_service=$SVC_team" jhas "$J9" sealab-linker "realm=$T9 " "service=model/anthropic " "status=503 host_service=$SVC_team"
 pause
 note "Now the operator puts the other key, $SVC_main's, behind the name $SVC_team: one more printed unit, in place of the old file."
 UNITARGS_swap="$SVC_team --image $PIMAGE --secret $KEYDIR_main --network -- $PROGARGS"
@@ -1042,7 +1042,7 @@ eq "the reload left every task of $R as it was: the same id, state and status" \
 cmd "systemctl --user start $UNIT_team"
 systemctl --user start "$UNIT_team" || halt 2 "systemctl --user start $UNIT_team failed"
 need 15 "the program of $SVC_team serves again" test -S "$SERVICES/$SVC_team/service.sock"
-note "The same realm's agent calls anthropic again, through the proxy."
+note "The same realm's agent calls /model/anthropic again, through the proxy."
 pong swap9 swap
 eq "the agent's task ends with status 0$MARK" "$(status_of swap9) $(end_of "$PONG_ID")" "0 exited 0 self"
 check "the Linker's line of its model call: status 200, host_service=$SVC_team" pong_call
@@ -1081,7 +1081,7 @@ eq "the tasks that ended are there, as before" "$("$S" task list --realm "$R" --
 check "what the failed task printed on standard output is there, byte for byte" cmp -s "$T/fails10.before" "$T/fails10.after"
 check "what the failed task printed on standard error is there, byte for byte" cmp -s "$T/fails10.errbefore" "$T/fails10.errafter"
 eq "the task that lived across the restart still runs" "$(state_of "$TX")" running
-note "A new agent in the same realm calls anthropic, through the proxy:"
+note "A new agent in the same realm calls /model/anthropic, through the proxy:"
 pong after10 after
 eq "after the restart, an agent runs in the realm, and its task ends with status 0$MARK" "$(status_of after10) $(end_of "$PONG_ID")" "0 exited 0 self"
 check "the new Linker's line of its model call: status 200, host_service=$SVC_team" pong_call

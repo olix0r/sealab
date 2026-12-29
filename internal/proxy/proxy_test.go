@@ -70,31 +70,50 @@ type seenRequest struct {
 	length      int64
 }
 
+// entry is the entry of the service s in a listing.
+func (rl *realm) entry(s string) map[string]any {
+	if m, ok := rl.down[s]; ok {
+		return map[string]any{"service": s, "error": map[string]string{"code": "unavailable", "message": m}}
+	}
+	e := map[string]any{"service": s, "description": "x", "endpoints": []any{}}
+	if p, ok := rl.protocols[s]; ok {
+		if p != "" {
+			e["protocol"] = p
+		}
+	} else {
+		if p := map[string]string{linker.RealmService: linker.RealmProtocol, linker.TaskService: linker.TaskProtocol}[s]; p != "" {
+			e["protocol"] = p
+		}
+	}
+	if rl.servers[s] {
+		e["server"] = true
+	}
+	return e
+}
+
 func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/" {
 		var entries []map[string]any
 		for _, s := range rl.services {
-			e := map[string]any{"service": s, "description": "x", "endpoints": []any{}}
-			if m, ok := rl.down[s]; ok {
-				entries = append(entries, map[string]any{"service": s, "error": map[string]string{"code": "unavailable", "message": m}})
-				continue
-			}
-			if p, ok := rl.protocols[s]; ok {
-				if p != "" {
-					e["protocol"] = p
-				}
-			} else {
-				if p := map[string]string{linker.RealmService: linker.RealmProtocol, linker.TaskService: linker.TaskProtocol}[s]; p != "" {
-					e["protocol"] = p
-				}
-			}
-			if rl.servers[s] {
-				e["server"] = true
-			}
-			entries = append(entries, e)
+			entries = append(entries, rl.entry(s))
 		}
 		json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "daftpunk", "task": "t1"}, "services": entries})
 		return
+	}
+	// Each service that is none of the system's is a model in the set /model.
+	if r.Method == http.MethodGet && r.URL.Path == "/model" {
+		var entries []map[string]any
+		for _, s := range rl.services {
+			if !strings.HasPrefix(s, "sealab.") {
+				e := rl.entry(s)
+				e["service"] = "/model/" + s
+				entries = append(entries, e)
+			}
+		}
+		if entries != nil {
+			json.NewEncoder(w).Encode(map[string]any{"entries": entries})
+			return
+		}
 	}
 	// As today's Linker, the stand-in has no path of a set or of the system.
 	if r.Method == http.MethodGet && (r.URL.Path == "/model" || r.URL.Path == "/telemetry/write") {
@@ -617,7 +636,7 @@ func TestRunServesTheKindBeforeTheCommandStartsAndExitsWithItsStatus(t *testing.
 	if answer != "the model's answer\n" || r.errput() != "" {
 		t.Errorf("answer %q, stderr %q", answer, r.errput())
 	}
-	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/anthropic/Messages?beta=true" {
+	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/model/anthropic/Messages?beta=true" {
 		t.Errorf("the realm saw %+v", reqs)
 	}
 	info, err := os.Stat(r.c.Dir)
@@ -638,9 +657,9 @@ func TestTheVariableNamesTheRealmsServiceAndAnEmptyOneIsTheDefault(t *testing.T)
 		env  string
 		want string
 	}{
-		{"SEALAB_PROXY_ANTHROPIC_SERVICE=team.anthropic", "/team.anthropic/Messages"},
-		{"SEALAB_PROXY_ANTHROPIC_SERVICE=apple-press", "/apple-press/Messages"},
-		{"SEALAB_PROXY_ANTHROPIC_SERVICE=", "/anthropic/Messages"},
+		{"SEALAB_PROXY_ANTHROPIC_SERVICE=team.anthropic", "/model/team.anthropic/Messages"},
+		{"SEALAB_PROXY_ANTHROPIC_SERVICE=apple-press", "/model/apple-press/Messages"},
+		{"SEALAB_PROXY_ANTHROPIC_SERVICE=", "/model/anthropic/Messages"},
 	} {
 		rl := holdsAnthropic("anthropic", "team.anthropic", "apple-press")
 		sock := servicetest.Listen(t, rl)
@@ -679,22 +698,22 @@ func TestAKindThatIsRequiredAndNotServedEndsBeforeTheCommand(t *testing.T) {
 		lacks    []string
 	}{
 		{"variable, absent", holdsAnthropic("anthropic"), variable + "=team.anthropic", false,
-			[]string{"holds no name team.anthropic", bindLine + "team.anthropic=SOURCE", anthropic.Protocol, "the realm daftpunk"},
+			[]string{"holds no name /model/team.anthropic", bindLine + "/model/team.anthropic=SOURCE", anthropic.Protocol, "the realm daftpunk"},
 			[]string{"bind daftpunk"}},
 		{"variable, another protocol", &realm{services: []string{"team.anthropic"}, protocols: map[string]string{"team.anthropic": "example.org/other/v1"}}, variable + "=team.anthropic", false,
 			[]string{held, "example.org/other/v1", "under another name", variable},
-			[]string{"--bind team.anthropic=", "bind daftpunk", refused}},
+			[]string{"--bind /model/team.anthropic=", "bind daftpunk", refused}},
 		{"variable, no protocol", &realm{services: []string{"team.anthropic"}, protocols: map[string]string{"team.anthropic": ""}}, variable + "=team.anthropic", false,
 			[]string{held, "no protocol", "under another name", variable},
-			[]string{"--bind team.anthropic=", refused}},
+			[]string{"--bind /model/team.anthropic=", refused}},
 		{"variable, down", &realm{services: []string{"team.anthropic"}, down: map[string]string{"team.anthropic": "the service cannot be reached"}}, variable + "=team.anthropic", false,
 			[]string{"unavailable now", "the service cannot be reached"},
 			[]string{"realm bind"}},
 		{"require, default absent", holdsAnthropic("sealab.task", "team.anthropic"), "", true,
-			[]string{"holds no name anthropic", bindLine + "anthropic=SOURCE", "sealab realm show"}, nil},
+			[]string{"holds no name /model/anthropic", bindLine + "/model/anthropic=SOURCE", "sealab realm show"}, nil},
 		{"require, default of another protocol", &realm{services: []string{"anthropic"}, protocols: map[string]string{"anthropic": "example.org/other/v1"}}, "", true,
 			[]string{held, "example.org/other/v1", "under another name", variable},
-			[]string{"--bind anthropic=", refused}},
+			[]string{"--bind /model/anthropic=", refused}},
 		{"variable, no valid name", holdsAnthropic("anthropic"), variable + "=x; rm -rf /", false,
 			[]string{variable, "not a valid name"},
 			[]string{"realm bind", "--bind"}},

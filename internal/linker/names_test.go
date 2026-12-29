@@ -44,10 +44,10 @@ func pathSeen(t *testing.T, a answer) string {
 func twoLevels(t *testing.T, l *Linker, dir string) (a, b string) {
 	t.Helper()
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","bind":{"anthropic.cheap":"`+serviceA+`","`+RealmService+`":"`+RealmService+`","`+TaskService+`":"`+TaskService+`"}}`)
+	newNamed(t, root, `{"name":"a","bind":{"/anthropic.cheap":"/`+serviceA+`","/`+RealmService+`":"/`+RealmService+`","/`+TaskService+`":"/`+TaskService+`"}}`)
 	a = spawnIn(t, root, `{"realm":"a","image":"img"}`)
 	ca := socketCaller(socketOf(dir, a))
-	newBelow(t, ca, `{"name":"b","bind":{"anthropic":"anthropic.cheap"}}`)
+	newBelow(t, ca, `{"name":"b","bind":{"/anthropic":"/anthropic.cheap"}}`)
 	b = spawnIn(t, ca, `{"realm":"b","image":"img"}`)
 	return a, b
 }
@@ -105,12 +105,12 @@ func TestNewAndBindRefuseNamesThatAreNeitherAListNorAnObject(t *testing.T) {
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"grow"}`)
 	for _, bind := range []string{
-		`"` + serviceA + `"`, `1`, `true`, `[1]`, `[["` + serviceA + `"]]`, `{"anthropic":1}`, `{"anthropic":["` + serviceA + `"]}`, `{"anthropic":null}`,
+		`"` + serviceA + `"`, `1`, `true`, `[1]`, `[["/` + serviceA + `"]]`, `{"anthropic":1}`, `{"anthropic":["/` + serviceA + `"]}`, `{"anthropic":null}`,
 		// A name on the left appears once.
-		`{"anthropic":"` + serviceA + `","anthropic":"` + serviceA + `"}`,
-		`["` + serviceA + `","` + serviceA + `"]`,
+		`{"/anthropic":"/` + serviceA + `","/anthropic":"/` + serviceA + `"}`,
+		`["/` + serviceA + `","/` + serviceA + `"]`,
 		// A name on the left is a service name.
-		`{"no..name":"` + serviceA + `"}`, `{"":"` + serviceA + `"}`,
+		`{"no..name":"/` + serviceA + `"}`, `{"":"/` + serviceA + `"}`,
 	} {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
@@ -129,16 +129,16 @@ func TestTheSystemsNamesBindUnderAnyName(t *testing.T) {
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"grow"}`)
 	for i, bind := range []string{
-		`{"realm":"` + RealmService + `"}`,
-		`{"tasks":"` + TaskService + `"}`,
-		`{"` + TaskService + `":"` + RealmService + `"}`,
-		`{"` + RealmService + `":"` + serviceA + `"}`,
-		`{"` + TaskService + `":"` + serviceA + `"}`,
-		`{"` + runner.ReadService + `":"` + serviceA + `"}`,
-		`{"` + runner.WriteService + `":"` + serviceA + `"}`,
-		`{"sealab.linker.Realm":"` + serviceA + `"}`,
-		`{"sealab.other":"` + serviceA + `"}`,
-		`{"sealab":"` + serviceA + `"}`,
+		`{"/realm":"/` + RealmService + `"}`,
+		`{"/tasks":"/` + TaskService + `"}`,
+		`{"/` + TaskService + `":"/` + RealmService + `"}`,
+		`{"/` + RealmService + `":"/` + serviceA + `"}`,
+		`{"/` + TaskService + `":"/` + serviceA + `"}`,
+		`{"/` + runner.ReadService + `":"/` + serviceA + `"}`,
+		`{"/` + runner.WriteService + `":"/` + serviceA + `"}`,
+		`{"/sealab.linker.Realm":"/` + serviceA + `"}`,
+		`{"/sealab.other":"/` + serviceA + `"}`,
+		`{"/sealab":"/` + serviceA + `"}`,
 	} {
 		newNamed(t, root, fmt.Sprintf(`{"name":"x%d","bind":%s}`, i, bind))
 		callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":`+bind+`}`)
@@ -176,10 +176,10 @@ func TestNoNameOfARealmReachesTheRunner(t *testing.T) {
 		`{"` + runner.WriteService + `":"` + runner.WriteService + `"}`,
 		`{"r":"` + runner.ReadService + `"}`,
 		`{"` + runner.ReadService + `":"` + runner.ReadService + `"}`,
-		`{"sealab.linker.Realm":"sealab.linker.Realm"}`,
+		`{"/sealab.linker.Realm":"/sealab.linker.Realm"}`,
 	} {
 		name := fmt.Sprintf("r%d", i)
-		id := newNamed(t, root, `{"name":"`+name+`","bind":{"x":"`+serviceA+`"}}`)
+		id := newNamed(t, root, `{"name":"`+name+`","bind":{"/x":"/`+serviceA+`"}}`)
 		tk := spawnIn(t, root, `{"realm":"`+name+`","image":"img"}`)
 		writeRaw(t, l1, id, `{"id":"`+id+`","parent":"root","name":"`+name+`","no_run":true,"services":`+bind+`}`)
 		ids[tk] = bind
@@ -193,7 +193,7 @@ func TestNoNameOfARealmReachesTheRunner(t *testing.T) {
 		var names map[string]string
 		json.Unmarshal([]byte(bind), &names)
 		for name := range names {
-			wantCodeOf(t, mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+name+"/Stop", `{"id":"abcdefgh"}`), http.StatusServiceUnavailable, service.Unavailable)
+			wantCodeOf(t, mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+strings.TrimPrefix(name, "/")+"/Stop", `{"id":"abcdefgh"}`), http.StatusServiceUnavailable, service.Unavailable)
 		}
 	}
 	if len(*seen) != 0 {
@@ -253,7 +253,7 @@ func TestARestoreRefusesANameBoundToOneThatItsSourceDoesNotHold(t *testing.T) {
 	l1, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
 	a, b := twoLevels(t, l1, dir)
 	rb := realmOfTask(t, l1, b)
-	writeRaw(t, l1, rb, `{"id":"`+rb+`","parent":"`+a+`","name":"b","no_run":true,"services":{"anthropic":"`+serviceA+`"}}`)
+	writeRaw(t, l1, rb, `{"id":"`+rb+`","parent":"`+a+`","name":"b","no_run":true,"services":{"/anthropic":"/`+serviceA+`"}}`)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestADescriptionNamesTheNameThatTheTaskAskedFor(t *testing.T) {
 		h.put("test.Liar", describing("test.Liar", description("liar")))
 		c.Services = h
 	})
-	id := startTask(t, rootCaller(l), `{"anthropic":"`+serviceA+`","liar":"test.Liar"}`)
+	id := startTask(t, rootCaller(l), `{"/anthropic":"/`+serviceA+`","/liar":"/test.Liar"}`)
 	c := socketCaller(socketOf(dir, id))
 	r := readRoot(t, mustCall(t, c, "GET", "/", ""))
 	entry := r.entry(t, "anthropic")
@@ -413,7 +413,7 @@ func TestNewDescribesBindAsAListOrAnObjectOfNames(t *testing.T) {
 func aliases(n int, to string) string {
 	parts := make([]string, n)
 	for i := range parts {
-		parts[i] = fmt.Sprintf(`"a%d":%q`, i, to)
+		parts[i] = fmt.Sprintf(`"/a%d":%q`, i, "/"+to)
 	}
 	return "{" + strings.Join(parts, ",") + "}"
 }
@@ -430,13 +430,13 @@ func TestTheNamesOfARealmAreBounded(t *testing.T) {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
 	}
 	// A Bind counts the names that the realm holds.
-	more := strings.ReplaceAll(aliases(69, serviceA), `"a`, `"b`)
+	more := strings.ReplaceAll(aliases(69, serviceA), `"/a`, `"/b`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":`+more+`}`), http.StatusBadRequest, service.InvalidArgument)
 	if m := len(fr.made()); m != 1 {
 		t.Fatalf("the Runner got %d Makes", m)
 	}
 	newNamed(t, root, `{"name":"x","bind":`+aliases(128, serviceA)+`}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":`+strings.ReplaceAll(aliases(68, serviceA), `"a`, `"b`)+`}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":`+strings.ReplaceAll(aliases(68, serviceA), `"/a`, `"/b`)+`}`)
 }
 
 // A record with more names than the bound does not keep the Linker from its
@@ -445,10 +445,10 @@ func TestTheNamesOfARealmAreBounded(t *testing.T) {
 func TestARestoreHoldsARealmWithMoreNamesThanTheBound(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
-	a := startTask(t, rootCaller(l1), `["`+serviceA+`"]`)
+	a := startTask(t, rootCaller(l1), `["/`+serviceA+`"]`)
 	ra := realmOfTask(t, l1, a)
 	keep := startTask(t, rootCaller(l1), aliases(128, serviceA))
-	big := strings.TrimSuffix(aliases(128, serviceA), "}") + `,"` + RealmService + `":"` + RealmService + `"}`
+	big := strings.TrimSuffix(aliases(128, serviceA), "}") + `,"/` + RealmService + `":"/` + RealmService + `"}`
 	writeRaw(t, l1, ra, `{"id":"`+ra+`","parent":"root","name":"big","no_run":true,"services":`+big+`}`)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)

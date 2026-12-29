@@ -21,7 +21,7 @@ import (
 
 // The host holds test.A and both services. The realm that it makes holds
 // anthropic and sealab.task.
-const madeNames = `{"name":"team-work","bind":{"anthropic":"` + serviceA + `","` + TaskService + `":"` + TaskService + `"},"memory_max":268435456,"processes_max":128}`
+const madeNames = `{"name":"team-work","bind":{"/anthropic":"/` + serviceA + `","/` + TaskService + `":"/` + TaskService + `"},"memory_max":268435456,"processes_max":128}`
 
 func TestNewMakesARealmWithNoTaskAndNoSocket(t *testing.T) {
 	fr := newFakeRunner()
@@ -225,26 +225,26 @@ func TestARealmReachesNothingThatItsSourceDoesNotHold(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	a := startTask(t, root, `["`+RealmService+`","`+TaskService+`","`+serviceA+`"]`)
+	a := startTask(t, root, `["/`+RealmService+`","/`+TaskService+`","/`+serviceA+`"]`)
 	ca := socketCaller(socketOf(dir, a))
 
 	for _, c := range []struct {
 		who  caller
 		bind string
 	}{
-		{root, `["` + runner.WriteService + `"]`},
-		{root, `{"w":"` + runner.ReadService + `"}`},
-		{ca, `{"r":"` + runner.ReadService + `"}`},
-		{ca, `["test.B"]`},
+		{root, `["/` + runner.WriteService + `"]`},
+		{root, `{"/w":"/` + runner.ReadService + `"}`},
+		{ca, `{"/r":"/` + runner.ReadService + `"}`},
+		{ca, `["/test.B"]`},
 	} {
 		got := mustCall(t, c.who, "POST", realmSvc+"/New", `{"name":"x","bind":`+c.bind+`}`)
-		missing := mustCall(t, c.who, "POST", realmSvc+"/New", `{"name":"x","bind":["no.such.Service"]}`)
+		missing := mustCall(t, c.who, "POST", realmSvc+"/New", `{"name":"x","bind":["/no.such.Service"]}`)
 		wantCodeOf(t, got, http.StatusNotFound, service.NotFound)
 		wantIdentical(t, got, missing)
 	}
 	// The spelling of a path gives and takes nothing: a path that reads as
 	// the Runner's leads to the service that it is bound to.
-	for i, bind := range []string{`{"` + runner.WriteService + `":"` + serviceA + `"}`, `{"x":"` + RealmService + `"}`} {
+	for i, bind := range []string{`{"/` + runner.WriteService + `":"/` + serviceA + `"}`, `{"/x":"/` + RealmService + `"}`} {
 		newNamed(t, root, fmt.Sprintf(`{"name":"x%d","bind":%s}`, i, bind))
 	}
 	spelled := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"x0","image":"img"}`)))
@@ -252,7 +252,7 @@ func TestARealmReachesNothingThatItsSourceDoesNotHold(t *testing.T) {
 		t.Fatalf("the path that is spelled as the Runner's reached %s", got)
 	}
 	n := len(fr.made())
-	newBelow(t, ca, `{"name":"h","bind":{"m":"`+serviceA+`","`+TaskService+`":"`+TaskService+`"}}`)
+	newBelow(t, ca, `{"name":"h","bind":{"/m":"/`+serviceA+`","/`+TaskService+`":"/`+TaskService+`"}}`)
 	c := socketCaller(socketOf(dir, spawnIn(t, ca, `{"realm":"h","image":"img"}`)))
 	if got := heldNames(t, c); !slices.Equal(got, []string{"m", sysTask}) {
 		t.Fatalf("the task lists %v", got)
@@ -264,8 +264,8 @@ func TestARealmReachesNothingThatItsSourceDoesNotHold(t *testing.T) {
 		t.Fatalf("the task's m reached %s", got)
 	}
 	// A realm below another binds only names of the realm above it.
-	wantCodeOf(t, mustCall(t, ca, "POST", realmSvc+"/New", `{"name":"h/k","bind":["`+serviceA+`"]}`), http.StatusNotFound, service.NotFound)
-	newBelow(t, ca, `{"name":"h/k","bind":{"mm":"m"}}`)
+	wantCodeOf(t, mustCall(t, ca, "POST", realmSvc+"/New", `{"name":"h/k","bind":["/`+serviceA+`"]}`), http.StatusNotFound, service.NotFound)
+	newBelow(t, ca, `{"name":"h/k","bind":{"/mm":"/m"}}`)
 	if got := len(fr.made()); got != n+2 {
 		t.Fatalf("the Runner made %d realms, want %d", got, n+2)
 	}
@@ -279,7 +279,7 @@ func TestARestartRestoresARealmAndItsTasks(t *testing.T) {
 	l1, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
 	root1 := rootCaller(l1)
 	h := newNamed(t, root1, madeNames)
-	newNamed(t, root1, `{"name":"team-work/below","bind":["anthropic"]}`)
+	newNamed(t, root1, `{"name":"team-work/below","bind":["/anthropic"]}`)
 	t1 := spawnIn(t, root1, `{"realm":"team-work","image":"img","label":"one"}`)
 	before := callOK(t, root1, realmSvc+"/Show", `{"realm":"team-work"}`)
 	beforeList := callOK(t, root1, realmSvc+"/List", `{}`)
@@ -444,7 +444,7 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	send(root, task+"/RemoveDaemon", 0)
 	// A task asks about its own realm and runs a task below itself: its
 	// realm must hold the two services that it calls.
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"daftpunk","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"daftpunk","bind":["/`+RealmService+`"]}`)
 	build := socketCaller(socketOf(dir, ids["p07dq4ze"]))
 	send(build, realm+"/Show", 1)
 	send(build, task+"/Spawn", 1)

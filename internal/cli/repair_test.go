@@ -12,8 +12,8 @@ import (
 func teamWithUser(t *testing.T) (*testHost, string) {
 	t.Helper()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
-	h.must(t, "realm", "new", "team/svc", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "team", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "team/svc", "--bind", "/sealab.task", "--image", "runs")
 	return h, h.task(t, "team")
 }
 
@@ -28,9 +28,9 @@ func TestApplyBindsNoLocalPathOfTheMakerToARealmThatExists(t *testing.T) {
 	for _, below := range []bool{false, true} {
 		h, id := teamWithUser(t)
 		h.must(t, "daemon", "new", "read", "--realm", "team/svc", "--serve", "read", "runs")
-		h.must(t, "realm", "new", "team/user", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+		h.must(t, "realm", "new", "team/user", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--image", "runs")
 		if below {
-			h.must(t, "realm", "new", "team/user/svc", "--bind", "sealab.task", "--image", "runs")
+			h.must(t, "realm", "new", "team/user/svc", "--bind", "/sealab.task", "--image", "runs")
 			h.must(t, "daemon", "new", "read", "--realm", "team/user/svc", "--serve", "read", "runs")
 		}
 		text := userText(`"/bsky":"./svc/read"`)
@@ -87,7 +87,7 @@ func TestApplyTakesAPathBelowASet(t *testing.T) {
 func TestApplyLendsAPathBelowAServer(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.posts", "example.org/posts/v1")
-	h.must(t, "realm", "new", "team", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "/posts=team.posts", "--image", "runs")
+	h.must(t, "realm", "new", "team", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--bind", "/posts=/team.posts", "--image", "runs")
 	id := h.task(t, "team")
 	code, out, errb := h.in(id, "realm", "new", "y", "--bind", "/a=/posts/x", "--bind", "/b=/nosuch")
 	if code != 1 || !strings.Contains(errb, "the caller holds no name /nosuch to bind;") {
@@ -109,7 +109,7 @@ func TestARefusalNamesNoSourceBelowASet(t *testing.T) {
 	if code, out, errb := h.in(id, "realm", "bind", "--bind", "/bsky=./svc"); code != 0 {
 		t.Fatalf("realm bind: exit %d, %q%q", code, out, errb)
 	}
-	h.must(t, "realm", "new", "team/user", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "/bsky", "--image", "runs")
+	h.must(t, "realm", "new", "team/user", "--bind", "/sealab.realm", "--bind", "/sealab.task", "--bind", "/bsky", "--image", "runs")
 	for what, run := range map[string]func() (int, string, string){
 		"team/user holds no name /nosuch;": func() (int, string, string) {
 			return h.sealab("realm", "new", "team/user/x", "--bind", "/a=/bsky/read", "--bind", "/b=/nosuch")
@@ -129,7 +129,7 @@ func TestViewServiceTakesAPath(t *testing.T) {
 	withProgram(t)
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "user", "--bind", "/model/a=/team.anthropic", "--bind", "team.anthropic", "--image", "runs")
+	h.must(t, "realm", "new", "user", "--bind", "/model/a=/team.anthropic", "--bind", "/team.anthropic", "--image", "runs")
 	id := h.realmID(t, "user")
 	s := rextest.New(t, "")
 	var want [][]string

@@ -89,7 +89,7 @@ func TestACallOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 		t.Errorf("the status is %v, want 200", got)
 	}
 	none(t, got)
-	startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	if s := next(t, got); s.path != "/" || !slices.Equal(s.names(), []string{keyShown(TaskService) + "/Spawn"}) {
 		t.Fatalf("the start of a task from the root gives the spans %v of %q, want the one of Spawn, of /", s.names(), s.path)
 	}
@@ -152,7 +152,7 @@ func TestAnExportThatPanicsDoesNotEndTheLinker(t *testing.T) {
 	}
 	// The start is two exports, the record of the task's start and the
 	// span of the Spawn, and both panic.
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`"]`)))
 	wait(2)
 	for n := range int32(2) {
 		if a := mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`); a.status != http.StatusOK {
@@ -301,7 +301,7 @@ func TestTheSpanOfACallThatIsCutSaysSo(t *testing.T) {
 			conn.Close()
 		}))))
 	})
-	id := startTask(t, rootCaller(l), `["test.Cuts"]`)
+	id := startTask(t, rootCaller(l), `["/test.Cuts"]`)
 	next(t, got)
 	exchange(t, socketOf(dir, id), "POST /test.Cuts/Call HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}", 1, "POST")
 	s := next(t, got)
@@ -345,7 +345,7 @@ func TestATelemetryDirectoryThatNoProgramServesHoldsNoCall(t *testing.T) {
 		c.Services = HostDir(d, nil)
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
 	})
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+name+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+name+`"]`)))
 	began := time.Now()
 	if a := mustCall(t, task, "POST", "/"+name+"/Echo", `{}`); a.status != http.StatusOK {
 		t.Fatalf("the call answers %d %s", a.status, a.body)

@@ -119,7 +119,7 @@ func TestABucketLeftAloneFillsToWhatItHoldsAndNoMore(t *testing.T) {
 
 func TestEveryCallOnATasksSocketTakesATurn(t *testing.T) {
 	l, dir, clk := rateLinker(t, 4)
-	socket := socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`","/sys/task"]`))
+	socket := socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`","/sys/task"]`))
 	wantPasses(t, clk, socket, "GET", "/", "")
 	wantPasses(t, clk, socket, "GET", "/"+serviceA, "")
 	wantPasses(t, clk, socket, "POST", taskSvc+"/List", "{}")
