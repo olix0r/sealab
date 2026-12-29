@@ -157,7 +157,7 @@ The version of these records is 1, a whole number of four bytes with the high by
 | 6 | the tether | its version, to a Linker that said another one; the tether then leaves that Linker |
 | 7 | the tether | one byte of bits, for a start that failed: 1 for bytes of standard error, 2 for the empty frame of standard output, 4 for that of standard error |
 
-The connection carries frames, as `/sys/task/Run` does: one byte of kind, four bytes of length with the high byte first, and the payload.
+The caller's connection carries frames, as `/sys/task/Run` does: one byte of kind, four bytes of length with the high byte first, and the payload.
 
 | Kind | From | Payload |
 |---|---|---|
