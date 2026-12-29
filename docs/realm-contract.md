@@ -48,7 +48,7 @@ The format of a body, the format of an answer and a service's errors are that se
 ## The socket
 
 - Each task that runs has one unix socket, and no other task can see it. A realm has no socket, because no process is in it; a task that ended has none either.
-- Each realm and each task has its own directory on the host. A task's directory holds its socket and, when it is there, the directory `serve`, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
+- Each realm and each task has its own directory on the host. A task's directory holds its socket, the directory `serve` when the task serves a name, and the socket `task.sock`, with mode 0600, when an ask of `/sys/task/Run` started the task, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
@@ -840,7 +840,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   So does a path that is above or below the left side of any bind of the realm, or of another path of the same call.
   For the root, a `NAME` that a service of the host's directory has, up or down, answers `already_exists` too.
   The binds count toward the 128 of the realm, and a call that passes them answers `invalid_argument`.
-  The root counts the services of the host's directory and the system's four with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
+  The root counts the services of the host's directory and the system's five with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
   On the host it gives the root the words and the tethers of the call alone too, so a call that gives only `bind` and `exact` takes each word and each tether away, and is refused while a realm holds a word or a bind of tethers would give nothing.
   A name that the call gives as the realm holds it stays, whether or not a daemon or a task serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
@@ -1382,7 +1382,7 @@ Five service names are read as five of the paths:
 | `sealab.telemetry.write` | `/telemetry/write` |
 | `sealab.telemetry.read` | `/telemetry/read` |
 
-`/sys/version` has no such name: `sealab.version` is a name like any other.
+`/sys/version` and `/sys/service` have no such name: `sealab.version` and `sealab.service` are names like any other.
 
 - The Linker reads such a name as its path on each side of a bind, in a record, in the first part of the path of a request and in the path of `Explain`.
   The command line reads it so in a flag and in a text of `sealab realm apply`.
@@ -1761,6 +1761,7 @@ Every line has `duration`, the time from the request's head, or from the turn of
 A line has `aborted`, `true`, when the call ended before the end of the answer.
 When the caller of an endpoint of a service of the host, of an endpoint of a served name, or of `/sys/task/Output` leaves before an answer begins, the line has the status 0, `aborted`, `bytes_down` 0 and, after the others, `error`, `the client went away`.
 The log is the operator's and no realm can read it.
+An ask of `sealab-connect/1` has a line `connection` in place of that line, with `realm`, `service`, `status`, `trace_id` and `span_id`, and `host_service` when the path leads to a name of the root, and with no other member.
 
 A realm's binds bound what it reaches only through the rule on the form of a path.
 Several services can share one upstream socket, as the Runner's two services do.

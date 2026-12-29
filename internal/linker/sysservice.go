@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -113,37 +114,50 @@ func (m *Realm) delivering() *Realm {
 }
 
 // delivered returns the handler of a server that a delivery of m's realm
-// reaches: each request goes on a connection that the server takes.
+// reaches: each request goes on a connection that the server takes, and the
+// server's refusal of a delivery is the answer.
 func (m *Realm) delivered(d destination) http.Handler {
-	l := m.t.(*realmTable).l
-	return UpstreamDial(func(ctx context.Context) (net.Conn, error) {
-		ours, theirs, err := connPair()
-		if err != nil {
-			return nil, err
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := m.connectionTo(r.Context(), d)
+		var refused refusal
+		if errors.As(err, &refused) {
+			service.WriteError(w, refused.e)
+			return
 		}
-		defer theirs.Close()
-		trace, ok := ctx.Value(traceKey{}).(service.TraceParent)
-		if !ok {
-			trace, _ = service.NextHop(nil)
-		}
-		server, done, err := dialDelivery(ctx, l.deliverWait, d.dial)
-		if err == nil {
-			defer done()
-			var a accepted
-			a, err = deliver(server, newConnect(trace.String(), m.path.From(d.realm).String(), d.name, d.rest, "", nil), theirs)
-			if err == nil && a.wire == wireFrames {
-				err = errBrokenReply
-			}
-			if err == nil {
-				err = switched(server)
-			}
-		}
-		if err != nil {
-			ours.Close()
-			return nil, err
-		}
-		return ours, nil
+		UpstreamDial(func(context.Context) (net.Conn, error) { return conn, err }).ServeHTTP(w, r)
 	})
+}
+
+// connectionTo delivers one end of a new connection to the server d, and
+// returns the other.
+func (m *Realm) connectionTo(ctx context.Context, d destination) (net.Conn, error) {
+	l := m.t.(*realmTable).l
+	ours, theirs, err := connPair()
+	if err != nil {
+		return nil, err
+	}
+	defer theirs.Close()
+	trace, ok := ctx.Value(traceKey{}).(service.TraceParent)
+	if !ok {
+		trace, _ = service.NextHop(nil)
+	}
+	server, done, err := dialDelivery(ctx, l.deliverWait, d.dial)
+	if err == nil {
+		defer done()
+		var a accepted
+		a, err = deliver(server, newConnect(trace.String(), m.path.From(d.realm).String(), d.name, d.rest, "", nil), theirs)
+		if err == nil && a.wire == wireFrames {
+			err = errBrokenReply
+		}
+		if err == nil {
+			err = switched(server)
+		}
+	}
+	if err != nil {
+		ours.Close()
+		return nil, err
+	}
+	return ours, nil
 }
 
 // answerBuffer is the writer of an answer that the Linker reads itself.

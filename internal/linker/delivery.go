@@ -87,6 +87,14 @@ var (
 	errBrokenReply = service.Errorf(service.Internal, "the server answered with a message that breaks the protocol")
 )
 
+// refusal is the error of a server's REFUSE, which is apart from a delivery
+// that failed.
+type refusal struct{ e *service.Error }
+
+func (r refusal) Error() string { return r.e.Error() }
+
+func (r refusal) Unwrap() error { return r.e }
+
 // deliver sends m on the delivery conn, with the descriptor of client, and
 // returns the server's ACCEPT. A REFUSE is the error with the server's code and
 // message. The caller bounds the time by the deadline of conn.
@@ -146,7 +154,7 @@ func parseReply(b []byte) (accepted, error) {
 		message, ok2 := str(maxRefusalMessage)
 		codes := []string{service.InvalidArgument, service.NotFound, service.AlreadyExists, service.Internal, service.Unavailable}
 		if ok && ok2 && len(b) == 0 && slices.Contains(codes, code) {
-			return accepted{}, &service.Error{Code: code, Message: message}
+			return accepted{}, refusal{&service.Error{Code: code, Message: message}}
 		}
 	}
 	return accepted{}, errBrokenReply

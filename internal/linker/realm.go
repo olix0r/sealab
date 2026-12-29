@@ -590,6 +590,7 @@ type traceByKey struct{}
 // choice.
 func (m *Realm) traceOf(r *http.Request) callTrace {
 	next, parent := sealabservice.NextHop(r.Header.Values(sealabservice.TraceHeader))
+	asked, switched := r.Context().Value(switchedKey{}).(callTrace)
 	switch {
 	case parent != "":
 		by := sealabservice.TraceByClient
@@ -597,6 +598,8 @@ func (m *Realm) traceOf(r *http.Request) callTrace {
 			by = m.traceBy
 		}
 		return callTrace{next: next, parent: parent, client: true, by: by}
+	case switched:
+		return callTrace{next: sealabservice.TraceParent{TraceID: asked.next.TraceID, SpanID: next.SpanID, Flags: asked.next.Flags}, parent: asked.next.SpanID, by: asked.by}
 	case m.traced:
 		return callTrace{next: sealabservice.TraceParent{TraceID: m.trace.TraceID, SpanID: next.SpanID, Flags: m.trace.Flags}, parent: m.trace.SpanID, by: m.traceBy}
 	}

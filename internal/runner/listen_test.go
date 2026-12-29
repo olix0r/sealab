@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 // keepsStdin is a manager that keeps a copy of the standard input of each unit,
@@ -143,5 +147,24 @@ func TestAStartWithListenThatFails(t *testing.T) {
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"cd34","image":"localhost/client:dev","listen":true}`, nil)
 	if _, err := os.Lstat(filepath.Join(realms, "cd34", "task.sock")); !os.IsNotExist(err) {
 		t.Errorf("the socket of a failed start stays: %v", err)
+	}
+}
+
+// The unit of a task that listens gets the listening socket as its standard
+// input, as systemd takes it.
+func TestTheUnitOfAListeningTaskAsSystemdGetsIt(t *testing.T) {
+	bus, r := tetherStart(t)
+	in := tetherInput
+	in.Listen = true
+	if w := startWithTethers(t, r, in); w.Code != http.StatusOK {
+		t.Fatalf("Start answered %d %s", w.Code, w.Body)
+	}
+	task := bus.callOf(t, "sealab-realm-ab12.service")
+	fd, ok := prop(task.props, "StandardInputFileDescriptor").(dbus.UnixFD)
+	if !ok {
+		t.Fatal("the unit has no standard input")
+	}
+	if listens, err := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_ACCEPTCONN); err != nil || listens != 1 {
+		t.Errorf("the unit's standard input does not listen: %d, %v", listens, err)
 	}
 }

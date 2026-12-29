@@ -8,6 +8,7 @@ package linker
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -18,7 +19,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
@@ -42,7 +46,7 @@ const (
 )
 
 // switchedKey marks, in the context of a call, a call on a connection that
-// the Linker switched and serves itself.
+// the Linker switched and serves itself. Its value is the callTrace of the ask.
 type switchedKey struct{}
 
 // asksConnect reports whether a request asks for a connection. Every other
@@ -95,7 +99,7 @@ func checkAsk(r *http.Request) ([]string, error) {
 		return nil, service.Errorf(service.InvalidArgument, format, args...)
 	}
 	switch {
-	case r.ProtoMajor != 1:
+	case r.ProtoMajor != 1 || r.ProtoMinor != 1:
 		return invalid("an ask is a request of HTTP/1.1")
 	case r.Method != http.MethodGet:
 		return invalid("an ask is a GET")
@@ -188,12 +192,21 @@ func (m *Realm) resolve(c *connection, parts []string) (destination, error) {
 	case f.kind == paths.NotFound:
 		return destination{}, service.Errorf(service.NotFound, "%s", m.notFound("/"+strings.Join(parts, "/")))
 	case f.h == nil || f.kind != paths.Server:
+		// used stops at the first part when the name leads to nothing, and the
+		// binds that name the parts reach to bound.
+		c.service = strings.Join(parts[:max(f.bound, f.used)], "/")
 		return destination{}, service.Errorf(service.Unavailable, "%s", f.message)
 	}
 	c.service, c.host = strings.Join(parts[:f.used], "/"), f.host
 	if systemName(f.target) {
+		// The Linker serves no path below a name of the system's but the Run of
+		// TaskService.
+		rest := strings.Join(f.below, "/")
+		if rest != "" && (f.target != TaskService || "/"+rest != runRest) {
+			return destination{}, service.Errorf(service.NotFound, "%s", m.notFound("/"+strings.Join(parts, "/")))
+		}
 		c.server = service.RootPath().String()
-		return destination{system: true, name: f.target, rest: strings.Join(f.below, "/")}, nil
+		return destination{system: true, name: f.target, rest: rest}, nil
 	}
 	d, err := l.destinationOf(f.h, f.target, f.below)
 	if err != nil {
@@ -257,6 +270,63 @@ func (c *connection) refuse(conn net.Conn, err error) {
 	conn.Close()
 }
 
+// sharedConn is a client's connection after CONNECT. The server holds the same
+// open file description, so it can clear O_NONBLOCK at any time, and a Read or
+// a Write of net.Conn then waits in a system call with no bound. Each call here
+// states MSG_DONTWAIT and waits in Go's poller, so the deadlines hold.
+type sharedConn struct {
+	net.Conn
+	raw syscall.RawConn
+}
+
+// share returns conn as a sharedConn.
+func share(conn net.Conn) net.Conn {
+	u, ok := passConn(conn).(syscall.Conn)
+	if !ok {
+		return conn
+	}
+	raw, err := u.SyscallConn()
+	if err != nil {
+		return conn
+	}
+	return &sharedConn{conn, raw}
+}
+
+func (c *sharedConn) Read(p []byte) (n int, err error) {
+	waitErr := c.raw.Read(func(fd uintptr) bool {
+		n, _, err = unix.Recvfrom(int(fd), p, unix.MSG_DONTWAIT)
+		return err != unix.EAGAIN
+	})
+	switch {
+	case cmp.Or(waitErr, err) != nil:
+		return 0, cmp.Or(waitErr, err)
+	case n == 0 && len(p) > 0:
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+func (c *sharedConn) Write(p []byte) (n int, err error) {
+	waitErr := c.raw.Write(func(fd uintptr) bool {
+		for n < len(p) {
+			var sent int
+			sent, err = unix.SendmsgN(int(fd), p[n:], nil, nil, unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL)
+			if err != nil {
+				return err != unix.EAGAIN
+			}
+			n += sent
+		}
+		return true
+	})
+	return n, cmp.Or(waitErr, err)
+}
+
+// CloseWrite ends what the Linker sends.
+func (c *sharedConn) CloseWrite() error {
+	var err error
+	return cmp.Or(c.raw.Control(func(fd uintptr) { err = unix.Shutdown(int(fd), unix.SHUT_WR) }), err)
+}
+
 // switchTo writes the 101 on conn.
 func (c *connection) switchTo(conn net.Conn, wire, task string) error {
 	head := "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + connectProtocol + "\r\n" + wireHeader + ": " + wire + "\r\n"
@@ -282,6 +352,7 @@ func (m *Realm) connectServer(c *connection, conn net.Conn, early []byte, d dest
 	}
 	defer done()
 	a, err := deliver(server, c.msg, passConn(conn))
+	conn = share(conn)
 	if err != nil {
 		c.refuse(conn, err)
 		return
@@ -345,6 +416,7 @@ func (m *Realm) connectRun(c *connection, conn net.Conn, early []byte) {
 	}
 	defer done()
 	a, err := deliver(tether, c.msg, passConn(conn))
+	conn = share(conn)
 	if err == nil && (a.wire != wireFrames || a.task != task.id) {
 		err = errBrokenReply
 	}
@@ -424,7 +496,7 @@ func (m *Realm) serveSwitched(c *connection, conn net.Conn, early []byte, askPat
 	}
 	s.l.hold(s)
 	srv := NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.Clone(context.WithValue(r.Context(), switchedKey{}, true))
+		r = r.Clone(context.WithValue(r.Context(), switchedKey{}, c.trace))
 		under := func(path string) string {
 			if path == "/" {
 				return askPath
