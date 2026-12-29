@@ -7,9 +7,11 @@ package connecttest
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -37,7 +39,13 @@ type Linker struct {
 // New starts a stand-in that holds no name. It ends with the test.
 func New(t testing.TB) *Linker {
 	t.Helper()
-	l := &Linker{Socket: filepath.Join(t.TempDir(), "s.sock"), names: map[string]func(net.Conn, *bufio.Reader){}, conns: map[net.Conn]bool{}}
+	// A directory with a short path: the path of a socket has a bound.
+	dir, err := os.MkdirTemp("", "ct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	l := &Linker{Socket: filepath.Join(dir, "s.sock"), names: map[string]func(net.Conn, *bufio.Reader){}, conns: map[net.Conn]bool{}}
 	ln, err := net.Listen("unix", l.Socket)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +80,25 @@ func (l *Linker) Serve(path, wire string, h http.Handler) {
 		srv := &http.Server{Handler: h, Protocols: protocols}
 		srv.Serve(&oneConn{conn: &buffered{conn, br}})
 	})
+}
+
+// Discovery holds /sys/service: List answers list, and Describe answers the
+// description of the path, or not_found for a path that has none.
+func (l *Linker) Discovery(list string, descriptions map[string]string) {
+	l.Serve("/sys/service", "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Service string `json:"service"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		switch d, ok := descriptions[in.Service]; {
+		case r.URL.Path == "/List":
+			io.WriteString(w, list)
+		case r.URL.Path == "/Describe" && ok:
+			io.WriteString(w, d)
+		default:
+			service.WriteError(w, service.Errorf(service.NotFound, "no name %s", in.Service))
+		}
+	}))
 }
 
 // Frames holds the name at path as a task's connection with the id: run gets

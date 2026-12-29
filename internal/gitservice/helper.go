@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -59,6 +60,9 @@ func (h *Helper) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 			DisableCompression: true,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if connectclient.Enabled(lastOf(h.Env, connectclient.SwitchEnv)) {
+		h.client.Transport = connectclient.New(h.Socket, lastOf(h.Env, service.TraceEnv))
 	}
 	h.leases = map[string]string{}
 	br := bufio.NewReader(in)
@@ -160,7 +164,7 @@ func batch(first string, br *bufio.Reader) ([]string, error) {
 func (h *Helper) list(ctx context.Context, bw *bufio.Writer) error {
 	var out refsOutput
 	if err := h.call(ctx, "Refs", strings.NewReader("{}"), func(r io.Reader) error {
-		return json.NewDecoder(io.LimitReader(r, 64<<20)).Decode(&out)
+		return json.NewDecoder(io.LimitReader(r, connectclient.MaxLargeAnswer)).Decode(&out)
 	}); err != nil {
 		return err
 	}
@@ -301,7 +305,7 @@ func (h *Helper) push(ctx context.Context, specs []string, bw *bufio.Writer) err
 	}()
 	var out pushOutput
 	err := h.call(ctx, "Push", pr, func(r io.Reader) error {
-		return json.NewDecoder(io.LimitReader(r, 16<<20)).Decode(&out)
+		return json.NewDecoder(io.LimitReader(r, connectclient.MaxAnswer)).Decode(&out)
 	})
 	pr.Close()
 	var refused *service.Error
@@ -360,15 +364,15 @@ func (h *Helper) call(ctx context.Context, endpoint string, body io.Reader, read
 		}
 		return nil
 	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	var e service.Error
-	if json.Unmarshal(raw, &e) != nil || e.Code == "" {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, connectclient.MaxErrorBody))
+	e := connectclient.DecodeError(raw)
+	if e == nil {
 		return fmt.Errorf("%s/%s answered status %d", h.Name, endpoint, resp.StatusCode)
 	}
 	if e.Code == service.NotFound && endpoint == "Refs" {
-		return h.explain(ctx, &e)
+		return h.explain(ctx, e)
 	}
-	return &e
+	return e
 }
 
 // explain says why Refs was not found: the realm holds no name h.Name, or a
@@ -395,7 +399,7 @@ func (h *Helper) explain(ctx context.Context, notFound *service.Error) error {
 			Protocol string `json:"protocol"`
 		} `json:"services"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&root) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, connectclient.MaxAnswer)).Decode(&root) != nil {
 		return notFound
 	}
 	for _, s := range root.Services {
@@ -407,6 +411,18 @@ func (h *Helper) explain(ctx context.Context, notFound *service.Error) error {
 		}
 	}
 	return fmt.Errorf("this realm holds no name %s, which the remote sealab::%s calls: %s", h.Name, h.Name, bind)
+}
+
+// lastOf returns the value of the variable key in env, the last one when it is
+// there twice, or "" when it is not there.
+func lastOf(env []string, key string) string {
+	value := ""
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
+			value = v
+		}
+	}
+	return value
 }
 
 // HelperMain runs the helper as git runs it: args are the remote's name and

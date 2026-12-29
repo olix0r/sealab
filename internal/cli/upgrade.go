@@ -106,7 +106,7 @@ func askVersion(getenv Getenv) (*version.Build, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx := withTraceParent(context.Background(), getenv)
+	ctx := withConnect(withTraceParent(context.Background(), getenv), getenv)
 	answer, err := doContext(ctx, askVersionWait, sock, http.MethodPost, "/sys/version/Get", []byte("{}"))
 	var ae *apiError
 	if errors.As(err, &ae) && ae.Code == "not_found" {

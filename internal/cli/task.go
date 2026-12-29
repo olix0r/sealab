@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/printable"
@@ -381,7 +382,8 @@ func unsent(stdin io.Reader) bool {
 	return err == nil && at == 0
 }
 
-// run calls Run with in. It asks for the connection when the description of
+// run calls Run with in. With the switch of connect/v1 it asks for Run (see
+// connectRun). Without it, it asks for the connection when the description of
 // the task service says attach (see attachRun), and else calls on HTTP/2 by
 // prior knowledge: the body is the object and then input, which is nil for a
 // task with no input. The answer is frames (see frames). An error before the
@@ -409,6 +411,9 @@ func (c *client) run(in any, input io.Reader) error {
 		return err
 	}
 	path := find.URL(tasks, "Run")
+	if connect := connectclient.From(c.ctx, sock); connect != nil {
+		return c.connectRun(ctx, connect, sock, path, tasks, line, input)
+	}
 	if find.From(c.ctx, c.cache).Attaches(find.Task) {
 		if refused, err := c.attachRun(ctx, sock, path, tasks, line, input); !refused {
 			return err
@@ -441,7 +446,7 @@ func (c *client) run(in any, input io.Reader) error {
 	if resp.StatusCode != http.StatusOK {
 		return c.runRefused(tasks, resp)
 	}
-	return c.frames(resp.Header.Get(taskIDHeader), resp.Body)
+	return c.frames(resp.Header.Get(taskIDHeader), framesOf(resp.Body))
 }
 
 // runInterrupted is the error of a Run that was interrupted before the answer
@@ -458,6 +463,12 @@ func (c *client) runRefused(tasks string, resp *http.Response) error {
 	if e == nil {
 		e = failf("internal", "%s/Run answered status %d", tasks, resp.StatusCode)
 	}
+	return c.lacking(tasks, e)
+}
+
+// lacking is e, or for a not_found the refusal of a realm that does not hold
+// the task service tasks.
+func (c *client) lacking(tasks string, e error) error {
 	if isCode(e, "not_found") {
 		if lack := c.lacks(tasks); lack != nil {
 			return lack
@@ -504,40 +515,73 @@ func (c *client) attachRun(ctx context.Context, sock, path, tasks string, line [
 		err := c.runRefused(tasks, resp)
 		return isCode(err, "invalid_argument"), err
 	}
-	go sendInput(conn, input)
-	return false, c.frames(resp.Header.Get(taskIDHeader), br)
+	go connectclient.SendInput(conn, input)
+	return false, c.frames(resp.Header.Get(taskIDHeader), framesOf(br))
 }
 
-// sendInput sends input, which is nil for none, as frames of input, and the
-// empty frame at its end. A read that fails closes conn, which ends the task:
-// an empty frame would tell it that its input is whole.
-func sendInput(conn net.Conn, input io.Reader) {
-	buf := make([]byte, 32<<10)
-	for input != nil {
-		n, err := input.Read(buf)
-		if n > 0 && service.WriteFrame(conn, service.FrameInput, buf[:n]) != nil {
-			return
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			conn.Close()
-			return
-		}
+// connectRun calls Run on a connection of connect/v1: line is the start object
+// with its newline, and the connection then carries the frames both ways. The
+// call ends the task when the connection ends. A connection that ends with no
+// status is a cut, and Show says how the task ended.
+func (c *client) connectRun(ctx context.Context, connect *connectclient.Client, sock, path, tasks string, line []byte, input io.Reader) error {
+	run, err := connect.Run(ctx, path, line)
+	var refused *connectclient.Refusal
+	switch {
+	case err != nil && c.ctx.Err() != nil:
+		return runInterrupted()
+	case errors.As(err, &refused):
+		_, body := service.EncodeError(refused.Err)
+		return c.lacking(tasks, errorOf(body))
+	case err != nil:
+		return unreachable(sock, err)
 	}
-	service.WriteFrame(conn, service.FrameInput, nil)
+	defer run.Close()
+	go run.SendInput(input)
+	cut := false
+	err = c.frames(run.ID, func() (byte, []byte, error) {
+		kind, payload, err := run.Next()
+		cut = err != nil
+		return kind, payload, err
+	})
+	if cut && c.ctx.Err() == nil {
+		return c.cutRun(run.ID, err)
+	}
+	return err
+}
+
+// cutRun is the error of a Run of the task id that was cut: cause, and the end
+// of the task that Show gives. The leave of its client ends a task within
+// startGrace, so cutRun asks that long. The command does not succeed: output
+// of the task can be lost.
+func (c *client) cutRun(id string, cause error) error {
+	deadline := time.Now().Add(startGrace)
+	for {
+		var t taskOut
+		_, err := c.call(taskService, "Show", map[string]string{"task": id}, &t)
+		switch {
+		case err == nil && t.ended():
+			return failf("unavailable", "%v; %s/Show says: %s; \"sealab task output %s\" reads what it printed", cause, c.named(taskService), t.line(), id)
+		case c.ctx.Err() != nil || time.Now().After(deadline) || err != nil && !isCode(err, "unavailable") && !isUnreached(err):
+			return cause
+		}
+		c.pause()
+	}
+}
+
+// framesOf reads each next frame from r.
+func framesOf(r io.Reader) func() (byte, []byte, error) {
+	return func() (byte, []byte, error) { return service.ReadFrame(r) }
 }
 
 // frames reads the answer of Run for the task id: it copies output to standard
 // output and log to standard error as they arrive, and ends with the task's
 // status. An answer that ends before a status or an error frame is
 // unavailable: the call broke, and the task's id says which task.
-func (c *client) frames(id string, answer io.Reader) error {
+func (c *client) frames(id string, next func() (byte, []byte, error)) error {
 	const what = "standard output"
 	cw := &countingWriter{w: c.stdout}
 	for {
-		kind, payload, err := service.ReadFrame(answer)
+		kind, payload, err := next()
 		switch {
 		case err != nil && c.ctx.Err() != nil:
 			return &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("the task %s was interrupted, and it ends with its call", id)}

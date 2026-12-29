@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -47,7 +48,7 @@ func socketPath(getenv Getenv) (string, error) {
 }
 
 // maxAnswer bounds an answer that a client reads.
-const maxAnswer = 16 << 20
+const maxAnswer = connectclient.MaxAnswer
 
 // isTerminal reports whether w is a character device, such as a terminal.
 func isTerminal(w io.Writer) bool {
@@ -148,6 +149,26 @@ func withTraceParent(ctx context.Context, getenv Getenv) context.Context {
 	return context.WithValue(ctx, traceParentKey{}, v)
 }
 
+// withConnect returns ctx with the client of connect/v1 that the switch in the
+// environment turns on. ctx is one that withTraceParent made.
+func withConnect(ctx context.Context, getenv Getenv) context.Context {
+	if v, _ := getenv(connectclient.SwitchEnv); !connectclient.Enabled(v) {
+		return ctx
+	}
+	tp, _ := ctx.Value(traceParentKey{}).(string)
+	return connectclient.With(ctx, tp)
+}
+
+// clientFor is newClient, on a connection of connect/v1 to the service of each
+// request when ctx has the switch on.
+func clientFor(ctx context.Context, socket string, timeout time.Duration) *http.Client {
+	c := newClient(socket, timeout)
+	if connect := connectclient.From(ctx, socket); connect != nil {
+		c.Transport = connect
+	}
+	return c
+}
+
 // sendTraceParent sets the trace header of req from its context. Each place
 // that makes a request calls it; the transport cannot, because newRunClient
 // takes the transport of newClient as it is.
@@ -182,7 +203,7 @@ func doContext(ctx context.Context, timeout time.Duration, socket, method, path 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	sendTraceParent(req)
-	resp, err := newClient(socket, timeout).Do(req)
+	resp, err := clientFor(ctx, socket, timeout).Do(req)
 	if err != nil {
 		return nil, unreachable(socket, err)
 	}
@@ -207,18 +228,14 @@ func doContext(ctx context.Context, timeout time.Duration, socket, method, path 
 }
 
 // errorOf returns the error that answer holds in the shape of
-// docs/realm-contract.md, "Errors", or nil. The shape has a code and a
-// message, both text; an object with a code alone is another format's. A
+// docs/realm-contract.md, "Errors", or nil (see connectclient.DecodeError). A
 // code that the client does not know is internal.
 func errorOf(answer []byte) *apiError {
-	var shape struct {
-		Code    *string `json:"code"`
-		Message *string `json:"message"`
-	}
-	if json.Unmarshal(answer, &shape) != nil || shape.Code == nil || shape.Message == nil || *shape.Code == "" {
+	d := connectclient.DecodeError(answer)
+	if d == nil {
 		return nil
 	}
-	e := apiError{Code: *shape.Code, Message: *shape.Message}
+	e := apiError{Code: d.Code, Message: d.Message}
 	switch e.Code {
 	case "invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown":
 	default:
@@ -230,7 +247,7 @@ func errorOf(answer []byte) *apiError {
 
 // maxErrorPeek bounds the part of an answer other than 200 that callStream
 // reads to tell an error of the socket from an answer of the format.
-const maxErrorPeek = 64 << 10
+const maxErrorPeek = connectclient.MaxErrorBody
 
 // callStream calls an endpoint without schemas: it sends src as the body, or
 // no body when src is nil, and copies the answer to stdout as it arrives. It
@@ -260,7 +277,7 @@ func callStream(ctx context.Context, socket, path string, src *bodySource, stdou
 		req.Header.Set("Content-Type", "application/json")
 	}
 	sendTraceParent(req)
-	resp, err := newClient(socket, 0).Do(req)
+	resp, err := clientFor(ctx, socket, 0).Do(req)
 	if err != nil {
 		return unreachable(socket, err)
 	}

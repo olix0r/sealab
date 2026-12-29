@@ -470,3 +470,49 @@ func TestOneClientForEachSocketOfACommand(t *testing.T) {
 		t.Error("the switch is on for 1 alone")
 	}
 }
+
+// A service that answers before the body ends gives its answer to the client,
+// and the forwarder reads no more of the body.
+func TestForwardPassesAnAnswerThatComesBeforeTheBodyEnds(t *testing.T) {
+	for _, wire := range []string{"h2c", "http/1.1"} {
+		l := connecttest.New(t)
+		l.Serve("/m", wire, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// A server of HTTP/1.1 reads the body before it answers, unless
+			// its answer closes the connection.
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			io.WriteString(w, "too large")
+		}))
+		relay := Forward(newClient(t, l))
+		returned := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(returned)
+			out := r.Clone(r.Context())
+			out.URL.Path = "/m/Messages"
+			relay.ServeHTTP(w, out)
+		}))
+		body, send := io.Pipe()
+		go send.Write([]byte("a part"))
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL, body)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", wire, err)
+		}
+		answer, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != 413 || string(answer) != "too large" {
+			t.Errorf("%s: %d %q %v", wire, resp.StatusCode, answer, err)
+		}
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the forwarder waits for the rest of the body", wire)
+		}
+		send.Close()
+		resp.Body.Close()
+		cancel()
+		srv.Close()
+	}
+}
