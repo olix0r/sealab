@@ -24,10 +24,6 @@ import (
 // CommandName is the name of the binary of the service.
 const CommandName = "sealab-svc-telemetry"
 
-// headTimeout bounds the time to read the head of a request, as the Linker
-// bounds it on a realm socket.
-const headTimeout = 10 * time.Second
-
 // Run runs the service and returns its exit status: 0 after a stop, and 1
 // when it cannot start or cannot serve. It prints the help on stdout and
 // every error on stderr.
@@ -121,19 +117,13 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	defer s.Close()
 	server := func(services []service.Service) *http.Server {
-		srv := &http.Server{
-			Handler: service.Handler(services...),
-			// "OPTIONS *" must reach the rules, as on a realm socket: Go answers it
-			// with 200 before the handler sees it.
-			DisableGeneralOptionsHandler: true,
-			ReadHeaderTimeout:            headTimeout,
-		}
+		srv := service.NewServer(service.Handler(services...))
 		// A shutdown waits for each call, and a follow ends only when its
 		// caller goes or the service says so.
 		srv.RegisterOnShutdown(s.EndFollows)
 		return srv
 	}
-	// service.ServeUnix removes a socket that is in its place, which is right
+	// service.ServeAt removes a socket that is in its place, which is right
 	// for one that this program left behind and wrong for one that another
 	// program serves: that program would run on with no socket, and this one
 	// would answer under its name. So this start takes no socket that
@@ -155,14 +145,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer stop()
 	log.Info("the telemetry service serves", slog.String("service", *name), slog.String("read_service", *readName), slog.String("state", *dir), slog.Bool("forward", *forward != ""))
 	if readSocket == "" {
-		return service.ServeUnix(ctx, *socket, server(s.Services()))
+		return service.ServeAt(ctx, *socket, *name, server(s.Services()))
 	}
 	// Each service has its socket, and one that cannot serve ends both.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 2)
-	go func() { done <- service.ServeUnix(ctx, *socket, server(s.Services())) }()
-	go func() { done <- service.ServeUnix(ctx, readSocket, server(s.ReadServices())) }()
+	go func() { done <- service.ServeAt(ctx, *socket, *name, server(s.Services())) }()
+	go func() { done <- service.ServeAt(ctx, readSocket, *readName, server(s.ReadServices())) }()
 	err = <-done
 	cancel()
 	return errors.Join(err, <-done)

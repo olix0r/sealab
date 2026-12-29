@@ -7,7 +7,8 @@
 //
 // A Service is a name and its endpoints. Typed makes an endpoint of a function,
 // and Stream makes one in another format. Handler serves services over HTTP,
-// and ServeAt serves a server on the socket. The example of the package is the
+// NewServer makes a server of it, and ServeAt serves a server on the socket,
+// as a server of connect/v1 when ConnectEnv says so. The example of the package is the
 // least program that serves a name. Package servicetest checks a service in
 // its tests.
 //
@@ -155,6 +156,10 @@ type Service struct {
 	// Attach says that the endpoint Run of the service takes a call that asks
 	// for its connection. The description then says so.
 	Attach bool
+	// Unrecorded says that no call of the service sends a span. The service
+	// that takes spans is one: the export of the span of a call would be a
+	// call of it, with a span of its own.
+	Unrecorded bool
 }
 
 // Call is a typed function with the schemas of its input and its output, or
@@ -566,6 +571,7 @@ func Handler(services ...Service) http.Handler {
 	calls := map[string]func(context.Context, []byte) (any, error){}
 	streams := map[string]Call{}
 	takesRest := map[string]bool{}
+	unrecorded := map[string]bool{}
 	for _, s := range services {
 		body, err := describe(s)
 		if err != nil {
@@ -574,6 +580,7 @@ func Handler(services ...Service) http.Handler {
 		descriptions["/"+s.Name] = body
 		for _, e := range s.Endpoints {
 			takesRest["/"+s.Name+"/"+e.Name] = e.TakesRest
+			unrecorded["/"+s.Name+"/"+e.Name] = s.Unrecorded
 			if e.Call.stream != nil {
 				streams["/"+s.Name+"/"+e.Name] = e.Call
 				continue
@@ -619,13 +626,19 @@ func Handler(services ...Service) http.Handler {
 			return
 		}
 		facts := &Facts{}
-		around(w, r, strings.TrimPrefix(path, "/"), facts, func(w http.ResponseWriter) {
+		serve := func(w http.ResponseWriter) {
 			if isStream {
 				serveStream(stream, w, r, scope, facts)
 				return
 			}
 			serveTyped(call, w, r, scope, facts)
-		})
+		}
+		if unrecorded[path] {
+			serve(w)
+			return
+		}
+		// The span has the name of the endpoint; its resource names the service.
+		around(w, r, path[strings.LastIndexByte(path, '/')+1:], facts, serve)
 	})
 }
 

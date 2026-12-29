@@ -8,6 +8,8 @@ import (
 
 // ScopeHeader carries the realm path of the caller on the hop from the Linker
 // to a service. docs/realm-contract.md, "The caller and its scope", fixes it.
+// A server of connect/v1 sets it itself, from CONNECT, in place of what the
+// client wrote.
 const ScopeHeader = "Sealab-Realm"
 
 // SpeakerHeader says, on the hop from the Linker to the telemetry service,
@@ -16,8 +18,9 @@ const ScopeHeader = "Sealab-Realm"
 // caller's.
 //
 // The Linker removes the header from every call that it forwards, so no
-// caller of a realm's socket or of the host's can state it. A service that
-// reads it trusts the Linker for that, as it does for ScopeHeader.
+// caller of a realm's socket or of the host's can state it. A server of
+// connect/v1 removes it from each request, and sets it from CONNECT alone. A
+// service that reads it trusts the Linker for that, as it does for ScopeHeader.
 const SpeakerHeader = "Sealab-Speaker"
 
 // SpeakerSystem is the one value of SpeakerHeader.

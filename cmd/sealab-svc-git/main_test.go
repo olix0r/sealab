@@ -18,6 +18,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/gitservice"
 	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 func TestTheServiceNeedsItsFlags(t *testing.T) {
@@ -86,8 +87,15 @@ func TestTheServiceTakesItsBounds(t *testing.T) {
 }
 
 // TestACallWhoseBodyStopsEndsAfterTheTimeout serves the service as serve
-// does, and sends a push whose body stops after its first bytes.
+// does, the old way and by connect/v1, and sends a push whose body stops after
+// its first bytes.
 func TestACallWhoseBodyStopsEndsAfterTheTimeout(t *testing.T) {
+	for name, connect := range map[string]string{"stream": "", "connect": "1"} {
+		t.Run(name, func(t *testing.T) { bodyStops(t, connect) })
+	}
+}
+
+func bodyStops(t *testing.T, connect string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is missing")
 	}
@@ -108,13 +116,12 @@ func TestACallWhoseBodyStopsEndsAfterTheTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(sock)
-	ln, err := net.Listen("unix", filepath.Join(sock, "s.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := server(s.Handler(), time.Second)
-	go srv.Serve(ln)
-	defer srv.Close()
+	t.Setenv("SEALAB_CONNECT", connect)
+	socket := filepath.Join(sock, "s.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- service.ServeAt(ctx, socket, "git.test", server(s.Handler(), time.Second)) }()
+	defer func() { cancel(); <-done }()
 
 	pr, pw := io.Pipe()
 	defer pw.Close()
@@ -122,10 +129,24 @@ func TestACallWhoseBodyStopsEndsAfterTheTimeout(t *testing.T) {
 	// The test's own bound: the client waits for its body, also after a
 	// timeout of its own.
 	time.AfterFunc(15*time.Second, func() { pw.CloseWithError(io.ErrUnexpectedEOF) })
-	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(sock, "s.sock"))
-	}}}
-	req, _ := http.NewRequest(http.MethodPost, "http://sealab/git.test/Push", pr)
+	var c *http.Client
+	path := "/git.test/Push"
+	if connect != "" {
+		c, path = servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/r", Name: "git.test"})), "/Push"
+	} else {
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			if c, err := net.Dial("unix", socket); err == nil {
+				c.Close()
+				break
+			} else if time.Now().After(end) {
+				t.Fatal(err)
+			}
+		}
+		c = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}}}
+	}
+	req, _ := http.NewRequest(http.MethodPost, "http://sealab"+path, pr)
 	req.Header.Set(service.ScopeHeader, "/r")
 	began := time.Now()
 	resp, err := c.Do(req)

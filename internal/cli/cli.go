@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -140,7 +139,7 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	// Watch sweeps the output directory once it has a listing that no
 	// reload of systemd overlapped.
 	go r.Watch(ctx)
-	srv := &http.Server{Handler: service.Handler(r.Services()...)}
+	srv := service.NewServer(service.Handler(r.Services()...))
 	// A held Wait answers at once at shutdown, so that it does not hold
 	// the shutdown for its whole time.
 	srv.RegisterOnShutdown(r.Close)

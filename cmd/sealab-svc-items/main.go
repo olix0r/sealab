@@ -10,22 +10,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
-	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/itemservice"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
 const name = "sealab-svc-items"
-
-// headTimeout bounds the time to read the head of a request, as the Linker
-// bounds it on a realm socket.
-const headTimeout = 10 * time.Second
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -73,7 +67,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: headTimeout}
+	srv := service.NewServer(s.Handler())
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log.Info("the items service serves", slog.String("service", *svc), slog.String("state", *state))
