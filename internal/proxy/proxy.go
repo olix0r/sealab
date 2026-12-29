@@ -345,9 +345,12 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 // A request that is one of the kind's Calls, with any query, becomes a POST
 // of /NAME/ENDPOINT of that call with that query on the realm socket, also when
 // the call of the provider is a GET. The body and the answer
-// pass as they arrive, through the Linker's own relay, or with the switch of
-// connect/v1 on a connection to the service: each holds at most 32 KiB of
-// either and frames the hop anew.
+// pass as they arrive: through the Linker's own relay, which holds at most 32
+// KiB of either, or with the switch of connect/v1 on a connection to the
+// service. There a call holds at most 64 KiB of an answer that the client has
+// not read, in HTTP/2's window and in the proxy's copy, and on HTTP/2 at most
+// 512 KiB of the body, one frame of the server's largest size. Each frames the
+// hop anew.
 // An error of sealab's own reaches the client in the provider's format; see
 // translator. The handler answers every other request itself, in the
 // provider's error format, and sends nothing else to the socket.

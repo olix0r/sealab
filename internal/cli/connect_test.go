@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
@@ -188,5 +191,68 @@ func TestWithTheSwitchTopAndUpgradeAskForTheirServices(t *testing.T) {
 	b, err := askVersion(lookup(map[string]string{"SEALAB_SOCKET": l.Socket, connectclient.SwitchEnv: "1"}))
 	if err != nil || b.Version != "v9" {
 		t.Errorf("askVersion: %+v %v", b, err)
+	}
+}
+
+// With the switch, an interrupt closes the connection of Run, and ends the
+// command with canceled and 130, before the 101 and after it.
+func TestWithTheSwitchTaskRunInterruptIsCanceledWithStatus130(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		switched bool
+		want     string
+	}{
+		{"before the 101", false, "sealab: canceled: the call was interrupted before the answer gave the task's id\n"},
+		{"after the 101", true, "said\nsealab: canceled: the task t0000001 was interrupted, and it ends with its call\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := connectRealm(t)
+			arrived, ended := make(chan struct{}), make(chan struct{})
+			if tc.switched {
+				l.Frames("/sys/task/Run", "t0000001", func(_ string, in io.Reader, out io.Writer) {
+					service.WriteFrame(out, service.FrameLog, []byte("said\n"))
+					close(arrived)
+					io.Copy(io.Discard, in)
+					close(ended)
+				})
+			} else {
+				l.Raw("/sys/task/Run", func(conn net.Conn, br *bufio.Reader) {
+					close(arrived)
+					io.Copy(io.Discard, br)
+					conn.Close()
+					close(ended)
+				})
+			}
+			f := &followRun{done: make(chan int, 1)}
+			go func() {
+				f.done <- Run([]string{"task", "run", "--realm", "daftpunk", "runs"}, strings.NewReader(""), &f.out, &f.errb, lookup(map[string]string{
+					"SEALAB_SOCKET": l.Socket, connectclient.SwitchEnv: "1",
+				}))
+			}()
+			<-arrived
+			if tc.switched {
+				// The command has read the 101 when it has printed the log.
+				waitUntilCLI(t, func() bool { return f.errb.String() != "" })
+			}
+			if code := interrupt(t, f); code != 130 || f.errb.String() != tc.want {
+				t.Errorf("exit %d, stderr %q, want %q", code, f.errb.String(), tc.want)
+			}
+			select {
+			case <-ended:
+			case <-time.After(5 * time.Second):
+				t.Error("the connection stays")
+			}
+		})
+	}
+}
+
+// An ask for Run that gets no answer is an error of the socket, which the
+// command names.
+func TestWithTheSwitchARunWithNoAnswerToItsAskSaysSo(t *testing.T) {
+	l := connectRealm(t)
+	l.Raw("/sys/task/Run", func(conn net.Conn, _ *bufio.Reader) { conn.Close() })
+	code, _, errb := runConnect(l, "", "task", "run", "--realm", "daftpunk", "runs")
+	if code != 1 || !strings.Contains(errb, "unavailable") || !strings.Contains(errb, l.Socket) {
+		t.Errorf("exit %d, %q", code, errb)
 	}
 }

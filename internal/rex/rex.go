@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/service"
@@ -39,6 +40,9 @@ type Rex struct {
 	Bin, Block, Program, Socket string
 	// Timeout bounds each call.
 	Timeout time.Duration
+	// Connect says that the switch of connect/v1 is on: a new pane has the
+	// environment of Rex's server, so Open gives it the variable.
+	Connect bool
 }
 
 // CallTimeout bounds a call of rex.
@@ -55,7 +59,8 @@ func Find(getenv func(string) (string, bool), program, socket string) (*Rex, err
 	for _, dir := range filepath.SplitList(path) {
 		bin := filepath.Join(dir, "rex")
 		if info, err := os.Stat(bin); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 && filepath.IsAbs(bin) {
-			return &Rex{Bin: bin, Block: block, Program: program, Socket: socket, Timeout: CallTimeout}, nil
+			on, _ := getenv(connectclient.SwitchEnv)
+			return &Rex{Bin: bin, Block: block, Program: program, Socket: socket, Timeout: CallTimeout, Connect: connectclient.Enabled(on)}, nil
 		}
 	}
 	return nil, ErrAbsent
@@ -242,7 +247,11 @@ func (r *Rex) Open(ctx context.Context, where, near string, v View) (string, err
 		}
 		args = []string{"split", "-s", near, "-b", near, "--split=" + where}
 	}
-	args = append(args, "--focus=false", "--json", "--label", v.label(), "--env", "SEALAB_SOCKET="+r.Socket, "--", r.Program)
+	args = append(args, "--focus=false", "--json", "--label", v.label(), "--env", "SEALAB_SOCKET="+r.Socket)
+	if r.Connect {
+		args = append(args, "--env", connectclient.SwitchEnv+"=1")
+	}
+	args = append(args, "--", r.Program)
 	args = append(args, v.command()...)
 	out, err := r.call(ctx, args)
 	if err != nil {

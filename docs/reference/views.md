@@ -291,6 +291,7 @@ Without `--near`, `--open` splits the pane of the caller, so three views opened 
 sealab has no language for layouts and no command that closes a pane: `rex block close PANE` closes one.
 When `rex` ends with the status 3 for a PANE that `--near` gave, the command fails with the code `not_found` and the status 1, names PANE, and opens nothing.
 The command that runs is `rex split -s $REX_BLOCK -b $REX_BLOCK --split=right --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`, or for `tab` `rex run -s $REX_BLOCK --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`.
+With `SEALAB_CONNECT=1`, each command also has `--env SEALAB_CONNECT=1`.
 It is a list of arguments with no shell.
 ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
 `-b` names the pane to split: without it, Rex takes the focused pane when `REX_BLOCK` is stale, and that pane can be any work of the person.

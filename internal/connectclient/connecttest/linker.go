@@ -116,6 +116,13 @@ func (l *Linker) Frames(path, id string, run func(start string, in io.Reader, ou
 	})
 }
 
+// Raw holds the name at path: f gets the connection after the head of the ask,
+// with no answer sent, and the reader of its bytes. Switch sends the 101.
+func (l *Linker) Raw(path string, f func(net.Conn, *bufio.Reader)) { l.hold(path, f) }
+
+// Switch answers an ask with a 101 that names the wire.
+func Switch(conn net.Conn, wire string) { switched(conn, wire, "") }
+
 // Refuse answers each ask for path with the error.
 func (l *Linker) Refuse(path, code, message string) {
 	l.hold(path, func(conn net.Conn, _ *bufio.Reader) { refuse(conn, code, message) })

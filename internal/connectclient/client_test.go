@@ -54,13 +54,20 @@ func do(t *testing.T, c *Client, method, path, body string) (int, string) {
 
 // The ask names the service and the request names the endpoint. The wire of
 // the 101 gives the protocol, and one connection serves each later call to the
-// service, also one that runs while another does.
+// service. On h2c, calls that start at once share one ask.
 func TestACallAsksForItsServiceAndReusesTheConnection(t *testing.T) {
 	for wire, proto := range map[string]string{"h2c": "HTTP/2.0", "http/1.1": "HTTP/1.1"} {
 		l := connecttest.New(t)
 		l.Serve("/svc/a", wire, echo)
 		l.Serve("/svc/b", wire, echo)
 		c := newClient(t, l)
+		if wire == "h2c" {
+			var wg sync.WaitGroup
+			for range 10 {
+				wg.Go(func() { do(t, c, "POST", "/svc/a/One", "hi") })
+			}
+			wg.Wait()
+		}
 		for _, path := range []string{"/svc/a/One", "/svc/a/Two?id=7", "/svc/b/One", "/svc/a/One"} {
 			status, got := do(t, c, "POST", path, "hi")
 			i := strings.LastIndex(strings.Split(path, "?")[0], "/")

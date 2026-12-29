@@ -15,9 +15,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
@@ -69,8 +71,11 @@ const servicePath = "/sys/service"
 // Describe. A refusal of the ask is the answer of the request, with the
 // refusal's status and body.
 //
-// Over HTTP/2 a connection carries many calls. Over HTTP/1.1 it carries one,
-// so a call beside a held call asks for one more connection.
+// Over HTTP/2 a connection carries many calls, and the client asks for one more
+// only when each that it holds is full or ended. Over HTTP/1.1 it carries one,
+// so a call beside a held call asks for one more connection. Calls that find
+// nothing held that can carry them share one ask, and each stops waiting at the
+// end of its own context.
 type Client struct {
 	socket, traceParent string
 
@@ -87,27 +92,65 @@ func New(socket, traceParent string) *Client {
 	return &Client{socket: socket, traceParent: traceParent, services: map[string]*held{}}
 }
 
-// held is what a Client keeps of one service: the transport of the wire that
-// the first ask gave.
+// held is what a Client keeps of one service. Client.mu guards it.
 type held struct {
-	mu        sync.Mutex
+	// conns are the connections of h2c.
+	conns []*http.ClientConn
+	// transport is the pool of the connections of HTTP/1.1, or nil.
 	transport *http.Transport
-	// first is the connection of the first ask, until the transport takes it.
+	// first is the connection of the ask that made transport, until the
+	// transport takes it.
 	first chan *Conn
+	// asking is the ask under way, or nil.
+	asking *asking
 }
 
-// Close closes each connection that no call uses.
+// asking is an ask that calls wait for.
+type asking struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	// waiting counts the calls that wait: the last to leave ends the ask.
+	waiting int
+	// err is why the ask gave no connection. It is set before done closes.
+	err error
+}
+
+var errClosed = errors.New("the client is closed")
+
+// reserve returns what carries one more call, or nil when the client must ask.
+func (h *held) reserve() http.RoundTripper {
+	h.conns = slices.DeleteFunc(h.conns, func(cc *http.ClientConn) bool { return cc.Err() != nil })
+	for _, cc := range h.conns {
+		if cc.Reserve() == nil {
+			return cc
+		}
+	}
+	if h.transport != nil {
+		return h.transport
+	}
+	return nil
+}
+
+// Close closes each connection that no call uses, and ends each ask.
 func (c *Client) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, h := range c.services {
-		h.mu.Lock()
+		if h.asking != nil {
+			h.asking.cancel()
+			h.asking = nil
+		}
+		for _, cc := range h.conns {
+			if cc.InFlight() == 0 {
+				cc.Close()
+			}
+		}
 		h.close()
-		h.mu.Unlock()
 	}
 	c.services = map[string]*held{}
 }
 
+// close drops the pool of HTTP/1.1.
 func (h *held) close() {
 	if h.transport == nil {
 		return
@@ -118,6 +161,7 @@ func (h *held) close() {
 	default:
 	}
 	h.transport.CloseIdleConnections()
+	h.transport = nil
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -177,7 +221,7 @@ func (c *Client) on(req *http.Request, path, endpoint string) (*http.Response, e
 }
 
 // send sends req as /endpoint on a connection of the service at path.
-func (c *Client) send(req *http.Request, rt *http.Transport, path, endpoint string) (*http.Response, error) {
+func (c *Client) send(req *http.Request, rt http.RoundTripper, path, endpoint string) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	out.URL.Scheme, out.URL.Host = "http", "sealab"
 	out.URL.Path, out.URL.RawPath, out.URL.Opaque = "/"+endpoint, "", ""
@@ -198,71 +242,144 @@ func (c *Client) send(req *http.Request, rt *http.Transport, path, endpoint stri
 
 // forget drops what the client keeps of the service at path, when it still
 // keeps rt for it.
-func (c *Client) forget(path string, rt *http.Transport) {
+func (c *Client) forget(path string, rt http.RoundTripper) {
 	c.mu.Lock()
-	h := c.services[path]
-	c.mu.Unlock()
-	if h == nil {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.transport == rt {
+	defer c.mu.Unlock()
+	if h := c.services[path]; h != nil && h.transport != nil && http.RoundTripper(h.transport) == rt {
 		h.close()
-		h.transport = nil
 	}
 }
 
-// transport returns the transport of the service at path, and asks for it
-// first when the client keeps none.
-func (c *Client) transport(ctx context.Context, path string) (*http.Transport, error) {
+// transport returns what carries one call to the service at path, and asks for
+// the service first when the client keeps nothing that can.
+func (c *Client) transport(ctx context.Context, path string) (http.RoundTripper, error) {
 	c.mu.Lock()
-	h := c.services[path]
-	if h == nil {
-		h = &held{}
-		c.services[path] = h
+	defer c.mu.Unlock()
+	for {
+		h := c.services[path]
+		if h == nil {
+			h = &held{}
+			c.services[path] = h
+		}
+		if rt := h.reserve(); rt != nil {
+			return rt, nil
+		}
+		a := h.asking
+		if a == nil {
+			a = c.start(ctx, path, h)
+		}
+		a.waiting++
+		c.mu.Unlock()
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+		}
+		c.mu.Lock()
+		a.waiting--
+		if err := ctx.Err(); err != nil {
+			if a.waiting == 0 && h.asking == a {
+				a.cancel()
+				h.asking = nil
+			}
+			return nil, err
+		}
+		if a.err != nil {
+			return nil, a.err
+		}
 	}
-	c.mu.Unlock()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.transport != nil {
-		return h.transport, nil
-	}
-	conn, err := c.ask(ctx, path, nil)
-	if err != nil {
-		return nil, err
-	}
+}
+
+// start asks for the service at path, for every call that waits for h. The ask
+// keeps the values of ctx and not its end: the call that started it can leave
+// while others wait. The caller holds c.mu.
+func (c *Client) start(ctx context.Context, path string, h *held) *asking {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	a := &asking{done: make(chan struct{}), cancel: cancel}
+	h.asking = a
+	go func() {
+		defer cancel()
+		conn, err := c.ask(ctx, path, nil)
+		var cc *http.ClientConn
+		var pool *http.Transport
+		var first chan *Conn
+		switch {
+		case err != nil:
+		case conn.Wire == WireH2C:
+			cc, err = clientConn(ctx, conn)
+		case conn.Wire == WireHTTP1:
+			first = make(chan *Conn, 1)
+			first <- conn
+			pool = c.pool(path, first)
+		default:
+			conn.Close()
+			err = fmt.Errorf("the name %s gives %s, and not HTTP", path, conn.Wire)
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		defer close(a.done)
+		if h.asking != a {
+			// No call waits, or the client closed.
+			if err == nil {
+				conn.Close()
+			}
+			a.err = errClosed
+			return
+		}
+		h.asking = nil
+		switch {
+		case cc != nil:
+			h.conns = append(h.conns, cc)
+		case pool != nil:
+			h.transport, h.first = pool, first
+		}
+		a.err = err
+	}()
+	return a
+}
+
+// streamWindow bounds what an HTTP/2 connection holds of one answer that its
+// caller has not read.
+const streamWindow = 32 << 10
+
+// clientConn speaks HTTP/2 by prior knowledge on conn.
+func clientConn(ctx context.Context, conn *Conn) (*http.ClientConn, error) {
 	protocols := new(http.Protocols)
-	switch conn.Wire {
-	case WireH2C:
-		protocols.SetUnencryptedHTTP2(true)
-	case WireHTTP1:
-		protocols.SetHTTP1(true)
-	default:
-		conn.Close()
-		return nil, fmt.Errorf("the name %s gives %s, and not HTTP", path, conn.Wire)
+	protocols.SetUnencryptedHTTP2(true)
+	t := &http.Transport{
+		DialContext:        func(context.Context, string, string) (net.Conn, error) { return conn, nil },
+		Protocols:          protocols,
+		DisableCompression: true,
+		HTTP2:              &http.HTTP2Config{MaxReceiveBufferPerStream: streamWindow},
 	}
-	first := make(chan *Conn, 1)
-	first <- conn
-	wire := conn.Wire
-	h.first = first
-	h.transport = &http.Transport{
+	cc, err := t.NewClientConn(ctx, "http", "sealab:80")
+	if err != nil {
+		conn.Close()
+	}
+	return cc, err
+}
+
+// pool returns the transport of the HTTP/1.1 connections of the service at
+// path. It takes the connection of first, and then asks for each more.
+func (c *Client) pool(path string, first chan *Conn) *http.Transport {
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			select {
 			case conn := <-first:
-				return conn, nil
+				return answered{conn}, nil
 			default:
 			}
 			conn, err := c.ask(ctx, path, nil)
 			if err != nil {
 				return nil, err
 			}
-			if conn.Wire != wire {
+			if conn.Wire != WireHTTP1 {
 				conn.Close()
 				return nil, &Refusal{http.StatusServiceUnavailable, &service.Error{Code: service.Unavailable,
 					Message: "the server of " + path + " now speaks " + conn.Wire}}
 			}
-			return conn, nil
+			return answered{conn}, nil
 		},
 		Protocols:          protocols,
 		DisableCompression: true,
@@ -270,7 +387,19 @@ func (c *Client) transport(ctx context.Context, path string) (*http.Transport, e
 		// once each keep theirs.
 		MaxIdleConnsPerHost: 32,
 	}
-	return h.transport, nil
+}
+
+// answered is a connection of HTTP/1.1 on which a write does not fail after
+// the server closed it. http.Transport gives up a call at a failed write, also
+// when the server's answer waits to be read: the read says how the call ends.
+type answered struct{ net.Conn }
+
+func (a answered) Write(p []byte) (int, error) {
+	n, err := a.Conn.Write(p)
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+		return len(p), nil
+	}
+	return n, err
 }
 
 // Refusal is the answer to an ask that does not switch: the status, and the
