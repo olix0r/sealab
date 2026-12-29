@@ -43,7 +43,7 @@ const (
 // replace an error of realm show with its own, and find discards the errors
 // of the directories that it cannot read. It ends with status 7.
 const script = `sock=/run/sealab/sealab.sock
-names=$(sealab realm show --json 2>&1 | jq -c '[.services[].service]' 2>&1)
+names=$(sealab realm show --json 2>&1 | jq -c '[.services[].name]' 2>&1)
 called=$(sealab service call "/$HELD/Call" '{}' 2>&1)
 refused=$(sealab service call "/$UNHELD/Call" '{}' 2>&1)
 made=$(sealab realm new below --bind /sys/task --image base 2>&1) || made="failed: $made"

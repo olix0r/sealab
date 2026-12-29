@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -567,4 +569,35 @@ func keys(t *testing.T, s string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// The script of internal/runner's test with podman reads the names of its realm
+// from "sealab realm show --json". That test skips on a host with no podman, so
+// the filter of the script runs here on what a task of such a realm gets.
+func TestTheScriptOfTheTestWithPodmanReadsTheNamesOfItsRealm(t *testing.T) {
+	source, err := os.ReadFile("../runner/linker_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := regexp.MustCompile(`names=\$\(sealab realm show --json 2>&1 \| jq -c '([^']*)'`).FindSubmatch(source)
+	if filter == nil {
+		t.Fatal("the script has no line that reads the names")
+	}
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("no jq")
+	}
+	h := newTestHost(t)
+	h.serve(t, "standin", "example.com/standin/v1")
+	h.must(t, "realm", "new", "once", "--bind", "/sys/realm", "--bind", "/sys/task", "--bind", "/sys/service", "--bind", "/standin", "--image", "runs")
+	code, shown, errb := h.in(h.task(t, "once"), "realm", "show", "--json")
+	if code != 0 {
+		t.Fatalf("exit %d, %s", code, errb)
+	}
+	cmd := exec.Command(jq, "-c", string(filter[1]))
+	cmd.Stdin = strings.NewReader(shown)
+	names, err := cmd.Output()
+	if want := `["/standin","/sys/realm","/sys/service","/sys/task"]` + "\n"; err != nil || string(names) != want {
+		t.Errorf("the filter %s gives %q, %v, want %q", filter[1], names, err, want)
+	}
 }
