@@ -487,6 +487,13 @@ func TestARestOfTheAskComesBeforeThePathOfACall(t *testing.T) {
 			t.Errorf("rest %s, POST %s: %d %q, want %d %q", c.rest, c.path, status, body, c.status, c.body)
 		}
 	}
+	// GET / gives the description, whatever the rest names.
+	for _, rest := range []string{"/Get", "/Get/a", "/One"} {
+		h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "graph", Rest: rest}))
+		if status, _, body := get(t, h2, "GET", "/", ""); status != 200 || !strings.Contains(body, `"service":"graph"`) {
+			t.Errorf("rest %s, GET /: %d %q, want the description", rest, status, body)
+		}
+	}
 	for _, rest := range []string{"/One/a", "/None", "/Get/../One"} {
 		_, server := servicetest.Pair(t)
 		d := servicetest.Delivery{Caller: "/a", Name: "graph", Rest: rest}

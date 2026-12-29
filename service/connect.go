@@ -393,8 +393,8 @@ func (c *delivered) CloseWrite() error { return c.Conn.(*net.UnixConn).CloseWrit
 
 // serveDelivered makes srv serve the connections of deliveries of name: HTTP/2
 // by prior knowledge and HTTP/1.1, where the path names the endpoint after the
-// rest of CONNECT, and the caller is the one of CONNECT. With spans, each call
-// sends one.
+// rest of CONNECT, except for GET / of a handler of Handler, and the caller is
+// the one of CONNECT. With spans, each call sends one.
 func serveDelivered(srv *http.Server, name string, spans *spanSender) {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
@@ -411,6 +411,7 @@ func serveDelivered(srv *http.Server, name string, spans *spanSender) {
 		return ctx
 	}
 	h := srv.Handler
+	_, describes := h.(*handler)
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := ConnectionOf(r.Context())
 		if !ok {
@@ -435,6 +436,10 @@ func serveDelivered(srv *http.Server, name string, spans *spanSender) {
 		}
 		prefix := "/" + name + c.Rest
 		switch {
+		case describes && r.Method == http.MethodGet && r.URL.Path == "/":
+			// GET / asks for the description, which Handler gives at the
+			// name, whatever the rest names.
+			r.URL.Path, r.URL.RawPath = "/"+name, ""
 		case r.URL.Path == "/":
 			r.URL.Path, r.URL.RawPath = prefix, ""
 		case r.URL.RawPath != "":
