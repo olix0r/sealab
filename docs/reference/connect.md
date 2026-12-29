@@ -1,0 +1,310 @@
+# The protocol sealab.olix0r.net/connect/v1
+
+This page is for the author of a client or a server.
+A client asks the Linker for a name, the Linker gates the ask, and the Linker hands the client's connection to the server.
+The bytes of each call then pass no Linker.
+
+**Status:** sealab does not speak this protocol yet.
+[The contract](../realm-contract.md) states what sealab does now.
+
+## The parts
+
+| Part | What it does |
+|---|---|
+| client | Connects to `/run/sealab/sealab.sock` and sends one ask on each connection. |
+| Linker | Knows the caller by the socket, resolves the name by the realm's binds, and serves the names below `/sys`. |
+| server | Binds a `SOCK_SEQPACKET` socket, and takes one delivery for each client connection. |
+
+A server of a daemon or a task binds `/run/sealab/serve/NAME.sock` with mode 0666.
+A unit of the host binds its own socket, and takes the same messages.
+A server holds no connection to the Linker, so a restart of the Linker ends no connection that has switched to a server.
+A connection to a name below `/sys` ends with the Linker.
+A program that is no server of sealab, such as a model's engine, runs behind one that is.
+
+The Linker speaks this protocol alone, and relays no request.
+So two hosts that a bridge joins both run a version that speaks it.
+
+## The ask
+
+```
+GET PATH HTTP/1.1
+Host: sealab
+Connection: Upgrade
+Upgrade: sealab-connect/1
+```
+
+| Part | Rule | Bound |
+|---|---|---|
+| method | `GET`, with no body | |
+| `PATH` | The name as the realm holds it, then the rest of the name: parts after `/`, none empty, `.` or `..`. It has no query and no `%`. | 1024 bytes |
+| `Upgrade` | `sealab-connect/1` | |
+| `Connection` | `Upgrade` | |
+| `Traceparent` | Optional. One W3C Trace Context value of version 00. Without a valid one, the Linker starts a trace. | 55 bytes |
+| `Sealab-Caller-Label` | Optional. Printable ASCII. A bridge sets it. It grants nothing. | 1024 bytes |
+| the whole head | The Linker ignores each other header. No header states the caller. | 8 KiB |
+
+The socket takes HTTP/1.1 alone.
+A request that is no ask gets a refusal, and so does `GET /`: `/sys/service` says what a realm holds.
+
+The answer to an ask that succeeds is this, with one of the values of `Sealab-Wire`:
+
+```
+HTTP/1.1 101 Switching Protocols
+Connection: Upgrade
+Upgrade: sealab-connect/1
+Sealab-Wire: h2c
+```
+
+| `Sealab-Wire` | The connection carries |
+|---|---|
+| `h2c` | HTTP. The server takes HTTP/2 by prior knowledge, and HTTP/1.1. |
+| `http/1.1` | HTTP/1.1 alone. |
+| `frames` | [Frames](#a-tasks-connection). Only `/sys/task/Run` gives it. |
+
+Every server of HTTP takes HTTP/1.1.
+A client speaks HTTP/2 only when the header says `h2c`.
+The server states the value, not the description, because the value then costs no second call and is true of the instance that holds the connection.
+
+A client keeps each byte that it reads after the head of the `101`: the server sent it.
+A client can send bytes before it reads the `101`, such as the start of a task.
+The server gets them, also those that the Linker read.
+
+## Refusals
+
+A refusal is an HTTP answer before the switch, with `Content-Type: application/json`, `Content-Length` and `Connection: close`.
+The body is `{"code":CODE,"message":TEXT}`, with a `message` of at most 4 KiB.
+The Linker closes the connection after it.
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `invalid_argument` | The request is no ask, or a part of it breaks its rule or its bound. |
+| 404 | `not_found` | The realm holds no such name, or the server has no such name. |
+| 409 | `already_exists` | The server says so, such as `/sys/task/Run` for a label that is taken. |
+| 500 | `internal` | The Linker failed, or the server answered with a message that breaks this page. |
+| 503 | `unavailable` | The name leads to nothing now, the server does not answer, or a bound is full. |
+
+A server's refusal reaches the client with the server's `code` and `message`.
+The Linker holds at most 256 connections of one task's socket that have not switched.
+
+## The server's side
+
+The Linker connects to the server's socket once for each client connection.
+This connection is the delivery.
+Each packet of it is one message, and the first byte of a message is its type.
+A string is two bytes of length, the high byte first, and then that many bytes.
+
+| Type | Message | From | What follows the type |
+|---|---|---|---|
+| 1 | `CONNECT` | Linker | The record below, with one descriptor. |
+| 2 | `ACCEPT` | server | One byte: 1 for `h2c`, 2 for `http/1.1`, 3 for `frames`. Then a string `task`: empty, or the id of the task that the connection runs, 1 to 32 of `[a-z0-9]`. |
+| 3 | `REFUSE` | server | A string `code` of the table above, at most 32 bytes, and a string `message`, at most 4096 bytes. |
+| 4 | `SWITCHED` | Linker | Nothing. The `101` is on the wire. |
+
+`CONNECT` has this layout, with no padding and no byte after the last field.
+The form is fixed, so that a server needs no parser and checks each bound before it uses a field.
+A new field needs a new version of the protocol.
+
+| Offset | Field | Form | Bound |
+|---|---|---|---|
+| 0 | type | the byte 1 | 1 byte |
+| 1 | `id` | An id of the connection that the Linker gives. | 16 bytes, fixed |
+| 17 | `trace` | A `traceparent` value in ASCII: the trace of the connection, and the Linker's span of it. | 55 bytes, fixed |
+| 72 | `caller` | string: the realm path of the caller, `/` or one or more `/ID`, an `ID` of 1 to 32 of `[a-z0-9]`. It starts below the lowest realm that holds both caller and server. | 1 to 1024 bytes |
+| then | `name` | string: the name as the server serves it. | 1 to 107 bytes |
+| then | `rest` | string: empty, or the parts of `PATH` after the name, with their first `/`. | 0 to 1024 bytes |
+| then | `label` | string: `Sealab-Caller-Label`, or empty. | 0 to 1024 bytes |
+| then | `early` | string: the bytes that the Linker read after the head. | 0 to 8192 bytes |
+
+A `CONNECT` has at most 11453 bytes.
+Its descriptor comes as `SCM_RIGHTS`: one connected unix stream socket, which is the client's connection.
+The descriptor can be in non-blocking mode.
+A server closes a delivery whose `CONNECT` is cut, breaks a bound, or does not carry exactly one descriptor.
+A server that gets a type that it does not know closes that delivery and logs it.
+
+A server does this for each delivery, and takes many deliveries at once:
+
+1. It reads `CONNECT`.
+2. It sends `ACCEPT` or `REFUSE`. It refuses with `not_found` a `rest` that it does not serve, and with `unavailable` a connection above its own bound.
+3. After `ACCEPT`, it waits for `SWITCHED`. It writes nothing to the client's connection before that. It can read from it.
+4. After `SWITCHED`, it closes the delivery and serves the connection. The bytes of `early` come first in the client's stream.
+
+A delivery that ends with no `SWITCHED` is void: the server closes the client's connection.
+
+`REVOKE` comes later, and is not built.
+It has the strings `caller` and `name`, with the bounds above, comes on a delivery of its own, and tells the server to close each connection whose `CONNECT` had both.
+It has no type number yet.
+Until then, a removed bind refuses new asks, and a connection that switched lives until an end closes it.
+
+## The answer from the far end
+
+The client gets the `101` after the server takes the delivery.
+The Linker connects to the server, sends `CONNECT`, and waits for `ACCEPT` or `REFUSE` for at most 30 seconds from the start of the connect.
+The bound does not hold for a `/sys/task/Run` that the Linker serves: a start takes as long as it takes.
+The Linker then writes the `101`, with the header `Task-Id` when `task` is not empty, sends `SWITCHED`, and closes its copy of the connection.
+A delivery that ends with no answer, or a wait above the bound, gives `unavailable`.
+A client that stops the ask closes its connection.
+
+## Calls on an HTTP connection
+
+The ask named the service, so the path of a request names the endpoint alone, such as `POST /Messages`.
+`GET /` gives the description of what `name` and `rest` lead to.
+A call is `POST /ENDPOINT` with its body, and can have a rest below the endpoint.
+An error has the body of a refusal.
+A client reuses the connection for each call to the service.
+The server takes the caller from `CONNECT` alone, never from a header.
+
+## Names below /sys
+
+The Linker serves `/sys/task`, `/sys/realm`, `/sys/volume` and `/sys/service` through the same ask.
+A realm reaches only those that it holds.
+Each answers `h2c`.
+
+`/sys/service` has two endpoints.
+They replace `GET /` on the socket.
+
+| Endpoint | Input | Answer |
+|---|---|---|
+| `List` | `{}` | `realm`: `name`, `task`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `owned`. Then `services`, `images`, `networks`, `devices`, `tethers` and `volumes`, and `cut`. |
+| `Describe` | `{"service":PATH}`, a path of at most 1024 bytes | The description of the service: `service`, `description`, `endpoints`, and `protocol` and `server` when it has them. For a set, `{"entries":[...]}`. |
+
+The members have the meaning and the bounds of [the contract](../realm-contract.md#requests), "Requests".
+`services` has at most 256 entries, and `cut` says that more are there.
+The Linker gets a description from a server by a delivery, with the asking caller, and `GET /` on it.
+
+## A task's connection
+
+`sealab task run` asks for `/sys/task/Run`.
+Right after the head, without a wait, the client sends the start object as one line of JSON that a newline ends, at most 1 MiB.
+The description of `/sys/task` states its members.
+The `101` has `Sealab-Wire: frames` and the header `Task-Id`.
+This ask is the only way to run a task with its streams, and `Run` is no call on a connection to `/sys/task`.
+The header `Sealab-Attach` is no part of this protocol.
+A start that fails before the switch is a refusal.
+
+A frame of `sealab.olix0r.net/frames/v1` is one byte of kind, four bytes of length with the high byte first, and the payload, of at most 1 MiB.
+
+| Kind | Name | From | Payload |
+|---|---|---|---|
+| 0 | alive | | Not sent on a task's connection. A reader skips it. |
+| 1 | output | tether | Bytes of standard output, at most 64 KiB. Empty when the stream ends. |
+| 2 | log | tether | Bytes of standard error, at most 64 KiB. Empty when the stream ends. |
+| 3 | status | tether | `{"state":STATE,"exit_code":N}`: `exited`, `failed` or `stopped`. No `exit_code` when the command never ran. It is the last frame. |
+| 4 | error | tether | `{"code","message"}`. It is the last frame. |
+| 5 | input | client | Bytes of standard input, at most 1 MiB. Empty at the end of the input. |
+
+A client that has no input sends the empty frame of kind 5.
+A connection that ends with no status and no error is a cut: the client reads the end with `/sys/task/Show` by the `Task-Id`.
+A client that closes the connection, or its write side, leaves: the tether sends the task SIGTERM, and SIGKILL 10 seconds later.
+A reader closes the connection on a kind that it does not know.
+
+The tether is the server of this connection.
+It cannot bind a socket before the Linker needs it, so it connects to the Linker's socket of the start, `SEALAB_TETHER_LINKER`.
+On that connection the Linker sends `CONNECT`, with the `name` `task` and the `rest` `/Run`, and the tether answers as a server does, with the task's id in `ACCEPT`.
+It accepts before it starts the runtime, so it writes every frame, also for a start that fails after the switch.
+
+## A bridge
+
+A bridge on the lending host N gets, from the bridge on the borrowing host A, over their own link: the rest of the name, the caller on A, the trace, and the bytes.
+The link between the two bridges is no part of this protocol.
+
+The bridge on A is a server:
+
+1. It gets `CONNECT`, with its `name` and the `rest`.
+2. It sends `rest`, `caller`, `trace`, `early` and each later byte of the client to the bridge on N, as they come.
+3. It sends `ACCEPT` with the far `Sealab-Wire` and `Task-Id`, or `REFUSE` with the far `code` and `message`.
+4. After `SWITCHED`, it copies bytes both ways.
+
+The bridge on N is a client of its own Linker:
+
+```
+GET REST HTTP/1.1
+Host: sealab
+Connection: Upgrade
+Upgrade: sealab-connect/1
+Traceparent: TRACE-FROM-A
+Sealab-Caller-Label: CALLER-ON-A
+```
+
+The Linker of N gates the ask by the binds of the bridge's realm on N, and by nothing from A.
+Its `CONNECT` holds the bridge as `caller`, and the caller on A as `label` only.
+No server decides a right by `label`.
+
+For an empty `rest`, the bridge on A accepts with `http/1.1`, and answers `GET /` with a set.
+The bridge on N builds the set from `List` of its `/sys/service`, so a realm on N without `/sys/service` gives no set.
+
+## Records
+
+The Linker records each connection that it gates, in a span `sealab.connection` of kind `SERVER` at the caller's path.
+The span runs from the ask to the answer, not to the end of the connection.
+
+| Attribute of the Linker's span | Value |
+|---|---|
+| `sealab.service` | The path that the client asked for. |
+| `sealab.host_service` | The name of the host that it reached, when it reached one. |
+| `sealab.server.path` | The realm path of the server. |
+| `sealab.connection.id` | `id`, in 32 hex digits. |
+| `sealab.caller_label` | The label, when the ask has one. |
+| `http.response.status_code` | 101, or the status of the refusal. |
+
+A server records each call in a span of its own, and this is the only record of a call's facts, such as its tokens.
+The Linker reads no answer, and no trailer `Sealab-Facts` carries facts.
+It sends the span to `/telemetry/write` that its realm holds, at `Traces`, in OTLP.
+
+| Member of the server's span | Value |
+|---|---|
+| name, kind | The endpoint, `SERVER`. |
+| resource `service.name`, scope | `name`, `sealab.service`. |
+| trace and parent | From the request's `traceparent`, else from `trace` of `CONNECT`. |
+| link | The trace and span of `trace`, with the attribute `sealab.connection` true. |
+| attributes | The facts, `http.response.status_code` when an answer began, `http.request.body.size` and `http.response.body.size`. |
+| status | 2 for a status of 500 or more and for a cut answer. |
+
+The telemetry service counts a call for the caller of the linked connection, also after the Linker's span has ended.
+A tether of a server task can record the bytes and the life of each connection that it holds.
+Across a bridge, the server on N records the call and its tokens.
+Host A records the connection to the bridge: its Linker the caller and the start, and the tether of the bridge the life and the bytes.
+
+## An example
+
+A task of the realm `desk` calls `/svc/messages`, which leads to a server that serves `messages`.
+The client sends:
+
+```
+GET /svc/messages HTTP/1.1
+Host: sealab
+Connection: Upgrade
+Upgrade: sealab-connect/1
+Traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+```
+
+The Linker connects to `messages.sock` and sends `CONNECT`, with the client's connection as a descriptor.
+The bytes are in hex, and text in quotes is its ASCII bytes:
+
+```
+01
+9f1c2e4ab7d04c0e8a53d1f06b2e7c19
+"00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01"
+00 12 "/k3v9x2ma/p07dq4ze"
+00 08 "messages"
+00 00
+00 00
+00 00
+```
+
+The server sends `ACCEPT` for `h2c` with no task, the bytes `02 01 00 00`.
+The Linker writes to the client, sends `SWITCHED`, the byte `04`, and closes its copy:
+
+```
+HTTP/1.1 101 Switching Protocols
+Connection: Upgrade
+Upgrade: sealab-connect/1
+Sealab-Wire: h2c
+```
+
+The client sends the HTTP/2 preface and `POST /Messages`, and the server answers on the same connection.
+
+## Open
+
+- How a unit of the host, which has no realm, sends the span of a call.
+- How the record of a borrowed call gets from the lending host back to the borrowing host.
+- Which part bounds the connections of one calling realm into one server, now that the Linker sees no connection end.
