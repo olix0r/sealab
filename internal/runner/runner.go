@@ -172,6 +172,10 @@ type Command struct {
 	// Stderr after Start returns. When it is nil, the unit's standard error
 	// goes to systemd's default, the journal.
 	Stderr *os.File
+	// Stdin, when it is set, is the unit's standard input, a descriptor that
+	// the manager takes a copy of, as of Stderr. When it is nil, the unit has
+	// none.
+	Stdin *os.File
 	// Env holds the variables of the unit, each as NAME=VALUE.
 	Env []string
 	// Files, when it is above 0, bounds the open descriptors of each process
@@ -386,6 +390,7 @@ type StartInput struct {
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
 	Caller       string            `json:"caller,omitempty" jsonschema:"The path on the host of a unix stream socket that already listens, at which the caller of the task takes its streams: an absolute, clean path of at most 107 bytes. The task's sealab-tether connects to it before the task runs, and a connection that fails fails the start. With handed, it is instead a seqpacket socket: see handed. It sends what the task writes to standard output and to standard error, and gives the task the bytes that it receives as standard input. When the connection ends before the task, the task gets SIGTERM. The output is kept as for any task. When absent, no one is attached to the task."`
 	Handed       bool              `json:"handed,omitempty" jsonschema:"When true, caller is a unix seqpacket socket at which the Linker hands the task's sealab-tether the connection of the caller, before the task runs: the tether takes it there, and also sends the task's status on that connection. handed comes with caller. When absent or false, caller is a stream socket to which the tether connects."`
+	Listen       bool              `json:"listen,omitempty" jsonschema:"When true, the Runner binds the task's socket before the unit starts, and gives the unit the listening socket. The socket is a unix seqpacket socket, task.sock in the realm directory of the task, with mode 0600. The task's sealab-tether gets it as descriptor 3, which the variable SEALAB_TETHER_LISTEN states, and binds nothing: it takes the delivery of the task's connection there, as sealab.olix0r.net/connect/v1 has it. The task is then attached. listen does not come with caller."`
 }
 
 // MakeInput is the body of Make. It has the members of a realm and no other:
@@ -1111,6 +1116,9 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	if in.Caller != "" && (len(in.Caller) > maxSocketPath || !cleanPath(in.Caller)) {
 		return startOutput{}, service.Errorf(service.InvalidArgument, "%q is no path of a caller's socket: an absolute, clean path of at most %d bytes", in.Caller, maxSocketPath)
 	}
+	if in.Listen && in.Caller != "" {
+		return startOutput{}, service.Errorf(service.InvalidArgument, "listen does not come with caller")
+	}
 	if in.Handed && in.Caller == "" {
 		return startOutput{}, service.Errorf(service.InvalidArgument, "handed comes with caller, the socket at which the Linker hands over the caller's connection")
 	}
@@ -1160,12 +1168,21 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	}
 	argv = leavesPid(argv, pidfile)
 	argv = slices.Insert(argv, slices.Index(argv, "--"), mounts...)
+	partsOf := seatPartsScript
+	if in.Listen {
+		// podman passes descriptor 3 on to its monitor, sealab-tether.
+		argv = slices.Insert(argv, slices.Index(argv, "--"), "--preserve-fds=1")
+		partsOf = seatListenPartsScript
+	}
 	if len(parts) > 0 {
 		// argv is podman's path, "run" and the arguments of the run.
-		script := []string{r.Podman, "unshare", "/bin/sh", "-c", seatPartsScript, "sh", r.SealabTether}
+		script := []string{r.Podman, "unshare", "/bin/sh", "-c", partsOf, "sh", r.SealabTether}
 		argv = slices.Concat(script, []string{r.Podman, strconv.Itoa(len(parts) / 2)}, parts, argv[2:])
 	} else {
 		argv = slices.Insert(argv, 1, "--conmon", r.SealabTether)
+		if in.Listen {
+			argv = slices.Concat([]string{"/bin/sh", "-c", listenScript, "sh"}, argv)
+		}
 	}
 	argv = giveNotifySocket(argv)
 	if in.Network != "" {
@@ -1256,7 +1273,17 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		if len(in.Tethers) > 0 {
 			cmd.Files = tetherFiles
 		}
-		err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
+		if in.Listen {
+			// The socket is there before the unit, so a connect to it waits
+			// for the sealab-tether to accept it.
+			cmd.Stdin, err = listenTask(r.realmDir(in.ID))
+			if err == nil {
+				defer cmd.Stdin.Close()
+			}
+		}
+		if err == nil {
+			err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
+		}
 	}
 	if err != nil {
 		// The slice is this Start's own, and it holds no task. The task stays
@@ -1269,6 +1296,9 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 		defer cancel()
 		r.Manager.Stop(stopCtx, r.names.stem(p))
+		if in.Listen {
+			os.Remove(filepath.Join(r.realmDir(in.ID), TaskSocket))
+		}
 		e.forget(p)
 		e.settle(p)
 		if errors.Is(err, ErrExists) {

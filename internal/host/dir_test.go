@@ -478,3 +478,48 @@ func TestASwapBetweenTheCheckAndTheConnectOfDialBelowDoesNotRedirectTheConnect(t
 		t.Fatalf("the connect reached %q, %v, want the socket that the check opened", got, err)
 	}
 }
+
+// DialPacket and DialPacketBelow connect to a SOCK_SEQPACKET socket, which a
+// delivery of connect/v1 takes, and refuse a stream socket.
+func TestTheDialsOfADeliveryTakeASeqpacketSocket(t *testing.T) {
+	root := t.TempDir()
+	d, err := OpenDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, network := range map[string]string{"packet": "unixpacket", "stream": "unix"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(root, name, SocketName)
+		ln, err := net.Listen(network, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		if err := os.Chmod(path, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		for how, dial := range map[string]func() (net.Conn, error){
+			"DialPacket":      func() (net.Conn, error) { return d.DialPacket(context.Background(), name) },
+			"DialPacketBelow": func() (net.Conn, error) { return DialPacketBelow(context.Background(), root, name, SocketName) },
+		} {
+			c, err := dial()
+			if network == "unix" {
+				if err == nil {
+					t.Errorf("%s of a stream socket connects", how)
+					c.Close()
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: %v", how, err)
+				continue
+			}
+			if got := c.RemoteAddr().Network(); got != "unixpacket" {
+				t.Errorf("%s gives a connection of %s", how, got)
+			}
+			c.Close()
+		}
+	}
+}
