@@ -23,13 +23,13 @@ use crate::{
     key, parse, udp,
 };
 
-const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+pub(crate) const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 /// The bytes of a streamed answer, after the request that it repeats.
 const ANSWER: usize = 8 << 20;
 
 /// A new empty directory, with a short path: the path of a unix socket holds
 /// at most 107 bytes.
-fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("sealab-bridge-{}-{n}", std::process::id()));
@@ -38,7 +38,7 @@ fn dir() -> PathBuf {
     dir
 }
 
-fn net(port: u16, peer_addr: Option<SocketAddr>) -> Net {
+pub(crate) fn net(port: u16, peer_addr: Option<SocketAddr>) -> Net {
     Net {
         addr: LOOPBACK,
         port,
@@ -116,6 +116,7 @@ async fn end(dir: &Path, key: SecretKey, peer: &SecretKey, net: Net) -> Bridge {
         key,
         peer: peer.public(),
         listen: Some(dir.join("listen.sock")),
+        serve: None,
         connect: Some(dir.join("server.sock")),
         net,
     })
@@ -185,7 +186,7 @@ async fn a_call_and_a_streamed_answer_cross_both_ways() {
 
 /// An endpoint of stock iroh with the key. With an address, it tells that
 /// address to its peers as its own.
-async fn stock(key: SecretKey, external: Option<SocketAddr>) -> Endpoint {
+pub(crate) async fn stock(key: SecretKey, external: Option<SocketAddr>) -> Endpoint {
     let mut builder = Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
         .bind_addr(SocketAddr::new(LOOPBACK, 0))
@@ -203,7 +204,7 @@ async fn third(external: Option<SocketAddr>) -> Endpoint {
 }
 
 /// Where a stock endpoint dials the bridge.
-fn addr_of(bridge: &Bridge) -> EndpointAddr {
+pub(crate) fn addr_of(bridge: &Bridge) -> EndpointAddr {
     let addr = SocketAddr::new(LOOPBACK, port(bridge));
     EndpointAddr::from_parts(bridge.endpoint.id(), [TransportAddr::Ip(addr)])
 }
@@ -556,7 +557,7 @@ fn the_key_file_holds_the_whole_key_from_its_first_moment() {
     assert!(left.is_empty(), "the starts left {left:?}");
 }
 
-fn run(args: &[&str]) -> Result<Command, crate::Error> {
+pub(crate) fn run(args: &[&str]) -> Result<Command, crate::Error> {
     parse(args.iter().map(|a| a.to_string()))
 }
 
@@ -599,6 +600,7 @@ async fn the_default_names_no_third_party() {
         key: SecretKey::generate(),
         peer,
         listen: Some(dir().join("listen.sock")),
+        serve: None,
         connect: None,
         net: Net {
             addr: LOOPBACK,
@@ -696,6 +698,7 @@ async fn the_relay_and_the_lookup_service_reach_the_endpoint() {
             key: SecretKey::generate(),
             peer: SecretKey::generate().public(),
             listen: Some(dir().join("listen.sock")),
+            serve: None,
             connect: None,
             net,
         })
@@ -948,6 +951,7 @@ async fn a_bridge_with_no_connect_gives_its_peer_no_call() {
         key: key_b.clone(),
         peer: key_a.public(),
         listen: Some(dir_b.join("listen.sock")),
+        serve: None,
         connect: None,
         net: net(0, None),
     })
