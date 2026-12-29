@@ -1663,9 +1663,9 @@ fn read_exact(stream: &mut UnixStream, text: &[u8]) {
 }
 
 /// Calls again while a signal interrupts. The kernel does not restart a socket
-/// call that has a timeout. A `SIGCHLD` interrupts one when the main thread of
-/// the test binary blocks it at that moment, because the signal then stays
-/// pending, though nothing handles it.
+/// call that has a timeout, so a signal that arrives during one makes it fail
+/// with `EINTR`. Under load the tests of the seat met that failure. Which signal
+/// it was is not known; a `SIGCHLD` of a child that a test starts is likely.
 fn uninterrupted<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     loop {
         match call() {
