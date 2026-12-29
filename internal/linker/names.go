@@ -390,9 +390,6 @@ func (b boundNames) check() error {
 
 // errNoPath refuses a side of a bind that is no path.
 func errNoPath(side string) error {
-	if !strings.Contains(side, "/") {
-		return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", side)
-	}
 	return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a path: /PART, or ./PART on the right, with more parts after a \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\", at most %d parts", side, maxPathParts)
 }
 

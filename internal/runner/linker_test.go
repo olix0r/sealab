@@ -136,7 +136,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		ID string `json:"id"`
 	}
 	root.call(t, "a. Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"base":%q}}`, baseImage), &struct{}{})
-	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["/sealab.realm","/sealab.task",%q],"images":{"base":"base"}}`, heldService), &made)
+	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["/sealab.realm","/sealab.task",%q],"images":{"base":"base"}}`, "/"+heldService), &made)
 	run, err := json.Marshal(map[string]any{
 		"realm": "once",
 		"image": "base",

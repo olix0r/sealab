@@ -75,7 +75,7 @@ The unit gives the program no network, a read-only root and no capability.
 The store is `%S/sealab/services/sealab.telemetry.write/telemetry.db`, by default below `~/.local/state`.
 The image has no directory for a temporary file: the service tells SQLite to keep in memory what a sort needs.
 A realm sends with `--bind /telemetry/write`, and a realm reads with `--bind /telemetry/read`.
-A bind of `sealab.telemetry.write` or of `sealab.telemetry.read` is read as a bind of its path.
+A bind of `/sealab.telemetry.write` or of `/sealab.telemetry.read` is read as a bind of its path, and one with no `/` first is refused.
 `sealab top` on the host needs no bind: the host's socket holds every service.
 
 The second name is the operator's to keep apart.

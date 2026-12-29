@@ -777,8 +777,9 @@ A kind whose client sends no warm-up has none.
    - The variable holds a value that is neither a path of the realm nor a valid name of a service: the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
    - The variable is not set and the default name is absent: the kind is not served, and the proxy prints nothing.
    - The variable is not set and the default name has another protocol: the kind is not served, and one line on standard error says so.
-   - The realm socket is absent, or gives no answer to the `GET /model` of step 1 within 7 seconds, as when four other reads of `GET /` or of a set run in the realm at once, or answers it with an error other than `not_found`, or with no JSON: no kind is served, and one line on standard error says so.
-     The command runs, unless the variable is set or the kind is required: that is the error above.
+   - The realm socket is absent, or gives no answer to the `GET /model` of step 1 within 7 seconds, as when four other reads of `GET /` or of a set run in the realm at once, or answers it with an error other than `not_found`, or with no JSON: no kind that the proxy looks for in the set is served, and one line on standard error says so.
+     A kind whose variable gives a path is served from the answer to `GET` of that path.
+     The command runs, unless the proxy cannot serve a kind that is required or whose variable is set: that is the error above.
    - `--require KIND` makes a kind that is not served an error before the command starts, with the same line.
 3. It serves each address before it starts the command, so that a program that starts later finds it.
    The address is fixed and the same in every task, so that a front or an image can state the program's variables ahead, and a process that starts later needs nothing from the proxy's environment.

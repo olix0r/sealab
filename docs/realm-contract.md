@@ -1382,8 +1382,8 @@ Five service names are read as five of the paths:
 
 `/sys/version` has no such name: `sealab.version` is a name like any other.
 
-- The Linker reads such a name as its path on each side of a bind, in a record, in the first part of the path of a request and in the path of `Explain`.
-  The command line reads it so in a flag and in a text of `sealab realm apply`.
+- The Linker reads such a name as its path in a record, in the first part of the path of a request and in the path of `Explain`.
+  On a side of a bind that a client gives, the Linker and the command line read it so with a `/` first alone, such as `/sealab.task`, and refuse `sealab.task`.
 - A record that holds such a name restores.
   The Linker writes the record in paths at the next change of its realm, not at the restore.
 - A realm whose record holds both such a name and its path, from before the paths, keeps the two apart, and reads the name as its own bind.

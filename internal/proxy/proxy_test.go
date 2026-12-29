@@ -808,7 +808,7 @@ func TestARealmSocketThatGivesNoAnswerServesNoKind(t *testing.T) {
 			if err != nil || status != 4 || !r.ran() {
 				t.Fatalf("status %d, %v, ran %v", status, err, r.ran())
 			}
-			if e := r.errput(); strings.Count(e, "\n") != 1 || !strings.Contains(e, "no kind is served") || !strings.Contains(e, "realm socket") {
+			if e := r.errput(); strings.Count(e, "\n") != 1 || !strings.Contains(e, "no kind that the proxy looks for in the set is served") || !strings.Contains(e, "realm socket") {
 				t.Errorf("stderr %q", e)
 			}
 			if d := time.Since(started); d > 3*time.Second {

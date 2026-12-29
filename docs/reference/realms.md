@@ -541,11 +541,11 @@ A text is one JSON object:
 - `protocol` is the protocol of `/sys/realm`, and a text must have it.
 - `volumes` lists the names of the volumes that the realm owns.
 - `bind` maps each inward bind of the realm to its local path, `./REALM/.../NAME`.
-  The command also reads the form with no `./` and no `/` first on the left.
+  A side that is a name, with no `/` or `./` first, is refused, and the error gives the path to write.
 - `realms` maps the name of each realm directly below to the members of `New` other than `name`, and to `daemons`.
   `daemons` maps the name of each daemon to the members of `NewDaemon` other than `name` and `realm`.
   Its `bind` holds what its maker lends, in a form that `New` takes.
-  A right side such as `r/s`, with neither `/` nor `./` first, is refused: it reads as an inward name, which is in the text of that realm.
+  A right side such as `r/s`, with neither `/` nor `./` first, is refused, and the error gives the path `./r/s`.
 
 A text says nothing of the realm itself, whose names, limits and own daemons belong to the text of the realm above.
 It says nothing of the volumes that a realm directly below owns, of its inward names, or of the realms below it.
@@ -690,7 +690,7 @@ A daemon that another stops between apply's read of it and its removal is remove
 So let one caller at a time apply a text to a realm.
 
 A wrong text is refused before the first call, with the place in the text.
-Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a right side such as `r/s`, with neither `/` nor `./` first, in the `bind` of a stated realm, a name in the `volumes` at the top that no volume can have, and a name in an `env` that no variable has.
+Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a side of a bind that is a name, with neither `/` nor `./` first, a name in the `volumes` at the top that no volume can have, and a name in an `env` that no variable has.
 The refusal of the last does not write the name, which can hold a value.
 A text over 1 MiB is refused.
 The command reads JSON alone: it refuses a text whose first byte that is not white space is not `{`.

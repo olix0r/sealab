@@ -195,13 +195,13 @@ func TestAMakersInwardBindIsChecked(t *testing.T) {
 	}
 }
 
-// An inward name that is no service name gets the form of one, in the words of
-// NewDaemon's serve.
-func TestAnInwardNameThatIsNoServiceNameGetsTheForm(t *testing.T) {
+// An inward name that is no path gets the form of a path, and not the form of a
+// name, which the next call refuses.
+func TestAnInwardNameThatIsNoPathGetsTheForm(t *testing.T) {
 	f := newChainFixture(t)
 	for _, body := range []string{`{"realm":"svc","bind":{"9a":"./bsky/mods"}}`, `{"bind":{"9a":"./svc/mods"}}`} {
 		wantMessage(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", body),
-			`bind gives "9a", which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores`)
+			`bind gives "9a", which is not a path: /PART, or ./PART on the right, with more parts after a "/", each a letter, then letters, digits, ".", "_" or "-", at most 32 parts`)
 	}
 }
 

@@ -88,17 +88,53 @@ func TestTheVariableOfAKindTakesAPath(t *testing.T) {
 	if s.Count("POST /guard/budget/Messages") != 1 || s.Count("GET /guard/budget") != 1 {
 		t.Errorf("saw %v, want one GET and one call of /guard/budget", s.Seen())
 	}
-	for value, want := range map[string]string{
-		"/guard/none":  "holds no name /guard/none",
-		"/guard/other": "this realm's name /guard/other is held by a service of another protocol (the protocol example.com/other/v1)",
-		"/guard//x":    "does not hold a path of the realm or a valid name of a service",
-		"./guard":      "does not hold a path of the realm or a valid name of a service",
+	for value, wants := range map[string][]string{
+		"/guard/none":  {"holds no name /guard/none"},
+		"/guard/other": {"this realm's name /guard/other is held by a service of another protocol (the protocol example.com/other/v1)", "--bind /OTHER=SOURCE", "to that path"},
+		"/guard//x":    {"does not hold a path of the realm or a valid name of a service"},
+		"./guard":      {"does not hold a path of the realm or a valid name of a service"},
 	} {
 		r := newRun(t, servicetest.Listen(t, s), `: > "$DIR/ran"`)
 		r.c.Environ = append(r.c.Environ, variable+value)
-		if status, err := r.runBounded(t); status != 1 || err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: status %d, %v, want %q", value, status, err, want)
+		status, err := r.runBounded(t)
+		for _, want := range wants {
+			if status != 1 || err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: status %d, %v, want %q", value, status, err, want)
+			}
 		}
+	}
+}
+
+// A failed read of the set /model fails the kinds that the proxy looks for in
+// the set alone: a kind whose variable gives a path is served.
+func TestAPathIsServedWhenTheReadOfTheSetFails(t *testing.T) {
+	s := &findtest.Stand{Layout: findtest.Paths, Described: map[string]string{"/guard/budget": "anthropic.com/messages/v1"}}
+	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/model" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		s.ServeHTTP(w, r)
+	})
+	r := newRun(t, servicetest.Listen(t, down), holdScript)
+	r.c.Environ = append(r.c.Environ, "SEALAB_PROXY_ANTHROPIC_SERVICE=/guard/budget")
+	status, err := r.during(t, func() {
+		resp, err := r.anthropicAddress().Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	})
+	if err != nil || status != 3 {
+		t.Fatalf("status %d, %v: %s", status, err, r.errput())
+	}
+	if s.Count("POST /guard/budget/Messages") != 1 {
+		t.Errorf("saw %v, want one call of /guard/budget", s.Seen())
+	}
+	if e := r.errput(); !strings.Contains(e, "no kind that the proxy looks for in the set is served") || !strings.Contains(e, "status 503") {
+		t.Errorf("standard error: %q", e)
 	}
 }
 

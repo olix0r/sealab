@@ -925,18 +925,20 @@ func Run(ctx context.Context, c Config) (int, error) {
 	for i, k := range kinds {
 		service, named := chosenFor[i].service, chosenFor[i].named
 		need := named || slices.Contains(c.Require, k.Name)
-		problem, absent := readErr, false
-		if readErr != nil {
-			problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
+		var problem error
+		absent := false
+		in, timeout := held, cmp.Or(c.ReadTimeout, ReadTimeout)
+		if strings.HasPrefix(service, "/") {
+			// A path is in no set and in no list for the proxy: the
+			// realm says what is there.
+			in = at(ctx, c.Socket, service, timeout)
 		} else {
-			in, timeout := held, cmp.Or(c.ReadTimeout, ReadTimeout)
-			if strings.HasPrefix(service, "/") {
-				// A path is in no set and in no list for the proxy: the
-				// realm says what is there.
-				in = at(ctx, c.Socket, service, timeout)
-			} else {
-				service = modelSet + "/" + service
+			service = modelSet + "/" + service
+			if readErr != nil {
+				problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
 			}
+		}
+		if problem == nil {
 			absent, problem = k.judge(in, service)
 			if absent && need {
 				// The line for a person gives the realm's name, which GET /
@@ -973,7 +975,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 		defer srv.Close()
 	}
 	if readErr != nil {
-		fmt.Fprintf(c.Stderr, "%s: no kind is served: %v\n", Name, readErr)
+		fmt.Fprintf(c.Stderr, "%s: no kind that the proxy looks for in the set is served: %v\n", Name, readErr)
 	} else if name := held.Telemetry; name != "" {
 		ln, err := net.Listen("tcp", cmp.Or(c.otlpAddress, OTLPAddress))
 		switch {

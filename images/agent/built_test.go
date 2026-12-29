@@ -25,7 +25,7 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 	t.Helper()
 	var services []map[string]any
 	for _, k := range proxy.Kinds {
-		services = append(services, map[string]any{"service": k.DefaultService, "protocol": k.Protocol, "description": "x", "endpoints": []any{}})
+		services = append(services, map[string]any{"service": "/model/" + k.DefaultService, "protocol": k.Protocol, "description": "x", "endpoints": []any{}})
 	}
 	var mu sync.Mutex
 	got := map[string]string{}
@@ -35,6 +35,8 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/":
 			json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "r", "task": "t1"}, "services": services})
+		case r.Method == http.MethodGet && r.URL.Path == "/model":
+			json.NewEncoder(w).Encode(map[string]any{"entries": services})
 		case r.Method == http.MethodGet:
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"code":"not_found","message":"not found"}`)
@@ -43,7 +45,7 @@ func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
 			got[r.URL.Path] += string(body)
 			mu.Unlock()
 			// agy asks for facts of its account before its first model call.
-			if strings.HasPrefix(r.URL.Path, "/antigravity/") && !strings.HasSuffix(r.URL.Path, "/StreamGenerateContent") {
+			if strings.HasPrefix(r.URL.Path, "/model/antigravity/") && !strings.HasSuffix(r.URL.Path, "/StreamGenerateContent") {
 				if strings.HasSuffix(r.URL.Path, "/LoadCodeAssist") {
 					io.WriteString(w, `{"currentTier":{"id":"free-tier"},"cloudaicompanionProject":"p"}`)
 				} else if strings.HasSuffix(r.URL.Path, "/FetchAvailableModels") {
@@ -168,7 +170,7 @@ func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
 			"-e", "CLAUDE_CODE_MAX_RETRIES=0", "-e", "CODEX_MAX_RETRIES=0", "-e", "AGY_CLI_MODEL_API_MAX_RETRIES=0"}, name, task)
 		found := false
 		for path, body := range calls() {
-			found = found || strings.HasPrefix(path, "/"+kind+"/") && strings.Contains(body, "sealabtask")
+			found = found || strings.HasPrefix(path, "/model/"+kind+"/") && strings.Contains(body, "sealabtask")
 		}
 		if !found {
 			t.Errorf("%s: no call of the kind %s holds the task; the task ended with %v:\n%s", name, kind, err, both)
