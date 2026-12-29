@@ -5,10 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
 
 	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
@@ -79,21 +84,29 @@ func TestACallCountsAfterTheLinkersSpanOfItsConnectionEnded(t *testing.T) {
 // A refusal gives no connection, so a server that states a call of a refused
 // ask counts nothing.
 func TestARefusedAskCountsNoCall(t *testing.T) {
-	for name, linkerFirst := range map[string]bool{"the Linker first": true, "the server first": false} {
+	for name, c := range map[string]struct {
+		status      int
+		linkerFirst bool
+	}{
+		"503, the Linker first": {503, true},
+		"503, the server first": {503, false},
+		"200, the Linker first": {200, true},
+		"200, the server first": {200, false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			h, _, _ := newService(t, nil)
-			if linkerFirst {
-				asked(t, h, 1, "/ab/t1", "/svc/s1", 503)
+			if c.linkerFirst {
+				asked(t, h, 1, "/ab/t1", "/svc/s1", c.status)
 			}
 			sendSpans(t, h, "/svc/s1", servedSpan(2, 1, "counts"))
-			if !linkerFirst {
-				asked(t, h, 1, "/ab/t1", "/svc/s1", 503)
+			if !c.linkerFirst {
+				asked(t, h, 1, "/ab/t1", "/svc/s1", c.status)
 			}
 			if got := usageCalls(t, h); got != nil {
 				t.Errorf("Usage gives %q, want nothing", got)
 			}
-			if got := traceOf(t, h, "/ab/t1", `{"trace_id":"`+traceA+`"}`); len(got.Spans) != 1 {
-				t.Errorf("Trace gives %+v, want the Linker's span alone", got.Spans)
+			if got := traceOf(t, h, "/ab/t1", `{"trace_id":"`+traceA+`"}`); len(got.Spans) != 1 || len(got.Spans[0].Facts) != 0 {
+				t.Errorf("Trace gives %+v, want the Linker's span alone, with no facts", got.Spans)
 			}
 		})
 	}
@@ -269,5 +282,85 @@ func TestFollowGivesACallInTheTraceOfTheCall(t *testing.T) {
 	}
 	if !strings.Contains(calls, `"traceId":"`+traceA+`"`) || strings.Contains(calls, `"traceId":"`+strings.Repeat("c", 32)) {
 		t.Errorf("Follow gives %q, want the call in the trace %s", calls, traceA)
+	}
+}
+
+// The form that Follow makes of a server's export: a resource of the caller, and
+// each span with what the rows hold of it, a whole number as an integer.
+func TestFollowMakesTheFormOfAServersExport(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	asked(t, h, 1, "/ab/t1", "/svc/s1", 101)
+	start, end := noon.Add(time.Hour), noon.Add(time.Hour+time.Second)
+	sendSpans(t, h, "/svc/s1", fmt.Sprintf(`{"traceId":%q,"spanId":%q,"parentSpanId":%q,"name":"Messages","kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d",`+
+		`"status":{"code":2,"message":"a secret"},"links":[{"traceId":%q,"spanId":%q,"attributes":[{"key":%q,"value":{"boolValue":true}}]}],"attributes":[`+
+		`{"key":"gen_ai.response.model","value":{"stringValue":"counts"}},`+
+		`{"key":"gen_ai.usage.input_tokens","value":{"intValue":"5"}},`+
+		`{"key":"gen_ai.usage.output_tokens","value":{"stringValue":"3"}},`+
+		`{"key":"http.response.status_code","value":{"intValue":"529"}},`+
+		`{"key":"http.request.body.size","value":{"intValue":"11"}},`+
+		`{"key":"http.response.body.size","value":{"intValue":"13"}}]}`,
+		traceA, spanID(2), spanID(5), start.UnixNano(), end.UnixNano(), traceA, spanID(1), service.ConnectionLinkAttr))
+	lines := followed(t, h, "/ab", `{"once":true}`)
+	if len(lines) != 2 {
+		t.Fatalf("Follow gives %+v, want the Linker's span and the call", lines)
+	}
+	want := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[`+
+		`{"key":"service.name","value":{"stringValue":"/svc/model"}},`+
+		`{"key":"sealab.path","value":{"stringValue":"/ab/t1"}},`+
+		`{"key":"sealab.speaker","value":{"stringValue":"server"}}]},`+
+		`"scopeSpans":[{"scope":{"name":"sealab.service"},"spans":[{"traceId":%q,"spanId":%q,"parentSpanId":%q,"name":"Messages","kind":2,"startTimeUnixNano":"%d","endTimeUnixNano":"%d",`+
+		`"status":{"code":2},"links":[{"traceId":%q,"spanId":%q}],"attributes":[`+
+		`{"key":"gen_ai.response.model","value":{"stringValue":"counts"}},`+
+		`{"key":"gen_ai.usage.input_tokens","value":{"intValue":"5"}},`+
+		`{"key":"gen_ai.usage.output_tokens","value":{"intValue":"3"}},`+
+		`{"key":"http.response.status_code","value":{"intValue":"529"}},`+
+		`{"key":"http.request.body.size","value":{"intValue":"11"}},`+
+		`{"key":"http.response.body.size","value":{"intValue":"13"}}]}]}]}]}`,
+		traceA, spanID(2), spanID(5), start.UnixNano(), end.UnixNano(), traceA, spanID(1))
+	var got, wanted any
+	if err := json.Unmarshal(lines[1].Export, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(want), &wanted); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, wanted) {
+		t.Errorf("Follow gives\n%s\nwant\n%s", lines[1].Export, want)
+	}
+}
+
+// The form of a server's export is longer than the export for a span that
+// states little, and a line of Follow has a bound. The form holds the spans
+// that fit.
+func TestAFormOfAServersExportStaysWithinTheBoundOfALine(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	asked(t, h, 1, "/ab/t1", "/svc/s1", 101)
+	const sent = 8000
+	scope := &tracepb.ScopeSpans{}
+	for i := range sent {
+		scope.Spans = append(scope.Spans, &tracepb.Span{TraceId: mustHex(t, traceA), SpanId: mustHex(t, spanID(i+2)), Links: []*tracepb.Span_Link{{
+			TraceId: mustHex(t, traceA), SpanId: mustHex(t, spanID(1)),
+			Attributes: []*commonpb.KeyValue{{Key: service.ConnectionLinkAttr, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: true}}}},
+		}}})
+	}
+	body, err := proto.Marshal(&tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{{ScopeSpans: []*tracepb.ScopeSpans{scope}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := export(h, "/svc/s1", "Traces", "application/x-protobuf", string(body)); w.Code != http.StatusOK {
+		t.Fatalf("the server's export: %d %s", w.Code, w.Body)
+	}
+	w := servicetest.Serve(h, "/ab", "POST", "/"+readName+"/Follow", `{"once":true,"last":1}`)
+	text := strings.TrimSuffix(w.Body.String(), "\n")
+	var l line
+	if err := json.Unmarshal([]byte(text), &l); err != nil {
+		t.Fatalf("Follow gives no one line: %d, %v", w.Code, err)
+	}
+	if len(text) >= 2<<20 || len(l.Export) > MaxKept {
+		t.Errorf("the line has %d bytes and its export %d, want at most 2 MiB and MaxKept", len(text), len(l.Export))
+	}
+	// As many spans as fit, and not all of them.
+	if got := strings.Count(string(l.Export), `"kind":2`); got == 0 || got >= sent || len(l.Export) < MaxKept-1024 {
+		t.Errorf("the form holds %d spans of %d in %d bytes, want the first that fit", got, sent, len(l.Export))
 	}
 }

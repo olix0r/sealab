@@ -591,6 +591,11 @@ func attribute(key, value string) map[string]any {
 	return map[string]any{"key": key, "value": map[string]any{"stringValue": value}}
 }
 
+// intAttribute writes the integer as OTLP's JSON does, as text.
+func intAttribute(key string, n int64) map[string]any {
+	return map[string]any{"key": key, "value": map[string]any{"intValue": strconv.FormatInt(n, 10)}}
+}
+
 // count returns the count of the records below the resources of sig: its
 // spans, its log records, or the data points of its metrics.
 func count(resources []any, sig signal) int {

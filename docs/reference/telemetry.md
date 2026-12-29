@@ -452,15 +452,16 @@ So a task that holds the name reads what it sent itself, and the root is the one
   sealab service call /telemetry/read/Follow '{"once":true,"last":20,"signals":["traces"]}'
   ```
   The exports of a path are those that the path and the paths below it sent, and those of a server at another path that hold a call on a connection of one of them.
-  For such an export of a server, the line has in `export` a form that the service makes of the rows: the spans that count for those callers and no other, with a resource for each caller, which has `sealab.path` as the caller, `sealab.speaker` as `server` and the caller's name of the server as `service.name`.
+  For such an export of a server, the line has in `export` a form that the service makes of the rows: the spans that count for those callers and no other, with a resource for each caller and each name by which it holds the server, which has `sealab.path` as the caller, `sealab.speaker` as `server` and that name as `service.name`.
   Each span has what `Trace` gives of it, its facts, and the status and the bytes of its answer.
   The line's `path` is that of the first caller.
+  A form that would make the line longer than its bound holds only the first of those spans that fit, and says no count of the others; `Trace` gives them.
   A span that waits for the Linker's span of its connection is in no such form: a reader whose cursor passed its export before that span came does not get it, and `Usage`, `Trace` and `Calls` do.
   Such a line has no `gone` of its own when the server's export goes.
   The answer is a stream of JSON objects, one to a line, with the content type `application/x-ndjson`.
   A line has at most 2 MiB.
-  - A line with `export` is one export: the export whole, `path`, `signal`, `at`, the time at which the service took it, and `cursor`, which continues after the line.
-    Below its resources an export is as its sender wrote it, but for the attribute `sealab.server.path` of an export of the speaker `system` (see "The intake").
+  - A line with `export` is one export: `export`, which is the export whole, or for an export of a server at another path the form above, `path`, `signal`, `at`, the time at which the service took it, and `cursor`, which continues after the line.
+    Below its resources an export that a path of the question sent is as its sender wrote it, but for the attribute `sealab.server.path` of an export of the speaker `system` (see "The intake").
     A span that a task sent can hold the attribute `sealab.trace_by`, which is the Linker's word only in an export whose resource has `sealab.speaker` as `system`.
   - A line with `gone` alone says that exports of the caller's path are no longer kept, at the place in the stream where they were: after the cursor, or between two exports that the stream gives.
     One run of lost exports is one line, and the line says no count.

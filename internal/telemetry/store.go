@@ -3,9 +3,11 @@
 package telemetry
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -1201,6 +1203,10 @@ func (s *store) before(ctx context.Context, path string, signals []string, n int
 // rows, so it holds what Trace gives of such a span, and nothing that names
 // the server's path. Its path is that of the first caller. It returns false
 // when e holds no such call.
+//
+// The form of a span that states little is longer than the span, so the form
+// of an export within MaxKept can be above it. It holds the first spans that
+// fit in MaxKept, which keeps a line of Follow within its bound.
 func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExport, bool, error) {
 	from, before := span(key(path))
 	rows, err := s.r.QueryContext(ctx, `SELECT v.caller, v.name, v.status, v.bytes_up, v.bytes_down, v.trace_id, s.span_id, s.parent, s.name, v.start, s.duration, s.failed, s.links, s.facts
@@ -1212,6 +1218,12 @@ func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExp
 	var resources, spans []any
 	var last [2]string
 	e.path = ""
+	// size is at least the length of the form: the length of each resource and
+	// span as encode writes it, with the newline that stands for its comma.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	size := len(`{"resourceSpans":[]}`)
 	for rows.Next() {
 		var caller, name, traceID, spanID, parent, endpoint, links, facts string
 		var status, up, down sql.NullInt64
@@ -1223,7 +1235,14 @@ func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExp
 		e.path = cmp.Or(e.path, caller)
 		attrs := []any{}
 		for _, f := range factsOf(facts) {
-			if f.Key != upFact && f.Key != downFact {
+			if f.Key == upFact || f.Key == downFact {
+				continue
+			}
+			// The column facts holds text. A whole number is an integer again,
+			// as on the Linker's span of a call.
+			if n, err := strconv.ParseInt(f.Value, 10, 64); err == nil && n >= 0 && strconv.FormatInt(n, 10) == f.Value {
+				attrs = append(attrs, intAttribute(f.Key, n))
+			} else {
 				attrs = append(attrs, attribute(f.Key, f.Value))
 			}
 		}
@@ -1232,7 +1251,7 @@ func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExp
 			n   sql.NullInt64
 		}{{statusFact, status}, {upFact, up}, {downFact, down}} {
 			if a.n.Valid {
-				attrs = append(attrs, map[string]any{"key": a.key, "value": map[string]any{"intValue": strconv.FormatInt(a.n.Int64, 10)}})
+				attrs = append(attrs, intAttribute(a.key, a.n.Int64))
 			}
 		}
 		sp := map[string]any{"traceId": traceID, "spanId": spanID, "name": endpoint, "kind": 2,
@@ -1252,14 +1271,31 @@ func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExp
 		}
 		// The rows of one caller and name are next to each other or are two
 		// resources, which OTLP takes.
-		if now := [2]string{caller, name}; now != last {
-			last, spans = now, nil
+		now := [2]string{caller, name}
+		var resource map[string]any
+		scope := map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": []any{}}
+		buf.Reset()
+		if now != last {
 			of := cmp.Or(strings.TrimSuffix(caller, "/"), "/")
-			resources = append(resources, map[string]any{"resource": map[string]any{"attributes": []any{
-				attribute("service.name", name), attribute(pathAttr, of), attribute(speakerAttr, speakerServer)}}})
+			resource = map[string]any{"resource": map[string]any{"attributes": []any{
+				attribute("service.name", name), attribute(pathAttr, of), attribute(speakerAttr, speakerServer)}},
+				"scopeSpans": []any{scope}}
+			if err := enc.Encode(resource); err != nil {
+				return e, false, err
+			}
+		}
+		if err := enc.Encode(sp); err != nil {
+			return e, false, err
+		}
+		if size += buf.Len(); size > MaxKept {
+			break
+		}
+		if resource != nil {
+			last, spans = now, nil
+			resources = append(resources, resource)
 		}
 		spans = append(spans, sp)
-		resources[len(resources)-1].(map[string]any)["scopeSpans"] = []any{map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": spans}}
+		resources[len(resources)-1].(map[string]any)["scopeSpans"].([]any)[0].(map[string]any)["spans"] = spans
 	}
 	if err := rows.Err(); err != nil || len(resources) == 0 {
 		return e, false, err

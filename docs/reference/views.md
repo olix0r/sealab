@@ -821,7 +821,7 @@ An agent goes down a trace by the `span_id` of the row that it wants.
 An event has `time`, `name` and `attributes`, and a link has `trace_id` and `span_id`.
 The bounds are those of the view of a span: at most 4 KiB of each text, ending with `…` when it is cut, and 64 items of each list; the object has `"cut":true` when a list had more.
 Before the store has an export of the span, and when it holds none any more, `attributes` holds the facts and `sealab.trace_by`, and the object has `"attributes_gone":true` when the store no longer holds the export of a task that ended.
-A span of the speaker `server` has its export under the server's path, so the view does not read it, and the object has no `attributes_gone`.
+`Follow` of the caller's path gives a span of the speaker `server` in a form made of the rows, and the view does not read it there: `attributes` holds the facts that `Trace` gives, and the object has no `attributes_gone`.
 
 `view service --json` prints `{"service":NAME,"calls":[...]}`: the lines of the lower part, the newest last.
 It has the newest 200 calls, or with `--last N` the newest N, and `omitted` counts the older calls that it leaves out.
