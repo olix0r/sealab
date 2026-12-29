@@ -1478,11 +1478,13 @@ impl Records {
     /// Connects to the control socket of the tether, as a later Linker does.
     fn connect(test: &Test) -> Records {
         let path = test.path("control.sock");
-        until(|| path.exists(), || "no control socket".into());
+        let address = socket2::SockAddr::unix(path).unwrap();
         let socket = record_socket();
-        socket
-            .connect(&socket2::SockAddr::unix(path).unwrap())
-            .unwrap();
+        // The file is there from the bind, before the socket listens.
+        until(
+            || socket.connect(&address).is_ok(),
+            || "no control socket".into(),
+        );
         Records::greet(socket)
     }
 
@@ -1724,6 +1726,22 @@ fn a_bounded_wait_on_a_socket_goes_on_after_a_signal() {
     );
     // The greeting of `accept` waits at `other`, and `linker` gets this.
     assert_eq!(record, [9]);
+}
+
+/// A socket has its file from its bind, and takes a connection only from its
+/// listen.
+#[test]
+fn a_linker_that_connects_waits_for_the_listen() {
+    let test = Test::new("unlistened");
+    let control = record_socket();
+    let path = socket2::SockAddr::unix(test.path("control.sock")).unwrap();
+    control.bind(&path).unwrap();
+    std::thread::scope(|scope| {
+        let linker = scope.spawn(|| Records::connect(&test));
+        std::thread::sleep(Duration::from_millis(100));
+        control.listen(1).unwrap();
+        linker.join().expect("no connection");
+    });
 }
 
 #[test]
