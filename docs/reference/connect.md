@@ -39,7 +39,7 @@ Upgrade: sealab-connect/1
 | `PATH` | The name as the realm holds it, then the rest of the name: parts after `/`, none empty, `.` or `..`. It has no query and no `%`. | 1024 bytes |
 | `Upgrade` | `sealab-connect/1` | |
 | `Connection` | `Upgrade` | |
-| `Traceparent` | Optional. One W3C Trace Context value of version 00. Without a valid one, the Linker starts a trace. | 55 bytes |
+| `Traceparent` | Optional. One W3C Trace Context value of version 00. Without a valid one, the connection is in the trace of the caller's task, below the span of the task's life, and in a new trace when the caller has none. | 55 bytes |
 | `Sealab-Caller-Label` | Optional. Printable ASCII. A bridge sets it. It grants nothing. | 1024 bytes |
 | the whole head | The Linker ignores each other header. No header states the caller. | 8 KiB |
 
@@ -66,8 +66,8 @@ A client speaks HTTP/2 only when the header says `h2c`.
 The server states the value, not the description, because the value then costs no second call and is true of the instance that holds the connection.
 
 A client keeps each byte that it reads after the head of the `101`: the server sent it.
-A client can send bytes before it reads the `101`, such as the start of a task.
-The server gets them, also those that the Linker read.
+A client can send bytes before it reads the `101`.
+The server gets them, also those that the Linker read, but for the [start object](#a-tasks-connection) of a task.
 
 ## Refusals
 
@@ -78,7 +78,7 @@ The Linker closes the connection after it.
 | Status | `code` | When |
 |---|---|---|
 | 400 | `invalid_argument` | The request is no ask, or a part of it breaks its rule or its bound. |
-| 404 | `not_found` | The realm holds no such name, or the server has no such name. |
+| 404 | `not_found` | The realm holds no such name, the path is a set, or the server has no such name. |
 | 409 | `already_exists` | The server says so, such as `/sys/task/Run` for a label that is taken. |
 | 500 | `internal` | The Linker failed, or the server answered with a message that breaks this page. |
 | 503 | `unavailable` | The name leads to nothing now, the server does not answer, or a bound is full. |
@@ -109,13 +109,15 @@ A new field needs a new version of the protocol.
 | 0 | type | the byte 1 | 1 byte |
 | 1 | `id` | An id of the connection that the Linker gives. | 16 bytes, fixed |
 | 17 | `trace` | A `traceparent` value in ASCII: the trace of the connection, and the Linker's span of it. | 55 bytes, fixed |
-| 72 | `caller` | string: the realm path of the caller, `/` or one or more `/ID`, an `ID` of 1 to 32 of `[a-z0-9]`. It starts below the lowest realm that holds both caller and server. | 1 to 1024 bytes |
+| 72 | `speaker` | One byte, 1 when the Linker sends its own export and `caller` is the path that the export is about, and else 0. The Linker alone sets it. | 1 byte, 0 or 1 |
+| 73 | `caller` | string: the realm path of the caller, `/` or one or more `/ID`, an `ID` of 1 to 32 of `[a-z0-9]`. It starts below the lowest realm that holds both caller and server. | 1 to 1024 bytes |
 | then | `name` | string: the name as the server serves it. | 1 to 107 bytes |
-| then | `rest` | string: empty, or the parts of `PATH` after the name, with their first `/`. | 0 to 1024 bytes |
+| then | `rest` | string: empty, or the parts of the bind's right side below the server and then the parts of `PATH` after the name that the realm holds, with their first `/`. | 0 to 1024 bytes. An ask whose `rest` is above its bound gets `invalid_argument`. |
 | then | `label` | string: `Sealab-Caller-Label`, or empty. | 0 to 1024 bytes |
 | then | `early` | string: the bytes that the Linker read after the head. | 0 to 8192 bytes |
 
-A `CONNECT` has at most 11453 bytes.
+A `CONNECT` has at most 11454 bytes.
+The Linker reads nothing from the client's connection after it sends `CONNECT`.
 Its descriptor comes as `SCM_RIGHTS`: one connected unix stream socket, which is the client's connection.
 The descriptor can be in non-blocking mode.
 A server closes a delivery whose `CONNECT` is cut, breaks a bound, or does not carry exactly one descriptor.
@@ -155,7 +157,7 @@ The server takes the caller from `CONNECT` alone, never from a header.
 
 ## Names below /sys
 
-The Linker serves `/sys/task`, `/sys/realm`, `/sys/volume` and `/sys/service` through the same ask.
+The Linker serves `/sys/task`, `/sys/realm`, `/sys/volume`, `/sys/version` and `/sys/service` through the same ask.
 A realm reaches only those that it holds.
 Each answers `h2c`.
 
@@ -176,6 +178,7 @@ The Linker gets a description from a server by a delivery, with the asking calle
 `sealab task run` asks for `/sys/task/Run`.
 Right after the head, without a wait, the client sends the start object as one line of JSON that a newline ends, at most 1 MiB.
 The description of `/sys/task` states its members.
+The Linker that serves `/sys/task/Run` reads the start object and its newline, and `early` holds only the bytes that it read after that newline.
 The `101` has `Sealab-Wire: frames` and the header `Task-Id`.
 This ask is the only way to run a task with its streams, and `Run` is no call on a connection to `/sys/task`.
 The header `Sealab-Attach` is no part of this protocol.
@@ -229,8 +232,8 @@ The Linker of N gates the ask by the binds of the bridge's realm on N, and by no
 Its `CONNECT` holds the bridge as `caller`, and the caller on A as `label` only.
 No server decides a right by `label`.
 
-For an empty `rest`, the bridge on A accepts with `http/1.1`, and answers `GET /` with a set.
-The bridge on N builds the set from `List` of its `/sys/service`, so a realm on N without `/sys/service` gives no set.
+For a `rest` that is empty or names a set on N, the bridge on A accepts with `http/1.1` and answers `GET /` with that set, which the bridge on N reads from its `/sys/service`.
+So a realm on N without `/sys/service` gives no set.
 
 ## Records
 
@@ -239,7 +242,7 @@ The span runs from the ask to the answer, not to the end of the connection.
 
 | Attribute of the Linker's span | Value |
 |---|---|
-| `sealab.service` | The path that the client asked for. |
+| `sealab.service` | The path by which the caller's realm holds the service, without the rest. |
 | `sealab.host_service` | The name of the host that it reached, when it reached one. |
 | `sealab.server.path` | The realm path of the server. |
 | `sealab.connection.id` | `id`, in 32 hex digits. |
@@ -248,7 +251,8 @@ The span runs from the ask to the answer, not to the end of the connection.
 
 A server records each call in a span of its own, and this is the only record of a call's facts, such as its tokens.
 The Linker reads no answer, and no trailer `Sealab-Facts` carries facts.
-It sends the span to `/telemetry/write` that its realm holds, at `Traces`, in OTLP.
+The server sends its span to the `/telemetry/write` that its own realm holds, at `Traces`, in OTLP.
+The telemetry service takes the speaker from `CONNECT` alone, and never from the header `Sealab-Speaker`.
 
 | Member of the server's span | Value |
 |---|---|
@@ -284,6 +288,7 @@ The bytes are in hex, and text in quotes is its ASCII bytes:
 01
 9f1c2e4ab7d04c0e8a53d1f06b2e7c19
 "00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01"
+00
 00 12 "/k3v9x2ma/p07dq4ze"
 00 08 "messages"
 00 00
