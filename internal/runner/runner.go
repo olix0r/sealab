@@ -172,6 +172,10 @@ type Command struct {
 	// Stderr after Start returns. When it is nil, the unit's standard error
 	// goes to systemd's default, the journal.
 	Stderr *os.File
+	// Stdin, when it is set, is the unit's standard input, a descriptor that
+	// the manager takes a copy of, as of Stderr. When it is nil, the unit has
+	// none.
+	Stdin *os.File
 	// Env holds the variables of the unit, each as NAME=VALUE.
 	Env []string
 	// Files, when it is above 0, bounds the open descriptors of each process
@@ -386,6 +390,7 @@ type StartInput struct {
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
 	Caller       string            `json:"caller,omitempty" jsonschema:"The path on the host of a unix stream socket that already listens, at which the caller of the task takes its streams: an absolute, clean path of at most 107 bytes. The task's sealab-tether connects to it before the task runs, and a connection that fails fails the start. With handed, it is instead a seqpacket socket: see handed. It sends what the task writes to standard output and to standard error, and gives the task the bytes that it receives as standard input. When the connection ends before the task, the task gets SIGTERM. The output is kept as for any task. When absent, no one is attached to the task."`
 	Handed       bool              `json:"handed,omitempty" jsonschema:"When true, caller is a unix seqpacket socket at which the Linker hands the task's sealab-tether the connection of the caller, before the task runs: the tether takes it there, and also sends the task's status on that connection. handed comes with caller. When absent or false, caller is a stream socket to which the tether connects."`
+	Listen       bool              `json:"listen,omitempty" jsonschema:"When true, the Runner binds the task's socket before the unit starts, and gives the unit the listening socket. The socket is a unix seqpacket socket, task.sock in the realm directory of the task, with mode 0600. The task's sealab-tether gets it as descriptor 3, which the variable SEALAB_TETHER_LISTEN states, and binds nothing: it takes the delivery of the task's connection there, as sealab.olix0r.net/connect/v1 has it. The task is then attached. listen does not come with caller."`
 }
 
 // MakeInput is the body of Make. It has the members of a realm and no other:
@@ -536,7 +541,7 @@ func (r *Runner) Services() []service.Service {
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path but the certificates below. When the Runner mounts the image sealab, the task has it too, read-only, at /run/sealab-bin, and the proxy there starts the command of the task. A task with a network or with tethers has the host's bundle of certificate authorities, read-only, at %[6]s, unless the Runner gives none or the host has no such file at the start. The root file system of a task with no device, or with /dev/kvm alone, is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when it runs as root, in /run and /dev. A task with another device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. No health check of its image runs, and a start makes no directory in the realm directory or in a read-only volume for what its image holds; it does not check a WORKDIR of the image that passes a link in a volume that the task writes. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails for the reason tether, with no exit status, and its log says so. With caller, the task is attached: the program that carries its streams connects to the socket at that path before the task runs, sends it what the task writes, and gives the task what it receives as standard input, and the task gets SIGTERM when that connection ends before it. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for an image with a link on the path of a mount of the task or of its working directory, and for an image of no layer; when the Runner mounts the image sealab, invalid_argument for a start with no args of an image that names no command, for an image that runs as root with a malformed label devcontainer.metadata, and for a task with no workdir whose image has a WORKDIR below /run/sealab-bin, and for an image that the host does not have, and unavailable when podman gives no config of the image; for a task with no workdir whose image has a WORKDIR that is no absolute, clean path of at most 1024 bytes without a control character, or one below its realm directory or a read-only volume that is no directory there; invalid_argument for a task that has the host's certificates and no workdir, whose image has a WORKDIR below /run/sealab-certs; internal when the host does not say whether it has its certificates; invalid_argument for a caller that is no path of a socket, invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no sealab-tether; unavailable when the host has no sealab-tether that it can run, and internal when it does not say whether it has one; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there or what the image holds; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME. A start with /dev/kvm fails the task with status %[5]d and one line in its log when the host has no such device, or when the user manager of the account cannot read and write it.", MaxDepth, MinProcesses, MaxParts, MaxRules, deviceRefusedStatus, CAPath),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path but the certificates below. When the Runner mounts the image sealab, the task has it too, read-only, at /run/sealab-bin, and the proxy there starts the command of the task. A task with a network or with tethers has the host's bundle of certificate authorities, read-only, at %[6]s, unless the Runner gives none or the host has no such file at the start. The root file system of a task with no device, or with /dev/kvm alone, is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when it runs as root, in /run and /dev. A task with another device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. No health check of its image runs, and a start makes no directory in the realm directory or in a read-only volume for what its image holds; it does not check a WORKDIR of the image that passes a link in a volume that the task writes. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an \"in\" rule, the task fails and its log says why, and when it ends while the task runs, the task fails for the reason tether, with no exit status, and its log says so. With caller, the task is attached: the program that carries its streams connects to the socket at that path before the task runs, sends it what the task writes, and gives the task what it receives as standard input, and the task gets SIGTERM when that connection ends before it. With listen, the task's sealab-tether gets a listening socket that the Runner binds as task.sock in the realm directory, and the Linker connects there. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for an image with a link on the path of a mount of the task or of its working directory, and for an image of no layer; when the Runner mounts the image sealab, invalid_argument for a start with no args of an image that names no command, for an image that runs as root with a malformed label devcontainer.metadata, and for a task with no workdir whose image has a WORKDIR below /run/sealab-bin, and for an image that the host does not have, and unavailable when podman gives no config of the image; for a task with no workdir whose image has a WORKDIR that is no absolute, clean path of at most 1024 bytes without a control character, or one below its realm directory or a read-only volume that is no directory there; invalid_argument for a task that has the host's certificates and no workdir, whose image has a WORKDIR below /run/sealab-certs; internal when the host does not say whether it has its certificates; invalid_argument for a caller that is no path of a socket, invalid_argument for tethers beside a network, for more than %[4]d rules of tethers, or for a text that is no rule by its form; unavailable for tethers on a host that has no sealab-tether; unavailable when the host has no sealab-tether that it can run, and internal when it does not say whether it has one; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there or what the image holds; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME. A start with /dev/kvm fails the task with status %[5]d and one line in its log when the host has no such device, or when the user manager of the account cannot read and write it.", MaxDepth, MinProcesses, MaxParts, MaxRules, deviceRefusedStatus, CAPath),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -1111,6 +1116,9 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	if in.Caller != "" && (len(in.Caller) > maxSocketPath || !cleanPath(in.Caller)) {
 		return startOutput{}, service.Errorf(service.InvalidArgument, "%q is no path of a caller's socket: an absolute, clean path of at most %d bytes", in.Caller, maxSocketPath)
 	}
+	if in.Listen && in.Caller != "" {
+		return startOutput{}, service.Errorf(service.InvalidArgument, "listen does not come with caller")
+	}
 	if in.Handed && in.Caller == "" {
 		return startOutput{}, service.Errorf(service.InvalidArgument, "handed comes with caller, the socket at which the Linker hands over the caller's connection")
 	}
@@ -1160,12 +1168,21 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	}
 	argv = leavesPid(argv, pidfile)
 	argv = slices.Insert(argv, slices.Index(argv, "--"), mounts...)
+	partsOf := seatPartsScript
+	if in.Listen {
+		// podman passes descriptor 3 on to its monitor, sealab-tether.
+		argv = slices.Insert(argv, slices.Index(argv, "--"), "--preserve-fds=1")
+		partsOf = seatListenPartsScript
+	}
 	if len(parts) > 0 {
 		// argv is podman's path, "run" and the arguments of the run.
-		script := []string{r.Podman, "unshare", "/bin/sh", "-c", seatPartsScript, "sh", r.SealabTether}
+		script := []string{r.Podman, "unshare", "/bin/sh", "-c", partsOf, "sh", r.SealabTether}
 		argv = slices.Concat(script, []string{r.Podman, strconv.Itoa(len(parts) / 2)}, parts, argv[2:])
 	} else {
 		argv = slices.Insert(argv, 1, "--conmon", r.SealabTether)
+		if in.Listen {
+			argv = slices.Concat([]string{"/bin/sh", "-c", listenScript, "sh"}, argv)
+		}
 	}
 	argv = giveNotifySocket(argv)
 	if in.Network != "" {
@@ -1256,7 +1273,17 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		if len(in.Tethers) > 0 {
 			cmd.Files = tetherFiles
 		}
-		err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
+		if in.Listen {
+			// The socket is there before the unit, so a connect to it waits
+			// for the sealab-tether to accept it.
+			cmd.Stdin, err = listenTask(r.realmDir(in.ID))
+			if err == nil {
+				defer cmd.Stdin.Close()
+			}
+		}
+		if err == nil {
+			err = r.Manager.Start(ctx, unit, slice, description(in.Label), cmd)
+		}
 	}
 	if err != nil {
 		// The slice is this Start's own, and it holds no task. The task stays
@@ -1269,6 +1296,9 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 		defer cancel()
 		r.Manager.Stop(stopCtx, r.names.stem(p))
+		if in.Listen {
+			os.Remove(filepath.Join(r.realmDir(in.ID), TaskSocket))
+		}
 		e.forget(p)
 		e.settle(p)
 		if errors.Is(err, ErrExists) {

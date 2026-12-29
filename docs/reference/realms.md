@@ -86,11 +86,11 @@ A bind that leads to nothing answers `unavailable`, and a path that no bind matc
 
 A source that the maker does not hold gets `not_found`, the same answer as a path that does not exist; the command line names the source and what the maker holds.
 To supply a missing source in `PARENT/NAME`, bind that path in `PARENT` from a path that its maker holds.
-The system's services are at `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume`, and the telemetry service is at `/telemetry/write` and `/telemetry/read`.
+The system's services are at `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version` and `/sys/volume`, and the telemetry service is at `/telemetry/write` and `/telemetry/read`.
 A realm binds them as it binds any path: under its own path, under another path such as `/t=/sys/task`, or with the set, `--bind /sys` (see `docs/realm-contract.md`, "The system's paths").
 The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are read as five of those paths, so `--bind sealab.task` is `--bind /sys/task`.
-`/sys/version` has no such name.
-It says which build the Linker and the Runner are, with the platform of each, and whether the Runner has a path for `sealab-tether`, and nothing else (see `docs/realm-contract.md`, "The system's services").
+`/sys/version` and `/sys/service` have no such name.
+`/sys/version` says which build the Linker and the Runner are, with the platform of each, and whether the Runner has a path for `sealab-tether`, and nothing else (see `docs/realm-contract.md`, "The system's services").
 The volume service is bound only with the realm service: a `New` or a `Bind` whose binds lead to the one and not to the other gets `invalid_argument`, by whatever paths they lead there.
 A change of a realm, by `Bind` or by `unbind`, that would give a realm below it the volume service without the realm service gets `invalid_argument` too.
 A realm holds at most 128 binds: those that its maker bound, its inward binds and the binds of the names that its daemons and tasks serve, together.

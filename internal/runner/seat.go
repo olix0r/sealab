@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,10 +101,54 @@ func (r *Runner) checkSeat(ctx context.Context) error {
 	return service.Errorf(service.Internal, "the host did not say whether it can run sealab-tether")
 }
 
+// TaskSocket is the name of the socket of a task in its realm directory, at
+// which the task's sealab-tether takes the delivery of a connection.
+const TaskSocket = "task.sock"
+
+// listenVariable states the descriptor of the listening socket of a task.
+// It is apart from the block of the variables that the reference of
+// sealab-tether holds: sealab-tether does not read it yet.
+const listenVariable = "SEALAB_TETHER_LISTEN="
+
+// listenRedirect moves the standard input of the unit, which is the task's
+// listening socket, to descriptor 3 of the command before it. It is on the
+// command alone: the script of parts holds descriptor 3 for a part.
+const listenRedirect = " 3<&0 </dev/null"
+
+// listenScript runs the line of podman of a task that listens and has no part.
+const listenScript = `exec "$@"` + listenRedirect
+
+// seatListenPartsScript is seatPartsScript for a task that listens.
+var seatListenPartsScript = strings.Replace(seatPartsScript, `run "$@"`, `run "$@"`+listenRedirect, 1)
+
+// listenTask binds the socket of a task in the realm directory dir, with mode
+// 0600, and returns it as a file, for the unit of the task. The socket file
+// stays when the file closes: it goes with the directory.
+func listenTask(dir string) (*os.File, error) {
+	path := filepath.Join(dir, TaskSocket)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		return nil, fmt.Errorf("the socket of the task cannot be made: %w", err)
+	}
+	ln.SetUnlinkOnClose(false)
+	defer ln.Close()
+	var f *os.File
+	if err = os.Chmod(path, 0o600); err == nil {
+		f, err = ln.File()
+	}
+	if err != nil {
+		os.Remove(path)
+		return nil, fmt.Errorf("the socket of the task cannot be made: %w", err)
+	}
+	return f, nil
+}
+
 // Attached reports whether env, the variables of a unit as "systemctl show"
 // prints them, is that of an attached task, which "task run" without --detach
 // waits for.
-func Attached(env string) bool { return strings.Contains(env, callerVariable) }
+func Attached(env string) bool {
+	return strings.Contains(env, callerVariable) || strings.Contains(env, listenVariable)
+}
 
 // seatEnv returns the variables of the unit of the task in, whose result is at
 // output and whose log is at log.
@@ -114,6 +160,9 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 	// With a caller, the task is attached: sealab-tether connects to it.
 	if in.Caller != "" {
 		env = append(env, callerVariable+in.Caller)
+	}
+	if in.Listen {
+		env = append(env, listenVariable+"3")
 	}
 	// With handed, the caller's path is also that of the Linker's socket, at
 	// which sealab-tether takes the caller's connection.

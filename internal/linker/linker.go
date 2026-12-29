@@ -205,6 +205,9 @@ type HostServices interface {
 	// Lookup returns the handler of the service called name, or nil when
 	// the host has no service of that name now.
 	Lookup(name string) http.Handler
+	// Delivery connects to the SOCK_SEQPACKET socket of the service called
+	// name, for a delivery of sealab.olix0r.net/connect/v1.
+	Delivery(ctx context.Context, name string) (net.Conn, error)
 }
 
 // HostDir returns the host's services of d, the directory where each service
@@ -233,6 +236,10 @@ func (h *hostDir) Lookup(name string) http.Handler {
 		return nil
 	}
 	return UpstreamDial(func(ctx context.Context) (net.Conn, error) { return h.d.Dial(ctx, name) })
+}
+
+func (h *hostDir) Delivery(ctx context.Context, name string) (net.Conn, error) {
+	return h.d.DialPacket(ctx, name)
 }
 
 // Config configures a Linker.
@@ -337,6 +344,8 @@ type Linker struct {
 	// cutWait is the time for the Runner to give the end of a task whose
 	// connection was cut.
 	cutWait time.Duration
+	// deliverWait bounds the wait for the answer of a server to a delivery.
+	deliverWait time.Duration
 	// state is the directory of the records.
 	state string
 	log   *slog.Logger
@@ -771,6 +780,7 @@ func New(cfg Config) (*Linker, error) {
 		maxStarts:    above0(cfg.MaxStarts, DefaultMaxStarts),
 		maxEnded:     above0(cfg.MaxEnded, DefaultMaxEnded),
 		maxConns:     above0(cfg.MaxConnections, DefaultMaxConnections),
+		deliverWait:  deliverTimeout,
 		maxOwned:     above0(cfg.maxOwned, maxOwnedVolumes),
 		still:        above0(cfg.stillTimeout, stillTimeout),
 		aliveEvery:   above0(cfg.aliveEvery, aliveEvery),
@@ -843,6 +853,9 @@ type noHost struct{}
 
 func (noHost) Names() ([]string, error)   { return nil, nil }
 func (noHost) Lookup(string) http.Handler { return nil }
+func (noHost) Delivery(context.Context, string) (net.Conn, error) {
+	return nil, errors.New("there is no host")
+}
 
 // reservedName reports whether name starts with "sealab" in any case, as
 // host.ValidName refuses for a service of the host. No volume has such a name:
@@ -927,7 +940,7 @@ func (l *Linker) hostKeys() ([]string, error) {
 			keys = append(keys, todayKey(name))
 		}
 	}
-	return append(keys, RealmPath, TaskPath, VersionPath, VolumePath), nil
+	return append(keys, RealmPath, ServicePath, TaskPath, VersionPath, VolumePath), nil
 }
 
 // hostHas reports whether the host has a service of the name now. A set of
@@ -1317,13 +1330,14 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 		}
 	}
 	realm.clock = l.clock
+	realm.child = self
 	if l.describeTimeout != 0 {
 		realm.describeTimeout = l.describeTimeout
 	}
 	realm.volumes = func(ctx context.Context) ([]volumeEntry, error) { return l.volumesOf(ctx, self) }
 	realm.spans = l.spans
 	realm.closing = l.cascadeCtx.Done()
-	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self), l.versionService())
+	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self), l.versionService(), l.servicesService(realm))
 	t.own = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A description is whole during the restore, and GET / reads it.
 		if r.Method != http.MethodGet && l.isRestoring() {

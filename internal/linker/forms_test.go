@@ -37,6 +37,7 @@ const (
 	sysTask    = "/sys/task"
 	sysVolume  = "/sys/volume"
 	sysVersion = "/sys/version"
+	sysService = "/sys/service"
 	telWrite   = "/telemetry/write"
 	telRead    = "/telemetry/read"
 )

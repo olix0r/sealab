@@ -26,6 +26,9 @@ const (
 	// VersionPath is the key of the path at which the root holds the version
 	// service of the Linker.
 	VersionPath = "sys/version"
+	// ServicePath is the key of the path at which the root holds the service
+	// that says what a realm holds.
+	ServicePath = "sys/service"
 	// TelemetryWritePath and TelemetryReadPath are the keys of the paths at
 	// which the root holds the services of the host
 	// host.TelemetryWriteName and host.TelemetryReadName, when the host has
@@ -37,13 +40,14 @@ const (
 // systemPaths holds each key with the name of the table that serves it, and
 // is the one list of them. The name is the name of today too: a bind, a
 // record and the path of a request that hold it are read as the path. The
-// version service has no name of today: the table knows it by its key, which
-// holds a "/" and so is no service name.
+// version service and the service of /sys/service have no name of today: the
+// table knows each by its key, which holds a "/" and so is no service name.
 var systemPaths = []struct{ key, name string }{
 	{RealmPath, RealmService},
 	{TaskPath, TaskService},
 	{VolumePath, VolumeService},
 	{VersionPath, VersionPath},
+	{ServicePath, ServicePath},
 	{TelemetryReadPath, host.TelemetryReadName},
 	{TelemetryWritePath, host.TelemetryWriteName},
 }

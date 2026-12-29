@@ -132,6 +132,16 @@ func (d *Dir) Has(name string) bool {
 // between the check and the connect: the program owns that directory, and the
 // Linker can reach sockets that no service may, such as the Runner's.
 func (d *Dir) Dial(ctx context.Context, name string) (net.Conn, error) {
+	return d.dial(ctx, "unix", name)
+}
+
+// DialPacket is Dial of a SOCK_SEQPACKET socket, on which a service takes the
+// deliveries of sealab.olix0r.net/connect/v1.
+func (d *Dir) DialPacket(ctx context.Context, name string) (net.Conn, error) {
+	return d.dial(ctx, "unixpacket", name)
+}
+
+func (d *Dir) dial(ctx context.Context, network, name string) (net.Conn, error) {
 	root, err := d.open()
 	if err != nil {
 		return nil, err
@@ -148,7 +158,7 @@ func (d *Dir) Dial(ctx context.Context, name string) (net.Conn, error) {
 	if afterProbe != nil {
 		afterProbe(name)
 	}
-	return (&net.Dialer{}).DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d", fd))
+	return (&net.Dialer{}).DialContext(ctx, network, fmt.Sprintf("/proc/self/fd/%d", fd))
 }
 
 // DialBelow connects to the socket that the parts name below root: root, then
@@ -168,6 +178,15 @@ func (d *Dir) Dial(ctx context.Context, name string) (net.Conn, error) {
 // Each part is one name: an empty part, "." and ".." and a part that holds a
 // slash are refused.
 func DialBelow(ctx context.Context, root string, parts ...string) (net.Conn, error) {
+	return walkBelow(ctx, "unix", root, parts)
+}
+
+// DialPacketBelow is DialBelow of a SOCK_SEQPACKET socket: see DialPacket.
+func DialPacketBelow(ctx context.Context, root string, parts ...string) (net.Conn, error) {
+	return walkBelow(ctx, "unixpacket", root, parts)
+}
+
+func walkBelow(ctx context.Context, network, root string, parts []string) (net.Conn, error) {
 	if len(parts) == 0 {
 		return nil, errors.New("no part of a path to dial")
 	}
@@ -205,7 +224,7 @@ func DialBelow(ctx context.Context, root string, parts ...string) (net.Conn, err
 	if afterWalk != nil {
 		afterWalk()
 	}
-	return (&net.Dialer{}).DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d", dir))
+	return (&net.Dialer{}).DialContext(ctx, network, fmt.Sprintf("/proc/self/fd/%d", dir))
 }
 
 // afterWalk, when set, runs in DialBelow between the check and the connect. A

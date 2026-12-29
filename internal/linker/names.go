@@ -402,10 +402,10 @@ func (b boundNames) targets() boundNames {
 	return out
 }
 
-// systemName reports whether name is one of the four services that the
-// Linker serves itself.
+// systemName reports whether name is one of the services that the Linker
+// serves itself.
 func systemName(name string) bool {
-	return name == RealmService || name == TaskService || name == VolumeService || name == VersionPath
+	return name == RealmService || name == TaskService || name == VolumeService || name == VersionPath || name == ServicePath
 }
 
 // checkVolumeService refuses the binds bound of the realm id below up when

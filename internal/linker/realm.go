@@ -9,7 +9,7 @@
 // text of each tether, that a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services, which the root holds at
-// /sys/realm, /sys/task, /sys/version and /sys/volume, each to the realm that
+// /sys/realm, /sys/service, /sys/task, /sys/version and /sys/volume, each to the realm that
 // reaches it.
 // docs/realm-contract.md, "What the Linker does", fixes the behavior.
 package linker
@@ -87,6 +87,12 @@ type Realm struct {
 	// describing holds one token for each answer to GET / that the realm
 	// builds; see serveRoot.
 	describing chan struct{}
+	// child is the task whose socket this is, or nil for the root and for a
+	// realm of no Linker.
+	child *child
+	// delivers says that the description of a server is read by a delivery:
+	// see delivering.
+	delivers bool
 	// clock times the retry of a failed description that protocols keeps.
 	clock clock
 	// served is what protocols keeps of each server's description, by token.
@@ -401,6 +407,10 @@ func (m *Realm) holdsName(name string) bool {
 }
 
 func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if _, linked := m.t.(*realmTable); linked && asksConnect(r.Header) && r.Context().Value(switchedKey{}) == nil {
+		m.serveAsk(w, r)
+		return
+	}
 	// The escaped path is what the client sent. The decoded path would hide a
 	// percent escape, and a service that decodes it could then see a
 	// different path than the one checked here.
@@ -580,6 +590,7 @@ type traceByKey struct{}
 // choice.
 func (m *Realm) traceOf(r *http.Request) callTrace {
 	next, parent := sealabservice.NextHop(r.Header.Values(sealabservice.TraceHeader))
+	asked, switched := r.Context().Value(switchedKey{}).(callTrace)
 	switch {
 	case parent != "":
 		by := sealabservice.TraceByClient
@@ -587,6 +598,8 @@ func (m *Realm) traceOf(r *http.Request) callTrace {
 			by = m.traceBy
 		}
 		return callTrace{next: next, parent: parent, client: true, by: by}
+	case switched:
+		return callTrace{next: sealabservice.TraceParent{TraceID: asked.next.TraceID, SpanID: next.SpanID, Flags: asked.next.Flags}, parent: asked.next.SpanID, by: asked.by}
 	case m.traced:
 		return callTrace{next: sealabservice.TraceParent{TraceID: m.trace.TraceID, SpanID: next.SpanID, Flags: m.trace.Flags}, parent: m.trace.SpanID, by: m.traceBy}
 	}
@@ -632,7 +645,7 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 		// This refuses CONNECT in both its forms and OPTIONS *.
 		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.InvalidArgument, "the method is not GET or POST"))
 	case r.Method == http.MethodGet && path == "/":
-		m.serveRoot(w, r)
+		m.serveRoot(w, r, about)
 	case m.all && r.Method == http.MethodGet && strings.HasPrefix(path, "/@"):
 		// The host reads a path of a realm that is a set, and the
 		// description of a server that a path leads to. It calls no

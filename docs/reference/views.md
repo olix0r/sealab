@@ -170,7 +170,7 @@ In the detail, each line of a value after its first starts with `| `, so no valu
 The mark of `brand/` stands in the bottom right corner of the tree, where it covers no text, and goes when it has no room.
 It rests when no task of the tree runs, and one dot of it blinks while one runs.
 It plays when a task starts or ends, and while the Linker is busy: when the calls that ended in the last 2 seconds took 800 ms or more together.
-The span of a connection, which a store can hold from v0.1.0-rc.4, is no such call (see `telemetry.md`, "The store").
+The span of a connection is no such call (see `telemetry.md`, "The store").
 Its form follows the names of the running tasks, so the same work has the same form.
 A double click on it plays it once.
 It reads the times, the speaker and the name of each span from one `Follow` of the signal `traces`, with `last` set to 1.
@@ -421,13 +421,13 @@ A line has the time, `15:04:05` with the day when one line is of another day, th
 The caller is the label of the task, and else its id; the host's socket is `host`.
 The calls that the Linker relays are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
 The view also reads by `Calls` the calls that a server states with a span of its own, with the lists, each 2 seconds (see `telemetry.md`, "The read service").
-The Linker writes no span of a connection, so `Calls` holds only calls of the connections that a store holds from the Linker of v0.1.0-rc.4 (see `telemetry.md`, "The store").
+The Linker's span of a connection ends at the answer to the ask, so `Calls` holds the calls that start before that end, and the calls of the connections that a store holds from the Linker of v0.1.0-rc.4 (see `telemetry.md`, "The store").
 The status and the bytes of a call that a server states are the server's word: the status is what the server says that it answered.
 Of a relayed call, the status is what the Linker saw.
 What the server's span does not state shows as `-`.
 At the path `/`, the view finds a call that a server states by the host's name of the service, as it finds a relayed one.
 For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
-The Linker makes no span of a call of `/sys/realm`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
+The Linker makes no span of a call of `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
 Of a relayed call, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
 The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
 A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.

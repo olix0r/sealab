@@ -19,6 +19,7 @@ $ sealab service list
 SERVICE          PROTOCOL                      ENDPOINTS
 /main.anthropic  anthropic.com/messages/v1     Messages
 /sys/realm       sealab.olix0r.net/realm/v1    New, List, Show, Explain, Bind, Remove
+/sys/service     sealab.olix0r.net/service/v1  List, Describe
 /sys/task        sealab.olix0r.net/task/v1     Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
 /sys/version     sealab.olix0r.net/version/v1  Get
 /sys/volume      sealab.olix0r.net/volume/v1   New, List, Show, Remove

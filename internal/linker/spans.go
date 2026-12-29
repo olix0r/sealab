@@ -72,6 +72,9 @@ type callSpan struct {
 	// life is set for the span of a task's life, which is no span of a
 	// call: the members of a call above are then unset.
 	life *taskLife
+	// connect is set for the span of a connection that the Linker gated:
+	// its service, target and status are those of the ask.
+	connect *connectSpan
 	// start is set, with life, for the record of a task's start: a log
 	// record of OTLP with the ids of the span of the task's life, and no
 	// span. The span is sent once, at the end: OTLP has no span that is
@@ -79,6 +82,60 @@ type callSpan struct {
 	// receiver and the first to another (docs/notes/observability.md, "A span is
 	// work that has ended").
 	start bool
+}
+
+// connectSpan is what the span of a connection states beside the members of a
+// call: the id of the connection, the realm path of the server, and the label
+// of the caller.
+type connectSpan struct{ id, server, label string }
+
+// connectSpanName is the name of the span of a connection.
+const connectSpanName = "sealab.connection"
+
+// connections reports whether the span of a connection is sent: each
+// connection that the Linker gates has one, when the host has a telemetry
+// service.
+func (s *spanSender) connections() bool {
+	return s != nil && s.host.Lookup(host.TelemetryWriteName) != nil
+}
+
+// connectionSpan returns the span of a connection in the form of OTLP.
+func connectionSpan(sp callSpan) map[string]any {
+	attrs := []any{}
+	if sp.service != "" {
+		attrs = append(attrs, strAttr("sealab.service", sp.service))
+	}
+	if sp.target != "" {
+		attrs = append(attrs, strAttr("sealab.host_service", sp.target))
+	}
+	if sp.connect.server != "" {
+		attrs = append(attrs, strAttr("sealab.server.path", sp.connect.server))
+	}
+	attrs = append(attrs, strAttr("sealab.connection.id", sp.connect.id))
+	if sp.connect.label != "" {
+		attrs = append(attrs, strAttr("sealab.caller_label", sp.connect.label))
+	}
+	attrs = append(attrs, numAttr("http.response.status_code", int64(sp.status)))
+	if sp.traceBy != "" {
+		attrs = append(attrs, strAttr(sealabservice.TraceByAttr, sp.traceBy))
+	}
+	span := map[string]any{
+		"traceId": sp.trace.TraceID,
+		"spanId":  sp.trace.SpanID,
+		"name":    connectSpanName,
+		// SPAN_KIND_SERVER.
+		"kind":              2,
+		"startTimeUnixNano": strconv.FormatInt(sp.began.UnixNano(), 10),
+		"endTimeUnixNano":   strconv.FormatInt(sp.began.Add(sp.duration).UnixNano(), 10),
+		"attributes":        attrs,
+	}
+	if sp.parent != "" {
+		span["parentSpanId"] = sp.parent
+	}
+	if sp.status >= http.StatusInternalServerError {
+		span["status"] = map[string]any{"code": 2}
+	}
+	return span
 }
 
 // taskLife is what the span of a task's life states of the task: its label,
@@ -225,7 +282,7 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 // service.
 func NoSpan(target string) bool {
 	switch target {
-	case TelemetryWritePath, RealmPath, VersionPath, VolumePath:
+	case TelemetryWritePath, RealmPath, ServicePath, VersionPath, VolumePath:
 		return true
 	}
 	return false
@@ -463,6 +520,10 @@ func exportOf(spans []callSpan) map[string]any {
 	for _, sp := range spans {
 		if sp.life != nil {
 			list = append(list, lifeSpan(sp))
+			continue
+		}
+		if sp.connect != nil {
+			list = append(list, connectionSpan(sp))
 			continue
 		}
 		attrs := []any{strAttr("sealab.service", sp.service)}

@@ -67,7 +67,7 @@ bin/sealab realm remove first
 
 The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 `realm new` with no `--memory` and no `--processes` gives a realm directly below the root 2 GiB and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
-No service of the host is installed yet, so the root holds the services `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume` alone.
+No service of the host is installed yet, so the root holds the services `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version` and `/sys/volume` alone.
 The Linker's log then has a line with `status=404` for `model` and for `telemetry` at a task's start, where the proxy of the task looks for them: that is no fault.
 
 The commands of the documents are written as `bin/sealab` or as `sealab`: for the second form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
@@ -79,7 +79,7 @@ bin/sealab service list
 bin/sealab realm list
 ```
 
-The first command prints a table of the root's services, each with its protocol and its endpoints: `/sys/realm`, `/sys/task`, `/sys/version`, `/sys/volume`, and each service of the host.
+The first command prints a table of the root's services, each with its protocol and its endpoints: `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, `/sys/volume`, and each service of the host.
 The second prints only the header `REALM  ID  HOLDS  RUNNING  ENDED` when the host has made no realm.
 `bin/sealab service describe /sys/task` lists the endpoints of one service, each with the first sentence of its description, and `bin/sealab service describe /sys/task/Spawn` shows how to call one endpoint: its input, its output and examples.
 When a unit does not start, `journalctl --user -u sealab-linker` or `journalctl --user -u sealab-runner` holds the cause.

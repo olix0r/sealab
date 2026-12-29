@@ -338,7 +338,7 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 		t.Fatalf("the host about a: %v, want %v", got, want)
 	}
 	if got, want := names(callOK(t, root, realmSvc+"/Show", `{}`)), []any{
-		obj("name", sysRealm, "protocol", RealmProtocol), obj("name", sysTask, "protocol", TaskProtocol), obj("name", sysVersion, "protocol", VersionProtocol), obj("name", sysVolume, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
+		obj("name", sysRealm, "protocol", RealmProtocol), obj("name", sysService, "protocol", ServiceProtocol), obj("name", sysTask, "protocol", TaskProtocol), obj("name", sysVersion, "protocol", VersionProtocol), obj("name", sysVolume, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the host about itself: %v, want %v", got, want)
 	}

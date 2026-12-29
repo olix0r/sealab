@@ -167,6 +167,9 @@ A realm needs no name for this: each call of a task passes the Linker.
   A call of the Linker's own endpoints from the host's socket makes none either, as `sealab top` polls `/sys/realm` and `/sys/task` there too: only `Run` and `Spawn` make a span.
   Every other call of the system's own services makes none, so a view that polls `List` adds nothing, and a call of `/telemetry/write` makes none, so an export makes no span of itself.
   A call of the read service from a realm makes a span in that realm's path, as a call of any service of the host does.
+- The Linker also sends a span `sealab.connection` for each ask of `sealab-connect/1`, from every caller and for every name, also for an ask that it refuses by its rules.
+  The span runs from the ask to the answer.
+  It has the attributes `sealab.service`, `sealab.host_service`, `sealab.server.path`, `sealab.connection.id`, `sealab.caller_label`, `http.response.status_code` and `sealab.trace_by`, each when it has a value.
 - The span has the ids of the Linker's line of the call: `traceId` and `spanId` are `trace_id` and `span_id`, and `parentSpanId` is `parent_span_id`.
   A call that brings no trace context is in the trace of its task, below the span of the task's life, so the Linker states the trace of such a span (`docs/realm-contract.md`, "What the Linker does").
   A harness that sends no `traceparent` on its model calls has those spans beside its own steps in the trace, and not below them.
@@ -276,9 +279,9 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
 - **The model calls.** A model call is one row: its path, its time, the model, the tokens by kind and the trace id.
   The row has no cost and no request id.
   The service makes it of the Linker's span of a call, or of a server's span that links the span of a connection, from the facts that the service of the call stated (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
-  The span of a connection is a span `sealab.connection` of the speaker `system`, for a connection from a caller to a server, and it starts as a log record `sealab.connection.started`.
-  The Linker writes neither.
-  A store can hold those that the Linker of v0.1.0-rc.4 wrote, and each rule of this document for a connection is for them.
+  The span of a connection is a span `sealab.connection` of the speaker `system`, for a connection that a caller asks for.
+  The Linker sends it when it has answered the ask, also when it refused the ask, and the span ends at that answer.
+  The Linker writes no log record `sealab.connection.started`: a store can hold those that the Linker of v0.1.0-rc.4 wrote.
   A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call.
   The one exception is a span from the host's socket with a link that has the attribute `sealab.connection`: the rule of a server's span below covers it.
   The row of a model call is one for each span, by its speaker, the path that sent it, its trace id as sent and its span id.
@@ -421,7 +424,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   `status`, `bytes_up` and `bytes_down` are the server's word: the status that it says it answered, and the bytes of the body of the call and of the answer.
   The status of a call that the Linker relays is what the Linker saw, and its bytes are those that the Linker read and wrote.
   A call that the Linker relays is not in the answer: the Linker states it with a span of its own, which `Follow` gives.
-  The Linker writes no span of a connection, so the answer holds calls only of the connections that a store holds from the Linker of v0.1.0-rc.4 ("The store").
+  The Linker's span of a connection ends at the answer to the ask, so the answer holds the calls that start before that end, and the calls of the connections that a store holds from the Linker of v0.1.0-rc.4 ("The store").
   ```
   sealab service call /telemetry/read/Calls '{"service":"model"}'
   ```

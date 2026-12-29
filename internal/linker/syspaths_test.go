@@ -51,10 +51,10 @@ func servicesOf(t *testing.T, l *Linker, id string) map[string]any {
 	return m
 }
 
-var sysPaths = []string{"/sys/realm", "/sys/task", "/sys/version", "/sys/volume"}
+var sysPaths = []string{"/sys/realm", "/sys/service", "/sys/task", "/sys/version", "/sys/volume"}
 
-// Point 1: the Linker serves its own services at /sys/realm, /sys/task,
-// /sys/version and /sys/volume, /sys is a set that lists the four, and the root
+// Point 1: the Linker serves its own services at /sys/realm, /sys/service,
+// /sys/task, /sys/version and /sys/volume, /sys is a set that lists the five, and the root
 // holds them with no bind and no record.
 func TestTheRootServesItsOwnServicesBelowSys(t *testing.T) {
 	f := newServeFixture(t)
@@ -172,7 +172,7 @@ func TestARealmLendsTheSystemsPathsAsAnyPath(t *testing.T) {
 		callOK(t, in, "/t/List", `{}`)
 		reaches(t, in, "/sys/task/List", "not_found")
 		in = f.taskIn(t, "set")
-		if got, want := setEntriesOf(t, in, "/s"), []string{"/s/realm", "/s/task", "/s/version", "/s/volume"}; !slices.Equal(got, want) {
+		if got, want := setEntriesOf(t, in, "/s"), []string{"/s/realm", "/s/service", "/s/task", "/s/version", "/s/volume"}; !slices.Equal(got, want) {
 			t.Errorf("GET /s in set lists %v, want %v", got, want)
 		}
 		// The realm reaches the realm service by /s/realm alone, and acts on
@@ -317,7 +317,7 @@ func TestTheRootBindsNoPathOfTheSystems(t *testing.T) {
 	root = rootCaller(f.l)
 	reaches(t, root, "/sys/other/Call", "svc /x/Call")
 	callOK(t, root, "/sys/task/List", `{}`)
-	if got := setEntriesOf(t, root, "/sys"); !slices.Equal(got, []string{"/sys/other", "/sys/realm", "/sys/task", "/sys/version", "/sys/volume"}) {
+	if got := setEntriesOf(t, root, "/sys"); !slices.Equal(got, []string{"/sys/other", "/sys/realm", "/sys/service", "/sys/task", "/sys/version", "/sys/volume"}) {
 		t.Errorf("GET /sys lists %v", got)
 	}
 }

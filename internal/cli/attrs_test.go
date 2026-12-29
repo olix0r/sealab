@@ -55,5 +55,5 @@ func TestTheOldNameOfTheAttributeIsNoGrant(t *testing.T) {
 	h := newTestHost(t)
 	code, out, errb := h.sealab("realm", "new", "a", "--bind", "sealab.telemetry.facts")
 	wantRefusal(t, "new", code, out, errb, 1,
-		"not_found: the host holds no name sealab.telemetry.facts to bind; the host holds /sys/realm, /sys/task, /sys/version, /sys/volume", "")
+		"not_found: the host holds no name sealab.telemetry.facts to bind; the host holds /sys/realm, /sys/service, /sys/task, /sys/version, /sys/volume", "")
 }

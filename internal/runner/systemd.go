@@ -274,6 +274,9 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 	if cmd.Stderr != nil {
 		props = append(props, property{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stderr.Fd()))})
 	}
+	if cmd.Stdin != nil {
+		props = append(props, property{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(cmd.Stdin.Fd()))})
+	}
 	if len(cmd.Stop) > 0 {
 		props = append(props,
 			// systemd runs ExecStop only for a unit that became active,
