@@ -92,13 +92,17 @@ impl Net {
             .clear_ip_transports();
         let mut port = None;
         if self.alone() {
-            let udp = udp::Udp::bind(local).map_err(|e| format!("bind the UDP address {local}: {e}"))?;
+            let udp =
+                udp::Udp::bind(local).map_err(|e| format!("bind the UDP address {local}: {e}"))?;
             port = Some(udp.port()?);
             builder = builder.add_custom_transport(Arc::new(udp));
         } else {
             // iroh's default resolver asks public resolvers when the DNS of
             // the task fails. This one asks the DNS of the task alone.
-            let dns = DnsResolver::builder().with_system_defaults().with_fallback_mode(FallbackMode::Never).build();
+            let dns = DnsResolver::builder()
+                .with_system_defaults()
+                .with_fallback_mode(FallbackMode::Never)
+                .build();
             builder = builder.bind_addr(local)?.dns_resolver(dns);
         }
         if let Some(url) = &self.relay {
@@ -108,7 +112,9 @@ impl Net {
             // The publisher's default filter keeps the URL of the relay
             // alone, and --lookup then publishes no address of the socket.
             builder = builder
-                .address_lookup(PkarrPublisher::builder(url.parse()?).addr_filter(AddrFilter::unfiltered()))
+                .address_lookup(
+                    PkarrPublisher::builder(url.parse()?).addr_filter(AddrFilter::unfiltered()),
+                )
                 .address_lookup(PkarrResolver::builder(url.parse()?));
         }
         // The bridge uses bidirectional streams alone, so the peer gets no
@@ -122,8 +128,12 @@ impl Net {
             .max_concurrent_uni_streams(0u32.into())
             .datagram_receive_buffer_size(None)
             .build();
-        let endpoint =
-            builder.transport_config(transport).secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await?;
+        let endpoint = builder
+            .transport_config(transport)
+            .secret_key(key)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await?;
         let port = port.or(endpoint.bound_sockets().first().map(SocketAddr::port));
         Ok((endpoint, port.ok_or("the endpoint has no UDP socket")?))
     }
@@ -162,7 +172,10 @@ impl Refused {
     /// The line for a connection of the key at the time `now`, or none
     /// within REFUSED_EVERY of the last line.
     pub fn line(&mut self, key: PublicKey, now: Instant) -> Option<String> {
-        if self.said.is_some_and(|said| now.duration_since(said) < REFUSED_EVERY) {
+        if self
+            .said
+            .is_some_and(|said| now.duration_since(said) < REFUSED_EVERY)
+        {
             self.unsaid += 1;
             return None;
         }
@@ -203,7 +216,10 @@ impl Bridge {
         let shared = Arc::new(Shared {
             peer: config.peer,
             connect: config.connect,
-            links: watch::Sender::new(Links { open: Vec::new(), down: "the peer has not connected".into() }),
+            links: watch::Sender::new(Links {
+                open: Vec::new(),
+                down: "the peer has not connected".into(),
+            }),
             refused: Mutex::default(),
             said: Mutex::default(),
         });
@@ -260,7 +276,11 @@ impl Shared {
                 let Ok(conn) = incoming.await else { return };
                 let caller = conn.remote_id();
                 if caller != shared.peer {
-                    let line = shared.refused.lock().unwrap_or_else(|e| e.into_inner()).line(caller, Instant::now());
+                    let line = shared
+                        .refused
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .line(caller, Instant::now());
                     if let Some(line) = line {
                         log!("{line}");
                     }
@@ -283,7 +303,12 @@ impl Shared {
             }
             let start = Instant::now();
             // connect dials the key of addr, and the handshake proves it.
-            let dialled = match tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(addr.clone(), ALPN)).await {
+            let dialled = match tokio::time::timeout(
+                DIAL_TIMEOUT,
+                endpoint.connect(addr.clone(), ALPN),
+            )
+            .await
+            {
                 Ok(Ok(conn)) => Ok(conn),
                 Ok(Err(e)) => Err(format!("the dial failed: {e}")),
                 Err(_) => Err(format!("the dial got no answer in {DIAL_TIMEOUT:?}")),
@@ -372,7 +397,10 @@ impl Shared {
         // until serve_link has seen its end: the next older one is then the link.
         let mut stream = Err(down);
         for conn in open.iter().rev() {
-            stream = conn.open_bi().await.map_err(|e| format!("the link gave no stream: {e}"));
+            stream = conn
+                .open_bi()
+                .await
+                .map_err(|e| format!("the link gave no stream: {e}"));
             if stream.is_ok() {
                 break;
             }
@@ -387,7 +415,11 @@ impl Shared {
 /// The selected path of a connection, direct or relay.
 fn path(conn: &Connection) -> String {
     let paths = conn.paths();
-    let Some(path) = paths.iter().find(|p| p.is_selected()).or(paths.iter().next()) else {
+    let Some(path) = paths
+        .iter()
+        .find(|p| p.is_selected())
+        .or(paths.iter().next())
+    else {
         return "no path".into();
     };
     match path.remote_addr() {
@@ -406,7 +438,10 @@ fn path(conn: &Connection) -> String {
 /// does not read a cut answer as a whole one.
 async fn copy(mut unix: UnixStream, send: SendStream, recv: RecvStream) {
     let mut quic = tokio::io::join(recv, send);
-    if tokio::io::copy_bidirectional(&mut unix, &mut quic).await.is_err() {
+    if tokio::io::copy_bidirectional(&mut unix, &mut quic)
+        .await
+        .is_err()
+    {
         let (mut recv, mut send) = quic.into_inner();
         let _ = send.reset(1u32.into());
         let _ = recv.stop(1u32.into());

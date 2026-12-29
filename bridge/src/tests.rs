@@ -39,7 +39,13 @@ fn dir() -> PathBuf {
 }
 
 fn net(port: u16, peer_addr: Option<SocketAddr>) -> Net {
-    Net { addr: LOOPBACK, port, peer_addr, relay: None, lookup: None }
+    Net {
+        addr: LOOPBACK,
+        port,
+        peer_addr,
+        relay: None,
+        lookup: None,
+    }
 }
 
 /// The byte at place i of the answer of a server with the mark.
@@ -88,9 +94,19 @@ async fn call(socket: &Path, request: &[u8]) -> Vec<u8> {
 /// Calls through the socket, and checks the whole answer of the server with the mark.
 async fn check(socket: &Path, request: &[u8], mark: u8) {
     let answer = call(socket, request).await;
-    assert_eq!(answer.len(), request.len() + ANSWER, "the length of the answer");
-    assert!(answer.starts_with(request), "the answer does not start with its own request");
-    let wrong = answer[request.len()..].iter().enumerate().find(|(i, b)| **b != pattern(mark, *i));
+    assert_eq!(
+        answer.len(),
+        request.len() + ANSWER,
+        "the length of the answer"
+    );
+    assert!(
+        answer.starts_with(request),
+        "the answer does not start with its own request"
+    );
+    let wrong = answer[request.len()..]
+        .iter()
+        .enumerate()
+        .find(|(i, b)| **b != pattern(mark, *i));
     assert_eq!(wrong, None, "a byte of the answer differs");
 }
 
@@ -125,9 +141,11 @@ async fn pair() -> Pair {
     let b = end(&dir_b, key_b.clone(), &key_a, net(0, None)).await;
     let to_b = SocketAddr::new(LOOPBACK, port(&b));
     let a = end(&dir_a, key_a, &key_b, net(0, Some(to_b))).await;
-    tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(a.up(), b.up()) })
-        .await
-        .expect("no link in 20 s");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(a.up(), b.up())
+    })
+    .await
+    .expect("no link in 20 s");
     Pair { a, b, dir_a, dir_b }
 }
 
@@ -140,7 +158,10 @@ async fn a_call_and_a_streamed_answer_cross_both_ways() {
 
     check(&to_b, b"POST /one/Call HTTP/1.1\r\n\r\n{}", 0x3c).await;
     check(&to_a, b"POST /other/Call HTTP/1.1\r\n\r\n{}", 0xa5).await;
-    assert_eq!((at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)), (1, 1));
+    assert_eq!(
+        (at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)),
+        (1, 1)
+    );
 
     // Calls at once, both ways: each reads its own stream, whole.
     let big = vec![7u8; 3 << 20];
@@ -151,7 +172,10 @@ async fn a_call_and_a_streamed_answer_cross_both_ways() {
         check(&to_b, b"fourth", 0x3c),
         check(&to_a, &big, 0xa5),
     );
-    assert_eq!((at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)), (3, 4));
+    assert_eq!(
+        (at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)),
+        (3, 4)
+    );
 
     let mode = std::fs::metadata(&to_b).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o666, "the mode of the socket of --listen");
@@ -202,7 +226,11 @@ async fn a_third_key_aims_no_datagram_of_a_bridge() {
         from.push(addr.port());
     }
     let ports = (port(&p.a), port(&p.b));
-    assert!(from.is_empty(), "{} datagrams reached the address that the third key named, from the ports {from:?}; the bridges have the ports {ports:?}", from.len());
+    assert!(
+        from.is_empty(),
+        "{} datagrams reached the address that the third key named, from the ports {from:?}; the bridges have the ports {ports:?}",
+        from.len()
+    );
     third.close().await;
     p.a.close().await;
     p.b.close().await;
@@ -243,7 +271,9 @@ async fn the_link_carries_256_calls_at_once() {
     let calls: Vec<_> = calls.collect();
     for (i, answer) in calls.into_iter().enumerate() {
         let answer = tokio::time::timeout(Duration::from_secs(20), answer).await;
-        let answer = answer.unwrap_or_else(|_| panic!("call {i} of {CALLS} at once got no answer in 20 s")).unwrap();
+        let answer = answer
+            .unwrap_or_else(|_| panic!("call {i} of {CALLS} at once got no answer in 20 s"))
+            .unwrap();
         assert_eq!(answer, b"held", "call {i}");
     }
     p.a.close().await;
@@ -266,14 +296,18 @@ async fn a_call_gets_its_answer_while_fewer_than_256_calls_are_open() {
     // the link must not count the ended calls against the open ones.
     for i in 0..100 {
         let answer = tokio::time::timeout(Duration::from_secs(8), call(&to_b, b"s")).await;
-        let answer = answer.unwrap_or_else(|_| panic!("short call {i} got no answer in 8 s beside {FIRST} open calls"));
+        let answer = answer.unwrap_or_else(|_| {
+            panic!("short call {i} got no answer in 8 s beside {FIRST} open calls")
+        });
         assert_eq!(answer, b"short", "short call {i}");
     }
     // After them, the link still takes open calls up to 256.
     held.extend((FIRST..CALLS).map(|_| hold()));
     for (i, answer) in held.into_iter().enumerate() {
         let answer = tokio::time::timeout(Duration::from_secs(20), answer).await;
-        let answer = answer.unwrap_or_else(|_| panic!("call {i} of {CALLS} at once got no answer in 20 s")).unwrap();
+        let answer = answer
+            .unwrap_or_else(|_| panic!("call {i} of {CALLS} at once got no answer in 20 s"))
+            .unwrap();
         assert_eq!(answer, b"held", "call {i}");
     }
     p.a.close().await;
@@ -300,15 +334,23 @@ async fn a_third_key_reaches_no_socket() {
                 assert!(got.is_err(), "the third key read {got:?}");
             }
             let closed = tokio::time::timeout(Duration::from_secs(10), conn.closed()).await;
-            let closed = closed.expect("the connection of the third key stayed open").to_string();
+            let closed = closed
+                .expect("the connection of the third key stayed open")
+                .to_string();
             assert!(closed.contains("not the peer"), "closed with: {closed}");
         }
     }
-    assert_eq!((at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)), (0, 0));
+    assert_eq!(
+        (at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)),
+        (0, 0)
+    );
 
     // The link of the two peers stands, and carries a call.
     check(&p.dir_a.join("listen.sock"), b"after", 0x3c).await;
-    assert_eq!((at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)), (0, 1));
+    assert_eq!(
+        (at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)),
+        (0, 1)
+    );
     third.close().await;
     p.a.close().await;
     p.b.close().await;
@@ -343,7 +385,11 @@ async fn an_older_link_carries_the_calls_after_a_newer_link_ends() {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert_eq!(String::from_utf8_lossy(&answer), name, "the link of the bridge");
+        assert_eq!(
+            String::from_utf8_lossy(&answer),
+            name,
+            "the link of the bridge"
+        );
         links.push(conn);
     }
 
@@ -354,7 +400,11 @@ async fn an_older_link_carries_the_calls_after_a_newer_link_ends() {
     for _ in 0..100 {
         let answer = call(&to_a, b"x").await;
         if !answer.is_empty() {
-            assert_eq!(String::from_utf8_lossy(&answer), "older", "a call while the older link is open");
+            assert_eq!(
+                String::from_utf8_lossy(&answer),
+                "older",
+                "a call while the older link is open"
+            );
             answers += 1;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -374,7 +424,9 @@ async fn a_call_gets_503_while_the_far_end_is_gone_and_the_next_call_returns() {
     let far = tokio::sync::watch::Sender::new(Some(SocketAddr::new(LOOPBACK, port(&b))));
     let through = carrier(far.subscribe()).await;
     let a = end(&dir_a, key_a.clone(), &key_b, net(0, Some(through))).await;
-    tokio::time::timeout(Duration::from_secs(20), a.up()).await.expect("no link in 20 s");
+    tokio::time::timeout(Duration::from_secs(20), a.up())
+        .await
+        .expect("no link in 20 s");
     server(&dir_b.join("server.sock"), 0x3c);
     let to_b = dir_a.join("listen.sock");
     check(&to_b, b"before", 0x3c).await;
@@ -392,16 +444,27 @@ async fn a_call_gets_503_while_the_far_end_is_gone_and_the_next_call_returns() {
     }
     let (head, body) = answer.split_once("\r\n\r\n").expect("no answer of HTTP");
     assert!(head.starts_with("HTTP/1.1 503 "), "the head: {head}");
-    assert!(head.contains("\r\nContent-Type: application/json"), "the head: {head}");
-    assert!(head.contains(&format!("\r\nContent-Length: {}", body.len())), "the head: {head}");
+    assert!(
+        head.contains("\r\nContent-Type: application/json"),
+        "the head: {head}"
+    );
+    assert!(
+        head.contains(&format!("\r\nContent-Length: {}", body.len())),
+        "the head: {head}"
+    );
     let start = "{\"code\":\"unavailable\",\"message\":\"the bridge has no link to its peer: ";
-    assert!(body.starts_with(start) && body.ends_with("\"}\n"), "the body: {body}");
+    assert!(
+        body.starts_with(start) && body.ends_with("\"}\n"),
+        "the body: {body}"
+    );
 
     // The far end comes back, over the socket file that its last start
     // left, and a dials it again by itself.
     let b = end(&dir_b, key_b, &key_a, net(0, None)).await;
     far.send_replace(Some(SocketAddr::new(LOOPBACK, port(&b))));
-    tokio::time::timeout(Duration::from_secs(60), a.up()).await.expect("no link again in 60 s");
+    tokio::time::timeout(Duration::from_secs(60), a.up())
+        .await
+        .expect("no link again in 60 s");
     check(&to_b, b"after", 0x3c).await;
     a.close().await;
     b.close().await;
@@ -411,13 +474,23 @@ async fn a_call_gets_503_while_the_far_end_is_gone_and_the_next_call_returns() {
 fn the_key_file_has_mode_0600_and_a_wider_mode_is_refused() {
     let file = dir().join("key");
     let made = key::load(&file).unwrap();
-    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-    assert_eq!(key::load(&file).unwrap().public(), made.public(), "the second start reads the key");
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        key::load(&file).unwrap().public(),
+        made.public(),
+        "the second start reads the key"
+    );
 
     let secret = std::fs::read_to_string(&file).unwrap();
     for mode in [0o640, 0o604, 0o620, 0o602, 0o610, 0o601] {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
-        let refused = key::load(&file).map(|_| ()).expect_err("a wide mode starts").to_string();
+        let refused = key::load(&file)
+            .map(|_| ())
+            .expect_err("a wide mode starts")
+            .to_string();
         assert!(refused.contains(&format!("{mode:04o}")), "{refused}");
         assert!(!refused.contains(&secret), "the refusal holds the key");
     }
@@ -425,12 +498,27 @@ fn the_key_file_has_mode_0600_and_a_wider_mode_is_refused() {
     // A file that is no key: the error names the file, and holds none of it.
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     std::fs::write(&file, &secret[..40]).unwrap();
-    let refused = key::load(&file).map(|_| ()).expect_err("a short key starts").to_string();
-    assert!(!refused.contains(&secret[..40]), "the refusal holds the file: {refused}");
-    assert!(refused.contains(file.to_str().unwrap()), "the refusal does not name the file: {refused}");
+    let refused = key::load(&file)
+        .map(|_| ())
+        .expect_err("a short key starts")
+        .to_string();
+    assert!(
+        !refused.contains(&secret[..40]),
+        "the refusal holds the file: {refused}"
+    );
+    assert!(
+        refused.contains(file.to_str().unwrap()),
+        "the refusal does not name the file: {refused}"
+    );
     std::fs::write(&file, "").unwrap();
-    let refused = key::load(&file).map(|_| ()).expect_err("an empty key file starts").to_string();
-    assert!(refused.contains(file.to_str().unwrap()), "the refusal does not name the file: {refused}");
+    let refused = key::load(&file)
+        .map(|_| ())
+        .expect_err("an empty key file starts")
+        .to_string();
+    assert!(
+        refused.contains(file.to_str().unwrap()),
+        "the refusal does not name the file: {refused}"
+    );
 }
 
 #[test]
@@ -443,7 +531,10 @@ fn the_key_file_holds_the_whole_key_from_its_first_moment() {
         move || {
             let mut short = None;
             while !done.load(Ordering::SeqCst) && short.is_none() {
-                short = std::fs::read(&file).ok().map(|key| key.len()).filter(|n| *n != 64);
+                short = std::fs::read(&file)
+                    .ok()
+                    .map(|key| key.len())
+                    .filter(|n| *n != 64);
             }
             short
         }
@@ -453,8 +544,15 @@ fn the_key_file_holds_the_whole_key_from_its_first_moment() {
         std::fs::remove_file(&file).unwrap();
     }
     done.store(true, Ordering::SeqCst);
-    assert_eq!(reader.join().unwrap(), None, "the bytes of a key file that a start had not ended");
-    let left: Vec<_> = std::fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(
+        reader.join().unwrap(),
+        None,
+        "the bytes of a key file that a start had not ended"
+    );
+    let left: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
     assert!(left.is_empty(), "the starts left {left:?}");
 }
 
@@ -467,19 +565,32 @@ async fn the_default_names_no_third_party() {
     let peer = SecretKey::generate().public();
     let (peer_text, peer_addr) = (peer.to_string(), SocketAddr::new(LOOPBACK, 47842));
     let most = ["--key", "k", "--peer", &peer_text, "--listen", "s"];
-    let Command::Run { net, .. } = run(&[&most[..], &["--peer-addr", "127.0.0.1:47842"]].concat()).unwrap() else {
+    let Command::Run { net, .. } =
+        run(&[&most[..], &["--peer-addr", "127.0.0.1:47842"]].concat()).unwrap()
+    else {
         panic!("no run")
     };
     assert_eq!(
         net,
-        Net { addr: Ipv4Addr::UNSPECIFIED.into(), port: 0, peer_addr: Some(peer_addr), relay: None, lookup: None }
+        Net {
+            addr: Ipv4Addr::UNSPECIFIED.into(),
+            port: 0,
+            peer_addr: Some(peer_addr),
+            relay: None,
+            lookup: None
+        }
     );
     // The dial names the address of --peer-addr on the bridge's own socket,
     // and no address of iroh's IP transport and no relay.
     let dial = net.dial_addr(peer).unwrap();
-    assert_eq!(dial.addrs.into_iter().collect::<Vec<_>>(), [TransportAddr::Custom(udp::addr(peer_addr))]);
+    assert_eq!(
+        dial.addrs.into_iter().collect::<Vec<_>>(),
+        [TransportAddr::Custom(udp::addr(peer_addr))]
+    );
     // With no address of the peer, nothing is dialled.
-    let Command::Run { net: accepts, .. } = run(&most).unwrap() else { panic!("no run") };
+    let Command::Run { net: accepts, .. } = run(&most).unwrap() else {
+        panic!("no run")
+    };
     assert_eq!(accepts.dial_addr(peer), None);
 
     // The endpoint that the configuration builds: iroh has no socket and no
@@ -489,25 +600,46 @@ async fn the_default_names_no_third_party() {
         peer,
         listen: Some(dir().join("listen.sock")),
         connect: None,
-        net: Net { addr: LOOPBACK, ..accepts },
+        net: Net {
+            addr: LOOPBACK,
+            ..accepts
+        },
     })
     .await
     .unwrap();
     assert_eq!(bridge.endpoint.bound_sockets(), [], "a socket of iroh");
-    assert!(bridge.endpoint.address_lookup().unwrap().is_empty(), "a lookup service");
+    assert!(
+        bridge.endpoint.address_lookup().unwrap().is_empty(),
+        "a lookup service"
+    );
     tokio::time::sleep(Duration::from_secs(1)).await;
     let own = bridge.endpoint.addr();
-    assert_eq!(own.addrs.into_iter().collect::<Vec<_>>(), [], "the addresses that the peer learns");
+    assert_eq!(
+        own.addrs.into_iter().collect::<Vec<_>>(),
+        [],
+        "the addresses that the peer learns"
+    );
     bridge.close().await;
 
     // Each option turns one on, and the dial then names an address of iroh's
     // IP transport.
-    let options = ["--peer-addr", "127.0.0.1:47842", "--relay", "https://relay.example", "--lookup"];
-    let Command::Run { net, .. } = run(&[&most[..], &options].concat()).unwrap() else { panic!("no run") };
+    let options = [
+        "--peer-addr",
+        "127.0.0.1:47842",
+        "--relay",
+        "https://relay.example",
+        "--lookup",
+    ];
+    let Command::Run { net, .. } = run(&[&most[..], &options].concat()).unwrap() else {
+        panic!("no run")
+    };
     assert_eq!(net.lookup.as_deref(), Some("https://dns.iroh.link/pkarr"));
     let dial = net.dial_addr(peer).unwrap();
     assert_eq!(dial.ip_addrs().collect::<Vec<_>>(), [&peer_addr]);
-    assert_eq!(dial.relay_urls().map(|u| u.to_string()).collect::<Vec<_>>(), ["https://relay.example/"]);
+    assert_eq!(
+        dial.relay_urls().map(|u| u.to_string()).collect::<Vec<_>>(),
+        ["https://relay.example/"]
+    );
 }
 
 /// Reads requests of HTTP from the connection, answers each with 200 and no
@@ -519,12 +651,22 @@ async fn request_with(conn: &mut TcpStream, text: &str) -> Option<String> {
         let n = conn.read(&mut piece).await.ok().filter(|n| *n > 0)?;
         request.extend(&piece[..n]);
         let seen = String::from_utf8_lossy(&request).into_owned();
-        let Some((head, body)) = seen.split_once("\r\n\r\n") else { continue };
-        let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok());
+        let Some((head, body)) = seen.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let length = head.lines().find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-length:")?
+                .trim()
+                .parse()
+                .ok()
+        });
         if body.len() < length.unwrap_or(0) {
             continue;
         }
-        conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").await.ok()?;
+        conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .ok()?;
         if seen.contains(text) {
             return Some(seen);
         }
@@ -538,7 +680,10 @@ async fn request_with(conn: &mut TcpStream, text: &str) -> Option<String> {
 fn asks_no_public_resolver(bridge: &Bridge) {
     let dns = format!("{:?}", bridge.endpoint.dns_resolver().unwrap());
     for public in ["1.1.1.1", "8.8.8.8", "9.9.9.9"] {
-        assert!(!dns.contains(public), "the resolver of the endpoint names {public}");
+        assert!(
+            !dns.contains(public),
+            "the resolver of the endpoint names {public}"
+        );
     }
 }
 
@@ -559,8 +704,17 @@ async fn the_relay_and_the_lookup_service_reach_the_endpoint() {
     // With --lookup alone, the record that the bridge publishes holds the
     // address of its socket.
     let lookup_url = format!("http://{}/pkarr", lookup.local_addr().unwrap());
-    let bridge = start(Net { lookup: Some(lookup_url), ..net(0, None) }).await.unwrap();
-    assert_eq!(bridge.endpoint.bound_sockets(), [SocketAddr::new(LOOPBACK, bridge.port)], "the socket of iroh");
+    let bridge = start(Net {
+        lookup: Some(lookup_url),
+        ..net(0, None)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        bridge.endpoint.bound_sockets(),
+        [SocketAddr::new(LOOPBACK, bridge.port)],
+        "the socket of iroh"
+    );
     asks_no_public_resolver(&bridge);
     let own = format!("addr={}", SocketAddr::new(LOOPBACK, bridge.port));
     // The bridge asks on one connection and publishes on another.
@@ -582,11 +736,21 @@ async fn the_relay_and_the_lookup_service_reach_the_endpoint() {
         .unwrap_or_else(|_| panic!("the lookup service got no record with {own} in 30 s"))
         .unwrap();
     let id = bridge.endpoint.id().to_z32();
-    assert!(published.starts_with(&format!("PUT /pkarr/{id} ")), "the request: {published:?}");
+    assert!(
+        published.starts_with(&format!("PUT /pkarr/{id} ")),
+        "the request: {published:?}"
+    );
     bridge.close().await;
 
-    let relay_url = format!("http://{}", relay.local_addr().unwrap()).parse().unwrap();
-    let bridge = start(Net { relay: Some(relay_url), ..net(0, None) }).await.unwrap();
+    let relay_url = format!("http://{}", relay.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let bridge = start(Net {
+        relay: Some(relay_url),
+        ..net(0, None)
+    })
+    .await
+    .unwrap();
     asks_no_public_resolver(&bridge);
     tokio::time::timeout(Duration::from_secs(30), relay.accept())
         .await
@@ -599,17 +763,51 @@ async fn the_relay_and_the_lookup_service_reach_the_endpoint() {
 async fn a_link_of_two_ends_that_name_a_relay_goes_direct_to_the_address_of_the_peer() {
     // The relay answers nothing, so the link stands on iroh's own socket.
     let relay = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
-    let relay: iroh::RelayUrl = format!("http://{}", relay.local_addr().unwrap()).parse().unwrap();
+    let relay: iroh::RelayUrl = format!("http://{}", relay.local_addr().unwrap())
+        .parse()
+        .unwrap();
     let (dir_a, dir_b) = (dir(), dir());
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
-    let b = end(&dir_b, key_b.clone(), &key_a, Net { relay: Some(relay.clone()), ..net(0, None) }).await;
+    let b = end(
+        &dir_b,
+        key_b.clone(),
+        &key_a,
+        Net {
+            relay: Some(relay.clone()),
+            ..net(0, None)
+        },
+    )
+    .await;
     let to_b = Some(SocketAddr::new(LOOPBACK, port(&b)));
-    let a = end(&dir_a, key_a, &key_b, Net { relay: Some(relay), ..net(0, to_b) }).await;
-    tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(a.up(), b.up()) }).await.expect("no link in 20 s");
+    let a = end(
+        &dir_a,
+        key_a,
+        &key_b,
+        Net {
+            relay: Some(relay),
+            ..net(0, to_b)
+        },
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(a.up(), b.up())
+    })
+    .await
+    .expect("no link in 20 s");
     server(&dir_b.join("server.sock"), 0x3c);
     server(&dir_a.join("server.sock"), 0xa5);
-    check(&dir_a.join("listen.sock"), b"POST /one/Call HTTP/1.1\r\n\r\n{}", 0x3c).await;
-    check(&dir_b.join("listen.sock"), b"POST /other/Call HTTP/1.1\r\n\r\n{}", 0xa5).await;
+    check(
+        &dir_a.join("listen.sock"),
+        b"POST /one/Call HTTP/1.1\r\n\r\n{}",
+        0x3c,
+    )
+    .await;
+    check(
+        &dir_b.join("listen.sock"),
+        b"POST /other/Call HTTP/1.1\r\n\r\n{}",
+        0xa5,
+    )
+    .await;
     a.close().await;
     b.close().await;
 }
@@ -618,7 +816,10 @@ async fn a_link_of_two_ends_that_name_a_relay_goes_direct_to_the_address_of_the_
 /// While `to` holds none, both ends hear nothing, as from a host that died.
 /// Its two ports stay its own until the test ends.
 async fn carrier(to: tokio::sync::watch::Receiver<Option<SocketAddr>>) -> SocketAddr {
-    let (near, far) = (UdpSocket::bind((LOOPBACK, 0)).await.unwrap(), UdpSocket::bind((LOOPBACK, 0)).await.unwrap());
+    let (near, far) = (
+        UdpSocket::bind((LOOPBACK, 0)).await.unwrap(),
+        UdpSocket::bind((LOOPBACK, 0)).await.unwrap(),
+    );
     let addr = near.local_addr().unwrap();
     tokio::spawn(async move {
         let (mut from, mut out, mut back) = (None, [0; 2048], [0; 2048]);
@@ -653,7 +854,9 @@ async fn a_far_end_that_dies_with_no_close_ends_the_link_after_the_idle_timeout(
     let far = tokio::sync::watch::Sender::new(Some(SocketAddr::new(LOOPBACK, port(&b))));
     let through = carrier(far.subscribe()).await;
     let a = end(&dir_a, key_a, &key_b, net(0, Some(through))).await;
-    tokio::time::timeout(Duration::from_secs(20), a.up()).await.expect("no link in 20 s");
+    tokio::time::timeout(Duration::from_secs(20), a.up())
+        .await
+        .expect("no link in 20 s");
     holder(&dir_b.join("server.sock"), usize::MAX);
     let to_b = dir_a.join("listen.sock");
 
@@ -662,18 +865,29 @@ async fn a_far_end_that_dies_with_no_close_ends_the_link_after_the_idle_timeout(
         async move { call(&to_b, b"x").await }
     });
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(!in_flight.is_finished(), "the call ended while the link was up");
+    assert!(
+        !in_flight.is_finished(),
+        "the call ended while the link was up"
+    );
     far.send_replace(None);
     let start = Instant::now();
     let answer = tokio::time::timeout(Duration::from_secs(15), in_flight).await;
-    let answer = answer.expect("the call in flight did not end in 15 s").unwrap();
+    let answer = answer
+        .expect("the call in flight did not end in 15 s")
+        .unwrap();
     assert_eq!(answer, b"", "the call in flight got an answer");
     // The peer was heard at most 1 s before the cut, which is the keep-alive.
     let after = start.elapsed();
-    assert!(after > Duration::from_secs(3) && after < Duration::from_secs(7), "the link ended after {after:?}");
+    assert!(
+        after > Duration::from_secs(3) && after < Duration::from_secs(7),
+        "the link ended after {after:?}"
+    );
 
     let answer = String::from_utf8(call(&to_b, b"y").await).unwrap();
-    assert!(answer.starts_with("HTTP/1.1 503 "), "the next call: {answer:?}");
+    assert!(
+        answer.starts_with("HTTP/1.1 503 "),
+        "the next call: {answer:?}"
+    );
     a.close().await;
     b.close().await;
 }
@@ -684,20 +898,40 @@ async fn two_ends_that_dial_each_other_carry_calls_both_ways() {
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
     // Each end dials a carrier, which learns the port of the other end
     // after both have started.
-    let (far_a, far_b) = (tokio::sync::watch::Sender::new(None), tokio::sync::watch::Sender::new(None));
-    let (to_a, to_b) = (carrier(far_a.subscribe()).await, carrier(far_b.subscribe()).await);
+    let (far_a, far_b) = (
+        tokio::sync::watch::Sender::new(None),
+        tokio::sync::watch::Sender::new(None),
+    );
+    let (to_a, to_b) = (
+        carrier(far_a.subscribe()).await,
+        carrier(far_b.subscribe()).await,
+    );
     let a = end(&dir_a, key_a.clone(), &key_b, net(0, Some(to_b))).await;
     let b = end(&dir_b, key_b, &key_a, net(0, Some(to_a))).await;
     far_a.send_replace(Some(SocketAddr::new(LOOPBACK, port(&a))));
     far_b.send_replace(Some(SocketAddr::new(LOOPBACK, port(&b))));
-    tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(a.up(), b.up()) }).await.expect("no link in 20 s");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(a.up(), b.up())
+    })
+    .await
+    .expect("no link in 20 s");
     server(&dir_b.join("server.sock"), 0x3c);
     server(&dir_a.join("server.sock"), 0xa5);
     // The second of the two dials ends within this time, and the calls
     // after it cross as the calls before it.
     for _ in 0..3 {
-        check(&dir_a.join("listen.sock"), b"POST /one/Call HTTP/1.1\r\n\r\n{}", 0x3c).await;
-        check(&dir_b.join("listen.sock"), b"POST /other/Call HTTP/1.1\r\n\r\n{}", 0xa5).await;
+        check(
+            &dir_a.join("listen.sock"),
+            b"POST /one/Call HTTP/1.1\r\n\r\n{}",
+            0x3c,
+        )
+        .await;
+        check(
+            &dir_b.join("listen.sock"),
+            b"POST /other/Call HTTP/1.1\r\n\r\n{}",
+            0xa5,
+        )
+        .await;
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     a.close().await;
@@ -721,14 +955,35 @@ async fn a_bridge_with_no_connect_gives_its_peer_no_call() {
     .unwrap();
     let at_b = server(&dir_b.join("server.sock"), 0x3c);
     let at_a = server(&dir_a.join("server.sock"), 0xa5);
-    let a = end(&dir_a, key_a, &key_b, net(0, Some(SocketAddr::new(LOOPBACK, port(&b))))).await;
-    tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(a.up(), b.up()) }).await.expect("no link in 20 s");
+    let a = end(
+        &dir_a,
+        key_a,
+        &key_b,
+        net(0, Some(SocketAddr::new(LOOPBACK, port(&b)))),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(a.up(), b.up())
+    })
+    .await
+    .expect("no link in 20 s");
 
     // The link is up, so the answer is no 503: the stream ends with no byte.
     for _ in 0..2 {
-        assert_eq!(call(&dir_a.join("listen.sock"), b"POST /one/Call HTTP/1.1\r\n\r\n{}").await, b"");
+        assert_eq!(
+            call(
+                &dir_a.join("listen.sock"),
+                b"POST /one/Call HTTP/1.1\r\n\r\n{}"
+            )
+            .await,
+            b""
+        );
     }
-    assert_eq!(at_b.load(Ordering::SeqCst), 0, "a call of the peer reached a socket");
+    assert_eq!(
+        at_b.load(Ordering::SeqCst),
+        0,
+        "a call of the peer reached a socket"
+    );
     // The other direction works: b calls what a connects.
     check(&dir_b.join("listen.sock"), b"back", 0xa5).await;
     assert_eq!(at_a.load(Ordering::SeqCst), 1);
@@ -738,13 +993,23 @@ async fn a_bridge_with_no_connect_gives_its_peer_no_call() {
 
 #[test]
 fn refused_keys_write_one_line_and_then_one_line_each_minute_with_a_count() {
-    let (first, other) = (SecretKey::generate().public(), SecretKey::generate().public());
+    let (first, other) = (
+        SecretKey::generate().public(),
+        SecretKey::generate().public(),
+    );
     let start = Instant::now();
     let at = |seconds| start + Duration::from_secs(seconds);
     let mut refused = Refused::default();
-    assert_eq!(refused.line(first, at(0)), Some(format!("refused the key {first}")));
+    assert_eq!(
+        refused.line(first, at(0)),
+        Some(format!("refused the key {first}"))
+    );
     for seconds in [0, 1, 59] {
-        assert_eq!(refused.line(other, at(seconds)), None, "a line after {seconds} s");
+        assert_eq!(
+            refused.line(other, at(seconds)),
+            None,
+            "a line after {seconds} s"
+        );
     }
     let counted = format!("refused the key {other}, and 3 more since the last such line");
     assert_eq!(refused.line(other, at(60)), Some(counted));
@@ -752,7 +1017,10 @@ fn refused_keys_write_one_line_and_then_one_line_each_minute_with_a_count() {
     // A minute with no refusal: the next line counts what the last minute held.
     let counted = format!("refused the key {first}, and 1 more since the last such line");
     assert_eq!(refused.line(first, at(600)), Some(counted));
-    assert_eq!(refused.line(other, at(700)), Some(format!("refused the key {other}")));
+    assert_eq!(
+        refused.line(other, at(700)),
+        Some(format!("refused the key {other}"))
+    );
 }
 
 #[test]
@@ -760,20 +1028,44 @@ fn a_text_of_the_peer_starts_no_line_of_the_log() {
     let reason = "closed by peer: 0 (q\nsealab-bridge: link up: direct FORGED \x1b[2K\r)";
     let line = crate::line(&format!("link down: {reason}"));
     assert_eq!(line.chars().find(|c| c.is_control()), None, "{line:?}");
-    assert!(line.starts_with("sealab-bridge: link down: closed by peer: 0 (q sealab-bridge: link up"), "{line:?}");
+    assert!(
+        line.starts_with("sealab-bridge: link down: closed by peer: 0 (q sealab-bridge: link up"),
+        "{line:?}"
+    );
 }
 
 #[test]
 fn the_command_line_requires_the_key_the_peer_and_a_socket() {
     let peer = SecretKey::generate().public().to_string();
-    assert!(matches!(run(&["key", "--key", "k"]), Ok(Command::Key { .. })));
+    assert!(matches!(
+        run(&["key", "--key", "k"]),
+        Ok(Command::Key { .. })
+    ));
     for bad in [
         &["--peer", &peer, "--listen", "s"][..],
         &["--key", "k", "--listen", "s"],
         &["--key", "k", "--peer", &peer],
         &["--key", "k", "--peer", "not-a-key", "--listen", "s"],
-        &["--key", "k", "--peer", &peer, "--listen", "s", "--peer-addr", "example.com:1"],
-        &["--key", "k", "--peer", &peer, "--listen", "s", "--peer-addr", "[::1]:1"],
+        &[
+            "--key",
+            "k",
+            "--peer",
+            &peer,
+            "--listen",
+            "s",
+            "--peer-addr",
+            "example.com:1",
+        ],
+        &[
+            "--key",
+            "k",
+            "--peer",
+            &peer,
+            "--listen",
+            "s",
+            "--peer-addr",
+            "[::1]:1",
+        ],
         &["key", "--key", "k", "--peer", &peer],
     ] {
         assert!(run(bad).is_err(), "{bad:?} starts");

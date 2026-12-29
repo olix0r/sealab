@@ -36,8 +36,13 @@ pub fn load(path: &Path) -> Result<SecretKey, Error> {
         .into());
     }
     let mut text = String::new();
-    let no_key = |bytes| format!("the key file {name} holds no key: it has {bytes} bytes, and a key that this program makes has 64");
-    file.read_to_string(&mut text).map_err(|_| no_key(meta.len()))?;
+    let no_key = |bytes| {
+        format!(
+            "the key file {name} holds no key: it has {bytes} bytes, and a key that this program makes has 64"
+        )
+    };
+    file.read_to_string(&mut text)
+        .map_err(|_| no_key(meta.len()))?;
     text.trim().parse().map_err(|_| no_key(meta.len()).into())
 }
 
@@ -46,14 +51,20 @@ pub fn load(path: &Path) -> Result<SecretKey, Error> {
 /// key or no key file.
 fn make(path: &Path) -> Result<SecretKey, Error> {
     let name = path.display();
-    let file = path.file_name().ok_or(format!("the key file {name} has no file name"))?;
+    let file = path
+        .file_name()
+        .ok_or(format!("the key file {name} has no file name"))?;
     let pending = path.with_file_name(format!(".{}.pending", file.to_string_lossy()));
     let key = SecretKey::generate();
     let hex: String = key.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
     let made = (|| -> io::Result<()> {
         // A start that stopped leaves this name.
         let _ = std::fs::remove_file(&pending);
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&pending)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&pending)?;
         file.write_all(hex.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&pending, path)

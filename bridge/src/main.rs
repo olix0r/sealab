@@ -23,7 +23,9 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 /// as the reason of its close, goes through this before it goes to the log or
 /// to a caller.
 pub fn plain(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// One line of the log. The text can hold a text of the peer, and a line feed
@@ -80,8 +82,16 @@ With no link, a caller of --listen gets HTTP 503 with a sealab error, unavailabl
 #[derive(Debug)]
 pub enum Command {
     Help,
-    Key { key: PathBuf },
-    Run { key: PathBuf, peer: PublicKey, listen: Option<PathBuf>, connect: Option<PathBuf>, net: Net },
+    Key {
+        key: PathBuf,
+    },
+    Run {
+        key: PathBuf,
+        peer: PublicKey,
+        listen: Option<PathBuf>,
+        connect: Option<PathBuf>,
+        net: Net,
+    },
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Error> {
@@ -123,10 +133,19 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Error> {
     if listen.is_none() && connect.is_none() {
         return Err("at least one of --listen and --connect is required".into());
     }
-    if net.peer_addr.is_some_and(|p| p.is_ipv4() != net.addr.is_ipv4()) {
+    if net
+        .peer_addr
+        .is_some_and(|p| p.is_ipv4() != net.addr.is_ipv4())
+    {
         return Err("--peer-addr and --addr are not both IPv4 or both IPv6".into());
     }
-    Ok(Command::Run { key, peer, listen, connect, net })
+    Ok(Command::Run {
+        key,
+        peer,
+        listen,
+        connect,
+        net,
+    })
 }
 
 async fn run() -> Result<(), Error> {
@@ -138,10 +157,23 @@ async fn run() -> Result<(), Error> {
     match command {
         Command::Help => println!("{USAGE}"),
         Command::Key { key } => println!("{}", key::load(&key)?.public()),
-        Command::Run { key, peer, listen, connect, net } => {
+        Command::Run {
+            key,
+            peer,
+            listen,
+            connect,
+            net,
+        } => {
             let key = key::load(&key)?;
             log!("the public key is {}", key.public());
-            let bridge = Bridge::start(Config { key, peer, listen, connect, net }).await?;
+            let bridge = Bridge::start(Config {
+                key,
+                peer,
+                listen,
+                connect,
+                net,
+            })
+            .await?;
             let mut term = signal(SignalKind::terminate())?;
             tokio::select! {
                 _ = term.recv() => {}

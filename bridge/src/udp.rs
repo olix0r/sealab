@@ -24,7 +24,9 @@ use std::{
     task::{Context, Poll, ready},
 };
 
-use iroh::endpoint::transports::{CustomEndpoint, CustomSender, CustomTransport, RecvInfo, Transmit};
+use iroh::endpoint::transports::{
+    CustomEndpoint, CustomSender, CustomTransport, RecvInfo, Transmit,
+};
 use iroh_base::CustomAddr;
 use n0_watcher::Watchable;
 use tokio::{io::ReadBuf, net::UdpSocket};
@@ -67,7 +69,10 @@ impl Udp {
     pub fn bind(addr: SocketAddr) -> io::Result<Udp> {
         let socket = std::net::UdpSocket::bind(addr)?;
         socket.set_nonblocking(true)?;
-        Ok(Udp { socket: Arc::new(UdpSocket::from_std(socket)?), local: Watchable::default() })
+        Ok(Udp {
+            socket: Arc::new(UdpSocket::from_std(socket)?),
+            local: Watchable::default(),
+        })
     }
 
     pub fn port(&self) -> io::Result<u16> {
@@ -77,7 +82,10 @@ impl Udp {
 
 impl CustomTransport for Udp {
     fn bind(&self) -> io::Result<Box<dyn CustomEndpoint>> {
-        Ok(Box::new(Udp { socket: self.socket.clone(), local: self.local.clone() }))
+        Ok(Box::new(Udp {
+            socket: self.socket.clone(),
+            local: self.local.clone(),
+        }))
     }
 }
 
@@ -98,7 +106,9 @@ impl CustomEndpoint for Udp {
         metas: &mut [noq_udp::RecvMeta],
         recv_infos: &mut [RecvInfo],
     ) -> Poll<io::Result<usize>> {
-        let (Some(buf), Some(meta), Some(info)) = (bufs.first_mut(), metas.first_mut(), recv_infos.first_mut()) else {
+        let (Some(buf), Some(meta), Some(info)) =
+            (bufs.first_mut(), metas.first_mut(), recv_infos.first_mut())
+        else {
             return Poll::Ready(Ok(0));
         };
         let mut buf = ReadBuf::new(buf);
@@ -131,7 +141,10 @@ impl CustomSender for Sender {
         let Some(to) = socket_addr(dst) else {
             return Poll::Ready(Err(io::Error::other("no address of this transport")));
         };
-        let size = transmit.segment_size.unwrap_or(transmit.contents.len()).max(1);
+        let size = transmit
+            .segment_size
+            .unwrap_or(transmit.contents.len())
+            .max(1);
         for datagram in transmit.contents.chunks(size) {
             match self.0.try_send_to(datagram, to) {
                 Err(e) if e.kind() != io::ErrorKind::WouldBlock => return Poll::Ready(Err(e)),
