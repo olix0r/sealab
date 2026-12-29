@@ -3,7 +3,8 @@
 A bridge joins a realm of one host to a realm of another host, so that a task of one host calls a service of the other by a path, as it calls any service.
 It is the program `sealab-bridge`, which runs as a daemon of a realm on each host, and the two programs hold one link between them, over iroh.
 Each program holds a secret key and names the public key of the other: it admits and dials that key alone.
-It copies bytes between a unix socket and a stream of the link, and reads no HTTP.
+It copies bytes between a unix socket and a stream of the link.
+It reads HTTP only for a connection of `--serve` ("The protocol connect/v1").
 The host that lends decides what the other host reaches by the binds of the realm of its bridge, and by nothing else.
 
 The source is in `bridge/`, and `docs/reference/building.md`, "The bridge", says how to build it.
@@ -294,7 +295,7 @@ The listing states what the other host says that it holds, and nothing about tru
 ## What the holder of the peer key can do
 
 On the host that lends, the holder of the key of `us` calls each path that the realm `us` holds, as often as that realm's limits allow.
-The bridge checks no path: the realm is the wall.
+The bridge checks only the form of the path of a connection of `--serve`, and grants nothing by a path: the realm is the wall.
 So give that realm only what the other host may use, and never `/sys/realm` or `/sys/task` unless those are the lending.
 A path that the realm does not hold answers `not_found`.
 
@@ -316,9 +317,9 @@ To lend less, remove the realm and make it again with fewer binds.
 
 ```
 sealab-bridge key --key FILE
-sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--connect SOCKET]
-              [--port PORT] [--addr IP] [--peer-addr IP:PORT]
-              [--relay URL] [--lookup]
+sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--serve SOCKET]
+              [--connect SOCKET] [--port PORT] [--addr IP]
+              [--peer-addr IP:PORT] [--relay URL] [--lookup]
 ```
 
 - `--key FILE` names the secret key.
@@ -328,16 +329,19 @@ sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--connect SOCKET]
 - `--peer KEY` names the one public key that the program admits and dials.
 - `--listen SOCKET` listens on the unix socket and copies each connection to a new stream.
   The socket has mode 0666, which a served name needs (`docs/realm-contract.md`, "A call into a served name"), and the program makes it under another name and renames it into place.
-- `--connect SOCKET` copies each stream of the peer to a new connection of the unix socket.
+- `--serve SOCKET` takes the deliveries of `sealab.olix0r.net/connect/v1` ("The protocol connect/v1").
+- `--connect SOCKET` copies each stream of the peer's `--listen` to a new connection of the unix socket.
+  For a connection of the peer's `--serve`, it asks the Linker at the socket for the rest of the name ("The protocol connect/v1").
 - `--port PORT` and `--addr IP` name the local UDP socket.
   The default is a port that the system picks, on `0.0.0.0`.
 - `--peer-addr IP:PORT` names where the peer accepts.
   A peer with an IPv6 address needs an IPv6 `--addr`, such as `::`, because the program refuses a mix of the two.
 
-The program needs `--listen`, `--connect` or both.
-One process may listen and connect, and one link carries both directions.
-One link carries at least 256 calls at once in each direction, and 256 is the number of calls that the Linker lets into one served name at once.
-A call above the limit of the link waits, with no answer, until enough other calls end.
+The program needs at least one of `--listen`, `--serve` and `--connect`.
+One process may take all three, and one link carries both directions.
+One link carries at least 256 calls of `--listen` or connections of `--serve` at once in each direction, and 256 is the number of calls that the Linker lets into one served name at once.
+A call of `--listen` above the limit of the link waits, with no answer, until enough others end.
+A connection of `--serve` above the limit waits until enough others end or its Linker ends the delivery, which `connect/v1` has it do after 30 seconds.
 A program with `--peer-addr`, `--relay` or `--lookup` dials, and any program accepts its peer.
 When both programs dial, they hold two connections, and a new call goes to the newest connection that is open.
 
@@ -345,7 +349,8 @@ A link ends after 5 seconds with nothing from the peer, and each end sends a kee
 A program that dials waits 1 second after a link ends or a dial fails, and dials again.
 It doubles the wait each time, to at most 30 seconds, until a link stays up for 30 seconds.
 With no link, a caller of `--listen` gets at once an answer of HTTP with the status 503 and the sealab error `unavailable`, which states the reason.
-This is the one place where the program writes HTTP.
+This is the one place where `--listen` writes HTTP.
+With no link, a delivery of `--serve` gets the refusal `unavailable` with the reason.
 A call in flight fails when its link ends.
 
 The log has one line for a link that comes up, with its path, `direct` with the address or `relay` with the URL; one line for a link that goes down, with the reason; and one line for the first refused key.
@@ -353,6 +358,25 @@ After that line, the refused keys have at most one line each minute, which names
 It has no line for a call.
 A failure that repeats, such as a dial that fails, has one line until the failure changes.
 A line holds a space in place of each control character, so a reason that the peer gives starts no line of its own.
+
+### The protocol connect/v1
+
+No Linker of this version of sealab speaks `sealab.olix0r.net/connect/v1`, so no join of two hosts uses `--serve` yet.
+
+On the host that borrows, `--serve SOCKET` makes the program a server of the protocol.
+It binds the socket, of the type `SOCK_SEQPACKET`, with mode 0666, and takes one delivery for each connection of a client.
+It sends the rest of the name, the caller, the trace and the client's bytes to the peer, and answers with what the peer answers.
+
+On the host that lends, `--connect SOCKET` also takes these connections.
+The program asks the Linker at the socket for the rest of the name, so the lending realm binds each service with no prefix for the peer: `/cider`, not `/apple/cider`.
+The ask carries the trace, and the caller of the other host in `Sealab-Caller-Label`, which grants nothing.
+For an empty rest, and for a rest that names a set, the program reads the set from `/sys/service` of its realm and answers `GET /` with it.
+A realm that does not hold `/sys/service` gives no set.
+
+The link carries one stream for each connection.
+With `--listen`, a stream holds the bytes of the connection and nothing else.
+With `--serve`, the stream starts with the byte 1, then the rest, the caller, the trace and the bytes that the Linker had read, and the peer's answer comes before the server's bytes.
+The peer tells the two apart by that first byte, which starts no request of HTTP.
 
 ### What leaves the host
 
