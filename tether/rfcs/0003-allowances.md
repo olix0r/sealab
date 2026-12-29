@@ -57,14 +57,15 @@ ports  = port [ "-" port ]
 Nothing looks at what they carry.
 
 **`tls`** is TCP whose first bytes are a TLS ClientHello.
-To a name, the ClientHello must state that name, and must not have the extension `encrypted_client_hello`. To a place, any server name or none passes.
+To a name, the plain server name of the ClientHello must be that name, with or without the extension `encrypted_client_hello`. To a place, any server name or none passes.
 - A connection that starts with anything else is refused: plain HTTP, SSH, a protocol of the task's own.
 - rasta checks the ClientHello and no more. It does not check the server's certificate; the program in the task does that. It does not check what follows the hello, so a program and a server that work together can pretend. `tls` stops a plain protocol and a wrong name; it does not stop a program that means to deceive.
 - The language has no word for a protocol above TLS. "HTTPS" is `tls` to port 443.
 
 **A name** is that name alone, and `*.example.org` is each name below `example.org` at any depth, and not `example.org` itself.
-- An allowance to a name holds this: the connection ends at an address that the host's nameserver gave for that name. For `tls`, the ClientHello also states the name and hides no second one.
+- An allowance to a name holds this: the connection ends at an address that the host's nameserver gave for that name. For `tls`, the connection also starts with a ClientHello whose plain server name is that name.
 - It does not hold which site behind a shared address answers. RFC 0002, "Names", says why.
+  An address that serves many names lets a client reach them by other means, such as the HTTP header `Host`, and no rule sees that.
 - An allowance by name trusts the owner of the name's zone, who can point the name at any public address.
 - The stated name counts. A name on its chain of CNAMEs needs no allowance and gets none. A redirect to another name needs an allowance of its own.
 

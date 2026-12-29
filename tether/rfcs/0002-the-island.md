@@ -96,10 +96,10 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 - Types A and AAAA pass. Every other type gets an empty answer. That takes from an honest client the configuration of Encrypted Client Hello and the hint of HTTP/3 that DNS gives.
 - `tls` to a name: the server name of the ClientHello must match the allowance. The opener connects to an address that it resolved itself for that name, never to an address that only the task chose.
 - `tcp` or `udp` to a name: the task's address must be in the name map for a matching name.
-- `tls` to a name refuses a hello with the extension of Encrypted Client Hello, also when its server name matches: the server can act on a name that the gate cannot read. `tls` to a place does not look at it.
+- `tls` to a name judges a hello with the extension of Encrypted Client Hello by its plain server name. The server can act on a name that the gate cannot read.
 - The gate does not look at a second hello after a HelloRetryRequest. The connection still ends at an address of the allowed name.
-- **What an allowance by name holds:** the connection ends at a public address that the host's nameserver gave for that name, on that port, and for `tls` its first ClientHello names it and hides no second name.
-- **What it does not hold:** which site behind a shared address answers. A request inside TLS can name another site of the same provider. Only opened TLS closes that, and RFC 0001 excludes it.
+- **What an allowance by name holds:** the connection ends at a public address that the host's nameserver gave for that name, on that port, and for `tls` the plain server name of its first ClientHello is that name.
+- **What it does not hold:** which site behind a shared address answers. An address that serves many names lets a client reach them by other means, such as the HTTP header `Host`, and no rule sees that. Only opened TLS closes that, and RFC 0001 excludes it.
 
 ## UDP
 

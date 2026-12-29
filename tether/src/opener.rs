@@ -712,13 +712,10 @@ impl Opener {
                     _ => Why::NoHello,
                 };
                 let said = match &hello {
-                    Some(Hello::Name(name) | Hello::Encrypted(Some(name))) => Some(name),
+                    Some(Hello::Name(name)) => Some(name),
                     _ => None,
                 };
-                let is_tls = matches!(
-                    hello,
-                    Some(Hello::Name(_) | Hello::NoName | Hello::Encrypted(_))
-                );
+                let is_tls = matches!(hello, Some(Hello::Name(_) | Hello::NoName));
                 fields.push(("proto", if is_tls { "tls" } else { "tcp" }.into()));
                 fields.push(("addr", asked.to_string().into()));
                 fields.push(("port", port.into()));
@@ -2917,30 +2914,6 @@ pub mod tests {
         assert_eq!(
             (&refused["why"], &refused["name"], &refused["proto"]),
             (&"name-mismatch".into(), &"other.test".into(), &"tls".into())
-        );
-        // An encrypted hello: refused with no alert, and the fact holds the
-        // name that stands in the open.
-        bench.send(Up::Tcp {
-            id: 5,
-            addr: "93.184.216.34".parse().unwrap(),
-            port: 443,
-        });
-        assert_eq!(bench.recv(), Down::NeedHello { id: 5 });
-        bench.send(Up::Hello {
-            id: 5,
-            hello: Hello::Encrypted(Some(name("ok.test"))),
-        });
-        assert_eq!(
-            bench.recv(),
-            Down::Refuse {
-                id: 5,
-                alert: false
-            }
-        );
-        let refused = bench.facts_of("refuse", 3).pop().unwrap();
-        assert_eq!(
-            (&refused["why"], &refused["name"], &refused["proto"]),
-            (&"encrypted-hello".into(), &"ok.test".into(), &"tls".into())
         );
         // A port that no allowance names needs no hello.
         bench.send(Up::Tcp {

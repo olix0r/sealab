@@ -185,7 +185,6 @@ fn look(stream: &TcpStream) -> (Hello, u32) {
             match hello::find(&buf[..len]) {
                 Found::Name(name) => return (Hello::Name(name), looks),
                 Found::NoName => return (Hello::NoName, looks),
-                Found::Encrypted(name) => return (Hello::Encrypted(name), looks),
                 Found::NotHello => return (Hello::Absent, looks),
                 Found::More if len == buf.len() => return (Hello::Absent, looks),
                 Found::More => {}
@@ -959,48 +958,42 @@ mod tests {
         drop(writer.join().unwrap());
     }
 
-    #[test]
-    fn a_rule_by_name_refuses_an_encrypted_hello() {
+    /// The verdict of `set` on an `ech_hello` to the address of `a.ex.test`,
+    /// as the gate reads it.
+    fn of_ech(set: &str, named: Option<&str>) -> crate::decide::Verdict {
         use crate::allow::Set;
-        use crate::decide::{decide, tests::Model, Opening, Transport, Verdict};
+        use crate::decide::{decide, tests::Model, Opening, Transport};
         let opening = Opening {
             transport: Transport::Tcp,
             addr: "1.1.1.1".parse().unwrap(),
             port: 443,
         };
-        for named in [Some("a.ex.test"), None] {
-            let (mut task, accepted) = pair();
-            task.write_all(&crate::hello::tests::ech_hello(named))
-                .unwrap();
-            let found = read_hello(&accepted);
-            let says =
-                |set: &str| decide(&Set::parse(set).unwrap(), &opening, Some(&found), &Model);
-            for set in ["out tls to a.ex.test:443", "out tls to *.ex.test:443"] {
-                let verdict = says(set);
-                assert!(
-                    matches!(verdict, Verdict::Refuse(why) if why.text() == "encrypted-hello"),
-                    "{set} {named:?}: {verdict:?}"
-                );
-            }
-            // `tcp` to a name checks the address alone, also beside the `tls` rule.
-            for set in [
-                "out tcp to a.ex.test:443",
-                "out tls to a.ex.test:443; out tcp to a.ex.test:443",
-            ] {
-                let verdict = says(set);
-                assert!(
-                    matches!(verdict, Verdict::Open { .. }),
-                    "{set} {named:?}: {verdict:?}"
-                );
-            }
-            // A rule that states no name does not look at it.
-            for set in ["out tls to public:443", "out tls to 1.1.1.0/24:443"] {
-                let verdict = says(set);
-                assert!(
-                    matches!(&verdict, Verdict::Open { name, .. }
-                        if name.as_ref().map(|n| n.as_str()) == named),
-                    "{set} {named:?}: {verdict:?}"
-                );
+        let (mut task, accepted) = pair();
+        task.write_all(&crate::hello::tests::ech_hello(named))
+            .unwrap();
+        let found = read_hello(&accepted);
+        decide(&Set::parse(set).unwrap(), &opening, Some(&found), &Model)
+    }
+
+    #[test]
+    fn a_rule_by_name_takes_a_hello_with_ech_by_its_plain_name() {
+        use crate::decide::Verdict;
+        for set in ["out tls to a.ex.test:443", "out tls to *.ex.test:443"] {
+            let verdict = of_ech(set, Some("a.ex.test"));
+            assert!(
+                matches!(&verdict, Verdict::Open { tls: true, name: Some(name), .. }
+                    if name.as_str() == "a.ex.test"),
+                "{set}: {verdict:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_by_name_refuses_a_hello_with_ech_for_another_name() {
+        use crate::decide::{Verdict, Why};
+        for set in ["out tls to a.ex.test:443", "out tls to *.ex.test:443"] {
+            for (named, why) in [(Some("c.test"), Why::NameMismatch), (None, Why::NoName)] {
+                assert_eq!(of_ech(set, named), Verdict::Refuse(why), "{set} {named:?}");
             }
         }
     }

@@ -111,7 +111,7 @@ Allowances add up. Put a semicolon between them in one `--allow`, or give `--all
 
 | Allowance | What it permits |
 |---|---|
-| `out tls to example.com:443` | TLS to that name on port 443, and the lookup of the name. The connection must start with a TLS hello that names `example.com` and has no `encrypted_client_hello`. |
+| `out tls to example.com:443` | TLS to that name on port 443, and the lookup of the name. The connection goes to an address from that lookup, and must start with a TLS hello whose plain server name (SNI) is `example.com`. |
 | `out tls to *.example.com:443` | The same for each name below `example.com`. |
 | `out tls to public:443` | TLS to any public address on port 443, and the lookup of any name. Plain HTTP on that port is refused. |
 | `out tcp to 10.0.0.0/8:5432` | TCP to each address of the prefix, on that port. sealab-tether does not look at the bytes. |
@@ -122,7 +122,9 @@ Allowances add up. Put a semicolon between them in one `--allow`, or give `--all
 
 - **Where** is `public`, `host`, or a prefix such as `192.168.0.0/16` or `[fd00::]/8`. After `to`, it can also be a name, such as `example.com` or `*.example.com`. A peer after `from` has no name.
 - `public` is every address except the private, loopback and other special ranges, which `sealab-tether ranges` prints. Only a prefix reaches a private address, and only `host` reaches your own machine.
-- A `tls` allowance to a name refuses a TLS hello with the extension `encrypted_client_hello` (ECH): it can hold a second name, which sealab-tether cannot read and the server can act on. A browser sends the extension also when it does not use it, and nobody can tell the two apart. So such a browser needs the extension turned off, or an allowance that does not look at the name: `out tls to public:443`, or `out tcp to example.com:443`, which checks the address alone.
+- A `tls` allowance to a name checks that the connection goes to an address from the lookup of the name, that it starts with a TLS hello, and that the plain server name (SNI) of the hello is the name.
+  A hello with the extension `encrypted_client_hello` (ECH) passes by its plain server name.
+  An address that serves many names lets a client reach them by other means, such as the HTTP header `Host`, and no rule of sealab-tether sees that.
 - **Ports** are one port or a range, such as `8000-8999`. The port is always written.
 - An `in` allowance claims its port of your machine for one container. A second container that claims the same port does not start.
 - sealab-tether binds a claimed port on every address of your machine, so another machine on your network sees that the port is open. Only a peer that the allowance names reaches the container; sealab-tether resets each other peer before it reads a byte. A firewall of your machine applies as it does to any program.

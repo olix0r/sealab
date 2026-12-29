@@ -10,6 +10,29 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: a `tls` rule to a name takes a hello with ECH
+
+### New
+
+Changed: a `tls` rule to a name, such as `out tls to example.com:443`, takes a TLS hello with the extension `encrypted_client_hello` (ECH), and judges it by its plain server name.
+No refusal has the reason `encrypted-hello`.
+A client that sends the extension, such as `agy`, now passes such a rule.
+Such a rule checks that the connection goes to an address that `sealab-tether` returned for the name, that it starts with a TLS hello, and that the plain server name of the hello is that name.
+An address that serves many names lets a client reach them by other means, such as the HTTP `Host` header, and no rule of `sealab-tether` sees that.
+
+The realm `svc/NAME-login` of the Nix fragment `antigravity` has the rule `out tls to oauth2.googleapis.com:443` again, in place of the `tcp` rule of the entry before.
+
+### Do
+
+Install the `sealab-tether` of this version.
+A task that starts after that has the new rule, and a task that runs keeps the old one.
+A switch keeps a tether of the root that is there, so a host that switched to a version with the `tcp` rule keeps it, and one from v0.1.0-rc.1 to v0.1.0-rc.4 keeps `tls`: with this `sealab-tether`, both rules let the login renew.
+To hold the narrower rule, stop the daemon `renew` with `sealab daemon stop --realm svc/NAME-login renew`, run `sealab realm bind "--tether=/net/NAME-login=out tls to oauth2.googleapis.com:443"`, and start it again with `sealab daemon start --realm svc/NAME-login renew`.
+
+### Going back
+
+An older `sealab-tether` refuses a hello with ECH at a `tls` rule to a name.
+
 ## 2026-12-29: the login of the Nix fragment `antigravity` renews again
 
 ### New

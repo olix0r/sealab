@@ -342,11 +342,6 @@ impl Up {
                     }
                     Hello::NoName => out.push(1),
                     Hello::Absent => out.push(2),
-                    Hello::Encrypted(None) => out.push(3),
-                    Hello::Encrypted(Some(name)) => {
-                        out.push(4);
-                        put_name(&mut out, name);
-                    }
                 }
             }
             Up::Sock { id } => {
@@ -413,8 +408,6 @@ impl Up {
                     0 => Hello::Name(r.name()?),
                     1 => Hello::NoName,
                     2 => Hello::Absent,
-                    3 => Hello::Encrypted(None),
-                    4 => Hello::Encrypted(Some(r.name()?)),
                     _ => return Err(BadRecord),
                 },
             },
@@ -821,14 +814,6 @@ mod tests {
             Up::Hello {
                 id: 4,
                 hello: Hello::Absent,
-            },
-            Up::Hello {
-                id: 4,
-                hello: Hello::Encrypted(None),
-            },
-            Up::Hello {
-                id: 4,
-                hello: Hello::Encrypted(Some(name("api.example.com"))),
             },
             Up::Sock { id: 5 },
             Up::Ask {
