@@ -137,6 +137,29 @@ func (l *Linker) makeCallDir(c *child) error {
 	return os.Chmod(dir, realmDirMode)
 }
 
+// checkTelemetryCalls reads the description of the host's read service, again
+// until it answers or ctx ends, and warns when it has no endpoint Calls. A
+// telemetry service counts a call on a connection from the version that has
+// that endpoint.
+func (l *Linker) checkTelemetryCalls(ctx context.Context) {
+	for pause := l.retryFirst; ; pause = nextPause(pause, l.retryMax) {
+		fetchCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
+		got := l.root.fetchDescription(fetchCtx, host.TelemetryReadName)
+		cancel()
+		var d describedService
+		if got.failure == "" && json.Unmarshal(got.body, &d) == nil {
+			if !slices.ContainsFunc(d.Endpoints, func(e describedEndpoint) bool { return e.Name == "Calls" }) {
+				l.log.Warn("the telemetry service lacks an endpoint: the calls of a server that reads the first line count nothing until the telemetry service is of this version",
+					slog.String("service", host.TelemetryReadName), slog.String("endpoint", "Calls"))
+			}
+			return
+		}
+		if !sleepIn(ctx, pause) {
+			return
+		}
+	}
+}
+
 // taskCalls is the Linker's part in the calls of one task.
 type taskCalls struct {
 	l    *Linker

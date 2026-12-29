@@ -10,11 +10,11 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The Linker sends the read service nothing (a request that speaks as the
+// The Linker sends the read service no span (a request that speaks as the
 // system is the Linker's): a host that has it and not the
 // intake gets no span, and a host that has both sends the spans to the intake
 // alone.
-func TestTheLinkerSendsNothingToTheReadService(t *testing.T) {
+func TestTheLinkerSendsNoSpanToTheReadService(t *testing.T) {
 	got := make(chan sent, 16)
 	fromLinker := make(chan string, 16)
 	readStandIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

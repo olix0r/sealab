@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: an older telemetry service counts no call of a server that reads the first line
+
+### New
+
+The Linker with calls on logs a warning when the read service at `/telemetry/read` has no endpoint `Calls`.
+It reads that once, at its start or when the service first answers.
+
+### Do
+
+Build and restart the telemetry service with this version.
+With an older one and calls on, no `Usage` counts a call of a server that reads the first line, and no view lists it among the calls of its service.
+On a host where you installed the telemetry service by hand, build its image and restart `sealab-svc-sealab.telemetry.write` (`docs/reference/telemetry.md`, "The image and the unit").
+
 ## 2026-12-28: the bytes of `task run` pass no Linker
 
 ### New

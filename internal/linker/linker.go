@@ -434,6 +434,10 @@ type Linker struct {
 	cascadeCtx    context.Context
 	cancelCascade context.CancelFunc
 	cascade       sync.WaitGroup
+	// probe counts the goroutine of checkTelemetryCalls, which Close ends
+	// with the watch. It is not in cascade: it lasts as long as the host has
+	// no read service that answers.
+	probe sync.WaitGroup
 
 	mu     sync.Mutex
 	closed bool
@@ -867,6 +871,9 @@ func New(cfg Config) (*Linker, error) {
 		go l.watch(ctx)
 	}
 	l.superviseDaemons()
+	if cfg.Calls {
+		l.probe.Go(func() { l.checkTelemetryCalls(ctx) })
+	}
 	return l, nil
 }
 
@@ -1050,6 +1057,7 @@ func (l *Linker) Close() error {
 
 	l.stopWatch()
 	<-l.watched
+	l.probe.Wait()
 	l.cancelCascade()
 	l.cascade.Wait()
 	for _, c := range all {

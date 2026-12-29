@@ -1650,7 +1650,7 @@ These rules are for each request that the Linker reads: it reads none of a conne
    Whether an endpoint takes a path below its own is the server's to say ("What a service does").
 
 No realm holds a service of the Runner, the host's socket included: the Linker alone calls them, for its own work.
-No service of the host has a service name that starts with `sealab`, in any case, whatever the host's directory of services holds, but two: `sealab.telemetry.write`, the telemetry service, which a program of the host serves and which the Linker finds by that service name, and `sealab.telemetry.read`, its read half, to which the Linker sends nothing.
+No service of the host has a service name that starts with `sealab`, in any case, whatever the host's directory of services holds, but two: `sealab.telemetry.write`, the telemetry service, which a program of the host serves and which the Linker finds by that service name, and `sealab.telemetry.read`, its read half, to which the Linker sends no span.
 The root holds those two at `/telemetry/write` and `/telemetry/read`, and a service of the host with the name `sys` or `telemetry` is no service of the root ("The system's paths").
 
 Rules 1 to 4 do not depend on which services exist.
