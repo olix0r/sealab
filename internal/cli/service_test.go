@@ -18,6 +18,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 	out := h.must(t, "service", "list")
 	want := "SERVICE          PROTOCOL                      ENDPOINTS\n" +
 		"/sys/realm       sealab.olix0r.net/realm/v1    New, List, Show, Explain, Bind, Remove\n" +
+		"/sys/service     sealab.olix0r.net/service/v1  List, Describe\n" +
 		"/sys/task        sealab.olix0r.net/task/v1     Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n" +
 		"/sys/version     sealab.olix0r.net/version/v1  Get\n" +
 		"/sys/volume      sealab.olix0r.net/volume/v1   New, List, Show, Remove\n" +
@@ -26,7 +27,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 		t.Errorf("service list on the host:\n%s\nwant:\n%s", out, want)
 	}
 	var root struct{ Services []struct{ Service string } }
-	if json.Unmarshal([]byte(h.must(t, "service", "list", "--json")), &root) != nil || len(root.Services) != 5 {
+	if json.Unmarshal([]byte(h.must(t, "service", "list", "--json")), &root) != nil || len(root.Services) != 6 {
 		t.Errorf("service list --json is not GET /")
 	}
 
@@ -54,7 +55,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 
 	code, out, errb := h.sealab("service", "describe", "team.nosuch")
 	wantRefusal(t, "describe of no service", code, out, errb, 1,
-		"not_found: the host holds no service team.nosuch; it holds /sys/realm, /sys/task, /sys/version, /sys/volume, /team.anthropic", "")
+		"not_found: the host holds no service team.nosuch; it holds /sys/realm, /sys/service, /sys/task, /sys/version, /sys/volume, /team.anthropic", "")
 	code, out, errb = h.sealab("service", "call", "team.anthropic/Nope")
 	wantRefusal(t, "call of no endpoint", code, out, errb, 1,
 		"not_found: team.anthropic has no endpoint Nope; its endpoints are Ask", "")

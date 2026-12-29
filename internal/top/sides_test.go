@@ -3,6 +3,7 @@ package top
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -56,6 +57,10 @@ func (oneService) Lookup(name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"service":"anthropic","protocol":"a/v1","endpoints":[]}`)
 	})
+}
+
+func (oneService) Delivery(context.Context, string) (net.Conn, error) {
+	return nil, errors.New("the service takes no delivery")
 }
 
 // realLinker is a Linker with its root on a socket, and its realm directory.

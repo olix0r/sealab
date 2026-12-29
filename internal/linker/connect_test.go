@@ -1,0 +1,834 @@
+package linker
+
+// The tests of sealab.olix0r.net/connect/v1 on a realm's socket, as
+// docs/reference/connect.md states it. The stand-ins here are a client that
+// writes the ask byte for byte, and a server that takes the delivery on a
+// SOCK_SEQPACKET socket. They read the layout of the page, and use no code of
+// the Linker's side.
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
+)
+
+// delivery is what a server got of one delivery: the CONNECT, the client's
+// connection, and the delivery itself, for the answer.
+type delivery struct {
+	id                        []byte
+	trace                     string
+	speaker                   byte
+	caller, name, rest, label string
+	early                     string
+	client                    net.Conn
+	conn                      *net.UnixConn
+	size                      int
+}
+
+// accept answers ACCEPT with the wire byte and the task id.
+func (d *delivery) accept(t *testing.T, wire byte, task string) {
+	t.Helper()
+	d.send(t, append([]byte{2, wire, 0, byte(len(task))}, task...))
+}
+
+func (d *delivery) refuse(t *testing.T, code, message string) {
+	t.Helper()
+	b := binary.BigEndian.AppendUint16([]byte{3}, uint16(len(code)))
+	b = append(b, code...)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(message)))
+	d.send(t, append(b, message...))
+}
+
+func (d *delivery) send(t *testing.T, b []byte) {
+	t.Helper()
+	if _, err := d.conn.Write(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// switched reads SWITCHED and then the end of the delivery.
+func (d *delivery) switched(t *testing.T) {
+	t.Helper()
+	d.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	b := make([]byte, 16)
+	n, err := d.conn.Read(b)
+	if err != nil || n != 1 || b[0] != 4 {
+		t.Fatalf("after ACCEPT the delivery gives %x, %v; want SWITCHED", b[:n], err)
+	}
+}
+
+// takeDelivery reads one delivery from conn.
+func takeDelivery(conn *net.UnixConn) (*delivery, error) {
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	b, oob := make([]byte, 12000), make([]byte, 64)
+	n, oobn, _, _, err := conn.ReadMsgUnix(b, oob)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetReadDeadline(time.Time{})
+	msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
+	if err != nil || len(msgs) != 1 {
+		return nil, fmt.Errorf("%d control messages, %v", len(msgs), err)
+	}
+	fds, err := unix.ParseUnixRights(&msgs[0])
+	if err != nil || len(fds) != 1 {
+		return nil, fmt.Errorf("%d descriptors, %v", len(fds), err)
+	}
+	f := os.NewFile(uintptr(fds[0]), "client")
+	defer f.Close()
+	client, err := net.FileConn(f)
+	if err != nil {
+		return nil, err
+	}
+	if n < 72+1+2 || b[0] != 1 {
+		return nil, fmt.Errorf("%x is no CONNECT", b[:n])
+	}
+	d := &delivery{id: append([]byte(nil), b[1:17]...), trace: string(b[17:72]), speaker: b[72], client: client, conn: conn, size: n}
+	at := 73
+	for _, s := range []*string{&d.caller, &d.name, &d.rest, &d.label, &d.early} {
+		if at+2 > n {
+			return nil, errors.New("the CONNECT is cut")
+		}
+		l := int(binary.BigEndian.Uint16(b[at:]))
+		if at += 2; at+l > n {
+			return nil, errors.New("the CONNECT is cut")
+		}
+		*s, at = string(b[at:at+l]), at+l
+	}
+	if at != n {
+		return nil, fmt.Errorf("%d bytes follow the CONNECT", n-at)
+	}
+	return d, nil
+}
+
+// serveDeliveries takes each delivery of ln and gives it to the channel.
+func serveDeliveries(t *testing.T, ln *net.UnixListener) <-chan *delivery {
+	t.Helper()
+	out := make(chan *delivery, 16)
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.AcceptUnix()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { conn.Close() })
+			d, err := takeDelivery(conn)
+			if err != nil {
+				t.Errorf("a delivery: %v", err)
+				continue
+			}
+			t.Cleanup(func() { d.client.Close() })
+			out <- d
+		}
+	}()
+	return out
+}
+
+// listenPacket binds a seqpacket socket of mode 0666 at path.
+func listenPacket(t *testing.T, path string) *net.UnixListener {
+	t.Helper()
+	os.Remove(path)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	return ln
+}
+
+// deliveries binds NAME.sock of the daemon's task as a server of connect/v1.
+func (f *serveFixture) deliveries(t *testing.T, daemon, name string) <-chan *delivery {
+	t.Helper()
+	return serveDeliveries(t, listenPacket(t, filepath.Join(f.serveDir(t, daemon), name+".sock")))
+}
+
+func nextDelivery(t *testing.T, c <-chan *delivery) *delivery {
+	t.Helper()
+	select {
+	case d := <-c:
+		return d
+	case <-time.After(5 * time.Second):
+		t.Fatal("no delivery")
+		return nil
+	}
+}
+
+// askConn is one ask on its connection, before or after its answer.
+type askConn struct {
+	conn net.Conn
+	br   *bufio.Reader
+}
+
+// sendAsk connects to socket and writes head, with no wait for an answer. A
+// head that does not end in a blank line gets the lines of an ask.
+func sendAsk(t *testing.T, socket, head string) *askConn {
+	t.Helper()
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(conn, head); err != nil {
+		t.Fatal(err)
+	}
+	return &askConn{conn, bufio.NewReader(conn)}
+}
+
+// askHead is the head of an ask of path, with more header lines.
+func askHead(path string, more ...string) string {
+	h := "GET " + path + " HTTP/1.1\r\nHost: sealab\r\nConnection: Upgrade\r\nUpgrade: sealab-connect/1\r\n"
+	for _, line := range more {
+		h += line + "\r\n"
+	}
+	return h + "\r\n"
+}
+
+func (a *askConn) response(t *testing.T) *http.Response {
+	t.Helper()
+	resp, err := http.ReadResponse(a.br, &http.Request{Method: "GET"})
+	if err != nil {
+		t.Fatalf("no answer to the ask: %v", err)
+	}
+	return resp
+}
+
+// refusal reads a refusal, checks its form, and returns its status and code
+// with the message.
+func (a *askConn) refusal(t *testing.T) (int, string, string) {
+	t.Helper()
+	resp := a.response(t)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e service.Error
+	if err := json.Unmarshal(body, &e); err != nil || e.Code == "" {
+		t.Fatalf("answer %d %q is no refusal: %v", resp.StatusCode, body, err)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type %q", got)
+	}
+	if resp.ContentLength != int64(len(body)) {
+		t.Errorf("Content-Length %d of %d bytes", resp.ContentLength, len(body))
+	}
+	if !resp.Close {
+		t.Error("the refusal does not say Connection: close")
+	}
+	if _, err := a.br.ReadByte(); err != io.EOF {
+		t.Errorf("the Linker did not close the connection: %v", err)
+	}
+	return resp.StatusCode, e.Code, e.Message
+}
+
+func (a *askConn) wantRefusal(t *testing.T, status int, code string) string {
+	t.Helper()
+	gotStatus, gotCode, message := a.refusal(t)
+	if gotStatus != status || gotCode != code {
+		t.Fatalf("refusal %d %s %q, want %d %s", gotStatus, gotCode, message, status, code)
+	}
+	return message
+}
+
+// wantSwitch reads the 101 and checks Sealab-Wire and Task-Id.
+func (a *askConn) wantSwitch(t *testing.T, wire, task string) {
+	t.Helper()
+	resp := a.response(t)
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("answer %d %s, want 101", resp.StatusCode, body)
+	}
+	for header, want := range map[string]string{"Connection": "Upgrade", "Upgrade": "sealab-connect/1", "Sealab-Wire": wire, "Task-Id": task} {
+		if got := resp.Header.Get(header); got != want {
+			t.Errorf("%s: %q, want %q", header, got, want)
+		}
+	}
+}
+
+// connectFixture is wired of the serving fixture with the daemon's inbox as a server of
+// connect/v1.
+func connectFixture(t *testing.T) (f *serveFixture, got <-chan *delivery, inA, inB, inC string) {
+	t.Helper()
+	f = newServeFixture(t)
+	inA, inB, inC = f.wired(t)
+	return f, f.deliveries(t, f.daemon, "inbox"), inA, inB, inC
+}
+
+const askTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+// The ask becomes one CONNECT with the fields of the page, the server gets the
+// client's connection, and the client gets the 101 and then the server's
+// bytes. The Linker keeps no copy of the connection: the client reads the end
+// when the server closes.
+func TestAnAskGivesTheServerTheClientsConnection(t *testing.T) {
+	f, got, inA, inB, _ := connectFixture(t)
+	a := sendAsk(t, socketOf(f.dir, inB), askHead("/inbox/x/y", "Traceparent: "+askTrace, "Sealab-Caller-Label: on the far host"))
+	d := nextDelivery(t, got)
+	if d.speaker != 0 || len(d.id) != 16 || d.name != "inbox" || d.rest != "/x/y" || d.label != "on the far host" || d.early != "" {
+		t.Errorf("CONNECT %+v", d)
+	}
+	if want := "/" + inB; d.caller != want {
+		t.Errorf("caller %q, want %q: the path below the realm of the server", d.caller, want)
+	}
+	if !regexp.MustCompile(`^00-4bf92f3577b34da6a3ce929d0e0e4736-[0-9a-f]{16}-01$`).MatchString(d.trace) || strings.Contains(d.trace, "00f067aa0ba902b7") {
+		t.Errorf("trace %q, want the trace of the ask with a span of the Linker's", d.trace)
+	}
+	// Nothing reaches the client before SWITCHED but the 101.
+	d.accept(t, 1, "")
+	a.wantSwitch(t, "h2c", "")
+	d.switched(t)
+	d.client.Write([]byte("from the server"))
+	b := make([]byte, 15)
+	if _, err := io.ReadFull(a.br, b); err != nil || string(b) != "from the server" {
+		t.Fatalf("the client reads %q, %v", b, err)
+	}
+	a.conn.Write([]byte("from the client"))
+	if _, err := io.ReadFull(d.client, b); err != nil || string(b) != "from the client" {
+		t.Fatalf("the server reads %q, %v", b, err)
+	}
+	d.client.Close()
+	if _, err := a.br.ReadByte(); err != io.EOF {
+		t.Fatalf("the client reads %v after the server closed: the Linker holds the connection", err)
+	}
+	// Another realm of another depth gets another path, and a new id.
+	sendAsk(t, socketOf(f.dir, inA), askHead("/bot"))
+	other := nextDelivery(t, got)
+	if other.caller != "/"+inA || other.name != "inbox" || other.rest != "" || string(other.id) == string(d.id) {
+		t.Errorf("CONNECT %+v", other)
+	}
+}
+
+// The bytes that the Linker read after the head go to the server as early.
+func TestTheBytesAfterTheHeadAreEarly(t *testing.T) {
+	f, got, _, inB, _ := connectFixture(t)
+	a := sendAsk(t, socketOf(f.dir, inB), askHead("/inbox")+"PRI early")
+	d := nextDelivery(t, got)
+	if d.early != "PRI early" {
+		t.Fatalf("early %q", d.early)
+	}
+	d.accept(t, 2, "")
+	a.wantSwitch(t, "http/1.1", "")
+}
+
+// Each request that is no ask by a rule of "The ask" gets 400
+// invalid_argument, and no server gets a delivery.
+func TestAnAskThatBreaksARuleIsRefused(t *testing.T) {
+	f, got, _, inB, _ := connectFixture(t)
+	long := strings.Repeat("a/", 512)
+	head := func(first string, lines ...string) string {
+		return first + "\r\nHost: sealab\r\n" + strings.Join(lines, "\r\n") + "\r\n\r\n"
+	}
+	up, conn := "Upgrade: sealab-connect/1", "Connection: Upgrade"
+	for what, request := range map[string]string{
+		"POST":                        head("POST /inbox HTTP/1.1", up, conn),
+		"a body":                      head("GET /inbox HTTP/1.1", up, conn, "Content-Length: 2") + "{}",
+		"chunks":                      head("GET /inbox HTTP/1.1", up, conn, "Transfer-Encoding: chunked") + "0\r\n\r\n",
+		"a query":                     askHead("/inbox?a=1"),
+		"an empty query":              askHead("/inbox?"),
+		"a percent":                   askHead("/inbox/%41"),
+		"an empty part":               askHead("/inbox//x"),
+		"a dot part":                  askHead("/inbox/./x"),
+		"two dots":                    askHead("/inbox/../x"),
+		"a path above its bound":      askHead("/inbox/" + long + "x"),
+		"no Connection":               head("GET /inbox HTTP/1.1", up),
+		"another Upgrade with it":     head("GET /inbox HTTP/1.1", up, conn, "Upgrade: h2c"),
+		"a label of two lines":        askHead("/inbox", "Sealab-Caller-Label: a", "Sealab-Caller-Label: b"),
+		"a label that is not ASCII":   askHead("/inbox", "Sealab-Caller-Label: caf\u00e9"),
+		"a label above its bound":     askHead("/inbox", "Sealab-Caller-Label: "+strings.Repeat("a", 1025)),
+		"a head above its bound":      askHead("/inbox", "X: "+strings.Repeat("a", 8<<10)),
+		"a set of names with no rest": askHead("/"),
+	} {
+		t.Run(what, func(t *testing.T) {
+			sendAsk(t, socketOf(f.dir, inB), request).wantRefusal(t, 400, "invalid_argument")
+		})
+	}
+	select {
+	case d := <-got:
+		t.Fatalf("a delivery of a refused ask: %+v", d)
+	default:
+	}
+}
+
+// A name that leads to no server is refused by where it leads.
+func TestAnAskOfNoServerIsRefused(t *testing.T) {
+	f := newServeFixture(t)
+	inA, inB, _ := f.wired(t)
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a","bind":{"/set/one":"/`+serviceA+`"}}`)
+	for what, c := range map[string]struct {
+		socket, path string
+		status       int
+		code         string
+	}{
+		"a name that is not held": {inB, "/nothing", 404, "not_found"},
+		"a set":                   {inA, "/set", 404, "not_found"},
+		"a set of the system's":   {inB, "/sys", 404, "not_found"},
+		// The daemon bound no socket for the name.
+		"a name that nothing serves": {inA, "/bot", 503, "unavailable"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			sendAsk(t, socketOf(f.dir, c.socket), askHead(c.path)).wantRefusal(t, c.status, c.code)
+		})
+	}
+}
+
+// A rest that the binds make longer than 1024 bytes is refused, though the
+// path of the ask is in its bound.
+func TestARestAboveItsBoundIsRefused(t *testing.T) {
+	f, _, inA, _, _ := connectFixture(t)
+	long := strings.Repeat("/"+strings.Repeat("a", 30), 30)
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a","bind":{"/deep":"./b/inbox`+long+`"}}`)
+	sendAsk(t, socketOf(f.dir, inA), askHead("/deep/"+strings.Repeat("b", 200))).wantRefusal(t, 400, "invalid_argument")
+}
+
+// What the server answers reaches the client: its refusal as it is, and a
+// broken or missing answer as a fault.
+func TestTheAnswerOfTheServerIsTheAnswerOfTheAsk(t *testing.T) {
+	f, got, _, inB, _ := connectFixture(t)
+	message := func(b ...byte) func(*delivery) { return func(d *delivery) { d.send(t, b) } }
+	for what, c := range map[string]struct {
+		answer func(*delivery)
+		status int
+		code   string
+	}{
+		"its refusal":               {func(d *delivery) { d.refuse(t, "already_exists", "taken") }, 409, "already_exists"},
+		"its refusal of the rest":   {func(d *delivery) { d.refuse(t, "not_found", "taken") }, 404, "not_found"},
+		"no answer":                 {func(d *delivery) { d.conn.Close() }, 503, "unavailable"},
+		"a type that is none":       {message(9), 500, "internal"},
+		"an ACCEPT that is cut":     {message(2, 1), 500, "internal"},
+		"an ACCEPT with more":       {message(2, 1, 0, 0, 0), 500, "internal"},
+		"a wire that is none":       {message(2, 4, 0, 0), 500, "internal"},
+		"a task id in no form":      {message(2, 3, 0, 1, 'A'), 500, "internal"},
+		"a code that is none":       {func(d *delivery) { d.refuse(t, "unknown", "x") }, 500, "internal"},
+		"a message above its bound": {func(d *delivery) { d.refuse(t, "internal", strings.Repeat("x", 4097)) }, 500, "internal"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			a := sendAsk(t, socketOf(f.dir, inB), askHead("/inbox"))
+			c.answer(nextDelivery(t, got))
+			said := a.wantRefusal(t, c.status, c.code)
+			if strings.HasPrefix(what, "its refusal") && said != "taken" {
+				t.Errorf("message %q, want the server's", said)
+			}
+		})
+	}
+}
+
+// A server that does not answer within the bound, and a server that is not
+// there, give unavailable.
+func TestAServerThatDoesNotAnswerIsUnavailable(t *testing.T) {
+	f, got, _, inB, _ := connectFixture(t)
+	f.l.deliverWait = 200 * time.Millisecond
+	a := sendAsk(t, socketOf(f.dir, inB), askHead("/inbox"))
+	nextDelivery(t, got)
+	a.wantRefusal(t, 503, "unavailable")
+	os.Remove(filepath.Join(f.serveDir(t, f.daemon), "inbox.sock"))
+	sendAsk(t, socketOf(f.dir, inB), askHead("/inbox")).wantRefusal(t, 503, "unavailable")
+}
+
+// An ask that has not switched holds one of the socket's places, and one that
+// has switched holds none.
+func TestOnlyAsksThatHaveNotSwitchedHoldAPlace(t *testing.T) {
+	f := newServeFixture(t)
+	f.more = func(c *Config) { c.MaxConnections = 2 }
+	f.restart(t, nil)
+	_, inB, _ := f.wired(t)
+	got := f.deliveries(t, f.daemon, "inbox")
+	socket := socketOf(f.dir, inB)
+	one, two := sendAsk(t, socket, askHead("/inbox")), sendAsk(t, socket, askHead("/inbox"))
+	first, second := nextDelivery(t, got), nextDelivery(t, got)
+	sendAsk(t, socket, askHead("/inbox")).wantRefusal(t, 503, "unavailable")
+	first.accept(t, 1, "")
+	second.accept(t, 1, "")
+	one.wantSwitch(t, "h2c", "")
+	two.wantSwitch(t, "h2c", "")
+	first.switched(t)
+	second.switched(t)
+	// Both connections live on, and two more asks pass.
+	sendAsk(t, socket, askHead("/inbox"))
+	sendAsk(t, socket, askHead("/inbox"))
+	nextDelivery(t, got)
+	nextDelivery(t, got)
+}
+
+// A service of the host takes a delivery as a server does, with the whole path
+// of the caller and its name on the host.
+func TestAServiceOfTheHostTakesADelivery(t *testing.T) {
+	f := newServeFixture(t)
+	path := filepath.Join(shortDir(t), "d.sock")
+	got := serveDeliveries(t, listenPacket(t, path))
+	f.l.host.(*fakeHost).delivery(serviceA, path)
+	root := rootCaller(f.l)
+	id := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+	a := sendAsk(t, socketOf(f.dir, id), askHead("/"+serviceA+"/Messages"))
+	d := nextDelivery(t, got)
+	if want := "/" + f.a + "/" + id; d.caller != want || d.name != serviceA || d.rest != "/Messages" {
+		t.Errorf("CONNECT of %q %q %q, want %q %q %q", d.caller, d.name, d.rest, want, serviceA, "/Messages")
+	}
+	d.accept(t, 1, "")
+	a.wantSwitch(t, "h2c", "")
+}
+
+// delivery sets the socket of the service name of the host for Delivery.
+func (f *fakeHost) delivery(name, path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sockets == nil {
+		f.sockets = map[string]string{}
+	}
+	f.sockets[name] = path
+}
+
+// Delivery connects to the socket that delivery set.
+func (f *fakeHost) Delivery(ctx context.Context, name string) (net.Conn, error) {
+	f.mu.Lock()
+	path := f.sockets[name]
+	f.mu.Unlock()
+	if path == "" {
+		return nil, errors.New("the service takes no delivery")
+	}
+	return (&net.Dialer{}).DialContext(ctx, "unixpacket", path)
+}
+
+// h2Over returns a client of HTTP/2 by prior knowledge on the switched
+// connection of a.
+func h2Over(t *testing.T, a *askConn) *http.Client {
+	t.Helper()
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	conns := make(chan net.Conn, 1)
+	conns <- &bufferedConn{a.conn, a.br}
+	tr := &http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) {
+		select {
+		case c := <-conns:
+			return c, nil
+		default:
+			return nil, errors.New("the connection is used")
+		}
+	}}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
+}
+
+type bufferedConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// systemAsk asks for path as the task of a fresh realm that binds the system's
+// services, and returns a client on the switched connection.
+func systemAsk(t *testing.T, f *serveFixture, task, path string) *http.Client {
+	t.Helper()
+	a := sendAsk(t, socketOf(f.dir, task), askHead(path))
+	a.wantSwitch(t, "h2c", "")
+	a.conn.SetDeadline(time.Time{})
+	return h2Over(t, a)
+}
+
+func callH2(t *testing.T, c *http.Client, method, path, body string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, "http://sealab"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, b
+}
+
+// The Linker serves a name below /sys itself on the switched connection: a
+// path names an endpoint alone, GET / describes the service, and Run is no
+// call there.
+func TestTheLinkerServesANameBelowSys(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	task := startTask(t, root, `["/sys/task","/sys/version"]`)
+	c := systemAsk(t, f, task, "/sys/version")
+	if status, body := callH2(t, c, "POST", "/Get", `{}`); status != 200 || !strings.Contains(string(body), `"platform"`) {
+		t.Errorf("Get: %d %s", status, body)
+	}
+	if status, body := callH2(t, c, "GET", "/", ""); status != 200 || !strings.Contains(string(body), `"`+VersionProtocol+`"`) {
+		t.Errorf("GET /: %d %s", status, body)
+	}
+	tasks := systemAsk(t, f, task, "/sys/task")
+	if status, body := callH2(t, tasks, "POST", "/List", `{}`); status != 200 || !strings.Contains(string(body), `"tasks"`) {
+		t.Errorf("List: %d %s", status, body)
+	}
+	if status, body := callH2(t, tasks, "POST", "/Run", `{"image":"img"}`+"\n"); status != 404 {
+		t.Errorf("Run: %d %s, want not_found", status, body)
+	}
+	// A realm that lacks the service gets no switch.
+	sendAsk(t, socketOf(f.dir, task), askHead("/sys/realm")).wantRefusal(t, 404, "not_found")
+}
+
+// A connection to a name below /sys ends with the task's socket, and with the
+// Linker.
+func TestAConnectionBelowSysEndsWithItsSocket(t *testing.T) {
+	f := newServeFixture(t)
+	task := startTask(t, rootCaller(f.l), `["/sys/version"]`)
+	a := sendAsk(t, socketOf(f.dir, task), askHead("/sys/version"))
+	a.wantSwitch(t, "h2c", "")
+	f.l.Close()
+	if _, err := a.br.ReadByte(); err != io.EOF {
+		t.Fatalf("the connection reads %v after the Linker stopped, want its end", err)
+	}
+}
+
+// List of /sys/service gives what GET / gave, without the prose, and Describe
+// asks a server by a delivery with the asking caller and GET / on it.
+func TestTheServiceServiceListsAndDescribes(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	f.a = newNamed(t, root, `{"name":"c","bind":["/sys/service"]}`)
+	path := filepath.Join(shortDir(t), "d.sock")
+	got := serveDeliveries(t, listenPacket(t, path))
+	f.l.host.(*fakeHost).delivery(serviceA, path)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":["/`+serviceA+`"]}`)
+	task := spawnIn(t, root, `{"realm":"c","image":"img"}`)
+	c := systemAsk(t, f, task, "/sys/service")
+
+	served := make(chan string, 2)
+	go func() {
+		for d := range got {
+			served <- fmt.Sprintf("%s %s %q", d.caller, d.name, d.rest)
+			d.send(t, []byte{2, 2, 0, 0})
+			d.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			d.conn.Read(make([]byte, 1))
+			d.conn.Close()
+			req, err := http.ReadRequest(bufio.NewReader(d.client))
+			if err != nil {
+				return
+			}
+			served <- req.Method + " " + req.URL.Path
+			body := `{"service":"` + d.name + `","description":"d","endpoints":[{"name":"Call","description":"e"}]}`
+			fmt.Fprintf(d.client, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+		}
+	}()
+	status, body := callH2(t, c, "POST", "/Describe", `{"service":"/`+serviceA+`"}`)
+	if status != 200 || !strings.Contains(string(body), `"service":"/`+serviceA+`"`) || !strings.Contains(string(body), `"endpoints"`) {
+		t.Fatalf("Describe: %d %s", status, body)
+	}
+	if want := fmt.Sprintf("/%s/%s %s \"\"", f.a, task, serviceA); <-served != want {
+		t.Errorf("the delivery of Describe is not %s", want)
+	}
+	if got := <-served; got != "GET /" {
+		t.Errorf("Describe asks %q, want GET /", got)
+	}
+	status, body = callH2(t, c, "POST", "/List", `{}`)
+	var out struct {
+		Realm    struct{ Name, Task string }
+		Services []struct{ Service, Description string }
+		Images   []struct{ Image string }
+		Cut      bool
+		About    *string
+	}
+	if err := json.Unmarshal(body, &out); err != nil || status != 200 {
+		t.Fatalf("List: %d %s %v", status, body, err)
+	}
+	if out.Realm.Name != "c" || out.Realm.Task != task || out.About != nil || len(out.Images) == 0 || len(out.Services) != 2 || out.Services[0].Service != "/sys/service" || out.Services[1].Description != "d" {
+		t.Errorf("List gives %s", body)
+	}
+	if status, body = callH2(t, c, "POST", "/Describe", `{"service":"/nothing"}`); status != 404 {
+		t.Errorf("Describe of nothing: %d %s", status, body)
+	}
+	if status, body = callH2(t, c, "POST", "/Describe", `{"service":"/`+strings.Repeat("a", 1024)+`"}`); status != 400 {
+		t.Errorf("Describe above the bound: %d %s", status, body)
+	}
+	if status, body = callH2(t, c, "POST", "/Describe", `{"service":"/sys"}`); status != 200 || !strings.Contains(string(body), `"entries"`) {
+		t.Errorf("Describe of a set: %d %s", status, body)
+	}
+}
+
+// /sys/service keeps the rules of every service of sealab: a description, and
+// examples that have the form of the schemas.
+func TestTheDescriptionOfTheServiceService(t *testing.T) {
+	f := newServeFixture(t)
+	servicetest.Check(t, service.Handler(f.l.servicesService(nil)), ServicePath)
+}
+
+// tether is the stand-in for the tether of a task that Run over an ask
+// started: it takes the delivery on the socket that the Runner bound.
+func tether(t *testing.T, f *serveFixture) (starts <-chan runner.StartInput, got <-chan *delivery) {
+	t.Helper()
+	out := make(chan runner.StartInput, 1)
+	deliveries := make(chan *delivery, 1)
+	f.fr.mu.Lock()
+	f.fr.onStart = func(in runner.StartInput) error {
+		if !in.Listen {
+			return nil
+		}
+		ln := listenPacket(t, filepath.Join(f.dir, in.ID, "task.sock"))
+		taken := serveDeliveries(t, ln)
+		go func() {
+			if d, ok := <-taken; ok {
+				deliveries <- d
+			}
+		}()
+		out <- in
+		return nil
+	}
+	f.fr.mu.Unlock()
+	return out, deliveries
+}
+
+// An ask of /sys/task/Run starts a task with the tether's socket, delivers the
+// client's connection there with the name task and the rest /Run, and early
+// holds only what follows the start object.
+func TestAnAskOfRunGivesTheTasksTetherTheConnection(t *testing.T) {
+	f := newServeFixture(t)
+	caller := startTask(t, rootCaller(f.l), spawning)
+	starts, got := tether(t, f)
+	a := sendAsk(t, socketOf(f.dir, caller), askHead("/sys/task/Run")+`{"image":"img","args":["cat"]}`+"\n\x05\x00\x00\x00\x02hi")
+	var start runner.StartInput
+	select {
+	case start = <-starts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no start with listen")
+	}
+	if start.Caller != "" || start.Handed || start.Image == "" || len(start.Args) != 1 {
+		t.Errorf("Start %+v", start)
+	}
+	d := nextDelivery(t, got)
+	if d.name != "task" || d.rest != "/Run" || d.early != "\x05\x00\x00\x00\x02hi" || d.caller != "/" {
+		t.Errorf("CONNECT %q %q %q %q", d.caller, d.name, d.rest, d.early)
+	}
+	d.accept(t, 3, start.ID)
+	a.wantSwitch(t, "frames", start.ID)
+	d.switched(t)
+	service.WriteFrame(d.client, service.FrameOutput, []byte("out"))
+	if kind, p, err := service.ReadFrame(a.br); err != nil || kind != service.FrameOutput || string(p) != "out" {
+		t.Fatalf("frame %d %q, %v", kind, p, err)
+	}
+}
+
+// A start that fails before the switch is a refusal, and a task whose tether
+// takes no connection is stopped.
+func TestARunThatFailsBeforeTheSwitchIsARefusal(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	caller := startTask(t, root, spawning)
+	spawnIn(t, socketCaller(socketOf(f.dir, caller)), `{"image":"img","label":"taken"}`)
+	starts, got := tether(t, f)
+	ask := func(object string) *askConn {
+		return sendAsk(t, socketOf(f.dir, caller), askHead("/sys/task/Run")+object)
+	}
+	for what, c := range map[string]struct {
+		object string
+		status int
+		code   string
+	}{
+		"no object":             {"x\n", 400, "invalid_argument"},
+		"a member that is none": {`{"image":"img","nothing":1}` + "\n", 400, "invalid_argument"},
+		"no newline":            {`{"image":"img"}`, 400, "invalid_argument"},
+		"a line too long":       {strings.Repeat("a", 1<<20+1) + "\n", 400, "invalid_argument"},
+		"an image that is none": {`{"image":"nothing"}` + "\n", 404, "not_found"},
+		"a label that is taken": {`{"image":"img","label":"taken"}` + "\n", 409, "already_exists"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			a := ask(c.object)
+			if what == "no newline" {
+				a.conn.(*net.UnixConn).CloseWrite()
+			}
+			a.wantRefusal(t, c.status, c.code)
+		})
+	}
+	for what, answer := range map[string]func(d *delivery, id string){
+		"the tether refuses": func(d *delivery, _ string) { d.refuse(t, "unavailable", "full") },
+		"another id":         func(d *delivery, _ string) { d.accept(t, 3, "abcdefgh") },
+		"another wire":       func(d *delivery, id string) { d.accept(t, 1, id) },
+	} {
+		t.Run(what, func(t *testing.T) {
+			a := ask(`{"image":"img"}` + "\n")
+			id := (<-starts).ID
+			answer(nextDelivery(t, got), id)
+			status, code, _ := a.refusal(t)
+			if status != 503 && status != 500 {
+				t.Errorf("refusal %d %s", status, code)
+			}
+			waitFor(t, func() bool {
+				f.fr.mu.Lock()
+				defer f.fr.mu.Unlock()
+				return strings.Contains(strings.Join(f.fr.stops, " "), id)
+			})
+		})
+	}
+}
+
+// The Linker records each ask in a span sealab.connection of kind SERVER at
+// the caller's path, with the attributes of "Records".
+func TestEachAskHasASpanOfTheConnection(t *testing.T) {
+	f, got, _, inB, _ := connectFixture(t)
+	span := func() (string, map[string]any) {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case s := <-f.telemetry:
+				for _, sp := range s.spans {
+					if sp["name"] == "sealab.connection" {
+						return s.path, sp
+					}
+				}
+			case <-deadline:
+				t.Fatal("no span of a connection")
+			}
+		}
+	}
+	a := sendAsk(t, socketOf(f.dir, inB), askHead("/inbox/x", "Traceparent: "+askTrace, "Sealab-Caller-Label: far"))
+	d := nextDelivery(t, got)
+	d.accept(t, 1, "")
+	a.wantSwitch(t, "h2c", "")
+	path, sp := span()
+	if path != "/"+f.a+"/"+f.b+"/"+inB {
+		t.Errorf("the span is at %s", path)
+	}
+	if sp["kind"] != float64(2) || sp["traceId"] != "4bf92f3577b34da6a3ce929d0e0e4736" || sp["parentSpanId"] != "00f067aa0ba902b7" || sp["spanId"] != d.trace[36:52] {
+		t.Errorf("span %v", sp)
+	}
+	for key, want := range map[string]any{
+		"sealab.service":            "inbox",
+		"sealab.server.path":        "/" + f.a + "/" + f.b,
+		"sealab.connection.id":      fmt.Sprintf("%x", d.id),
+		"sealab.caller_label":       "far",
+		"http.response.status_code": "101",
+	} {
+		v := attrValue(sp, key)
+		if v["stringValue"] != want && v["intValue"] != want {
+			t.Errorf("%s is %v, want %v", key, v, want)
+		}
+	}
+	sendAsk(t, socketOf(f.dir, inB), askHead("/nothing")).wantRefusal(t, 404, "not_found")
+	_, sp = span()
+	if v := attrValue(sp, "http.response.status_code"); v["intValue"] != "404" || attrValue(sp, "sealab.server.path") != nil {
+		t.Errorf("the span of a refusal: %v", sp)
+	}
+}

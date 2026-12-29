@@ -733,11 +733,11 @@ const (
 )
 
 // rootHolds is what the root realm holds in these tests, as a bind names it:
-// the system's four services and the one service of the host's table.
-var rootHolds = []string{RealmService, TaskService, VersionPath, VolumeService, serviceA}
+// the system's five services and the one service of the host's table.
+var rootHolds = []string{RealmService, ServicePath, TaskService, VersionPath, VolumeService, serviceA}
 
 // rootShows is rootHolds as GET / of the root lists it, in order.
-var rootShows = []string{sysRealm, sysTask, sysVersion, sysVolume, serviceA}
+var rootShows = []string{sysRealm, sysService, sysTask, sysVersion, sysVolume, serviceA}
 
 // answering is a stand-in upstream service that names itself in its answer.
 // It answers GET /<name> with a description.
@@ -765,6 +765,8 @@ type fakeHost struct {
 	s  map[string]http.Handler
 	// telemetry counts the lookups of host.TelemetryWriteName.
 	telemetry int
+	// sockets holds the socket of each service that takes a delivery.
+	sockets map[string]string
 }
 
 func hostOf(s map[string]http.Handler) *fakeHost { return &fakeHost{s: maps.Clone(s)} }

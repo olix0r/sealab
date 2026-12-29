@@ -1,0 +1,181 @@
+package linker
+
+// The server's side of sealab.olix0r.net/connect/v1, as the Linker speaks it:
+// docs/reference/connect.md, "The server's side". A delivery is one
+// SOCK_SEQPACKET connection to a server's socket, and each packet of it is one
+// message.
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"net"
+	"slices"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"tangled.org/olix0r.net/sealab/service"
+)
+
+// The types of the messages of a delivery.
+const (
+	msgConnect  = 1
+	msgAccept   = 2
+	msgRefuse   = 3
+	msgSwitched = 4
+)
+
+// The values of Sealab-Wire.
+const (
+	wireH2C    = "h2c"
+	wireHTTP1  = "http/1.1"
+	wireFrames = "frames"
+)
+
+// wireOf holds the value of Sealab-Wire of each byte of an ACCEPT.
+var wireOf = map[byte]string{1: wireH2C, 2: wireHTTP1, 3: wireFrames}
+
+const (
+	// deliverTimeout bounds the connect to a server and the wait for its
+	// answer.
+	deliverTimeout = 30 * time.Second
+	// maxRefusalCode and maxRefusalMessage bound the strings of a REFUSE.
+	maxRefusalCode    = 32
+	maxRefusalMessage = 4096
+	// maxReply is the longest answer of a server: a REFUSE.
+	maxReply = 1 + 2 + maxRefusalCode + 2 + maxRefusalMessage
+	// maxTaskID is the longest task id of an ACCEPT.
+	maxTaskID = 32
+)
+
+// connectMsg is a CONNECT. The Linker sends no export of its own by a
+// delivery, so the byte speaker is 0.
+type connectMsg struct {
+	id                  [16]byte
+	trace, caller, name string
+	rest, label         string
+	early               []byte
+}
+
+func newConnect(trace, caller, name, rest, label string, early []byte) connectMsg {
+	m := connectMsg{trace: trace, caller: caller, name: name, rest: rest, label: label, early: early}
+	rand.Read(m.id[:])
+	return m
+}
+
+// encode returns the message: the type, the id, the trace, the byte speaker,
+// and each string with its length.
+func (m connectMsg) encode() []byte {
+	b := append([]byte{msgConnect}, m.id[:]...)
+	b = append(b, m.trace...)
+	b = append(b, 0)
+	for _, s := range []string{m.caller, m.name, m.rest, m.label, string(m.early)} {
+		b = binary.BigEndian.AppendUint16(b, uint16(len(s)))
+		b = append(b, s...)
+	}
+	return b
+}
+
+// accepted is an ACCEPT.
+type accepted struct{ wire, task string }
+
+var (
+	errNoReply     = service.Errorf(service.Unavailable, "the server does not answer")
+	errBrokenReply = service.Errorf(service.Internal, "the server answered with a message that breaks the protocol")
+)
+
+// deliver sends m on the delivery conn, with the descriptor of client, and
+// returns the server's ACCEPT. A REFUSE is the error with the server's code and
+// message. The caller bounds the time by the deadline of conn.
+func deliver(conn *net.UnixConn, m connectMsg, client net.Conn) (accepted, error) {
+	var sendErr error
+	err := withFD(client, func(fd int) {
+		_, _, sendErr = conn.WriteMsgUnix(m.encode(), unix.UnixRights(fd), nil)
+	})
+	if cmp.Or(err, sendErr) != nil {
+		return accepted{}, errNoReply
+	}
+	// The server's answer carries no descriptor: with no room for one, the
+	// kernel closes what a server sends.
+	b := make([]byte, maxReply+1)
+	n, _, flags, _, err := conn.ReadMsgUnix(b, nil)
+	if err != nil || n == 0 {
+		return accepted{}, errNoReply
+	}
+	if flags&unix.MSG_TRUNC != 0 {
+		return accepted{}, errBrokenReply
+	}
+	return parseReply(b[:n])
+}
+
+// switched tells the server that the 101 is on the wire.
+func switched(conn *net.UnixConn) error {
+	conn.SetWriteDeadline(time.Now().Add(handWait))
+	_, err := conn.Write([]byte{msgSwitched})
+	return err
+}
+
+// parseReply reads an ACCEPT or a REFUSE.
+func parseReply(b []byte) (accepted, error) {
+	str := func(max int) (string, bool) {
+		if len(b) < 2 {
+			return "", false
+		}
+		n := int(binary.BigEndian.Uint16(b))
+		if n > max || len(b) < 2+n {
+			return "", false
+		}
+		s := string(b[2 : 2+n])
+		b = b[2+n:]
+		return s, true
+	}
+	switch kind := b[0]; {
+	case kind == msgAccept && len(b) >= 2 && wireOf[b[1]] != "":
+		wire := wireOf[b[1]]
+		b = b[2:]
+		task, ok := str(maxTaskID)
+		if ok && len(b) == 0 && (task == "" || service.ValidID(task)) {
+			return accepted{wire, task}, nil
+		}
+	case kind == msgRefuse:
+		b = b[1:]
+		code, ok := str(maxRefusalCode)
+		message, ok2 := str(maxRefusalMessage)
+		codes := []string{service.InvalidArgument, service.NotFound, service.AlreadyExists, service.Internal, service.Unavailable}
+		if ok && ok2 && len(b) == 0 && slices.Contains(codes, code) {
+			return accepted{}, &service.Error{Code: code, Message: message}
+		}
+	}
+	return accepted{}, errBrokenReply
+}
+
+// dialDelivery connects to a server by dial, and bounds the connect and each
+// message of the delivery by wait, when it is above 0, and by the life of ctx.
+// The caller closes the connection, which the function that it returns does.
+func dialDelivery(ctx context.Context, wait time.Duration, dial func(context.Context) (net.Conn, error)) (*net.UnixConn, func(), error) {
+	cancel := context.CancelFunc(func() {})
+	if wait > 0 {
+		ctx, cancel = context.WithTimeout(ctx, wait)
+	}
+	c, err := dial(ctx)
+	if err != nil {
+		cancel()
+		return nil, nil, errNoReply
+	}
+	conn, ok := c.(*net.UnixConn)
+	if !ok {
+		c.Close()
+		cancel()
+		return nil, nil, errors.New("a delivery is no unix socket")
+	}
+	// The end of ctx, at its bound too, ends a read that waits.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	return conn, func() {
+		stop()
+		cancel()
+		conn.Close()
+	}, nil
+}

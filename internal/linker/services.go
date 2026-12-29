@@ -152,7 +152,7 @@ func checkGreatest(memory, cpu uint64) error {
 
 type newInput struct {
 	Name string     `json:"name" jsonschema:"The realm's name: one part, such as daftpunk, or PARENT/NAME for the realm below PARENT, a realm that the caller made. A part is a lower-case letter, then lower-case letters, digits or -, at most 63 bytes."`
-	Bind boundNames `json:"bind,omitempty" jsonschema:"What the realm holds: an object from a path of the realm to a path of its source, such as {\"/model/anthropic\":\"/team.anthropic\",\"/bsky\":\"./svc/bsky\"}, or a list of paths, which binds each under itself. A bind lends everything below its right side, now and later. A path has one part or more after a \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\". A right side that starts with \"./\" is a local path of the maker: it leads down by the names of realms to a name that a daemon or a task serves, or to a realm, which is a set, and it reads no bind of a realm. A side with no \"/\" is a name of one part: anthropic is /anthropic. Only a path with more below it, a set, takes a longer left side below it, and no two binds have one left side. The root holds the system's services at /sys/realm, /sys/task, /sys/version and /sys/volume, and a realm holds /sys/volume, by any path, only with /sys/realm. A name of before, such as sealab.task, is read as its path. At most 128 names. When absent, the realm holds no service names."`
+	Bind boundNames `json:"bind,omitempty" jsonschema:"What the realm holds: an object from a path of the realm to a path of its source, such as {\"/model/anthropic\":\"/team.anthropic\",\"/bsky\":\"./svc/bsky\"}, or a list of paths, which binds each under itself. A bind lends everything below its right side, now and later. A path has one part or more after a \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\". A right side that starts with \"./\" is a local path of the maker: it leads down by the names of realms to a name that a daemon or a task serves, or to a realm, which is a set, and it reads no bind of a realm. A side with no \"/\" is a name of one part: anthropic is /anthropic. Only a path with more below it, a set, takes a longer left side below it, and no two binds have one left side. The root holds the system's services at /sys/realm, /sys/service, /sys/task, /sys/version and /sys/volume, and a realm holds /sys/volume, by any path, only with /sys/realm. A name of before, such as sealab.task, is read as its path. At most 128 names. When absent, the realm holds no service names."`
 	// The prose of the limits gives runner.DefaultMemoryMax,
 	// defaultProcesses, runner.MinProcesses, maxMemoryMax and maxCPUMax as numbers.
 	// TestTheServicesGiveTheirNumbers keeps them equal.
@@ -1898,9 +1898,30 @@ var runCheck = func() *jsonschema.Resolved {
 	return check
 }()
 
+// parseStart reads the object that starts a task, as the line of Run gives it.
+func parseStart(body []byte) (runInput, error) {
+	var in runInput
+	// Decode alone takes a null for a member that Spawn's schema refuses.
+	var instance any
+	err := json.Unmarshal(body, &instance)
+	if err == nil {
+		err = runCheck.Validate(instance)
+	}
+	if err != nil {
+		return in, service.Errorf(service.InvalidArgument, "the first line of the body does not fit the input of Spawn: %v", err)
+	}
+	return in, service.Decode(body, &in)
+}
+
 // run returns the handler of Run of TaskService for caller. See Run.
 func (l *Linker) run(caller *child) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// On a connection that the Linker switched, the ask of /sys/task/Run
+		// is the one way to run a task with its streams.
+		if r.Context().Value(switchedKey{}) != nil {
+			service.WriteError(w, service.Errorf(service.NotFound, "Run is no call on a connection: ask for /sys/task/Run"))
+			return
+		}
 		// A Linker forwards a call of HTTP/2 to a server on HTTP/1.1: see
 		// duplexHeader.
 		// A caller that asks for the connection sends the object alone as its
@@ -1917,18 +1938,8 @@ func (l *Linker) run(caller *child) http.Handler {
 			service.WriteError(w, service.Errorf(service.InvalidArgument, "the body cannot be read: its first line is the object that Spawn takes"))
 			return
 		}
-		// Decode alone takes a null for a member that Spawn's schema refuses.
-		var instance any
-		if err := json.Unmarshal(body, &instance); err != nil {
-			service.WriteError(w, service.Errorf(service.InvalidArgument, "the first line of the body does not fit the input of Spawn: %v", err))
-			return
-		}
-		if err := runCheck.Validate(instance); err != nil {
-			service.WriteError(w, service.Errorf(service.InvalidArgument, "the first line of the body does not fit the input of Spawn: %v", err))
-			return
-		}
-		var in runInput
-		if err := service.Decode(body, &in); err != nil {
+		in, err := parseStart(body)
+		if err != nil {
 			service.WriteError(w, err)
 			return
 		}

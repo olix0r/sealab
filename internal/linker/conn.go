@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -87,6 +88,9 @@ type boundListener struct {
 	callsFull bool
 	// closed says that Close has run.
 	closed bool
+	// held are the connections that switched and that the Linker serves:
+	// Close closes them, since no server of this listener knows them.
+	held map[*stillConn]bool
 	// changed is signalled when open or refusing falls, and at Close.
 	changed *sync.Cond
 }
@@ -157,9 +161,30 @@ func (l *boundListener) Accept() (net.Conn, error) {
 func (l *boundListener) Close() error {
 	l.mu.Lock()
 	l.closed = true
+	held := slices.Collect(maps.Keys(l.held))
 	l.mu.Unlock()
 	l.changed.Broadcast()
+	for _, s := range held {
+		s.Close()
+	}
 	return l.Listener.Close()
+}
+
+// hold keeps s, which switched, until it closes, and closes it at once when
+// the listener is closed.
+func (l *boundListener) hold(s *stillConn) {
+	l.mu.Lock()
+	closed := l.closed
+	if !closed {
+		if l.held == nil {
+			l.held = map[*stillConn]bool{}
+		}
+		l.held[s] = true
+	}
+	l.mu.Unlock()
+	if closed {
+		s.Close()
+	}
 }
 
 // release counts a connection that has closed.
@@ -620,6 +645,9 @@ type stillConn struct {
 	moved atomic.Int64
 	timer *time.Timer
 	once  sync.Once
+	// early holds the bytes that were read from the connection before it
+	// switched, which Read gives first.
+	early []byte
 
 	mu sync.Mutex
 	// cancel cancels the context of the connection, once bind has run.
@@ -678,6 +706,11 @@ func (s *stillConn) check() {
 }
 
 func (s *stillConn) Read(p []byte) (int, error) {
+	if len(s.early) > 0 {
+		n := copy(p, s.early)
+		s.early = s.early[n:]
+		return n, nil
+	}
 	n, err := s.Conn.Read(p)
 	if n > 0 {
 		s.moved.Store(time.Now().UnixNano())
@@ -698,6 +731,9 @@ func (s *stillConn) Close() error {
 	s.once.Do(func() {
 		s.timer.Stop()
 		s.end(nil)
+		s.l.mu.Lock()
+		delete(s.l.held, s)
+		s.l.mu.Unlock()
 		s.l.release()
 	})
 	return err

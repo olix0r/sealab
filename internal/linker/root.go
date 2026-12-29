@@ -66,7 +66,8 @@ const (
 // It holds one of the realm's maxDescribing places from the first fetch until
 // the client has the answer and every fetch has ended. A GET / that finds no
 // place within describeTimeout answers unavailable.
-func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
+// The answer has the member about when prose is not empty.
+func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request, prose string) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
 	defer cancel()
 	var fetches sync.WaitGroup
@@ -106,7 +107,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := enc.Encode(struct {
-		About    string            `json:"about"`
+		About    string            `json:"about,omitempty"`
 		Realm    *selfInfo         `json:"realm,omitempty"`
 		Services []json.RawMessage `json:"services"`
 		Cut      bool              `json:"cut,omitempty"`
@@ -115,7 +116,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		Networks []networkEntry    `json:"networks,omitempty"`
 		Devices  []deviceEntry     `json:"devices,omitempty"`
 		Tethers  []tetherEntry     `json:"tethers,omitempty"`
-	}{about, self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held), shownTethers(held.tethers)}); err != nil {
+	}{prose, self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held), shownTethers(held.tethers)}); err != nil {
 		service.WriteError(w, service.Errorf(service.Internal, "the realm cannot be described"))
 		return
 	}
@@ -577,6 +578,23 @@ func (m *Realm) fetchDescription(ctx context.Context, target string, below ...st
 		}
 		return fetched{failure: gone}
 	}
+	// path is what the handler is asked. A delivery names the server and
+	// what is below it, and is asked "/".
+	path := "/" + strings.Join(append([]string{target}, below...), "/")
+	if m.delivers && !systemName(target) {
+		d, err := m.t.(*realmTable).l.destinationOf(h, target, below)
+		if err != nil {
+			return fetched{failure: goneServer}
+		}
+		path = "/"
+		served := h
+		h = m.delivered(d)
+		if call, ok := served.(*serverCall); ok {
+			defer func() { f.served, f.asked = call.key.name, 1+len(below) }()
+		} else if len(below) > 0 {
+			defer func() { f.served, f.asked, f.ofHost = target, 1+len(below), true }()
+		}
+	}
 	if call, ok := h.(*serverCall); ok {
 		defer func() { f.served, f.asked = call.key.name, 1+len(below) }()
 	} else if len(below) > 0 {
@@ -608,7 +626,7 @@ func (m *Realm) fetchDescription(ctx context.Context, target string, below ...st
 	}
 	// A part below can hold a "#", which in the string of a URL starts a
 	// fragment.
-	req.URL.Path = "/" + strings.Join(append([]string{target}, below...), "/")
+	req.URL.Path = path
 	req.URL.RawPath = req.URL.Path
 	req.Header.Set(service.ScopeHeader, m.path.String())
 	h.ServeHTTP(rec, req)
