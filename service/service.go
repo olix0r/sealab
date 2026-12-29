@@ -11,13 +11,6 @@
 // least program that serves a name. Package servicetest checks a service in
 // its tests.
 //
-// A service can take a connection that the Linker hands to it, in place of the
-// Linker's relay: see Service.FirstLine and ReadFirstLine. The Linker then
-// records the connection and no call on it. So a service that states no facts
-// sets FirstLine in each case, and one that states facts sets it only where it
-// can send the span of each call (SpanSender.Reaches). ReadFirstLine bounds
-// such a connection, and refuses on it each path that the relay refuses.
-//
 // The names of this package can change until the module has a first version.
 package service
 
@@ -157,10 +150,6 @@ type Service struct {
 	// Description says what the service is for.
 	Description string
 	Endpoints   []Endpoint
-	// FirstLine says that the listener of the service reads the first line of
-	// a connection: see ReadFirstLine. The description then says so, and the
-	// Linker hands a connection to no service whose description does not.
-	FirstLine bool
 	// Attach says that the endpoint Run of the service takes a call that asks
 	// for its connection. The description then says so.
 	Attach bool
@@ -852,14 +841,10 @@ func describe(s Service) ([]byte, error) {
 		Protocol    string `json:"protocol,omitempty"`
 		Description string `json:"description"`
 		Endpoints   []any  `json:"endpoints"`
-		FirstLine   int    `json:"first_line,omitempty"`
 		Attach      int    `json:"attach,omitempty"`
 	}
 	// A nil list would encode as null, and the contract says [].
 	d := description{Service: s.Name, Protocol: s.Protocol, Description: s.Description, Endpoints: []any{}}
-	if s.FirstLine {
-		d.FirstLine = 1
-	}
 	if s.Attach {
 		d.Attach = 1
 	}

@@ -71,15 +71,6 @@ func ServeNamed(ctx context.Context, name string, srv *http.Server) error {
 	return serveNamed(ctx, ServeDir, name, srv)
 }
 
-// ServeNamedWith is ServeNamed, and it serves srv on wrap's listener.
-func ServeNamedWith(ctx context.Context, name string, srv *http.Server, wrap func(net.Listener) net.Listener) error {
-	path, err := namedSocket(ServeDir, name)
-	if err != nil {
-		return err
-	}
-	return serveUnix(ctx, path, 0o666, false, srv, wrap)
-}
-
 // ListenNamed returns the listener of ServeNamed for name in the directory dir,
 // which is ServeDir in a task: the socket NAME.sock with the mode 0666, in place
 // of a stale socket. The socket is ready when it returns, for a program that

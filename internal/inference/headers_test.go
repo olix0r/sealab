@@ -2,7 +2,6 @@ package inference_test
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"io"
 	"maps"
@@ -11,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,20 +24,6 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// unixServer serves h on a unix socket of its own, and returns the path.
-func unixServer(t *testing.T, h http.HandlerFunc) string {
-	t.Helper()
-	path := filepath.Join(shortDir(t), "r.sock")
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: h}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
-	return path
-}
-
 // shortDir makes a directory of mode 0700 whose path fits in the address of a
 // unix socket.
 func shortDir(t *testing.T) string {
@@ -52,17 +36,17 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-// runCommand runs the command of an engine's service in front of upstream, in a
-// realm whose socket is realm. It returns the path of the service's socket, and
-// a stop, after which every span has gone.
-func runCommand(t *testing.T, name, key, upstream, realm string, p inference.Provider) (string, func()) {
+// runCommand runs the command of an engine's service in front of upstream. It
+// returns the path of the service's socket. The service stops at the end of the
+// test.
+func runCommand(t *testing.T, name, key, upstream string, p inference.Provider) string {
 	t.Helper()
 	dir := shortDir(t)
 	keyFile, sock := filepath.Join(dir, "key"), filepath.Join(dir, "s.sock")
 	if err := os.WriteFile(keyFile, []byte(key+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := inference.Command{Name: "sealab-svc-test", SpanSocket: realm, Flags: func(*flag.FlagSet) func() (inference.Provider, []any, error) {
+	c := inference.Command{Name: "sealab-svc-test", Flags: func(*flag.FlagSet) func() (inference.Provider, []any, error) {
 		return func() (inference.Provider, []any, error) { return p, nil, nil }
 	}}
 	var stderr strings.Builder
@@ -83,12 +67,7 @@ func runCommand(t *testing.T, name, key, upstream, realm string, p inference.Pro
 			t.Fatal("the service does not serve")
 		}
 	}
-	stopped := false
-	stop := func() {
-		if stopped {
-			return
-		}
-		stopped = true
+	t.Cleanup(func() {
 		// Run has caught the signal since before it made the socket.
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			t.Fatal(err)
@@ -98,23 +77,16 @@ func runCommand(t *testing.T, name, key, upstream, realm string, p inference.Pro
 		case <-time.After(20 * time.Second):
 			t.Fatal("the service does not stop")
 		}
-	}
-	t.Cleanup(stop)
-	return sock, stop
+	})
+	return sock
 }
 
-var handedTrace = service.TraceParent{TraceID: strings.Repeat("a", 32), SpanID: strings.Repeat("b", 16), Flags: "01"}
-
-// clientAfter returns a client of sock whose connections begin with first.
-func clientAfter(sock, first string) *http.Client {
+// clientOf returns a client of sock.
+func clientOf(sock string) *http.Client {
 	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			c, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
-			if err == nil {
-				_, err = io.WriteString(c, first)
-			}
-			return c, err
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		},
 	}}
 }
@@ -154,39 +126,10 @@ func facts(t *testing.T, trailer http.Header) map[string]string {
 	return got
 }
 
-// spanFacts returns the attributes of the one span of an export, each as its
-// text.
-func spanFacts(t *testing.T, export string) map[string]string {
-	t.Helper()
-	var e struct {
-		ResourceSpans []struct {
-			ScopeSpans []struct {
-				Spans []struct {
-					Attributes []struct {
-						Key   string
-						Value struct{ StringValue, IntValue string }
-					}
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal([]byte(export), &e); err != nil || len(e.ResourceSpans) != 1 ||
-		len(e.ResourceSpans[0].ScopeSpans) != 1 || len(e.ResourceSpans[0].ScopeSpans[0].Spans) != 1 {
-		t.Fatalf("the export is not one span: %v: %s", err, export)
-	}
-	got := map[string]string{}
-	for _, a := range e.ResourceSpans[0].ScopeSpans[0].Spans[0].Attributes {
-		got[a.Key] = a.Value.StringValue + a.Value.IntValue
-	}
-	return got
-}
-
-// Usage makes its row of a call from the facts: from the trailer of a relayed
-// call, and from the span of a handed one. So the two hold the same facts, for
-// each engine of the services that inference.Command runs. The span of a handed
-// call also states the status of the answer and the bytes of both bodies, which
-// the Linker does not read.
-func TestAHandedCallOfEachEngineGivesTheRowOfARelayedCall(t *testing.T) {
+// An engine's service states its count in the trailer Sealab-Facts, and the
+// Linker reads it there. So the service says no first_line, and it reads no
+// line before a request.
+func TestAnEnginesServiceTakesACallWithHeadersAndStatesItsCountByTheTrailer(t *testing.T) {
 	const jwt = "eyJhbGciOiJub25lIn0.eyJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMDAwMDAwMH0.eA"
 	for name, c := range map[string]struct {
 		provider      inference.Provider
@@ -195,8 +138,6 @@ func TestAHandedCallOfEachEngineGivesTheRowOfARelayedCall(t *testing.T) {
 		contentType   string
 		answer        string
 		want          map[string]string
-		// A service that states no count moves in each realm.
-		movesWithoutTelemetry bool
 	}{
 		"anthropic": {
 			provider: anthropicProvider(t), key: "sk-ant-api03-made-up", endpoint: anthropic.EndpointName, contentType: "text/event-stream",
@@ -223,7 +164,6 @@ func TestAHandedCallOfEachEngineGivesTheRowOfARelayedCall(t *testing.T) {
 		"tinker": {
 			provider: tinker.Provider(nil), key: "tml-made-up", endpoint: tinker.Asample,
 			answer: `{"model":"m","usage":{"input_tokens":1,"output_tokens":1}}`, want: map[string]string{},
-			movesWithoutTelemetry: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -239,52 +179,28 @@ func TestAHandedCallOfEachEngineGivesTheRowOfARelayedCall(t *testing.T) {
 				io.WriteString(w, c.answer)
 			}))
 			defer standIn.Close()
-			for _, holds := range []bool{true, false} {
-				exports := make(chan string, 4)
-				realm := unixServer(t, func(w http.ResponseWriter, r *http.Request) {
-					if !holds {
-						w.WriteHeader(http.StatusNotFound)
-					} else if r.Method == http.MethodPost {
-						b, _ := io.ReadAll(r.Body)
-						exports <- string(b)
-					}
-				})
-				svc := "main." + name
-				sock, stop := runCommand(t, svc, c.key, standIn.URL, realm, c.provider)
-				relayed := clientAfter(sock, "")
-				moves := holds || c.movesWithoutTelemetry
-				_, description, _ := request(t, relayed, http.MethodGet, "/"+svc)
-				if got := strings.Contains(description, `"first_line":1`); got != moves {
-					t.Errorf("the realm holds telemetry: %v: the service says first_line: %v, want %v: %s", holds, got, moves, description)
-				}
-				if !holds {
-					stop()
-					continue
-				}
-				status, body, trailer := request(t, relayed, http.MethodPost, "/"+svc+"/"+c.endpoint+c.query)
-				if status != 200 || body != c.answer || !maps.Equal(facts(t, trailer), c.want) {
-					t.Errorf("by the relay the answer is %d %q with the facts %v, want %v", status, body, facts(t, trailer), c.want)
-				}
-				caller, err := service.ParseRealmPath("/ab/cd")
-				if err != nil {
-					t.Fatal(err)
-				}
-				lined := clientAfter(sock, service.Connection{Caller: caller, Service: svc, Trace: handedTrace}.Line())
-				status, body, trailer = request(t, lined, http.MethodPost, "/"+c.endpoint+c.query)
-				if status != 200 || body != c.answer || !maps.Equal(facts(t, trailer), c.want) {
-					t.Errorf("by the handed connection the answer is %d %q with the facts %v, want %v", status, body, facts(t, trailer), c.want)
-				}
-				stop()
-				if len(exports) != 1 {
-					t.Fatalf("%d exports came, want one for the handed call and none for the relayed one", len(exports))
-				}
-				want := maps.Clone(c.want)
-				want["http.response.status_code"] = "200"
-				want["http.request.body.size"] = "2"
-				want["http.response.body.size"] = strconv.Itoa(len(c.answer))
-				if got := spanFacts(t, <-exports); !maps.Equal(got, want) {
-					t.Errorf("the span has the attributes %v, want %v", got, want)
-				}
+			svc := "main." + name
+			sock := runCommand(t, svc, c.key, standIn.URL, c.provider)
+			client := clientOf(sock)
+			if status, description, _ := request(t, client, http.MethodGet, "/"+svc); status != 200 || strings.Contains(description, "first_line") {
+				t.Errorf("the description is %d %s, want one with no first_line", status, description)
+			}
+			status, body, trailer := request(t, client, http.MethodPost, "/"+svc+"/"+c.endpoint+c.query)
+			if status != 200 || body != c.answer || !maps.Equal(facts(t, trailer), c.want) {
+				t.Errorf("the answer is %d %q with the facts %v, want %v", status, body, facts(t, trailer), c.want)
+			}
+			// The line is all that goes out, so that the answer cannot be lost
+			// to a write that the service no longer reads.
+			conn, err := net.Dial("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			io.WriteString(conn, "sealab-call 1 /ab/cd "+svc+" - 00-"+strings.Repeat("a", 32)+"-"+strings.Repeat("b", 16)+"-01\n")
+			answer, err := io.ReadAll(conn)
+			if err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 400 ") {
+				t.Errorf("a connection that begins with a first line gets %q, %v, want 400", answer, err)
 			}
 		})
 	}

@@ -123,10 +123,35 @@ func sentSpans(t *testing.T, bodies []string) []string {
 	return out
 }
 
-// Each call of an endpoint on a connection with a first line sends one span,
+// serveSpanned serves h on a new socket, with each request that call says is of
+// a connection given that spannedCall, and returns the socket.
+func serveSpanned(t *testing.T, h http.Handler, call func(*http.Request) (spannedCall, bool)) string {
+	t.Helper()
+	socket := filepath.Join(shortDir(t), "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c, ok := call(r); ok {
+				r = r.WithContext(context.WithValue(r.Context(), spannedCallKey{}, c))
+			}
+			h.ServeHTTP(w, r)
+		})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return socket
+}
+
+// testConnection is the Linker's span of a connection.
+var testConnection = TraceParent{TraceID: strings.Repeat("a", 32), SpanID: strings.Repeat("b", 16), Flags: "01"}
+
+// Each call of an endpoint that has a connection sends one span,
 // with its facts, linked to the Linker's span of the connection, whatever its
-// parent, also when the answer is cut. A relayed call and a read of a description send none.
-func TestEachCallOnALinedConnectionSendsASpan(t *testing.T) {
+// parent, also when the answer is cut. A call with no connection and a read of a
+// description send none.
+func TestEachCallWithAConnectionSendsASpan(t *testing.T) {
 	stub := newTelemetryStub(t)
 	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
 	stream := func(status int, cut bool) Call {
@@ -139,7 +164,7 @@ func TestEachCallOnALinedConnectionSendsASpan(t *testing.T) {
 			}
 		}))
 	}
-	h := Handler(Service{Name: "main.model", Description: "d", FirstLine: true, Endpoints: []Endpoint{
+	h := Handler(Service{Name: "main.model", Description: "d", Endpoints: []Endpoint{
 		{Name: "Ask", Description: "d", Call: Typed(func(ctx context.Context, _ struct{}) (struct{}, error) {
 			FactsOf(ctx).Add("answer", "typed")
 			return struct{}{}, nil
@@ -148,18 +173,13 @@ func TestEachCallOnALinedConnectionSendsASpan(t *testing.T) {
 		{Name: "Fail", Description: "d", Call: stream(http.StatusInternalServerError, false)},
 		{Name: "Cut", Description: "d", Call: stream(http.StatusOK, true)},
 	}})
-	socket := filepath.Join(shortDir(t), "s.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: h, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)}
-	go srv.Serve(ReadFirstLine(srv, time.Minute, spans)(ln))
-	t.Cleanup(func() { srv.Close() })
+	// A request with the header "Alone" has no connection.
+	socket := serveSpanned(t, h, func(r *http.Request) (spannedCall, bool) {
+		return spannedCall{sender: spans, service: "main.model", connection: testConnection}, r.Header.Get("Alone") == ""
+	})
 
-	trace, connection := strings.Repeat("a", 32), strings.Repeat("b", 16)
-	line := "sealab-call 1 /ab/cd main.model - 00-" + trace + "-" + connection + "-01\n"
-	call := func(first, method, path string, headers ...string) {
+	trace, connection := testConnection.TraceID, testConnection.SpanID
+	call := func(method, path string, headers ...string) {
 		t.Helper()
 		conn, err := net.Dial("unix", socket)
 		if err != nil {
@@ -167,20 +187,20 @@ func TestEachCallOnALinedConnectionSendsASpan(t *testing.T) {
 		}
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		io.WriteString(conn, first+method+" "+path+" HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 0\r\n"+ScopeHeader+": /ab/cd\r\n"+strings.Join(headers, "")+"\r\n")
+		io.WriteString(conn, method+" "+path+" HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 0\r\n"+ScopeHeader+": /ab/cd\r\n"+strings.Join(headers, "")+"\r\n")
 		if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err == nil {
 			io.Copy(io.Discard, resp.Body)
 		}
 	}
 	for _, path := range []string{"/Ask", "/Flow", "/Fail", "/Cut"} {
-		call(line, "POST", path)
+		call("POST", "/main.model"+path)
 	}
 	// The client's own trace context: its span is the parent, and the link
 	// names the connection all the same.
 	clientTrace, client := strings.Repeat("c", 32), strings.Repeat("d", 16)
-	call(line, "POST", "/Ask", TraceHeader+": 00-"+clientTrace+"-"+client+"-01\r\n")
-	call(line, "GET", "/")
-	call("", "POST", "/main.model/Ask")
+	call("POST", "/main.model/Ask", TraceHeader+": 00-"+clientTrace+"-"+client+"-01\r\n")
+	call("GET", "/main.model")
+	call("POST", "/main.model/Ask", "Alone: 1\r\n")
 	within(t, "five spans", func() bool { return len(stub.got()) >= 5 })
 	spans.Close()
 
@@ -271,7 +291,7 @@ func TestAStopSendsTheSpansThatWait(t *testing.T) {
 func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 	stub := newTelemetryStub(t)
 	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
-	h := Handler(Service{Name: "model", Description: "d", FirstLine: true, Endpoints: []Endpoint{
+	h := Handler(Service{Name: "model", Description: "d", Endpoints: []Endpoint{
 		{Name: "Ask", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })},
 		{Name: "Lost", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) {
 			return struct{}{}, Errorf(NotFound, "no such thing")
@@ -289,16 +309,10 @@ func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 			panic(http.ErrAbortHandler)
 		}))},
 	}})
-	socket := filepath.Join(shortDir(t), "s.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: h, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)}
-	go srv.Serve(ReadFirstLine(srv, time.Minute, spans)(ln))
-	t.Cleanup(func() { srv.Close() })
+	socket := serveSpanned(t, h, func(*http.Request) (spannedCall, bool) {
+		return spannedCall{sender: spans, service: "model", connection: testConnection}, true
+	})
 
-	line := "sealab-call 1 /ab/cd model - 00-" + strings.Repeat("a", 32) + "-" + strings.Repeat("b", 16) + "-01\n"
 	var want []string
 	for _, c := range []struct{ path, framing, body, states string }{
 		{"Ask", "Content-Length: 4", "{  }", "200 4 3"},
@@ -314,7 +328,7 @@ func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 		}
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		fmt.Fprintf(conn, "%sPOST /%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n%s\r\n%s: /ab/cd\r\n\r\n%s", line, c.path, c.framing, ScopeHeader, c.body)
+		fmt.Fprintf(conn, "POST /model/%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n%s\r\n%s: /ab/cd\r\n\r\n%s", c.path, c.framing, ScopeHeader, c.body)
 		states := c.states
 		if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err == nil {
 			n, _ := io.Copy(io.Discard, resp.Body)
@@ -366,113 +380,61 @@ func statedAnswers(t *testing.T, bodies []string) []string {
 	return got
 }
 
-// The still bound ends a connection with its call in progress. The span of a
-// call whose answer had not begun then states no status and no bytes of an
-// answer: a status that the endpoint sets later, and a part that it wrote but
-// never sent, reach nobody. An answer that had begun keeps what it states.
-func TestServeStatesNoAnswerForACallThatTheStillBoundEnded(t *testing.T) {
+// The span of a call whose connection ended with no byte of the answer sent
+// states no status and no bytes of an answer, whatever the endpoint wrote. It
+// states the bytes of the call. An answer that went out keeps what it states.
+func TestTheSpanOfAnUnansweredCallStatesNoAnswer(t *testing.T) {
 	stub := newTelemetryStub(t)
 	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
-	release := make(chan struct{})
-	free := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(free)
-	h := Handler(Service{Name: "model", Description: "d", FirstLine: true, Endpoints: []Endpoint{
-		{Name: "Quick", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })},
-		{Name: "Deaf", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) {
-			<-release
-			return struct{}{}, nil
-		})},
-		{Name: "Heeds", Description: "d", Call: Typed(func(ctx context.Context, _ struct{}) (struct{}, error) {
-			<-ctx.Done()
-			return struct{}{}, ctx.Err()
-		})},
+	h := Handler(Service{Name: "model", Description: "d", Endpoints: []Endpoint{
 		{Name: "Held", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			io.WriteString(w, "part")
-			<-release
 		}))},
-		// The server writes "100 Continue" when this reads the body: that
-		// is no answer.
-		{Name: "Asked", Description: "d", Call: Stream(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			io.Copy(io.Discard, r.Body)
-			<-release
-		}))},
-		{Name: "Begun", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		{Name: "Sent", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			io.WriteString(w, "part")
-			http.NewResponseController(w).Flush()
-			<-release
-		}))},
-		// Its first call on a connection is answered, and its second is not.
-		{Name: "Again", Description: "d", Call: Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.ContentLength > 0 {
-				<-release
-			}
 		}))},
 	}})
-	socket := filepath.Join(shortDir(t), "s.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: h}
-	go srv.Serve(ReadFirstLine(srv, 300*time.Millisecond, spans)(ln))
-	t.Cleanup(func() { srv.Close() })
-
-	line := "sealab-call 1 /ab/cd model - 00-" + strings.Repeat("a", 32) + "-" + strings.Repeat("b", 16) + "-01\n"
-	post := func(path, headers, body string) string {
-		return "POST /" + path + " HTTP/1.1\r\nHost: x\r\n" + headers + "Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
-	}
-	var ended sync.WaitGroup
-	// call sends each text in turn, after the answer to the one before it, and
-	// reads the connection to its end.
-	call := func(texts ...string) {
+	socket := serveSpanned(t, h, func(r *http.Request) (spannedCall, bool) {
+		lost := strings.HasSuffix(r.URL.Path, "/Held")
+		return spannedCall{sender: spans, service: "model", connection: testConnection, unanswered: func() bool { return lost }}, true
+	})
+	for _, path := range []string{"Held", "Sent"} {
 		conn, err := net.Dial("unix", socket)
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		ended.Go(func() {
-			defer conn.Close()
-			r := bufio.NewReader(conn)
-			for i, text := range texts {
-				io.WriteString(conn, text)
-				if i < len(texts)-1 {
-					resp, err := http.ReadResponse(r, nil)
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					io.Copy(io.Discard, resp.Body)
-				}
-			}
-			if _, err := io.Copy(io.Discard, r); err != nil {
-				t.Errorf("the connection does not end: %v", err)
-			}
-		})
+		fmt.Fprintf(conn, "POST /model/%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 2\r\n%s: /ab/cd\r\n\r\n{}", path, ScopeHeader)
+		io.Copy(io.Discard, conn)
 	}
-	for _, path := range []string{"Deaf", "Heeds", "Held", "Begun"} {
-		call(line + post(path, "", "{}"))
-	}
-	asked := post("Asked", "Expect: 100-continue\r\n", "{}")
-	call(line+strings.TrimSuffix(asked, "{}"), "{}")
-	call(line+post("Again", "", ""), post("Again", "", "{}"))
-	// Each connection has ended before an endpoint that waits for release
-	// returns.
-	ended.Wait()
-	free()
-	want := []string{
-		"model/Again - 2 0",
-		"model/Again 200 0 0",
-		"model/Asked - 2 0",
-		"model/Begun 200 2 4",
-		"model/Deaf - 2 0",
-		"model/Heeds - 2 0",
-		"model/Held - 2 0",
-	}
+	want := []string{"model/Held - 2 0", "model/Sent 200 2 4"}
 	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
 	spans.Close()
 	got := statedAnswers(t, stub.got())
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("the spans state %q, want %q", got, want)
+	}
+}
+
+// A sender reaches the telemetry service when the realm socket answers for the
+// name, whatever the answer, unless it is not_found.
+func TestReachesSaysWhetherTheRealmHoldsTheTelemetryService(t *testing.T) {
+	for status, want := range map[int]bool{http.StatusOK: true, http.StatusServiceUnavailable: true, http.StatusNotFound: false} {
+		stub := newTelemetryStub(t, status)
+		spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+		if got := spans.Reaches(); got != want {
+			t.Errorf("Reaches is %v for a realm that answers %d, want %v", got, status, want)
+		}
+		spans.Close()
+		if got := stub.got(); !slices.Equal(got, []string{"/telemetry/write "}) {
+			t.Errorf("the realm was asked %q", got)
+		}
+	}
+	spans := NewSpanSender(filepath.Join(shortDir(t), "none.sock"), slog.New(slog.DiscardHandler))
+	defer spans.Close()
+	if spans.Reaches() {
+		t.Error("Reaches is true with no realm socket")
 	}
 }

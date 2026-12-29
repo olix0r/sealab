@@ -25,8 +25,7 @@ const serviceProse = "The inference service passes each call to a model server o
 	"The service runs that server as its child, or passes calls to a server that the host's operator runs. The host's operator chooses the model. " +
 	"The service holds no key and has no network: it removes every credential that a call carries, and sets none. " +
 	"The service writes one line for each call, with the caller's realm path, to a log that only the operator reads. " +
-	"It reads the count of tokens from an answer of Messages, and states it in the trailer Sealab-Facts. " +
-	"For a call on a connection with a first line, it also states the count in a span that it sends to the telemetry service. It keeps no budget."
+	"It reads the count of tokens from an answer of Messages and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
 
 const endpointProse = "Passes one call to POST /v1/messages of the server, with the query of this call. " +
 	"The body and the answer are those of the Anthropic Messages API, which https://docs.anthropic.com/en/api/messages defines, and in no format of sealab's. " +

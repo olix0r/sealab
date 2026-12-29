@@ -34,9 +34,20 @@ const (
 	spanURL      = telemetryURL + "/Traces"
 )
 
-// SpanSender sends the span of each call of a connection with a first line: see
-// ReadFirstLine. The Linker reads no byte of such a call, so the service states
-// it. One span goes at a time, apart from the call, which does not wait. A span
+// ConnectionLinkAttr marks the link of a server's span to the Linker's span of
+// the connection that the call came on. By this link alone, and not by the
+// parent of the span, the telemetry service counts the facts of the span for
+// the caller, when that connection led to the path that sent the span, and the
+// span starts within the life of the connection. It leaves the
+// span in its own trace when it holds the record of the connection as the span
+// comes, and the same rule holds.
+const ConnectionLinkAttr = "sealab.connection"
+
+// SpanSender sends the span of a call that the Linker does not see, so that the
+// service states it. Nothing in this module asks for such a span: the Linker
+// routes each request and records it, and Handler sends a span only for a
+// request that holds a spannedCall, which only the tests of this package set.
+// One span goes at a time, apart from the call, which does not wait. A span
 // that cannot wait or cannot be sent is lost, and a line of the log says so.
 type SpanSender struct {
 	log    *slog.Logger
@@ -176,24 +187,38 @@ func (s *SpanSender) try(body []byte) (again bool, err error) {
 	return false, nil
 }
 
-type spanSenderKey struct{}
+// spannedCall is what Handler needs to send the span of a call. It is the value
+// of spannedCallKey in the context of the request.
+type spannedCall struct {
+	sender *SpanSender
+	// service is the name of the service as its server knows it.
+	service string
+	// connection names the trace of the caller's task, and the Linker's span
+	// of the connection that the call came on.
+	connection TraceParent
+	// unanswered, when it is not nil, reports at the end of a call that the
+	// connection ended before a byte of the answer went out.
+	unanswered func() bool
+}
+
+type spannedCallKey struct{}
 
 // around runs serve, which answers the call r of endpoint, and then sends the
 // span of the call, with the facts that serve added to facts. A request with no
-// connection has no span: the Linker states a relayed call itself.
+// spannedCall has no span: the Linker states a relayed call itself.
 func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Facts, serve func(http.ResponseWriter)) {
-	s, _ := r.Context().Value(spanSenderKey{}).(*SpanSender)
-	conn, lined := ConnectionOf(r.Context())
-	if s == nil || !lined {
+	c, ok := r.Context().Value(spannedCallKey{}).(spannedCall)
+	if !ok {
 		serve(w)
 		return
 	}
-	// request set the trace of the call: the client's, or the connection's.
-	trace, _ := ParseTraceParent(r.Header.Values(TraceHeader))
+	// The client's trace when it brought exactly one valid context, else the
+	// connection's.
+	trace, traced := ParseTraceParent(r.Header.Values(TraceHeader))
+	if !traced {
+		trace = c.connection
+	}
 	began := time.Now()
-	// s is set only for a connection with a first line, which is a firstConn.
-	c := r.Context().Value(firstConnKey{}).(*firstConn)
-	sent := c.sent.Load()
 	body := &countedBody{ReadCloser: r.Body}
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = body
@@ -205,16 +230,15 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 		status, read, down := answer.status, body.n.Load(), answer.sent
 		if whole {
 			status = cmp.Or(status, http.StatusOK)
-			// The Linker reads a small body that the handler leaves, and a part of a large one. The length that the caller stated stands for it here, so the two roads can differ for such a call.
+			// The Linker reads a small body that the handler leaves, and a part of a large one. The length that the caller stated stands for it here, so the two counts can differ for such a call.
 			read = max(read, r.ContentLength)
 		}
 		failed := !whole || status >= http.StatusInternalServerError
-		// Nobody got an answer of a connection that the still bound ended
-		// before the answer began, whatever serve wrote.
-		if c.stalled.Load() && c.sent.Load() == sent {
+		// Nobody got the answer, whatever serve wrote.
+		if c.unanswered != nil && c.unanswered() {
 			status, down = 0, 0
 		}
-		s.send(callSpan(conn, endpoint, trace, began, failed, facts, answered{status: status, up: read, down: down}))
+		c.sender.send(callSpan(c, endpoint, trace, began, failed, facts, answered{status: status, up: read, down: down}))
 	}()
 	serve(answer)
 	whole = true
@@ -274,12 +298,11 @@ type answered struct {
 	up, down int64
 }
 
-// callSpan returns the export of the span of one call of endpoint on the
-// connection conn: a span of the trace of the call, below the span that trace
+// callSpan returns the export of the span of the call c of endpoint: a span of the trace of the call, below the span that trace
 // names, with a link that marks the Linker's span of the connection. Each span
 // has the link, whatever its parent: by the link alone the telemetry service
 // counts the call for the caller of the connection.
-func callSpan(conn Connection, endpoint string, trace TraceParent, began time.Time, failed bool, facts *Facts, a answered) []byte {
+func callSpan(c spannedCall, endpoint string, trace TraceParent, began time.Time, failed bool, facts *Facts, a answered) []byte {
 	str := func(k, v string) map[string]any {
 		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
 	}
@@ -306,8 +329,8 @@ func callSpan(conn Connection, endpoint string, trace TraceParent, began time.Ti
 		"endTimeUnixNano":   strconv.FormatInt(time.Now().UnixNano(), 10),
 		"attributes":        attrs,
 		"links": []any{map[string]any{
-			"traceId":    conn.Trace.TraceID,
-			"spanId":     conn.Trace.SpanID,
+			"traceId":    c.connection.TraceID,
+			"spanId":     c.connection.SpanID,
 			"attributes": []any{map[string]any{"key": ConnectionLinkAttr, "value": map[string]any{"boolValue": true}}},
 		}},
 	}
@@ -316,7 +339,7 @@ func callSpan(conn Connection, endpoint string, trace TraceParent, began time.Ti
 	}
 	// A map of texts and numbers has a form in JSON.
 	body, _ := json.Marshal(map[string]any{"resourceSpans": []any{map[string]any{
-		"resource":   map[string]any{"attributes": []any{str("service.name", conn.Service)}},
+		"resource":   map[string]any{"attributes": []any{str("service.name", c.service)}},
 		"scopeSpans": []any{map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": []any{span}}},
 	}}})
 	return body

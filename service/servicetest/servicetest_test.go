@@ -3,6 +3,7 @@ package servicetest
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -181,11 +182,22 @@ func TestTheHelpersSendAScope(t *testing.T) {
 	}
 }
 
-// The member first_line, which a service that reads the first line states, is a
-// member of the contract.
-func TestCheckTakesAServiceThatSaysFirstLine(t *testing.T) {
-	s := service.Service{Name: "main.moved", Description: "A service.", FirstLine: true, Endpoints: []service.Endpoint{}}
-	if errs := check(t, s); len(errs) != 0 {
-		t.Errorf("Check reports %q", errs)
+// first_line is not a member of the contract.
+func TestCheckRefusesADescriptionWithFirstLine(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"service":"main.moved","description":"A service.","first_line":1,"endpoints":[]}`)
+	})
+	r := &recorder{TB: t}
+	func() {
+		defer func() {
+			if v := recover(); v != nil && v != (fatal{}) {
+				panic(v)
+			}
+		}()
+		Check(r, h, "main.moved")
+	}()
+	if len(r.errs) == 0 {
+		t.Error("Check reports nothing, want a failure that names first_line")
 	}
 }
