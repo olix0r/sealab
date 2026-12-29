@@ -408,7 +408,7 @@ func (c *client) run(in any, input io.Reader) error {
 		}
 		return err
 	}
-	sock, path := nameSocket(sock, find.URL(tasks, "Run"))
+	path := find.URL(tasks, "Run")
 	if find.From(c.ctx, c.cache).Attaches(find.Task) {
 		if refused, err := c.attachRun(ctx, sock, path, tasks, line, input); !refused {
 			return err

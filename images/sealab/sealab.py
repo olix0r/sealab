@@ -7,8 +7,6 @@ A service of the system is found by its path, such as /sys/task, when the path
 describes its protocol, and by its name, such as sealab.task, otherwise: NAME
 can be either. Any other NAME is a name or a path that the module calls as it
 is.
-A call of a NAME that has a socket of its own, call/NAME.sock beside the
-socket of the task, goes there, and GET does not.
 names() gives what GET / gives: about, realm, services, images, networks, devices
 and volumes.
 span(NAME) is a span of the task's trace, sent at its end.
@@ -30,7 +28,6 @@ import os
 import re
 import socket
 import socketserver
-import stat
 import sys
 import threading
 import time
@@ -169,8 +166,9 @@ def _traceparent():
     return None if t is None else "00-%s-%s-%s" % t
 
 
-def _connect(sock):
-    """Connect to the socket sock, or raise an unavailable Error."""
+def _connect():
+    """Connect to the socket of the task, or raise an unavailable Error."""
+    sock = _socket()
     conn = _Connection(sock)
     try:
         conn.connect()
@@ -190,16 +188,10 @@ def _send(conn, method, path, body):
     return conn.getresponse()
 
 
-def _request(method, path, body=None, to=None):
-    """Make one request of path, and give the decoded answer.
-
-    TO is the socket and the path that go in place of the socket of the task
-    and path, as _target gives them.
-    """
-    sock, sent = to or (_socket(), path)
-    conn = _connect(sock)
+def _request(method, path, body=None):
+    conn = _connect()
     try:
-        resp = _send(conn, method, sent, body)
+        resp = _send(conn, method, path, body)
         status, answer = resp.status, resp.read()
     except (OSError, http.client.HTTPException) as e:
         raise Error("internal", "the call of %s broke: %s" % (path, e), None) from None
@@ -258,37 +250,14 @@ def _find(name):
         return _found[key]
 
 
-# The most bytes of the path of a unix socket that a process can connect to.
-_MAX_ADDRESS = 107
-
-
-def _target(name, endpoint):
-    """The path of a call of NAME's ENDPOINT, and where the call goes.
-
-    It gives (path, (socket, path there)). A task can have a socket for NAME
-    alone, call/NAME.sock beside its socket, which takes /ENDPOINT, and a
-    connection there that goes to a service outlives a restart of the Linker.
-    The call is on the socket of the task when no socket is there, and when
-    the path of the socket is too long to connect to. internal/cli,
-    nameSocket, does the same.
-    """
-    name = _find(name).lstrip("/")
-    path = "/%s/%s" % (name, endpoint)
-    sock = _socket()
-    own = os.path.join(os.path.dirname(sock), "call", name + ".sock")
-    if len(os.fsencode(own)) <= _MAX_ADDRESS:
-        try:
-            if stat.S_ISSOCK(os.stat(own).st_mode):
-                return path, (own, "/" + endpoint)
-        except OSError:
-            pass
-    return path, (sock, path)
+def _path(name, endpoint):
+    """The path of a call of NAME's ENDPOINT."""
+    return "/%s/%s" % (_find(name).lstrip("/"), endpoint)
 
 
 def call(name, endpoint, body):
     """Call NAME's ENDPOINT with BODY as JSON, and give the decoded answer."""
-    path, to = _target(name, endpoint)
-    return _request("POST", path, json.dumps(body).encode(), to)
+    return _request("POST", _path(name, endpoint), json.dumps(body).encode())
 
 
 # The most bytes of a line of a stream, without its newline. It is the bound
@@ -318,12 +287,12 @@ def stream(name, endpoint, body):
     the caller leaves the loop by an exception. A program that keeps the
     generator and leaves the loop with break closes it with .close().
     """
-    path, (sock, sent) = _target(name, endpoint)
+    path = _path(name, endpoint)
     payload = json.dumps(body).encode()
-    conn = _connect(sock)
+    conn = _connect()
     try:
         try:
-            resp = _send(conn, "POST", sent, payload)
+            resp = _send(conn, "POST", path, payload)
             if resp.status != 200:
                 raise _error(resp.status, resp.read(1 << 20))
         except (OSError, http.client.HTTPException) as e:
@@ -403,8 +372,9 @@ class span:
         # The trace context that the outermost span is a child of, in place of
         # the environment's: serve sets it from the header of a call.
         self._remote = None
-        # The trace context that the span marks as the Linker's span of the
-        # connection of its call, or None.
+        # The trace context of a span that this one links, with the attribute
+        # sealab.connection, or None. A span of a call with a link states the
+        # status of the answer and the bytes of both bodies. serve sets none.
         self._link = None
         # True for a span that ends with no error though an exception ends it.
         self._quiet = False
@@ -628,9 +598,6 @@ _ENDPOINT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _MAX_SERVE_NAME = 84
 # A realm path: "/", or one or more "/ID" with an id of 1 to 32 of [a-z0-9].
 _REALM_PATH = re.compile(r"/|(/[a-z0-9]{1,32})+")
-# What no part of a path below an endpoint holds, as restPart of internal/linker
-# has it: "%", a space or a control character.
-_NOT_IN_REST = re.compile(r"[% \x00-\x1f\x7f-\x9f]")
 
 # A protocol, as "Requests" of the contract has it.
 _PROTOCOL = re.compile(
@@ -648,18 +615,8 @@ _DRAIN_BYTES = 4 * _MAX_BODY
 # The time that a read of a connection may wait, so that a sender that stalls
 # holds a thread for no longer.
 _CONN_TIMEOUT = 30.0
-# The time that the function of a call of a handed connection may run before the
-# connection ends. No byte of such a call passes while the function runs, and the
-# Linker reads none, so no other bound ends it.
-_STILL_TIMEOUT = 15 * 60.0
-# The Linker opens a connection for each call that it relays and for each that
-# it hands to the name, up to 256 open into one name.
+# The Linker opens a connection for each call, up to 256 open calls into one name.
 _BACKLOG = 256
-# The first line of a connection that the Linker hands to a name gives the
-# caller of each of its requests, as service/firstline.go has it:
-# sealab-call 1 CALLER SERVICE BELOW TRACEPARENT
-_FIRST_WORD = b"sealab-call "
-_MAX_FIRST_LINE = 4 << 10
 
 
 class Endpoint:
@@ -719,18 +676,6 @@ def _refusal(code, message):
     return _STATUS[code], json.dumps({"code": code, "message": message}).encode()
 
 
-def _first_line(line):
-    """(caller, the path before each path, trace header) of the first line
-    LINE, or None for a line that is not one."""
-    words = line[len(_FIRST_WORD):-1].decode("utf-8", "surrogateescape").split(" ")
-    if len(line) > _MAX_FIRST_LINE or not line.endswith(b"\n") or len(words) != 5 or words[0] != "1":
-        return None
-    _, who, service, below, trace = words
-    if _REALM_PATH.fullmatch(who) is None or not service or not below or _parse_trace(trace) is None:
-        return None
-    return who, "/" + service + ("" if below == "-" else "/" + below), trace
-
-
 def caller():
     """Give the realm path of the caller, in a function that serve calls.
 
@@ -759,21 +704,8 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
     a task serves. GET of /NAME gives the description. A path below an
     endpoint that takes a rest goes to it, and rest() gives what follows its
-    part. Each connection has its own thread, and its calls run one after the
-    other. Each call runs in a span named for the endpoint, a child of the
-    trace context of the header traceparent, or of the first line when the
-    request has no valid one. A read that waits 30 seconds ends its
-    connection, and on a handed connection so does a function that runs for 15
-    minutes. The module states no facts, so it takes handed connections in
-    each case; the Linker records each connection, and no call on it.
-
-    The description says first_line: the name takes a connection that the
-    Linker hands to it, whose first line gives the caller and the path before
-    each path, and also a request that the Linker relays. The Linker reads no
-    call of a handed connection, so the span of such a call links the Linker's
-    span of the connection and states the status of the answer and the bytes of
-    both bodies. A call whose connection ended at the 15 minutes states no
-    status and 0 bytes of an answer.
+    part. Each call runs in its own thread, in a span named for the
+    endpoint, a child of the trace context of the header traceparent.
 
     A function that raises Error answers that error, but the code unknown and
     any code outside the table of "Errors" answer internal. Any other exception
@@ -802,7 +734,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             raise ValueError("%r is not the name of an endpoint" % (key,))
         if not isinstance(ep, Endpoint):
             raise TypeError("the endpoint %s is not an Endpoint" % key)
-    described = {"service": name, "description": description, "first_line": 1}
+    described = {"service": name, "description": description}
     if protocol is not None:
         described["protocol"] = protocol
     described["endpoints"] = [ep._described(key) for key, ep in endpoints.items()]
@@ -814,58 +746,16 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         def log_message(self, *args):
             pass
 
-        # A first line is the first line of its connection, and no later one.
-        _fresh, _line = True, None
-
         def parse_request(self):
-            """Take the first line of a connection, and then each request."""
-            if self._fresh and self.raw_requestline.startswith(_FIRST_WORD):
-                self._line = _first_line(self.raw_requestline)
-                if self._line is None:
-                    self.close_connection = True
-                    return False
-                self.raw_requestline = self.rfile.readline(65537)
-            self._fresh = False
-            if not self._parse_path():
-                return False
-            if self._line is not None:
-                self._take_line(*self._line)
-            return True
-
-        def _take_line(self, who, prefix, trace):
-            """Make the request the one that the Linker would relay."""
-            if not self.path.startswith("/"):
-                # It would go on from the part of the line, past what the
-                # caller's bind names: it is no path.
-                self.path = ""
-            else:
-                self.path = prefix if self.path == "/" else prefix + self.path
-            del self.headers["Sealab-Realm"]
-            self.headers["Sealab-Realm"] = who
-            # The client's trace when it brought exactly one valid context,
-            # else the trace of its task.
-            sent = self.headers.get_all("traceparent") or []
-            if len(sent) != 1 or _parse_trace(sent[0]) is None:
-                del self.headers["traceparent"]
-                self.headers["traceparent"] = trace
-
-        def _parse_path(self):
             """Read the path as UTF-8, with each of its bytes."""
             words = self.raw_requestline.split(b" ")
+            if len(words) != 3 or words[1].isascii():
+                return super().parse_request()
             # http.server reads the line as Latin-1 and splits it at each
-            # space of that text, such as a tab or the byte 0x85, so it gets
-            # no path with such a byte.
-            if len(words) == 3 and not (words[1].isascii() and words[1].decode().isprintable()):
-                self.raw_requestline = b" ".join((words[0], b"/", words[2]))
+            # space of that text, such as the byte 0x85, so it gets no path.
+            self.raw_requestline = b" ".join((words[0], b"/", words[2]))
             if not super().parse_request():
                 return False
-            # http.server takes HTTP/0.9, which has no header, and a run of
-            # spaces. The Linker writes neither.
-            if len(words) != 3 or self.request_version == "HTTP/0.9":
-                self.close_connection = True
-                self.send_error(400, "Bad request syntax")
-                return False
-            # http.server makes one "/" of those at the start of a path.
             self.path = words[1].decode("utf-8", "surrogateescape")
             return True
 
@@ -927,16 +817,15 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             """(name, Endpoint, rest) of the endpoint of the path, or None.
 
             An endpoint that takes no rest has no path below it. A rest with an
-            empty part, "." or "..", or with a part that holds "%", a space or
-            a control character, is no path. A query after the rest is no part
-            of it.
+            empty part, "." or ".." is no path. A query after the rest is no
+            part of it.
             """
             prefix = "/" + name + "/"
             if not self.path.startswith(prefix):
                 return None
             key, slash, below = self.path[len(prefix):].partition("/")
             below = below.partition("?")[0]
-            if slash and any(p in ("", ".", "..") or _NOT_IN_REST.search(p) for p in below.split("/")):
+            if slash and any(p in ("", ".", "..") for p in below.split("/")):
                 return None
             ep = endpoints.get(key)
             if ep is None or (slash and not ep.takes_rest):
@@ -980,15 +869,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             s._remote = _parse_trace(self.headers.get("traceparent", ""))
             _caller.set(self.headers["Sealab-Realm"])
             _rest.set(below)
-            # A connection that the Linker handed over: the Linker reads no
-            # byte of the call, so the span states the answer and links the
-            # Linker's span of the connection.
-            still = None
-            if self._line is not None:
-                s._link = _parse_trace(self._line[2])
-                still = threading.Timer(_STILL_TIMEOUT, self._end_still)
-                still.daemon = True
-                still.start()
             status = answer = None
             try:
                 with s:
@@ -1004,17 +884,11 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                         status, answer = _refusal("internal", "the endpoint failed")
                         raise
                     finally:
-                        # Before the span reads whether the connection ended.
-                        if still is not None:
-                            still.cancel()
-                            still.join()
                         if s._link is not None and status is not None:
-                            # A connection that has ended gets no answer.
-                            if not self._ended:
-                                s.set("http.response.status_code", status)
+                            s.set("http.response.status_code", status)
                             s.set("http.request.body.size", self._read)
-                            s.set("http.response.body.size", 0 if self._ended else len(answer))
-                            # The relay says no error for a status below 500.
+                            s.set("http.response.body.size", len(answer))
+                            # A status below 500 is no error of the server.
                             s._quiet = status < 500
             except Error:
                 pass
@@ -1024,16 +898,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 self._write(status, answer)
             else:
                 self._refuse(status, answer)
-
-        # The connection ended with its call in progress: no answer goes.
-        _ended = False
-
-        def _end_still(self):
-            self._ended = self.close_connection = True
-            try:
-                self.connection.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
 
         def _error(self, code, message):
             self._refuse(*_refusal(code, message))
@@ -1072,8 +936,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             self._write(status, json.dumps(obj).encode())
 
         def _write(self, status, data):
-            if self._ended:
-                return
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))

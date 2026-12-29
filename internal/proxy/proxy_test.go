@@ -1086,10 +1086,9 @@ func TestTheProxyRelaysNoSealabHeader(t *testing.T) {
 	}
 }
 
-// A task whose model has a socket of its own, at call/NAME.sock beside the
-// realm socket, has each call of the model on that socket, at the endpoint
-// alone. A task with no such socket has the call on the realm socket.
-func TestTheRelayTakesTheSocketOfItsNameWhenThereIsOne(t *testing.T) {
+// A task has one socket. The relay makes each call of the model on it, also
+// when a socket call/NAME.sock is beside it.
+func TestTheRelayTakesTheRealmSocketThoughItsNameHasASocket(t *testing.T) {
 	dir := t.TempDir()
 	var mu sync.Mutex
 	var got []string
@@ -1115,12 +1114,11 @@ func TestTheRelayTakesTheSocketOfItsNameWhenThereIsOne(t *testing.T) {
 	send := func() {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader("{}")))
 	}
-	send()
 	listen(filepath.Join(dir, "call", "model", "anthropic.sock"), "name")
 	send()
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != 2 || !strings.HasPrefix(got[0], "realm /model/anthropic/") || got[1] != "name "+strings.TrimPrefix(got[0], "realm /model/anthropic") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "realm /model/anthropic/") {
 		t.Errorf("the sockets got %q", got)
 	}
 }

@@ -1,10 +1,12 @@
 package sealab
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -71,7 +73,14 @@ def nodict(body):
     return [1]
 
 if "CONN_TIMEOUT" in os.environ: sealab._CONN_TIMEOUT = float(os.environ["CONN_TIMEOUT"])
-if "STILL_TIMEOUT" in os.environ: sealab._STILL_TIMEOUT = float(os.environ["STILL_TIMEOUT"])
+# serve marks no span as one of a linked call. LINK does, so that the sender
+# of the status and the bytes has a test.
+if "LINK" in os.environ:
+    class linked(sealab.span):
+        def __init__(self, name):
+            super().__init__(name)
+            self._link = tuple(os.environ["LINK"].split("-")[1:])
+    sealab.span = linked
 
 def rest(body):
     return {"rest": sealab.rest()}
@@ -763,4 +772,139 @@ func TestServeListensWithTheBacklogOfTheCap(t *testing.T) {
 		}
 		defer c.Close()
 	}
+}
+
+// The Linker reads the description, and it refuses the member first_line.
+func TestServeDescriptionHasNoFirstLine(t *testing.T) {
+	s := serve(t, ``)
+	_, _, body := s.do(t, "GET", "/graph", "")
+	if _, ok := decode(t, body)["first_line"]; ok {
+		t.Errorf("first_line in %s", body)
+	}
+}
+
+// The header Sealab-Realm alone names the caller. A line that stands before the
+// request is no request, and it names no caller.
+func TestServeTakesTheCallerFromTheHeaderAlone(t *testing.T) {
+	s := serve(t, ``)
+	c, err := net.Dial("unix", s.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(c, "sealab-call 1 /aaaa graph - 00-11111111111111111111111111111111-2222222222222222-01\n"+
+		"POST /Who HTTP/1.1\r\nHost: sealab\r\nSealab-Realm: /bbbb\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+	got, _ := io.ReadAll(c)
+	if strings.Contains(string(got), "/aaaa") || strings.Contains(string(got), `"caller"`) {
+		t.Errorf("a line before the request: answered %q", got)
+	}
+}
+
+// A read of a negative size is a read to the end of the connection, past the
+// bound of a body.
+func TestServeRefusesAChunkOfANegativeSize(t *testing.T) {
+	s := serve(t, ``)
+	c, err := net.Dial("unix", s.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(c, "POST /graph/Who HTTP/1.1\r\nHost: sealab\r\nSealab-Realm: /\r\nTransfer-Encoding: chunked\r\n\r\n-1\r\n{}")
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatalf("no answer while the connection is open: %v", err)
+	}
+	defer resp.Body.Close()
+	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 400 || decode(t, string(b))["code"] != "invalid_argument" {
+		t.Errorf("%d %s", resp.StatusCode, b)
+	}
+}
+
+// A span that has a link states the status of the answer and the bytes of both
+// bodies, links the span that it names with the attribute sealab.connection,
+// and has an error for a status of 500 and above alone. A span with no link
+// states none of these.
+func TestTheSpanOfALinkedCallStatesItsStatusAndBytes(t *testing.T) {
+	const link = "00-11111111111111111111111111111111-2222222222222222-01"
+	exports := make(chan string, 8)
+	otlp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		exports <- string(b)
+	}))
+	defer otlp.Close()
+	_, port, _ := net.SplitHostPort(otlp.Listener.Addr().String())
+	next := func(what string) exportedSpan {
+		t.Helper()
+		select {
+		case got := <-exports:
+			var e struct {
+				ResourceSpans []struct {
+					ScopeSpans []struct{ Spans []exportedSpan }
+				}
+			}
+			if err := json.Unmarshal([]byte(got), &e); err != nil {
+				t.Fatalf("%s: %s: %v", what, got, err)
+			}
+			return e.ResourceSpans[0].ScopeSpans[0].Spans[0]
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: no span", what)
+			return exportedSpan{}
+		}
+	}
+	s := serve(t, ``, "OTLP_PORT="+port, "LINK="+link)
+	for _, c := range []struct {
+		what, path string
+		status     int
+		failed     bool
+	}{
+		{"an answer", "/Who", 200, false},
+		{"a refusal", "/Refuse", 409, false},
+		{"a failure", "/Boom", 500, true},
+	} {
+		status, _, body := s.do(t, "POST", "/graph"+c.path, "{}")
+		if status != c.status {
+			t.Fatalf("%s: %d %s", c.what, status, body)
+		}
+		sp := next(c.what)
+		want := map[string]string{
+			"http.response.status_code": strconv.Itoa(c.status),
+			"http.request.body.size":    "2",
+			"http.response.body.size":   strconv.Itoa(len(body)),
+		}
+		got := map[string]string{}
+		for _, a := range sp.Attributes {
+			if _, ok := want[a.Key]; ok {
+				got[a.Key] = a.Value.IntValue
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: the span states %v, want %v", c.what, got, want)
+		}
+		if failed := sp.Status.Code == 2; failed != c.failed {
+			t.Errorf("%s: the span has the error %v, want %v", c.what, failed, c.failed)
+		}
+		if len(sp.Links) != 1 || sp.Links[0].TraceID != strings.Split(link, "-")[1] || sp.Links[0].SpanID != strings.Split(link, "-")[2] ||
+			len(sp.Links[0].Attributes) != 1 || sp.Links[0].Attributes[0].Key != "sealab.connection" {
+			t.Errorf("%s: the links are %+v", c.what, sp.Links)
+		}
+	}
+	plain := serve(t, ``, "OTLP_PORT="+port)
+	plain.do(t, "POST", "/graph/Who", "{}")
+	if sp := next("a call with no link"); len(sp.Links) != 0 || len(sp.Attributes) != 0 {
+		t.Errorf("a call with no link: the span has the links %+v and the attributes %+v", sp.Links, sp.Attributes)
+	}
+}
+
+type exportedSpan struct {
+	Attributes []struct {
+		Key   string
+		Value struct{ IntValue string }
+	}
+	Links []struct {
+		TraceID, SpanID string
+		Attributes      []struct{ Key string }
+	}
+	Status struct{ Code int }
 }

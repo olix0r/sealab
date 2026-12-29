@@ -340,20 +340,13 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 // A request that is one of the kind's Calls, with any query, becomes a POST
 // of /NAME/ENDPOINT of that call with that query on the realm socket, also when
 // the call of the provider is a GET. The body and the answer
-// pass as they arrive, through the code of the Linker's relay, which holds at
-// most 32 KiB of either and frames the hop anew. A call on the socket of the
-// name goes to the service or to the Linker, as the Linker decided for the
-// connection.
+// pass as they arrive, through the Linker's own relay, which holds at most
+// 32 KiB of either and frames the hop anew.
 // An error of sealab's own reaches the client in the provider's format; see
 // translator. The handler answers every other request itself, in the
 // provider's error format, and sends nothing else to the socket.
 func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 	relay := linker.Upstream(socket)
-	// The name's own socket takes each call at its endpoint alone. A Linker
-	// with no sockets of calls makes none. The Linker makes and removes a
-	// socket also while the task runs, so each call looks again.
-	own := filepath.Join(filepath.Dir(socket), "call", name+".sock")
-	direct := linker.Upstream(own)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var endpoint, query string
 		matched := slices.ContainsFunc(k.Calls, func(c Call) bool {
@@ -374,12 +367,7 @@ func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 			tr := &translator{ResponseWriter: w, kind: k, service: name, endpoint: endpoint}
 			// A relay that panics has cut the answer: the panic goes
 			// on, and finish does not run.
-			to := relay
-			if info, err := os.Stat(own); err == nil && info.Mode()&os.ModeSocket != 0 {
-				out.URL.Path = find.URL(endpoint)
-				to = direct
-			}
-			to.ServeHTTP(tr, out)
+			relay.ServeHTTP(tr, out)
 			tr.finish(notes)
 		case k.Warmup != "" && r.Method == http.MethodHead && r.RequestURI == k.Warmup:
 			// The client's warm-up, matched exactly. It is not sent

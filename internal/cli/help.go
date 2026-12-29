@@ -1008,12 +1008,11 @@ The same command of another version updates the install, or takes it back. It
 changes the units that differ, and restarts only what changed: a run with
 nothing to do changes nothing. Before the first change, "sealab linker --check"
 of this version must pass, and "sealab-tether --version" must say that the
-program carries an attached task and serves the calls of this version. A restart
-of the Linker can end a task of "sealab task run" without --detach, so the
-command refuses to restart the Linker or the Runner while one runs, and names
-it. When the Linker does not answer in time, or a unit does not start, the
-command puts the old units and the tag back, starts the old units and ends with
-an error.
+program carries an attached task, as that of this version does. A restart of the
+Linker can end a task of "sealab task run" without --detach, so the command
+refuses to restart the Linker or the Runner while one runs, and names it. When
+the Linker does not answer in time, or a unit does not start, the command puts
+the old units and the tag back, starts the old units and ends with an error.
 
 Examples:
   sealab host install --dry-run

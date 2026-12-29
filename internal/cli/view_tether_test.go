@@ -3,18 +3,12 @@
 package cli
 
 import (
-	"bufio"
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +28,8 @@ const (
 
 // tetherCallHost is the lists of rowsHost with the real telemetry service as its
 // read service, which holds one call that the task w1 made by its tether: the
-// Linker's record and span of the connection, and the span that a server of the
-// package service sent of the call. reader is the path of the caller of the
+// Linker's record and span of the connection, and the span that the server sent
+// of the call. reader is the path of the caller of the
 // views, above the task: "" for the host. With relayed, it holds too the
 // Linker's span of the same call by the relay.
 func tetherCallHost(t *testing.T, reader string, relayed bool) *rowsHost {
@@ -66,45 +60,15 @@ func tetherCallHost(t *testing.T, reader string, relayed bool) *rowsHost {
 		t.Fatalf("the Linker's record: %d", code)
 	}
 
-	// The server: its spans go by its realm socket, with the trace of its task.
-	sockets, err := os.MkdirTemp("", "s")
-	if err != nil {
-		t.Fatal(err)
+	// The server's span of the call, with the trace of the server's task: a
+	// child of the connection's span, which it links, with the status and the
+	// bytes of the call.
+	link := fmt.Sprintf(`[{"traceId":%q,"spanId":%q,"attributes":[{"key":%q,"value":{"boolValue":true}}]}]`, jsonTraceA, tetherConn, service.ConnectionLinkAttr)
+	served := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"main.model"}}]},"scopeSpans":[{"spans":[{"traceId":%q,"spanId":"00000000000000e1","parentSpanId":%q,"name":"main.model/Ask","kind":2,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[{"key":"http.response.status_code","value":{"intValue":"200"}},{"key":"http.request.body.size","value":{"intValue":"2"}},{"key":"http.response.body.size","value":{"intValue":"3"}}],"links":%s}]}]}]}`,
+		jsonTraceA, tetherConn, began.UnixNano(), time.Now().UnixNano(), link)
+	if code := export(tetherServer, "Traces", served, service.TraceHeader, "00-"+jsonTraceB+"-00000000000000f1-01"); code != 200 {
+		t.Fatalf("the server's span: %d", code)
 	}
-	t.Cleanup(func() { os.RemoveAll(sockets) })
-	listen := func(name string) net.Listener {
-		ln, err := net.Listen("unix", filepath.Join(sockets, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ln
-	}
-	realm := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		w.WriteHeader(export(tetherServer, "Traces", string(body), service.TraceHeader, "00-"+jsonTraceB+"-00000000000000f1-01"))
-	})}
-	go realm.Serve(listen("realm"))
-	t.Cleanup(func() { realm.Close() })
-	spans := service.NewSpanSender(filepath.Join(sockets, "realm"), slog.New(slog.DiscardHandler))
-	server := &http.Server{Handler: service.Handler(service.Service{Name: "main.model", Description: "d", FirstLine: true, Endpoints: []service.Endpoint{
-		{Name: "Ask", Description: "d", Call: service.Typed(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })},
-	}})}
-	ln := listen("call")
-	go server.Serve(service.ReadFirstLine(server, time.Minute, spans)(ln))
-	t.Cleanup(func() { server.Close() })
-	conn, err := net.Dial("unix", filepath.Join(sockets, "call"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	fmt.Fprintf(conn, "sealab-call 1 /r/w1 main.model - 00-%s-%s-01\nPOST /Ask HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 2\r\n%s: /r/w1\r\n\r\n{}", jsonTraceA, tetherConn, service.ScopeHeader)
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("the call: %v %v", resp, err)
-	}
-	io.Copy(io.Discard, resp.Body)
-	spans.Close()
 
 	span := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%q,"spanId":%q,"name":%q,"kind":2,"startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":%s}]}]}]}`,
 		jsonTraceA, tetherConn, otlp.ConnectionSpanName, began.UnixNano(), time.Now().Add(time.Second).UnixNano(), attrs)
