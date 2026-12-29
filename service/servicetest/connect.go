@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -60,6 +61,15 @@ func (d Delivery) Message() []byte {
 // waits for a server that does not listen yet.
 func Send(t testing.TB, socket string, message []byte, fds ...int) *net.UnixConn {
 	t.Helper()
+	d, err := send(t, socket, message, fds...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// send is Send with its error, for a goroutine that is not the test's.
+func send(t testing.TB, socket string, message []byte, fds ...int) (*net.UnixConn, error) {
 	var c net.Conn
 	var err error
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
@@ -68,7 +78,7 @@ func Send(t testing.TB, socket string, message []byte, fds ...int) *net.UnixConn
 			break
 		}
 		if time.Now().After(end) || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
-			t.Fatalf("no delivery to %s: %v", socket, err)
+			return nil, fmt.Errorf("no delivery to %s: %w", socket, err)
 		}
 	}
 	d := c.(*net.UnixConn)
@@ -79,12 +89,12 @@ func Send(t testing.TB, socket string, message []byte, fds ...int) *net.UnixConn
 		rights = syscall.UnixRights(fds...)
 	}
 	if _, _, err := d.WriteMsgUnix(message, rights, nil); err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	for _, fd := range fds {
 		syscall.Close(fd)
 	}
-	return d
+	return d, nil
 }
 
 // Pair returns the two ends of a client's connection: the client's, and the
@@ -92,18 +102,28 @@ func Send(t testing.TB, socket string, message []byte, fds ...int) *net.UnixConn
 // closes the client's end.
 func Pair(t testing.TB) (client net.Conn, server int) {
 	t.Helper()
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	client, server, err := pair(t)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return client, server
+}
+
+// pair is Pair with its error.
+func pair(t testing.TB) (client net.Conn, server int, err error) {
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, 0, err
 	}
 	f := os.NewFile(uintptr(fds[0]), "client")
 	defer f.Close()
 	client, err = net.FileConn(f)
 	if err != nil {
-		t.Fatal(err)
+		syscall.Close(fds[1])
+		return nil, 0, err
 	}
 	t.Cleanup(func() { client.Close() })
-	return client, fds[1]
+	return client, fds[1], nil
 }
 
 // Reply reads the next message of the delivery d.
@@ -124,16 +144,49 @@ var Switched = []byte{4}
 // h2c, sends SWITCHED, and returns the client's end of the connection.
 func Delivered(t testing.TB, socket string, d Delivery) net.Conn {
 	t.Helper()
-	client, server := Pair(t)
-	delivery := Send(t, socket, d.Message(), server)
-	if got := Reply(t, delivery); string(got) != "\x02\x01\x00\x00" {
-		t.Fatalf("the server answers CONNECT with %q, want ACCEPT for h2c", got)
-	}
-	if _, err := delivery.Write(Switched); err != nil {
+	client, err := delivered(t, socket, d)
+	if err != nil {
 		t.Fatal(err)
 	}
-	delivery.Close()
 	return client
+}
+
+func delivered(t testing.TB, socket string, d Delivery) (net.Conn, error) {
+	client, server, err := pair(t)
+	if err != nil {
+		return nil, err
+	}
+	delivery, err := send(t, socket, d.Message(), server)
+	if err != nil {
+		return nil, err
+	}
+	defer delivery.Close()
+	reply := make([]byte, 8192)
+	n, err := delivery.Read(reply)
+	if string(reply[:n]) != "\x02\x01\x00\x00" {
+		return nil, fmt.Errorf("the server answers CONNECT with %q and %v, want ACCEPT for h2c", reply[:n], err)
+	}
+	if _, err := delivery.Write(Switched); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+// Client returns a client of the server on socket. Each connection that it
+// makes is a delivery as d states it, so d.Caller is the caller of each call
+// and d.Name the name that the server serves. It speaks HTTP/1.1, and a
+// request names the endpoint alone, such as POST http://sealab/File. It follows
+// no redirect, because a service sends none. A test can change its
+// http.Transport before the first request.
+func Client(t testing.TB, socket string, d Delivery) *http.Client {
+	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return delivered(t, socket, d)
+	}}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{
+		Timeout: 10 * time.Second, Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // H2Client returns a client that speaks HTTP/2 by prior knowledge on conn, the

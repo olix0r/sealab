@@ -587,10 +587,12 @@ func viewService(c *client, a *args) error {
 	if a.realm == "" {
 		root, err := c.here()
 		switch {
+		// The host's socket holds /sys/service, so a caller that lacks it is a
+		// task.
+		case isNotFound(err), err == nil && root.Realm != nil:
+			return usagef("\"sealab view service\" needs --realm at a task's socket")
 		case err != nil:
 			return err
-		case root.Realm != nil:
-			return usagef("\"sealab view service\" needs --realm at a task's socket")
 		case !held(root.names()):
 			return failf("not_found", "the host holds no service %s; it holds %s", v.ID, orNothing(root.names()))
 		}

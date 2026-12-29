@@ -81,7 +81,7 @@ x() {
 is_id() { case $1 in *[!0-9a-z]* | '') return 1 ;; esac; [ ${#1} -le 32 ]; }
 # shape prints what must come back of the realm $1.
 shape() { sealab realm show "$1" --json | jq -c '{id, name, services: [.services[] | {name, to}], memory_max, processes_max, volumes, env}'; }
-# GET / leaves "volumes" out when the host offers none.
+# The list leaves "volumes" out when the host offers none.
 offered() { sealab service list --json | jq -c '[(.volumes // [])[].source | select(startswith("ecto."))]'; }
 # await_linker waits until the Linker answers: until its restore is whole, every
 # call answers unavailable.
@@ -161,7 +161,7 @@ x "podman run --rm --network=none --pull=never --entrypoint= --user 1000:1000 \\
 head_ "3. A realm with three volumes and a variable."
 note "The host makes the volume ecto.memory with sealab volume new. ecto gets it and the operator's two volumes, and GOCACHE. Each of its tasks has each volume at /vol/NAME."
 x "sealab volume new ecto.memory" || halt "sealab volume new ecto.memory failed"
-x "sealab realm new ecto --bind /sys/realm --bind /sys/task \\
+x "sealab realm new ecto --bind /sys/realm --bind /sys/service --bind /sys/task \\
     --volume ecto.src:src --volume ecto.gocache:gocache --volume ecto.memory:memory \\
     --env GOCACHE=/vol/gocache --memory 6G --processes 600 \\
     --image base --image work" || halt "sealab realm new ecto failed"
@@ -172,12 +172,12 @@ eq "realm show gives the volumes apart from the names, each by its name" \
   '[["gocache","/vol/gocache","rw","ecto.gocache"],["memory","/vol/memory","rw","ecto.memory"],["src","/vol/src","rw","ecto.src"]]'
 eq "realm show gives the realm's environment" "$(sealab realm show ecto --json | jq -c .env)" '{"GOCACHE":"/vol/gocache"}'
 pause
-note "A task asks the realm what it holds: as a person reads it, and as GET / gives it to a program."
+note "A task asks the realm what it holds: as a person reads it, and as /sys/service gives it to a program."
 x "sealab task run --realm ecto base -- sealab realm show"
-x "sealab task run --realm ecto base -- curl -s --unix-socket /run/sealab/sealab.sock http://sealab/ |
+x "sealab task run --realm ecto base -- sealab service call /sys/service/List |
     jq -c '[[.services[].service], [.volumes[] | [.name, .path, .mode]]]'"
-eq "GET / of a task gives its realm's volumes apart from its services, each with where it is" "$OUT" \
-  '[["/sys/realm","/sys/task"],[["gocache","/vol/gocache","rw"],["memory","/vol/memory","rw"],["src","/vol/src","rw"]]]'
+eq "/sys/service gives a task its realm's volumes apart from its services, each with where it is" "$OUT" \
+  '[["/sys/realm","/sys/service","/sys/task"],[["gocache","/vol/gocache","rw"],["memory","/vol/memory","rw"],["src","/vol/src","rw"]]]'
 
 head_ "4. Source: one task commits, and the next task sees the commit."
 note "Each task is a new container. What one leaves in a volume, the next finds."

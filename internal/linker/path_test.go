@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -274,12 +273,11 @@ func TestARealmOnAPathMayBeNamedSealab(t *testing.T) {
 	f.wantCall(t, f.taskIn(t, "team"), "m", http.StatusOK)
 }
 
-// A maker lends a name that its holder has by a path as any name. The open calls
-// count by the realm directly below the holder, not by a realm of the path, and
-// the server receives the caller's path as for any call. A Bind of a realm
+// A maker lends a name that its holder has by a path as any name, and the
+// server receives the caller's path as for any call. A Bind of a realm
 // takes a source with a "/" for a path from that realm, and a New takes it for
 // a path from the maker.
-func TestALentNameOfAPathCountsByTheRealmBelowItsHolder(t *testing.T) {
+func TestALentNameOfAPathIsLentAsAnyName(t *testing.T) {
 	f := newChainFixture(t)
 	f.hold(t, "svc")
 	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"m":"bsky/mods/inbox"}}`)
@@ -289,26 +287,9 @@ func TestALentNameOfAPathCountsByTheRealmBelowItsHolder(t *testing.T) {
 	}
 	wantCodeOf(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"realm":"svc/c","bind":{"n":"bsky/mods/inbox"}}`), http.StatusNotFound, "not_found")
 	callOK(t, f.root, realmSvc+"/New", `{"name":"svc/g","bind":{"n":"bsky/mods/inbox"},"images":{"img":"img"}}`)
-	release := make(chan struct{})
-	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-release
-		io.WriteString(w, `{}`)
-	}))
-	inD, inE, inF := f.taskIn(t, "svc/c/d"), f.taskIn(t, "svc/c/e"), f.taskIn(t, "svc/f")
-	var wg sync.WaitGroup
-	for i := range maxServeCallsFrom {
-		who := inD
-		if i%2 == 1 {
-			who = inE
-		}
-		wg.Go(func() { mustCall(t, who, "POST", "/m/Call", `{}`) })
-	}
-	waitFor(t, func() bool { return len(s.calls()) >= maxServeCallsFrom })
-	wantCodeOf(t, mustCall(t, inE, "POST", "/m/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-	wg.Go(func() { mustCall(t, inF, "POST", "/m/Call", `{}`) })
-	waitFor(t, func() bool { return len(s.calls()) > maxServeCallsFrom })
-	close(release)
-	wg.Wait()
+	s := f.bind(t, f.daemon, "inbox", answersOK)
+	f.wantCall(t, f.taskIn(t, "svc/c/d"), "m", http.StatusOK)
+	f.wantCall(t, f.taskIn(t, "svc/f"), "m", http.StatusOK)
 	// The lowest realm that holds the daemon and the caller is svc.
 	last := s.calls()[len(s.calls())-1]
 	if want := "/" + ids["svc/f"] + "/"; !strings.HasPrefix(last.scope, want) {

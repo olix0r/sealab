@@ -1,11 +1,15 @@
 //! What the tests of the seat use.
 
+use socket2::{Domain, SockAddr, Socket, Type};
 use std::fs::{self, File};
+use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 pub const KEEP: usize = 64 * 1024;
 /// The least that one free gives back.
@@ -118,5 +122,173 @@ pub fn without_landlock(command: &mut Command) -> &mut Command {
             }
             Ok(())
         })
+    }
+}
+
+/// Calls again while a signal interrupts. The kernel does not restart a socket
+/// call that has a timeout, so a signal that arrives during one makes it fail
+/// with `EINTR`. Under load the tests of the seat met that failure. Which signal
+/// it was is not known; a `SIGCHLD` of a child that a test starts is likely.
+pub fn uninterrupted<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    loop {
+        match call() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            done => return done,
+        }
+    }
+}
+
+pub fn record_socket() -> Socket {
+    Socket::new(Domain::UNIX, Type::SEQPACKET, None).unwrap()
+}
+
+/// Sends one record with each descriptor of `fds`, of which there are two at
+/// most.
+fn send_passing(socket: i32, bytes: &[u8], fds: &[i32]) {
+    let mut control = [0u64; 16];
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_ptr() as *mut _,
+        iov_len: bytes.len(),
+    };
+    // SAFETY: `msghdr` is plain data, and all zero is a valid value of it.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = &mut iov;
+    message.msg_iovlen = 1;
+    message.msg_control = control.as_mut_ptr().cast();
+    let size = 4 * fds.len() as u32;
+    // SAFETY: `control` is larger than the space of two descriptors, so the
+    // header and its data lie inside it.
+    unsafe {
+        message.msg_controllen = libc::CMSG_SPACE(size) as _;
+        let header = libc::CMSG_FIRSTHDR(&message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(size) as _;
+        for (at, fd) in fds.iter().enumerate() {
+            libc::CMSG_DATA(header)
+                .cast::<libc::c_int>()
+                .add(at)
+                .write_unaligned(*fd);
+        }
+        if fds.is_empty() {
+            message.msg_control = std::ptr::null_mut();
+            message.msg_controllen = 0;
+        }
+        assert!(libc::sendmsg(socket, &message, 0) >= 0);
+    }
+}
+
+/// The number under which the tether of a served task gets its listening socket:
+/// above each number that this process has open.
+const SERVE_AT: i32 = 900;
+
+/// The id of a served task.
+pub const TASK_ID: &str = "k3v9x2ma";
+
+/// The test in the place of the Runner, which binds the task's socket, and of
+/// the Linker, which delivers on it, as `docs/reference/connect.md` says.
+pub struct Bound {
+    /// Open until the tether has inherited it.
+    _listener: Socket,
+    path: PathBuf,
+}
+
+/// One delivery, at the Linker's end.
+pub struct Delivery(pub Socket);
+
+/// A `CONNECT` as the page lays it out.
+pub fn connect_record(name: &str, rest: &str, early: &[u8]) -> Vec<u8> {
+    let trace = b"00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01";
+    let mut record = vec![1];
+    record.extend([7; 16]);
+    record.extend(trace);
+    record.push(0);
+    for text in [
+        b"/k3v9x2ma".as_slice(),
+        name.as_bytes(),
+        rest.as_bytes(),
+        b"",
+        early,
+    ] {
+        record.extend((text.len() as u16).to_be_bytes());
+        record.extend(text);
+    }
+    record
+}
+
+impl Bound {
+    /// Binds the task's socket at `path`, and gives `command` the variables and
+    /// the descriptor of a served task.
+    pub fn new(path: PathBuf, command: &mut Command) -> Bound {
+        let socket = record_socket();
+        socket.bind(&SockAddr::unix(&path).unwrap()).unwrap();
+        socket.listen(8).unwrap();
+        let fd = socket.as_raw_fd();
+        command
+            .env("SEALAB_TETHER_SERVE", SERVE_AT.to_string())
+            .env("SEALAB_TETHER_TASK", TASK_ID);
+        // SAFETY: the closure calls `dup2` alone, which is async-signal-safe.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::dup2(fd, SERVE_AT) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Bound {
+            _listener: socket,
+            path,
+        }
+    }
+
+    /// Connects, and sends `record` with one end of a new connection. It gives
+    /// the delivery and the client's end.
+    pub fn deliver(&self, record: &[u8]) -> (Delivery, UnixStream) {
+        let (given, client) = UnixStream::pair().unwrap();
+        (self.send(record, &[given.as_raw_fd()]), client)
+    }
+
+    /// Connects, and sends `record` with each descriptor of `fds`.
+    pub fn send(&self, record: &[u8], fds: &[i32]) -> Delivery {
+        let socket = record_socket();
+        socket
+            .connect(&SockAddr::unix(&self.path).unwrap())
+            .unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        send_passing(socket.as_raw_fd(), record, fds);
+        Delivery(socket)
+    }
+}
+
+impl Delivery {
+    /// The next message of the tether, or nothing at the end of the delivery.
+    pub fn answer(&self) -> Vec<u8> {
+        let mut bytes = [0; 8192];
+        // SAFETY: the kernel writes at most `bytes.len()` bytes of `bytes`.
+        let got = uninterrupted(|| {
+            let length = unsafe {
+                libc::recv(
+                    self.0.as_raw_fd(),
+                    bytes.as_mut_ptr().cast(),
+                    bytes.len(),
+                    0,
+                )
+            };
+            usize::try_from(length).map_err(|_| io::Error::last_os_error())
+        });
+        bytes[..got.expect("no answer")].to_vec()
+    }
+
+    pub fn accepted(&self) {
+        let id = TASK_ID.as_bytes();
+        let expected = [&[2, 3, 0, id.len() as u8][..], id].concat();
+        assert_eq!(self.answer(), expected);
+    }
+
+    pub fn switched(&self) {
+        self.0.send(&[4]).unwrap();
     }
 }

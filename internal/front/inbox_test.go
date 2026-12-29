@@ -15,7 +15,7 @@ import (
 	"unicode"
 
 	"tangled.org/olix0r.net/sealab/internal/inbox"
-	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // What the front of claude adds to the system prompt when it serves the inbox,
@@ -52,15 +52,24 @@ const waiting = recorder + `echo up > "$REC/up"
 while [ ! -e "$REC/go" ]; do sleep 0.02; done
 `
 
-// call posts body to path at the unix socket, and returns the answer.
-func call(t *testing.T, socket, path, body string) string {
+// take calls Take at the local address of the inbox, and returns the answer.
+func take(t *testing.T, socket string) string {
 	t.Helper()
-	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	return call(t, &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	}}}
-	req, _ := http.NewRequest(http.MethodPost, "http://sealab"+path, strings.NewReader(body))
-	req.Header.Set(service.ScopeHeader, "/a")
-	resp, err := client.Do(req)
+	}}}, "/Take", "{}")
+}
+
+// sendTo calls Send at the socket of the served name, and returns the answer.
+func sendTo(t *testing.T, socket, name, body string) string {
+	t.Helper()
+	return call(t, servicetest.Client(t, socket, servicetest.Delivery{Caller: "/a", Name: name}), "/Send", body)
+}
+
+// call posts body to path with client, and returns the answer.
+func call(t *testing.T, client *http.Client, path, body string) string {
+	t.Helper()
+	resp, err := client.Post("http://sealab"+path, "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Errorf("%s: %v", path, err)
 		return ""
@@ -147,7 +156,7 @@ func TestTheClaudeFrontLeavesTheInboxOfAnotherFrontAlone(t *testing.T) {
 	}
 	t.Cleanup(end)
 	served, local := filepath.Join(f.serve, "inbox.sock"), filepath.Join(f.dir, "inbox.sock")
-	if got := call(t, served, "/inbox/Send", `{"text":"one"}`); got != "{}" {
+	if got := sendTo(t, served, "inbox", `{"text":"one"}`); got != "{}" {
 		t.Fatalf("Send: %q", got)
 	}
 	before := map[string]os.FileInfo{}
@@ -170,7 +179,7 @@ func TestTheClaudeFrontLeavesTheInboxOfAnotherFrontAlone(t *testing.T) {
 			t.Errorf("%s is replaced or removed: %v", path, err)
 		}
 	}
-	if got := call(t, local, "/Take", `{}`); !strings.Contains(got, `"text":"one"`) {
+	if got := take(t, local); !strings.Contains(got, `"text":"one"`) {
 		t.Errorf("Take: %q", got)
 	}
 }
@@ -200,13 +209,13 @@ func TestWithTheDirectoryOfServedNamesTheClaudeFrontServesTheInbox(t *testing.T)
 			t.Fatal(err)
 		}
 		f.waitFor(t, cmd, "up")
-		if got := call(t, served, "/"+name+"/Send", `{"text":"one"}`); got != "{}" {
+		if got := sendTo(t, served, name, `{"text":"one"}`); got != "{}" {
 			t.Errorf("Send: %q", got)
 		}
-		if got := call(t, local, "/Take", `{}`); !strings.Contains(got, `"text":"one"`) {
+		if got := take(t, local); !strings.Contains(got, `"text":"one"`) {
 			t.Errorf("Take: %q", got)
 		}
-		call(t, served, "/"+name+"/Send", `{"text":"two"}`)
+		sendTo(t, served, name, `{"text":"two"}`)
 		if got := errb.String(); got != "" {
 			t.Errorf("stderr %q while the harness runs", got)
 		}

@@ -18,8 +18,8 @@ import (
 )
 
 // The service reads two things out of an export of traces: the spans of its
-// traces, and the facts of the model calls that the Linker and the servers
-// wrote on their spans.
+// traces, and the facts of the model calls that their senders wrote on their
+// spans.
 // Usage sums the calls, and Trace gives the spans.
 
 func object(v any) map[string]any {
@@ -98,6 +98,11 @@ const maxSpanLinks = 16
 // maxSpanFacts is the most facts of one span that the service keeps, the
 // first in their order. It is the most that a service states for one call.
 const maxSpanFacts = 16
+
+// hasFact reports whether a fact of sp has the key.
+func (sp *tracedSpan) hasFact(key string) bool {
+	return slices.ContainsFunc(sp.facts, func(f service.Fact) bool { return f.Key == key })
+}
 
 // factOf returns the fact that an attribute states: its key and its value as
 // text, a stringValue as it is and an intValue as its decimal text. It
@@ -198,14 +203,17 @@ func lifeName(kv map[string]any) string {
 // 16 hexadecimal digits, and not all zero. Another span is in no trace, and
 // its export is kept as every export is. A row holds no event of the span,
 // and of a link the ids alone. It holds two kinds of attribute, and the store
-// keeps both for a span of the system's alone, where the Linker wrote them:
-// service.TraceByAttr, of which it keeps one of three words; and the facts of
-// the span, each attribute that service.ValidFact takes, the first
-// maxSpanFacts. With content on, any other attribute is a prompt. The span of
+// keeps the first for a span of the system's alone, and the second for such a
+// span and for a span with a marked link: service.TraceByAttr, of which it
+// keeps one of three words; and the facts of the span, each attribute that
+// service.ValidFact takes, the first maxSpanFacts, one for each key. With
+// system true, the speaker of the export is the system, and its span named
+// otlp.ConnectionSpanName has the facts of connectionFact too, one for each
+// key. With content on, any other attribute is a prompt. The span of
 // a task's life, named otlp.TaskSpanName, has no facts: its attributes are
 // the Linker's own word, not a service's. It keeps instead the label and the
 // realm name, each when it has the form of a part of a realm's name.
-func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
+func tracedSpans(sig signal, resources []any, at int64, system bool) []tracedSpan {
 	if sig.Name != "traces" {
 		return nil
 	}
@@ -248,9 +256,11 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 					t.failed = code == "STATUS_CODE_ERROR"
 				}
 				for _, kv := range members(sp, "attributes") {
-					if t.name == otlp.ConnectionSpanName {
+					if system && t.name == otlp.ConnectionSpanName {
 						if f, ok := connectionFact(kv); ok {
-							t.facts = append(t.facts, f)
+							if !t.hasFact(f.Key) {
+								t.facts = append(t.facts, f)
+							}
 							continue
 						}
 					}
@@ -271,7 +281,7 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 						continue
 					}
 					t.setAnswer(kv)
-					if f, ok := factOf(kv); ok && len(t.facts) < maxSpanFacts && !slices.ContainsFunc(t.facts, func(g service.Fact) bool { return g.Key == f.Key }) {
+					if f, ok := factOf(kv); ok && len(t.facts) < maxSpanFacts && !t.hasFact(f.Key) {
 						t.facts = append(t.facts, f)
 					}
 				}
@@ -338,7 +348,7 @@ func startSpans(sig signal, resources []any, at int64) []tracedSpan {
 				for _, kv := range members(rec, "attributes") {
 					switch kv["key"] {
 					case otlp.ServerPathAttr, connectionServiceAttr, connectionHostAttr:
-						if f, ok := connectionFact(kv); ok {
+						if f, ok := connectionFact(kv); ok && !t.hasFact(f.Key) {
 							t.facts = append(t.facts, f)
 						}
 					case otlp.ParentSpanAttr:
@@ -401,7 +411,8 @@ const connectionHostAttr = "sealab.host_service"
 // connectionFact returns the fact of an attribute of the Linker's connection:
 // otlp.ServerPathAttr, connectionServiceAttr, connectionHostAttr, or a status
 // that is not 101. It returns false for any other attribute, and for a value
-// that is no path or that the column facts cannot hold.
+// that is no path, that is above maxSpanName bytes or that the column facts
+// cannot hold.
 func connectionFact(kv map[string]any) (service.Fact, bool) {
 	switch kv["key"] {
 	case statusFact:
@@ -410,7 +421,7 @@ func connectionFact(kv map[string]any) (service.Fact, bool) {
 		}
 	case otlp.ServerPathAttr:
 		p, err := service.ParseRealmPath(text(object(kv["value"])))
-		if err == nil {
+		if err == nil && len(p.String()) <= maxSpanName {
 			return service.Fact{Key: serverPathKey, Value: p.String()}, true
 		}
 	case connectionServiceAttr, connectionHostAttr:

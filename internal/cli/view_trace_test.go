@@ -2,9 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -42,14 +40,7 @@ func traceSocket(t *testing.T, read string, spans []readapi.Span) (string, func(
 		mu.Unlock()
 		json.NewEncoder(w).Encode(readapi.TraceOutput{Spans: spans})
 	})
-	socket := filepath.Join(t.TempDir(), "s.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	socket := standIn(t, mux).Socket
 	return socket, func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), asked...) }
 }
 

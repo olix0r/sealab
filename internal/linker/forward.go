@@ -17,7 +17,7 @@ import (
 	sealabservice "tangled.org/olix0r.net/sealab/service"
 )
 
-// upstreamHost is the Host header of every request that the Linker forwards.
+// upstreamHost is the Host header of every request that the Linker sends.
 const upstreamHost = "sealab"
 
 // relayBuffer is the size of the one buffer that a relay of an answer holds.
@@ -26,19 +26,18 @@ const upstreamHost = "sealab"
 const relayBuffer = 32 << 10
 
 // Upstream returns a handler that forwards each request to the service that
-// listens on the unix socket at the given path, as docs/realm-contract.md,
-// "What the Linker does", says under "When it forwards".
+// listens on the unix socket at the given path: the Runner's, of which the Linker
+// passes on the answer of Output. UpstreamDial also reads a description and sends an
+// export on a connection that a server took by a delivery. No call of a realm
+// passes here on its way to a server.
 //
 // It writes a new request on a new connection: the method, the path, the
 // query, the end-to-end headers and the body, with Host set to upstreamHost.
 // It passes service.ScopeHeader on only when the request has exactly one,
-// which Realm.serve sets. It relays the answer as it arrives: the final
+// which the Linker sets. It relays the answer as it arrives: the final
 // status, the end-to-end headers and the body. No trailer of the request
 // passes, no trailer of the answer passes through the relay, and no 1xx
-// answer passes. A 101 and every 3xx become unavailable. Upstream gives the
-// trailer of the answer to a writer that takes it, through setTrailer: the
-// writer of a realm's call gives its caller the facts of that trailer (see
-// Realm.ServeHTTP), and the proxy's writers take none. When the caller left
+// answer passes. A 101 and every 3xx become unavailable. When the caller left
 // before the Linker has the service's answer, Upstream tells a writer that
 // takes it, through CallerLeft, and writes what it writes otherwise: the
 // answer, or unavailable when there is none.
@@ -66,14 +65,7 @@ func UpstreamDial(dial func(context.Context) (net.Conn, error)) http.Handler {
 type upstream struct {
 	// dial opens the one connection of a request.
 	dial func(context.Context) (net.Conn, error)
-	// duplex says that the body passes while the answer arrives.
-	duplex bool
 }
-
-// duplexHeader on a request says that its body and its answer overlap. A call
-// of a server that holds it passes its body while the answer arrives, and Run
-// takes it on HTTP/1.1.
-const duplexHeader = "Sealab-Duplex"
 
 // max1xx bounds the 1xx answers that the Linker reads and drops before the
 // final answer, as http.Transport bounds them.
@@ -82,12 +74,6 @@ const max1xx = 5
 func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out, body := u.outbound(r)
 	rc := http.NewResponseController(w)
-	if u.duplex {
-		// An HTTP/1.1 server closes the body at the first part of an answer
-		// otherwise. HTTP/2 has no such rule, and a writer of no connection
-		// has no body to close.
-		rc.EnableFullDuplex()
-	}
 	// The server leaves the body to this handler, which stops reading it
 	// when the answer comes first; see requestBody and answersEarly.
 	// fail answers with the Linker's own unavailable. On HTTP/1.1, every
@@ -238,10 +224,7 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resp.ContentLength >= 0 && bodyAllowed(resp.StatusCode) {
 		header.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
-	// A call whose body and answer overlap still reads the body, unless the
-	// answer refuses it.
-	overlaps := u.duplex && resp.StatusCode < http.StatusBadRequest
-	if body != nil && !overlaps && body.stop() && r.ProtoMajor == 1 {
+	if body != nil && body.stop() && r.ProtoMajor == 1 {
 		// The service answered before the body ended. The Linker reads no
 		// more of the body, so an HTTP/1.1 connection cannot carry another
 		// request. On HTTP/2 the answer ends the stream, and the header
@@ -254,9 +237,6 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err = rc.Flush()
 	if err == nil || errors.Is(err, http.ErrNotSupported) {
 		err = relay(w, resp.Body)
-		if t, ok := w.(interface{ setTrailer(http.Header) }); ok && err == nil {
-			t.setTrailer(resp.Trailer)
-		}
 	}
 	if err != nil {
 		// The status is sent, so no error answer can follow. Abort, so
@@ -268,7 +248,7 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // noteLeft tells w that the caller left, when the end of ctx says so. A stop
 // or a stillness bound of the Linker's own that ends ctx does not say so: the
-// caller still waits then. A stop cuts a relayed call of the host's socket
+// caller still waits then. A stop cuts a followed Output of the host's socket
 // with errStopCut, and ends a call of a task's socket when it closes the
 // server of that socket. The context of the second ends as for a caller that
 // left, so statusRecorder.CallerLeft tells the two apart: it notes nothing once
@@ -301,7 +281,7 @@ var longAgo = time.Unix(1, 0)
 func (u *upstream) outbound(r *http.Request) (*http.Request, *requestBody) {
 	header := r.Header.Clone()
 	hop.Remove(header)
-	// The scope is the one value that Realm.serve set. Any other number of
+	// The scope is the one value that the Linker set. Any other number of
 	// values goes out as none, which a service refuses.
 	scope := r.Header.Values(sealabservice.ScopeHeader)
 	for name := range header {
@@ -317,7 +297,7 @@ func (u *upstream) outbound(r *http.Request) (*http.Request, *requestBody) {
 	header.Del("Content-Length")
 	// http.Request.Write adds a User-Agent of its own unless the header is
 	// present, and writes none when it is empty. The Linker adds no header
-	// here: Realm.stated sets the two that it adds.
+	// here.
 	if _, ok := header["User-Agent"]; !ok {
 		header["User-Agent"] = []string{""}
 	}

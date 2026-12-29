@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -23,13 +24,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// realm stands in for a realm socket: GET / lists the names that it holds,
-// and a call of the name git reaches the service as the realm path /r, as the
-// Linker passes it on. A realm with held false holds no name, and the Linker
-// answers not_found to a call of git.
+// standIn starts a stand-in Linker whose realm h serves, and returns its
+// socket.
+func standIn(t *testing.T, h http.Handler) string {
+	l := connecttest.New(t)
+	l.Realm(h)
+	return l.Socket
+}
+
+// realm is the socket of a stand-in realm: its list holds the names that it
+// holds, and a call of the name git reaches the service as the realm path /r.
+// A realm with held false holds no name, and answers not_found to a call of
+// git.
 func (w *world) realm(held bool) string {
 	w.t.Helper()
-	return listen(w.t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	return standIn(w.t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
 			rw.Header().Set("Content-Type", "application/json")
 			if held {
@@ -195,7 +204,7 @@ func TestAFetchSaysThatTheNameLeadsToAServiceOfAnotherProtocol(t *testing.T) {
 	w := newWorld(t, "refs/heads/*")
 	with := w.newTask(w.realm(true))
 	with.git("", "clone", "--quiet", "sealab::git", "c")
-	other := w.newTask(listen(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	other := w.newTask(standIn(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
 			rw.Write([]byte(`{"services":[{"service":"/git","protocol":"other/v1"}]}`))
 			return
@@ -264,7 +273,7 @@ func fakeHelper(t *testing.T, refs string, fetch []byte) *Helper {
 	env := gitEnv(t)
 	dir := t.TempDir()
 	sh(t, env, dir, "init", "--quiet", "--bare", "r.git")
-	socket := listen(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	socket := standIn(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/git/Refs":
 			rw.Write([]byte(refs))
@@ -283,7 +292,7 @@ func TestTheHelperTakesAPathOfTheRealm(t *testing.T) {
 	needGit(t)
 	id := strings.Repeat("a", 40)
 	var seen []string
-	socket := listen(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	socket := standIn(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Method+" "+r.URL.Path)
 		switch r.URL.Path {
 		case "/git/sealab/Refs":

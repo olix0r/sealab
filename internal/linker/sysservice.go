@@ -24,7 +24,7 @@ type answerObject struct{ body []byte }
 
 func (a answerObject) MarshalJSON() ([]byte, error) { return a.body, nil }
 
-// JSONSchema allows any object: the members are those of GET / and of a
+// JSONSchema allows any object: the members are those of a listing and of a
 // description, which the endpoint's prose names.
 func (answerObject) JSONSchema() *jsonschema.Schema { return &jsonschema.Schema{Type: "object"} }
 
@@ -32,6 +32,7 @@ type listServicesOutput = answerObject
 
 type describeServiceInput struct {
 	Service string `json:"service" jsonschema:"The path of the service, or of a set, as the realm holds it, such as /model/anthropic. At most 1024 bytes."`
+	Realm   string `json:"realm,omitempty" jsonschema:"The id of a realm, whose path service then is. The host alone gives it."`
 }
 
 // servicesService returns the service of /sys/service of the realm, which says
@@ -50,12 +51,12 @@ func (l *Linker) servicesService(realm *Realm) service.Service {
 			}},
 			Call: service.Typed(func(ctx context.Context, _ struct{}) (listServicesOutput, error) {
 				w := newAnswerBuffer()
-				realm.delivering().serveRoot(w, askedBy(ctx), "")
+				realm.list(w, askedBy(ctx))
 				return w.answer()
 			}),
 		}, {
 			Name:        "Describe",
-			Description: "Gives the description of one service: service, description, endpoints, and protocol and server when it has them, or, for a set, entries. Errors: invalid_argument when service is no path of at most 1024 bytes; not_found when the realm holds no such name; unavailable when the service cannot be described now.",
+			Description: "Gives the description of one service: service, description, endpoints, and protocol and server when it has them, or, for a set, entries. Errors: invalid_argument when service is no path of at most 1024 bytes, or when a caller that is not the host gives realm; not_found when the realm holds no such name; unavailable when the service cannot be described now.",
 			Examples: []service.Example{{
 				Input:  `{"service":"/sys/version"}`,
 				Output: `{"service":"/sys/version","description":"Says which build of sealab runs here.","endpoints":[{"name":"Get","description":"Gives the builds."}]}`,
@@ -66,59 +67,64 @@ func (l *Linker) servicesService(realm *Realm) service.Service {
 					return answerObject{}, service.Errorf(service.InvalidArgument, "service is a path of at most %d bytes", maxAskPath)
 				}
 				w := newAnswerBuffer()
-				realm.delivering().describe(w, askedBy(ctx), parts)
+				switch {
+				case in.Realm == "":
+					realm.describe(w, askedBy(ctx), parts)
+				case !realm.all:
+					return answerObject{}, service.Errorf(service.InvalidArgument, "realm is taken from the host alone")
+				default:
+					view := realm.view(in.Realm)
+					if view == nil {
+						return answerObject{}, noRealm(in.Realm)
+					}
+					view.serveRead(w, askedBy(ctx), parts)
+				}
 				return w.answer()
 			}),
 		}},
 	}
 }
 
-// askedBy returns a request of the life of ctx, for the handlers of GET of the
-// realm.
+// askedBy returns a request of the life of ctx, for the functions that answer
+// what the realm holds.
 func askedBy(ctx context.Context) *http.Request {
 	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+upstreamHost+"/", nil)
 	return r
 }
 
-// describe answers GET of the path of parts, when it is a service or a set.
+// describe answers for the path of parts, when it is a service or a set.
 func (m *Realm) describe(w http.ResponseWriter, r *http.Request, parts []string) {
-	if key := todayKey(parts[0]); key != parts[0] && !m.held.has(parts[0]) {
-		parts = todayParts(key, parts[1:])
-	}
+	asked := "/" + strings.Join(parts, "/")
+	parts = m.readParts(parts)
 	f := m.find(parts)
 	if f.kind != paths.Server && m.serveIfSet(w, r, parts) {
 		return
 	}
-	asked := strings.Join(parts[:f.used], "/")
-	_, served := f.h.(*serverCall)
 	switch {
-	case f.kind == paths.NotFound || badEndpoint(parts, f):
-		service.WriteError(w, service.Errorf(service.NotFound, "%s", m.notFound("/"+strings.Join(parts, "/"))))
-	case f.kind != paths.Server || f.h == nil:
+	case f.kind == paths.NotFound || f.kind == paths.Server && len(f.below) > 0 && systemName(f.target):
+		service.WriteError(w, service.Errorf(service.NotFound, "%s", m.notFound(asked)))
+	case f.kind != paths.Server || f.to == nil:
 		service.WriteError(w, service.Errorf(service.Unavailable, "%s", f.message))
 	case len(f.below) == 0:
-		m.serveDescription(w, r, asked, asked)
-	case served:
-		m.serveDescription(w, r, strings.Join(parts, "/"), f.target, f.below...)
-	case len(parts) == f.used:
-		m.serveDescription(w, r, asked, f.target, f.below...)
+		name := strings.Join(parts, "/")
+		m.serveDescription(w, r, name, name)
 	default:
-		service.WriteError(w, service.Errorf(service.NotFound, "not found"))
+		m.serveDescription(w, r, strings.Join(parts, "/"), f.target, f.below...)
 	}
 }
 
-// delivering returns a copy of m that reads the description of each server by a
-// delivery.
-func (m *Realm) delivering() *Realm {
-	return &Realm{name: m.name, path: m.path, t: m.t, all: m.all, held: m.held, child: m.child, self: m.self, volumes: m.volumes, log: m.log, describeTimeout: m.describeTimeout, describing: m.describing, clock: m.clock, delivers: true}
-}
-
-// delivered returns the handler of a server that a delivery of m's realm
-// reaches: each request goes on a connection that the server takes, and the
-// server's refusal of a delivery is the answer.
-func (m *Realm) delivered(d destination) http.Handler {
+// delivered returns the handler of the server to that a delivery of m's realm
+// reaches, with rest: each request goes on a connection that the server takes, and
+// the server's refusal of a delivery is the answer.
+func (m *Realm) delivered(to *destination, rest string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := m.connectionTo(r.Context(), d)
+		msg := newConnect()
+		trace, ok := r.Context().Value(traceKey{}).(service.TraceParent)
+		if !ok {
+			trace, _ = service.NextHop(nil)
+		}
+		msg.trace, msg.caller, msg.name, msg.rest = trace.String(), m.path.From(to.realm).String(), to.name, rest
+		conn, err := deliverPair(r.Context(), m.t.l.deliverWait, to.dial, msg)
 		var refused refusal
 		if errors.As(err, &refused) {
 			service.WriteError(w, refused.e)
@@ -126,38 +132,6 @@ func (m *Realm) delivered(d destination) http.Handler {
 		}
 		UpstreamDial(func(context.Context) (net.Conn, error) { return conn, err }).ServeHTTP(w, r)
 	})
-}
-
-// connectionTo delivers one end of a new connection to the server d, and
-// returns the other.
-func (m *Realm) connectionTo(ctx context.Context, d destination) (net.Conn, error) {
-	l := m.t.(*realmTable).l
-	ours, theirs, err := connPair()
-	if err != nil {
-		return nil, err
-	}
-	defer theirs.Close()
-	trace, ok := ctx.Value(traceKey{}).(service.TraceParent)
-	if !ok {
-		trace, _ = service.NextHop(nil)
-	}
-	server, done, err := dialDelivery(ctx, l.deliverWait, d.dial)
-	if err == nil {
-		defer done()
-		var a accepted
-		a, err = deliver(server, newConnect(trace.String(), m.path.From(d.realm).String(), d.name, d.rest, "", nil), theirs)
-		if err == nil && a.wire == wireFrames {
-			err = errBrokenReply
-		}
-		if err == nil {
-			err = switched(server)
-		}
-	}
-	if err != nil {
-		ours.Close()
-		return nil, err
-	}
-	return ours, nil
 }
 
 // answerBuffer is the writer of an answer that the Linker reads itself.

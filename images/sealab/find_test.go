@@ -3,6 +3,7 @@ package sealab
 import (
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -10,9 +11,27 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 )
 
+// behind starts a linker for a realm that holds no /sys/service, with h as the
+// server of each other name: h sees the path of the ask before that of the
+// request, and GET of the path of the ask for GET / on the connection.
+func behind(t *testing.T, h http.HandlerFunc) *linker {
+	return startLinker(t, &linker{
+		refuse: func(path string) (int, string) {
+			if path == "/sys/service" {
+				return 404, `{"code":"not_found","message":"no such name"}`
+			}
+			return 0, ""
+		},
+		handler: func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Path = r.Context().Value(askKey{}).(*numbered).path + strings.TrimSuffix(r.URL.Path, "/")
+			h(w, r)
+		},
+	})
+}
+
 // call and stream reach a service of the system by its path when the path
 // describes the protocol, and by today's name otherwise, from today's name or
-// from the path. They ask GET of the path once, and read no GET /.
+// from the path. They look for each path once.
 func TestThePythonClientFindsAServiceOfTheSystemByItsPathFirst(t *testing.T) {
 	const program = `
 import json, sealab
@@ -29,8 +48,19 @@ print(json.dumps({"ok": True}))
 `
 	for _, l := range findtest.Layouts {
 		t.Run(l.Says, func(t *testing.T) {
-			s := &findtest.Stand{Layout: l.Layout, Refuse: true}
-			run(t, s.ServeHTTP, "", program)
+			s := &findtest.Stand{Layout: l.Layout}
+			l := behind(t, s.ServeHTTP)
+			run(t, nil, l.socket, program)
+			looked := 0
+			asks, _ := l.paths()
+			for _, a := range asks {
+				if a == "GET /sys/service" {
+					looked++
+				}
+			}
+			if looked != 5 {
+				t.Errorf("asks %q, want one of /sys/service for each of the 5 services", asks)
+			}
 			for _, v := range []struct{ name, path string }{
 				{"sealab.task", "/sys/task"},
 				{"sealab.realm", "/sys/realm"},
@@ -49,7 +79,7 @@ print(json.dumps({"ok": True}))
 					t.Errorf("saw %v, want %d streams of %s", s.Seen(), calls/2, s.Target(v.name))
 				}
 			}
-			if s.Count("POST /model/anthropic/Messages") != 1 || s.Count("GET /") != 0 {
+			if s.Count("POST /model/anthropic/Messages") != 1 {
 				t.Errorf("saw %v", s.Seen())
 			}
 		})
@@ -60,18 +90,18 @@ print(json.dumps({"ok": True}))
 // rest() gives the function what follows that part.
 func TestServeGivesAPathBelowAnEndpointWithItsRest(t *testing.T) {
 	s := serve(t, ``)
-	for path, rest := range map[string]string{"/graph/Rest": "", "/graph/Rest/a": "a", "/graph/Rest/a/b.c": "a/b.c"} {
+	for path, rest := range map[string]string{"/Rest": "", "/Rest/a": "a", "/Rest/a/b.c": "a/b.c"} {
 		status, _, body := s.do(t, "POST", path, `{}`)
 		if status != 200 || decode(t, body)["rest"] != rest {
 			t.Errorf("POST %s: %d %s, want the rest %q", path, status, body, rest)
 		}
 	}
-	for _, path := range []string{"/graph/Rest/", "/graph/Rest//a", "/graph/Rest/../a", "/graph/Rest/.", "/graph/None/a"} {
+	for _, path := range []string{"/Rest/", "/Rest//a", "/Rest/../a", "/Rest/.", "/None/a"} {
 		if status, _, body := s.do(t, "POST", path, `{}`); status != 404 {
 			t.Errorf("POST %s: %d %s, want 404", path, status, body)
 		}
 	}
-	if status, _, body := s.do(t, "GET", "/graph/Rest/a", ""); status != 400 {
+	if status, _, body := s.do(t, "GET", "/Rest/a", ""); status != 400 {
 		t.Errorf("GET below the name: %d %s", status, body)
 	}
 }
@@ -81,24 +111,25 @@ func TestServeGivesAPathBelowAnEndpointWithItsRest(t *testing.T) {
 func TestServeAnswersNotFoundBelowAnEndpointThatTakesNoRest(t *testing.T) {
 	s := serve(t, ``)
 	for _, method := range []string{"POST", "GET", "PUT"} {
-		if status, _, body := s.do(t, method, "/graph/Cluster/a", `{}`); status != 404 {
+		if status, _, body := s.do(t, method, "/Cluster/a", `{}`); status != 404 {
 			t.Errorf("%s below Cluster: %d %s, want 404", method, status, body)
 		}
 	}
 }
 
-// An answer to GET of the path that is an error other than not_found is the
-// error of the call, which then does not go to today's name.
+// A read of the description of the path that gives an error other than
+// not_found is the error of the call, which then does not go to today's name.
 func TestThePythonClientRaisesAnErrorOfTheReadOfAPath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Names}
-	got := run(t, func(w http.ResponseWriter, r *http.Request) {
+	l := behind(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/sys/task" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			io.WriteString(w, `{"code":"unavailable","message":"down"}`)
 			return
 		}
 		s.ServeHTTP(w, r)
-	}, "", `
+	})
+	got := run(t, nil, l.socket, `
 import json, sealab
 try:
     sealab.call("sealab.task", "List", {})
@@ -116,7 +147,7 @@ func TestThePythonClientFindsAServiceWhileAnotherLookupHangs(t *testing.T) {
 	asked, released := make(chan struct{}), make(chan struct{})
 	var waited atomic.Bool
 	s := &findtest.Stand{Layout: findtest.Paths}
-	got := run(t, func(w http.ResponseWriter, r *http.Request) {
+	l := behind(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sys/task":
 			close(asked)
@@ -131,7 +162,8 @@ func TestThePythonClientFindsAServiceWhileAnotherLookupHangs(t *testing.T) {
 			close(released)
 		}
 		s.ServeHTTP(w, r)
-	}, "", `
+	})
+	got := run(t, nil, l.socket, `
 import json, threading, sealab
 t = threading.Thread(target=sealab.call, args=("sealab.task", "List", {}))
 t.start()

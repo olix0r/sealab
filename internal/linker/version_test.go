@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
@@ -114,8 +113,7 @@ func TestTheEndOfTheCallerEndsTheCallOfTheRunner(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		req := httptest.NewRequest("POST", versionGet, strings.NewReader(`{}`)).WithContext(ctx)
-		f.l.Root().ServeHTTP(httptest.NewRecorder(), req)
+		roundTrip(ctx, dialRoot(f.l), "POST", versionGet, `{}`, nil)
 	}()
 	select {
 	case <-asked:

@@ -376,9 +376,9 @@ func TestAnEndEventOfATaskStartingLeavesItsSocketServing(t *testing.T) {
 	var l *Linker
 	fr.onStart = func(in runner.StartInput) error {
 		sock := socketCaller(socketOf(dir, in.ID))
-		before, _ = sock("GET", "/", "")
+		before, _ = sock("POST", taskSvc+"/List", `{}`)
 		l.ended(runner.Event{ID: in.ID, State: "exited"})
-		after, _ = sock("GET", "/", "")
+		after, _ = sock("POST", taskSvc+"/List", `{}`)
 		return nil
 	}
 	l, dir = newTestLinker(t, fr, nil)

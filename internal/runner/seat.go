@@ -48,16 +48,9 @@ const (
 	atVariable         = "SEALAB_TETHER_AT="
 	factsVariable      = "SEALAB_TETHER_FACTS="
 	factsKeepVariable  = "SEALAB_TETHER_FACTS_KEEP="
-	// callerVariable gives the unit of an attached task the socket of its
-	// caller.
-	callerVariable = "SEALAB_TETHER_CALLER="
-	forVariable    = "SEALAB_TETHER_FOR="
-	// linkerVariable gives it the socket at which the Linker hands over the
-	// caller's connection.
-	linkerVariable = "SEALAB_TETHER_LINKER="
+	forVariable        = "SEALAB_TETHER_FOR="
 	// serveVariable gives sealab-tether the number of the descriptor of the
-	// listening socket of a task's connection, and taskVariable the id of that
-	// task.
+	// listening socket of an attached task, and taskVariable the id of that task.
 	serveVariable = "SEALAB_TETHER_SERVE="
 	taskVariable  = "SEALAB_TETHER_TASK="
 )
@@ -110,15 +103,18 @@ func (r *Runner) checkSeat(ctx context.Context) error {
 // which the task's sealab-tether takes the delivery of a connection.
 const TaskSocket = "task.sock"
 
-// listenVariable states the descriptor of the listening socket of a task.
-// It is apart from the block of the variables that the reference of
-// sealab-tether holds: sealab-tether does not read it yet.
-const listenVariable = "SEALAB_TETHER_LISTEN="
+// listenDescriptor is the number of the listening socket of an attached task in
+// podman, and in its monitor, sealab-tether, which inherits it: podman closes no
+// descriptor that it gets. podman gives its monitor pipes of its own at the lowest
+// numbers, from 3 up, and a socket there would be lost. 9 is the highest number that
+// each /bin/sh takes in a redirection. Do not use --preserve-fds: the container then
+// gets the socket too.
+const listenDescriptor = "9"
 
 // listenRedirect moves the standard input of the unit, which is the task's
-// listening socket, to descriptor 3 of the command before it. It is on the
-// command alone: the script of parts holds descriptor 3 for a part.
-const listenRedirect = " 3<&0 </dev/null"
+// listening socket, to listenDescriptor of the command before it. It is on the
+// command alone: the script of parts can hold that descriptor for a part.
+const listenRedirect = " " + listenDescriptor + "<&0 </dev/null"
 
 // listenScript runs the line of podman of a task that listens and has no part.
 const listenScript = `exec "$@"` + listenRedirect
@@ -148,11 +144,12 @@ func listenTask(dir string) (*os.File, error) {
 	return f, nil
 }
 
-// Attached reports whether env, the variables of a unit as "systemctl show"
-// prints them, is that of an attached task, which "task run" without --detach
-// waits for.
-func Attached(env string) bool {
-	return strings.Contains(env, callerVariable) || strings.Contains(env, listenVariable)
+// EndsWithLinker reports whether env, the variables of a unit as "systemctl
+// show" prints them, is that of an attached task of a version whose Linker can
+// carry the task's streams: a restart of that Linker can end the task. A task of
+// this version has serveVariable, and holds its caller's connection itself.
+func EndsWithLinker(env string) bool {
+	return strings.Contains(env, "SEALAB_TETHER_CALLER=")
 }
 
 // seatEnv returns the variables of the unit of the task in, whose result is at
@@ -162,17 +159,8 @@ func (r *Runner) seatEnv(in StartInput, output, log string) []string {
 		stdoutVariable + output, stdoutKeepVariable + strconv.FormatInt(max(r.outputs().limit, minKeep), 10),
 		stderrVariable + log, stderrKeepVariable + strconv.Itoa(LogKeep),
 	}
-	// With a caller, the task is attached: sealab-tether connects to it.
-	if in.Caller != "" {
-		env = append(env, callerVariable+in.Caller)
-	}
 	if in.Listen {
-		env = append(env, listenVariable+"3")
-	}
-	// With handed, the caller's path is also that of the Linker's socket, at
-	// which sealab-tether takes the caller's connection.
-	if in.Handed {
-		env = append(env, linkerVariable+in.Caller)
+		env = append(env, serveVariable+listenDescriptor, taskVariable+in.ID)
 	}
 	if len(in.Tethers) > 0 {
 		facts, _ := r.outputs().logPath(in.ID, StreamTether)

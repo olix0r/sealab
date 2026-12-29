@@ -3,7 +3,6 @@ package cli
 import (
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,12 +16,12 @@ func TestAVolumeIsGivenWithVolumeAndShownApart(t *testing.T) {
 	h.runner.volumes = []string{"team.src"}
 	wantAbsent(t, "service list on the host", h.must(t, "service", "list"), "VOLUME", "team.src")
 	wantLines(t, "volume list on the host", h.must(t, "volume", "list"), `(?m)^team\.src +- +-$`)
-	out := h.must(t, "realm", "new", "dev", "--volume", "team.src:src:ro", "--bind", "sealab.task", "--image", "runs")
+	out := h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--volume", "team.src:src:ro", "--bind", "sealab.task", "--image", "runs")
 	wantLines(t, "realm new", out, `(?m)^VOLUME +PATH +MODE +SOURCE$`, `(?m)^src +/vol/src +ro +team\.src$`)
 	wantLines(t, "realm bind", h.must(t, "realm", "bind", "dev", "--volume", "team.src:other"), `(?m)^other +/vol/other +rw +team\.src$`, `(?m)^src +/vol/src +ro +team\.src$`)
 	code, out, errb := h.sealab("realm", "bind", "dev", "--volume", "team.gone:other")
 	wantRefusal(t, "a volume of no source at bind", code, out, errb, 1, `not_found: the host offers no volume "team.gone", the source of the volume "other"`, "")
-	h.must(t, "realm", "new", "maker", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "maker", "--bind", "/sys/service", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
 	code, out, errb = h.in(h.task(t, "maker"), "realm", "new", "sub", "--volume", "sealab.volume:scratch", "--image", "runs")
 	wantRefusal(t, "the source sealab.volume from a task", code, out, errb, 1,
 		`not_found: the realm above holds and owns no volume "sealab.volume", the source of the volume "scratch"`, "")
@@ -108,7 +107,7 @@ func TestVolumeVerbsRefuseAWrongCountOfNames(t *testing.T) {
 // A task holds no sealab.volume, so each verb says which realm lacks it.
 func TestVolumeVerbsInATaskSayThatTheRealmLacksTheService(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "sealab.task", "--image", "runs")
 	id := h.task(t, "dev")
 	for _, args := range [][]string{{"volume", "list"}, {"volume", "new", "x"}, {"volume", "show", "x"}, {"volume", "remove", "x"}} {
 		code, out, errb := h.in(id, args...)
@@ -213,7 +212,7 @@ func TestVolumeNewTakesADirectoryOfTheHost(t *testing.T) {
 // owns. The host reads the directory, and a task of the owner does not.
 func TestVolumeNewGivesARealmADirectoryOfTheHost(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--image", "runs")
 	want := "volume keys\nowner dev\ndirectory /operator/keys\n\nREALM  NAME  MODE  PART\n"
 	if out := h.must(t, "volume", "new", "keys", "--realm", "dev", "--dir", "/operator/keys"); out != want {
 		t.Errorf("volume new --realm --dir:\n%s\nwant:\n%s", out, want)
@@ -236,17 +235,15 @@ func TestVolumeNewGivesARealmADirectoryOfTheHost(t *testing.T) {
 
 // volume list and volume show mark a holder that the Linker holds.
 func TestVolumeVerbsMarkAHeldHolder(t *testing.T) {
-	dir := t.TempDir()
-	h := &testHost{root: filepath.Join(dir, "root.sock")}
 	const volume = `{"name":"team.src","realms":[{"realm":"dev","name":"src","mode":"rw"},{"realm":"qa","name":"src","mode":"ro","held":true}]}`
-	t.Cleanup(serveFor(t, h.root, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := &testHost{root: unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/List") {
 			io.WriteString(w, `{"volumes":[`+volume+`]}`)
 			return
 		}
 		io.WriteString(w, volume)
-	})))
+	}))}
 	if out, want := h.must(t, "volume", "list"), "VOLUME    OWNER  REALMS\nteam.src  -      dev,qa (held)\n"; out != want {
 		t.Errorf("volume list:\n%s\nwant:\n%s", out, want)
 	}

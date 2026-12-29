@@ -20,7 +20,6 @@ import (
 	"unicode"
 
 	"tangled.org/olix0r.net/sealab/internal/linker"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // proxyKind serves the kind name in front of rl, as Run serves it, with a free
@@ -43,7 +42,7 @@ func proxyKind(t *testing.T, rl *realm, name string, still time.Duration, notes 
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := serve(ln, k, k.Handle(servicetest.Listen(t, rl), k.DefaultService, notes), still)
+	srv := serve(ln, k, k.Handle(upstreamOf(standIn(t, rl)), k.DefaultService, notes), still)
 	t.Cleanup(func() { srv.Close() })
 	network, address = ln.Addr().Network(), ln.Addr().String()
 	return dialing(network, address), network, address
@@ -581,7 +580,7 @@ func TestASecondProxyOfTheSameNameLeavesTheAddressOfTheFirstForEachKind(t *testi
 				rl := kindRealm(k)
 				rl.services = append(rl.services, "oai2")
 				rl.protocols["oai2"] = k.Protocol
-				sock := servicetest.Listen(t, rl)
+				sock := standIn(t, rl)
 				first := newRun(t, sock, holdScript)
 				first.c.Environ = append(first.c.Environ, k.ServiceVar()+"="+name)
 				status, err := first.during(t, func() {
@@ -632,7 +631,7 @@ func TestASecondProxyOfAnotherNameIsAFailedListenForEachKind(t *testing.T) {
 				rl := kindRealm(k)
 				rl.services = append(rl.services, "oai2")
 				rl.protocols["oai2"] = k.Protocol
-				sock := servicetest.Listen(t, rl)
+				sock := standIn(t, rl)
 				first := newRun(t, sock, holdScript)
 				if c.firstName != "" {
 					first.c.Environ = append(first.c.Environ, k.ServiceVar()+"="+c.firstName)
@@ -674,7 +673,7 @@ func TestASecondProxyOfAnotherNameIsAFailedListenForEachKind(t *testing.T) {
 // address, each with its own call.
 func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
 	rl := allRealm()
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r := newRun(t, standIn(t, rl), holdScript)
 	status, err := r.during(t, func() {
 		for _, k := range r.c.kinds {
 			resp, err := addressOf(k, r.c.Dir).Post("http://localhost"+k.Calls[0].Path, "application/json", strings.NewReader("{}"))
@@ -707,7 +706,7 @@ func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
 func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 	names := map[string]string{"anthropic": "alta", "openai": "alto", "antigravity": "alti", "tinker": "tinke"}
 	rl := kindsRealm(names)
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r := newRun(t, standIn(t, rl), holdScript)
 	for _, k := range Kinds {
 		r.c.Environ = append(r.c.Environ, k.ServiceVar()+"="+names[k.Name])
 	}
@@ -737,7 +736,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 // A required kind that fails its listen ends the run, and the kind that was
 // listening before it stops: no address of it answers after Run returns.
 func TestARequiredKindThatFailsItsListenClosesTheListenerOfTheKindBefore(t *testing.T) {
-	r := newRun(t, servicetest.Listen(t, allRealm()), holdScript)
+	r := newRun(t, standIn(t, allRealm()), holdScript)
 	r.c.Require = []string{"anthropic", "openai"}
 	occupy(t, r.kind("openai"), r.c.Dir)
 	status, err := r.runBounded(t)
@@ -755,7 +754,7 @@ func TestARequiredKindThatFailsItsListenClosesTheListenerOfTheKindBefore(t *test
 func TestAFailedStartOfOneKindLeavesTheOtherServed(t *testing.T) {
 	for _, c := range []struct{ failed, served string }{{"openai", "anthropic"}, {"anthropic", "openai"}} {
 		t.Run(c.failed+" fails", func(t *testing.T) {
-			r := newRun(t, servicetest.Listen(t, allRealm()), holdScript)
+			r := newRun(t, standIn(t, allRealm()), holdScript)
 			served := r.kind(c.served)
 			occupy(t, r.kind(c.failed), r.c.Dir)
 			status, err := r.during(t, func() {
@@ -790,7 +789,7 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 		{"anthropic absent", kindRealm(o), "anthropic"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRun(t, servicetest.Listen(t, c.realm), holdScript)
+			r := newRun(t, standIn(t, c.realm), holdScript)
 			r.c.Require = []string{"anthropic", "openai"}
 			status, err := r.runBounded(t)
 			if err == nil || status != 1 || !strings.Contains(err.Error(), "holds no name "+c.names) || r.ran() {
@@ -799,7 +798,7 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 		})
 	}
 	both := allRealm()
-	r := newRun(t, servicetest.Listen(t, both), `: > "$DIR/ran"`)
+	r := newRun(t, standIn(t, both), `: > "$DIR/ran"`)
 	r.c.Require = []string{"anthropic", "openai"}
 	if status, err := r.runBounded(t); err != nil || status != 0 || !r.ran() {
 		t.Errorf("both held: status %d, %v, ran %v", status, err, r.ran())

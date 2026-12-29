@@ -63,8 +63,8 @@ const (
 	// which every task can write: a tmpfs of the task, so that the path is
 	// the same in every task and no task shares it with another.
 	DefaultDir = "/tmp/sealab-proxy"
-	// ReadTimeout bounds each read of the realm socket. To GET /, the Linker
-	// answers after at most its own bound, so the read waits for that bound
+	// ReadTimeout bounds each read of the realm socket. To the list of the
+	// realm, the Linker answers after at most its own bound, so the read waits for that bound
 	// and a margin: a read that gives up first reads nothing from a healthy
 	// realm that holds one slow service.
 	ReadTimeout = linker.DescribeTimeout + 2*time.Second
@@ -104,13 +104,10 @@ type Kind struct {
 	// in sealab's own form.
 	Failure func(status int, code, message string) any
 	// Handler is the provider's own handler of its wire. It maps the
-	// provider's calls to calls of the realm's name service on the realm
-	// socket, and notes each failure. It takes what is the provider's from
+	// provider's calls to calls of the realm's name service, which upstream
+	// passes on, and notes each failure. It takes what is the provider's from
 	// the kind k that it serves.
-	Handler func(k Kind, socket, service string, notes *Notes) http.Handler
-	// upstream passes the calls of the kind on in place of the relay to the
-	// realm socket, and is nil for the relay.
-	upstream http.Handler
+	Handler func(k Kind, upstream http.Handler, service string, notes *Notes) http.Handler
 }
 
 // Call is one call of a provider: the path of the call on the address, and the
@@ -149,9 +146,10 @@ func (c Call) match(r *http.Request) (query string, ok bool) {
 	return query, true
 }
 
-// Handle makes the handler of the kind for the realm's name service.
-func (k Kind) Handle(socket, service string, notes *Notes) http.Handler {
-	return k.Handler(k, socket, service, notes)
+// Handle makes the handler of the kind for the realm's name service, with
+// upstream as the handler that passes a call on.
+func (k Kind) Handle(upstream http.Handler, service string, notes *Notes) http.Handler {
+	return k.Handler(k, upstream, service, notes)
 }
 
 // Error answers in the provider's own error format, with the status and with
@@ -343,22 +341,16 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 // relayHandler serves the address of a kind whose wire is a call of each of its
 // Calls, which the realm's service answers. A kind with a Warmup answers it too.
 // A request that is one of the kind's Calls, with any query, becomes a POST
-// of /NAME/ENDPOINT of that call with that query on the realm socket, also when
-// the call of the provider is a GET. The body and the answer
-// pass as they arrive: through the Linker's own relay, which holds at most 32
-// KiB of either, or with the switch of connect/v1 on a connection to the
-// service. There a call holds at most 64 KiB of an answer that the client has
-// not read, in HTTP/2's window and in the proxy's copy, and on HTTP/2 at most
-// 512 KiB of the body, one frame of the server's largest size. Each frames the
-// hop anew.
+// of /NAME/ENDPOINT of that call with that query, also when the call of the
+// provider is a GET. The body and the answer pass as they arrive, on a
+// connection to the service. A call holds at most 64 KiB of an answer that the
+// client has not read, in HTTP/2's window and in the proxy's copy, and on
+// HTTP/2 at most 512 KiB of the body, one frame of the server's largest size.
+// The hop is framed anew.
 // An error of sealab's own reaches the client in the provider's format; see
 // translator. The handler answers every other request itself, in the
-// provider's error format, and sends nothing else to the socket.
-func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
-	relay := k.upstream
-	if relay == nil {
-		relay = linker.Upstream(socket)
-	}
+// provider's error format, and passes nothing else on.
+func relayHandler(k Kind, upstream http.Handler, name string, notes *Notes) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var endpoint, query string
 		matched := slices.ContainsFunc(k.Calls, func(c Call) bool {
@@ -369,17 +361,17 @@ func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 		switch {
 		case matched:
 			out := r.Clone(r.Context())
-			// The realm socket takes a call with POST alone, and the service
+			// An endpoint takes a call with POST alone, and the service
 			// makes the call of the provider's own method.
 			out.Method = http.MethodPost
 			out.URL = &url.URL{Path: find.URL(name, endpoint), RawQuery: query}
-			// The relay goes to a provider, so no header of sealab's passes. The
-			// Linker sets the one scope.
+			// The call goes to a provider, so no header of sealab's passes. The
+			// server takes the caller from CONNECT.
 			hop.RemoveOwn(out.Header)
 			tr := &translator{ResponseWriter: w, kind: k, service: name, endpoint: endpoint}
-			// A relay that panics has cut the answer: the panic goes
+			// An upstream that panics has cut the answer: the panic goes
 			// on, and finish does not run.
-			relay.ServeHTTP(tr, out)
+			upstream.ServeHTTP(tr, out)
 			tr.finish(notes)
 		case k.Warmup != "" && r.Method == http.MethodHead && r.RequestURI == k.Warmup:
 			// The client's warm-up, matched exactly. It is not sent
@@ -625,7 +617,7 @@ func (n *Notes) write(w io.Writer) {
 	}
 }
 
-// entry is what the proxy reads of an entry of GET / or of a set.
+// entry is what the proxy reads of an entry of the list or of a set.
 type entry struct {
 	Service  string `json:"service"`
 	Protocol string `json:"protocol"`
@@ -638,12 +630,15 @@ type entry struct {
 
 // realmHolds is what the realm socket says of the realm.
 type realmHolds struct {
-	// Name is the name of the realm, which is "" when GET / gives none or is
+	// Name is the name of the realm, which is "" when the list gives none or is
 	// not read.
 	Name string
-	// Entries are those of the set /model when Set, and else those of GET /.
+	// Entries are those of the set /model when Set, and else those of the list.
 	Entries []entry
 	Set     bool
+	// NoList says that the realm has no /sys/service, so that it gives no
+	// list, and the proxy asks each path that it looks for.
+	NoList bool
 	// Telemetry is the name by which the proxy calls the intake of telemetry,
 	// or "" when it serves none.
 	Telemetry string
@@ -660,8 +655,9 @@ func (h realmHolds) form(name string) string {
 	return name
 }
 
-// get sends GET of path to the realm socket, and waits at most timeout for
-// the answer. An answer that is an error of sealab's own is a *service.Error
+// get reads the list of the realm, for the path "/", or the description at
+// path, and waits at most timeout for the answer (see connectclient.Client).
+// An answer that is an error of sealab's own is a *service.Error
 // within the error.
 func get(ctx context.Context, socket, path string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -670,19 +666,7 @@ func get(ctx context.Context, socket, path string, timeout time.Duration) ([]byt
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-			},
-			DisableKeepAlives: true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	if connect := connectclient.From(ctx, socket); connect != nil {
-		client.Transport = connect
-	}
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Transport: connectclient.From(ctx, socket)}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach the realm socket %s: %w", socket, err)
 	}
@@ -692,10 +676,14 @@ func get(ctx context.Context, socket, path string, timeout time.Duration) ([]byt
 		return nil, fmt.Errorf("cannot reach the realm socket %s: %w", socket, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		if code, message, ok := sealabError(body); ok {
-			return nil, fmt.Errorf("the realm socket %s answered GET %s with status %d: %w", socket, path, resp.StatusCode, &service.Error{Code: code, Message: message})
+		what := "the description of " + path
+		if path == "/" {
+			what = "the list of the realm"
 		}
-		return nil, fmt.Errorf("the realm socket %s answered GET %s with status %d", socket, path, resp.StatusCode)
+		if code, message, ok := sealabError(body); ok {
+			return nil, fmt.Errorf("the realm socket %s answered %s with status %d: %w", socket, what, resp.StatusCode, &service.Error{Code: code, Message: message})
+		}
+		return nil, fmt.Errorf("the realm socket %s answered %s with status %d", socket, what, resp.StatusCode)
 	}
 	return body, nil
 }
@@ -706,7 +694,7 @@ func isNotFound(err error) bool {
 	return errors.As(err, &e) && e.Code == service.NotFound
 }
 
-// listing reads GET / of the realm socket. An entry with an error is a service
+// listing reads the list of the realm. An entry with an error is a service
 // that the realm holds and that is down.
 func listing(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
 	body, err := get(ctx, socket, "/", timeout)
@@ -720,7 +708,7 @@ func listing(ctx context.Context, socket string, timeout time.Duration) (realmHo
 		Services []entry `json:"services"`
 	}
 	if err := json.Unmarshal(body, &root); err != nil {
-		return realmHolds{}, fmt.Errorf("the realm socket %s answered GET / with no JSON: %w", socket, err)
+		return realmHolds{}, fmt.Errorf("the realm socket %s gave a list of the realm that is no JSON: %w", socket, err)
 	}
 	h := realmHolds{Entries: root.Services}
 	if root.Realm != nil {
@@ -729,8 +717,8 @@ func listing(ctx context.Context, socket string, timeout time.Duration) (realmHo
 	return h, nil
 }
 
-// holds reads what the proxy serves: the set of the models, or GET / when
-// GET of the set gives no set with entries, and the intake of telemetry. Each
+// holds reads what the proxy serves: the set of the models, or the list when
+// the description of the set gives no set with entries, and the intake of telemetry. Each
 // request waits at most timeout.
 func holds(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
 	var set struct {
@@ -738,7 +726,7 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 	}
 	// An error, or an answer that is no JSON, leaves the set with no entries,
 	// and so does the description of a service with the name model. The
-	// search of GET / follows, and its own failure is the one to tell.
+	// search of the list follows, and its own failure is the one to tell.
 	if body, err := get(ctx, socket, modelSet, timeout); err == nil && json.Unmarshal(body, &set) != nil {
 		set.Entries = nil
 	}
@@ -746,10 +734,14 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 	var root *realmHolds
 	if !h.Set {
 		r, err := listing(ctx, socket, timeout)
-		if err != nil {
+		switch {
+		case isNotFound(err):
+			h.NoList = true
+		case err != nil:
 			return realmHolds{}, err
+		default:
+			h, root = r, &r
 		}
-		h, root = r, &r
 	}
 	// An intake that does not answer costs the command nothing.
 	intake := find.TelemetryWrite
@@ -793,8 +785,8 @@ func (k Kind) service(environ []string) (string, bool, error) {
 	return name, true, nil
 }
 
-// at returns what the realm holds at path alone: the description that GET of
-// the path gives, as an entry. A path that the realm does not hold gives no
+// at returns what the realm holds at path alone: the description of the
+// path, as an entry. A path that the realm does not hold gives no
 // entry, and a path whose description cannot be read gives an entry with the
 // error.
 func at(ctx context.Context, socket, path string, timeout time.Duration) realmHolds {
@@ -948,15 +940,11 @@ func Run(ctx context.Context, c Config) (int, error) {
 		}
 		chosenFor[i] = chosen{name, named}
 	}
-	if connectclient.Enabled(variable(c.Environ, connectclient.SwitchEnv)) {
-		ctx = connectclient.With(ctx, variable(c.Environ, service.TraceEnv))
-	}
-	// upstream is how a call passes on: nil for the relay to the socket.
-	var upstream http.Handler
-	if connect := connectclient.From(ctx, c.Socket); connect != nil {
-		defer connect.Close()
-		upstream = connectclient.Forward(connect)
-	}
+	ctx = connectclient.With(ctx, variable(c.Environ, service.TraceEnv))
+	connect := connectclient.From(ctx, c.Socket)
+	defer connect.Close()
+	// upstream is how a call passes on.
+	upstream := connectclient.Forward(connect)
 	held, sig, err := discover(ctx, c)
 	if sig != nil {
 		return signalStatus(sig), nil
@@ -972,6 +960,14 @@ func Run(ctx context.Context, c Config) (int, error) {
 			problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
 		} else {
 			in, timeout := held, cmp.Or(c.ReadTimeout, ReadTimeout)
+			if held.NoList && !strings.HasPrefix(service, "/") {
+				// The model of the set, or else the name.
+				path := modelSet + "/" + service
+				if len(at(ctx, c.Socket, path, timeout).Entries) == 0 {
+					path = "/" + service
+				}
+				service = path
+			}
 			if strings.HasPrefix(service, "/") {
 				// A path is in no set and in no list for the proxy: the
 				// realm says what is there.
@@ -982,8 +978,8 @@ func Run(ctx context.Context, c Config) (int, error) {
 			}
 			absent, problem = k.judge(in, service)
 			if absent && need && held.Set {
-				// The line for a person gives the realm's name, which GET /
-				// alone says.
+				// The line for a person gives the realm's name, which the
+				// list alone says.
 				if root, err := listing(ctx, c.Socket, timeout); err == nil {
 					held.Name, in.Name = root.Name, root.Name
 					_, problem = k.judge(in, service)
@@ -1012,8 +1008,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 			fmt.Fprintf(c.Stderr, "%s: the kind %s is not served: %v\n", Name, k.Name, err)
 			continue
 		}
-		k.upstream = upstream
-		srv := serve(ln, k, k.Handle(c.Socket, service, notes), linker.StillTimeout)
+		srv := serve(ln, k, k.Handle(upstream, service, notes), linker.StillTimeout)
 		defer srv.Close()
 	}
 	if readErr != nil {
@@ -1022,11 +1017,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 		ln, err := net.Listen("tcp", cmp.Or(c.otlpAddress, OTLPAddress))
 		switch {
 		case err == nil:
-			h := otlpHandler(c.Socket, name)
-			if upstream != nil {
-				h = otlpTo(upstream, name)
-			}
-			srv := serve(ln, Kind{}, h, linker.StillTimeout)
+			srv := serve(ln, Kind{}, otlpHandler(upstream, name), linker.StillTimeout)
 			defer srv.Close()
 		case errors.Is(err, syscall.EADDRINUSE):
 			// Another program of the container holds the address, such
@@ -1102,16 +1093,10 @@ func telemetryService(h realmHolds) (string, bool) {
 
 // otlpHandler serves the address of OTLP over HTTP for the realm's name of a
 // telemetry service. A POST of one of the three paths of OTLP becomes a POST
-// of the endpoint of its signal on the realm socket, through the Linker's own
-// relay. The answer passes as it is: an exporter reads the status alone. The
-// handler answers every other request itself, and sends nothing else to the
-// socket.
-func otlpHandler(socket, name string) http.Handler {
-	return otlpTo(linker.Upstream(socket), name)
-}
-
-// otlpTo is otlpHandler with relay as the handler that passes a call on.
-func otlpTo(relay http.Handler, name string) http.Handler {
+// of the endpoint of its signal, which upstream passes on. The answer passes as
+// it is: an exporter reads the status alone. The handler answers every other
+// request itself, and passes nothing else on.
+func otlpHandler(upstream http.Handler, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		endpoint, ok := otlp.Endpoint(r.URL.Path)
 		if !ok || r.Method != http.MethodPost || r.URL.RawPath != "" {
@@ -1121,9 +1106,9 @@ func otlpTo(relay http.Handler, name string) http.Handler {
 		}
 		out := r.Clone(r.Context())
 		out.URL = &url.URL{Path: find.URL(name, endpoint)}
-		// The Linker sets the one scope; a stated one goes nowhere.
+		// The server takes the caller from CONNECT; a stated scope goes nowhere.
 		out.Header.Del(service.ScopeHeader)
-		relay.ServeHTTP(w, out)
+		upstream.ServeHTTP(w, out)
 	})
 }
 

@@ -58,7 +58,7 @@ func (c *client) system(name string) (string, error) {
 	return name, nil
 }
 
-// rootInfo is the answer to GET /: where the caller is, and what it holds.
+// rootInfo is the answer of List of /sys/service: where the caller is, and what it holds.
 type rootInfo struct {
 	About    string         `json:"about"`
 	Realm    *selfInfo      `json:"realm"`
@@ -72,7 +72,7 @@ type rootInfo struct {
 	raw []byte
 }
 
-// selfInfo is the member realm of GET /, which only a task's socket has.
+// selfInfo is the member realm of the list, which only a task's socket has.
 type selfInfo struct {
 	Name         string   `json:"name"`
 	Task         string   `json:"task"`
@@ -109,9 +109,9 @@ func (r reach) holds(source string) bool {
 // isBelow reports whether the path of a is below the path of b.
 func isBelow(a, b string) bool { return strings.HasPrefix(find.Path(a), find.Path(b)+"/") }
 
-// reachOf returns what the caller's realm, which GET / describes as here, can
-// lend of the paths sources. It asks Show only when GET / holds nothing for a
-// source: a bind with no server yet is no entry of GET /.
+// reachOf returns what the caller's realm, which the list describes as here, can
+// lend of the paths sources. It asks Show only when the list holds nothing for a
+// source: a bind with no server yet is no entry of the list.
 func (c *client) reachOf(here *rootInfo, sources []string) (reach, error) {
 	out := reach(here.names())
 	if !slices.ContainsFunc(sources, func(source string) bool { return !isLocal(source) && !out.holds(source) }) {
@@ -126,7 +126,7 @@ func (c *client) reachOf(here *rootInfo, sources []string) (reach, error) {
 
 func (r *rootInfo) holds(name string) bool { return r.entry(name) != nil }
 
-// entry returns the entry of GET / for name, or nil.
+// entry returns the entry of the list for name, or nil.
 func (r *rootInfo) entry(name string) *description {
 	for _, s := range r.Services {
 		if samePath(s.Service, name) {
@@ -148,18 +148,21 @@ func (c *client) socket() (string, error) {
 	return c.sock, nil
 }
 
-// here reads GET / once.
+// here reads List of /sys/service once.
 func (c *client) here() (*rootInfo, error) {
 	if c.root != nil {
 		return c.root, nil
 	}
 	b, err := c.get("/")
+	if isCode(err, "not_found") {
+		return nil, failf("not_found", "the caller's realm does not hold /sys/service, which says what a realm holds")
+	}
 	if err != nil {
 		return nil, err
 	}
 	var r rootInfo
 	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, failf("internal", "the answer to GET / is not the description of a realm: %v", err)
+		return nil, failf("internal", "the answer of /sys/service/List is not the description of a realm: %v", err)
 	}
 	r.raw = b
 	c.root = &r
@@ -167,9 +170,13 @@ func (c *client) here() (*rootInfo, error) {
 }
 
 // onHost reports whether the caller is the host, whose socket has no member
-// realm in GET /.
+// realm in the list. The host's socket holds /sys/service, so a caller that lacks
+// it is a task.
 func (c *client) onHost() (bool, error) {
 	r, err := c.here()
+	if isNotFound(err) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -233,7 +240,7 @@ func (c *client) named(name string) string {
 	return name
 }
 
-// holds reports whether the caller, whose GET / is r, holds the service of the
+// holds reports whether the caller, whose list is r, holds the service of the
 // system with today's name. A path that system finds is held.
 func (c *client) holds(r *rootInfo, name string) bool {
 	found := c.named(name)
@@ -248,6 +255,14 @@ func (c *client) lacks(svc string) error {
 		return nil
 	}
 	r, err := c.here()
+	if isNotFound(err) {
+		// The realm lacks /sys/service: the service alone says that it is
+		// not held.
+		if _, err := c.describe(svc); isNotFound(err) {
+			return failf("not_found", "the caller's realm does not hold %s", find.Path(svc))
+		}
+		return nil
+	}
 	if err != nil || r.Realm == nil || r.holds(svc) {
 		return nil
 	}

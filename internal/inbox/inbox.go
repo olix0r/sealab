@@ -224,8 +224,8 @@ type Config struct {
 
 // Serve serves the inbox of the task when the directory of the served names is
 // there: the name, as service.ServeNamed serves one, and the local address
-// inbox.sock in Dir. The name takes deliveries of connect/v1 when
-// service.ConnectEnv says so. Both are ready when it returns. end closes both, with each
+// inbox.sock in Dir. The name takes deliveries of connect/v1. Both are
+// ready when it returns. end closes both, with each
 // call that is open, and says on Stderr how many messages were not read.
 func Serve(c Config) (end func(), err error) {
 	serveDir := cmp.Or(c.ServeDir, service.ServeDir)

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,19 +40,6 @@ func (s *serverStandIn) calls() []serverSeen {
 	return append([]serverSeen(nil), s.seen...)
 }
 
-type countingAccept struct {
-	net.Listener
-	n *atomic.Int64
-}
-
-func (c countingAccept) Accept() (net.Conn, error) {
-	conn, err := c.Listener.Accept()
-	if err == nil {
-		c.n.Add(1)
-	}
-	return conn, err
-}
-
 // serveDir makes the serve directory of the daemon's last task, as a start of
 // the task does.
 func (f *serveFixture) serveDir(t *testing.T, daemon string) string {
@@ -73,31 +59,27 @@ func (f *serveFixture) serveDir(t *testing.T, daemon string) string {
 // and serves h on it. The server also answers GET /NAME with a description.
 func (f *serveFixture) bind(t *testing.T, daemon, name string, h http.Handler) *serverStandIn {
 	t.Helper()
+	return standInAt(t, filepath.Join(f.serveDir(t, daemon), name+".sock"), h)
+}
+
+// standInAt binds path, with mode 0666, and serves h on it.
+func standInAt(t *testing.T, path string, h http.Handler) *serverStandIn {
+	t.Helper()
 	s := &serverStandIn{}
-	path := filepath.Join(f.serveDir(t, daemon), name+".sock")
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ln := listenPacket(t, path)
+	go packetServer(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.seen = append(s.seen, serverSeen{r.Method, r.URL.Path, r.Header.Get(service.ScopeHeader), r.Header.Clone()})
 		s.mu.Unlock()
 		h.ServeHTTP(w, r)
-	})}
-	go srv.Serve(countingAccept{ln, &s.accepts})
-	t.Cleanup(func() { srv.Close() })
+	}), &s.accepts)
+	t.Cleanup(func() { ln.Close() })
 	return s
 }
 
-// answersOK answers each call with a body and the fact of a service.
+// answersOK answers each call with a body.
 var answersOK = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Trailer", service.FactsTrailer)
 	io.WriteString(w, `{"ok":true}`)
-	w.Header().Set(service.FactsTrailer, "gen_ai.usage.output_tokens=42")
 })
 
 // wired serves inbox with the daemon, lends it to a/b/c, and holds it as bot
@@ -188,7 +170,7 @@ func TestAServerReceivesTheCallersPathFromTheRealmThatHoldsBoth(t *testing.T) {
 				t.Fatal(err)
 			}
 			req.Header = forged
-			resp, err := unixClient(socketOf(f.dir, x.task)).Do(req)
+			resp, err := askingClient(socketOf(f.dir, x.task)).Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -263,98 +245,6 @@ func TestACallOfAServerThatNothingServesAnswersUnavailable(t *testing.T) {
 				t.Errorf("the server got %v", s.calls())
 			}
 		})
-	}
-}
-
-// A call counts from before the dial until the call ends: two tasks of one
-// realm share the bound, and the call above the bound answers unavailable with no
-// dial. The count of another realm is apart.
-func TestTheCallsFromOneRealmAreBounded(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	c := newNamed(t, root, `{"name":"a/b/c"}`)
-	d := newNamed(t, root, `{"name":"a/b/d"}`)
-	f.restart(t, map[string]map[string]any{
-		f.daemon: {"serve": []string{"inbox"}},
-		c:        {"services": map[string]string{"inbox": "inbox"}},
-		d:        {"services": map[string]string{"inbox": "inbox"}},
-	})
-	root = rootCaller(f.l)
-	release := make(chan struct{})
-	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-release
-		io.WriteString(w, `{}`)
-	}))
-	one := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c","image":"img"}`)))
-	two := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c","image":"img"}`)))
-	other := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/d","image":"img"}`)))
-	var wg sync.WaitGroup
-	for i := range maxServeCallsFrom {
-		who := one
-		if i%2 == 1 {
-			who = two
-		}
-		wg.Go(func() { mustCall(t, who, "POST", "/inbox/Call", `{}`) })
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(s.calls()) < maxServeCallsFrom && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if n := len(s.calls()); n != maxServeCallsFrom {
-		t.Fatalf("the server got %d calls, want %d", n, maxServeCallsFrom)
-	}
-	accepts := s.accepts.Load()
-	wantCodeOf(t, mustCall(t, two, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-	wantCodeOf(t, mustCall(t, one, "GET", "/inbox", ``), http.StatusServiceUnavailable, "unavailable")
-	if s.accepts.Load() != accepts {
-		t.Error("a call above the bound dialed")
-	}
-	// A call of another realm is under its own bound.
-	go func() { mustCall(t, other, "POST", "/inbox/Call", `{}`) }()
-	deadline = time.Now().Add(5 * time.Second)
-	for len(s.calls()) <= maxServeCallsFrom && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if len(s.calls()) <= maxServeCallsFrom {
-		t.Error("a call of another realm did not reach the server")
-	}
-	close(release)
-	wg.Wait()
-	// The calls ended, so the count is free again.
-	if a := mustCall(t, one, "POST", "/inbox/Call", `{}`); a.status != http.StatusOK {
-		t.Errorf("a call after the others ended answers %d %s", a.status, a.body)
-	}
-}
-
-// The calls into one served name are bounded at 256 in all, and each count
-// goes when its call ends.
-func TestTheCallsIntoOneServedNameAreBoundedAt256(t *testing.T) {
-	if maxServeCalls != 256 || maxServeCallsFrom != 64 {
-		t.Errorf("the bounds are %d and %d, and docs/realm-contract.md says 256 and 64", maxServeCalls, maxServeCallsFrom)
-	}
-	l := &Linker{}
-	key := serveKey{"r", "inbox"}
-	var releases []func()
-	for i := range maxServeCalls {
-		release, ok := l.takeServeCall(key, fmt.Sprint("caller", i/maxServeCallsFrom))
-		if !ok {
-			t.Fatalf("the call %d is refused", i)
-		}
-		releases = append(releases, release)
-	}
-	if _, ok := l.takeServeCall(key, "another"); ok {
-		t.Error("the call above 256 is taken")
-	}
-	if _, ok := l.takeServeCall(serveKey{"r", "admin"}, "another"); !ok {
-		t.Error("the count of another name is not apart")
-	}
-	releases[0]()
-	releases[0]()
-	if _, ok := l.takeServeCall(key, "another"); !ok {
-		t.Error("the call after an end is refused")
-	}
-	if _, ok := l.takeServeCall(key, "another"); ok {
-		t.Error("a release that ran twice freed two places")
 	}
 }
 
@@ -557,100 +447,6 @@ func TestAKeptNameReachesTheNewDaemonThatServesItAgain(t *testing.T) {
 	}
 }
 
-// All the realms below one realm that holds a name share one count.
-func TestTheRealmsBelowOneRealmShareItsThirtyTwoCalls(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	c := newNamed(t, root, `{"name":"a/b/c"}`)
-	x := newNamed(t, root, `{"name":"a/b/c/x"}`)
-	y := newNamed(t, root, `{"name":"a/b/c/y"}`)
-	f.restart(t, map[string]map[string]any{
-		f.daemon: {"serve": []string{"inbox"}},
-		c:        {"services": map[string]string{"inbox": "inbox"}},
-		x:        {"services": map[string]string{"inbox": "inbox"}},
-		y:        {"services": map[string]string{"inbox": "inbox"}},
-	})
-	root = rootCaller(f.l)
-	release := make(chan struct{})
-	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-release
-		io.WriteString(w, `{}`)
-	}))
-	inX := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/x","image":"img"}`)))
-	inY := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/y","image":"img"}`)))
-	var wg sync.WaitGroup
-	for i := range maxServeCallsFrom {
-		who := inX
-		if i%2 == 1 {
-			who = inY
-		}
-		wg.Go(func() { mustCall(t, who, "POST", "/inbox/Call", `{}`) })
-	}
-	waitFor(t, func() bool { return len(s.calls()) >= maxServeCallsFrom })
-	wantCodeOf(t, mustCall(t, inX, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-	wantCodeOf(t, mustCall(t, inY, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-	close(release)
-	wg.Wait()
-}
-
-// The tasks of a/b/c/y hold each call into inbox that the realms below a/b/c
-// share. A task of a/b/c/x, which is being removed, opens no other.
-func TestCallerThatIsBeingRemovedSharesTheBoundOfCalls(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	c := newNamed(t, root, `{"name":"a/b/c"}`)
-	hs := f.restartHooked(t, map[string]map[string]any{
-		f.daemon: {"serve": []string{"inbox"}},
-		c:        {"services": map[string]string{"inbox": "inbox"}},
-	}, nil)
-	root = rootCaller(f.l)
-	x := newNamed(t, root, `{"name":"a/b/c/x","bind":["inbox"]}`)
-	newNamed(t, root, `{"name":"a/b/c/y","bind":["inbox"]}`)
-	release := make(chan struct{})
-	arrived := make(chan struct{}, 2*maxServeCallsFrom)
-	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			arrived <- struct{}{}
-			<-release
-		}
-		io.WriteString(w, `{}`)
-	}))
-	inY := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/y","image":"img"}`)))
-	inX := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/x","image":"img"}`)))
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer close(release)
-	for range maxServeCallsFrom {
-		wg.Go(func() { inY("POST", "/inbox/Call", `{}`) })
-	}
-	for range maxServeCallsFrom {
-		<-arrived
-	}
-	wantCodeOf(t, mustCall(t, inY, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-	wantCodeOf(t, mustCall(t, inX, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-	var admitted bool
-	var refused answer
-	hs.at("realm removed", x, func() {
-		got := make(chan answer, 1)
-		wg.Go(func() {
-			a, _ := inX("POST", "/inbox/Call", `{}`)
-			got <- a
-		})
-		select {
-		case <-arrived:
-			admitted = true
-		case refused = <-got:
-		case <-time.After(10 * time.Second):
-		}
-	})
-	callOK(t, root, realmSvc+"/Remove", `{"realm":"a/b/c/x"}`)
-	if admitted {
-		t.Errorf("a task of a/b/c/x opened a call into inbox above the bound of a/b/c while a/b/c/x was being removed")
-	} else if refused.status != http.StatusServiceUnavailable {
-		t.Errorf("the call from a/b/c/x answered %d %s", refused.status, refused.body)
-	}
-}
-
 // Show gives the protocol that a server states for a served name, an inward
 // name and a name lent from above, as GET / gives it.
 func TestShowGivesTheProtocolOfAServedName(t *testing.T) {
@@ -671,8 +467,8 @@ func TestShowGivesTheProtocolOfAServedName(t *testing.T) {
 }
 
 // The host reads the description of a served name, an inward name and a name
-// lent from above by GET /@REALM:NAME, with the entry that GET / gives it. It
-// calls no endpoint that way.
+// lent from above by Describe with the id of the realm, with the entry that List
+// gives it.
 func TestTheHostReadsTheDescriptionOfAServedName(t *testing.T) {
 	f := newServeFixture(t)
 	_, inB, _ := f.wired(t)
@@ -691,52 +487,18 @@ func TestTheHostReadsTheDescriptionOfAServedName(t *testing.T) {
 			t.Errorf("GET of %s of %s gives %s", c.name, c.realm, a.body)
 		}
 		leaks(t, "the description of "+c.name, string(a.body))
-		before := len(s.calls())
-		wantCodeOf(t, mustCall(t, root, "POST", "/@"+id+":"+c.name+"/Call", `{}`), http.StatusNotFound, "not_found")
-		if len(s.calls()) != before {
-			t.Errorf("a call of an endpoint of %s of %s reached the server", c.name, c.realm)
-		}
 	}
-	for _, path := range []string{"/@nobody:inbox", "/@", "/@x", "/@a:b:c"} {
-		wantCodeOf(t, mustCall(t, root, "GET", path, ""), http.StatusNotFound, "not_found")
-	}
+	wantCodeOf(t, mustCall(t, root, "GET", "/@nobody:inbox", ""), http.StatusNotFound, "not_found")
 	for _, c := range s.calls() {
 		if c.scope != "/" {
 			t.Errorf("a read of the host reaches the server as %s, want /", c.scope)
 		}
 	}
-	// A task reads no name by this path.
+	// A task names no realm.
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["/`+ServicePath+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["/`+ServicePath+`"]}`)
 	id := callOK(t, root, realmSvc+"/Show", `{"realm":"a/b"}`)["id"].(string)
-	wantCodeOf(t, mustCall(t, socketCaller(socketOf(f.dir, inB)), "GET", "/@"+id+":inbox", ""), http.StatusNotFound, "not_found")
-}
-
-// A read of the host counts under the bounds of calls into a served name, as
-// any GET does: the host is one caller.
-func TestAReadOfTheHostCountsUnderTheBounds(t *testing.T) {
-	f := newServeFixture(t)
-	f.wired(t)
-	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, describes)
-	}))
-	root := rootCaller(f.l)
-	id := callOK(t, root, realmSvc+"/Show", `{"realm":"a/b"}`)["id"].(string)
-	var releases []func()
-	for range maxServeCallsFrom {
-		release, ok := f.l.takeServeCall(serveKey{id, "inbox"}, "")
-		if !ok {
-			t.Fatal("a call of the host is refused below the bound")
-		}
-		releases = append(releases, release)
-	}
-	accepts := s.accepts.Load()
-	wantCodeOf(t, mustCall(t, root, "GET", "/@"+id+":inbox", ""), http.StatusServiceUnavailable, "unavailable")
-	if s.accepts.Load() != accepts {
-		t.Error("a read above the bound dialed")
-	}
-	releases[0]()
-	if a := mustCall(t, root, "GET", "/@"+id+":inbox", ""); a.status != http.StatusOK {
-		t.Errorf("a read after an end answers %d %s", a.status, a.body)
-	}
+	wantCodeOf(t, mustCall(t, socketCaller(socketOf(f.dir, inB)), "POST", "/"+ServicePath+"/Describe", `{"service":"/inbox","realm":"`+id+`"}`), http.StatusBadRequest, "invalid_argument")
 }
 
 // A server that is live and has bound no socket gives the host an answer with

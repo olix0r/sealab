@@ -3,7 +3,7 @@ package linker
 // maxDevices bounds the devices of a realm.
 const maxDevices = 16
 
-// deviceEntry is a device in GET /, in Show and in List.
+// deviceEntry is a device in List of /sys/service, in Show and in List.
 type deviceEntry struct {
 	Device string `json:"device" jsonschema:"The realm's word for the device: a lower-case letter, then lower-case letters, digits or -. A task of the realm gives it to Run or Spawn."`
 	Source string `json:"source" jsonschema:"The CDI name, or the path /dev/kvm, of the host's device that the word leads to, through each realm above."`

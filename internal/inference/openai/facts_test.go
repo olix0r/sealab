@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/internal/inference/inferencetest"
 )
 
-// The keys that the trailer may hold: the vocabulary of a model call that the
+// The keys of the facts: the vocabulary of a model call that the
 // service states.
 var vocabulary = map[string]bool{
 	"gen_ai.response.model":                 true,
@@ -49,37 +49,36 @@ func answerWith(t *testing.T, status int, ct, body string, header ...string) *ht
 	return srv
 }
 
-// trailerOf reads the answer to its end and returns the body and the facts of
-// the trailer, as a string.
-func trailerOf(t *testing.T, resp *http.Response) (string, string) {
+// answerOf reads the answer to its end and returns the body, and the facts that
+// the service states on the line of the call. The answer has no trailer.
+func answerOf(t *testing.T, in *instance, resp *http.Response) (string, string) {
 	t.Helper()
 	b, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if err != nil {
 		t.Fatalf("the body: %v", err)
 	}
-	facts, err := service.ReadFacts(resp.Trailer)
-	if err != nil {
-		t.Fatalf("the trailer: %v", err)
+	if len(resp.Trailer) != 0 {
+		t.Errorf("the answer has the trailer %v", resp.Trailer)
 	}
-	var parts []string
-	for _, f := range facts {
-		if !vocabulary[f.Key] {
-			t.Errorf("the trailer holds the key %q", f.Key)
+	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
+	facts := inferencetest.Facts(in.log.String())
+	for _, f := range strings.Split(facts, ",") {
+		if key, _, _ := strings.Cut(f, "="); f != "" && !vocabulary[key] {
+			t.Errorf("the line states the key %q", key)
 		}
-		parts = append(parts, f.Key+"="+f.Value)
 	}
-	return string(b), strings.Join(parts, ",")
+	return string(b), facts
 }
 
-func TestAPlainAnswerStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
+func TestAPlainAnswerStatesItsCountOnTheLine(t *testing.T) {
 	srv := answerWith(t, 200, "application/json", plainAnswer)
 	in := start(t, srv.URL)
 	resp := in.call(t, context.Background(), codexHeaders(), "{}")
 	if resp.ContentLength != -1 || resp.Header.Get("Content-Length") != "" {
 		t.Errorf("the answer has a length: %d %q", resp.ContentLength, resp.Header.Get("Content-Length"))
 	}
-	body, facts := trailerOf(t, resp)
+	body, facts := answerOf(t, in, resp)
 	if body != plainAnswer || facts != wantFacts {
 		t.Errorf("the body is %q and the facts %q", body, facts)
 	}
@@ -95,7 +94,7 @@ func TestAStreamIsReadAtResponseCompletedOnly(t *testing.T) {
 	srv := answerWith(t, 200, "text/event-stream", streamAnswer)
 	in := start(t, srv.URL)
 	resp := in.call(t, context.Background(), codexHeaders(), `{"stream":true}`)
-	body, facts := trailerOf(t, resp)
+	body, facts := answerOf(t, in, resp)
 	if body != streamAnswer || facts != wantFacts {
 		t.Errorf("the body is %q and the facts %q", body, facts)
 	}
@@ -117,7 +116,7 @@ func TestACallerReachesTheProviderWithIdentity(t *testing.T) {
 				h.Del("Accept-Encoding")
 			}
 			resp := in.call(t, context.Background(), h, "{}")
-			if _, facts := trailerOf(t, resp); facts != wantFacts {
+			if _, facts := answerOf(t, in, resp); facts != wantFacts {
 				t.Errorf("the facts are %q", facts)
 			}
 			if len(got) != 1 || got[0] != "identity" {

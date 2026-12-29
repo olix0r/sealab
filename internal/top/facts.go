@@ -267,7 +267,7 @@ func (f *facts) copy(ctx context.Context, c *client, id string, follow bool) (bo
 	var resp *http.Response
 	tasks, err := c.system(ctx, find.Task)
 	if err == nil {
-		resp, err = c.send(ctx, c.stream, http.MethodPost, find.URL(tasks, "Output"), map[string]any{"task": id, "stream": "tether", "lines": factLines, "follow": follow})
+		resp, err = c.send(ctx, 0, http.MethodPost, find.URL(tasks, "Output"), map[string]any{"task": id, "stream": "tether", "lines": factLines, "follow": follow})
 	}
 	if err != nil {
 		return false, err

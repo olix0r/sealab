@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -31,14 +30,8 @@ type realmStub struct {
 
 func newRealmStub(t *testing.T) *realmStub {
 	t.Helper()
-	// A short directory: a socket's path is at most 107 bytes.
-	dir, err := os.MkdirTemp("", "dpx-many")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	s := &realmStub{sock: filepath.Join(dir, "s.sock"), fail: map[string]apiError{}, full: map[string]string{}, going: map[string]bool{}}
-	serveFor(t, s.sock, s)
+	s := &realmStub{fail: map[string]apiError{}, full: map[string]string{}, going: map[string]bool{}}
+	s.sock = unixListen(t, s)
 	return s
 }
 

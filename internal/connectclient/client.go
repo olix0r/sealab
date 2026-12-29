@@ -3,9 +3,6 @@
 // socket, and speaks on the connection that the Linker hands to the server. It
 // keeps the bounds and the time limits of sealab's clients, and the error form
 // of package service.
-//
-// The switch SwitchEnv turns it on. Without it, a client of sealab sends each
-// request to the Linker, which relays it.
 package connectclient
 
 import (
@@ -24,12 +21,6 @@ import (
 
 	"tangled.org/olix0r.net/sealab/service"
 )
-
-// SwitchEnv is the variable that turns this client on: its value is "1".
-const SwitchEnv = "SEALAB_CONNECT"
-
-// Enabled reports whether value, the value of SwitchEnv, turns this client on.
-func Enabled(value string) bool { return value == "1" }
 
 // The bounds and the time limits of sealab's clients.
 const (
@@ -65,11 +56,13 @@ const servicePath = "/sys/service"
 // Client asks on one realm socket, and keeps one connection to each service
 // that it calls.
 //
-// It is an http.RoundTripper for a request in the form that the relay takes:
+// It is an http.RoundTripper for a request of the form
 // http://sealab/SERVICE/ENDPOINT. It asks for SERVICE and sends /ENDPOINT on
 // the connection. GET / is List of /sys/service, and GET of a path is its
-// Describe. A refusal of the ask is the answer of the request, with the
-// refusal's status and body.
+// Describe. GET /@ID:PATH is Describe of PATH in the realm ID, which the host
+// alone reads. A refusal of the ask is the answer of the request, with the
+// refusal's status and body, and so is a redirect of a server, as
+// unavailable.
 //
 // Over HTTP/2 a connection carries many calls, and the client asks for one more
 // only when each that it holds is full or ended. Over HTTP/1.1 it carries one,
@@ -173,15 +166,21 @@ func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	return c.on(req, req.URL.Path[:max(i, 0)], req.URL.Path[i+1:])
 }
 
-// discover reads what a GET of the relay reads.
+// discover reads the list or a description from /sys/service.
 func (c *Client) discover(req *http.Request) (*http.Response, error) {
 	path := req.URL.Path
 	endpoint, body := "List", []byte("{}")
 	if path != "/" {
 		endpoint = "Describe"
-		body, _ = json.Marshal(struct {
+		in := struct {
+			Realm   string `json:"realm,omitempty"`
 			Service string `json:"service"`
-		}{path})
+		}{Service: path}
+		if ref, ok := strings.CutPrefix(path, "/@"); ok {
+			id, below, _ := strings.Cut(ref, ":")
+			in.Realm, in.Service = id, "/"+below
+		}
+		body, _ = json.Marshal(in)
 	}
 	call, err := http.NewRequestWithContext(req.Context(), http.MethodPost, "http://sealab/", strings.NewReader(string(body)))
 	if err != nil {
@@ -192,7 +191,7 @@ func (c *Client) discover(req *http.Request) (*http.Response, error) {
 	rt, err := c.transport(req.Context(), servicePath)
 	var refused *Refusal
 	switch {
-	case errors.As(err, &refused) && refused.Err.Code == service.NotFound && path != "/":
+	case errors.As(err, &refused) && refused.Err.Code == service.NotFound && path != "/" && !strings.HasPrefix(path, "/@"):
 		// The realm holds no discovery: the service describes itself.
 		direct := req.Clone(req.Context())
 		return c.on(direct, path, "")
@@ -234,10 +233,19 @@ func (c *Client) send(req *http.Request, rt http.RoundTripper, path, endpoint st
 		c.forget(path, rt)
 		return refused.response(req), nil
 	}
-	if resp != nil {
-		resp.Request = req
+	if err != nil {
+		return nil, err
 	}
-	return resp, err
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// A caller that follows it sends its call to a service that the
+		// server names.
+		resp.Body.Close()
+		refused = &Refusal{http.StatusServiceUnavailable, &service.Error{Code: service.Unavailable,
+			Message: "the service " + path + " answered with a redirect, and the client follows none"}}
+		return refused.response(req), nil
+	}
+	resp.Request = req
+	return resp, nil
 }
 
 // forget drops what the client keeps of the service at path, when it still
@@ -436,18 +444,34 @@ type clients struct {
 	bySocket    map[string]*Client
 }
 
-// With turns this client on for ctx: From then gives a client, with
-// traceParent as the value of Traceparent of its asks.
+// untraced holds the clients of each context that With did not make.
+var untraced = &clients{bySocket: map[string]*Client{}}
+
+// With returns ctx with clients of its own, whose asks have traceParent as the
+// value of Traceparent.
 func With(ctx context.Context, traceParent string) context.Context {
 	return context.WithValue(ctx, clientsKey{}, &clients{traceParent: traceParent, bySocket: map[string]*Client{}})
 }
 
-// From returns the client of socket that ctx holds, or nil when ctx has none:
-// the caller then takes the relay.
+// CloseAll closes each client of ctx, which With made.
+func CloseAll(ctx context.Context) {
+	all, ok := ctx.Value(clientsKey{}).(*clients)
+	if !ok {
+		return
+	}
+	all.mu.Lock()
+	defer all.mu.Unlock()
+	for _, c := range all.bySocket {
+		c.Close()
+	}
+}
+
+// From returns the client of socket that ctx holds. For a ctx that With did not
+// make, it returns a shared client, whose asks have no Traceparent.
 func From(ctx context.Context, socket string) *Client {
 	all, ok := ctx.Value(clientsKey{}).(*clients)
 	if !ok {
-		return nil
+		all = untraced
 	}
 	all.mu.Lock()
 	defer all.mu.Unlock()

@@ -114,7 +114,7 @@ type propServeCase struct {
 	synced     int
 	violations []string
 	failNext   string
-	servers    []*http.Server
+	servers    []*net.UnixListener
 	// failed holds the ids of the tasks whose start failed.
 	failed []string
 }
@@ -177,20 +177,19 @@ func (c *propServeCase) onStart(in runner.StartInput) error {
 func (c *propServeCase) listen(task, name, token string) {
 	p := filepath.Join(c.d.dir, task, "serve", name+".sock")
 	os.Remove(p)
-	ln, err := net.Listen("unix", p)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: p, Net: "unixpacket"})
 	if err != nil {
 		c.hookFail("the test cannot bind %s: %v", p, err)
 		return
 	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.SetUnlinkOnClose(false)
 	if err := os.Chmod(p, 0o666); err != nil {
 		c.hookFail("the test cannot chmod %s: %v", p, err)
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, token) })}
 	c.mu.Lock()
-	c.servers = append(c.servers, srv)
+	c.servers = append(c.servers, ln)
 	c.mu.Unlock()
-	go srv.Serve(ln)
+	go packetServer(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, token) }), nil)
 }
 
 // kick waits until the loop of the daemon has done each step that the state

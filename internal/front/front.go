@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"net"
 	"os"
@@ -212,6 +213,9 @@ func (s *session) serveInbox() (end func(), err error) {
 	if err != nil {
 		return nil, err
 	}
+	// Package service logs a delivery and a span that fail. The terminal is the
+	// harness's own, and such a line would break its screen.
+	slog.SetDefault(slog.New(slog.DiscardHandler))
 	end, err = inbox.Serve(inbox.Config{ServeDir: s.ServeDir, Dir: s.Dir, Name: name, Prefix: s.Name, Stderr: os.Stderr})
 	if err != nil {
 		return nil, err

@@ -48,41 +48,13 @@ func (c *h2conn) waitSettings(t *testing.T) map[http2.SettingID]uint32 {
 }
 
 func TestTheServerSettingsBoundTheConcurrentStreamsAndOfferNoConnectProtocol(t *testing.T) {
-	socket, _, _ := rawRealm(t)
+	socket, _ := realmOver(t, http.NotFoundHandler())
 	got := dialH2(t, socket, true).waitSettings(t)
 	if got[http2.SettingMaxConcurrentStreams] != 100 {
 		t.Errorf("MAX_CONCURRENT_STREAMS %d, want 100; settings %v", got[http2.SettingMaxConcurrentStreams], got)
 	}
 	if v, ok := got[http2.SettingEnableConnectProtocol]; ok {
 		t.Errorf("ENABLE_CONNECT_PROTOCOL %d: the server offers extended CONNECT", v)
-	}
-}
-
-func TestACallOverHTTP2ReachesTheService(t *testing.T) {
-	socket, up, log := rawRealm(t)
-	req, err := http.NewRequest("POST", "http://sealab/"+readService+"/List", strings.NewReader("{}"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Sealab-Realm", "/forged")
-	resp, err := clientH2(socket).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusCreated || string(body) != `{"runs":[]}` {
-		t.Fatalf("answer %s %d %q, want HTTP/2 and the service's 201", resp.Proto, resp.StatusCode, body)
-	}
-	seen := up.requests()
-	if len(seen) != 1 || seen[0].Path != "/"+readService+"/List" || seen[0].Body != "{}" {
-		t.Fatalf("the service received %+v", seen)
-	}
-	if got := seen[0].Header.Values("Sealab-Realm"); len(got) != 1 || got[0] != demoPath.String() {
-		t.Fatalf("the service saw Sealab-Realm %q, want only %q", got, demoPath.String())
-	}
-	if lines := waitForLines(t, log, 1); len(lines) != 1 || lines[0].Service != readService || lines[0].Status != http.StatusCreated {
-		t.Fatalf("log lines %+v", lines)
 	}
 }
 
@@ -154,7 +126,8 @@ func TestGoRefusesSomeRequestsOnHTTP2ItselfAndNoneReachesAService(t *testing.T) 
 		{"target that is no path", h2req("POST", "example.com"), 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			socket, up, log := rawRealm(t)
+			up := newStandIn(t)
+			socket, log := realmOver(t, up)
 			c := dialH2(t, socket, true)
 			id, err := c.open(tc.fields, true)
 			if err != nil {
@@ -175,56 +148,4 @@ func TestGoRefusesSomeRequestsOnHTTP2ItselfAndNoneReachesAService(t *testing.T) 
 			}
 		})
 	}
-}
-
-func TestTETrailersPassesOnHTTP2(t *testing.T) {
-	socket, up, _ := rawRealm(t)
-	c := dialH2(t, socket, true)
-	id, err := c.open(h2req("POST", "/"+readService+"/List", "te", "trailers"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := c.wait(id, 2*time.Second); s.status != http.StatusCreated {
-		t.Fatalf("status %d, want the service's 201", s.status)
-	}
-	if len(up.requests()) != 1 {
-		t.Fatalf("the service received %+v", up.requests())
-	}
-}
-
-// A name that the realm does not hold gets not_found on HTTP/2, and no path
-// reaches the service that the realm lacks.
-func TestTheRealmsRulesHoldOnHTTP2(t *testing.T) {
-	for _, tc := range []struct{ method, path string }{
-		{"POST", "/" + writeService + "/Stop"},
-		{"POST", "/" + readService + "/../" + writeService + "/Stop"},
-		{"POST", "/%73ealab.runner.Write/Stop"},
-		{"POST", "//" + writeService + "/Stop"},
-	} {
-		t.Run(tc.path, func(t *testing.T) {
-			socket, up, _ := rawRealm(t)
-			c := dialH2(t, socket, true)
-			id, err := c.open(h2req(tc.method, tc.path), true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s := c.wait(id, 2*time.Second)
-			if s.status != http.StatusNotFound || !strings.Contains(s.body.String(), "not_found") {
-				t.Fatalf("answer %d %q, want not_found", s.status, s.body.String())
-			}
-			wantNoUpstream(t, up)
-		})
-	}
-	t.Run("OPTIONS *", func(t *testing.T) {
-		socket, up, _ := rawRealm(t)
-		c := dialH2(t, socket, true)
-		id, err := c.open(h2req("OPTIONS", "*"), true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if s := c.wait(id, 2*time.Second); !strings.Contains(s.body.String(), "invalid_argument") {
-			t.Fatalf("answer %d %q, want invalid_argument", s.status, s.body.String())
-		}
-		wantNoUpstream(t, up)
-	})
 }

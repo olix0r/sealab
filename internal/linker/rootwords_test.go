@@ -495,9 +495,6 @@ func TestATaskLearnsTheSourceOfAWordAndNothingOfTheRoot(t *testing.T) {
 	}
 	json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/", "").body, &about)
 	wantVolumes(t, "GET / of the host", about.Images, []imageEntry{{"secretword", "localhost/img", ""}, {"unlent", "localhost/unlent", ""}})
-	if want := "On the host's socket, the three hold the words of the root."; !strings.Contains(about.About, want) {
-		t.Errorf("about does not say %q", want)
-	}
 	callOK(t, rootCaller(l), realmSvc+"/New", `{"name":"top","bind":`+spawning+`,"images":{"i":"secretword"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, rootCaller(l), `{"realm":"top","image":"i"}`)))
 	for _, a := range []answer{mustCall(t, inside, "GET", "/", ""), mustCall(t, inside, "POST", realmSvc+"/Show", `{}`)} {

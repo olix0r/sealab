@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -309,11 +307,11 @@ func taskRun(c *client, a *args) error {
 		return usagef("--local goes with --serve")
 	}
 	if a.realm == "" {
-		r, err := c.here()
+		host, err := c.onHost()
 		if err != nil {
 			return err
 		}
-		if r.Realm == nil {
+		if host {
 			return c.runNeedsRealm()
 		}
 	}
@@ -382,12 +380,11 @@ func unsent(stdin io.Reader) bool {
 	return err == nil && at == 0
 }
 
-// run calls Run with in. With the switch of connect/v1 it asks for Run (see
-// connectRun). Without it, it asks for the connection when the description of
-// the task service says attach (see attachRun), and else calls on HTTP/2 by
-// prior knowledge: the body is the object and then input, which is nil for a
-// task with no input. The answer is frames (see frames). An error before the
-// head means that no task ran.
+// run asks for Run with in: the connection carries the start object, then
+// input, which is nil for a task with no input, and the frames of the answer.
+// The call ends the task when the connection ends. A connection that ends with
+// no status is a cut, and Show says how the task ended. An error before the
+// switch means that no task ran.
 func (c *client) run(in any, input io.Reader) error {
 	sock, err := c.socket()
 	if err != nil {
@@ -398,11 +395,6 @@ func (c *client) run(in any, input io.Reader) error {
 		return err
 	}
 	line = append(line, '\n')
-	// The request has its own context. Closing the answer waits for the
-	// writer of the request body, which can wait on standard input: only the
-	// end of the request's context frees it.
-	ctx, cancel := context.WithCancel(c.ctx)
-	defer cancel()
 	tasks, err := c.system(taskService)
 	if err != nil {
 		if c.ctx.Err() != nil {
@@ -410,121 +402,7 @@ func (c *client) run(in any, input io.Reader) error {
 		}
 		return err
 	}
-	path := find.URL(tasks, "Run")
-	if connect := connectclient.From(c.ctx, sock); connect != nil {
-		return c.connectRun(ctx, connect, sock, path, tasks, line, input)
-	}
-	if find.From(c.ctx, c.cache).Attaches(find.Task) {
-		if refused, err := c.attachRun(ctx, sock, path, tasks, line, input); !refused {
-			return err
-		}
-	}
-	body := io.Reader(bytes.NewReader(line))
-	if input != nil {
-		body = io.MultiReader(body, input)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+path, body)
-	if err != nil {
-		return err
-	}
-	sendTraceParent(req)
-	// The input has no length: the body goes out in parts.
-	req.ContentLength = -1
-	resp, err := newRunClient(sock).Do(req)
-	if err != nil {
-		if c.ctx.Err() != nil {
-			return runInterrupted()
-		}
-		return unreachable(sock, err)
-	}
-	// A cancel alone does not end the call: the answer's body closes. The
-	// cancel comes first, so that the close does not wait on the input.
-	defer func() {
-		cancel()
-		resp.Body.Close()
-	}()
-	if resp.StatusCode != http.StatusOK {
-		return c.runRefused(tasks, resp)
-	}
-	return c.frames(resp.Header.Get(taskIDHeader), framesOf(resp.Body))
-}
-
-// runInterrupted is the error of a Run that was interrupted before the answer
-// gave the task's id.
-func runInterrupted() error {
-	return &cliError{code: "canceled", exit: 130, msg: "the call was interrupted before the answer gave the task's id"}
-}
-
-// runRefused is the error of an answer of Run that started no task, as for an error
-// of Spawn.
-func (c *client) runRefused(tasks string, resp *http.Response) error {
-	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorPeek))
-	e := error(errorOf(answer))
-	if e == nil {
-		e = failf("internal", "%s/Run answered status %d", tasks, resp.StatusCode)
-	}
-	return c.lacking(tasks, e)
-}
-
-// lacking is e, or for a not_found the refusal of a realm that does not hold
-// the task service tasks.
-func (c *client) lacking(tasks string, e error) error {
-	if isCode(e, "not_found") {
-		if lack := c.lacks(tasks); lack != nil {
-			return lack
-		}
-	}
-	return e
-}
-
-// attachRun calls Run and asks for the connection: an HTTP/1.1 request whose
-// body is line alone. After the 101 the connection carries frames both ways:
-// the input goes out in frames of input, and the answer comes as frames. The
-// call ends the task when the connection ends. attachRun reports refused when
-// the answer is invalid_argument, as from a Linker that forwards the call to a
-// server: no task ran, and no byte of input was read.
-func (c *client) attachRun(ctx context.Context, sock, path, tasks string, line []byte, input io.Reader) (refused bool, _ error) {
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
-	if err != nil {
-		if c.ctx.Err() != nil {
-			return false, runInterrupted()
-		}
-		return false, unreachable(sock, err)
-	}
-	defer conn.Close()
-	defer context.AfterFunc(ctx, func() { conn.Close() })()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+path, bytes.NewReader(line))
-	if err != nil {
-		return false, err
-	}
-	sendTraceParent(req)
-	req.Header.Set("Sealab-Attach", "frames")
-	br := bufio.NewReader(conn)
-	err = req.Write(conn)
-	var resp *http.Response
-	if err == nil {
-		resp, err = http.ReadResponse(br, req)
-	}
-	if err != nil {
-		if c.ctx.Err() != nil {
-			return false, runInterrupted()
-		}
-		return false, unreachable(sock, err)
-	}
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		err := c.runRefused(tasks, resp)
-		return isCode(err, "invalid_argument"), err
-	}
-	go connectclient.SendInput(conn, input)
-	return false, c.frames(resp.Header.Get(taskIDHeader), framesOf(br))
-}
-
-// connectRun calls Run on a connection of connect/v1: line is the start object
-// with its newline, and the connection then carries the frames both ways. The
-// call ends the task when the connection ends. A connection that ends with no
-// status is a cut, and Show says how the task ended.
-func (c *client) connectRun(ctx context.Context, connect *connectclient.Client, sock, path, tasks string, line []byte, input io.Reader) error {
-	run, err := connect.Run(ctx, path, line)
+	run, err := connectclient.From(c.ctx, sock).Run(c.ctx, find.URL(tasks, "Run"), line)
 	var refused *connectclient.Refusal
 	switch {
 	case err != nil && c.ctx.Err() != nil:
@@ -549,6 +427,23 @@ func (c *client) connectRun(ctx context.Context, connect *connectclient.Client, 
 	return err
 }
 
+// runInterrupted is the error of a Run that was interrupted before the answer
+// gave the task's id.
+func runInterrupted() error {
+	return &cliError{code: "canceled", exit: 130, msg: "the call was interrupted before the answer gave the task's id"}
+}
+
+// lacking is e, or for a not_found the refusal of a realm that does not hold
+// the task service tasks.
+func (c *client) lacking(tasks string, e error) error {
+	if isCode(e, "not_found") {
+		if lack := c.lacks(tasks); lack != nil {
+			return lack
+		}
+	}
+	return e
+}
+
 // cutRun is the error of a Run of the task id that was cut: cause, and the end
 // of the task that Show gives. The leave of its client ends a task within
 // startGrace, so cutRun asks that long. The command does not succeed: output
@@ -566,11 +461,6 @@ func (c *client) cutRun(id string, cause error) error {
 		}
 		c.pause()
 	}
-}
-
-// framesOf reads each next frame from r.
-func framesOf(r io.Reader) func() (byte, []byte, error) {
-	return func() (byte, []byte, error) { return service.ReadFrame(r) }
 }
 
 // frames reads the answer of Run for the task id: it copies output to standard
@@ -617,16 +507,6 @@ func (c *client) frames(id string, next func() (byte, []byte, error)) error {
 			return failf("internal", "the error frame of task %s does not decode", id)
 		}
 	}
-}
-
-// newRunClient is newClient with HTTP/2 without TLS alone: a call of
-// Run has a body and an answer that overlap.
-func newRunClient(socket string) *http.Client {
-	c := newClient(socket, 0)
-	p := new(http.Protocols)
-	p.SetUnencryptedHTTP2(true)
-	c.Transport.(*http.Transport).Protocols = p
-	return c
 }
 
 // runNeedsRealm is the refusal of "task run" on the host with no --realm.
@@ -729,10 +609,6 @@ const outputTries = 10
 // outputDroppedHeader is the header of an answer of Output that gives the
 // position of the answer's first byte: the bytes of the output before it.
 const outputDroppedHeader = runner.OutputDroppedHeader
-
-// taskIDHeader is the header of an answer of Run that gives the
-// task's id.
-const taskIDHeader = linker.TaskHeader
 
 // countingWriter counts the bytes that reach w, and keeps the first error of
 // a write.

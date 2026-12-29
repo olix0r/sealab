@@ -35,7 +35,7 @@ func logTo(buf *lockedBuffer) func(*Config) {
 }
 
 // logLines returns the lines of buf whose msg is msg.
-func logLines(t *testing.T, buf *lockedBuffer, msg string) []map[string]any {
+func logLines(t *testing.T, buf fmt.Stringer, msg string) []map[string]any {
 	t.Helper()
 	var lines []map[string]any
 	for raw := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
@@ -179,12 +179,12 @@ func TestARestartAfterACrashRestoresEveryTask(t *testing.T) {
 	var log lockedBuffer
 	relink(t, fr, l1, logTo(&log))
 	child := socketCaller(socketOf(dir, childID))
-	mustCall(t, child, "GET", "/", "")
+	mustCall(t, child, "POST", "/"+serviceA+"/Call", `{}`)
 	mustCall(t, socketCaller(socketOf(dir, grandID)), "POST", "/"+serviceA+"/Call", `{}`)
 	// The line of a call can come after its answer.
-	waitFor(t, func() bool { return len(logLines(t, &log, "call")) >= 2 })
+	waitFor(t, func() bool { return len(logLines(t, &log, "connection")) >= 2 })
 	var answered []string
-	for _, line := range logLines(t, &log, "call") {
+	for _, line := range logLines(t, &log, "connection") {
 		answered = append(answered, line["realm"].(string))
 	}
 	if !slices.Equal(answered, []string{childID, grandID}) {

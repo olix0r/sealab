@@ -279,8 +279,9 @@ func TestCallsGivesTheStatusAndTheBytesThatTheServerStates(t *testing.T) {
 }
 
 // At the root, the path of the host, Calls finds a call by the name of the host
-// that the Linker states of its connection, as a view of the host finds a call
-// that the Linker relays. Below the root it finds it by the caller's name.
+// that the Linker states of its connection, so it holds each caller's calls of
+// a service whatever name the caller holds it by. Below the root it finds a
+// call by the caller's name.
 func TestCallsAtTheRootFindsACallByTheNameOfTheHost(t *testing.T) {
 	const hostName = `{"key":"sealab.host_service","value":{"stringValue":"main.model"}}`
 	for name, order := range map[string][]string{

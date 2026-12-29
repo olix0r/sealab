@@ -179,13 +179,7 @@ func TestTopEndsAtSIGHUP(t *testing.T) {
 	signal.Notify(guard, syscall.SIGHUP)
 	t.Cleanup(func() { signal.Stop(guard) })
 	asked := make(chan struct{}, 100)
-	dir, err := os.MkdirTemp("", "top")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "s.sock")
-	serveFor(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	socket := findListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case asked <- struct{}{}:
 		default:

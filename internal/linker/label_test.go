@@ -3,7 +3,6 @@ package linker
 import (
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,17 +59,7 @@ func (f *serveFixture) listen(t *testing.T, task, name string, h http.Handler) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o777); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("unix", p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	if err := os.Chmod(p, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: h}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	standInAt(t, p, h)
 }
 
 // A daemon that serves a label answers each way to it: by its name, by a bind

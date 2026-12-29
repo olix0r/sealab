@@ -82,7 +82,7 @@ impl<F: Sink> Head<F> {
 
 /// The two streams of the task, from their pipes to their files, and the
 /// signals that come meanwhile. The seat adds the facts of the task's network,
-/// and the caller of an attached task.
+/// and the client of an attached task.
 pub struct Streams {
     /// Standard output, standard error and the facts. A pipe that has ended, or
     /// that was never there, is absent.
@@ -215,15 +215,10 @@ impl Streams {
         Ok(result || log || facts)
     }
 
-    /// Takes what the pipes hold now, and waits for no end of theirs. It drops
-    /// the connection of a caller first: a full receiver would hold the pipes.
-    /// A handed connection gets what is queued before, within `PIPES_WAIT`.
-    /// A served one stays and gets what the pipes hold, unless its receiver is
-    /// still behind after `PIPES_WAIT`.
+    /// Takes what the pipes hold now, and waits for no end of theirs. The
+    /// connection of an attached task gets what they hold, unless its receiver
+    /// is still behind after `PIPES_WAIT`: a full receiver would hold the pipes.
     pub fn drain(&mut self) -> Result<(), String> {
-        if let Some(caller) = self.caller.as_mut().filter(|caller| !caller.is_served()) {
-            caller.close(PIPES_WAIT);
-        }
         let mut deadline = Instant::now() + PIPES_WAIT;
         loop {
             // A pass that starts full reads neither pipe of the task, so its

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // TestMain lets a test run the command in a process of its own, as the
@@ -115,13 +116,9 @@ func linkServer(t *testing.T, dir string) string {
 // server's answer.
 func askServer(t *testing.T, sock string, stderr *strings.Builder) (args []string, pid int) {
 	t.Helper()
-	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-	}}}
+	client := servicetest.Client(t, sock, servicetest.Delivery{Caller: "/ab/cd", Name: "main.llama"})
 	for i := 0; ; i++ {
-		req, _ := http.NewRequest("POST", "http://sealab/main.llama/Messages", strings.NewReader(`{"a":1}`))
-		req.Header.Set("Sealab-Realm", "/ab/cd")
-		if resp, err := client.Do(req); err == nil {
+		if resp, err := client.Post("http://sealab/Messages", "application/json", strings.NewReader(`{"a":1}`)); err == nil {
 			var got struct {
 				Args []string `json:"args"`
 				Pid  int      `json:"pid"`
@@ -232,7 +229,7 @@ func TestACallReachesTheServerOnUpstreamSockBesideTheSocket(t *testing.T) {
 	}
 	defer stop()
 	for i := 0; ; i++ {
-		if c, err := net.Dial("unix", sock); err == nil {
+		if c, err := net.Dial("unixpacket", sock); err == nil {
 			c.Close()
 			break
 		}
@@ -241,12 +238,8 @@ func TestACallReachesTheServerOnUpstreamSockBesideTheSocket(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-	}}}
-	req, _ := http.NewRequest("POST", "http://sealab/main.llama/Messages", strings.NewReader(`{"a":1}`))
-	req.Header.Set("Sealab-Realm", "/ab/cd")
-	resp, err := client.Do(req)
+	client := servicetest.Client(t, sock, servicetest.Delivery{Caller: "/ab/cd", Name: "main.llama"})
+	resp, err := client.Post("http://sealab/Messages", "application/json", strings.NewReader(`{"a":1}`))
 	if err != nil {
 		t.Fatal(err)
 	}

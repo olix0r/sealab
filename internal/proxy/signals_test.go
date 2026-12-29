@@ -8,8 +8,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // defaults keeps the signals at their default for the commands that a test
@@ -73,7 +71,7 @@ func TestOnlyAStopStartsTheWaitBeforeTheKill(t *testing.T) {
 		{syscall.SIGWINCH, "WINCH", false},
 		{syscall.Signal(37), "37", false},
 	} {
-		sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+		sock := standIn(t, holdsAnthropic(anthropicService))
 		r := newRun(t, sock, recording(c.trap))
 		r.c.KillAfter = 200 * time.Millisecond
 		signals, done := r.started(t)
@@ -94,7 +92,7 @@ func TestOnlyAStopStartsTheWaitBeforeTheKill(t *testing.T) {
 // With a stop signal the command gets it in the place of TERM, and the wait
 // before the kill starts all the same. A signal that is no TERM stays as it is.
 func TestTheStopSignalTakesThePlaceOfTERM(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	const script = `trap 'exit 7' WINCH; trap 'exit 8' TERM; trap 'exit 9' INT; : > "$DIR/ready"
 i=0; while [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done; exit 3`
 	for sig, want := range map[syscall.Signal]int{syscall.SIGTERM: 7, syscall.SIGINT: 9} {
@@ -119,7 +117,7 @@ i=0; while [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done; exit 3`
 // Before the command starts, TERM, INT and QUIT end the run, and the proxy
 // drops the others: the command reads its files at its start.
 func TestBeforeTheStartOnlyAStopEndsTheRun(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	for sig, stops := range map[syscall.Signal]bool{
 		syscall.SIGTERM: true, syscall.SIGINT: true, syscall.SIGQUIT: true,
 		syscall.SIGHUP: false, syscall.SIGUSR1: false, syscall.SIGWINCH: false, syscall.Signal(37): false,
@@ -143,7 +141,7 @@ func TestBeforeTheStartOnlyAStopEndsTheRun(t *testing.T) {
 func TestAReloadDuringTheReadLeavesTheStartToGoOn(t *testing.T) {
 	release := make(chan struct{})
 	holds := holdsAnthropic(anthropicService)
-	sock := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sock := standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-release:
 		case <-r.Context().Done():

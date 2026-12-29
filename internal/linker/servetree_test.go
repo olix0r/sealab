@@ -220,12 +220,12 @@ func TestASetNamesTheSetOfAServerBelowIt(t *testing.T) {
 
 // A "#" in a path below a server reaches it as a byte of the path, and not as
 // the start of a fragment.
-func TestGETBelowAServedNameKeepsEachByteOfThePath(t *testing.T) {
+func TestAnAskBelowAServedNameKeepsEachByteOfThePath(t *testing.T) {
 	f, s, _, _ := farFixture(t, farLinker)
 	socket := socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a/b","image":"img"}`))
-	exchange(t, socket, "GET /inbox/git/a#b HTTP/1.1\r\nHost: sealab\r\nConnection: close\r\n\r\n", 1)
+	postRaw(t, socket, "/inbox/git/a#b")
 	calls := s.calls()
-	if len(calls) != 1 || calls[0].path != "/inbox/git/a#b" {
+	if len(calls) != 1 || calls[0].path != "/inbox/git/a#b/At" {
 		t.Errorf("the server was asked %v", calls)
 	}
 }
@@ -262,16 +262,14 @@ func TestASlowSetOfAServerIsBounded(t *testing.T) {
 	waitFor(t, func() bool { return open.Load() == 0 })
 }
 
-// An error of a server below its name keeps its end-to-end headers, for a task
+// An error of a server below its name keeps its code and its message, for a task
 // and for the host.
-func TestAnErrorBelowAServedNameKeepsItsHeaders(t *testing.T) {
+func TestAnErrorBelowAServedNameKeepsItsWords(t *testing.T) {
 	f, _, _, b := farFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/inbox" {
 			io.WriteString(w, `{"entries":[{"service":"e"}]}`)
 			return
 		}
-		w.Header().Set("Retry-After", "7")
-		w.Header().Set("X-Q", "of the server")
 		writeError(w, http.StatusTooManyRequests, "exhausted", "later")
 	}))
 	for name, ask := range map[string]struct {
@@ -282,26 +280,9 @@ func TestAnErrorBelowAServedNameKeepsItsHeaders(t *testing.T) {
 		"the host": {rootCaller(f.l), "/@" + f.a + ":bot/e"},
 	} {
 		got := mustCall(t, ask.c, "GET", ask.path, "")
-		wantCodeOf(t, got, http.StatusTooManyRequests, "exhausted")
-		if h := got.header; h.Get("Retry-After") != "7" || h.Get("X-Q") != "of the server" {
-			t.Errorf("%s: GET %s has the headers %v", name, ask.path, h)
+		if want := `{"code":"exhausted","message":"later"}`; strings.TrimSpace(string(got.body)) != want {
+			t.Errorf("%s: GET %s answers %d %s, want %s", name, ask.path, got.status, got.body, want)
 		}
-	}
-}
-
-// GET below a served name is the Linker's own request: the query and the
-// headers of the caller's request do not reach the server.
-func TestGETBelowAServedNameIsARequestOfTheLinker(t *testing.T) {
-	var query atomic.Value
-	f, s, _, _ := farFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query.Store(r.URL.RawQuery)
-		farLinker(w, r)
-	}))
-	socket := socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a/b","image":"img"}`))
-	exchange(t, socket, "GET /inbox/git?q=1 HTTP/1.1\r\nHost: sealab\r\nX-Caller: c\r\nConnection: close\r\n\r\n", 1)
-	calls := s.calls()
-	if len(calls) != 1 || calls[0].header.Get("X-Caller") != "" || query.Load() != "" {
-		t.Errorf("the server was asked %v with the query %q", calls, query.Load())
 	}
 }
 

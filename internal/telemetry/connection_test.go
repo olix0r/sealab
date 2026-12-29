@@ -254,7 +254,7 @@ func TestSpansThatShareAPartOfTheKeyAreTwoCalls(t *testing.T) {
 // takes nothing from the Linker's call, whether it counts for another path or
 // for nobody.
 func TestATasksSpanWithTheIdsOfTheLinkersSpanLeavesTheLinkersCall(t *testing.T) {
-	// The Linker's span of a relayed call that the path /svc/s1 made.
+	// A span of the system's of a call that the path /svc/s1 made.
 	own := linkedCall(2, 7, false, noon.Add(time.Second), "of-the-linker")
 	linker := func(t *testing.T, h http.Handler) {
 		t.Helper()

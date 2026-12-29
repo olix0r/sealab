@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -192,13 +191,7 @@ func TestTheRuleOnDepthHoldsAtTheLimit(t *testing.T) {
 	// go deeper.
 	refused(last, realmSvc+"/New", `{"name":"x"}`, realmTooDeep)
 	refused(last, taskSvc+"/Spawn", `{"image":"img"}`, taskTooDeep)
-	resp := runCall(t, lastSocket, strings.NewReader(`{"image":"img"}`+"\n"))
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ran := answer{status: resp.StatusCode, body: body}
+	ran := runAsk(t, lastSocket, `{"image":"img"}`+"\n")
 	wantCodeOf(t, ran, http.StatusBadRequest, service.InvalidArgument)
 	wantMessage(t, ran, taskTooDeep)
 	// No realm is below one at depth 15, for a task or for the host.
@@ -372,7 +365,7 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	root := rootCaller(l)
 	examples := map[string][]servicetest.Example{}
 	for _, svc := range []string{RealmService, TaskService} {
-		for _, e := range servicetest.Check(t, bareDescriptions(t, l.Root()), keyShown(svc)).Endpoints {
+		for _, e := range servicetest.Check(t, bareDescriptions(t, rootHandler(l)), keyShown(svc)).Endpoints {
 			examples[svc+"/"+e.Name] = e.Examples
 		}
 	}
@@ -395,7 +388,7 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 			t.Fatalf("%s, example %d, %s: answer %d %s", endpoint, i, in, a.status, a.body)
 		}
 		svc, name, _ := strings.Cut(endpoint, "/")
-		servicetest.Output(t, l.Root(), svc, name, a.body)
+		servicetest.Output(t, rootHandler(l), svc, name, a.body)
 		type names struct {
 			ID       string
 			Services []struct{ Name, Protocol string }

@@ -184,6 +184,7 @@ func newSut() (*sut, error) {
 		s.close()
 		return nil, err
 	}
+	linkers.Store(s.dir, s.l)
 	return s, nil
 }
 
@@ -191,6 +192,7 @@ func (s *sut) close() {
 	if s.l != nil {
 		s.l.Close()
 	}
+	linkers.Delete(s.dir)
 	os.RemoveAll(s.dir)
 	os.RemoveAll(s.base)
 }
@@ -203,6 +205,7 @@ func (s *sut) restart() error {
 		return err
 	}
 	s.l = l
+	linkers.Store(s.dir, l)
 	s.callers = map[string]caller{}
 	return nil
 }

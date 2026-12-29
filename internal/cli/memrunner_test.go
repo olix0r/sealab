@@ -37,6 +37,8 @@ import (
 // its image says: it ends at once with an exit status and an output, or it
 // runs until a stop or an end that the test gives.
 type memRunner struct {
+	// realms is the directory of the realm directories of the Linker.
+	realms  string
 	mu      sync.Mutex
 	tasks   map[string]*memTask
 	events  []memEvent
@@ -261,19 +263,19 @@ func (s *memRunner) Start(_ context.Context, scope service.RealmPath, in runner.
 		s.printErrLocked(t, p.err)
 		// The task of an attached one does not run before its tether has
 		// taken the caller.
-		if p.exit != nil && in.Caller == "" {
+		if p.exit != nil && !in.Listen {
 			s.endLocked(t, *p.exit, "self")
 		}
 	}
-	if in.Caller != "" {
-		control, err := askForCaller(in.Caller)
+	if in.Listen {
+		ln, err := listenTether(filepath.Join(s.realms, in.ID, runner.TaskSocket))
 		if err != nil {
 			return err
 		}
 		plan := s.plan[in.Image]
 		go func() {
-			defer control.Close()
-			conn, err := takeCaller(control)
+			defer ln.Close()
+			conn, err := takeCaller(ln, in.ID)
 			if err != nil {
 				return
 			}
@@ -290,57 +292,84 @@ func (s *memRunner) Start(_ context.Context, scope service.RealmPath, in runner.
 	return nil
 }
 
-// askForCaller connects to path as the sealab-tether of an attached task does,
-// and sends Start.
-func askForCaller(path string) (*net.UnixConn, error) {
-	control, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: path, Net: "unixpacket"})
+// listenTether binds the socket of a task, as the Runner does for a start with
+// listen.
+func listenTether(path string) (*net.UnixListener, error) {
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
 	if err != nil {
 		return nil, err
 	}
-	if _, err := control.Write([]byte{3}); err != nil {
-		control.Close()
-		return nil, err
-	}
-	return control, nil
+	ln.SetUnlinkOnClose(false)
+	return ln, nil
 }
 
-// takeCaller reads what the Linker sends on control until Done, and returns the
-// connection of the caller that came with it. The record of the caller also
-// holds the bytes that the Linker has read from the caller; a read of the
-// connection gives those first. A tether that drops them loses the start of
-// the caller's input whenever the input comes before the hand-over.
-func takeCaller(control *net.UnixConn) (net.Conn, error) {
-	var conn net.Conn
-	var early []byte
-	buf, oob := make([]byte, 4096), make([]byte, syscall.CmsgSpace(4))
-	for {
-		n, oobn, _, _, err := control.ReadMsgUnix(buf, oob)
-		if err != nil || n == 0 {
-			return nil, errors.Join(errors.New("the Linker sent no caller"), err)
-		}
-		if msgs, err := syscall.ParseSocketControlMessage(oob[:oobn]); err == nil && len(msgs) == 1 {
-			if fds, err := syscall.ParseUnixRights(&msgs[0]); err == nil && len(fds) == 1 {
-				f := os.NewFile(uintptr(fds[0]), "caller")
-				conn, err = net.FileConn(f)
-				f.Close()
-				if err != nil {
-					return nil, err
-				}
-				early = bytes.Clone(buf[1:n])
-			}
-		}
-		// Done.
-		if buf[0] == 4 {
-			if conn == nil {
-				return nil, errors.New("the Linker sent no caller")
-			}
-			return &earlyConn{Conn: conn, r: io.MultiReader(bytes.NewReader(early), conn)}, nil
-		}
+// takeCaller takes the delivery of the connection of the task id, as its
+// sealab-tether does, and returns the connection of the caller. A read of it
+// gives first the bytes that the Linker read before the delivery.
+func takeCaller(ln *net.UnixListener, id string) (net.Conn, error) {
+	ln.SetDeadline(time.Now().Add(10 * time.Second))
+	d, err := ln.AcceptUnix()
+	if err != nil {
+		return nil, err
 	}
+	defer d.Close()
+	d.SetDeadline(time.Now().Add(10 * time.Second))
+	conn, record, err := readConnect(d)
+	if err != nil {
+		return nil, err
+	}
+	// ACCEPT for frames, with the task's id, and then SWITCHED.
+	if _, err := d.Write(append([]byte{2, 3, 0, byte(len(id))}, id...)); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if n, err := d.Read(make([]byte, 16)); err != nil || n != 1 {
+		conn.Close()
+		return nil, errors.Join(errors.New("the Linker did not switch"), err)
+	}
+	return &earlyConn{Conn: conn, r: io.MultiReader(bytes.NewReader(record.early), conn)}, nil
+}
+
+// connectRecord is what a stand-in of a server reads of a CONNECT.
+type connectRecord struct {
+	trace, name, rest string
+	early             []byte
+}
+
+// readConnect reads the CONNECT of the delivery d, and returns the client's
+// connection that came with it.
+func readConnect(d *net.UnixConn) (net.Conn, connectRecord, error) {
+	var record connectRecord
+	buf, oob := make([]byte, 1<<14), make([]byte, syscall.CmsgSpace(4))
+	n, oobn, _, _, err := d.ReadMsgUnix(buf, oob)
+	if err != nil || n < 73 || buf[0] != 1 {
+		return nil, record, errors.Join(errors.New("no CONNECT"), err)
+	}
+	msgs, err := syscall.ParseSocketControlMessage(oob[:oobn])
+	if err != nil || len(msgs) != 1 {
+		return nil, record, errors.Join(errors.New("CONNECT has no descriptor"), err)
+	}
+	fds, err := syscall.ParseUnixRights(&msgs[0])
+	if err != nil || len(fds) != 1 {
+		return nil, record, errors.Join(errors.New("CONNECT has no descriptor"), err)
+	}
+	f := os.NewFile(uintptr(fds[0]), "caller")
+	defer f.Close()
+	record.trace = string(buf[17:72])
+	// The strings are caller, name, rest, label and early.
+	rest := buf[73:n]
+	var fields [5][]byte
+	for i := range fields {
+		size := int(rest[0])<<8 | int(rest[1])
+		fields[i], rest = bytes.Clone(rest[2:2+size]), rest[2+size:]
+	}
+	record.name, record.rest, record.early = string(fields[1]), string(fields[2]), fields[4]
+	conn, err := net.FileConn(f)
+	return conn, record, err
 }
 
 // earlyConn is a connection whose reads give the bytes of r, which begin with
-// those that the Linker read before the hand-over.
+// those that the Linker read before the delivery.
 type earlyConn struct {
 	net.Conn
 	r io.Reader
@@ -364,7 +393,19 @@ func (s *memRunner) tether(conn net.Conn, id string, p memPlan) {
 	input := func(each func([]byte)) {
 		for {
 			_, b, err := service.ReadFrame(conn)
-			if err != nil || len(b) == 0 {
+			if err != nil {
+				// A cut: the tether ends the task.
+				s.mu.Lock()
+				var path service.RealmPath
+				if t, ok := s.tasks[id]; ok {
+					path = t.path
+				}
+				s.mu.Unlock()
+				// The task can be gone already.
+				s.Stop(context.Background(), path, id)
+				return
+			}
+			if len(b) == 0 {
 				return
 			}
 			each(b)
@@ -804,8 +845,6 @@ type testHost struct {
 	services string
 	realms   string
 	root     string
-	// handler is the Linker's handler of the host's socket.
-	handler http.Handler
 }
 
 // newTestHost starts a testHost, whose root holds the image runs.
@@ -818,6 +857,7 @@ func newTestHost(t *testing.T) *testHost {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	h := &testHost{runner: newMemRunner(), services: filepath.Join(dir, "s"), realms: filepath.Join(dir, "r"), root: filepath.Join(dir, "root.sock")}
+	h.runner.realms = h.realms
 	for _, d := range []string{h.services, h.realms} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -840,8 +880,7 @@ func newTestHost(t *testing.T) *testHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.handler = l.Root()
-	stop := serveFor(t, h.root, h.handler)
+	stop := serveRoot(t, h.root, l)
 	t.Cleanup(func() { stop(); l.Close() })
 	h.must(t, "realm", "bind", "--image", "runs=localhost/runs:dev")
 	return h

@@ -8,14 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// With the switch in its environment, the helper asks for the git service, and
-// reads the list of the realm from /sys/service to say why a name is not there.
-func TestWithTheSwitchTheHelperAsksForItsService(t *testing.T) {
+// The helper asks for the git service, and reads the list of the realm from /sys/service to say why a name is not there.
+func TestTheHelperAsksForItsService(t *testing.T) {
 	needGit(t)
 	const trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	id := strings.Repeat("a", 40)
@@ -28,7 +26,7 @@ func TestWithTheSwitchTheHelperAsksForItsService(t *testing.T) {
 	}))
 	run := func(name string) (string, error) {
 		var out bytes.Buffer
-		h := &Helper{Name: name, Socket: l.Socket, GitDir: t.TempDir(), Env: append(gitEnv(t), connectclient.SwitchEnv+"=1", service.TraceEnv+"="+trace)}
+		h := &Helper{Name: name, Socket: l.Socket, GitDir: t.TempDir(), Env: append(gitEnv(t), service.TraceEnv+"="+trace)}
 		err := h.Run(t.Context(), strings.NewReader("list\n"), &out)
 		return out.String(), err
 	}

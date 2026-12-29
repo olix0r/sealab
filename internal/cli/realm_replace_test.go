@@ -268,7 +268,7 @@ func TestReplaceChecksForTaskServiceBeforeItWrites(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "blog", "--bind", "sealab.realm", "--image", "base", "--image", "runs")
+	h.must(t, "realm", "new", "blog", "--bind", "/sys/service", "--bind", "sealab.realm", "--image", "base", "--image", "runs")
 	h.must(t, "realm", "new", "blog/r", "--image", "base")
 	h.must(t, "daemon", "new", "d", "--realm", "blog/r", "base")
 	w := frontReplace(t, h, h.task(t, "blog"))

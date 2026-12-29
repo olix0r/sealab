@@ -44,7 +44,7 @@ const anthropic = "anthropic.com/messages/v1"
 // Stand is the stand-in. It records each request as "METHOD /PATH".
 type Stand struct {
 	Layout Layout
-	// Refuse makes GET / answer unavailable.
+	// Refuse makes the list of the realm answer unavailable.
 	Refuse bool
 	// Answers are the answers of POST by their path. A path with none answers
 	// an empty object.

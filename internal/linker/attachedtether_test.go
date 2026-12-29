@@ -1,8 +1,7 @@
 package linker
 
-// The attached task whose caller asks for the connection, with the real
-// sealab-tether and the real Linker: the caller speaks frames with the task's
-// tether. A test plays podman for the tether. The tests skip with no
+// The ask of /sys/task/Run with the real sealab-tether and the real Linker: the
+// caller speaks frames with the task's tether. A test plays podman for the tether. The tests skip with no
 // sealab-tether: build it with cargo, or name it with SEALAB_TETHER_BIN.
 
 import (
@@ -39,9 +38,9 @@ func theTether(t *testing.T) string {
 }
 
 // startTether starts the tether of one task as the Runner and podman do, with
-// the directory dir of the seat and script as the task's program, and returns
-// when the task runs.
-func startTether(t *testing.T, dir, bin string, in runner.StartInput, script string) error {
+// the directory dir of the seat, script as the task's program and listen as the
+// task's listening socket, or nil, and returns when the task runs.
+func startTether(t *testing.T, dir, bin string, in runner.StartInput, listen *os.File, script string) error {
 	runtime, err := filepath.Abs("../../tether/tests/common/runtime.sh")
 	if err != nil {
 		return err
@@ -98,12 +97,10 @@ func startTether(t *testing.T, dir, bin string, in runner.StartInput, script str
 		"SEALAB_TETHER_STDOUT="+at("stdout"), "SEALAB_TETHER_STDOUT_KEEP=1048576",
 		"SEALAB_TETHER_STDERR="+at("stderr"), "SEALAB_TETHER_STDERR_KEEP=1048576",
 		"SEALAB_TETHER_NOTIFY="+at("systemd"))
-	// As the Runner does: see StartInput.Handed.
-	if in.Caller != "" {
-		cmd.Env = append(cmd.Env, "SEALAB_TETHER_CALLER="+in.Caller)
-	}
-	if in.Handed {
-		cmd.Env = append(cmd.Env, "SEALAB_TETHER_LINKER="+in.Caller)
+	// As the Runner does: see StartInput.Listen.
+	if listen != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, listen)
+		cmd.Env = append(cmd.Env, "SEALAB_TETHER_SERVE=5", "SEALAB_TETHER_TASK="+in.ID)
 	}
 	journal, err := os.Create(at("journal"))
 	if err != nil {
@@ -170,13 +167,24 @@ func newAttachRig(t *testing.T, script, before string) *attachRig {
 		}
 	}
 	f.fr.mu.Lock()
-	f.fr.noTether = true
-	// Start returns before the tether is ready, as the Runner's does: the
-	// tether takes the caller's connection while the call of Run goes on.
+	// Start returns before the tether is ready, as the Runner's does. The
+	// socket is there before, so the delivery waits in it.
 	f.fr.onStart = func(in runner.StartInput) error {
+		var listen *os.File
+		if in.Listen {
+			ln := listenPacket(t, filepath.Join(f.dir, in.ID, runner.TaskSocket))
+			var err error
+			if listen, err = ln.File(); err != nil {
+				return err
+			}
+			ln.Close()
+		}
 		over := t.Context()
 		go func() {
-			err := startTether(t, x.seat, bin, in, script)
+			err := startTether(t, x.seat, bin, in, listen, script)
+			if listen != nil {
+				listen.Close()
+			}
 			state, code := "failed", 127
 			if err == nil {
 				// The unit ends with the status that the tether writes.
@@ -205,52 +213,22 @@ func newAttachRig(t *testing.T, script, before string) *attachRig {
 	return x
 }
 
-// askingCall is a caller of Run that asks for the connection.
+// askingCall is a caller of Run that asked for the connection.
 type askingCall struct {
 	net.Conn
 	br   *bufio.Reader
 	resp *http.Response
 }
 
-// askRun sends a call of Run that asks, on socket, with the bytes of early
-// behind the request, and returns the head of the answer.
+const runBody = `{"image":"img","args":["tar","c","/vol/src"]}`
+
+// askRun asks for /sys/task/Run on socket, with the bytes of early behind the
+// start object, and returns the head of the answer.
 func askRun(t *testing.T, socket string, early []byte) *askingCall {
 	t.Helper()
-	return askRunAt(t, socket, taskSvc+"/Run", early)
-}
-
-// askRunAt is askRun with the path of the call.
-func askRunAt(t *testing.T, socket, path string, early []byte) *askingCall {
-	t.Helper()
-	return askedAnswer(t, sendAsked(t, socket, path, early))
-}
-
-// sendAsked sends the call that askRunAt sends, and reads nothing.
-func sendAsked(t *testing.T, socket, path string, early []byte) net.Conn {
-	t.Helper()
-	conn, err := net.Dial("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	conn.SetDeadline(time.Now().Add(20 * time.Second))
-	line := runBody + "\n"
-	request := "POST " + path + " HTTP/1.1\r\nHost: sealab\r\nSealab-Attach: frames\r\nContent-Length: " + strconv.Itoa(len(line)) + "\r\n\r\n" + line
-	if _, err := conn.Write(append([]byte(request), early...)); err != nil {
-		t.Fatal(err)
-	}
-	return conn
-}
-
-// askedAnswer reads the head of the answer to the call that conn sent.
-func askedAnswer(t *testing.T, conn net.Conn) *askingCall {
-	t.Helper()
-	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &askingCall{Conn: conn, br: br, resp: resp}
+	a := sendAsk(t, socket, askHead(taskSvc+"/Run")+runBody+"\n"+string(early))
+	a.conn.SetDeadline(time.Now().Add(20 * time.Second))
+	return &askingCall{Conn: a.conn, br: a.br, resp: a.response(t)}
 }
 
 // switched fails the test unless the answer is 101.
@@ -328,7 +306,7 @@ func TestAnAskedRunSpeaksFramesWithTheTether(t *testing.T) {
 	x := newAttachRig(t, "cat; echo oops >&2; exit 3\n", "")
 	c := askRun(t, x.socket, nil)
 	id := c.switched(t)
-	if id == "" || c.resp.Header.Get("Upgrade") != "sealab-frames" {
+	if id == "" || c.resp.Header.Get(wireHeader) != "frames" {
 		t.Errorf("101 with %v", c.resp.Header)
 	}
 	c.Write(input("hello\n"))
@@ -340,7 +318,7 @@ func TestAnAskedRunSpeaksFramesWithTheTether(t *testing.T) {
 	if _, err := c.br.ReadByte(); err != io.EOF {
 		t.Errorf("after the status: %v, want the end of the connection", err)
 	}
-	// The status of this road is the tether's word, which names no task.
+	// The status is the tether's word, which names no task.
 	if status.ID != "" {
 		t.Errorf("status names %q", status.ID)
 	}
@@ -390,30 +368,6 @@ func askedRunCallerLeaves(t *testing.T, state string, code int) {
 	}
 }
 
-// The Linker's call of Run for an asking caller lasts as long as the task, so
-// its line "call", with the status 101, comes at the task's end.
-func TestTheCallOfAnAskedRunEndsWithTheTask(t *testing.T) {
-	x := newAttachRig(t, "echo up; while [ ! -e go ]; do sleep 0.01; done\n", "")
-	c := askRun(t, x.socket, input(""))
-	c.switched(t)
-	c.until(t, "up")
-	// Time for a call that returns early to write its line.
-	time.Sleep(500 * time.Millisecond)
-	for _, line := range logLines(t, x.log, "call") {
-		if line["endpoint"] == "Run" {
-			t.Fatalf("the call ended while the task runs: %v", line)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(x.seat, "go"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, status := c.rest(t)
-	wantTaskEnd(t, status, "exited", 0)
-	if line := lineOf(t, x.log, "Run"); line["status"] != float64(http.StatusSwitchingProtocols) {
-		t.Errorf("the line is %v, want the status 101", line)
-	}
-}
-
 // A restart of the Linker in the middle of the output loses no line and not
 // the status.
 func TestAnAskedRunOutlivesARestartOfTheLinker(t *testing.T) {
@@ -442,13 +396,13 @@ func TestAnAskedRunOutlivesARestartOfTheLinker(t *testing.T) {
 func TestAnAskedRunOfAStartThatFailsGivesTheWordsAndTheStatus(t *testing.T) {
 	x := newAttachRig(t, "true\n", "echo no such command >&2; exit 127\n")
 	c := askRun(t, x.socket, input(""))
-	id := c.switched(t)
+	c.switched(t)
 	// rest joins the streams and takes a frame after the end of one, so each
 	// frame is read here.
 	log := ""
 	ends := map[byte]int{}
-	var status taskOutput
-	for status.State == "" {
+	status := ""
+	for status == "" {
 		kind, payload, err := service.ReadFrame(c.br)
 		if err != nil {
 			t.Fatalf("after the log %q: %v", log, err)
@@ -465,9 +419,7 @@ func TestAnAskedRunOfAStartThatFailsGivesTheWordsAndTheStatus(t *testing.T) {
 				ends[kind]++
 			}
 		case service.FrameStatus:
-			if err := json.Unmarshal(payload, &status); err != nil {
-				t.Fatal(err)
-			}
+			status = string(payload)
 		case service.FrameAlive:
 		default:
 			t.Fatalf("a frame of kind %d with %q", kind, payload)
@@ -479,9 +431,9 @@ func TestAnAskedRunOfAStartThatFailsGivesTheWordsAndTheStatus(t *testing.T) {
 	if ends[service.FrameOutput] != 1 || ends[service.FrameLog] != 1 {
 		t.Errorf("%d ends of the output and %d of the log, want one of each", ends[service.FrameOutput], ends[service.FrameLog])
 	}
-	wantTaskEnd(t, status, "failed", 127)
-	if status.ID != id {
-		t.Errorf("status of %q, want %q", status.ID, id)
+	// The command never ran, so it has no exit status.
+	if status != `{"state":"failed"}` {
+		t.Errorf("the status is %s", status)
 	}
 }
 
@@ -512,27 +464,5 @@ func TestAnAskedRunGetsNoFrameOfTheLinkerWhileTheRunnerIsAway(t *testing.T) {
 	wantTaskEnd(t, status, "failed", 5)
 	if got := x.fr.stopped(); len(got) != 0 {
 		t.Errorf("the Runner got a Stop of %v", got)
-	}
-}
-
-// A caller that does not ask gets the frames from the Linker, and the tether
-// takes an end of the Linker's own.
-func TestARunThatDoesNotAskHasItsFramesFromTheLinker(t *testing.T) {
-	x := newAttachRig(t, "cat; echo oops >&2\n", "")
-	resp := runCall(t, x.socket, strings.NewReader(runBody+"\nhello\n"))
-	id := resp.Header.Get(TaskHeader)
-	c := &askingCall{br: bufio.NewReader(resp.Body), resp: resp}
-	out, log, status := c.rest(t)
-	if resp.StatusCode != http.StatusOK || out != "hello\n" || log != "oops\n" {
-		t.Errorf("answer %d with %q and %q", resp.StatusCode, out, log)
-	}
-	wantTaskEnd(t, status, "exited", 0)
-	if status.ID != id {
-		t.Errorf("status of %q, want %q", status.ID, id)
-	}
-	// The tether took the caller's end from the Linker.
-	starts := x.fr.started()
-	if got := starts[len(starts)-1]; got.Caller == "" || !got.Handed {
-		t.Errorf("the start got the caller %q, handed %v", got.Caller, got.Handed)
 	}
 }

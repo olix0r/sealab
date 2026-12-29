@@ -67,16 +67,16 @@ func (c *client) heldBy(realm string) (out []*description, paths string, err err
 	if _, err := c.call(realmService, "Show", map[string]string{"realm": realm}, &shown); err != nil {
 		return nil, "", err
 	}
-	r, err := c.here()
+	host, err := c.onHost()
 	if err != nil {
 		return nil, "", err
 	}
-	if r.Realm == nil {
+	if host {
 		paths = "@" + shown.ID + ":"
 	}
 	out = []*description{}
 	for _, n := range shown.Services {
-		if n.To == "" && r.Realm != nil {
+		if n.To == "" && !host {
 			out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
 			continue
 		}
@@ -138,7 +138,7 @@ func (c *client) unwritable(to string) bool {
 	return false
 }
 
-// describe reads GET /SERVICE.
+// describe reads the description of the service at a path.
 func (c *client) describe(svc string) (*description, error) {
 	b, err := c.get(find.URL(svc))
 	if err != nil {

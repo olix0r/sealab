@@ -67,9 +67,8 @@ func TestEveryStartOfACallerHasTheTethers(t *testing.T) {
 	} {
 		spawnIn(t, own, c.body)
 		wantStart(t, fr, "Spawn "+c.body, "", c.want)
-		resp := runCall(t, task, strings.NewReader(c.body+"\n"))
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("Run %s: answer %d", c.body, resp.StatusCode)
+		if a := runAsk(t, task, c.body+"\n"); a.status != http.StatusSwitchingProtocols {
+			t.Fatalf("Run %s: answer %d %s", c.body, a.status, a.body)
 		}
 		wantStart(t, fr, "Run "+c.body, "", c.want)
 	}
@@ -176,9 +175,8 @@ func TestNoStartTakesATether(t *testing.T) {
 		}
 		task := spawnIn(t, root, `{"realm":"isle","image":"img"}`)
 		n++
-		resp := runCall(t, socketOf(l.dir, task), strings.NewReader(`{"image":"img",`+member+"}\n"))
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("Run with %s answers %d", member, resp.StatusCode)
+		if a := runAsk(t, socketOf(l.dir, task), `{"image":"img",`+member+"}\n"); a.status != http.StatusBadRequest {
+			t.Errorf("Run with %s answers %d", member, a.status)
 		}
 	}
 	if got := len(fr.started()); got != n {

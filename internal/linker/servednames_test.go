@@ -357,3 +357,9 @@ func TestDaemonStartedTakesAnEarlierStartOnlyOfATaskThatRuns(t *testing.T) {
 		t.Error("a task that ended before the restart counts as started")
 	}
 }
+
+// taskOf starts a task in realm, and returns the caller of its socket.
+func (f *serveFixture) taskOf(t *testing.T, realm string) caller {
+	t.Helper()
+	return socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"`+realm+`","image":"img"}`)))
+}

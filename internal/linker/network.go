@@ -3,7 +3,7 @@ package linker
 // maxNetworks bounds the networks of a realm.
 const maxNetworks = 16
 
-// networkEntry is a network in GET /, in Show and in List.
+// networkEntry is a network in List of /sys/service, in Show and in List.
 type networkEntry struct {
 	Network string `json:"network" jsonschema:"The realm's word for the network: a lower-case letter, then lower-case letters, digits or -. A task of the realm gives it to Run or Spawn."`
 	Source  string `json:"source" jsonschema:"The network of the host that the word leads to, through each realm above."`

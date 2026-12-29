@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
@@ -19,9 +18,9 @@ import (
 
 const connectTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
-// With the switch, discovery reads /sys/service, a model call asks for
-// /model/KIND and goes on the connection, and so does OTLP.
-func TestWithTheSwitchTheProxyAsksForTheModel(t *testing.T) {
+// Discovery reads /sys/service, a model call asks for /model/KIND and goes on
+// the connection, and so does OTLP.
+func TestTheProxyAsksForTheModel(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
 		"/model":           `{"entries":[{"service":"/model/anthropic","protocol":"` + anthropic.Protocol + `"}]}`,
@@ -34,7 +33,7 @@ func TestWithTheSwitchTheProxyAsksForTheModel(t *testing.T) {
 	l.Serve("/model/anthropic", "h2c", answer)
 	l.Serve("/telemetry/write", "http/1.1", answer)
 	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
-	r.c.Environ = append(r.c.Environ, connectclient.SwitchEnv+"=1", service.TraceEnv+"="+connectTrace)
+	r.c.Environ = append(r.c.Environ, service.TraceEnv+"="+connectTrace)
 	r.c.otlpAddress = freeAddress(t)
 	ended := make(chan error, 1)
 	go func() {
@@ -91,14 +90,13 @@ func TestWithTheSwitchTheProxyAsksForTheModel(t *testing.T) {
 
 // A refused ask for the model reaches the harness in the format of the
 // provider.
-func TestWithTheSwitchARefusedModelAskIsAnErrorOfTheProvider(t *testing.T) {
+func TestARefusedModelAskIsAnErrorOfTheProvider(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
 		"/model": `{"entries":[{"service":"/model/anthropic","protocol":"` + anthropic.Protocol + `"}]}`,
 	})
 	l.Refuse("/model/anthropic", service.NotFound, "the model is gone")
 	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
-	r.c.Environ = append(r.c.Environ, connectclient.SwitchEnv+"=1")
 	r.c.otlpAddress = freeAddress(t)
 	ended := make(chan error, 1)
 	go func() {
@@ -130,5 +128,54 @@ func TestWithTheSwitchARefusedModelAskIsAnErrorOfTheProvider(t *testing.T) {
 	got, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 404 || !strings.Contains(string(got), `"type":"error"`) || !strings.Contains(string(got), "the model is gone") {
 		t.Errorf("%d %q; %s", resp.StatusCode, got, r.errput())
+	}
+}
+
+// A realm with no /sys/service gives no list, and each model that it holds
+// describes itself: at the path of the set of the models, or at its name.
+func TestTheProxyFindsAModelInARealmWithoutSysService(t *testing.T) {
+	for _, path := range []string{"/model/anthropic", "/anthropic"} {
+		t.Run(path, func(t *testing.T) {
+			l := connecttest.New(t)
+			l.Serve(path, "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					io.WriteString(w, `{"service":"m","protocol":"`+anthropic.Protocol+`"}`)
+					return
+				}
+				io.WriteString(w, r.URL.Path)
+			}))
+			r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
+			r.c.Require = []string{"anthropic"}
+			ended := make(chan error, 1)
+			go func() {
+				_, err := Run(t.Context(), r.c)
+				ended <- err
+			}()
+			client := r.anthropicAddress()
+			var resp *http.Response
+			var err error
+			for range 100 {
+				if resp, err = client.Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}")); err == nil {
+					break
+				}
+				select {
+				case err := <-ended:
+					t.Fatalf("the proxy ended: %v; %s", err, r.errput())
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if string(got) != "/Messages" {
+				t.Errorf("%d %q", resp.StatusCode, got)
+			}
+			os.WriteFile(r.path("done"), nil, 0o600)
+			if err := <-ended; err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }

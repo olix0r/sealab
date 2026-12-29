@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // The proxy takes a model from the set /model, and searches GET / when there
@@ -26,7 +25,7 @@ func TestTheProxyFindsItsServicesByTheirPathsFirst(t *testing.T) {
 	} {
 		t.Run(c.says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: c.layout, Refuse: c.layout == findtest.Paths}
-			r := newRun(t, servicetest.Listen(t, s), holdScript)
+			r := newRun(t, standIn(t, s), holdScript)
 			r.c.otlpAddress = freeAddress(t)
 			if c.fail != "" {
 				r.c.Require = []string{"anthropic"}
@@ -72,7 +71,7 @@ func TestTheVariableOfAKindTakesAPath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths, Described: map[string]string{
 		"/guard/budget": "anthropic.com/messages/v1", "/guard/other": "example.com/other/v1",
 	}}
-	r := newRun(t, servicetest.Listen(t, s), holdScript)
+	r := newRun(t, standIn(t, s), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	r.c.Environ = append(r.c.Environ, variable+"/guard/budget")
 	status, err := r.during(t, func() {
@@ -96,7 +95,7 @@ func TestTheVariableOfAKindTakesAPath(t *testing.T) {
 		"/guard//x":    "does not hold a path of the realm or a valid name of a service",
 		"./guard":      "does not hold a path of the realm or a valid name of a service",
 	} {
-		r := newRun(t, servicetest.Listen(t, s), `: > "$DIR/ran"`)
+		r := newRun(t, standIn(t, s), `: > "$DIR/ran"`)
 		r.c.Environ = append(r.c.Environ, variable+value)
 		if status, err := r.runBounded(t); status != 1 || err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: status %d, %v, want %q", value, status, err, want)
@@ -108,7 +107,7 @@ func TestTheVariableOfAKindTakesAPath(t *testing.T) {
 // the words of bindLine with the realm's name.
 func TestAKindThatTheSetLacksIsNamedByItsPath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
-	r := newRun(t, servicetest.Listen(t, s), `: > "$DIR/ran"`)
+	r := newRun(t, standIn(t, s), `: > "$DIR/ran"`)
 	r.c.Environ = append(r.c.Environ, "SEALAB_PROXY_ANTHROPIC_SERVICE=llama")
 	status, err := r.runBounded(t)
 	for _, want := range []string{"holds no name /model/llama", "--bind /model/llama=SOURCE", "the realm work,"} {
@@ -141,7 +140,7 @@ func TestAnyAnswerThatIsNoSetLeavesTheSearchOfTheList(t *testing.T) {
 				}
 				s.ServeHTTP(w, r)
 			})
-			r := newRun(t, servicetest.Listen(t, odd), holdScript)
+			r := newRun(t, standIn(t, odd), holdScript)
 			r.c.otlpAddress = freeAddress(t)
 			r.c.Require = []string{"anthropic"}
 			status, err := r.during(t, func() {

@@ -61,15 +61,6 @@ func cutRest(path string) (names string, rest []string) {
 // explanation is what explainNames finds of a path.
 type explanation struct {
 	explainOutput
-	// passes says that a call of the path, with more parts after it, passes
-	// the check of the first part below the server: the server gets one of the
-	// path, which below a service of the host is an endpoint name, or one of a
-	// right side. With the end above, the answer does not say it, but a call of
-	// the path shows it.
-	passes bool
-	// afterBind says that each part of the path is one that binds name, so that
-	// a part that follows the path stands directly after them.
-	afterBind bool
 	// below is what to ask for the description of a right side that goes on
 	// below a server, when the path reaches it. It is empty otherwise.
 	below belowAsk
@@ -94,8 +85,6 @@ func (l *Linker) explain(caller *child, in explainInput) (out explainOutput, bel
 	if err != nil || len(rest) == 0 {
 		return out, below, err
 	}
-	_, noPath := paths.Parse(in.Path)
-	refused := service.Errorf(service.InvalidArgument, "%v", noPath)
 	for i := range out.Steps {
 		// A step that leads above the caller has no path.
 		if out.Steps[i].Path != "" {
@@ -104,21 +93,10 @@ func (l *Linker) explain(caller *child, in explainInput) (out explainOutput, bel
 	}
 	switch out.End {
 	case endServer:
-		if !found.passes {
-			return explainOutput{}, belowAsk{}, refused
-		}
 		out.Rest = strings.TrimPrefix(out.Rest+"/"+strings.Join(rest, "/"), "/")
 	case endSet:
 		// A set has no path with a part that is no name.
 		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
-	case endAbove:
-		if found.afterBind && !found.passes {
-			return explainOutput{}, belowAsk{}, refused
-		}
-	case endUnavailable:
-		if found.afterBind {
-			return explainOutput{}, belowAsk{}, refused
-		}
 	}
 	return out, below, nil
 }
@@ -157,22 +135,19 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out.afterBind = len(r.steps) > 0 && r.kept() == 0
 	if p.Local() {
 		at := l.leadLocked(x, parts, len(parts), len(parts), false)
 		l.explainLead(&out.explainOutput, b, at, in.Path)
 		l.explainMet(&out.explainOutput, x, parts)
-		out.passes = len(at.rest) > 0
 		return out, nil
 	}
 	id, hid, above, hidden := l.hiddenLocked(r)
-	// A right side that goes on below a server holds the endpoint.
+	// A right side can go on below a server.
 	var bound route
 	below := false
 	if h != nil {
 		bound, below = l.boundBelowLocked(h.tree(), strings.Join(parts, "/"))
 	}
-	out.passes = below
 	// A right side that leads to nothing is named, so that a wrong spelling is
 	// read at once.
 	defer func() {
@@ -193,10 +168,6 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 		if b != nil && at == b && !s.Bind.Own {
 			out.Steps = append(out.Steps, step)
 			out.End = endAbove
-			if s, ok := r.local(); ok && !hidden {
-				at := l.leadStepLocked(r, s)
-				out.passes = out.passes || at.kind == paths.Server && len(at.rest) > 0
-			}
 			return out, nil
 		}
 		step.To, step.Path = s.Bind.Right.String(), s.Path.String()
@@ -217,7 +188,6 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	}()
 	if s, ok := r.local(); ok {
 		at := l.leadStepLocked(r, s)
-		out.passes = out.passes || len(at.rest) > 0
 		l.explainLead(&out.explainOutput, b, at, s.Path.String())
 		// A realm that is gone has no bind to meet.
 		id := r.sets[len(s.Realm)].id
@@ -231,8 +201,6 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	case served && named < len(r.answer.Rest) && todayKey(strings.Join(r.answer.Rest[:named], "/")) != strings.Join(r.answer.Rest[:named], "/") && r.named > named:
 		out.End, out.Reason = endUnavailable, "a bind leads to nothing"
 	case served:
-		rest := r.answer.Rest[named:]
-		out.passes = out.passes || len(rest) > 0 && validPart(rest[0])
 		out.End, out.Name, out.Rest = endServer, strings.Join(r.answer.Rest[:named], "/"), strings.Join(r.answer.Rest[named:], "/")
 	case l.listLocked(h, parts).set:
 		out.End = endSet

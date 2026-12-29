@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/inferencetest"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
@@ -396,13 +397,11 @@ func TestAProtobufBodyAndAZstdAnswerPassUnchanged(t *testing.T) {
 }
 
 func TestTheServiceCountsNoTokens(t *testing.T) {
-	in := startService(t, &provider{})
+	var log bytes.Buffer
+	in := startService(t, &provider{log: slog.NewTextHandler(&log, nil)})
 	w := in.call(CreateModel, "", nil, nil)
-	if _, err := service.ReadFacts(w.Result().Trailer); err != nil {
-		t.Logf("no facts: %v", err)
-	}
-	if v := w.Result().Trailer.Get(service.FactsTrailer); strings.Contains(v, "tokens") {
-		t.Errorf("the trailer says %q", v)
+	if got := inferencetest.Facts(log.String()); got != "" || !strings.Contains(log.String(), "no_count=") || len(w.Result().Trailer) != 0 {
+		t.Errorf("the facts are %q with the trailer %v: %s", got, w.Result().Trailer, log.String())
 	}
 }
 

@@ -41,8 +41,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // served reports whether a program holds the unix socket at path. A socket
 // that a program left behind refuses a connection, and a path with nothing
 // has none: nothing serves those. Any other failure is of a program that
-// still holds the socket, such as one that is slow and whose queue of
-// connections is full.
+// still holds the socket, such as a server of connect/v1, whose socket takes no
+// stream, and one that is slow and whose queue of connections is full.
 func served(path string) bool {
 	c, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {

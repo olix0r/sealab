@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
-	"net"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/linker"
-	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// throughLinker serves linker.Upstream of the service on a unix socket, as
-// the Linker forwards a call, and returns a client of that socket.
-func throughLinker(t *testing.T, in *instance) *http.Client {
+// delivered serves the service as its program does, and returns a client of it
+// by deliveries of the caller caller.
+func delivered(t *testing.T, in *instance, caller string) *http.Client {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "lk")
 	if err != nil {
@@ -29,19 +29,20 @@ func throughLinker(t *testing.T, in *instance) *http.Client {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "l.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: linker.Upstream(in.socket)}}
-	srv.Start()
-	t.Cleanup(srv.Close)
-	return &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		},
-		DisableCompression: true,
-	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- inference.Serve(ctx, slog.New(slog.DiscardHandler), in.svc, "main.anthropic", sock)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	client := servicetest.Client(t, sock, servicetest.Delivery{Caller: caller, Name: "main.anthropic"})
+	client.Transport.(*http.Transport).DisableCompression = true
+	return client
 }
 
 // slowReader gives its bytes in parts, with a pause before each part.
@@ -61,7 +62,7 @@ func (s *slowReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func TestABodyOfKnownLengthThatArrivesInPartsPassesTheLinkerAndTheServiceUnchanged(t *testing.T) {
+func TestABodyOfKnownLengthThatArrivesInPartsPassesTheServiceUnchanged(t *testing.T) {
 	var got [sha256.Size]byte
 	var n int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,14 +73,13 @@ func TestABodyOfKnownLengthThatArrivesInPartsPassesTheLinkerAndTheServiceUnchang
 	}))
 	defer srv.Close()
 	in := start(t, srv.URL, keyFile(t, testKey, 0o600))
-	client := throughLinker(t, in)
+	client := delivered(t, in, "/")
 	body := make([]byte, 4<<20)
 	for i := range body {
 		body[i] = byte(i * 7 % 251)
 	}
-	req, _ := http.NewRequest("POST", "http://sealab/main.anthropic/Messages", &slowReader{data: body, part: 200 << 10, pause: 5 * time.Millisecond})
+	req, _ := http.NewRequest("POST", "http://sealab/Messages", &slowReader{data: body, part: 200 << 10, pause: 5 * time.Millisecond})
 	req.ContentLength = int64(len(body))
-	req.Header.Set(service.ScopeHeader, "/")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestABodyOfKnownLengthThatArrivesInPartsPassesTheLinkerAndTheServiceUnchang
 	}
 }
 
-func TestEventsPassTheLinkerAsTheProviderSendsThem(t *testing.T) {
+func TestEventsOfADeliveredCallPassAsTheProviderSendsThem(t *testing.T) {
 	next := make(chan struct{})
 	rec := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -102,9 +102,8 @@ func TestEventsPassTheLinkerAsTheProviderSendsThem(t *testing.T) {
 		}
 	})
 	in := start(t, rec.srv.URL, keyFile(t, testKey, 0o600))
-	client := throughLinker(t, in)
-	req, _ := http.NewRequest("POST", "http://sealab/main.anthropic/Messages?beta=true", strings.NewReader(`{"stream":true}`))
-	req.Header.Set(service.ScopeHeader, "/ab")
+	client := delivered(t, in, "/ab")
+	req, _ := http.NewRequest("POST", "http://sealab/Messages?beta=true", strings.NewReader(`{"stream":true}`))
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)

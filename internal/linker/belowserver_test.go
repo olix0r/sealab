@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -370,30 +371,41 @@ func TestExplainOfAPathBelowAServer(t *testing.T) {
 	}
 }
 
-// wantCallLines waits for a line "call" of each service that want names, and
-// fails unless each such line names the endpoint that want gives for it.
-func wantCallLines(t *testing.T, log *lockedBuffer, want map[string]string) {
+// wantAsksOf waits for a line "connection" and a span of it for each service of
+// want, and fails unless each such span names no endpoint: the path of a call
+// passes no Linker.
+func wantAsksOf(t *testing.T, f *belowFixture, want ...string) {
 	t.Helper()
-	// The line of a call can come after its answer.
-	of := func() map[string]any {
-		endpoints := map[string]any{}
-		for _, l := range logLines(t, log, "call") {
-			name, _ := l["service"].(string)
-			if _, ok := want[name]; ok {
-				endpoints[name] = l["endpoint"]
-			}
+	// The line of an ask can come after its answer.
+	waitFor(t, func() bool {
+		seen := map[any]bool{}
+		for _, l := range logLines(t, f.log, "connection") {
+			seen[l["service"]] = true
 		}
-		return endpoints
-	}
-	waitFor(t, func() bool { return len(of()) == len(want) })
-	for name, endpoint := range of() {
-		if endpoint != want[name] {
-			t.Errorf("the line of %s names the endpoint %v, want %q", name, endpoint, want[name])
+		return !slices.ContainsFunc(want, func(name string) bool { return !seen[name] })
+	})
+	seen := map[string]bool{}
+	deadline := time.After(3 * time.Second)
+	for len(seen) < len(want) {
+		select {
+		case s := <-f.telemetry:
+			for _, sp := range s.spans {
+				name, _ := attrValue(sp, "sealab.service")["stringValue"].(string)
+				if !slices.Contains(want, name) {
+					continue
+				}
+				seen[name] = true
+				if got, has := attrValue(sp, "sealab.endpoint")["stringValue"]; has {
+					t.Errorf("the span of %s names the endpoint %v", name, got)
+				}
+			}
+		case <-deadline:
+			t.Fatalf("spans of %v, want of %v", seen, want)
 		}
 	}
 }
 
-// Point 11: the line and the span of a call name the path that the caller
+// Point 11: the line and the span of an ask name the path that the caller
 // called, and no part of the right side.
 func TestTheLineAndTheSpanNameTheCalledPath(t *testing.T) {
 	f := newBelowFixture(t)
@@ -401,26 +413,7 @@ func TestTheLineAndTheSpanNameTheCalledPath(t *testing.T) {
 	task := f.taskIn(t, "c")
 	reaches(t, task, "/cider/v1/press", "/apple/cider/v1/press")
 	reaches(t, task, "/fetch", "/apple/cider/Fetch")
-	want := map[string]string{"cider": "v1", "fetch": ""}
-	wantCallLines(t, f.log, want)
-	seen := map[string]bool{}
-	deadline := time.After(3 * time.Second)
-	for len(seen) < 2 {
-		select {
-		case s := <-f.telemetry:
-			for _, sp := range s.spans {
-				name, _ := attrValue(sp, "sealab.service")["stringValue"].(string)
-				if endpoint, ok := want[name]; ok {
-					seen[name] = true
-					if got, _ := attrValue(sp, "sealab.endpoint")["stringValue"].(string); got != endpoint {
-						t.Errorf("the span of %s names the endpoint %v, want %q", name, got, endpoint)
-					}
-				}
-			}
-		case <-deadline:
-			t.Fatalf("spans of %v, want of cider and of fetch", seen)
-		}
-	}
+	wantAsksOf(t, f, "cider", "fetch")
 }
 
 // Point 12: a record with such a bind restores, as does one that reached the

@@ -34,8 +34,9 @@ func (k *keepsStdin) Start(ctx context.Context, unit, slice, desc string, cmd Co
 }
 
 // A start with listen binds the task's socket in its realm directory before the
-// unit starts, and gives the unit the listening socket as descriptor 3 of
-// podman, which preserve-fds passes to its monitor.
+// unit starts, and gives the unit the listening socket as descriptor 9 of
+// podman, which its monitor inherits. No argument gives the container the
+// descriptor.
 func TestAStartWithListenGivesTheUnitTheTasksSocket(t *testing.T) {
 	r, h, f, _ := outputRunner(t, 0)
 	realms := r.Realms
@@ -78,24 +79,24 @@ func TestAStartWithListenGivesTheUnitTheTasksSocket(t *testing.T) {
 	}
 	conn.Close()
 	cmd := f.started["sealab-realm-cd34.service"]
-	if !slices.Contains(cmd.Env, "SEALAB_TETHER_LISTEN=3") || !Attached(strings.Join(cmd.Env, " ")) {
+	if !slices.Contains(cmd.Env, "SEALAB_TETHER_SERVE=9") || !slices.Contains(cmd.Env, "SEALAB_TETHER_TASK=cd34") {
 		t.Errorf("the unit's variables %q", cmd.Env)
 	}
-	if !slices.Contains(cmd.Argv, "--preserve-fds=1") {
-		t.Errorf("podman does not pass the descriptor: %q", cmd.Argv)
+	if slices.ContainsFunc(cmd.Argv, func(a string) bool { return strings.HasPrefix(a, "--preserve-fds") }) {
+		t.Errorf("podman gives the container the descriptor: %q", cmd.Argv)
 	}
-	// The line of the unit moves its standard input to descriptor 3.
+	// The line of the unit moves its standard input to descriptor 9.
 	dir := t.TempDir()
 	seen := filepath.Join(dir, "seen")
 	podman := filepath.Join(dir, "podman")
-	os.WriteFile(podman, []byte("#!/bin/sh\n{ cat <&3; echo /; cat; } >"+seen+"\n"), 0o755)
+	os.WriteFile(podman, []byte("#!/bin/sh\n{ cat <&9; echo /; cat; } >"+seen+"\n"), 0o755)
 	argv := slices.Clone(cmd.Argv)
 	argv[slices.Index(argv, "/usr/bin/podman")] = podman
 	stdin := filepath.Join(dir, "stdin")
 	os.WriteFile(stdin, []byte("listener"), 0o600)
 	runWith(t, argv, stdin, cmd.Env)
 	if got, _ := os.ReadFile(seen); string(got) != "listener/\n" {
-		t.Errorf("podman has %q at descriptor 3 and then at standard input", got)
+		t.Errorf("podman has %q at descriptor 9 and then at standard input", got)
 	}
 }
 
@@ -116,7 +117,7 @@ func runWith(t *testing.T, argv []string, stdin string, env []string) {
 }
 
 // The script of a task with parts holds its parts on descriptors from 3 up, and
-// podman still has the listening socket at 3: the redirection is podman's alone.
+// podman still has the listening socket at 9: the redirection is podman's alone.
 func TestThePartScriptOfAListeningTaskGivesPodmanTheSocket(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -126,7 +127,7 @@ func TestThePartScriptOfAListeningTaskGivesPodmanTheSocket(t *testing.T) {
 	os.Mkdir(part, 0o755)
 	seen := filepath.Join(dir, "seen")
 	podman := filepath.Join(dir, "podman")
-	os.WriteFile(podman, []byte("#!/bin/sh\n{ cat <&3; echo /; printf '%s ' \"$@\"; echo; readlink /proc/$PPID/fd/3; } >"+seen+"\n"), 0o755)
+	os.WriteFile(podman, []byte("#!/bin/sh\n{ cat <&9; echo /; printf '%s ' \"$@\"; echo; readlink /proc/$PPID/fd/3; } >"+seen+"\n"), 0o755)
 	stdin := filepath.Join(dir, "stdin")
 	os.WriteFile(stdin, []byte("listener"), 0o600)
 	runWith(t, []string{"/bin/sh", "-c", seatListenPartsScript, "sh", "/conmon", podman, "1", part, "dst=/vol/a"}, stdin, nil)
@@ -137,12 +138,11 @@ func TestThePartScriptOfAListeningTaskGivesPodmanTheSocket(t *testing.T) {
 	}
 }
 
-// listen does not come with a caller, and a start that fails leaves no socket.
+// A start with listen that fails leaves no socket.
 func TestAStartWithListenThatFails(t *testing.T) {
 	r, h, f, _ := outputRunner(t, 0)
 	realms := r.Realms
 	os.Mkdir(filepath.Join(realms, "cd34"), 0o700)
-	wantCode(t, call(t, h, "/sealab.runner.Write/Start", `{"id":"cd34","image":"localhost/client:dev","listen":true,"caller":"/run/c"}`, nil), "invalid_argument")
 	r.Manager = &startFails{f}
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"cd34","image":"localhost/client:dev","listen":true}`, nil)
 	if _, err := os.Lstat(filepath.Join(realms, "cd34", "task.sock")); !os.IsNotExist(err) {

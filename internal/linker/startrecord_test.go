@@ -3,11 +3,9 @@ package linker
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -239,21 +237,12 @@ func TestTheRecordOfAStartOfRunAndOfAClientsTrace(t *testing.T) {
 	if rec := e.records[0]; rec["traceId"] != "4bf92f3577b34da6a3ce929d0e0e4736" || rec["spanId"] != span || attr(rec, service.TraceByAttr) != service.TraceByClient {
 		t.Errorf("the record of a start in a client's trace is %v, want that trace, the span %s and the word %s", rec, span, service.TraceByClient)
 	}
-	resp := runCall(t, socketOf(g.dir, id), strings.NewReader(runBody))
-	ran := resp.Header.Get(TaskHeader)
-	if resp.StatusCode != http.StatusOK || ran == "" {
-		t.Fatalf("Run answers %d, headers %v", resp.StatusCode, resp.Header)
-	}
-	w := g.fr.pipe(t, ran)
+	ran := startRun(t, socketOf(g.dir, id))
 	ranTrace, _, ranSpan := g.lifeOf(t, ran)
 	e = g.nextLogs(t)
 	if rec := e.records[0]; e.path != g.pathOf(t, ran) || rec["traceId"] != ranTrace || rec["spanId"] != ranSpan || rec["eventName"] != startEventName {
 		t.Errorf("the record of the start of a Run is %v of %s, want the trace %s and the span %s at %s", rec, e.path, ranTrace, ranSpan, g.pathOf(t, ran))
 	}
-	endRun(g.fr, ran, "exited", ptr(0))
-	endFrames(t, g.fr, ran, w)
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
 }
 
 // A New of a realm makes no record of a start, and so does not look up the
@@ -261,10 +250,15 @@ func TestTheRecordOfAStartOfRunAndOfAClientsTrace(t *testing.T) {
 func TestANewOfARealmLooksUpNoTelemetryService(t *testing.T) {
 	g := newTraceRigWith(t, "", make(chan sent, 64))
 	fh := g.l.host.(*fakeHost)
-	before := fh.telemetryLookups()
-	newNamed(t, rootCaller(g.l), `{"name":"more","bind":["`+RealmService+`"]}`)
-	if n := fh.telemetryLookups() - before; n != 0 {
-		t.Errorf("a New of a realm looked up the telemetry service %d times, want none", n)
+	lookups := func(call func()) int {
+		before := fh.telemetryLookups()
+		call()
+		return fh.telemetryLookups() - before
+	}
+	// Each ask looks it up for its span.
+	ask := lookups(func() { callOK(t, rootCaller(g.l), realmSvc+"/List", `{}`) })
+	if n := lookups(func() { newNamed(t, rootCaller(g.l), `{"name":"more","bind":["`+RealmService+`"]}`) }); n != ask {
+		t.Errorf("a New of a realm looked up the telemetry service %d times, and a List %d times, want the same", n, ask)
 	}
 	g.noLogs(t, "a New of a realm")
 }

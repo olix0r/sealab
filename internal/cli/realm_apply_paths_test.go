@@ -46,7 +46,7 @@ func TestApplyOfAPathOfTheSystemsSettlesWhateverTheCallerHolds(t *testing.T) {
 			t.Parallel()
 			h := newTestHost(t)
 			t.Cleanup(h.serve(t, "team.posts", "example.org/posts/v1"))
-			h.must(t, append([]string{"realm", "new", "dev", "--bind", "/sys/realm", "--image", "runs"}, c.holds...)...)
+			h.must(t, append([]string{"realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--image", "runs"}, c.holds...)...)
 			id := h.task(t, "dev")
 			socket := socketOf(h, id)
 			text := `{` + protocolOf + `,"realms":{"a":{"bind":` + c.bind + `}}}`
@@ -73,7 +73,7 @@ func socketOf(h *testHost, id string) string { return filepath.Join(h.realms, id
 func TestApplyReadsANameOfTodayInTheInwardNamesAsItsPath(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	id := h.task(t, "dev")
 	socket := socketOf(h, id)
 	const text = `{` + protocolOf + `,"bind":{"sealab.telemetry.write":"./a/guard"},"realms":{"a":{"images":{"runs":"runs"},"daemons":{"g":{"image":"runs","serve":["guard"]}}}}}`
@@ -100,7 +100,7 @@ func TestApplySendsAPathAndANameThatTheCallerHoldsApart(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
 	t.Cleanup(h.serve(t, "team.posts", "example.org/posts/v1"))
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/realm", "--bind", "/sys/task=team.posts", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task=team.posts", "--image", "runs")
 	var sent []string
 	socket := inFront(t, h, h.task(t, "dev"), func(answer map[string]any) {
 		if answer["task"] != nil {
@@ -127,7 +127,7 @@ func TestApplySendsAPathAndANameThatTheCallerHoldsApart(t *testing.T) {
 func TestViewServiceOpensThePathThatTheRealmHolds(t *testing.T) {
 	withProgram(t)
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/realm", "--bind", "/t=/sys/task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/t=/sys/task", "--image", "runs")
 	id := h.task(t, "dev")
 	if code, _, errb := h.in(id, "realm", "new", "a", "--bind", "/sys/task=/t"); code != 0 {
 		t.Fatalf("realm new: exit %d, stderr %q", code, errb)
@@ -164,7 +164,7 @@ func (h *testHost) realmIDIn(t *testing.T, id, realm string) string {
 func TestApplyOfADaemonThatServesALabel(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
 	id := h.task(t, "dev")
 	socket := socketOf(h, id)
 	const text = `{` + protocolOf + `,"bind":{"/p":"./w/apple-press"},"realms":{"w":{"images":{"runs":"runs"},"daemons":{"d":{"image":"runs","serve":["apple-press","v1"]}}}}}`

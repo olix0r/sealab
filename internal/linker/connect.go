@@ -24,7 +24,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -44,16 +43,6 @@ const (
 	taskName = "task"
 	runRest  = "/Run"
 )
-
-// switchedKey marks, in the context of a call, a call on a connection that
-// the Linker switched and serves itself. Its value is the callTrace of the ask.
-type switchedKey struct{}
-
-// asksConnect reports whether a request asks for a connection. Every other
-// upgrade is refused: see asksUpgrade.
-func asksConnect(h http.Header) bool {
-	return slices.Contains(h.Values("Upgrade"), connectProtocol)
-}
 
 // connection is one ask that the Linker gates, from the ask to its answer,
 // which it records once.
@@ -99,6 +88,9 @@ func checkAsk(r *http.Request) ([]string, error) {
 		return nil, service.Errorf(service.InvalidArgument, format, args...)
 	}
 	switch {
+	case !slices.Contains(r.Header.Values("Upgrade"), connectProtocol):
+		// A client that calls a path of the socket gets this.
+		return invalid("the request is no ask: a client asks for the path of a service with GET and the headers Connection: Upgrade and Upgrade: %s, and then calls the service on that connection; %s says what the realm holds", connectProtocol, "/"+ServicePath)
 	case r.ProtoMajor != 1 || r.ProtoMinor != 1:
 		return invalid("an ask is a request of HTTP/1.1")
 	case r.Method != http.MethodGet:
@@ -139,92 +131,50 @@ func checkAsk(r *http.Request) ([]string, error) {
 	return parts, nil
 }
 
-// destination is where a name that was asked leads: the Linker itself, for a
-// name below /sys, or a server, which takes a delivery.
-type destination struct {
-	system bool
-	// name is the name as the server serves it, rest what follows it, and
-	// realm the path of the server's realm.
-	name, rest string
-	realm      service.RealmPath
-	dial       func(context.Context) (net.Conn, error)
-}
-
-// destinationOf returns the handler that find gave for a server as the destination of
-// a delivery. target is the name of the host, and below the parts below the
-// name.
-func (l *Linker) destinationOf(h http.Handler, target string, below []string) (destination, error) {
-	var d destination
-	if len(below) > 0 {
-		d.rest = "/" + strings.Join(below, "/")
-	}
-	call, ok := h.(*serverCall)
-	switch {
-	case ok && call.task == "":
-		return d, service.Errorf(service.Unavailable, "%s", goneServer)
-	case ok:
-		d.name, d.realm = call.key.name, call.realm
-		d.dial = func(ctx context.Context) (net.Conn, error) {
-			return host.DialPacketBelow(ctx, l.dir, call.task, serveName, call.key.name+".sock")
-		}
-	default:
-		d.name, d.realm = target, service.RootPath()
-		d.dial = func(ctx context.Context) (net.Conn, error) { return l.host.Delivery(ctx, target) }
-	}
-	return d, nil
-}
-
-// resolve resolves the parts of the path of an ask by the realm's binds, as
-// find does for a call, and notes in c what the path reaches.
-func (m *Realm) resolve(c *connection, parts []string) (destination, error) {
-	// A name of today is read as its path: see ServeHTTP.
-	if key := todayKey(parts[0]); key != parts[0] && !m.held.has(parts[0]) {
-		parts = todayParts(key, parts[1:])
-	}
-	l := m.t.(*realmTable).l
+// resolve resolves the parts of the path of an ask by the realm's binds, and
+// notes in c what the path reaches. It returns the server and the rest of the
+// path below it, with its first "/" when it is not empty.
+func (m *Realm) resolve(c *connection, parts []string) (to *destination, rest string, err error) {
+	asked := "/" + strings.Join(parts, "/")
+	parts = m.readParts(parts)
 	f := m.find(parts)
-	if f.kind != paths.Server {
-		if s, ok := m.lister(); ok && s.list(strings.Join(parts, "/")).set {
-			return destination{}, service.Errorf(service.NotFound, "the path is a set, and no service")
-		}
+	if f.kind != paths.Server && m.lister().list(strings.Join(parts, "/")).set {
+		return nil, "", service.Errorf(service.NotFound, "the path is a set, and no service")
 	}
 	switch {
 	case f.kind == paths.NotFound:
-		return destination{}, service.Errorf(service.NotFound, "%s", m.notFound("/"+strings.Join(parts, "/")))
-	case f.h == nil || f.kind != paths.Server:
+		return nil, "", service.Errorf(service.NotFound, "%s", m.notFound(asked))
+	case f.to == nil || f.kind != paths.Server:
 		// used stops at the first part when the name leads to nothing, and the
 		// binds that name the parts reach to bound.
-		c.service = strings.Join(parts[:max(f.bound, f.used)], "/")
-		return destination{}, service.Errorf(service.Unavailable, "%s", f.message)
+		c.service, c.host = strings.Join(parts[:max(f.bound, f.used)], "/"), f.host
+		return nil, "", service.Errorf(service.Unavailable, "%s", f.message)
 	}
 	c.service, c.host = strings.Join(parts[:f.used], "/"), f.host
-	if systemName(f.target) {
-		// The Linker serves no path below a name of the system's but the Run of
-		// TaskService.
-		rest := strings.Join(f.below, "/")
-		if rest != "" && (f.target != TaskService || "/"+rest != runRest) {
-			return destination{}, service.Errorf(service.NotFound, "%s", m.notFound("/"+strings.Join(parts, "/")))
-		}
-		c.server = service.RootPath().String()
-		return destination{system: true, name: f.target, rest: rest}, nil
+	if f.to.dial == nil && !f.to.system {
+		return nil, "", service.Errorf(service.Unavailable, "%s", goneServer)
 	}
-	d, err := l.destinationOf(f.h, f.target, f.below)
-	if err != nil {
-		return d, err
+	c.server = f.to.realm.String()
+	if len(f.below) > 0 {
+		rest = "/" + strings.Join(f.below, "/")
 	}
-	if len(d.rest) > maxRest {
-		return d, service.Errorf(service.InvalidArgument, "the rest of the name has at most %d bytes", maxRest)
+	switch {
+	// The Linker serves no path below a name of the system's but the Run of
+	// TaskService.
+	case f.to.system && rest != "" && (f.target != TaskService || rest != runRest):
+		return nil, "", service.Errorf(service.NotFound, "%s", m.notFound(asked))
+	case len(rest) > maxRest:
+		return nil, "", service.Errorf(service.InvalidArgument, "the rest of the name has at most %d bytes", maxRest)
 	}
-	c.server = d.realm.String()
-	return d, nil
+	return f.to, rest, nil
 }
 
 // serveAsk answers one ask. It takes the connection of the request first, so
 // that every answer is its own, and reads nothing from it after the head but
 // the start object of a task.
 func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
-	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r)}
-	c.msg = newConnect(c.trace.next.String(), "", "", "", "", nil)
+	c := &connection{m: m, began: time.Now(), trace: m.traceOf(r.Header, nil), msg: newConnect()}
+	c.msg.trace = c.trace.next.String()
 	parts, err := checkAsk(r)
 	if err == nil {
 		c.label = r.Header.Get(callerLabelHeader)
@@ -239,19 +189,20 @@ func (m *Realm) serveAsk(w http.ResponseWriter, r *http.Request) {
 	if err == nil && peekErr != nil {
 		err = peekErr
 	}
-	var d destination
+	var to *destination
+	var rest string
 	if err == nil {
-		d, err = m.resolve(c, parts)
+		to, rest, err = m.resolve(c, parts)
 	}
 	switch {
 	case err != nil:
 		c.refuse(conn, err)
-	case d.system && d.name == TaskService && d.rest == strings.TrimPrefix(runRest, "/"):
+	case to.system && rest == runRest:
 		m.connectRun(c, conn, early)
-	case d.system:
-		m.serveSwitched(c, conn, early, "/"+strings.Join(parts, "/"))
+	case to.system:
+		m.serveSwitched(r.Context(), c, conn, early, m.readParts(parts))
 	default:
-		m.connectServer(c, conn, early, d)
+		m.connectServer(c, conn, early, to, rest)
 	}
 }
 
@@ -340,12 +291,13 @@ func (c *connection) switchTo(conn net.Conn, wire, task string) error {
 	return err
 }
 
-// connectServer delivers conn to the server d, and closes the Linker's copy.
-func (m *Realm) connectServer(c *connection, conn net.Conn, early []byte, d destination) {
-	l := m.t.(*realmTable).l
-	c.msg.caller, c.msg.name, c.msg.rest = m.path.From(d.realm).String(), d.name, d.rest
+// connectServer delivers conn to the server to, with the rest of the path, and
+// closes the Linker's copy.
+func (m *Realm) connectServer(c *connection, conn net.Conn, early []byte, to *destination, rest string) {
+	l := m.t.l
+	c.msg.caller, c.msg.name, c.msg.rest = m.path.From(to.realm).String(), to.name, rest
 	c.msg.label, c.msg.early = c.label, early
-	server, done, err := dialDelivery(l.cascadeCtx, l.deliverWait, d.dial)
+	server, done, err := dialDelivery(l.cascadeCtx, l.deliverWait, to.dial)
 	if err != nil {
 		c.refuse(conn, err)
 		return
@@ -371,7 +323,7 @@ func (m *Realm) connectServer(c *connection, conn net.Conn, early []byte, d dest
 // client that leaves is the tether's to see: it gets the connection, at its
 // end.
 func (m *Realm) connectRun(c *connection, conn net.Conn, early []byte) {
-	l := m.t.(*realmTable).l
+	l := m.t.l
 	br := bufio.NewReader(io.MultiReader(bytes.NewReader(early), conn))
 	in, err := readStart(br)
 	if err == nil && l.isRestoring() {
@@ -477,13 +429,12 @@ func (o *oneConn) Close() error {
 
 func (o *oneConn) Addr() net.Addr { return o.addr }
 
-// serveSwitched serves the name below /sys that the ask at askPath named on
-// its connection. A path there names an endpoint alone, so each call is the
-// call of askPath with that path below it, by every rule of a call of the
-// realm. The connection keeps its place in the socket's bound, and ends with
-// the socket and with the Linker.
-func (m *Realm) serveSwitched(c *connection, conn net.Conn, early []byte, askPath string) {
-	l := m.t.(*realmTable).l
+// serveSwitched serves the name below /sys that the ask of the path asked named
+// on its connection: see serveCall. The connection keeps its place in the
+// socket's bound, and ends with the socket and with the Linker. ctx is the context
+// of the ask, whose values each call has: a call learns of the stop of the socket
+// by service.Stopping.
+func (m *Realm) serveSwitched(ctx context.Context, c *connection, conn net.Conn, early []byte, asked []string) {
 	s, ok := conn.(*stillConn)
 	if !ok {
 		c.refuse(conn, service.Errorf(service.Internal, "the socket takes no ask"))
@@ -494,21 +445,11 @@ func (m *Realm) serveSwitched(c *connection, conn net.Conn, early []byte, askPat
 		s.Close()
 		return
 	}
-	s.l.hold(s)
 	srv := NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.Clone(context.WithValue(r.Context(), switchedKey{}, c.trace))
-		under := func(path string) string {
-			if path == "/" {
-				return askPath
-			}
-			return askPath + path
-		}
-		if r.URL.RawPath != "" {
-			r.URL.RawPath = under(r.URL.RawPath)
-		}
-		r.URL.Path = under(r.URL.Path)
-		m.ServeHTTP(w, r)
+		m.serveCall(w, r, asked, c.trace)
 	}), m.log)
+	ctx = context.WithoutCancel(ctx)
+	srv.BaseContext = func(net.Listener) context.Context { return ctx }
 	ln := &oneConn{conn: make(chan net.Conn, 1), closed: make(chan struct{}), addr: s.LocalAddr()}
 	ln.conn <- s
 	srv.ConnState = func(_ net.Conn, state http.ConnState) {
@@ -516,7 +457,8 @@ func (m *Realm) serveSwitched(c *connection, conn net.Conn, early []byte, askPat
 			ln.Close()
 		}
 	}
-	stop := context.AfterFunc(l.cascadeCtx, func() { s.Close() })
+	stop := context.AfterFunc(m.t.l.cascadeCtx, func() { s.Close() })
+	s.l.hold(s, srv)
 	go func() {
 		defer stop()
 		srv.Serve(ln)

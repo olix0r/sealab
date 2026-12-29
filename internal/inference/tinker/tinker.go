@@ -37,8 +37,7 @@ const Protocol = "thinkingmachines.dev/tinker/v1"
 
 // The bounds of time of an answer. A long poll lasts about 30 seconds, and
 // the provider documents no other time, so the bounds are those of the other
-// providers, below the Linker's 15 minutes of stillness, as package inference
-// requires.
+// providers.
 const (
 	headTimeout = 11 * time.Minute
 	stillness   = 11 * time.Minute

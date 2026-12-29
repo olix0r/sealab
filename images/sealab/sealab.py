@@ -7,8 +7,8 @@ A service of the system is found by its path, such as /sys/task, when the path
 describes its protocol, and by its name, such as sealab.task, otherwise: NAME
 can be either. Any other NAME is a name or a path that the module calls as it
 is.
-names() gives what GET / gives: about, realm, services, images, networks, devices
-and volumes.
+names() gives what List of /sys/service gives: realm, services, images, networks,
+devices, tethers, volumes and cut.
 span(NAME) is a span of the task's trace, sent at its end.
 s.set(KEY, VALUE) states a fact of the span s as an attribute.
 serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, in a task of
@@ -16,12 +16,11 @@ serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, in a task of
 caller() is the realm path of the caller, in a function that serve calls.
 rest() is what follows the endpoint in the path of the call.
 An error is a sealab.Error with code, message and status.
-A nonempty SEALAB_CONNECT switches call, stream, names and serve to the protocol
-sealab.olix0r.net/connect/v1 (docs/reference/connect.md). A call then asks the
-Linker for NAME and speaks HTTP/1.1 to its server on the connection, which the
-next call of NAME reuses; the standard library has no HTTP/2. serve binds a
-socket that takes one delivery for each connection of a client, and names()
-gives what List of /sys/service gives.
+The module speaks the protocol sealab.olix0r.net/connect/v1
+(docs/reference/connect.md). A call asks the Linker for NAME and speaks HTTP/1.1
+to its server on the connection, which the next call of NAME reuses; the
+standard library has no HTTP/2. serve binds a socket that takes one delivery for
+each connection of a client.
 The module imports the standard library alone.
 """
 
@@ -52,8 +51,9 @@ _OTLP = ("127.0.0.1", 4318)
 
 # The bound in seconds of the whole send at the end of a span, from the
 # connect to the status line of the answer. The telemetry service waits up to
-# 5 seconds for its next receiver before it answers. The span of a delivered
-# call, which goes on a connection to /telemetry/write, has it for each step.
+# 5 seconds for its next receiver before it answers. The span of a call that
+# serve answers, which goes on a connection to /telemetry/write, has it for each
+# step.
 _OTLP_TIMEOUT = 10
 
 # The most bytes of a span's name, the most that the telemetry service keeps
@@ -137,16 +137,11 @@ _MAX_REFUSAL = 64 << 10
 _idle = {}
 
 
-def _switched():
-    """Whether the module speaks connect/v1."""
-    return os.environ.get("SEALAB_CONNECT", "") != ""
-
-
 class _Connection(http.client.HTTPConnection):
-    """A connection to the socket of the task. With a target it asks for that
-    name, and then is a connection to its server."""
+    """A connection to the socket of the task that asks for the name target, and
+    then is a connection to its server."""
 
-    def __init__(self, path, target=None, traceparent=None, timeout=None):
+    def __init__(self, path, target, traceparent=None, timeout=None):
         super().__init__("sealab")
         self._path = path
         self.target = target
@@ -159,8 +154,7 @@ class _Connection(http.client.HTTPConnection):
             if self._wait is not None:
                 self.sock.settimeout(self._wait)
             self.sock.connect(self._path)
-            if self.target is not None:
-                self._ask()
+            self._ask()
         except BaseException:
             self.sock.close()
             raise
@@ -250,20 +244,18 @@ def _traceparent():
     return None if t is None else "00-%s-%s-%s" % t
 
 
-def _connect(target=None, traceparent=None, timeout=None):
-    """A connection to the socket of the task, or with a target one to the
-    server of that name: the one that waits, or a new one. It raises an
-    unavailable Error for a socket that takes none."""
+def _connect(target, traceparent=None, timeout=None):
+    """A connection to the server of the name target: the one that waits, or a
+    new one. It raises an unavailable Error for a socket that takes none."""
     sock = _socket()
-    if target is not None:
-        if any(c <= " " or c == "\x7f" for c in target):
-            raise Error("invalid_argument", "%r is no name: it has a space or a control character" % target)
-        conn = _idle.pop((os.getpid(), sock, target), None)
-        if conn is not None:
-            if conn.alive():
-                conn.sock.settimeout(socket.getdefaulttimeout() if timeout is None else timeout)
-                return conn
-            conn.close()
+    if any(c <= " " or c == "\x7f" for c in target):
+        raise Error("invalid_argument", "%r is no name: it has a space or a control character" % target)
+    conn = _idle.pop((os.getpid(), sock, target), None)
+    if conn is not None:
+        if conn.alive():
+            conn.sock.settimeout(socket.getdefaulttimeout() if timeout is None else timeout)
+            return conn
+        conn.close()
     conn = _Connection(sock, target, traceparent or _traceparent(), timeout)
     try:
         conn.connect()
@@ -274,9 +266,9 @@ def _connect(target=None, traceparent=None, timeout=None):
 
 
 def _done(conn, resp):
-    """Keep a switched connection whose answer was read whole for the next call
-    of its name, one for each name; else close it."""
-    if conn.target is not None and resp is not None and resp.isclosed() and not resp.will_close:
+    """Keep a connection whose answer was read whole for the next call of its
+    name, one for each name; else close it."""
+    if resp is not None and resp.isclosed() and not resp.will_close:
         if _idle.setdefault((os.getpid(), conn._path, conn.target), conn) is conn:
             return
     conn.close()
@@ -292,10 +284,10 @@ def _send(conn, method, path, body, traceparent=None):
     return conn.getresponse()
 
 
-def _request(method, path, body=None, target=None, **how):
-    """The decoded answer of one request. With a target, path is below it, on a
-    connection to its server."""
-    shown = (target or "") + path
+def _request(method, target, path, body=None, **how):
+    """The decoded answer of one request of path, on a connection to the server
+    of the name target."""
+    shown = target + path
     conn = _connect(target, **how)
     resp = None
     try:
@@ -336,8 +328,8 @@ def _find(name):
     """The name by which to call NAME.
 
     For a service of the system, by today's name or by its path, it is the
-    path when GET of the path gives a description with the protocol, and
-    today's name when it gives another protocol or not_found. The module asks
+    path when the description at the path has the protocol, and today's name
+    when it has another protocol or the path gives not_found. The module asks
     once in a process for each socket. Any other error is raised.
     """
     for path, today, protocol in _SYSTEM:
@@ -360,30 +352,25 @@ def _find(name):
 
 
 def _describe(path):
-    """What GET of the path of a service of the system gives. A switched module
-    asks /sys/service, and the service itself in a realm that does not hold it."""
-    if not _switched():
-        return _request("GET", path)
+    """The description of the service of the system at path. /sys/service gives
+    it, and the service itself in a realm that does not hold /sys/service."""
     try:
         return call("/sys/service", "Describe", {"service": path})
     except Error as e:
         if e.code != "not_found":
             raise
-    return _request("GET", "/", target=path)
+    return _request("GET", path, "/")
 
 
 def _route(name, endpoint):
-    """(path, target) of a call of NAME's ENDPOINT, as _request takes them."""
-    name = _find(name).lstrip("/")
-    if _switched():
-        return "/%s" % endpoint, "/" + name
-    return "/%s/%s" % (name, endpoint), None
+    """(target, path) of a call of NAME's ENDPOINT, as _request takes them."""
+    return "/" + _find(name).lstrip("/"), "/%s" % endpoint
 
 
 def call(name, endpoint, body):
     """Call NAME's ENDPOINT with BODY as JSON, and give the decoded answer."""
-    path, target = _route(name, endpoint)
-    return _request("POST", path, json.dumps(body).encode(), target)
+    target, path = _route(name, endpoint)
+    return _request("POST", target, path, json.dumps(body).encode())
 
 
 # The most bytes of a line of a stream, without its newline. It is the bound
@@ -409,13 +396,13 @@ def stream(name, endpoint, body):
     line above 2 MiB, and an answer that is cut. So a loop that ends with no
     exception has seen the whole answer.
 
-    The connection closes when the generator ends, when it is closed, and when
-    the caller leaves the loop by an exception. Switched, a connection whose
-    answer was read whole stays open for the next call of NAME. A program that
-    keeps the generator and leaves the loop with break closes it with .close().
+    A connection whose answer was read whole stays open for the next call of
+    NAME. Else it closes: at an error, when the generator is closed, and when the
+    caller leaves the loop by an exception. A program that keeps the generator
+    and leaves the loop with break closes it with .close().
     """
-    below, target = _route(name, endpoint)
-    path = (target or "") + below
+    target, below = _route(name, endpoint)
+    path = target + below
     payload = json.dumps(body).encode()
     conn = _connect(target)
     whole = None
@@ -469,11 +456,8 @@ def stream(name, endpoint, body):
 
 
 def names():
-    """Give the object that GET / gives, or switched, that List of
-    /sys/service gives."""
-    if _switched():
-        return call("/sys/service", "List", {})
-    return _request("GET", "/")
+    """Give the object that List of /sys/service gives."""
+    return call("/sys/service", "List", {})
 
 
 class span:
@@ -489,10 +473,10 @@ class span:
 
     At its end the span sends itself as OTLP to 127.0.0.1:4318, which the
     proxy of a task relays to the realm's telemetry service; the span of a
-    delivered call goes to /telemetry/write (serve). The send is best
+    call that serve answers goes to /telemetry/write. The send is best
     effort, and no error of it reaches the caller. It waits at most
-    _OTLP_TIMEOUT seconds in all, and for the span of a delivered call at most
-    that long for each step. A span object is entered once.
+    _OTLP_TIMEOUT seconds in all, and for the span of a call that serve answers
+    at most that long for each step. A span object is entered once.
 
     s.set(KEY, VALUE) states an attribute of the span, between the entry and
     the end. The attributes are the program's word, and the operator reads
@@ -510,14 +494,14 @@ class span:
         # The trace context of a span that this one links, with the attribute
         # sealab.connection, or None. A span of a call with a link states the
         # status of the answer and the bytes of both bodies. serve sets one for
-        # a call of a delivered connection.
+        # each call.
         self._link = None
         # True for a span that ends with no error though an exception ends it,
         # and for one that ends with an error whatever ends it.
         self._quiet = False
         self._failed = False
         # The kind and the scope, and the service.name of the resource, else
-        # that of the process. serve sets them for a delivered connection.
+        # that of the process. serve sets them for each call.
         self._kind = 1
         self._scope = "sealab"
         self._service = None
@@ -767,8 +751,7 @@ _DRAIN_BYTES = 4 * _MAX_BODY
 # The time that a read of a connection may wait, so that a sender that stalls
 # holds a thread for no longer.
 _CONN_TIMEOUT = 30.0
-# The Linker opens a connection for each call, up to 256 open calls into one name,
-# and switched, a delivery for each connection of a client.
+# The Linker makes a delivery for each connection of a client.
 _BACKLOG = 256
 # The most delivered connections that serve holds at once: the Linker sees none
 # end, so the server bounds them.
@@ -932,8 +915,8 @@ def caller():
 def rest():
     """Give what follows the endpoint in the path, in a function that serve calls.
 
-    It is "a/b" for a POST of /NAME/ENDPOINT/a/b, and "" for a POST of
-    /NAME/ENDPOINT. Its bytes are read as UTF-8, and a byte that is none is a
+    It is "a/b" for a POST of /ENDPOINT/a/b on a connection to the name, and ""
+    for a POST of /ENDPOINT. Its bytes are read as UTF-8, and a byte that is none is a
     lone surrogate, as "surrogateescape" gives it. It is None outside a call,
     and in a thread that the function starts.
     """
@@ -943,20 +926,19 @@ def rest():
 def serve(name, description, endpoints, *, directory="/run/sealab/serve", protocol=None):
     """Serve the name NAME until the process ends, and give nothing.
 
-    Switched, the socket takes deliveries, and each delivered connection runs
-    in its own thread, its calls one after another. The path of a request is
-    below NAME and the rest of its CONNECT, the caller is that of its CONNECT
-    and not a header, and the span of a call goes to /telemetry/write with a
-    link to the span of the connection.
+    The socket takes deliveries, and each delivered connection runs in its own
+    thread, its calls one after another. The path of a request is below NAME and
+    the rest of its CONNECT, and the caller is that of its CONNECT and no
+    header. A delivery whose rest leads to nothing that the server serves is
+    refused with not_found.
 
     ENDPOINTS maps each endpoint name to an Endpoint. The socket is
     DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
-    a task serves. GET of /NAME gives the description. A path below an
-    endpoint that takes a rest goes to it, and rest() gives what follows its
-    part. Each call runs in a span named for the endpoint, a child of the
-    trace context of the header traceparent, and of the trace of CONNECT when a
-    delivered call has no such header. With the switch off, each connection
-    runs in its own thread too.
+    a task serves. GET of / gives the description of the service. A path below
+    an endpoint that takes a rest goes to it, and rest() gives what follows its
+    part. Each call runs in a span named for the endpoint, a child of the trace
+    context of the header traceparent, else of the trace of CONNECT. The span
+    goes to /telemetry/write with a link to the span of the connection.
 
     A function that raises Error answers that error, but the code unknown and
     any code outside the table of "Errors" answer internal. Any other exception
@@ -990,8 +972,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         described["protocol"] = protocol
     described["endpoints"] = [ep._described(key) for key, ep in endpoints.items()]
 
-    switched = _switched()
-
     def route(path):
         """(name, Endpoint, rest) of the endpoint of the path, or None.
 
@@ -1014,15 +994,13 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         timeout = _CONN_TIMEOUT
-        record = None
 
         def setup(self):
             super().setup()
-            if switched:
-                # The record of the delivery comes in the place of the address,
-                # which a unix socket does not have.
-                self.record = self.client_address
-                self.rfile = io.BufferedReader(_Early(self.record.early, self.connection))
+            # The record of the delivery comes in the place of the address,
+            # which a unix socket does not have.
+            self.record = self.client_address
+            self.rfile = io.BufferedReader(_Early(self.record.early, self.connection))
 
         def log_message(self, *args):
             pass
@@ -1043,32 +1021,21 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             return self._below()
 
         def _below(self):
-            """Put the name and the rest of a delivered connection before the
-            path, and give True. Answer not_found and give False for a path that
-            does not start with "/": joined to the rest, it would name a sibling
-            of what the rest leads to."""
-            if self.record is not None:
-                if not self.path.startswith("/"):
-                    self._error("not_found", "no such path")
-                    return False
-                self.path = "/" + name + self.record.rest + ("" if self.path == "/" else self.path)
+            """Put the name and the rest of the connection before the path, and
+            give True. Answer not_found and give False for a path that does not
+            start with "/": joined to the rest, it would name a sibling of what
+            the rest leads to."""
+            if not self.path.startswith("/"):
+                self._error("not_found", "no such path")
+                return False
+            self._root = self.path == "/"
+            self.path = "/" + name + self.record.rest + ("" if self._root else self.path)
             return True
 
-        def _realm_ok(self):
-            """Answer invalid_argument and give False unless the request has one
-            realm path. A delivered connection has its caller from CONNECT."""
-            if self.record is not None:
-                return True
-            values = self.headers.get_all("Sealab-Realm") or []
-            if len(values) == 1 and _REALM_PATH.fullmatch(values[0]) is not None:
-                return True
-            self._error("invalid_argument", "the request needs one header Sealab-Realm with a realm path")
-            return False
-
         def do_GET(self):
-            if not self._realm_ok():
-                return
-            if self.path == "/" + name:
+            # GET / also describes the service on a rest that names an
+            # endpoint: an endpoint has no description of its own to send.
+            if self._root:
                 self._send(200, described)
             elif self._endpoint() is not None:
                 self._error("invalid_argument", "this endpoint takes POST")
@@ -1076,8 +1043,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 self._error("not_found", "no such path")
 
         def do_POST(self):
-            if not self._realm_ok():
-                return
             found = self._endpoint()
             if found is None:
                 if self.path == "/" + name:
@@ -1094,8 +1059,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             raise AttributeError(attr)
 
         def _other(self):
-            if not self._realm_ok():
-                return
             if self.path == "/" + name or self._endpoint() is not None:
                 self._error("invalid_argument", "this path takes GET or POST")
             else:
@@ -1148,21 +1111,16 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             if bad is None and not isinstance(body, dict):
                 bad = Error("invalid_argument", "the body is not a JSON object")
             record = self.record
-            # The span of a delivered call is the only record of it, so a call
-            # with a bad body has one too.
-            if bad is not None and record is None:
-                self._error(bad.code, bad.message)
-                return
+            # The span of a call is the only record of it, so a call with a bad
+            # body has one too.
             s = span(endpoint)
-            s._remote = _parse_trace(self.headers.get("traceparent", ""))
-            if record is not None:
-                s._remote = s._remote or record.trace
-                s._link = record.trace
-                s._kind, s._scope, s._service = 2, "sealab.service", name
-                s._send = lambda sp: _request(
-                    "POST", "/Traces", _otlp(sp, name, s._scope), "/telemetry/write",
-                    traceparent=s.traceparent, timeout=_OTLP_TIMEOUT)
-            _caller.set(self.headers["Sealab-Realm"] if record is None else record.caller)
+            s._remote = _parse_trace(self.headers.get("traceparent", "")) or record.trace
+            s._link = record.trace
+            s._kind, s._scope, s._service = 2, "sealab.service", name
+            s._send = lambda sp: _request(
+                "POST", "/telemetry/write", "/Traces", _otlp(sp, name, s._scope),
+                traceparent=s.traceparent, timeout=_OTLP_TIMEOUT)
+            _caller.set(record.caller)
             _rest.set(below)
             status = answer = None
             try:
@@ -1181,21 +1139,19 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                         status, answer = _refusal("internal", "the endpoint failed")
                         raise
                     finally:
-                        if s._link is not None and status is not None:
-                            sent = len(answer)
-                            began = status
-                            # A delivered call is answered inside its span,
-                            # which then says whether the answer was cut.
-                            if record is not None:
-                                self._began = None
-                                try:
-                                    self._answer(status, answer)
-                                except OSError:
-                                    s._failed = self.close_connection = True
-                                    # After the head, the bytes of the body
-                                    # that went are not known.
-                                    began = self._began
-                                    sent = 0 if began is None else None
+                        if status is not None:
+                            # The call is answered inside its span, which then
+                            # says whether the answer was cut.
+                            sent, began = len(answer), status
+                            self._began = None
+                            try:
+                                self._answer(status, answer)
+                            except OSError:
+                                s._failed = self.close_connection = True
+                                # After the head, the bytes of the body that
+                                # went are not known.
+                                began = self._began
+                                sent = 0 if began is None else None
                             if began is not None:
                                 s.set("http.response.status_code", began)
                             s.set("http.request.body.size", self._read)
@@ -1207,8 +1163,6 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 pass
             except Exception:
                 traceback.print_exc()
-            if record is None:
-                self._answer(status, answer)
             if status != 200:
                 self._await_close()
 
@@ -1280,12 +1234,9 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         daemon_threads = True
         request_queue_size = _BACKLOG
-        socket_type = socket.SOCK_SEQPACKET if switched else socket.SOCK_STREAM
+        socket_type = socket.SOCK_SEQPACKET
 
         def finish_request(self, request, client_address):
-            if not switched:
-                super().finish_request(request, client_address)
-                return
             request.settimeout(_CONN_TIMEOUT)
             client = None
             bounded = False

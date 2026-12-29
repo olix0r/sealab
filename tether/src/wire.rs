@@ -632,65 +632,8 @@ impl Moved {
     }
 }
 
-/// The version of the records between the tether and the Linker that hands it
-/// the caller of an attached task. The two speak one version.
-pub const HANDED_VERSION: u32 = 1;
-
-/// The most bytes of input in a `Caller`: more than the Linker has read past
-/// one request.
+/// The most bytes of `early` in a `CONNECT`.
 pub const MAX_EARLY: usize = 8 * 1024;
-
-/// A record from the Linker to the tether, on the connection of a start.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FromLinker {
-    /// The first record of a connection.
-    Version { version: u32 },
-    /// Each descriptor of a `Start` has come.
-    Done,
-    /// The connection to the caller of an attached task comes with this record,
-    /// before the `Done`. `input` is what the Linker has read from it: the
-    /// first bytes of the frames of the caller.
-    Caller { input: Vec<u8> },
-}
-
-/// A record from the tether to the Linker.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ToLinker {
-    /// The tether is at its start, and asks for the caller.
-    Start,
-    /// The tether speaks `version`, and not the one that the Linker said.
-    Version { version: u32 },
-    /// The start failed, and the caller has each frame that the tether queued.
-    /// `said` is what those were: `Caller` in `caller`.
-    Failed { said: u8 },
-}
-
-impl FromLinker {
-    pub fn decode(bytes: &[u8]) -> Result<FromLinker, BadRecord> {
-        let mut r = Reader(bytes);
-        match r.u8()? {
-            1 => {
-                let version = r.u32()?;
-                r.end(FromLinker::Version { version })
-            }
-            4 => r.end(FromLinker::Done),
-            6 if r.0.len() <= MAX_EARLY => Ok(FromLinker::Caller {
-                input: r.0.to_vec(),
-            }),
-            _ => Err(BadRecord),
-        }
-    }
-}
-
-impl ToLinker {
-    pub fn encode(&self) -> Vec<u8> {
-        match self {
-            ToLinker::Start => vec![3],
-            ToLinker::Version { version } => [&[6][..], &version.to_be_bytes()].concat(),
-            ToLinker::Failed { said } => vec![7, *said],
-        }
-    }
-}
 
 /// The most bytes of a `CONNECT` of `sealab.olix0r.net/connect/v1`.
 pub const CONNECT_MOST: usize = 11454;

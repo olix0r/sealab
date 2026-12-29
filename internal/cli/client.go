@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,8 +20,8 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The transport of the command line: one request on one realm socket, as
-// docs/realm-contract.md, "Requests", defines it.
+// The transport of the command line: calls on the services of one realm
+// socket, by connect/v1 (docs/reference/connect.md).
 
 // containerSocket is where a client inside a container finds its realm.
 var containerSocket = "/run/sealab/sealab.sock"
@@ -113,77 +112,37 @@ func printAnswer(w io.Writer, answer []byte, indent bool) error {
 	return printRaw(w, answer)
 }
 
-// newClient returns the client of one request on socket, with a timeout for
-// the whole request when timeout is above 0. It follows no redirect: a realm's
-// socket never answers with one, and a redirect from a service would send the
-// client to a path of the service's choosing.
-func newClient(socket string, timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-			},
-			DisableKeepAlives: true,
-			// The client asks for no encoding, so that an answer reaches
-			// standard output as the service wrote it.
-			DisableCompression: true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
 type traceParentKey struct{}
 
-// withTraceParent returns ctx with the trace context that the environment
-// names in service.TraceEnv, for each request of the command. The variable is
-// the carrier of a trace context from a program to the program it starts, so
-// a command that a traced program runs makes its calls in that program's
-// trace. The Linker takes a header that is no trace context of version 00 as
-// none, so such a value is not sent.
+// withTraceParent returns ctx with the clients of connect/v1 of one command,
+// and with the trace context that the environment names in service.TraceEnv,
+// for each ask and request of it. The variable is the carrier of a trace
+// context from a program to the program it starts, so a command that a traced
+// program runs makes its calls in that program's trace. The Linker takes a
+// header that is no trace context of version 00 as none, so such a value is not
+// sent.
 func withTraceParent(ctx context.Context, getenv Getenv) context.Context {
 	v, _ := getenv(service.TraceEnv)
 	if _, ok := service.ParseTraceParent([]string{v}); !ok {
-		return ctx
+		v = ""
+	} else {
+		ctx = context.WithValue(ctx, traceParentKey{}, v)
 	}
-	return context.WithValue(ctx, traceParentKey{}, v)
+	return connectclient.With(ctx, v)
 }
 
-// withConnect returns ctx with the client of connect/v1 that the switch in the
-// environment turns on. ctx is one that withTraceParent made.
-func withConnect(ctx context.Context, getenv Getenv) context.Context {
-	if v, _ := getenv(connectclient.SwitchEnv); !connectclient.Enabled(v) {
-		return ctx
-	}
-	tp, _ := ctx.Value(traceParentKey{}).(string)
-	return connectclient.With(ctx, tp)
-}
-
-// clientFor is newClient, on a connection of connect/v1 to the service of each
-// request when ctx has the switch on.
+// clientFor returns the client of one request on socket, with a timeout for the
+// whole request when timeout is above 0.
 func clientFor(ctx context.Context, socket string, timeout time.Duration) *http.Client {
-	c := newClient(socket, timeout)
-	if connect := connectclient.From(ctx, socket); connect != nil {
-		c.Transport = connect
-	}
-	return c
+	return &http.Client{Timeout: timeout, Transport: connectclient.From(ctx, socket)}
 }
 
 // sendTraceParent sets the trace header of req from its context. Each place
-// that makes a request calls it; the transport cannot, because newRunClient
-// takes the transport of newClient as it is.
+// that makes a request calls it.
 func sendTraceParent(req *http.Request) {
 	if v, ok := req.Context().Value(traceParentKey{}).(string); ok {
 		req.Header.Set(service.TraceHeader, v)
 	}
-}
-
-// redirected returns the error of a redirect, or nil when resp is none.
-func redirected(socket string, resp *http.Response) error {
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return fmt.Errorf("the socket %s answered %d, a redirect, and the client follows none", socket, resp.StatusCode)
-	}
-	return nil
 }
 
 // doContext sends one request on the unix socket and returns the body of a
@@ -208,9 +167,6 @@ func doContext(ctx context.Context, timeout time.Duration, socket, method, path 
 		return nil, unreachable(socket, err)
 	}
 	defer resp.Body.Close()
-	if err := redirected(socket, resp); err != nil {
-		return nil, err
-	}
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return nil, err
@@ -282,9 +238,6 @@ func callStream(ctx context.Context, socket, path string, src *bodySource, stdou
 		return unreachable(socket, err)
 	}
 	defer resp.Body.Close()
-	if err := redirected(socket, resp); err != nil {
-		return err
-	}
 	answer := io.Reader(resp.Body)
 	if resp.StatusCode == http.StatusOK && head != nil {
 		head(resp)

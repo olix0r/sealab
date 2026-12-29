@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -27,10 +26,10 @@ func describedAs(name string, endpoints ...string) string {
 // An endpoint in another format has a name and a description and no schema
 // and no examples, and GET / passes it with exactly those two members.
 func TestGETRootPassesAnEndpointWithoutSchemas(t *testing.T) {
-	r := rootOf(t, Services{readService: describing(readService, describedAs(readService, formatEndpoint, typedEndpoint))}, nil)
+	r := rootOf(t, map[string]http.Handler{serviceA: describing(serviceA, describedAs(serviceA, formatEndpoint, typedEndpoint))}, nil)
 	var endpoints []map[string]json.RawMessage
-	if err := json.Unmarshal(r.entry(t, readService)["endpoints"], &endpoints); err != nil || len(endpoints) != 2 {
-		t.Fatalf("endpoints %s: %v", r.entry(t, readService)["endpoints"], err)
+	if err := json.Unmarshal(r.entry(t, serviceA)["endpoints"], &endpoints); err != nil || len(endpoints) != 2 {
+		t.Fatalf("endpoints %s: %v", r.entry(t, serviceA)["endpoints"], err)
 	}
 	if got := slices.Sorted(maps.Keys(endpoints[0])); !slices.Equal(got, []string{"description", "name"}) {
 		t.Fatalf("the endpoint without schemas has the members %v", got)
@@ -60,7 +59,7 @@ func TestGETRootRefusesAnEndpointWithOneSchema(t *testing.T) {
 		"schemas, null examples": `{"name":"E","description":"d","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := rootOf(t, Services{readService: describing(readService, describedAs(readService, ep))}, nil)
+			r := rootOf(t, map[string]http.Handler{readService: describing(readService, describedAs(readService, ep))}, nil)
 			r.wantUnavailable(t, readService)
 		})
 	}
@@ -73,43 +72,9 @@ func TestGETRootRefusesAServiceWithoutProse(t *testing.T) {
 		"a null description": `{"service":"` + readService + `","description":null,"endpoints":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := rootOf(t, Services{readService: describing(readService, body)}, nil)
+			r := rootOf(t, map[string]http.Handler{readService: describing(readService, body)}, nil)
 			r.wantUnavailable(t, readService)
 		})
-	}
-}
-
-// A worker of GET / holds its place until it ends, also after the answer: a
-// description handler that never ends takes a place for good, and the
-// realm then answers GET / with unavailable and starts no other worker.
-func TestAWorkerOfGETRootHoldsItsPlaceUntilItEnds(t *testing.T) {
-	var now, started atomic.Int32
-	release := make(chan struct{})
-	stuck := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		started.Add(1)
-		now.Add(1)
-		defer now.Add(-1)
-		// It ignores the request's context.
-		<-release
-	})
-	defer close(release)
-	realm, err := NewRealm("demo", demoPath, Services{readService: stuck}, []string{readService}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	realm.describeTimeout = 100 * time.Millisecond
-	c := socketCaller(serveRealm(t, realm))
-	for i := range 3 * maxDescribing {
-		a := mustCall(t, c, "GET", "/", "")
-		if i >= maxDescribing && a.status != http.StatusServiceUnavailable {
-			t.Fatalf("GET / number %d answers %d with every place held", i+1, a.status)
-		}
-	}
-	if n := now.Load(); n > maxDescribing {
-		t.Fatalf("%d workers of GET / run at once, want at most %d", n, maxDescribing)
-	}
-	if n := started.Load(); n != maxDescribing {
-		t.Fatalf("%d workers started, want %d", n, maxDescribing)
 	}
 }
 
@@ -222,7 +187,8 @@ func TestTheLinkerHidesTheNameOfAServiceOfTheHostOnlyInWhatItWrites(t *testing.T
 // description says the same.
 func TestADescriptionOfAServiceWhoseProgramDoesNotAnswerSaysSo(t *testing.T) {
 	h := testTable()
-	h.put("team.down", Upstream(filepath.Join(t.TempDir(), "absent.sock")))
+	h.put("team.down", http.NotFoundHandler())
+	h.delivery("team.down", filepath.Join(t.TempDir(), "absent.sock"))
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = h })
 	root := rootCaller(l)
 	want := "the program that serves team.down does not answer"

@@ -25,7 +25,7 @@ func callsRealm(t *testing.T, maxCalls int) (socket string, bound *boundListener
 		}
 		io.WriteString(w, "done")
 	}))
-	socket, bound, log = boundRealmWith(t, upstream, 256, stillTimeout, func(l *boundListener) { l.maxCalls = maxCalls })
+	socket, bound, log = boundRealmWith(t, Upstream(upstream), 256, stillTimeout, func(l *boundListener) { l.maxCalls = maxCalls })
 	return socket, bound, log, arrived, release
 }
 

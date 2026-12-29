@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -52,18 +51,7 @@ func (h *Helper) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("the URL sealab::%s does not name a service: it is sealab::NAME, where NAME is a path that this realm holds, such as sealab::git or sealab::git/NAME", h.Name)
 	}
 	h.Name = name
-	h.client = &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", h.Socket)
-			},
-			DisableCompression: true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	if connectclient.Enabled(lastOf(h.Env, connectclient.SwitchEnv)) {
-		h.client.Transport = connectclient.New(h.Socket, lastOf(h.Env, service.TraceEnv))
-	}
+	h.client = &http.Client{Transport: connectclient.New(h.Socket, lastOf(h.Env, service.TraceEnv))}
 	h.leases = map[string]string{}
 	br := bufio.NewReader(in)
 	bw := bufio.NewWriter(out)

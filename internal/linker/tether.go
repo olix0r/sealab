@@ -22,7 +22,7 @@ import (
 // maxRules bounds the rules of the tethers of a realm.
 const maxRules = runner.MaxRules
 
-// tetherEntry is a tether in GET / and in Show.
+// tetherEntry is a tether in List of /sys/service and in Show.
 type tetherEntry struct {
 	Name  string `json:"name" jsonschema:"The realm's path for the tether, such as /llm."`
 	Text  string `json:"text" jsonschema:"The rules of the tether, as the root states them, with \"; \" between two."`

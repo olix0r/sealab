@@ -150,7 +150,7 @@ type nameOut struct {
 	To       string `json:"to,omitempty"`
 	Source   string `json:"source,omitempty"`
 	Given    string `json:"given,omitempty"`
-	// Server marks a name that a task serves, as GET / does. Show does not
+	// Server marks a name that a task serves, as the list of the realm does. Show does not
 	// give it.
 	Server bool `json:"server,omitempty"`
 }
@@ -507,7 +507,7 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 		held = r.names()
 	}
 	// A source at, below or above a path of the holder can be one that it
-	// holds. A bind with no server yet is in no GET /, so Show gives the
+	// holds. A bind with no server yet is in no list of the realm, so Show gives the
 	// caller's own binds.
 	may := reach(held)
 	var missing []string
@@ -831,7 +831,7 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 	}
 	return answer, func(w io.Writer) error {
 		// A name whose service does not answer: the caller's own name that it
-		// leads to has an error in the caller's GET /, or is gone from it.
+		// leads to has an error in the list of the caller's realm, or is gone from it.
 		down := map[string]string{}
 		if r, err := c.here(); err == nil {
 			for _, n := range out.Services {
@@ -844,7 +844,7 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 					down[n.Name] = notAnswering
 				case e != nil || n.Protocol != "":
 				case slices.ContainsFunc(r.names(), func(name string) bool { return isBelow(n.To, name) }):
-					// A path below a set or a server is in no GET /. A path
+					// A path below a set or a server is in no list. A path
 					// that is wrongly spelled gives no description, and the
 					// cell names it.
 					own := ""
@@ -866,11 +866,10 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 	}, nil
 }
 
-// showOwn shows the realm that the caller is in, from GET /, which needs
-// neither of the system's services. With --json it prints the object of
+// showOwn shows the realm that the caller is in, from List of /sys/service. With --json it prints the object of
 // /sys/realm/Show with no realm, and the command adds `server`, true, to the
 // entry of each name that a task serves; Show does not give it. On the host it
-// shows the root, as Show gives it: GET / does not say what a name of the root
+// shows the root, as Show gives it: the list does not say what a name of the root
 // leads to.
 func (c *client) showOwn() error {
 	r, err := c.here()

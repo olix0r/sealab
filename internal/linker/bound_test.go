@@ -43,6 +43,25 @@ func (c *keptConn) call(t *testing.T, path string) (*http.Response, []byte) {
 	return resp, body
 }
 
+// ask asks on c for a service of the Linker's own, which holds the connection in the
+// Linker, and reads the answer.
+func (c *keptConn) ask(t *testing.T) (*http.Response, []byte) {
+	t.Helper()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(c, askHead("/"+ServicePath)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(c.br, &http.Request{Method: "GET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, body
+}
+
 func dialKept(t *testing.T, socket string) *keptConn {
 	t.Helper()
 	conn, err := net.Dial("unix", socket)
@@ -53,22 +72,21 @@ func dialKept(t *testing.T, socket string) *keptConn {
 	return &keptConn{conn, bufio.NewReader(conn)}
 }
 
-// wantBound opens max connections to socket, each of which is answered and
-// stays open, and checks that one more gets unavailable and is closed. It
+// wantBound opens max connections to socket, each of which is switched to a
+// service of the Linker's own and stays open, and checks that one more gets unavailable and is closed. It
 // returns the open connections.
 func wantBound(t *testing.T, socket string, max int) []*keptConn {
 	t.Helper()
-	path := "/" + serviceA
 	var open []*keptConn
 	for i := range max {
 		c := dialKept(t, socket)
-		if resp, body := c.call(t, path); resp.StatusCode != http.StatusOK {
+		if resp, body := c.ask(t); resp.StatusCode != http.StatusSwitchingProtocols {
 			t.Fatalf("connection %d under the bound: %d %s", i+1, resp.StatusCode, body)
 		}
 		open = append(open, c)
 	}
 	over := dialKept(t, socket)
-	resp, body := over.call(t, path)
+	resp, body := over.ask(t)
 	var e service.Error
 	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != "application/json" ||
 		json.Unmarshal(body, &e) != nil || e.Code != service.Unavailable || e.Message == "" {
@@ -85,7 +103,7 @@ func wantBound(t *testing.T, socket string, max int) []*keptConn {
 // that a closed connection frees serves a new one.
 func TestEachRealmSocketBoundsItsOwnConnections(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.MaxConnections = 3 })
-	a := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
+	a := startTask(t, rootCaller(l), `["`+serviceA+`","/`+ServicePath+`"]`)
 	b := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
 
 	open := wantBound(t, socketOf(dir, a), 3)

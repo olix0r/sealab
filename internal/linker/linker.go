@@ -183,9 +183,10 @@ func noTask(ref string) error {
 // and at each call, and keeps no answer: a service that the operator starts,
 // stops or removes is seen at the next request.
 //
-// Only the listing of the host's socket, GET / and Names with no id, and a
+// Only the listing of the host's socket, List of /sys/service and Names with no
+// id, and a
 // Bind of the root, which answers with that listing, read Names. Every other
-// request asks Lookup by name, so a listing that fails fails nothing else.
+// request asks Has by name, so a listing that fails fails nothing else.
 //
 // The Linker serves a name of the host only when host.ValidName takes it,
 // whatever an implementation answers. The root holds
@@ -202,9 +203,8 @@ type HostServices interface {
 	// whole and lacks a service tells the caller that the host has no such
 	// service, and a call by name would still reach it.
 	Names() ([]string, error)
-	// Lookup returns the handler of the service called name, or nil when
-	// the host has no service of that name now.
-	Lookup(name string) http.Handler
+	// Has reports whether the host has a service called name now.
+	Has(name string) bool
 	// Delivery connects to the SOCK_SEQPACKET socket of the service called
 	// name, for a delivery of sealab.olix0r.net/connect/v1.
 	Delivery(ctx context.Context, name string) (net.Conn, error)
@@ -231,12 +231,7 @@ func (h *hostDir) Names() ([]string, error) {
 	return names, nil
 }
 
-func (h *hostDir) Lookup(name string) http.Handler {
-	if !h.d.Has(name) {
-		return nil
-	}
-	return UpstreamDial(func(ctx context.Context) (net.Conn, error) { return h.d.Dial(ctx, name) })
-}
+func (h *hostDir) Has(name string) bool { return h.d.Has(name) }
 
 func (h *hostDir) Delivery(ctx context.Context, name string) (net.Conn, error) {
 	return h.d.DialPacket(ctx, name)
@@ -253,10 +248,9 @@ type Config struct {
 	// RealmDir is the parent of every realm directory. It is an absolute
 	// path to a directory that exists.
 	RealmDir string
-	// SocketDir is the directory of the root's socket. Run makes the socket
-	// of each attached task in the directory callers below it, which no task
-	// mounts. It is an absolute path that is the same on the host, where the
-	// task's sealab-tether connects, and here.
+	// SocketDir is the directory of the root's socket. New removes from it the
+	// directories of the sockets that an earlier Linker made for calls. It is an
+	// absolute path.
 	SocketDir string
 	// StateDir holds one record for each realm and each task, from which
 	// New rebuilds what a Linker before it served. It is an absolute path
@@ -288,10 +282,6 @@ type Config struct {
 	retryFirst   time.Duration
 	retryMax     time.Duration
 	stillTimeout time.Duration
-	// aliveEvery replaces the constant of that name when it is not zero, and
-	// cutWait replaces endAfterCut.
-	aliveEvery time.Duration
-	cutWait    time.Duration
 	// noWatch keeps the Linker from watching the Runner, so that a test
 	// ends tasks with reconcile alone. waitHold and watchPause replace
 	// the constants of those names when they are not zero.
@@ -331,19 +321,15 @@ type Config struct {
 type Linker struct {
 	// host is what the Linker asks of the host's services, at each request.
 	host HostServices
-	// spans sends the Linker's span of each call to the telemetry service
+	// spans sends the Linker's spans to the telemetry service
 	// of the host, when the host has one.
 	spans  *spanSender
 	read   http.Handler
 	runner RunnerClient
 	dir    string
-	// callers is the directory of the sockets of the attached tasks, and
-	// aliveEvery the time after which a quiet Run gets an alive frame.
-	callers    string
-	aliveEvery time.Duration
-	// cutWait is the time for the Runner to give the end of a task whose
-	// connection was cut.
-	cutWait time.Duration
+	// drains counts the connections of the host's socket on which calls of the
+	// system's services end after the stop of the socket: see Listener.
+	drains sync.WaitGroup
 	// deliverWait bounds the wait for the answer of a server to a delivery.
 	deliverWait time.Duration
 	// state is the directory of the records.
@@ -423,19 +409,12 @@ type Linker struct {
 	cascadeCtx    context.Context
 	cancelCascade context.CancelFunc
 	cascade       sync.WaitGroup
-	// probe counts the goroutine of checkTelemetryCalls, which Close ends
-	// with the watch. It is not in cascade: it lasts as long as the host has
-	// no read service that answers.
-	probe sync.WaitGroup
 
 	mu     sync.Mutex
 	closed bool
 	// resolve is paths.Resolve, which says where a call goes down. A test sets
 	// another, to see that the Linker goes where the answer says.
 	resolve func(*paths.Realm, []string, paths.Path) paths.Answer
-	// serveCalls counts the open calls into each served name. Its own lock
-	// guards it, so that the end of a call never waits for mu.
-	serveCalls serveCalls
 	// describeTimeout replaces the constant of that name for each realm made
 	// from now on, when it is not zero. Tests set it.
 	describeTimeout time.Duration
@@ -737,16 +716,12 @@ func New(cfg Config) (*Linker, error) {
 	if !filepath.IsAbs(cfg.SocketDir) {
 		return nil, fmt.Errorf("linker: the socket directory %q is not an absolute path", cfg.SocketDir)
 	}
-	callers := filepath.Join(cfg.SocketDir, callersDir)
-	if n := len(filepath.Join(callers, strings.Repeat("0", idLength))); n > maxSocketPath {
-		return nil, fmt.Errorf("linker: the socket directory %s is too long: a socket path of an attached task would be %d bytes, and a unix socket binds at %d bytes at most", cfg.SocketDir, n, maxSocketPath)
-	}
-	// v0.1.0-rc.4 kept the control sockets of the calls of tasks there.
-	if err := os.RemoveAll(filepath.Join(cfg.SocketDir, "calls")); err != nil {
-		return nil, fmt.Errorf("linker: %w", err)
-	}
-	if err := os.MkdirAll(callers, 0o700); err != nil {
-		return nil, fmt.Errorf("linker: the directory of the sockets of the attached tasks: %w", err)
+	// Earlier versions kept the control sockets of the calls of tasks in calls, and
+	// the sockets of attached tasks in callers.
+	for _, d := range []string{"calls", "callers"} {
+		if err := os.RemoveAll(filepath.Join(cfg.SocketDir, d)); err != nil {
+			return nil, fmt.Errorf("linker: %w", err)
+		}
 	}
 	state, err := stateDir(cfg.StateDir, dir)
 	if err != nil {
@@ -758,7 +733,6 @@ func New(cfg Config) (*Linker, error) {
 		resolve:   paths.Resolve,
 		runner:    cfg.Runner,
 		dir:       dir,
-		callers:   callers,
 		state:     state,
 		log:       log,
 		realms:    map[string]*child{},
@@ -783,8 +757,6 @@ func New(cfg Config) (*Linker, error) {
 		deliverWait:  deliverTimeout,
 		maxOwned:     above0(cfg.maxOwned, maxOwnedVolumes),
 		still:        above0(cfg.stillTimeout, stillTimeout),
-		aliveEvery:   above0(cfg.aliveEvery, aliveEvery),
-		cutWait:      above0(cfg.cutWait, endAfterCut),
 		waitHold:     above0(cfg.waitHold, waitHold),
 		watchPause:   above0(cfg.watchPause, watchPause),
 	}
@@ -832,7 +804,6 @@ func New(cfg Config) (*Linker, error) {
 		go l.watch(ctx)
 	}
 	l.superviseDaemons()
-	l.probe.Go(func() { l.checkTelemetryCalls(ctx) })
 	return l, nil
 }
 
@@ -851,8 +822,8 @@ func above0[T int | time.Duration](n, otherwise T) T {
 // noHost is a host with no service.
 type noHost struct{}
 
-func (noHost) Names() ([]string, error)   { return nil, nil }
-func (noHost) Lookup(string) http.Handler { return nil }
+func (noHost) Names() ([]string, error) { return nil, nil }
+func (noHost) Has(string) bool          { return false }
 func (noHost) Delivery(context.Context, string) (net.Conn, error) {
 	return nil, errors.New("there is no host")
 }
@@ -868,20 +839,9 @@ func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(n
 // reaches only the paths that it holds. It never reaches a service of the
 // Runner, which only the Linker calls.
 type realmTable struct {
-	l   *Linker
+	l *Linker
+	// own serves the calls of the system's services: see Realm.ownCall.
 	own http.Handler
-	// from is the realm that the calls through the table are from, or nil for
-	// the root and a task below the root. It counts a call into a served
-	// name; see serverCall. The bound walks its parent pointers, which stay
-	// when the realm leaves l.realms.
-	from *child
-}
-
-// server returns the handler of a call into the server that token leads to,
-// from the realm of the table, or nil.
-func (t *realmTable) server(token string) http.Handler {
-	t.l.noteHidden(token)
-	return t.l.serverCall(token, t.from)
 }
 
 // noteHidden logs that the host has a service of a name that the root binds,
@@ -946,22 +906,19 @@ func (l *Linker) hostKeys() ([]string, error) {
 // hostHas reports whether the host has a service of the name now. A set of
 // the system's is no service of the host.
 func (l *Linker) hostHas(name string) bool {
-	return !systemSet(name) && host.ValidName(name) && l.host.Lookup(name) != nil
+	return !systemSet(name) && host.ValidName(name) && l.host.Has(name)
 }
 
-// lookup returns the handler of name, which is the name of a service of the
-// table, as outside gives it, or a token. A token leads to a server, or to
-// nothing now.
-func (t *realmTable) lookup(name string) http.Handler {
+// lookup returns where name leads, or nil when nothing serves it now. name is the
+// name of a service of the host or of the system, as outside gives it.
+func (t *realmTable) lookup(name string) *destination {
 	switch {
-	case isToken(name):
-		return t.server(name)
 	case systemName(name):
-		return t.own
-	case systemSet(name), !host.ValidName(name):
+		return &destination{system: true, name: name, realm: service.RootPath()}
+	case !t.l.hostHas(name):
 		return nil
 	}
-	return t.l.host.Lookup(name)
+	return &destination{name: name, realm: service.RootPath(), dial: func(ctx context.Context) (net.Conn, error) { return t.l.host.Delivery(ctx, name) }}
 }
 
 // Listener returns ln with the bound on connections and the stillness of
@@ -969,9 +926,12 @@ func (t *realmTable) lookup(name string) http.Handler {
 // root realm's socket. Every other realm's socket has its own, from the same
 // figures. The root's socket is bound as any other: an operator's script
 // that opens connections in a loop is held as a realm's is. Its calls have no
-// bound on their rate.
+// bound on their rate. When it closes, the calls of the system's services on it
+// have drainGrace to end, and Close waits for them.
 func (l *Linker) Listener(ln net.Listener) net.Listener {
-	return l.bound(RootRealm, nil)(ln)
+	b := l.bound(RootRealm, nil)(ln).(*boundListener)
+	b.drains = &l.drains
+	return b
 }
 
 // bound returns the function that adds the bound on connections and the
@@ -997,6 +957,7 @@ func (l *Linker) bound(name string, t *turns) func(net.Listener) net.Listener {
 // cancels their calls and waits for them to return. Each of them is recorded,
 // so the next Linker tries it again.
 func (l *Linker) Close() error {
+	l.drains.Wait()
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -1009,7 +970,6 @@ func (l *Linker) Close() error {
 
 	l.stopWatch()
 	<-l.watched
-	l.probe.Wait()
 	l.cancelCascade()
 	l.cascade.Wait()
 	for _, c := range all {
@@ -1306,11 +1266,6 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 		held.hostHas = func(name string) bool { return systemSet(name) || l.hostHas(name) }
 	}
 	t := &realmTable{l: l}
-	if self != nil {
-		if r := self.inRealm(); r != nil {
-			t.from = r
-		}
-	}
 	realm, err := newRealmHeld(name, path, t, held, self == nil, l.log)
 	if err != nil {
 		return nil, err
@@ -1339,7 +1294,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	realm.closing = l.cascadeCtx.Done()
 	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self), l.versionService(), l.servicesService(realm))
 	t.own = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A description is whole during the restore, and GET / reads it.
+		// A description is whole during the restore, and a listing reads it.
 		if r.Method != http.MethodGet && l.isRestoring() {
 			service.WriteError(w, errStopping)
 			return

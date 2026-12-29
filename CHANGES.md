@@ -10,6 +10,40 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: each call goes on a connection of `connect/v1`, and the Linker relays none
+
+### New
+
+Changed: a client asks the Linker for a name on `/run/sealab/sealab.sock`, and the Linker hands the connection to the server of the name (`docs/reference/connect.md`).
+The bytes of each call to a server pass no Linker, so a restart of the Linker ends no such connection.
+The Linker logs a line `connection` for each ask, and the server records each call, with its tokens, in a span of its own.
+A server of the host is in no realm and sends no span, so the views and `Usage` count no tokens of a model that a unit of the host serves.
+The telemetry service keeps the records of 65,536 connections, and a call on a connection whose record has gone counts for no caller.
+The server bounds its connections, and the Linker bounds no calls into one served name.
+`/sys/service` lists and describes what a realm holds, and a realm holds it only when its maker binds it.
+
+### Do
+
+1. Install the Linker, the Runner, `sealab-tether` and the telemetry service of this version together, with `sealab host install`, and restart them.
+   The command refuses while a task of `sealab task run` of an earlier version runs.
+2. Build again, against this version, each image that holds `sealab` or the module `sealab` for Python, and each server that sealab does not ship.
+3. Bind `/sys/service` in each realm whose tasks list what they hold, such as with `sealab service list`, `sealab realm show` or `sealab realm apply`: `sealab realm bind REALM --bind /sys/service`.
+4. Stop each task and daemon, and start it again.
+5. Where a bridge joins two hosts, update both: put `--serve` in the place of `--listen`, and bind each service in the lending realm without the name of the peer in front: `--bind /cider=/system/cider`, where it was `--bind /apple/cider=/system/cider` for a peer that calls it `apple`.
+
+Until then, an earlier client gets `invalid_argument` for each request on `sealab.sock`, the callers of an earlier server get `unavailable`, and a bridge does not work while one of its two hosts has an earlier version.
+
+### Stop using
+
+`GET /` and the paths `/NAME/ENDPOINT` on `sealab.sock`, `GET /@REALM:PATH` of the host, the headers `Sealab-Realm`, `Sealab-Attach` and `Sealab-Duplex`, the trailer `Sealab-Facts`, the variables `SEALAB_TETHER_CALLER` and `SEALAB_TETHER_LINKER`, and the flag `--listen` of `sealab-bridge`.
+In package `service`, `Switching`, `Switch`, `Service.Attach`, `FactsTrailer`, `ReadFacts` and `SendFacts`.
+
+### Going back
+
+Install the earlier version of the Linker, the Runner, `sealab-tether` and the telemetry service, and restart them.
+Build again the images and the servers of that version, and stop and start each task and daemon.
+Take back both hosts that a bridge joins, with the flags and the binds of that version.
+
 ## 2026-12-29: a `tls` rule to a name takes a hello with ECH
 
 ### New

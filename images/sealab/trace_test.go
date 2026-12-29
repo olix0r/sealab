@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -36,26 +35,14 @@ func runTraced(t *testing.T, env []string, receiver bool, program string) traced
 	if err != nil {
 		t.Skip("python3 is missing")
 	}
-	dir, err := os.MkdirTemp("", "sl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
 	var mu sync.Mutex
 	var got traced
-	socket := filepath.Join(dir, "s.sock")
-	l, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	socket := startLinker(t, &linker{handler: func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		got.headers = append(got.headers, r.Header.Values("Traceparent"))
 		mu.Unlock()
 		io.WriteString(w, "{}")
-	})}
-	go srv.Serve(l)
-	defer srv.Close()
+	}}).socket
 	otlp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		raw, _ := io.ReadAll(r.Body)

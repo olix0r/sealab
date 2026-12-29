@@ -141,7 +141,7 @@ func emptyBlog(t *testing.T) (*testHost, string) {
 
 func blogRealm(t *testing.T, h *testHost, name string) {
 	t.Helper()
-	h.must(t, "realm", "new", name, "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
+	h.must(t, "realm", "new", name, "--bind", "sealab.realm", "--bind", "/sys/service", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
 		"--bind", "sealab.telemetry.write", "--image", "base", "--image", "runs")
 }
 
@@ -398,7 +398,7 @@ daemon search/more: not stated
 func TestApplyChangesNothingWhenASourceIsMissing(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "bare", "--bind", "sealab.realm", "--image", "runs")
+	h.must(t, "realm", "new", "bare", "--bind", "/sys/service", "--bind", "sealab.realm", "--image", "runs")
 	w := front(t, h, h.task(t, "bare"), "")
 	const text = `{` + protocolOf + `,"volumes":["code"],"bind":{"find":"search/find"},"realms":{
   "a":{"images":{"base":"runs"}},
@@ -426,7 +426,7 @@ func TestApplyOfANameTwoLevelsDown(t *testing.T) {
 	w := front(t, h, id, "")
 	const upper = `{` + protocolOf + `,"bind":{"api":"search/store/api"},"realms":{
   "front":{"bind":["api"]},
-  "search":{"bind":["sealab.realm","sealab.task"],"images":{"base":"base"}}}}`
+  "search":{"bind":["/sys/service","sealab.realm","sealab.task"],"images":{"base":"base"}}}}`
 	w.wantApply(t, "the first apply", upper, 3, `realm front: made
 realm search: made
 inward /api: missing: text "./search/store/api", realm -
@@ -446,7 +446,7 @@ bind front /api: missing: text "/api", realm -
 func TestApplyOfAPrintedTextMakesTheSameInside(t *testing.T) {
 	t.Parallel()
 	h, _ := applyHost(t)
-	h.must(t, "realm", "new", "copy", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
+	h.must(t, "realm", "new", "copy", "--bind", "/sys/service", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
 		"--image", "runs", "--network", "inet", "--device", "gpu", "--volume", "team.code:code", "--volume", "team.docs:docs:ro")
 	w := front(t, h, h.task(t, "copy"), "")
 	code, _, errb := w.apply(printedInside)

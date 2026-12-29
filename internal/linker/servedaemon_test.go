@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,18 +40,14 @@ func jsonOf(v any) string {
 func bindAt(t *testing.T, dir, name, answer string) {
 	t.Helper()
 	p := filepath.Join(dir, name+".sock")
-	ln, err := net.Listen("unix", p)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The socket stays when the server closes, as that of a task does.
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln := listenPacket(t, p)
+	ln.SetUnlinkOnClose(false)
 	if err := os.Chmod(p, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, answer) })}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	go packetServer(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, answer) }), nil)
+	t.Cleanup(func() { ln.Close() })
 }
 
 // serveOf is the directory serve of the task.
@@ -273,7 +268,7 @@ func TestACallWithNoSocketToReachAnswersUnavailable(t *testing.T) {
 	bindAt(t, d.serveOf(first), "inbox", "first")
 	d.end(first, runner.StateExited, nil)
 	d.clk.waitWaits(t, 1)
-	unreached("between two runs", "the service cannot be reached")
+	unreached("between two runs", goneServer)
 	entered, release := make(chan string, 1), make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
 	// A test that fails holds no start: the Linker's Close waits for it.
@@ -287,7 +282,7 @@ func TestACallWithNoSocketToReachAnswersUnavailable(t *testing.T) {
 	d.fr.mu.Unlock()
 	d.clk.advance(time.Second)
 	second := <-entered
-	unreached("during the start", "the service cannot be reached")
+	unreached("during the start", "the server does not answer")
 	bindAt(t, d.serveOf(second), "inbox", "second")
 	wantAnswer(t, call(), "second")
 	free()
@@ -332,7 +327,7 @@ func TestACallWhileTheTaskOfTheDaemonStopsAnswersUnavailable(t *testing.T) {
 	<-entered
 	a := call()
 	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
-	wantMessage(t, a, "the service cannot be reached")
+	wantMessage(t, a, "the server does not answer")
 	free()
 	if err := <-stopped; err != nil {
 		t.Fatal(err)

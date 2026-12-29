@@ -2,7 +2,6 @@ package linker
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -85,6 +84,9 @@ func (s sent) names() []string {
 	var out []string
 	for _, sp := range s.spans {
 		name, _ := sp["name"].(string)
+		if name == "sealab.connection" {
+			name = attr(sp, "sealab.service") + " connection"
+		}
 		out = append(out, name)
 	}
 	return out
@@ -169,6 +171,16 @@ func telemetryStandInLogs(got, logs chan<- sent, status int) http.Handler {
 // next waits for the next export.
 func next(t *testing.T, got <-chan sent) sent {
 	t.Helper()
+	for {
+		if s := nextOfAny(t, got).calls(); len(s.spans) > 0 {
+			return s
+		}
+	}
+}
+
+// nextOfAny returns the next export, with the asks of the names below /sys too.
+func nextOfAny(t *testing.T, got <-chan sent) sent {
+	t.Helper()
 	select {
 	case s := <-got:
 		return s
@@ -178,20 +190,34 @@ func next(t *testing.T, got <-chan sent) sent {
 	}
 }
 
+// calls returns s without the spans of the asks of the names below /sys, which the
+// Linker serves itself.
+func (s sent) calls() sent {
+	s.spans = slices.DeleteFunc(slices.Clone(s.spans), func(sp map[string]any) bool {
+		return sp["name"] == "sealab.connection" && strings.HasPrefix(attr(sp, "sealab.service"), "sys/")
+	})
+	return s
+}
+
 // none checks that no export comes.
 func none(t *testing.T, got <-chan sent) {
 	t.Helper()
-	select {
-	case s := <-got:
-		t.Fatalf("the telemetry service got the spans %v of %s, want none", s.names(), s.path)
-	case <-time.After(150 * time.Millisecond):
+	for end := time.After(150 * time.Millisecond); ; {
+		select {
+		case s := <-got:
+			if s = s.calls(); len(s.spans) > 0 {
+				t.Fatalf("the telemetry service got the spans %v of %s, want none", s.names(), s.path)
+			}
+		case <-end:
+			return
+		}
 	}
 }
 
-// The Linker sends a span of a call to the telemetry service of the host. The
-// span has the ids of the line of the call, the path of the caller is the
+// The Linker sends a span of an ask to the telemetry service of the host. The
+// span has the ids of the line of the ask, the path of the caller is the
 // path of the export, and the Linker states that the system speaks.
-func TestTheLinkerSendsASpanOfACall(t *testing.T) {
+func TestTheLinkerSendsASpanOfAnAsk(t *testing.T) {
 	got := make(chan sent, 16)
 	log := &syncBuffer{}
 	fr := newFakeRunner()
@@ -219,15 +245,18 @@ func TestTheLinkerSendsASpanOfACall(t *testing.T) {
 	}
 	sp := call.spans[0]
 	var line map[string]any
-	for _, l := range callMaps(t, log, 3) {
-		if l["endpoint"] == "Echo" {
-			line = l
+	waitFor(t, func() bool {
+		for _, l := range logLines(t, log, "connection") {
+			if l["service"] == serviceA {
+				line = l
+			}
 		}
-	}
+		return line != nil
+	})
 	for name, want := range map[string]any{
 		"traceId": line["trace_id"],
 		"spanId":  line["span_id"],
-		"name":    serviceA + "/Echo",
+		"name":    "sealab.connection",
 	} {
 		if sp[name] != want {
 			t.Errorf("the span has %s %v, want %v: %v", name, sp[name], want, sp)
@@ -241,10 +270,7 @@ func TestTheLinkerSendsASpanOfACall(t *testing.T) {
 	if _, has := sp["status"]; has {
 		t.Errorf("the span of a call that the service answered has a status: %v", sp)
 	}
-	for key, want := range map[string]string{"sealab.service": serviceA, "sealab.host_service": serviceA, "sealab.endpoint": "Echo", "http.response.status_code": "200",
-		"sealab.bytes_up":   fmt.Sprint(line["bytes_up"]),
-		"sealab.bytes_down": fmt.Sprint(line["bytes_down"]),
-	} {
+	for key, want := range map[string]string{"sealab.service": serviceA, "sealab.host_service": serviceA, "http.response.status_code": "101"} {
 		if got := attr(sp, key); got != want {
 			t.Errorf("the span has %s %q, want %q", key, got, want)
 		}
@@ -255,51 +281,33 @@ func TestTheLinkerSendsASpanOfACall(t *testing.T) {
 		t.Errorf("the span is from %q to %q, want two instants in nanoseconds", start, end)
 	}
 	// A call with a trace context is below the caller's span.
-	exchange(t, socketOf(dir, id), "POST /"+serviceA+"/Echo HTTP/1.1\r\nHost: sealab\r\ntraceparent: 00-"+clientTrace+"-"+clientSpan+"-01\r\nContent-Length: 2\r\n\r\n{}", 1, "POST")
+	askLines(t, socketOf(dir, id), "/"+serviceA, "Echo", "traceparent: 00-"+clientTrace+"-"+clientSpan+"-01\r\n", "", `{}`)
 	if sp := next(t, got).spans[0]; sp["traceId"] != clientTrace || sp["parentSpanId"] != clientSpan {
 		t.Errorf("the span of a call below a span is %v, want the caller's trace and span above it", sp)
 	}
 }
 
-// A read of the system's own services makes no span, and a call of the
-// telemetry service makes none. A call that names no endpoint, and one that
-// the realm does not hold, make none. A call of a held name whose service
-// fails makes a span that says so.
+// A read of the system's own services makes no span of the call, and what List and
+// Describe read of a server makes no span of an ask.
 func TestWhichCallsMakeASpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
-		c.Services.(*fakeHost).put("test.Fails", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			writeError(w, http.StatusBadGateway, "unavailable", "the provider is down")
-		}))
 	})
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+RealmService+`","`+TaskService+`","`+VolumeService+`","`+serviceA+`","test.Fails","`+host.TelemetryWriteName+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+RealmService+`","`+TaskService+`","`+VolumeService+`","/`+ServicePath+`","`+serviceA+`"]`)))
 	next(t, got)
-	for _, call := range [][2]string{
-		{"POST", "/" + RealmService + "/List"},
-		{"POST", "/" + TaskService + "/List"},
-		{"POST", "/" + VolumeService + "/List"},
-		{"GET", "/"},
-		{"GET", "/" + serviceA},
-		{"POST", "/test.Absent/Echo"},
-		{"POST", "/" + host.TelemetryWriteName + "/Logs"},
+	for _, call := range []struct{ path, body string }{
+		{"/" + RealmService + "/List", `{}`},
+		{"/" + TaskService + "/List", `{}`},
+		{"/" + VolumeService + "/List", `{}`},
+		{"/" + ServicePath + "/List", `{}`},
+		{"/" + ServicePath + "/Describe", `{"service":"/` + serviceA + `"}`},
 	} {
-		// The refusal of a name that the realm does not hold is the one
-		// answer here that is not 200.
-		if a := mustCall(t, task, call[0], call[1], `{}`); (a.status != http.StatusOK) != (call[1] == "/test.Absent/Echo") {
-			t.Fatalf("%s %s answers %d %s", call[0], call[1], a.status, a.body)
+		if a := mustCall(t, task, "POST", call.path, call.body); a.status != http.StatusOK {
+			t.Fatalf("%s answers %d %s", call.path, a.status, a.body)
 		}
 	}
 	none(t, got)
-	mustCall(t, task, "POST", "/test.Fails/Call", `{}`)
-	failed := next(t, got)
-	if !slices.Equal(failed.names(), []string{"test.Fails/Call"}) {
-		t.Fatalf("the spans are %v, want the one of the call that failed", failed.names())
-	}
-	status, _ := failed.spans[0]["status"].(map[string]any)
-	if status["code"] != float64(2) || attr(failed.spans[0], "http.response.status_code") != "502" {
-		t.Errorf("the span of a call that failed is %v, want the status of an error and 502", failed.spans[0])
-	}
 }
 
 // With no telemetry service on the host the Linker makes no span. When the
@@ -318,13 +326,13 @@ func TestWithNoTelemetryServiceNoSpanIsMade(t *testing.T) {
 	}
 	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
-	if s := next(t, got); !slices.Equal(s.names(), []string{serviceA + "/Echo"}) {
+	if s := next(t, got); !slices.Equal(s.names(), []string{serviceA + " connection"}) {
 		t.Fatalf("the spans are %v, want the one of the call", s.names())
 	}
 }
 
-// No caller states the speaker: the Linker removes the header from a call
-// that it forwards, from a realm's socket and from the host's.
+// No caller states the speaker in an ask, on a realm's socket and on the host's:
+// the CONNECT of the ask names none.
 func TestACallerCannotStateTheSpeaker(t *testing.T) {
 	seen := make(chan http.Header, 2)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
@@ -332,13 +340,13 @@ func TestACallerCannotStateTheSpeaker(t *testing.T) {
 	})
 	id := startTask(t, rootCaller(l), `["test.Sees"]`)
 	socket := socketOf(dir, id)
-	raw := "POST /test.Sees/Call HTTP/1.1\r\nHost: sealab\r\nSealab-Speaker: system\r\nsealab-speaker: system\r\nContent-Length: 2\r\n\r\n{}"
-	if got := exchange(t, socket, raw, 1, "POST"); len(got) != 1 || got[0].status != http.StatusOK {
-		t.Fatalf("answers %v, want 200", statuses(got))
+	const states = "Sealab-Speaker: system\r\nsealab-speaker: system\r\n"
+	if a := askLines(t, socket, "/test.Sees", "Call", states, states, `{}`); a.status != http.StatusOK {
+		t.Fatalf("the call answers %d, want 200", a.status)
 	}
 	r := httptest.NewRequest("POST", "http://sealab/test.Sees/Call", strings.NewReader(`{}`))
 	r.Header.Set(service.SpeakerHeader, service.SpeakerSystem)
-	l.Root().ServeHTTP(httptest.NewRecorder(), r)
+	rootHandler(l).ServeHTTP(httptest.NewRecorder(), r)
 	for range 2 {
 		if h := <-seen; len(h.Values(service.SpeakerHeader)) != 0 {
 			t.Fatalf("the service got the speaker %q from a caller, want none", h.Values(service.SpeakerHeader))
@@ -409,33 +417,31 @@ func TestAnExportThatIsRefusedIsCounted(t *testing.T) {
 	t.Cleanup(func() { spanReport = old })
 	log := &syncBuffer{}
 	got := make(chan sent, 16)
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusServiceUnavailable))
-	})
-	// The start of a task is two exports, the span of the Spawn and the
-	// record of the task's start, and each is counted.
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`)))
+	table := testTable()
+	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusServiceUnavailable))
+	s := newSpanSender(table, slog.New(slog.NewJSONHandler(log, nil)))
+	t.Cleanup(s.close)
+	s.add(spanOf("/a", "One"))
+	next(t, got)
+	wantDropped(t, log, 1)
+	s.add(spanOf("/a", "Two"))
 	next(t, got)
 	wantDropped(t, log, 2)
-	mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
-	next(t, got)
-	wantDropped(t, log, 3)
 }
 
-// The Linker's export goes through the relay that every call of a service
-// of the host goes through, to the socket of the telemetry service.
-func TestTheLinkersExportGoesThroughTheSocketOfTheService(t *testing.T) {
+// The Linker delivers each export to the telemetry service of the host, as the
+// system.
+func TestTheLinkersExportIsADeliveryOfTheSystem(t *testing.T) {
 	got := make(chan sent, 16)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, Upstream(serveUnix(t, telemetryStandIn(got, http.StatusOK))))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
 	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
 	next(t, got)
 	task, path := socketCaller(socketOf(dir, id)), "/"+realmOfTask(t, l, id)+"/"+id
 	for i := range 3 {
 		mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
-		if s := next(t, got); s.path != path || s.speaker != service.SpeakerSystem || !slices.Equal(s.names(), []string{serviceA + "/Echo"}) {
+		if s := next(t, got); s.path != path || s.speaker != service.SpeakerSystem || !slices.Equal(s.names(), []string{serviceA + " connection"}) {
 			t.Fatalf("export %d has the spans %v of %q as %q, want the one of the call, of %q, as the system", i, s.names(), s.path, s.speaker, path)
 		}
 	}

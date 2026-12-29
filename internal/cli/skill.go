@@ -199,16 +199,16 @@ A realm is at most %[1]d levels below the host.
 	case "team":
 		return `# A team of realms
 
-Your realm holds /sys/realm, /sys/task and the service of each model that the team uses, and each image and each volume that you give below. ` + "`sealab realm show`" + ` says what it holds.
+Your realm holds /sys/realm, /sys/service, /sys/task and the service of each model that the team uses, and each image and each volume that you give below. ` + "`sealab realm show`" + ` says what it holds.
 
 A worker runs in a realm of its own below yours. That realm reaches the model's service and /sys/task, so the worker can run its own tasks.
 It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
 Bind the model's path that your realm holds.
 A realm below gets none of your environment: give it --env. Bound it with --processes, --cpus and --live.
-` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes, and you make that directory first.
+` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes; make it first.
 
 - Make the directory: ` + "`mkdir /vol/traces/work`" + `
-- Make the realm of a worker: ` + "`sealab realm new work --bind /model/anthropic --bind /sys/task --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
+- Make the realm of a worker: ` + "`sealab realm new work --bind /model/anthropic --bind /sys/task --bind /sys/service --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
 - Start the worker: ` + "`sealab task run --realm work --detach --label worker agent -- claude 'the task of the worker'`" + `
 - Wait for it, and read its report: ` + "`sealab task wait --output --realm work --for 5m worker`" + `
 
@@ -223,7 +223,7 @@ A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEM
 
 - A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + `, without ` + "`--local`" + `, is a server, whose realm holds SERVED, a label; the earlier ` + "`_`" + ` or dot form is still read.
 - A server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
-- ` + "`Sealab-Realm`" + ` is the caller's path from the lowest shared realm. SERVED takes at most 256 open calls, and 64 from each calling realm.
+- ` + "`sealab.caller()`" + ` in a call is the caller's path from the lowest shared realm.
 - With ` + "`/sys/realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind SERVICE=REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends SERVICE below.
 - ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + ` or ` + "`task ID`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
 

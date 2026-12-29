@@ -11,10 +11,9 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// With SEALAB_CONNECT=1 the served name takes deliveries of connect/v1, and
-// the local address stays a socket of HTTP.
+// The served name takes deliveries of connect/v1, and the local address stays a
+// socket of HTTP.
 func TestTheServedNameOfTheInboxTakesDeliveries(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "1")
 	r := inboxRun(t)
 	r.during(t, func() {
 		h2 := servicetest.H2Client(servicetest.Delivered(t, filepath.Join(r.c.ServeDir, "inbox.sock"), servicetest.Delivery{Caller: "/a", Name: "inbox"}))

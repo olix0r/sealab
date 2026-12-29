@@ -26,7 +26,7 @@ type description struct {
 	// Entries are what is directly below a path that is a set: a bind goes
 	// below it, or its server answers with a set. Set says that the path of
 	// this description is a set, as in an entry of Entries, and in the entry of
-	// GET / of a server that answers with a set.
+	// the description of a server that answers with a set.
 	Entries []*description `json:"entries,omitzero"`
 	Set     bool           `json:"set,omitempty"`
 

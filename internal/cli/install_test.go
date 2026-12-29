@@ -28,7 +28,7 @@ func hostAt(t *testing.T) Getenv {
 			return "not-found\n", nil
 		}
 		if len(args) == 1 && args[0] == "--version" {
-			return "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\nhanded: SEALAB_TETHER_LINKER\n", nil
+			return "conmon version 2.1.13\nserve: SEALAB_TETHER_SERVE\n", nil
 		}
 		return "\n", nil
 	}

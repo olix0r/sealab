@@ -23,7 +23,7 @@ func tetherReference(t *testing.T) string {
 	return string(text)
 }
 
-// variableBlock returns the names that the block of constants of callerVariable
+// variableBlock returns the names that the block of constants of stdoutVariable
 // in seat.go holds, each without its "=".
 func variableBlock(t *testing.T) []string {
 	t.Helper()
@@ -33,7 +33,7 @@ func variableBlock(t *testing.T) []string {
 	}
 	for _, decl := range file.Decls {
 		block, ok := decl.(*ast.GenDecl)
-		if !ok || block.Tok != token.CONST || !slices.ContainsFunc(block.Specs, func(s ast.Spec) bool { return s.(*ast.ValueSpec).Names[0].Name == "callerVariable" }) {
+		if !ok || block.Tok != token.CONST || !slices.ContainsFunc(block.Specs, func(s ast.Spec) bool { return s.(*ast.ValueSpec).Names[0].Name == "stdoutVariable" }) {
 			continue
 		}
 		var names []string
@@ -51,7 +51,7 @@ func variableBlock(t *testing.T) []string {
 		}
 		return names
 	}
-	t.Fatal("seat.go has no block of constants with callerVariable")
+	t.Fatal("seat.go has no block of constants with stdoutVariable")
 	return nil
 }
 

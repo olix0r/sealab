@@ -530,10 +530,12 @@ Options:
   --serve NAME      serve NAME: the realm binds /NAME to ./NAME, and may lend
                     it below; may be given more than once; not with --cron.
                     Each task binds
-                    /run/sealab/serve/NAME.sock, with mode 0666, and answers
-                    HTTP on it: GET /NAME gives its description, and each call
-                    carries in Sealab-Realm the path of its caller, by ids, from
-                    the lowest realm that holds the caller and the daemon.
+                    /run/sealab/serve/NAME.sock, with mode 0666, and takes on
+                    it a delivery of connect/v1 for each connection, as the
+                    package service of sealab does. A handler of that package
+                    gets GET /NAME for the description, and reads in
+                    Sealab-Realm the path of the caller, by ids, from the lowest
+                    realm that holds the caller and the daemon.
                     A NAME is a label: a lower-case letter, then lower-case
                     letters, digits or -, with a letter or a digit last, of at
                     most 63 bytes. The earlier form is still read: parts joined

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/linker"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // A client that leaves its call makes no note, so the note of a later failure
@@ -38,7 +37,7 @@ func TestAClientThatLeavesMakesNoNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes := NewNotes()
-	h := k.Handle(servicetest.Listen(t, rl), k.DefaultService, notes)
+	h := k.Handle(upstreamOf(standIn(t, rl)), k.DefaultService, notes)
 	// returned says that the handler has made its note, or none.
 	returned := make(chan struct{}, 2)
 	srv := serve(ln, k, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,6 @@
 // Package servicetest checks a service's description as a client reads it,
-// and calls a service as the Linker does.
+// calls a Handler as a caller of a realm path, and delivers connections to a
+// server as the Linker does.
 package servicetest
 
 import (
@@ -27,10 +28,7 @@ import (
 type Description struct {
 	Service string `json:"service"`
 	// Protocol is the protocol that the service states in its description, or "".
-	Protocol string `json:"protocol"`
-	// Attach is 1 when the service states that its Run takes a call that asks
-	// for the connection, or 0.
-	Attach      int        `json:"attach"`
+	Protocol    string     `json:"protocol"`
 	Description string     `json:"description"`
 	Endpoints   []Endpoint `json:"endpoints"`
 }
@@ -51,9 +49,9 @@ type Example struct {
 	Output json.RawMessage `json:"output"`
 }
 
-// NewRequest makes a request as the Linker forwards it: with exactly one
-// service.ScopeHeader, whose value is scope. A test chooses the scope; the
-// other helpers of this package use the root's, "/".
+// NewRequest makes a request of the caller scope, as service.Handler takes it
+// below a server: with exactly one service.ScopeHeader, whose value is scope. A
+// test chooses the scope; Check and Output use the root's, "/".
 func NewRequest(scope, method, path, body string) *http.Request {
 	r := httptest.NewRequest(method, "http://sealab"+path, strings.NewReader(body))
 	r.Header.Set(service.ScopeHeader, scope)
@@ -171,9 +169,9 @@ func Output(t testing.TB, h http.Handler, svc, endpoint string, body []byte) {
 	t.Fatalf("%s has no endpoint %s", svc, endpoint)
 }
 
-// Listen serves h on a new unix socket, as a service listens for the Linker,
-// and returns the socket's path. The server closes at the end of the test.
-// Post calls it.
+// Listen serves h, a Handler, on a new unix socket as plain HTTP, and returns
+// the socket's path. The server closes at the end of the test. Post calls it.
+// It is no server of connect/v1: Delivered and Client call one.
 func Listen(t testing.TB, h http.Handler) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "st")
@@ -192,8 +190,8 @@ func Listen(t testing.TB, h http.Handler) string {
 	return socket
 }
 
-// Post sends a call in scope to the service on socket, as the Linker forwards
-// it: a POST of path with exactly one service.ScopeHeader. body is sent as it
+// Post sends a call of the caller scope to the Handler that Listen serves on
+// socket: a POST of path with exactly one service.ScopeHeader. body is sent as it
 // is read, with its length when it is a *bytes.Reader, a *bytes.Buffer or a
 // *strings.Reader, and in chunks otherwise; nil sends no body. Post returns
 // as soon as the head of the answer arrives, so a test reads the answer part

@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +15,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
@@ -307,18 +306,19 @@ func (h *host) follows() []string {
 	return out
 }
 
-// serveHost serves h on a unix socket until the end of the test.
+// serveHost serves h as the realm of a stand-in Linker, and returns its socket.
 func serveHost(t *testing.T, h *host) string {
 	t.Helper()
-	socket := filepath.Join(t.TempDir(), "s.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: h}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
-	return socket
+	return standIn(t, h)
+}
+
+// standIn starts a stand-in Linker whose realm h serves, and returns its
+// socket.
+func standIn(t *testing.T, h http.Handler) string {
+	t.Helper()
+	l := connecttest.New(t)
+	l.Realm(h)
+	return l.Socket
 }
 
 const (

@@ -92,7 +92,8 @@ func ServeNamed(ctx context.Context, name string, srv *http.Server) error {
 // ListenNamed returns a listener on the socket NAME.sock with the mode 0666 in
 // the directory dir, in place of a stale socket. The socket is ready when it
 // returns, for a program that must say so before it goes on. The caller serves
-// it and closes it. It takes no delivery: for a served name, see ListenServed.
+// it and closes it. The socket is a plain stream socket and takes no delivery:
+// for a served name, see ListenServed.
 func ListenNamed(dir, name string) (net.Listener, error) {
 	path, err := namedSocket(dir, name)
 	if err != nil {
@@ -102,9 +103,9 @@ func ListenNamed(dir, name string) (net.Listener, error) {
 }
 
 // ListenServed is ListenNamed for the server srv of name, with the listener of
-// ServeNamed: it takes deliveries of connect/v1 when ConnectEnv says so, and
-// then sets srv to serve them. The caller serves srv on the listener, and calls
-// end after it closed srv.
+// ServeNamed: it takes deliveries of connect/v1, and ListenServed sets srv to
+// serve them. The caller serves srv on the listener, and calls end after it
+// closed srv.
 func ListenServed(dir, name string, srv *http.Server) (ln net.Listener, end func(), err error) {
 	path, err := namedSocket(dir, name)
 	if err != nil {
@@ -147,10 +148,10 @@ func CheckSocketFlag(fs *flag.FlagSet, name, socket string) error {
 	return nil
 }
 
-// ServeAt serves srv as the server of name: on socket, with the mode 0600, as
-// ServeUnix does, or with ServeNamed under name when socket is empty. When
-// ConnectEnv says so, the socket takes deliveries of connect/v1, and srv serves
-// their connections.
+// ServeAt serves srv as the server of name: on socket, with the mode 0600 and
+// the READY=1 of ServeUnix, or with ServeNamed under name when socket is empty.
+// The socket takes deliveries of connect/v1, and srv serves their
+// connections.
 func ServeAt(ctx context.Context, socket, name string, srv *http.Server) error {
 	if socket == "" {
 		return ServeNamed(ctx, name, srv)
@@ -167,8 +168,7 @@ func serveNamed(ctx context.Context, dir, name string, srv *http.Server) error {
 	return serveName(ctx, path, name, 0o666, false, srv)
 }
 
-// serveName serves srv as the server of name at path, in the way that
-// ConnectEnv says.
+// serveName serves srv as the server of name at path.
 func serveName(ctx context.Context, path, name string, mode os.FileMode, ready bool, srv *http.Server) error {
 	ln, end, err := listenServed(path, name, mode, srv)
 	if err != nil {

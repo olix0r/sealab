@@ -12,9 +12,8 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// With SEALAB_CONNECT=1, Serve takes deliveries of connect/v1.
+// Serve takes deliveries of connect/v1.
 func TestServeTakesDeliveries(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "1")
 	s, err := New(Config{Name: "main.test", KeyFile: keyFile(t, testKey, 0o600), Provider: testProvider(), Upstream: origin, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)

@@ -46,8 +46,7 @@ const ConnectionLinkAttr = "sealab.connection"
 
 // SpanSender sends the span of a call that the Linker does not see, so that the
 // service states it. Handler sends one for a request that holds a spannedCall,
-// which a server of connect/v1 sets for each call. The Linker records each
-// request that it forwards, so no other server sends one.
+// which a server of connect/v1 with a realm sets for each call.
 // One span goes at a time, apart from the call, which does not wait. A span
 // that cannot wait or cannot be sent is lost, and a line of the log says so.
 type SpanSender struct {
@@ -277,7 +276,7 @@ type spannedCallKey struct{}
 
 // around runs serve, which answers the call r of endpoint, and then sends the
 // span of the call, with the facts that serve added to facts. A request with no
-// spannedCall has no span: the Linker states a relayed call itself.
+// spannedCall has no span.
 func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Facts, serve func(http.ResponseWriter)) {
 	c, ok := r.Context().Value(spannedCallKey{}).(spannedCall)
 	if !ok {
@@ -302,7 +301,7 @@ func around(w http.ResponseWriter, r *http.Request, endpoint string, facts *Fact
 		status, read, down := answer.status, body.n.Load(), answer.sent
 		if whole {
 			status = cmp.Or(status, http.StatusOK)
-			// The Linker reads a small body that the handler leaves, and a part of a large one. The length that the caller stated stands for it here, so the two counts can differ for such a call.
+			// The handler can leave a part of the body unread. The length that the caller stated then stands for the count.
 			read = max(read, r.ContentLength)
 		}
 		// The server ends the context of a request when its client leaves, and
@@ -374,8 +373,7 @@ func (w *statusWriter) FlushError() error {
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // answered is what a span of a call states of its answer, under the names that
-// OpenTelemetry has, as far as the Linker states the same of a call that it
-// relays.
+// OpenTelemetry has.
 type answered struct {
 	// status is the status of the answer, or 0 when none was sent.
 	status int

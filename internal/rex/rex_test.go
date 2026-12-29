@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 )
 
@@ -381,28 +380,5 @@ func TestOpenGivesRexTheViewOfAService(t *testing.T) {
 	}
 	if got := len(s.Calls()); got != n {
 		t.Errorf("a refused view called rex")
-	}
-}
-
-// A view in a new pane takes the switch of connect/v1 from its caller: a new
-// pane has the environment of Rex's server, and not the caller's.
-func TestOpenPassesTheSwitchOfConnect(t *testing.T) {
-	s := rextest.New(t, "")
-	get := s.Getenv(block)
-	r, err := Find(func(k string) (string, bool) {
-		if k == connectclient.SwitchEnv {
-			return "1", true
-		}
-		return get(k)
-	}, "/usr/bin/sealab", "/run/s.sock")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Open(t.Context(), "tab", "", View{Kind: Top}); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"run", "-s", block, "--focus=false", "--json", "--label", "top", "--env", "SEALAB_SOCKET=/run/s.sock", "--env", "SEALAB_CONNECT=1", "--", "/usr/bin/sealab", "top"}
-	if got := s.Calls(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
-		t.Errorf("rex got %q, want %q", got, want)
 	}
 }

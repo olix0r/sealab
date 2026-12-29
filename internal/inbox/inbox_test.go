@@ -17,11 +17,12 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// served is a client of the served name, as the Linker calls it.
-func (r *run) served(name string) *http.Client {
-	return unixClient(filepath.Join(r.c.ServeDir, name+".sock"))
+// served is a client of the served name, whose caller is from.
+func (r *run) served(t *testing.T, name, from string) *http.Client {
+	return servicetest.Client(t, filepath.Join(r.c.ServeDir, name+".sock"), servicetest.Delivery{Caller: from, Name: name})
 }
 
 // local is a client of the local address of the inbox.
@@ -29,9 +30,9 @@ func (r *run) local() *http.Client {
 	return unixClient(filepath.Join(r.c.Dir, "inbox.sock"))
 }
 
-// request sends one request, with the caller's path from when it is not "",
-// and returns the status and the body of the answer.
-func request(t *testing.T, client *http.Client, method, path, from, body string) (int, string) {
+// request sends one request, and returns the status and the body of the
+// answer.
+func request(t *testing.T, client *http.Client, method, path, body string) (int, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -39,9 +40,6 @@ func request(t *testing.T, client *http.Client, method, path, from, body string)
 	if err != nil {
 		t.Error(err)
 		return 0, ""
-	}
-	if from != "" {
-		req.Header.Set(service.ScopeHeader, from)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -59,7 +57,7 @@ func request(t *testing.T, client *http.Client, method, path, from, body string)
 func (r *run) send(t *testing.T, from, text string) (int, string) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"text": text})
-	return request(t, r.served("inbox"), "POST", "/inbox/Send", from, string(body))
+	return request(t, r.served(t, "inbox", from), "POST", "/Send", string(body))
 }
 
 type taken struct {
@@ -72,7 +70,7 @@ type taken struct {
 // that holds no list.
 func (r *run) take(t *testing.T, body string) []taken {
 	t.Helper()
-	status, answer := request(t, r.local(), "POST", "/Take", "", body)
+	status, answer := request(t, r.local(), "POST", "/Take", body)
 	var out struct {
 		Messages []taken `json:"messages"`
 	}
@@ -178,8 +176,8 @@ func TestTheVariableNamesTheInbox(t *testing.T) {
 		r.c.ServeDir = shortDir(t)
 		r.value = value
 		r.during(t, func() {
-			if got, answer := request(t, r.served(name), "GET", "/"+name, "/a", ""); got != http.StatusOK {
-				t.Errorf("GET /%s: %d %s", name, got, answer)
+			if got, answer := request(t, r.served(t, name, "/a"), "GET", "/", ""); got != http.StatusOK {
+				t.Errorf("GET / of %s: %d %s", name, got, answer)
 			}
 		})
 	}
@@ -226,7 +224,7 @@ func TestNoTextOfAMessageIsInWhatTheInboxWrites(t *testing.T) {
 func TestTheInboxDescribesItself(t *testing.T) {
 	r := inboxRun(t)
 	r.during(t, func() {
-		got, answer := request(t, r.served("inbox"), "GET", "/inbox", "/a", "")
+		got, answer := request(t, r.served(t, "inbox", "/a"), "GET", "/", "")
 		var d struct {
 			Service, Protocol, Description string
 			Endpoints                      []struct {
@@ -241,12 +239,6 @@ func TestTheInboxDescribesItself(t *testing.T) {
 		if d.Service != "inbox" || d.Protocol != "sealab.olix0r.net/inbox/v1" || d.Description == "" ||
 			len(d.Endpoints) != 1 || d.Endpoints[0].Name != "Send" || len(d.Endpoints[0].InputSchema) == 0 || len(d.Endpoints[0].Examples) != 1 {
 			t.Errorf("the description: %s", answer)
-		}
-		for _, from := range []string{"", "a"} {
-			got, answer := request(t, r.served("inbox"), "GET", "/inbox", from, "")
-			if got != http.StatusBadRequest || errorCode(t, answer) != "invalid_argument" {
-				t.Errorf("GET /inbox from %q: %d %s", from, got, answer)
-			}
 		}
 	})
 }
@@ -263,7 +255,7 @@ func TestSendTakesATextOfAtMost65536Bytes(t *testing.T) {
 		}
 		long, _ := json.Marshal(map[string]string{"text": edge + "x"})
 		for _, body := range []string{string(long), `{"text":""}`, `{}`, ``, `{"text":1}`, `{"text":null}`, `{"text":"a","more":1}`, `{"Text":"a"}`, `"a"`} {
-			got, answer := request(t, r.served("inbox"), "POST", "/inbox/Send", "/a", body)
+			got, answer := request(t, r.served(t, "inbox", "/a"), "POST", "/Send", body)
 			if got != http.StatusBadRequest || errorCode(t, answer) != "invalid_argument" {
 				t.Errorf("Send %.40s: %d %.100s", body, got, answer)
 			}
@@ -436,7 +428,7 @@ func TestAnyOtherRequestOfTheLocalAddressGetsAnErrorOfSealabsForm(t *testing.T) 
 				conn.Close()
 				_, answer, _ = strings.Cut(string(all), "\r\n\r\n")
 			} else {
-				_, answer = request(t, client, c.method, c.path, "", c.body)
+				_, answer = request(t, client, c.method, c.path, c.body)
 			}
 			if got := errorCode(t, strings.TrimSpace(answer)); got != c.code {
 				t.Errorf("%s %s %s: %q, want the code %s", c.method, c.path, c.body, answer, c.code)
@@ -463,7 +455,9 @@ func TestTheEndOfTheInboxSaysHowManyMessagesWereNotRead(t *testing.T) {
 	}
 	r.during(t, func() {
 		// A Send whose body never ends.
-		dial(filepath.Join(r.c.ServeDir, "inbox.sock"), "POST /inbox/Send HTTP/1.1\r\nHost: sealab\r\nSealab-Realm: /a\r\nContent-Length: 100\r\n\r\n{")
+		conn := servicetest.Delivered(t, filepath.Join(r.c.ServeDir, "inbox.sock"), servicetest.Delivery{Caller: "/a", Name: "inbox"})
+		open = append(open, conn)
+		io.WriteString(conn, "POST /Send HTTP/1.1\r\nHost: sealab\r\nContent-Length: 100\r\n\r\n{")
 		r.send(t, "/a", "one")
 		r.send(t, "/a", "two")
 		time.Sleep(100 * time.Millisecond)

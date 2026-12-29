@@ -3,9 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -106,20 +104,13 @@ func newRowsHost(t *testing.T) *rowsHost {
 		// trace A, which names no trace of its own.
 		w.Write([]byte(`{"export":{"resourceSpans":[{"resource":{"attributes":[{"key":"sealab.speaker","value":{"stringValue":"system"}}]},"scopeSpans":[{"spans":[{"traceId":"` + jsonTraceA + `","spanId":"` + spanN(0, 9) + `","name":"bsky.read/Profile","startTimeUnixNano":"1797249600000000000","endTimeUnixNano":"1797249600300000000","attributes":[{"key":"sealab.service","value":{"stringValue":"bsky.read"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":"sealab.endpoint","value":{"stringValue":"Profile"}},{"key":"http.response.status_code","value":{"intValue":"200"}},{"key":"sealab.bytes_up","value":{"intValue":"512"}}]},{"traceId":"` + jsonTraceA + `","spanId":"` + spanN(0, 8) + `","name":"other/Feed","startTimeUnixNano":"1797249500000000000","endTimeUnixNano":"1797249500100000000","attributes":[{"key":"sealab.service","value":{"stringValue":"other"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":"sealab.endpoint","value":{"stringValue":"Feed"}}]}]}]}]},"path":"/r/w1","cursor":"c"}` + "\n"))
 	})
-	h.socket = filepath.Join(t.TempDir(), "s.sock")
-	ln, err := net.Listen("unix", h.socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h.socket = standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.read != nil && strings.HasPrefix(r.URL.Path, "/sealab.telemetry.read/") {
 			h.read.ServeHTTP(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)
-	})}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	})).Socket
 	return h
 }
 

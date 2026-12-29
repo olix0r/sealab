@@ -466,15 +466,12 @@ func (l *leaver) CallerLeft() { close(l.noted) }
 // With gives one client to each socket of one command.
 func TestOneClientForEachSocketOfACommand(t *testing.T) {
 	ctx := With(t.Context(), tp)
-	if From(t.Context(), "a") != nil {
-		t.Error("a context without the switch has a client")
-	}
 	a := From(ctx, "a")
-	if a == nil || From(ctx, "a") != a || From(ctx, "b") == a {
+	if From(ctx, "a") != a || From(ctx, "b") == a {
 		t.Error("the clients of a context are not one for each socket")
 	}
-	if !Enabled("1") || Enabled("") || Enabled("0") {
-		t.Error("the switch is on for 1 alone")
+	if b := From(t.Context(), "a"); b == a || From(t.Context(), "a") != b {
+		t.Error("a context that With did not make does not share its own client")
 	}
 }
 
@@ -521,5 +518,50 @@ func TestForwardPassesAnAnswerThatComesBeforeTheBodyEnds(t *testing.T) {
 		resp.Body.Close()
 		cancel()
 		srv.Close()
+	}
+}
+
+// Request.Close is the word of the hop of a client of the forwarder. Passed
+// on, it retires the connection of HTTP/2 that the other calls share.
+func TestForwardKeepsTheConnectionWhenItsClientClosesItsOwn(t *testing.T) {
+	l := connecttest.New(t)
+	l.Serve("/m", "h2c", echo)
+	c := newClient(t, l)
+	do(t, c, "POST", "/m/One", "")
+	relay := Forward(c)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			r := httptest.NewRequest("POST", "http://sealab/m/One", strings.NewReader("hi"))
+			r.Close = true
+			w := httptest.NewRecorder()
+			relay.ServeHTTP(w, r)
+			if w.Code != 200 || !strings.HasSuffix(w.Body.String(), "|hi") {
+				t.Errorf("%d %q", w.Code, w.Body)
+			}
+		})
+	}
+	wg.Wait()
+	do(t, c, "POST", "/m/One", "")
+	if n := len(l.Asks()); n != 1 {
+		t.Errorf("%d asks, want 1", n)
+	}
+}
+
+// A redirect of a service is unavailable, and sends the call to no service
+// that the server names.
+func TestARedirectReachesNoSecondService(t *testing.T) {
+	l := connecttest.New(t)
+	l.Serve("/a", "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://sealab/b/One", http.StatusTemporaryRedirect)
+	}))
+	l.Serve("/b", "h2c", echo)
+	c := newClient(t, l)
+	status, got := do(t, c, "POST", "/a/One", "secret")
+	if e := DecodeError([]byte(got)); status != 503 || e == nil || e.Code != service.Unavailable {
+		t.Errorf("%d %q", status, got)
+	}
+	if got := l.Paths(); !slices.Equal(got, []string{"/a"}) {
+		t.Errorf("asks %v", got)
 	}
 }

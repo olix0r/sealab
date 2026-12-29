@@ -11,7 +11,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -56,12 +55,7 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 	traces := map[string]string{a: "0af7651916cd43dd8448eb211c80319a", b: "0af7651916cd43dd8448eb211c80319b"}
 	for _, id := range []string{a, b} {
 		socket := socketOf(dir, id)
-		client := &http.Client{Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-			},
-			DisableKeepAlives: true,
-		}}
+		client := askingClient(socket)
 		// One span, in a trace of its own, whose name is the task's id, so
 		// that a span of Trace says which task's export it is.
 		body := `{"resourceSpans":[{"resource":{"attributes":[` +
@@ -138,11 +132,14 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 		t.Fatalf("the call answers %d %s", a.status, a.body)
 	}
 	var line map[string]any
-	for _, l := range callMaps(t, log, 3) {
-		if l["endpoint"] == "Echo" {
-			line = l
+	waitFor(t, func() bool {
+		for _, l := range logLines(t, log, "connection") {
+			if l["service"] == serviceA {
+				line = l
+			}
 		}
-	}
+		return line != nil
+	})
 	trace, _ := line["trace_id"].(string)
 	var spans []any
 	for deadline := time.Now().Add(5 * time.Second); len(spans) == 0; time.Sleep(10 * time.Millisecond) {
@@ -153,7 +150,7 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 	}
 	// The call brought no trace context, so it is in the trace of its task.
 	// When the task has ended, the trace holds the Linker's span of the
-	// Spawn, of the root; below it the span of the task's life, of the
+	// root's ask, and below it the span of the Spawn; below it the span of the task's life, of the
 	// task's path; and below that the span of the call.
 	path := "/" + realmOfTask(t, l, id) + "/" + id
 	_, lifeParent, life := lifeIDs(t, l, id)
@@ -192,12 +189,16 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 		}
 		spans, _ = callOK(t, rootCaller(l), "/"+readService+"/Trace", `{"trace_id":"`+trace+`"}`)["spans"].([]any)
 	}
-	if len(spans) != 3 {
-		t.Fatalf("Trace holds %v, want the span of the Spawn, the span of the life and the span of the call", spans)
+	if len(spans) != 4 {
+		t.Fatalf("Trace holds %v, want the span of the root's ask, of the Spawn, of the life and of the task's ask", spans)
 	}
+	if ask, _ := spans[0].(map[string]any); ask["name"] != "sealab.connection" || ask["path"] != "/" || ask["parent_span_id"] != nil {
+		t.Errorf("the first span is %v, want the root's ask for the tasks", ask)
+	}
+	spans = spans[1:]
 	spawn, _ := spans[0].(map[string]any)
 	if spawn["speaker"] != "system" || spawn["path"] != "/" || spawn["name"] != keyShown(TaskService)+"/Spawn" || spawn["trace_by"] != service.TraceByLinker {
-		t.Errorf("the first span is %v, want the Linker's span of the Spawn, of the root, in a trace that the Linker chose", spawn)
+		t.Errorf("the second span is %v, want the Linker's span of the Spawn, of the root, in a trace that the Linker chose", spawn)
 	}
 	lived, _ := spans[1].(map[string]any)
 	for name, want := range map[string]any{
@@ -225,7 +226,7 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 		"span_id":        line["span_id"],
 		"parent_span_id": life,
 		"trace_by":       service.TraceByLinker,
-		"name":           serviceA + "/Echo",
+		"name":           "sealab.connection",
 	} {
 		if sp[name] != want {
 			t.Errorf("the span has %s %v, want %v: %v", name, sp[name], want, sp)
@@ -338,12 +339,7 @@ func TestATasksExportOfProtobufPassesTheLinker(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := socketOf(dir, a)
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		},
-		DisableKeepAlives: true,
-	}}
+	client := askingClient(socket)
 	req, err := http.NewRequest("POST", "http://sealab/"+serviceA+"/Traces", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

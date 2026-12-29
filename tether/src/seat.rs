@@ -7,17 +7,11 @@
 //! own, and starts the task's network as its child. What the line does not say
 //! comes in variables of the unit.
 //!
-//! With `SEALAB_TETHER_CALLER` the task is attached. The tether connects to the
-//! socket at that path, sends each byte of both streams there after its file,
-//! and gives the task the input that comes back, as `caller` says. When that
-//! path is the path of `SEALAB_TETHER_LINKER`, the Linker hands the tether the
-//! connection on the connection of its start, and the tether also sends the
-//! task's status there.
-//!
-//! With `SEALAB_TETHER_SERVE` the task is attached too, and the other two
-//! variables count for nothing. The variable holds the number of a listening
-//! socket that the tether inherits, and `serve` takes the client's connection
-//! from the delivery on it.
+//! With `SEALAB_TETHER_SERVE` the task is attached. The variable holds the number
+//! of a listening socket that the tether inherits, and `serve` takes the
+//! client's connection from the delivery on it. The tether sends each byte of
+//! both streams on that connection after its file, then the task's status, and
+//! gives the task the input that comes back, as `caller` says.
 //!
 //! It keeps the two files as `streams` says. A status of the
 //! tether is the task's status, or 1 for a start that failed, or 2 for a line
@@ -35,13 +29,12 @@
 
 use crate::caller::Caller;
 use crate::confine::{self, Who};
-use crate::handed;
 use crate::log::{self, Tail, CHUNK};
 use crate::streams::{self, Streams, PIPES_WAIT};
 use crate::{processes, serve, sys, up};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, PipeReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
@@ -53,12 +46,9 @@ use std::time::{Duration, Instant};
 
 /// What `--version` says. The first line has the form of `conmon`'s. It is
 /// believed that podman takes no monitor without it, or with a version that is
-/// too old, and reads no further. `sealab host install` asks for the other
-/// two lines: the second says that the tether connects to the caller of an
-/// attached task, and the third that it takes a caller that the Linker hands
-/// it.
-pub const VERSION: &str =
-    "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\nhanded: SEALAB_TETHER_LINKER\n";
+/// too old, and reads no further. `sealab host install` asks for the second
+/// line, which says that the tether serves the connection of an attached task.
+pub const VERSION: &str = "conmon version 2.1.13\nserve: SEALAB_TETHER_SERVE\n";
 
 /// The names of the variables that say what the line does not: the table of
 /// "What the seat does" in `docs/reference.md`, which a test holds to this
@@ -83,8 +73,6 @@ pub mod var {
         AT = "SEALAB_TETHER_AT";
         FACTS = "SEALAB_TETHER_FACTS";
         FACTS_KEEP = "SEALAB_TETHER_FACTS_KEEP";
-        CALLER = "SEALAB_TETHER_CALLER";
-        LINKER = "SEALAB_TETHER_LINKER";
         SERVE = "SEALAB_TETHER_SERVE";
         /// The id of a served task, which the tether gives in `ACCEPT`.
         TASK = "SEALAB_TETHER_TASK";
@@ -97,7 +85,7 @@ pub mod var {
 /// How long the facts have to end after the task.
 const NETWORK_WAIT: Duration = Duration::from_secs(5);
 
-/// How long a task has after the end of its caller's connection, from the
+/// How long a task has after the end of its client's connection, from the
 /// SIGTERM to the SIGKILL. Process 1 of a task ignores a SIGTERM that it has no
 /// handler for.
 const LEFT_WAIT: Duration = Duration::from_secs(10);
@@ -375,30 +363,8 @@ struct Start {
     streams: Option<Streams>,
     /// `up`, while this process has not reaped it.
     up: Option<u32>,
-    /// The Linker that handed the tether the caller.
-    linker: Option<handed::Linker>,
     /// The listening socket of a served task, until its delivery.
     serve: Option<OwnedFd>,
-}
-
-/// The path of the Linker that hands the tether the connection to the caller,
-/// when one does.
-fn handed_by() -> Option<OsString> {
-    let caller = std::env::var_os(var::CALLER)?;
-    (Some(&caller) == std::env::var_os(var::LINKER).as_ref()).then_some(caller)
-}
-
-/// Connects to the caller of an attached task, and gives the task's end of the
-/// pipe of its standard input. A task with no caller is not attached, and a
-/// handed caller comes later.
-fn attach() -> Result<Option<(Caller, PipeReader)>, String> {
-    let Some(path) = std::env::var_os(var::CALLER).filter(|_| handed_by().is_none()) else {
-        return Ok(None);
-    };
-    Caller::connect(&path).map(Some).map_err(|error| {
-        let path = path.to_string_lossy();
-        format!("cannot connect to the caller at \"{path}\": {error}")
-    })
 }
 
 /// A task that podman knows of.
@@ -548,30 +514,15 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         }
         _ => {}
     }
-    let (mut streams, result_end, log_end) = Streams::new(
+    let (streams, result_end, log_end) = Streams::new(
         (stdout, &stdout_path, stdout_keep),
         (stderr, &stderr_path, stderr_keep),
         signals,
     )
     .map_err(step("make the two streams"))?;
     let mut input = None;
-    let serving = start.serve.is_some();
-    let attached = if serving { None } else { attach()? };
-    if let Some((caller, pipe)) = attached {
-        streams.caller = Some(caller);
-        input = Some(pipe);
-    }
     start.streams = Some(streams);
-    // A handed caller is in place before the task runs.
-    if let Some(path) = handed_by().filter(|_| !serving) {
-        let handed = handed::take(&path)?;
-        start.linker = Some(handed.linker);
-        let (caller, pipe) =
-            Caller::handed(handed.caller, &handed.early).map_err(step("take the caller"))?;
-        start.streams.as_mut().expect("the streams are made").caller = Some(caller);
-        input = Some(pipe);
-    }
-    // So is a served client, before the runtime: each failure from here
+    // A served client is in place before the runtime: each failure from here
     // reaches it as frames.
     if let Some(listener) = start.serve.take() {
         let (client, early) = serve::take(listener, &task_id()?)?;
@@ -597,7 +548,7 @@ fn begin(line: &Line, start: &mut Start, sync: &mut File) -> Result<Started, Str
         .arg(&line.id)
         .stdout(result_end)
         .stderr(log_end);
-    // With no caller, the task has the standard input of the tether.
+    // With no client, the task has the standard input of the tether.
     if let Some(input) = input {
         command.stdin(input);
     }
@@ -642,10 +593,6 @@ fn refuse(start: &mut Start, sync: &mut File, what: &str) {
     if let Some(streams) = &mut start.streams {
         // What the pipes hold comes before the reason.
         let _ = streams.drain();
-        let said = streams.caller.as_ref().and_then(Caller::said);
-        if let Some((linker, said)) = start.linker.as_ref().zip(said) {
-            linker.failed(said);
-        }
         // The words of a runtime that failed. The file of standard error has
         // them, so the tether's line does not. It is believed that podman takes
         // its own status from them, such as 126 and 127.
@@ -656,9 +603,8 @@ fn refuse(start: &mut Start, sync: &mut File, what: &str) {
         }
     }
     say(what);
-    // Only the tether writes to a served client. The log has its line now.
-    let caller = start.streams.as_mut().and_then(|s| s.caller.as_mut());
-    if let Some(caller) = caller.filter(|caller| caller.is_served()) {
+    // Only the tether writes to the client. The log has its line at this point.
+    if let Some(caller) = start.streams.as_mut().and_then(|s| s.caller.as_mut()) {
         caller.fail_start(&log_end(), PIPES_WAIT);
     }
     let _ = writeln!(
@@ -699,7 +645,7 @@ fn hold(
     let mut status = None;
     let mut stopped = false;
     let mut killed = false;
-    // When the SIGKILL of a task whose caller has left is due.
+    // When the SIGKILL of a task whose client has left is due.
     let mut kill_at = None;
     let mut task_end = None;
     let mut pipes_bound = None;
@@ -769,7 +715,7 @@ fn hold(
                     let late = "the facts of the network did not end within 5 seconds";
                     Some((bound, late))
                 } else if !streams.full() {
-                    // A handed caller gets the status after both streams.
+                    // The client gets the status after both streams.
                     let told = status_frame(status, streams.stop);
                     let caller = streams.caller.as_mut();
                     if caller.is_some_and(|caller| caller.queue_status(&told)) {
@@ -869,8 +815,7 @@ pub fn main(args: &[OsString]) -> i32 {
     let own = std::process::id();
     hold(&line, started, &mut streams, start.up).unwrap_or_else(|what| {
         say(&what);
-        let caller = streams.caller.as_mut();
-        if let Some(caller) = caller.filter(|caller| caller.is_served()) {
+        if let Some(caller) = streams.caller.as_mut() {
             caller.fault(&what, PIPES_WAIT);
         }
         sys::kill(own, sys::SIGKILL);
@@ -923,15 +868,15 @@ mod tests {
             format!("| {STDIN} | the caller | bytes of standard input, at most {input} MiB;"),
             format!("printable ASCII of at most {TEXT_MOST} bytes"),
             format!("waits for the line `{ready}`."),
-            format!("prints three lines, `{version}`."),
+            format!("prints two lines, `{version}`."),
         ] {
             assert!(text.contains(&part), "the reference lacks: {part}");
         }
     }
 
     #[test]
-    fn the_version_names_the_variable_of_a_handed_caller() {
-        let line = format!("handed: {}", var::LINKER);
+    fn the_version_names_the_variable_of_a_served_task() {
+        let line = format!("serve: {}", var::SERVE);
         assert!(VERSION.lines().any(|l| l == line), "{VERSION:?}");
     }
 

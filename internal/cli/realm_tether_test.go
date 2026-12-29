@@ -17,7 +17,7 @@ func tetherHost(t *testing.T) *testHost {
 	t.Helper()
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--tether", "/providers/anthropic="+anthropicOut, "--tether", "/providers/eq=out a=b")
-	h.must(t, "realm", "new", "team", "--image", "runs", "--bind", "sealab.realm", "--bind", "sealab.task", "--tether", "/providers")
+	h.must(t, "realm", "new", "team", "--bind", "/sys/service", "--image", "runs", "--bind", "sealab.realm", "--bind", "sealab.task", "--tether", "/providers")
 	return h
 }
 

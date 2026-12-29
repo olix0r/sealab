@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 )
 
 // The stand-in realm below answers the JSON that the realm contract defines.
@@ -93,22 +91,19 @@ func fakeRealm(t *testing.T) *realm {
 	return r
 }
 
+// unixListen is the socket of a stand-in Linker whose realm h serves (see
+// connecttest.Linker.Realm).
 func unixListen(t *testing.T, h http.Handler) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "sl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "r.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := linker.NewServer(todays(h), slog.New(slog.DiscardHandler))
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
-	return sock
+	return standIn(t, h).Socket
+}
+
+// standIn starts the stand-in of unixListen.
+func standIn(t *testing.T, h http.Handler) *connecttest.Linker {
+	t.Helper()
+	l := connecttest.New(t)
+	l.Realm(todays(h))
+	return l
 }
 
 // todays is h as today's Linker: it answers GET of a path of the system with

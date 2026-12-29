@@ -2,9 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -48,14 +46,7 @@ func partsSocket(t *testing.T, parts [][]readapi.Span) (string, func() int) {
 		}
 		json.NewEncoder(w).Encode(out)
 	})
-	socket := filepath.Join(t.TempDir(), "s.sock")
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	socket := standIn(t, mux).Socket
 	return socket, func() int { mu.Lock(); defer mu.Unlock(); return calls }
 }
 

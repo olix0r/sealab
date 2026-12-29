@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 )
@@ -21,7 +22,6 @@ import (
 // take.
 type namedTask struct {
 	dir, sock string
-	linker    *http.Server
 	mu        sync.Mutex
 	saw       []string
 }
@@ -61,19 +61,15 @@ func (n *namedTask) seen() []string {
 
 func newNamedTask(t *testing.T) *namedTask {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "sl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	n := &namedTask{dir: dir, sock: filepath.Join(dir, "sealab.sock")}
-	ln, err := net.Listen("unix", n.sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n.linker = linker.NewServer(n.handler("sealab"), slog.New(slog.DiscardHandler))
-	go n.linker.Serve(ln)
-	t.Cleanup(func() { n.linker.Close() })
+	n := &namedTask{}
+	l := connecttest.New(t)
+	l.Realm(n.handler("sealab"))
+	l.Frames("/sys/task/Run", "t0000001", func(string, io.Reader, io.Writer) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.saw = append(n.saw, "sealab POST /sys/task/Run")
+	})
+	n.dir, n.sock = filepath.Dir(l.Socket), l.Socket
 	return n
 }
 

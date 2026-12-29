@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -72,23 +70,11 @@ func TestAProgramThatStopsGoesOnFromItsCursorAndGetsEachChangeOnce(t *testing.T)
 	}
 	var open atomic.Int32
 	svc := changes(&open)
-	dir, err := os.MkdirTemp("", "sl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	socket := filepath.Join(dir, "s.sock")
-	l, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The Linker sets the scope of each call that it forwards.
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// A server of Go sets the scope of each call from its CONNECT.
+	socket := startLinker(t, &linker{handler: atName(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(service.ScopeHeader, "/")
 		svc.ServeHTTP(w, r)
-	})}
-	go srv.Serve(l)
-	defer srv.Close()
+	})}).socket
 	here, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatal(err)

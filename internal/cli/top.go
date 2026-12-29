@@ -11,6 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"golang.org/x/term"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 )
@@ -137,7 +138,8 @@ func runTop(rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Get
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	c := &client{ctx: find.With(withConnect(withTraceParent(ctx, getenv), getenv)), cmd: &topCommand, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	c := &client{ctx: find.With(withTraceParent(ctx, getenv)), cmd: &topCommand, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	defer connectclient.CloseAll(c.ctx)
 	return report(showTop(c, a), a.json, usageOf(topViewHelp), stdout, stderr)
 }
 

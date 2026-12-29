@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -29,25 +28,7 @@ func servingBody(realm string, serve ...string) string {
 // does, and answers each call with answersOK.
 func (f *serveFixture) serveTask(t *testing.T, task, name string) *serverStandIn {
 	t.Helper()
-	s := &serverStandIn{}
-	path := filepath.Join(f.dir, task, "serve", name+".sock")
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	if err := os.Chmod(path, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		s.seen = append(s.seen, serverSeen{r.Method, r.URL.Path, r.Header.Get(service.ScopeHeader), r.Header.Clone()})
-		s.mu.Unlock()
-		answersOK.ServeHTTP(w, r)
-	})}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
-	return s
+	return standInAt(t, filepath.Join(f.dir, task, "serve", name+".sock"), answersOK)
 }
 
 // callName calls NAME/Call from the task.
@@ -317,9 +298,8 @@ func TestACallReachesTheSocketOfAServingTask(t *testing.T) {
 	if calls[0].scope == calls[1].scope || !strings.Contains(calls[1].scope, below) {
 		t.Errorf("the server got the scopes %q and %q", calls[0].scope, calls[1].scope)
 	}
-	h, ok := f.l.serverCall(token(f.a, "foo"), nil).(*serverCall)
-	if !ok || h.task != task || h.key != (serveKey{f.a, "foo"}) {
-		t.Errorf("the call is %+v", h)
+	if served, key := f.l.servingTask(token(f.a, "foo")); served != task || key != (serveKey{f.a, "foo"}) {
+		t.Errorf("the name leads to the task %s by %v", served, key)
 	}
 }
 
@@ -421,13 +401,10 @@ func TestRunServes(t *testing.T) {
 	srv := NewServer(f.l.Root(), nil)
 	go srv.Serve(f.l.Listener(ln))
 	t.Cleanup(func() { srv.Close() })
-	pr, pw := io.Pipe()
-	t.Cleanup(func() { pw.Close() })
-	go io.WriteString(pw, servingBody("a", "foo")+"\n")
-	resp := runCall(t, socket, pr)
-	id := resp.Header.Get(TaskHeader)
-	if resp.StatusCode != http.StatusOK || id == "" {
-		t.Fatalf("Run answers %d", resp.StatusCode)
+	ran := runAsk(t, socket, servingBody("a", "foo")+"\n")
+	id := ran.header.Get(TaskHeader)
+	if ran.status != http.StatusSwitchingProtocols || id == "" {
+		t.Fatalf("Run answers %d %s", ran.status, ran.body)
 	}
 	if !slices.Contains(nameList(showOf(t, rootCaller(f.l), "a")), "foo") {
 		t.Errorf("a does not hold foo")

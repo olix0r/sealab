@@ -41,7 +41,7 @@ func answerOf(t *testing.T, socket, raw string) (rawAnswer, net.Conn, *bufio.Rea
 // A Linker's own answer to a body that has not ended goes out at once, and the
 // connection closes after it.
 func TestAnAnswerDoesNotWaitForTheRestOfTheBody(t *testing.T) {
-	head := "POST /" + writeService + "/Start HTTP/1.1\r\nHost: sealab\r\n"
+	head := "PUT /" + readService + "/Start HTTP/1.1\r\nHost: sealab\r\n"
 	for _, c := range []struct{ name, raw string }{
 		{"short body", head + "Content-Length: 100\r\n\r\n0123456789"},
 		{"chunked body", head + "Transfer-Encoding: chunked\r\n\r\na\r\n0123456789\r\n"},
@@ -49,9 +49,9 @@ func TestAnAnswerDoesNotWaitForTheRestOfTheBody(t *testing.T) {
 		{"expect 100-continue", head + "Expect: 100-continue\r\nContent-Length: 100\r\n\r\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			socket, _, _ := rawRealm(t)
+			socket, _ := realmOver(t, http.NotFoundHandler())
 			a, conn, br := answerOf(t, socket, c.raw)
-			wantRawCode(t, a, http.StatusNotFound, "not_found")
+			wantRawCode(t, a, http.StatusBadRequest, "invalid_argument")
 			if a.header.Get("Connection") != "close" {
 				t.Fatalf("Connection is %q, want close", a.header.Get("Connection"))
 			}
@@ -65,10 +65,10 @@ func TestAnAnswerDoesNotWaitForTheRestOfTheBody(t *testing.T) {
 
 // A request whose body came whole keeps its connection.
 func TestAnAnswerToAWholeBodyKeepsTheConnection(t *testing.T) {
-	socket, _, _ := rawRealm(t)
-	req := "POST /" + writeService + "/Start HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}"
+	socket, _ := realmOver(t, http.NotFoundHandler())
+	req := "PUT /" + readService + "/Start HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}"
 	a, conn, br := answerOf(t, socket, req)
-	wantRawCode(t, a, http.StatusNotFound, "not_found")
+	wantRawCode(t, a, http.StatusBadRequest, "invalid_argument")
 	if a.header.Get("Connection") == "close" {
 		t.Fatal("the answer closes the connection")
 	}
@@ -79,7 +79,7 @@ func TestAnAnswerToAWholeBodyKeepsTheConnection(t *testing.T) {
 		t.Fatalf("the second request on the connection got no answer: %v", err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
+	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("second answer %d", resp.StatusCode)
 	}
 }

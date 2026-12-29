@@ -17,57 +17,30 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// about is the prose of GET /. Its reader knows HTTP and nothing else.
-const about = `This socket serves one realm: a list of services, which its maker can change. ` +
-	`GET / gives this answer. In it, "services" holds the description of each service that the realm holds, sorted by name. ` +
-	`On the socket of a task, "realm" says where the caller is: the name of the caller's realm, the id of the caller's task, the limits that bind the caller, and the names of the volumes that the caller's realm owns. ` +
-	`A service is at a path, such as /model/anthropic, and "service" gives that path. "cut" is true when the list holds the first 256 services alone. ` +
-	`GET /<service> gives the description of one service, and GET of a path with more services below it gives "entries": one for each part directly below, each a service with its "protocol", or a "set" with more below. ` +
-	`A server that a path leads to can answer with "entries" of its own, and "services" then says "set": true for it: GET of its path gives its "entries". ` +
-	`A description lists the service's endpoints. Each endpoint has a name and prose. An endpoint with schemas also has an inputSchema for the body of a call, an outputSchema for the answer, and examples. ` +
-	`A call of an endpoint with schemas is POST /<service>/<endpoint> with one JSON object as the body, of at most 1 MiB. An empty body means {}. ` +
-	`For example: curl --unix-socket <this socket> -d '{}' http://sealab/<service>/<endpoint>. ` +
-	`A call that succeeds answers status 200 with a JSON object. ` +
-	`An endpoint without schemas carries another format, which its prose names: its body, its answer and its errors are that format's, and it is called with tooling that speaks that format. Its body and its answer can be streams of any length. ` +
-	`An error of this socket is a JSON object with a "code" and a "message", and the message says what is wrong. ` +
-	`The codes are: invalid_argument (400), the request is malformed, such as a body that does not fit inputSchema or a method other than GET and POST; ` +
-	`not_found (404), the realm holds no such service, or the service has no such endpoint or object; ` +
-	`already_exists (409), the object that the call would make exists; ` +
-	`internal (500), the service failed; ` +
-	`unavailable (503), the service cannot be reached now; ` +
-	`unknown (500), a call of a service may have had its effect, and the service cannot tell. ` +
-	`A service that this realm does not hold answers not_found, exactly as one that does not exist. ` +
-	`An entry of "services" that has an "error" in place of a description is a service that the realm holds whose description could not be read. Ask GET / again later. ` +
-	`"volumes", apart from the services, holds the realm's volumes: each a directory on the host's disk that the realm has under "name", and that each task of the realm has at "path", which is /vol/NAME, read-write, or read-only when "mode" is ro. On the host's socket, it holds each source of a volume that the host offers. ` +
-	`"images", apart from the services, holds the realm's images, sorted by "image": each a word that a task of the realm gives to Run or Spawn, with the "source" that it leads to. ` +
-	`"networks" holds the realm's networks in the same form, sorted by "network": a task of the realm has one of them only when its start gives such a word. ` +
-	`"devices" holds the realm's devices in the same form, sorted by "device". On the host's socket, the three hold the words of the root. ` +
-	`"tethers" holds the tethers of the realm, sorted by "name": each a path of the realm, with the rules of the tether as "text", "; " between two. On the host's socket, it holds the tethers of the root. A task of the realm whose start gives no network has the realm's tethers: it reaches what they lead to, and nothing else. A task whose start gives a network has that network, and not the tethers.`
-
 const (
-	// maxDescription bounds a description that GET / accepts from a
+	// maxDescription bounds a description that the Linker accepts from a
 	// service. A description of a few endpoints is a few KiB.
 	maxDescription = 256 << 10
-	// describeTimeout bounds the wait for all the descriptions of GET /.
+	// describeTimeout bounds the wait for all the descriptions of one answer.
 	describeTimeout = 5 * time.Second
-	// maxDescribing bounds the answers to GET / that one realm builds at
+	// maxDescribing bounds the answers with descriptions that one realm builds at
 	// once. Each holds a description of each held service, of up to
 	// maxDescription bytes, until the client has read it.
 	maxDescribing = 4
 )
 
-// serveRoot answers GET / as docs/realm-contract.md, "Requests", defines it.
+// list answers List of /sys/service, as docs/realm-contract.md, "What a realm
+// holds", defines it.
 //
-// It asks each service that the realm's names reach now for its description
-// through the realm's own handler for it, and asks no other service. It builds
+// It asks each service that the realm's names reach now for its description,
+// and asks no other service. It builds
 // the answer for each request, so that a service that comes back is seen at
 // once.
 //
 // It holds one of the realm's maxDescribing places from the first fetch until
-// the client has the answer and every fetch has ended. A GET / that finds no
+// the client has the answer and every fetch has ended. A listing that finds no
 // place within describeTimeout answers unavailable.
-// The answer has the member about when prose is not empty.
-func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request, prose string) {
+func (m *Realm) list(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
 	defer cancel()
 	var fetches sync.WaitGroup
@@ -81,18 +54,13 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request, prose string) 
 		service.WriteError(w, service.Errorf(service.Unavailable, "%s", err.Error()))
 		return
 	}
-	cut := false
-	if s, ok := m.lister(); ok {
-		names, cut = s.serverPaths(names)
-	}
+	names, cut := m.lister().serverPaths(names)
 	entries := make([]json.RawMessage, len(names))
 	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names, m.targets(names), nil) {
 		entries[i] = d.entry
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
-	// about shows paths such as /<service>, and a client reads them as
-	// sent.
 	enc.SetEscapeHTML(false)
 	var self *selfInfo
 	if m.self != nil {
@@ -107,7 +75,6 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request, prose string) 
 		}
 	}
 	if err := enc.Encode(struct {
-		About    string            `json:"about,omitempty"`
 		Realm    *selfInfo         `json:"realm,omitempty"`
 		Services []json.RawMessage `json:"services"`
 		Cut      bool              `json:"cut,omitempty"`
@@ -116,7 +83,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request, prose string) 
 		Networks []networkEntry    `json:"networks,omitempty"`
 		Devices  []deviceEntry     `json:"devices,omitempty"`
 		Tethers  []tetherEntry     `json:"tethers,omitempty"`
-	}{prose, self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held), shownTethers(held.tethers)}); err != nil {
+	}{self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held), shownTethers(held.tethers)}); err != nil {
 		service.WriteError(w, service.Errorf(service.Internal, "the realm cannot be described"))
 		return
 	}
@@ -124,11 +91,11 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request, prose string) 
 	w.Write(buf.Bytes())
 }
 
-// serveDescription answers GET /<name> for a held name with the entry that
-// GET / gives it: the service's own description, checked, with the name that
+// serveDescription answers for a held name with the entry that
+// list gives it: the service's own description, checked, with the name that
 // the realm asked for and the protocol that it states. A description that cannot
 // be read, or that fails the check, answers unavailable with the reason that
-// the entry of GET / gives. It holds one of the realm's places, as GET / does.
+// the entry of list gives. It holds one of the realm's places, as list does.
 //
 // For the host's read, token is the server's token and name is the name that
 // the realm holds; the answer holds name, and never the token. A server that
@@ -136,8 +103,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request, prose string) 
 //
 // With below, the parts of a path below the server, token is the target of the
 // server, and name is the whole path that was asked. An error of the server
-// is then its own answer, as at any path below it, such as the answer to GET
-// of an endpoint.
+// is then its own answer.
 func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, token string, below ...string) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
 	defer cancel()
@@ -185,9 +151,9 @@ func (m *Realm) describes(ctx context.Context, name, target string) bool {
 	return m.describeAll(ctx, ctx, &fetches, []string{target}, []string{target}, []string{name})[0].failure == ""
 }
 
-// answersSet reports whether the server of token answers GET of its name with
+// answersSet reports whether the server of token answers with
 // a set. name is what its log lines state. It holds one of the realm's places,
-// as GET / does.
+// as list does.
 func (m *Realm) answersSet(r *http.Request, name, token string) bool {
 	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
 	defer cancel()
@@ -252,14 +218,13 @@ const noDescription = "the name leads below a server that gives no description o
 // namedBelow reports whether the path that the realm holds as name goes on below
 // a server by a right side, and not by what the caller wrote.
 func (m *Realm) namedBelow(name string) bool {
-	t, ok := m.t.(*realmTable)
-	if !ok || isToken(name) {
+	if isToken(name) {
 		return false
 	}
-	tree := m.held.tree()
-	t.l.mu.Lock()
-	defer t.l.mu.Unlock()
-	_, below := t.l.boundBelowLocked(tree, name)
+	l, tree := m.t.l, m.held.tree()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, below := l.boundBelowLocked(tree, name)
 	return below
 }
 
@@ -283,14 +248,12 @@ func (m *Realm) target(name string) (string, bool) {
 	if !m.all && len(r.steps) == 0 {
 		return "", false
 	}
-	if t, ok := m.t.(*realmTable); ok {
-		t.l.mu.Lock()
-		defer t.l.mu.Unlock()
-		// A name whose right side goes on below a server keeps its token:
-		// fetchDescription asks the path below, and never the server above.
-		if _, _, _, hidden := t.l.hiddenLocked(r); hidden {
-			return noServer, true
-		}
+	m.t.l.mu.Lock()
+	defer m.t.l.mu.Unlock()
+	// A name whose right side goes on below a server keeps its token:
+	// fetchDescription asks the path below, and never the server above.
+	if _, _, _, hidden := m.t.l.hiddenLocked(r); hidden {
+		return noServer, true
 	}
 	return r.target(), true
 }
@@ -305,12 +268,12 @@ func (m *Realm) targets(names []string) []string {
 	return out
 }
 
-// protocols returns the protocol of the entry of GET / of each name, in
+// protocols returns the protocol of the entry of each name, in
 // order, or "" for an entry with none. A name that is empty is not asked for
 // and has none. A name is a name that the realm holds, or the token of a
 // server. shown, when it is not nil, gives for each name the name that its
 // messages state, as describeAll does. It holds one of the realm's places, as
-// GET / does.
+// list does.
 //
 // A name that leads to a server keeps its protocol while the daemon's live
 // task is the same task; see keptOf. A name with no protocol held has none in the
@@ -390,11 +353,7 @@ const retryDescription = 30 * time.Second
 // Do not fetch on each Show: a server that is starting or hangs holds each
 // Show of its realm for describeTimeout.
 func (m *Realm) keptOf(token string) (protocol string, fetch bool, e *kept) {
-	var task string
-	var key serveKey
-	if t, ok := m.t.(*realmTable); ok {
-		task, key = t.l.servingTask(token)
-	}
+	task, key := m.t.l.servingTask(token)
 	m.keptMu.Lock()
 	defer m.keptMu.Unlock()
 	if m.kept == nil {
@@ -512,7 +471,7 @@ func (m *Realm) await(ctx, logCtx context.Context, name, target string, f *fetch
 
 const slowDescription = "the service did not give its description in time"
 
-// described is the entry of GET / of one held name, and the reason of an
+// described is the entry of a listing of one held name, and the reason of an
 // error entry, which is empty for a description and for a set.
 type described struct {
 	entry   json.RawMessage
@@ -551,14 +510,12 @@ type fetched struct {
 // checks the body for each name that reaches target, with checkDescription or
 // checkSet.
 func (m *Realm) fetchDescription(ctx context.Context, target string, below ...string) (f fetched) {
-	var h http.Handler
-	if t, ok := m.t.(*realmTable); ok && isToken(target) {
-		// The Linker asks for a token, whichever table this is.
-		t.l.noteHidden(target)
-		call, at := t.l.leadToken(target, t.from)
-		if call != nil {
-			h = call
-		}
+	var to *destination
+	if isToken(target) {
+		// The Linker asks for a token, whichever realm this is.
+		m.t.l.noteHidden(target)
+		var at lead
+		to, at = m.t.l.leadToken(target)
 		// The parts of a right side below the server.
 		if len(below) == 0 {
 			below = at.rest
@@ -570,35 +527,26 @@ func (m *Realm) fetchDescription(ctx context.Context, target string, below ...st
 		if name, rest, ok := strings.Cut(target, "/"); ok && len(below) == 0 && !ofSystem(target) {
 			target, below = name, strings.Split(rest, "/")
 		}
-		h = m.t.lookup(target)
+		to = m.t.lookup(target)
 	}
-	if h == nil {
-		if isToken(target) {
-			return fetched{failure: goneServer}
-		}
+	switch {
+	case to == nil && !isToken(target):
 		return fetched{failure: gone}
+	case to == nil || !to.system && to.dial == nil:
+		return fetched{failure: goneServer}
 	}
-	// path is what the handler is asked. A delivery names the server and
-	// what is below it, and is asked "/".
-	path := "/" + strings.Join(append([]string{target}, below...), "/")
-	if m.delivers && !systemName(target) {
-		d, err := m.t.(*realmTable).l.destinationOf(h, target, below)
-		if err != nil {
-			return fetched{failure: goneServer}
+	// A delivery names the server and what is below it, and its connection is
+	// asked "/".
+	h, path := m.t.own, "/"+target
+	if !to.system {
+		rest := ""
+		if len(below) > 0 {
+			rest = "/" + strings.Join(below, "/")
 		}
-		path = "/"
-		served := h
-		h = m.delivered(d)
-		if call, ok := served.(*serverCall); ok {
-			defer func() { f.served, f.asked = call.key.name, 1+len(below) }()
-		} else if len(below) > 0 {
-			defer func() { f.served, f.asked, f.ofHost = target, 1+len(below), true }()
+		h, path = m.delivered(to, rest), "/"
+		if isToken(target) || len(below) > 0 {
+			defer func() { f.served, f.asked, f.ofHost = to.name, 1+len(below), !isToken(target) }()
 		}
-	}
-	if call, ok := h.(*serverCall); ok {
-		defer func() { f.served, f.asked = call.key.name, 1+len(below) }()
-	} else if len(below) > 0 {
-		defer func() { f.served, f.asked, f.ofHost = target, 1+len(below), true }()
 	}
 	rec := &capture{header: http.Header{}}
 	defer func() {
@@ -609,8 +557,8 @@ func (m *Realm) fetchDescription(ctx context.Context, target string, below ...st
 			if v != http.ErrAbortHandler {
 				// The log line carries the served name for a server, and never the token.
 				attrs := []any{slog.String("realm", m.name), slog.String("host_service", target), slog.Any("panic", v)}
-				if call, ok := h.(*serverCall); ok {
-					attrs = []any{slog.String("realm", m.name), slog.String("served", call.key.name), slog.Any("panic", v)}
+				if isToken(target) {
+					attrs = []any{slog.String("realm", m.name), slog.String("served", to.name), slog.Any("panic", v)}
 				}
 				m.log.Error("a description panicked", attrs...)
 			}
@@ -620,14 +568,10 @@ func (m *Realm) fetchDescription(ctx context.Context, target string, below ...st
 			}
 		}
 	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+upstreamHost+"/"+target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+upstreamHost+path, nil)
 	if err != nil {
 		return fetched{failure: "the service's description cannot be read"}
 	}
-	// A part below can hold a "#", which in the string of a URL starts a
-	// fragment.
-	req.URL.Path = path
-	req.URL.RawPath = req.URL.Path
 	req.Header.Set(service.ScopeHeader, m.path.String())
 	h.ServeHTTP(rec, req)
 	switch {
@@ -682,7 +626,6 @@ type (
 	describedService struct {
 		Service     string              `json:"service"`
 		Protocol    json.RawMessage     `json:"protocol"`
-		Attach      json.RawMessage     `json:"attach"`
 		Description string              `json:"description"`
 		Endpoints   []describedEndpoint `json:"endpoints"`
 	}
@@ -697,12 +640,11 @@ type (
 		Input  json.RawMessage `json:"input"`
 		Output json.RawMessage `json:"output"`
 	}
-	// listedService is the entry of GET / of a description that passed
+	// listedService is the entry of a listing of a description that passed
 	// checkDescription.
 	listedService struct {
 		Service     string              `json:"service"`
 		Protocol    string              `json:"protocol,omitempty"`
-		Attach      json.RawMessage     `json:"attach,omitempty"`
 		Server      bool                `json:"server,omitempty"`
 		Description string              `json:"description"`
 		Endpoints   []describedEndpoint `json:"endpoints"`
@@ -710,7 +652,7 @@ type (
 )
 
 // checkDescription checks that body is a description of the service own and
-// returns the entry of GET /, encoded afresh, with the name as in place of
+// returns the entry of a listing, encoded afresh, with the name as in place of
 // own. own is the service's own name, and as the name that the realm holds it
 // under.
 //
@@ -721,9 +663,6 @@ type (
 // it, and grants no right to call. The protocol of a server is what its
 // task states, and the entry says "server": true to mark that a task serves
 // the name.
-//
-// A service may state attach, as the number 1 alone, and the entry carries it:
-// a caller of the task service's Run reads it (handoff.go).
 //
 // A server can be the socket of another realm, such as that of another host,
 // whose service and server speak of its own side. The check reads neither
@@ -780,9 +719,6 @@ func checkDescription(own, as string, body []byte, below, server bool) (json.Raw
 			return nil, errors.New("its protocol is not a protocol: an owner, a name and a version, such as anthropic.com/messages/v1")
 		}
 	}
-	if d.Attach != nil && string(d.Attach) != "1" {
-		return nil, errors.New("its attach is not the number 1")
-	}
 	if !isText(members.Description) {
 		return nil, errors.New("it has no description")
 	}
@@ -826,7 +762,7 @@ func checkDescription(own, as string, body []byte, below, server bool) (json.Raw
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(listedService{Service: as, Protocol: protocol, Attach: d.Attach, Server: server, Description: d.Description, Endpoints: d.Endpoints}); err != nil {
+	if err := enc.Encode(listedService{Service: as, Protocol: protocol, Server: server, Description: d.Description, Endpoints: d.Endpoints}); err != nil {
 		return nil, errors.New("it cannot be encoded")
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil

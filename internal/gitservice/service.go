@@ -216,37 +216,30 @@ func (s *Service) checkCopy(ctx context.Context) error {
 	return nil
 }
 
-// Handler is the handler of the service. It admits a call of each endpoint
-// before service.Handler reads its body: a call that waited for its body
-// before its place would hold a connection and a buffer outside the bound.
+// Handler is the handler of the service.
 func (s *Service) Handler() http.Handler {
-	h := service.Handler(s.Services()...)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch endpoint := strings.TrimPrefix(r.URL.Path, "/"+s.c.Name+"/"); {
-		case r.Method == http.MethodPost && (endpoint == "Refs" || endpoint == "Fetch" || endpoint == "Push"):
-			scope, _ := service.ParseRealmPath(r.Header.Get(service.ScopeHeader))
-			release, err := s.admit(endpoint, scope)
-			if err != nil {
-				service.WriteError(w, err)
-				return
-			}
-			defer release()
-		}
-		h.ServeHTTP(w, r)
-	})
+	return service.Handler(s.Services()...)
 }
 
-// admit takes a place among the calls that run at once, and returns the
-// function that gives it back. With no place free, it writes the call's line
-// of record, and answers unavailable.
-func (s *Service) admit(endpoint string, scope service.RealmPath) (func(), error) {
-	select {
-	case s.calls <- struct{}{}:
-		return func() { <-s.calls }, nil
-	default:
-		err := service.Errorf(service.Unavailable, "the service runs %d call(s) at once, the most that its unit allows with --max-calls; call again later", cap(s.calls))
-		s.c.Log.Info("call", slog.String("endpoint", endpoint), slog.String("realm", scope.String()), slog.String("result", "refused"), slog.String("error", err.Error()))
-		return nil, err
+// admit is the Admit of the endpoint. It takes a place among the calls that
+// run at once, and returns the function that gives it back. With no place free,
+// it writes the call's line of record, and answers unavailable. The place is
+// taken before the body is read: a call that waited for its body before its
+// place would hold a connection and a buffer outside the bound.
+func (s *Service) admit(endpoint string) func(context.Context) (func(), error) {
+	return func(ctx context.Context) (func(), error) {
+		scope, err := service.Scope(ctx)
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case s.calls <- struct{}{}:
+			return func() { <-s.calls }, nil
+		default:
+			err := service.Errorf(service.Unavailable, "the service runs %d call(s) at once, the most that its unit allows with --max-calls; call again later", cap(s.calls))
+			s.c.Log.Info("call", slog.String("endpoint", endpoint), slog.String("realm", scope.String()), slog.String("result", "refused"), slog.String("error", err.Error()))
+			return nil, err
+		}
 	}
 }
 
@@ -315,6 +308,7 @@ func (s *Service) Services() []service.Service {
 				Description: "Fetches from the remote into the service's copy, and returns the remote's branches, its tags and the branch of its HEAD. unavailable: the remote cannot be reached, the service's record says why; or the remote's ids are not of SHA-1.",
 				Examples:    []service.Example{{Input: `{}`, Output: `{"head":"refs/heads/main","refs":[{"ref":"refs/heads/main","id":"9fceb02d0ae598e95dc970b74767f19372d61af8"}]}`}},
 				Call:        service.Typed(s.refs),
+				Admit:       s.admit("Refs"),
 			},
 			{
 				Name: "Fetch",
@@ -324,7 +318,8 @@ func (s *Service) Services() []service.Service {
 					"Its prerequisites are the haves that are commits of the service's copy. " +
 					"not_found: the copy has no such object, and Refs fetches it. Errors are JSON in the shape of the realm contract. " +
 					"A client uses the endpoint through git's helper, git-remote-sealab.",
-				Call: service.Stream(http.HandlerFunc(s.fetch)),
+				Call:  service.Stream(http.HandlerFunc(s.fetch)),
+				Admit: s.admit("Fetch"),
 			},
 			{
 				Name: "Push",
@@ -335,7 +330,8 @@ func (s *Service) Services() []service.Service {
 					"What the push brings stays apart from the service's copy, and goes when the push ends; the next Refs fetches what landed. " +
 					"The answer is JSON: {\"refs\":[{\"ref\":REF,\"landed\":true}]}, or for a ref that did not land, \"landed\":false and \"reason\". Errors are JSON in the shape of the realm contract. " +
 					"A client uses the endpoint through git's helper, git-remote-sealab.",
-				Call: service.Stream(http.HandlerFunc(s.push)),
+				Call:  service.Stream(http.HandlerFunc(s.push)),
+				Admit: s.admit("Push"),
 			},
 		},
 	}}

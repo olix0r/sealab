@@ -38,13 +38,6 @@ fn check(ret: c_int) -> io::Result<c_int> {
     }
 }
 
-/// A unix socket of `kind` that is connected to the listener at `path`.
-pub fn connect_unix(path: &std::path::Path, kind: c_int) -> io::Result<OwnedFd> {
-    let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::from(kind), None)?;
-    socket.connect(&socket2::SockAddr::unix(path)?)?;
-    Ok(socket.into())
-}
-
 /// The most descriptors that one record carries: the two sockets of an opening.
 pub const MAX_PASSED: usize = 2;
 

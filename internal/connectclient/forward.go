@@ -27,6 +27,9 @@ func Forward(rt http.RoundTripper) http.Handler {
 		rc.EnableFullDuplex()
 		out := r.Clone(r.Context())
 		out.RequestURI = ""
+		// Close is the word of the client's hop. Passed on, it retires the
+		// connection of HTTP/2 that other calls share.
+		out.Close = false
 		out.URL.Scheme, out.URL.Host = "http", "sealab"
 		hop.Remove(out.Header)
 		if _, ok := out.Header["User-Agent"]; !ok {

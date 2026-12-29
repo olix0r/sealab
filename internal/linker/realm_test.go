@@ -1,11 +1,9 @@
 package linker
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -48,28 +46,26 @@ func serveAt(t *testing.T, socket string, h http.Handler) {
 	t.Cleanup(func() { srv.Close() })
 }
 
-// standIn serves on a unix socket and records what it receives. Both Runner
-// services share its socket, as they do in the real Runner.
+// standIn is the server of a name of the host, and records what it receives.
 type standIn struct {
-	socket string
-	mu     sync.Mutex
-	got    []seen
+	mu  sync.Mutex
+	got []seen
 }
 
 func newStandIn(t *testing.T) *standIn {
 	t.Helper()
-	s := &standIn{}
-	s.socket = serveUnix(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		s.mu.Lock()
-		s.got = append(s.got, seen{r.Method, r.Host, r.URL.EscapedPath(), r.URL.RawQuery, string(body), r.Header.Clone()})
-		s.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-From-Service", "yes")
-		w.WriteHeader(http.StatusCreated)
-		io.WriteString(w, `{"runs":[]}`)
-	}))
-	return s
+	return &standIn{}
+}
+
+func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	s.got = append(s.got, seen{r.Method, r.Host, r.URL.EscapedPath(), r.URL.RawQuery, string(body), r.Header.Clone()})
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-From-Service", "yes")
+	w.WriteHeader(http.StatusCreated)
+	io.WriteString(w, `{"runs":[]}`)
 }
 
 func (s *standIn) requests() []seen {
@@ -83,11 +79,11 @@ func (s *standIn) requests() []seen {
 func readOnlyRealm(t *testing.T, log *slog.Logger) (*Realm, *standIn) {
 	t.Helper()
 	s := newStandIn(t)
-	table := Services{
-		readService:  Upstream(s.socket),
-		writeService: Upstream(s.socket),
+	table := map[string]http.Handler{
+		serviceA:     s,
+		writeService: s,
 	}
-	realm, err := NewRealm("demo", demoPath, table, []string{readService}, log)
+	realm, err := tableRealm("demo", demoPath, table, []string{serviceA}, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,22 +100,22 @@ func do(h http.Handler, method, target, body string) *httptest.ResponseRecorder 
 func TestRootListsOnlyTheServicesTheRealmHolds(t *testing.T) {
 	realm, s := readOnlyRealm(t, nil)
 	r := readRoot(t, mustCall(t, rootCallerOf(realm), "GET", "/", ""))
-	if got := r.names(); !slices.Equal(got, []string{readService}) {
-		t.Fatalf("services %v, want only %s", got, readService)
+	if got := r.names(); !slices.Equal(got, []string{serviceA}) {
+		t.Fatalf("services %v, want only %s", got, serviceA)
 	}
 	// The stand-in answers its description with 201, which is not a
 	// description.
-	r.wantUnavailable(t, readService)
+	r.wantUnavailable(t, serviceA)
 	for _, g := range s.requests() {
-		if g.Path != "/"+readService {
+		if g.Path != "/"+serviceA {
 			t.Fatalf("the service received %+v for the root", g)
 		}
 	}
 }
 
 func TestRootListsServicesInSortedOrder(t *testing.T) {
-	table := Services{"b.B": http.NotFoundHandler(), "a.A": http.NotFoundHandler(), "c.C": http.NotFoundHandler()}
-	realm, err := NewRealm("r", demoPath, table, []string{"c.C", "a.A", "b.B"}, nil)
+	table := map[string]http.Handler{"b.B": http.NotFoundHandler(), "a.A": http.NotFoundHandler(), "c.C": http.NotFoundHandler()}
+	realm, err := tableRealm("r", demoPath, table, []string{"c.C", "a.A", "b.B"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,90 +125,49 @@ func TestRootListsServicesInSortedOrder(t *testing.T) {
 	}
 }
 
-func TestAHeldServiceReceivesTheRequestUnchanged(t *testing.T) {
+// Describe gives the entry that List gives: the service's description, checked. The stand-in answers 201, which is not a description.
+func TestADescriptionOfDescribeIsCheckedAsListChecksIt(t *testing.T) {
 	realm, s := readOnlyRealm(t, nil)
-	r := httptest.NewRequest("POST", "http://sealab/"+readService+"/List?limit=3", strings.NewReader(`{"state":"running"}`))
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("X-Client", "kept")
-	w := httptest.NewRecorder()
-	realm.ServeHTTP(w, r)
-
-	if w.Code != http.StatusCreated || w.Body.String() != `{"runs":[]}` || w.Header().Get("X-From-Service") != "yes" {
-		t.Fatalf("response %d %q %v, want the service's own answer", w.Code, w.Body.String(), w.Header())
+	a := mustCall(t, rootCallerOf(realm), "GET", "/"+serviceA, "")
+	if a.status != http.StatusServiceUnavailable || !strings.Contains(string(a.body), "status 201") {
+		t.Fatalf("answer %d %s, want unavailable with the reason of List", a.status, a.body)
 	}
-	got := s.requests()
-	if len(got) != 1 {
-		t.Fatalf("the service received %d requests, want 1", len(got))
-	}
-	g := got[0]
-	if g.Method != "POST" || g.Path != "/"+readService+"/List" || g.Query != "limit=3" || g.Body != `{"state":"running"}` {
-		t.Fatalf("the service received %+v", g)
-	}
-	if g.Header.Get("X-Client") != "kept" {
-		t.Fatalf("the client's header did not arrive: %v", g.Header)
-	}
-	for name := range g.Header {
-		if strings.HasPrefix(name, "X-Forwarded") || name == "Forwarded" {
-			t.Fatalf("the Linker added %s; a service must not learn its caller", name)
-		}
-	}
-}
-
-// GET /<service> gives the entry that GET / gives: the service's
-// description, checked. The stand-in answers 201, which is not a description.
-func TestAServiceDescriptionIsCheckedAsGETRootChecksIt(t *testing.T) {
-	realm, s := readOnlyRealm(t, nil)
-	w := do(realm, "GET", "/"+readService, "")
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "status 201") {
-		t.Fatalf("answer %d %s, want unavailable with the reason of GET /", w.Code, w.Body.String())
-	}
-	if got := s.requests(); len(got) != 1 || got[0].Method != "GET" || got[0].Path != "/"+readService {
+	if got := s.requests(); len(got) != 1 || got[0].Method != "GET" || got[0].Path != "/"+serviceA {
 		t.Fatalf("the service received %+v", got)
 	}
-	table := Services{serviceA: answering(serviceA)}
-	ok, err := NewRealm("demo", demoPath, table, []string{serviceA}, nil)
+	table := map[string]http.Handler{serviceA: answering(serviceA)}
+	ok, err := tableRealm("demo", demoPath, table, []string{serviceA}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	one := do(ok, "GET", "/"+serviceA, "")
+	one := mustCall(t, rootCallerOf(ok), "GET", "/"+serviceA, "")
 	entry := readRoot(t, mustCall(t, rootCallerOf(ok), "GET", "/", "")).entry(t, serviceA)
-	var a, b any
-	json.Unmarshal(bareService(t, one.Body.Bytes()), &a)
-	json.Unmarshal(must(json.Marshal(entry)), &b)
-	if one.Code != http.StatusOK || one.Header().Get("Content-Type") != "application/json" || !reflect.DeepEqual(a, b) {
-		t.Fatalf("GET /%s answered %d %s, want the entry of GET /, %s", serviceA, one.Code, one.Body.String(), must(json.Marshal(entry)))
+	var x, y any
+	json.Unmarshal(bareService(t, one.body), &x)
+	json.Unmarshal(must(json.Marshal(entry)), &y)
+	if one.status != http.StatusOK || one.header.Get("Content-Type") != "application/json" || !reflect.DeepEqual(x, y) {
+		t.Fatalf("GET /%s answered %d %s, want the entry of GET /, %s", serviceA, one.status, one.body, must(json.Marshal(entry)))
 	}
 }
 
 func TestAServiceNotHeldAnswersExactlyAsOneThatDoesNotExist(t *testing.T) {
 	realm, s := readOnlyRealm(t, nil)
-	for _, c := range []struct{ method, held, missing string }{
-		{"POST", "/" + writeService + "/Start", "/no.such.Service/Start"},
-		{"GET", "/" + writeService, "/no.such.Service"},
-	} {
-		a := do(realm, c.method, c.held, `{}`)
-		b := do(realm, c.method, c.missing, `{}`)
-		if a.Code != http.StatusNotFound {
-			t.Fatalf("%s %s: status %d, want 404", c.method, c.held, a.Code)
+	socket := serveRealm(t, realm)
+	refused := func(path string) string {
+		a := sendAsk(t, socket, askHead(path))
+		b, err := io.ReadAll(a.br)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if a.Code != b.Code || !bytes.Equal(a.Body.Bytes(), b.Body.Bytes()) {
-			t.Fatalf("%s: answers differ: %d %q and %d %q", c.method, a.Code, a.Body.String(), b.Code, b.Body.String())
-		}
-		if len(a.Header()) != len(b.Header()) {
-			t.Fatalf("%s: headers differ: %v and %v", c.method, a.Header(), b.Header())
-		}
-		for k, v := range a.Header() {
-			if strings.Join(v, ",") != strings.Join(b.Header()[k], ",") {
-				t.Fatalf("%s: header %s differs", c.method, k)
-			}
-		}
-		var e struct{ Code, Message string }
-		if err := json.Unmarshal(a.Body.Bytes(), &e); err != nil || e.Code != "not_found" || e.Message == "" {
-			t.Fatalf("body %q is not a not_found error", a.Body.String())
-		}
-		if ct := a.Header().Get("Content-Type"); ct != "application/json" {
-			t.Fatalf("content type %q", ct)
-		}
+		return string(b)
+	}
+	// The two names have one length, which the answer states.
+	held, missing := refused("/"+writeService), refused("/"+strings.Repeat("x", len(writeService)))
+	if !strings.HasPrefix(held, "HTTP/1.1 404 ") || !strings.Contains(held, `"code":"not_found"`) {
+		t.Fatalf("the answer is %q, want not_found", held)
+	}
+	if held = strings.ReplaceAll(held, writeService, strings.Repeat("x", len(writeService))); held != missing {
+		t.Fatalf("the answers differ: %q and %q", held, missing)
 	}
 	if n := len(s.requests()); n != 0 {
 		t.Fatalf("the service received %d requests for a service the realm does not hold", n)
@@ -221,6 +176,7 @@ func TestAServiceNotHeldAnswersExactlyAsOneThatDoesNotExist(t *testing.T) {
 
 func TestAPathOfAnotherFormNeverReachesAService(t *testing.T) {
 	realm, s := readOnlyRealm(t, nil)
+	socket := serveRealm(t, realm)
 	for _, path := range []string{
 		"/" + readService + "/../" + writeService + "/Start",
 		"/" + readService + "/%2e%2e/" + writeService + "/Start",
@@ -237,131 +193,25 @@ func TestAPathOfAnotherFormNeverReachesAService(t *testing.T) {
 		"/.sealab.runner.Read/List",
 		"/" + readService + "./List",
 	} {
-		w := do(realm, "POST", path, `{}`)
-		if w.Code != http.StatusNotFound {
-			t.Errorf("%s: status %d, want 404", path, w.Code)
+		if status, code, _ := sendAsk(t, socket, askHead(path)).refusal(t); status != http.StatusBadRequest && status != http.StatusNotFound {
+			t.Errorf("%s: %d %s, want a refusal", path, status, code)
 		}
 	}
 	if got := s.requests(); len(got) != 0 {
 		t.Fatalf("the service received %+v", got)
-	}
-}
-
-// rulePaths has a path for each rule of "What the Linker does" that a path
-// decides: the root, a path of another form, a service that the realm does not
-// hold, a service that does not exist, and a held service with and without an
-// endpoint.
-var rulePaths = []string{
-	"/",
-	"/" + readService + "/../" + writeService + "/Start",
-	"/" + writeService + "/Start",
-	"/no.such.Service/Start",
-	"/" + readService,
-	"/" + readService + "/List",
-}
-
-func TestAnUpgradeIsRefusedOnEveryPath(t *testing.T) {
-	realm, s := readOnlyRealm(t, nil)
-	for _, path := range rulePaths {
-		for _, method := range []string{"GET", "POST", "OPTIONS"} {
-			for _, h := range []http.Header{
-				{"Connection": {"Upgrade"}, "Upgrade": {"websocket"}},
-				{"Upgrade": {"h2c"}},
-				{"Upgrade": {""}},
-				{"Connection": {"keep-alive, upgrade"}},
-			} {
-				r := httptest.NewRequest(method, "http://sealab"+path, strings.NewReader(`{}`))
-				maps.Copy(r.Header, h)
-				w := httptest.NewRecorder()
-				realm.ServeHTTP(w, r)
-				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"invalid_argument"`) {
-					t.Errorf("%s %s %v: answer %d %q, want 400 invalid_argument", method, path, h, w.Code, w.Body.String())
-				}
-			}
-		}
-	}
-	if n := len(s.requests()); n != 0 {
-		t.Fatalf("the service received %d requests", n)
-	}
-}
-
-func TestAMethodOtherThanGETAndPOSTIsRefusedOnEveryPath(t *testing.T) {
-	realm, s := readOnlyRealm(t, nil)
-	for _, method := range []string{"OPTIONS", "HEAD", "PUT", "DELETE", "PATCH", "CONNECT", "TRACE", "PRI", "get", "Post", "LIST"} {
-		var first *httptest.ResponseRecorder
-		for _, path := range rulePaths {
-			w := do(realm, method, path, `{}`)
-			if w.Code != http.StatusBadRequest {
-				t.Errorf("%s %s: status %d, want 400", method, path, w.Code)
-				continue
-			}
-			if method != "HEAD" && !strings.Contains(w.Body.String(), `"invalid_argument"`) {
-				t.Errorf("%s %s: body %q, want invalid_argument", method, path, w.Body.String())
-			}
-			// The answer does not depend on which services exist.
-			if first == nil {
-				first = w
-			} else if !bytes.Equal(first.Body.Bytes(), w.Body.Bytes()) || !reflect.DeepEqual(first.Header(), w.Header()) {
-				t.Errorf("%s %s: the answer differs from the answer for %s", method, path, rulePaths[0])
-			}
-		}
-	}
-	if got := s.requests(); len(got) != 0 {
-		t.Fatalf("the service received %+v", got)
-	}
-}
-
-func TestPOSTToTheRootIsNotFound(t *testing.T) {
-	realm, _ := readOnlyRealm(t, nil)
-	if w := do(realm, "POST", "/", `{}`); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"not_found"`) {
-		t.Fatalf("answer %d %q, want 404 not_found", w.Code, w.Body.String())
 	}
 }
 
 // A realm keeps a name whose service is gone, as after the operator removed
 // it: the name answers unavailable, and not not_found.
 func TestAHeldNameThatTheTableLacksIsUnavailable(t *testing.T) {
-	realm, err := NewRealm("demo", demoPath, Services{}, []string{readService}, nil)
+	realm, err := tableRealm("demo", demoPath, map[string]http.Handler{}, []string{readService}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := do(realm, "POST", "/"+readService+"/List", `{}`)
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"unavailable"`) {
-		t.Fatalf("answer %d %q, want 503 unavailable", w.Code, w.Body.String())
-	}
-	if w := do(realm, "POST", "/other.Service/List", `{}`); w.Code != http.StatusNotFound {
-		t.Fatalf("a name that the realm does not hold answered %d", w.Code)
-	}
-}
-
-func TestEachRequestWritesOneLogLine(t *testing.T) {
-	var buf bytes.Buffer
-	log := slog.New(slog.NewJSONHandler(&buf, nil))
-	realm, _ := readOnlyRealm(t, log)
-	do(realm, "POST", "/"+readService+"/List", `{}`)
-	do(realm, "POST", "/"+writeService+"/Start", `{}`)
-
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("%d log lines, want 2: %s", len(lines), buf.String())
-	}
-	type line struct {
-		Realm, Service, Endpoint string
-		Status                   int
-	}
-	want := []line{
-		{"demo", readService, "List", http.StatusCreated},
-		{"demo", writeService, "Start", http.StatusNotFound},
-	}
-	for i, raw := range lines {
-		var got line
-		if err := json.Unmarshal([]byte(raw), &got); err != nil {
-			t.Fatal(err)
-		}
-		if got != want[i] {
-			t.Errorf("line %d: %+v, want %+v", i, got, want[i])
-		}
-	}
+	socket := serveRealm(t, realm)
+	sendAsk(t, socket, askHead("/"+readService)).wantRefusal(t, http.StatusServiceUnavailable, "unavailable")
+	sendAsk(t, socket, askHead("/other.Service")).wantRefusal(t, http.StatusNotFound, "not_found")
 }
 
 // demoPath is the realm path of the realms that these tests make with

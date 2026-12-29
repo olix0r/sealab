@@ -2,9 +2,7 @@ package cli
 
 import (
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -22,23 +20,14 @@ func TestTheCommandsServeALabel(t *testing.T) {
 	}
 	task := h.runner.started(t, daemon[1])
 	h.eventually(t, `state   running`, "daemon", "show", "press", "--realm", "team")
-	ln, err := net.Listen("unix", filepath.Join(h.realms, task, "serve", "apple-press.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(ln.Addr().String(), 0o666); err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serveFor(t, filepath.Join(h.realms, task, "serve", "apple-press.sock"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"service":"apple-press","description":"Presses.","endpoints":[{"name":"Go","description":"Goes.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[]}]}`)
 			return
 		}
 		io.WriteString(w, `{"pressed":true}`)
-	})}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	}))
 
 	wantLines(t, "daemon show", h.must(t, "daemon", "show", "press", "--realm", "team"), `serve   apple-press`)
 	wantLines(t, "daemon list", h.must(t, "daemon", "list"), `press +.* +apple-press`)

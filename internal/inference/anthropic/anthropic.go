@@ -119,7 +119,7 @@ const serviceProse = "The inference service passes each call to the Messages API
 	"with the key that this service holds. A call carries no credential: the service removes every credential that a call carries, and sets its own. " +
 	"Each service has a key of its own, so that a realm draws on the account of the service that it holds. " +
 	"The service writes one line for each call, with the caller's realm path, to a log that only the operator reads. " +
-	"It reads the count of tokens from an answer of the provider and states it in the trailer Sealab-Facts for the Linker. It keeps no budget."
+	"It reads the count of tokens from an answer of the provider and states it as facts of the call, in the span of the call. It keeps no budget."
 
 const endpointProse = "Passes one call to the provider's POST /v1/messages, with the query of this call. " +
 	"The body and the answer are those of the Anthropic Messages API, which https://docs.anthropic.com/en/api/messages defines, and in no format of sealab's. " +

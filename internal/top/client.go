@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -35,27 +34,16 @@ import (
 // client reads a Linker's socket.
 type client struct {
 	socket string
-	// http has a bound for each call; stream has none, as a Follow lasts
-	// until the caller ends it.
-	http, stream *http.Client
 	// cache is the decisions of system, when the context carries none.
 	cache find.Cache
 }
 
-func newClient(socket string) *client {
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	}}
-	return &client{
-		socket: socket,
-		http:   &http.Client{Timeout: connectclient.CallTimeout, Transport: transport},
-		stream: &http.Client{Transport: transport},
-	}
-}
+func newClient(socket string) *client { return &client{socket: socket} }
 
 // send sends one request and returns the answer of a 200, or an error that
-// says the code and the message of any other.
-func (c *client) send(ctx context.Context, h *http.Client, method, path string, body any) (*http.Response, error) {
+// says the code and the message of any other. timeout, when above 0, bounds
+// the whole call.
+func (c *client) send(ctx context.Context, timeout time.Duration, method, path string, body any) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -71,9 +59,7 @@ func (c *client) send(ctx context.Context, h *http.Client, method, path string, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if connect := connectclient.From(ctx, c.socket); connect != nil {
-		h = &http.Client{Timeout: h.Timeout, Transport: connect}
-	}
+	h := &http.Client{Timeout: timeout, Transport: connectclient.From(ctx, c.socket)}
 	resp, err := h.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("the socket %s does not answer: %w", c.socket, err)
@@ -107,7 +93,7 @@ func isCode(err error, code string) bool {
 
 // call sends one request and decodes the answer of a 200.
 func (c *client) call(ctx context.Context, method, path string, body, out any) error {
-	resp, err := c.send(ctx, c.http, method, path, body)
+	resp, err := c.send(ctx, connectclient.CallTimeout, method, path, body)
 	if err != nil {
 		return err
 	}
@@ -235,7 +221,7 @@ type snapshot struct {
 	services []listedService
 }
 
-// listedService is a name of the listing that GET / gives.
+// listedService is an entry of the list of the realm.
 type listedService struct{ name, protocol string }
 
 // maxParts is the most parts of one answer of Usage that the view reads.
@@ -410,7 +396,7 @@ func (c *client) follow(ctx context.Context, reader, path, cursor string, last i
 		Last    int      `json:"last,omitempty"`
 		Once    bool     `json:"once,omitempty"`
 	}{path, []string{"traces"}, cursor, last, once}
-	resp, err := c.send(ctx, c.stream, "POST", find.URL(reader, "Follow"), in)
+	resp, err := c.send(ctx, 0, "POST", find.URL(reader, "Follow"), in)
 	if err != nil {
 		return err
 	}

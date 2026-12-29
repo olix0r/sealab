@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // followAnswers stands in for the Linker: the nth call of Output gets the nth
@@ -141,7 +140,7 @@ func TestAWaitAsksAgainAfterUnavailablePastReconnectFor(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			start := time.Now()
-			sock := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == c.method && time.Since(start) < c.until:
 					w.WriteHeader(http.StatusServiceUnavailable)

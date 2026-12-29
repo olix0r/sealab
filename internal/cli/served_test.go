@@ -2,10 +2,8 @@ package cli
 
 import (
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -33,7 +31,7 @@ func servedHost(t *testing.T) (h *testHost, kid string) {
 func servedHostWith(t *testing.T, serve http.HandlerFunc, more ...string) (h *testHost, kid string) {
 	t.Helper()
 	h = newTestHost(t)
-	team := []string{"realm", "new", "team", "--image", "runs"}
+	team := []string{"realm", "new", "team", "--bind", "/sys/service", "--image", "runs"}
 	for _, name := range more {
 		team = append(team, "--bind", name)
 	}
@@ -48,19 +46,10 @@ func servedHostWith(t *testing.T, serve http.HandlerFunc, more ...string) (h *te
 	task := h.runner.started(t, daemon[1])
 	h.eventually(t, `state   running`, "daemon", "show", "inbox", "--realm", "team")
 	path := filepath.Join(h.realms, task, "serve", "inbox.sock")
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: serve}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	serveTree(t, path, serve)
 	// The answer of a change reads the description, and a read that fails is not
 	// repeated at once, so the socket is bound first.
-	args := []string{"realm", "new", "team/kid", "--bind", "inbox", "--image", "runs=runs"}
+	args := []string{"realm", "new", "team/kid", "--bind", "/sys/service", "--bind", "inbox", "--image", "runs=runs"}
 	for _, name := range more {
 		args = append(args, "--bind", name)
 	}
@@ -180,13 +169,14 @@ func TestServiceCallRefusesANameThatBecameServedBetweenTheReads(t *testing.T) {
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	h.must(t, "realm", "new", "team", "--bind", "anthropic=team.anthropic", "--image", "runs")
 	shows := 0
+	pass := passTo(h.root)
 	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/Show") {
-			h.handler.ServeHTTP(w, r)
+			pass.ServeHTTP(w, r)
 			return
 		}
 		rec := httptest.NewRecorder()
-		h.handler.ServeHTTP(rec, r)
+		pass.ServeHTTP(rec, r)
 		body := rec.Body.Bytes()
 		if shows++; shows == 2 {
 			body = regexp.MustCompile(`"to":"[^"]*"`).ReplaceAll(body, []byte(`"to":""`))
@@ -198,8 +188,7 @@ func TestServiceCallRefusesANameThatBecameServedBetweenTheReads(t *testing.T) {
 		w.WriteHeader(rec.Code)
 		w.Write(body)
 	})
-	socket := filepath.Join(filepath.Dir(h.root), "proxy.sock")
-	serveFor(t, socket, proxy)
+	socket := findListen(t, proxy)
 	code, out, errb := sealabAt(socket, "service", "call", "anthropic/Ask", "{}", "--realm", "team")
 	if code != 2 || out != "" || !strings.Contains(errb, "in a task of the realm") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)

@@ -260,7 +260,7 @@ func (ov *outputView) copy(p *printed, follow bool) (bool, error) {
 	var resp *http.Response
 	tasks, err := ov.c.system(ov.ctx, find.Task)
 	if err == nil {
-		resp, err = ov.c.send(ov.ctx, ov.c.stream, http.MethodPost, find.URL(tasks, "Output"), in)
+		resp, err = ov.c.send(ov.ctx, 0, http.MethodPost, find.URL(tasks, "Output"), in)
 	}
 	if err != nil {
 		return false, err

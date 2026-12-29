@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // lentBelowFixture is belowFixture where test.A describes v1, and the daemon pear is stopped.
@@ -186,26 +185,7 @@ func TestTheLineAndTheSpanOfACallThroughALentSet(t *testing.T) {
 	e := f.side(t, "c/d/e", `"/u":"/t",`)
 	reaches(t, d.task, "/t/z/foo", "/apple/described/foo")
 	reaches(t, e.task, "/u/h", "/"+serviceA+"/v1")
-	want := map[string]string{"t/z": "foo", "u/h": ""}
-	wantCallLines(t, f.log, want)
-	seen := map[string]bool{}
-	deadline := time.After(3 * time.Second)
-	for len(seen) < len(want) {
-		select {
-		case s := <-f.telemetry:
-			for _, sp := range s.spans {
-				name, _ := attrValue(sp, "sealab.service")["stringValue"].(string)
-				if endpoint, ok := want[name]; ok {
-					seen[name] = true
-					if got, _ := attrValue(sp, "sealab.endpoint")["stringValue"].(string); got != endpoint {
-						t.Errorf("the span of %s names the endpoint %v, want %q", name, got, endpoint)
-					}
-				}
-			}
-		case <-deadline:
-			t.Fatalf("spans of %v, want of %v", seen, want)
-		}
-	}
+	wantAsksOf(t, f, "t/z", "u/h")
 }
 
 // sealed returns c, which fails the test when an answer holds one of names, the

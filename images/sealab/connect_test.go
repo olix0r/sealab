@@ -185,8 +185,8 @@ func (l *linker) paths() (asks, calls []string) {
 	return asks, calls
 }
 
-// connected runs program in python3 with the switch on, against l, and gives
-// the one JSON value that it prints.
+// connected runs program in python3 against l, and gives the one JSON value
+// that it prints.
 func connected(t *testing.T, l *linker, program string, env ...string) map[string]any {
 	t.Helper()
 	py, err := exec.LookPath("python3")
@@ -197,7 +197,7 @@ func connected(t *testing.T, l *linker, program string, env ...string) map[strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	env = append([]string{"PYTHONPATH=" + here, "SEALAB_SOCKET=" + l.socket, "SEALAB_CONNECT=1"}, env...)
+	env = append([]string{"PYTHONPATH=" + here, "SEALAB_SOCKET=" + l.socket}, env...)
 	out, err := runPython(py, "import json, os, sealab\n"+program, env, pythonLimit)
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -536,6 +536,12 @@ func send(t *testing.T, s *served, message []byte, client net.Conn, fds ...int) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
+	return offer(t, l, message, client, fds...)
+}
+
+// offer is send on the connection l to the server.
+func offer(t *testing.T, l *net.UnixConn, message []byte, client net.Conn, fds ...int) *delivery {
+	t.Helper()
 	l.SetDeadline(time.Now().Add(10 * time.Second))
 	var rights []byte
 	if len(fds) > 0 {
@@ -611,13 +617,13 @@ func (d *delivery) do(method, path, body string, header ...string) (int, string)
 	return status, got
 }
 
-// connectServed serves the name graph with the switch on, against l.
+// connectServed serves the name graph against l, or against a linker of its own.
 func connectServed(t *testing.T, l *linker, env ...string) *served {
 	t.Helper()
-	if l == nil {
-		l = startLinker(t, &linker{})
+	if l != nil {
+		env = append([]string{"SEALAB_SOCKET=" + l.socket}, env...)
 	}
-	return serve(t, ``, append([]string{"SEALAB_CONNECT=1", "SEALAB_SOCKET=" + l.socket}, env...)...)
+	return serve(t, ``, env...)
 }
 
 // The server writes nothing on the connection before SWITCHED, and then takes
@@ -664,6 +670,22 @@ func TestServeTakesADescriptorThatDoesNotBlock(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if status, body := d.do("POST", "/Who", "{}"); status != 200 || decode(t, body)["caller"] != "/" {
 		t.Errorf("%d %s", status, body)
+	}
+}
+
+// GET / describes the service also on a connection whose rest names an
+// endpoint, or leads below one that takes a rest, and a POST below the rest
+// goes to the endpoint.
+func TestServeDescribesTheServiceAtARestThatNamesAnEndpoint(t *testing.T) {
+	s := connectServed(t, nil)
+	for _, rest := range []string{"/Who", "/Rest", "/Rest/a"} {
+		d := deliver(t, s, record{rest: rest}).switched()
+		if status, body := d.do("GET", "/", ""); status != 200 || decode(t, body)["service"] != "graph" {
+			t.Errorf("rest %q, GET /: %d %s", rest, status, body)
+		}
+		if status, body := d.do("POST", "/", "{}"); status != 200 {
+			t.Errorf("rest %q, POST /: %d %s", rest, status, body)
+		}
 	}
 }
 
@@ -868,6 +890,7 @@ func TestServeSendsTheSpanOfACallToTheTelemetryOfItsRealm(t *testing.T) {
 		{"an answer", "/Who", "{}", []string{"Traceparent: " + callTrace}, 200, "1111111111111111111111111111aaaa", "2222222222222222", false},
 		{"no trace header", "/Who", "{}", nil, 200, "4bf92f3577b34da6a3ce929d0e0e4736", "b7ad6b7169203331", false},
 		{"a refusal", "/Refuse", "{}", nil, 409, "4bf92f3577b34da6a3ce929d0e0e4736", "b7ad6b7169203331", false},
+		{"a trace header that is none", "/Who", "{}", []string{"Traceparent: garbage"}, 200, "4bf92f3577b34da6a3ce929d0e0e4736", "b7ad6b7169203331", false},
 		{"a body that is no object", "/Who", "[]", nil, 400, "4bf92f3577b34da6a3ce929d0e0e4736", "b7ad6b7169203331", false},
 		{"a failure", "/Boom", "{}", nil, 500, "4bf92f3577b34da6a3ce929d0e0e4736", "b7ad6b7169203331", true},
 	} {

@@ -63,15 +63,18 @@ func messages() service.Service {
 	}}
 }
 
-// serveConnect serves h as the server of messages with SEALAB_CONNECT=1, and
-// returns its socket. stop ends the server and waits for it.
-func serveConnect(t *testing.T, h http.Handler) (socket string, stop func() error) {
+// serveConnect serves h as the server of messages, or of as, and returns its
+// socket. stop ends the server and waits for it.
+func serveConnect(t *testing.T, h http.Handler, as ...string) (socket string, stop func() error) {
 	t.Helper()
-	t.Setenv("SEALAB_CONNECT", "1")
-	socket = filepath.Join(connectDir(t), "messages.sock")
+	name := "messages"
+	if len(as) > 0 {
+		name = as[0]
+	}
+	socket = filepath.Join(connectDir(t), name+".sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- service.ServeAt(ctx, socket, "messages", service.NewServer(h)) }()
+	go func() { done <- service.ServeAt(ctx, socket, name, service.NewServer(h)) }()
 	var once sync.Once
 	var err error
 	stop = func() error {
@@ -415,7 +418,6 @@ func TestACallOnADeliveredConnectionLearnsOfTheStop(t *testing.T) {
 
 // A connection that is idle for longer than the time of a head stays.
 func TestAnIdleConnectionOutlivesTheHeadTimeout(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "1")
 	socket := filepath.Join(connectDir(t), "messages.sock")
 	srv := service.NewServer(service.Handler(messages()))
 	srv.ReadHeaderTimeout = 100 * time.Millisecond
@@ -428,16 +430,6 @@ func TestAnIdleConnectionOutlivesTheHeadTimeout(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if status, _, _ := get(t, h2, "POST", "/Who", "{}"); status != 200 {
 		t.Errorf("the second call: %d", status)
-	}
-}
-
-func TestASwitchThatIsNotKnownFailsTheStart(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "yes")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	err := service.ServeAt(ctx, filepath.Join(connectDir(t), "s.sock"), "messages", service.NewServer(http.NotFoundHandler()))
-	if err == nil || !strings.Contains(err.Error(), "SEALAB_CONNECT") {
-		t.Errorf("err = %v", err)
 	}
 }
 
@@ -481,7 +473,6 @@ func TestADeliveryThatStallsIsClosed(t *testing.T) {
 // A delivered connection on which no whole head of a first request, or preface
 // of HTTP/2, comes within the time of a head is closed.
 func TestADeliveredConnectionWithNoFirstRequestIsClosed(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "1")
 	socket := filepath.Join(connectDir(t), "messages.sock")
 	srv := service.NewServer(service.Handler(messages()))
 	srv.ReadHeaderTimeout = 200 * time.Millisecond
@@ -499,31 +490,62 @@ func TestADeliveredConnectionWithNoFirstRequestIsClosed(t *testing.T) {
 	}
 }
 
-// A served name takes deliveries, on a socket of the mode 0666.
-func TestAServedNameTakesDeliveries(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "1")
+// Served names take deliveries at once, each on a socket of the mode 0666.
+func TestServedNamesTakeDeliveries(t *testing.T) {
 	dir := connectDir(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- service.ServeNamedIn(ctx, dir, "messages", service.NewServer(service.Handler(messages())))
-	}()
+	names := []string{"one", "two.x"}
+	done := make(chan error, len(names))
+	for _, name := range names {
+		srv := service.NewServer(service.Handler(service.Service{Name: name, Description: "d"}))
+		go func() { done <- service.ServeNamedIn(ctx, dir, name, srv) }()
+	}
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
+		for range names {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
 		}
 	}()
-	socket := filepath.Join(dir, "messages.sock")
-	h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"}))
-	if status, _, body := get(t, h2, "POST", "/Who", "{}"); status != 200 {
-		t.Errorf("POST /Who: %d %s", status, body)
+	for _, name := range names {
+		socket := filepath.Join(dir, name+".sock")
+		h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: name}))
+		if status, _, body := get(t, h2, "GET", "/", ""); status != 200 || !strings.Contains(body, `"service":"`+name+`"`) {
+			t.Errorf("%s: GET /: %d %s", name, status, body)
+		}
+		info, err := os.Stat(socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o666 {
+			t.Errorf("%s has the mode %o, want 666", name, info.Mode().Perm())
+		}
 	}
-	info, err := os.Stat(socket)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// A call of a served name learns of the stop by Stopping, as one of ServeAt.
+func TestACallOfAServedNameLearnsOfTheStop(t *testing.T) {
+	dir := connectDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopping := make(chan (<-chan struct{}), 1)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stopping <- service.Stopping(r.Context())
+		io.WriteString(w, "ok")
+	})}
+	done := make(chan error, 1)
+	go func() { done <- service.ServeNamedIn(ctx, dir, "a", srv) }()
+	h2 := servicetest.H2Client(servicetest.Delivered(t, filepath.Join(dir, "a.sock"), servicetest.Delivery{Caller: "/a", Name: "a"}))
+	get(t, h2, "GET", "/", "")
+	ch := <-stopping
+	if ch == nil {
+		t.Fatal("Stopping is nil")
 	}
-	if info.Mode().Perm() != 0o666 {
-		t.Errorf("the socket has the mode %o, want 666", info.Mode().Perm())
+	cancel()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stopping did not close")
 	}
+	<-done
 }

@@ -335,6 +335,30 @@ func TestTheBytesAfterTheHeadAreEarly(t *testing.T) {
 	a.wantSwitch(t, "http/1.1", "")
 }
 
+// A request that asks for nothing, as an earlier client sends it, gets 400 with words
+// that name the ask, and no server gets a delivery.
+func TestARequestThatIsNoAskIsToldHowToAsk(t *testing.T) {
+	f, got, _, inB, _ := connectFixture(t)
+	for _, request := range []string{
+		"GET / HTTP/1.1\r\nHost: sealab\r\n\r\n",
+		"GET /inbox HTTP/1.1\r\nHost: sealab\r\n\r\n",
+		"POST /inbox/Call HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}",
+	} {
+		resp := sendAsk(t, socketOf(f.dir, inB), request).response(t)
+		body, _ := io.ReadAll(resp.Body)
+		var e service.Error
+		json.Unmarshal(body, &e)
+		if resp.StatusCode != http.StatusBadRequest || e.Code != service.InvalidArgument || !strings.Contains(e.Message, "Upgrade: sealab-connect/1") || !strings.Contains(e.Message, "/sys/service") {
+			t.Errorf("%.20q gets %d %s, want invalid_argument with the headers of an ask and /sys/service", request, resp.StatusCode, body)
+		}
+	}
+	select {
+	case d := <-got:
+		t.Fatalf("a delivery of a request that is no ask: %+v", d)
+	default:
+	}
+}
+
 // Each request that is no ask by a rule of "The ask" gets 400
 // invalid_argument, and no server gets a delivery.
 func TestAnAskThatBreaksARuleIsRefused(t *testing.T) {
@@ -525,15 +549,24 @@ func (f *fakeHost) delivery(name, path string) {
 	f.sockets[name] = path
 }
 
-// Delivery connects to the socket that delivery set.
+// Delivery connects to the socket that delivery set, or to a server of the
+// handler of the name.
 func (f *fakeHost) Delivery(ctx context.Context, name string) (net.Conn, error) {
 	f.mu.Lock()
-	path := f.sockets[name]
+	path, h := f.sockets[name], f.s[name]
 	f.mu.Unlock()
-	if path == "" {
-		return nil, errors.New("the service takes no delivery")
+	switch {
+	case path != "":
+		return (&net.Dialer{}).DialContext(ctx, "unixpacket", path)
+	case h == nil:
+		return nil, errors.New("the host has no such service")
 	}
-	return (&net.Dialer{}).DialContext(ctx, "unixpacket", path)
+	ours, theirs, err := seqPair()
+	if err != nil {
+		return nil, err
+	}
+	go serveDelivery(theirs, h)
+	return ours, nil
 }
 
 // h2Over returns a client of HTTP/2 by prior knowledge on the switched
@@ -638,10 +671,6 @@ func TestTheServiceServiceListsAndDescribes(t *testing.T) {
 	path := filepath.Join(shortDir(t), "d.sock")
 	got := serveDeliveries(t, listenPacket(t, path))
 	f.l.host.(*fakeHost).delivery(serviceA, path)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":["/`+serviceA+`"]}`)
-	task := spawnIn(t, root, `{"realm":"c","image":"img"}`)
-	c := systemAsk(t, f, task, "/sys/service")
-
 	served := make(chan string, 2)
 	go func() {
 		for d := range got {
@@ -651,6 +680,13 @@ func TestTheServiceServiceListsAndDescribes(t *testing.T) {
 			}
 		}
 	}()
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":["/`+serviceA+`"]}`)
+	task := spawnIn(t, root, `{"realm":"c","image":"img"}`)
+	c := systemAsk(t, f, task, "/sys/service")
+
+	// The Bind read the description of the service.
+	<-served
+	<-served
 	status, body := callH2(t, c, "POST", "/Describe", `{"service":"/`+serviceA+`"}`)
 	if status != 200 || !strings.Contains(string(body), `"service":"/`+serviceA+`"`) || !strings.Contains(string(body), `"endpoints"`) {
 		t.Fatalf("Describe: %d %s", status, body)
@@ -732,7 +768,7 @@ func TestAnAskOfRunGivesTheTasksTetherTheConnection(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no start with listen")
 	}
-	if start.Caller != "" || start.Handed || start.Image == "" || len(start.Args) != 1 {
+	if start.Image == "" || len(start.Args) != 1 {
 		t.Errorf("Start %+v", start)
 	}
 	d := nextDelivery(t, got)
@@ -805,15 +841,17 @@ func TestARunThatFailsBeforeTheSwitchIsARefusal(t *testing.T) {
 // the caller's path, with the attributes of "Records".
 func TestEachAskHasASpanOfTheConnection(t *testing.T) {
 	f, got, _, inB, _ := connectFixture(t)
-	span := func() (string, map[string]any) {
+	path := "/" + f.a + "/" + f.b + "/" + inB
+	// span returns the next span of an ask of the task, and not of the root.
+	span := func() map[string]any {
 		t.Helper()
 		deadline := time.After(5 * time.Second)
 		for {
 			select {
 			case s := <-f.telemetry:
 				for _, sp := range s.spans {
-					if sp["name"] == "sealab.connection" {
-						return s.path, sp
+					if s.path == path && sp["name"] == "sealab.connection" {
+						return sp
 					}
 				}
 			case <-deadline:
@@ -825,10 +863,7 @@ func TestEachAskHasASpanOfTheConnection(t *testing.T) {
 	d := nextDelivery(t, got)
 	d.accept(t, 1, "")
 	a.wantSwitch(t, "h2c", "")
-	path, sp := span()
-	if path != "/"+f.a+"/"+f.b+"/"+inB {
-		t.Errorf("the span is at %s", path)
-	}
+	sp := span()
 	if sp["kind"] != float64(2) || sp["traceId"] != "4bf92f3577b34da6a3ce929d0e0e4736" || sp["parentSpanId"] != "00f067aa0ba902b7" || sp["spanId"] != d.trace[36:52] {
 		t.Errorf("span %v", sp)
 	}
@@ -845,7 +880,7 @@ func TestEachAskHasASpanOfTheConnection(t *testing.T) {
 		}
 	}
 	sendAsk(t, socketOf(f.dir, inB), askHead("/nothing")).wantRefusal(t, 404, "not_found")
-	_, sp = span()
+	sp = span()
 	if v := attrValue(sp, "http.response.status_code"); v["intValue"] != "404" || attrValue(sp, "sealab.server.path") != nil {
 		t.Errorf("the span of a refusal: %v", sp)
 	}
@@ -1171,9 +1206,9 @@ func TestAServerCannotBlockTheLinkerOnTheClientsConnection(t *testing.T) {
 	} {
 		t.Run(what, func(t *testing.T) {
 			f := newServeFixture(t)
+			_, inB, _ := f.wired(t)
 			f.more = func(c *Config) { c.MaxConnections = 1 }
 			f.restart(t, nil)
-			_, inB, _ := f.wired(t)
 			got := f.deliveries(t, f.daemon, "inbox")
 			socket := socketOf(f.dir, inB)
 			sendAsk(t, socket, askHead("/inbox"))
@@ -1223,9 +1258,9 @@ func placeFrees(t *testing.T, socket string) {
 // The tether of a task of Run holds the client's connection as a server does.
 func TestATetherCannotBlockTheLinkerOnTheClientsConnection(t *testing.T) {
 	f := newServeFixture(t)
+	caller := startTask(t, rootCaller(f.l), spawning)
 	f.more = func(c *Config) { c.MaxConnections = 1 }
 	f.restart(t, nil)
-	caller := startTask(t, rootCaller(f.l), spawning)
 	_, got := tether(t, f)
 	socket := socketOf(f.dir, caller)
 	sendAsk(t, socket, askHead("/sys/task/Run")+`{"image":"img"}`+"\n")

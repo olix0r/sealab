@@ -15,14 +15,14 @@ Two inference services are two units, so two processes, with two names, two sock
 A maker binds one or the other into a realm, as it binds any service of the host, under a path of its choice (`docs/reference/realms.md`, "A realm's services").
 The proxy, `sealab-proxy`, finds the service of a kind at `/model/KIND`, such as `/model/anthropic` (see `docs/reference/agents.md`, "The proxy").
 
-`POST /main.anthropic/Messages?<query>` becomes `POST https://api.anthropic.com/v1/messages?<query>`; a realm that holds the service as `anthropic` calls `/anthropic/Messages`, and the Linker passes the call on as `/main.anthropic/Messages`.
+`POST /Messages?<query>` of the service becomes `POST https://api.anthropic.com/v1/messages?<query>`; a realm that holds the service as `anthropic` asks for `/anthropic`, and sends `POST /Messages` on that connection.
 The body and the answer are those of the provider's format, and they pass as they arrive, in parts of at most 32 KiB, each part flushed at once.
 An answer that is a stream of server-sent events reaches the client event by event.
 The provider's status passes, and so do its headers and its body, so a harness retries by them.
 The relay makes these changes to the answer: it removes the headers of one hop, the headers that `Connection` names and `Sealab-Realm`, and it drops the provider's trailers.
-It keeps `Content-Length` for a status outside 200 to 299, and it sends none for a 2xx, because a trailer needs an answer with no length.
+It keeps `Content-Length` for a status outside 200 to 299, and it sends none for a 2xx, so that a client has the end of such an answer only after the service has counted it.
 It drops informational answers (1xx).
-For a 2xx answer that it can read, it adds the trailer `Sealab-Facts` (see "The count of tokens").
+For a 2xx answer that it can read, it states the count of tokens as facts of the call (see "The count of tokens").
 It answers 502 for a 101 and for every redirect (3xx).
 A client uses the endpoint through tooling of that format, behind a proxy that maps the harness's path to the endpoint's path, and not by hand.
 
@@ -45,7 +45,7 @@ What the service changes in a call:
 - It sets `Accept-Encoding: identity` on the call to the provider, in place of the caller's header, and also when the caller sent none.
   Without it a provider may compress the answer, because a call with no `Accept-Encoding` accepts any encoding.
   An answer with no compression is valid for every caller.
-- It states the count of tokens of a 2xx answer in the trailer `Sealab-Facts` (see "The count of tokens").
+- It states the count of tokens of a 2xx answer as facts of the call (see "The count of tokens").
 - It removes `traceparent`, `tracestate` and `baggage` from the call to the provider, so the provider gets no trace context in those headers.
   It reads no body of the call: a trace context that a caller writes into a body passes.
 
@@ -90,7 +90,7 @@ It refuses a call above a bound at once, before it opens the key file and before
 Each call in progress holds a connection to the provider and buffers of some tens of KiB, for as long as its answer lasts.
 
 The bounds of time: 10 seconds to read the head of a request, 10 seconds to connect to the provider, 10 seconds for TLS, 11 minutes for the head of the answer to arrive after the body has gone, and 11 minutes of stillness within an answer.
-An answer that is not a stream can take ten minutes to begin, and the Linker cuts a call after 15 minutes of stillness, so the 11 minutes lie between the two.
+An answer that is not a stream can take ten minutes to begin, so the bound is 11 minutes.
 A body and an answer that still move have no bound.
 
 ## The key file
@@ -150,7 +150,9 @@ The reader takes `usage` and `model` at these places, and nothing else:
   Google leaves out a member that is 0, so a sum is stated when one of its members is.
   The input is `promptTokenCount` plus `toolUsePromptTokenCount`, the cache read is `cachedContentTokenCount`, which `promptTokenCount` holds already, and the output is `candidatesTokenCount` plus `thoughtsTokenCount`.
 
-The service states the count as facts in the trailer `Sealab-Facts`, for the Linker, and writes the same facts on the line `call` under their keys:
+The service states the count as facts of the call, and writes the same facts on the line `call` under their keys.
+The facts go in the span that the server sends for the call, and in no header and no trailer of the answer (see `docs/reference/connect.md`, "Records").
+A service of a host's unit has no realm and sends no span, so its facts are on the line `call` alone.
 
 | Key | Value |
 | --- | --- |
@@ -162,9 +164,7 @@ The service states the count as facts in the trailer `Sealab-Facts`, for the Lin
 
 A count is a whole number from 0 that fits in an `int64`, and each kind is stated or not apart from the others.
 A model name that the facts of a service refuse is left out, and the counts stand.
-An answer that the provider or the caller cuts has no trailer.
-The Linker reads the trailer, puts its facts on its span of the call, and gives the caller the same facts in a trailer of its own (`docs/realm-contract.md`, "What the Linker does").
-It does the same when a daemon or a task serves the service (see `docs/reference/telemetry.md`, "The Linker's spans").
+An answer that the provider or the caller cuts has no count.
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:
 no answer of the provider passed, a status that is not 2xx, a compressed answer, an unknown form or no count in the answer, a value above its bound, a failure of the reader, or an answer that did not end whole.
@@ -175,8 +175,7 @@ The text of `no_count` quotes no byte of the provider.
 The service writes one line for each call, at its end, to its journal: `journalctl --user -u sealab-svc-main.anthropic.service`.
 The line `call` holds the realm path of the caller, the status, the time it took, the bytes up and down, the provider's request id, and the error of a call that failed.
 It holds each fact of the count of tokens under its key, such as `gen_ai.usage.output_tokens`, or `no_count` with the cause when the call states no count (see "The count of tokens").
-It holds `trace_id` and `parent_span_id` when the call arrived with exactly one valid `traceparent`, as every call through the Linker does: the trace of the call, and the Linker's span of it.
-The Linker's line of the same call has the same `trace_id`, and that span as its `span_id`.
+It holds `trace_id` and `parent_span_id`: those of the call's own `traceparent` when it has exactly one valid value, and else the trace of `CONNECT` and the Linker's span of the connection.
 `bytes_up` counts the bytes of the body that the service read from the caller, and `bytes_down` the bytes of the body that it wrote to the caller, its own error answers among them.
 When the relay passes the provider's answer, the record holds one of three values for the request id.
 It holds the provider's request id header, when the id is at most 128 bytes of visible ASCII and holds no run of 8 bytes or more of a credential that the call sent upstream: the key, or a token that the service got with the key.
@@ -557,7 +556,7 @@ The program uses the certificate authorities of its image, which are those of th
 On a host whose Runner has the flag `--sealab-image` and gives a bundle, it also uses those of the host that runs it (`docs/reference/images.md`, "The certificates of the host").
 
 A maker binds `jev` into a realm as it binds any service of the host.
-The proxy has no kind for `jev`, so a task calls the endpoint through the Linker with a client of its own.
+The proxy has no kind for `jev`, so a task calls the endpoint with a client of its own.
 
 ## The Tinker service
 
@@ -582,7 +581,7 @@ It shares the program of `internal/inference`, and this section says only what d
   The service reads no body, asks the provider for no encoding of the answer, and decodes none.
   `RetrieveFuture` and `RetrieveFutures` are long polls that the provider holds up to about 30 seconds, and 408 means ask again: the status and the body pass.
   The bounds of time of an answer are 11 minutes, as for the other providers, and there is no stream and no websocket.
-- The service counts no tokens: no endpoint has a form of the count, so no answer has the trailer `Sealab-Facts`, and the record of each call has `no_count`.
+- The service counts no tokens: no endpoint has a form of the count, so no call states a fact, and the record of each call has `no_count`.
   It prices nothing.
 
 The credential:
@@ -669,7 +668,7 @@ systemctl --user start sealab-svc-tinker.service
 
 Add `--max-calls` and `--max-calls-per-realm` to the unit's command for a realm that trains.
 A maker binds `tinker` into a realm as it binds any service of the host.
-A task reaches the endpoints through the kind `tinker` of the proxy, as this section says above, or through the Linker with a client of its own.
+A task reaches the endpoints through the kind `tinker` of the proxy, as this section says above, or with a client of its own.
 
 ## The llama service
 
@@ -864,4 +863,4 @@ The root lists the new service as soon as its program serves, with no restart of
 
 An inference service starts with the user's systemd manager, because its unit is wanted by `default.target` (see `docs/reference/install.md`, "Install", for when that manager runs).
 To stop one: `systemctl --user stop sealab-svc-main.anthropic.service`.
-A realm that holds a stopped service gets `unavailable` from the Linker for each call, and `GET /` lists the service with an error.
+A realm that holds a stopped service gets `unavailable` from the Linker for each ask, and `/sys/service/List` lists the service with an error.

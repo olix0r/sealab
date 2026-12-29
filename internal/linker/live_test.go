@@ -2,7 +2,6 @@ package linker
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -65,13 +64,11 @@ func TestARealmWithABoundRefusesTheStartThatPassesItUntilARemoval(t *testing.T) 
 		socket := socketOf(dir, spawnIn(t, root, `{"realm":"team","image":"img"}`))
 		other := spawnIn(t, root, `{"realm":"team","image":"img"}`)
 		const run = `{"image":"img"}` + "\n"
-		refused := runCall(t, socket, strings.NewReader(run))
-		body, _ := io.ReadAll(refused.Body)
-		wantBounded(t, answer{refused.StatusCode, body, refused.Header})
+		wantBounded(t, runAsk(t, socket, run))
 		callOK(t, root, taskSvc+"/Stop", `{"task":"`+other+`"}`)
 		callOK(t, root, taskSvc+"/Remove", `{"task":"`+other+`"}`)
-		if resp := runCall(t, socket, strings.NewReader(run)); resp.StatusCode != http.StatusOK {
-			t.Fatalf("Run answered %d", resp.StatusCode)
+		if a := runAsk(t, socket, run); a.status != http.StatusSwitchingProtocols {
+			t.Fatalf("Run answered %d %s", a.status, a.body)
 		}
 	})
 }

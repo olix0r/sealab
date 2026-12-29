@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/internal/inference/inferencetest"
 )
 
-// The keys that the trailer may hold: the vocabulary of a model call that the
+// The keys of the facts: the vocabulary of a model call that the
 // service states.
 var vocabulary = map[string]bool{
 	"gen_ai.response.model":                 true,
@@ -44,37 +44,36 @@ func answerWith(t *testing.T, status int, ct, body string) *recorder {
 	})
 }
 
-// trailerOf reads the answer to its end and returns the body and the facts of
-// the trailer, as a string.
-func trailerOf(t *testing.T, resp *http.Response) (string, string) {
+// answerOf reads the answer to its end and returns the body, and the facts that
+// the service states on the line of the call. The answer has no trailer.
+func answerOf(t *testing.T, in *instance, resp *http.Response) (string, string) {
 	t.Helper()
 	b, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if err != nil {
 		t.Fatalf("the body: %v", err)
 	}
-	facts, err := service.ReadFacts(resp.Trailer)
-	if err != nil {
-		t.Fatalf("the trailer: %v", err)
+	if len(resp.Trailer) != 0 {
+		t.Errorf("the answer has the trailer %v", resp.Trailer)
 	}
-	var parts []string
-	for _, f := range facts {
-		if !vocabulary[f.Key] {
-			t.Errorf("the trailer holds the key %q", f.Key)
+	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
+	facts := inferencetest.Facts(in.log.String())
+	for _, f := range strings.Split(facts, ",") {
+		if key, _, _ := strings.Cut(f, "="); f != "" && !vocabulary[key] {
+			t.Errorf("the line states the key %q", key)
 		}
-		parts = append(parts, f.Key+"="+f.Value)
 	}
-	return string(b), strings.Join(parts, ",")
+	return string(b), facts
 }
 
-func TestAPlainAnswerStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
+func TestAPlainAnswerStatesItsCountOnTheLine(t *testing.T) {
 	rec := answerWith(t, 200, "application/json", plainAnswer)
 	in := start(t, rec.srv.URL, keyFile(t, testKey, 0o600))
 	resp := in.call(t, context.Background(), clientHeaders(), strings.NewReader("{}"))
 	if resp.ContentLength != -1 || resp.Header.Get("Content-Length") != "" {
 		t.Errorf("the answer has a length: %d %q", resp.ContentLength, resp.Header.Get("Content-Length"))
 	}
-	body, facts := trailerOf(t, resp)
+	body, facts := answerOf(t, in, resp)
 	if body != plainAnswer {
 		t.Errorf("the body is %q", body)
 	}
@@ -92,11 +91,11 @@ func TestAPlainAnswerStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
 	}
 }
 
-func TestAStreamStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
+func TestAStreamStatesItsCountOnTheLine(t *testing.T) {
 	rec := answerWith(t, 200, "text/event-stream; charset=utf-8", streamAnswer)
 	in := start(t, rec.srv.URL, keyFile(t, testKey, 0o600))
 	resp := in.call(t, context.Background(), clientHeaders(), strings.NewReader(`{"stream":true}`))
-	body, facts := trailerOf(t, resp)
+	body, facts := answerOf(t, in, resp)
 	if body != streamAnswer {
 		t.Errorf("the body is %q", body)
 	}
@@ -117,9 +116,9 @@ func TestARefusalKeepsItsLengthAndStatesNoCount(t *testing.T) {
 	if resp.ContentLength != int64(len(refusal)) {
 		t.Errorf("the length is %d, want %d", resp.ContentLength, len(refusal))
 	}
-	body, facts := trailerOf(t, resp)
-	if body != refusal || facts != "" || len(resp.Trailer) != 0 {
-		t.Errorf("the answer is %q with the facts %q and the trailer %v", body, facts, resp.Trailer)
+	body, facts := answerOf(t, in, resp)
+	if body != refusal || facts != "" {
+		t.Errorf("the answer is %q with the facts %q", body, facts)
 	}
 	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
 	if !strings.Contains(in.log.String(), `no_count="the status of the answer is not 2xx"`) {
@@ -139,9 +138,9 @@ func TestACompressedAnswerPassesAsItIsAndStatesNoCount(t *testing.T) {
 	})
 	in := start(t, rec.srv.URL, keyFile(t, testKey, 0o600))
 	resp := in.call(t, context.Background(), clientHeaders(), strings.NewReader("{}"))
-	body, facts := trailerOf(t, resp)
-	if body != zipped.String() || facts != "" || len(resp.Trailer) != 0 {
-		t.Errorf("the answer is %q with the facts %q and the trailer %v", body, facts, resp.Trailer)
+	body, facts := answerOf(t, in, resp)
+	if body != zipped.String() || facts != "" {
+		t.Errorf("the answer is %q with the facts %q", body, facts)
 	}
 	waitFor(t, func() bool { return strings.Contains(in.log.String(), "msg=call") })
 	if !strings.Contains(in.log.String(), `no_count="the answer is compressed"`) {
@@ -153,7 +152,7 @@ func TestAnAnswerWithNoCountSaysSoOnTheLine(t *testing.T) {
 	rec := answerWith(t, 200, "application/json", `{"type":"message"}`)
 	in := start(t, rec.srv.URL, keyFile(t, testKey, 0o600))
 	resp := in.call(t, context.Background(), clientHeaders(), strings.NewReader("{}"))
-	body, facts := trailerOf(t, resp)
+	body, facts := answerOf(t, in, resp)
 	if body != `{"type":"message"}` || facts != "" {
 		t.Errorf("the answer is %q with the facts %q", body, facts)
 	}
@@ -163,12 +162,12 @@ func TestAnAnswerWithNoCountSaysSoOnTheLine(t *testing.T) {
 	}
 }
 
-func TestAModelNameThatTheFactsRefuseIsOnNeitherTrailerNorLine(t *testing.T) {
+func TestAModelNameThatTheFactsRefuseIsNotOnTheLine(t *testing.T) {
 	body := `{"model":"bad model, with=secret text","usage":{"input_tokens":3,"output_tokens":4}}`
 	rec := answerWith(t, 200, "application/json", body)
 	in := start(t, rec.srv.URL, keyFile(t, testKey, 0o600))
 	resp := in.call(t, context.Background(), clientHeaders(), strings.NewReader("{}"))
-	_, facts := trailerOf(t, resp)
+	_, facts := answerOf(t, in, resp)
 	if want := "gen_ai.usage.input_tokens=3,gen_ai.usage.output_tokens=4"; facts != want {
 		t.Errorf("the facts are %q, want %q", facts, want)
 	}

@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -34,28 +32,17 @@ func runPython(py, program string, env []string, limit time.Duration) ([]byte, e
 	return cmd.CombinedOutput()
 }
 
-// run serves h on a unix socket and runs program in python3 with the module on
-// the path and socket in SEALAB_SOCKET. The program prints one JSON value.
+// run runs program in python3 with the module on the path, against a linker
+// whose servers answer with h, or with socket in SEALAB_SOCKET when it is not
+// empty. The program prints one JSON value.
 func run(t *testing.T, h http.HandlerFunc, socket string, program string) map[string]any {
 	t.Helper()
 	py, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is missing")
 	}
-	dir, err := os.MkdirTemp("", "sl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
 	if socket == "" {
-		socket = filepath.Join(dir, "s.sock")
-		l, err := net.Listen("unix", socket)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := &http.Server{Handler: h}
-		go srv.Serve(l)
-		defer srv.Close()
+		socket = startLinker(t, &linker{handler: atName(h)}).socket
 	}
 	here, err := filepath.Abs(".")
 	if err != nil {
@@ -70,6 +57,15 @@ func run(t *testing.T, h http.HandlerFunc, socket string, program string) map[st
 		t.Fatalf("%v: %s", err, out)
 	}
 	return got
+}
+
+// atName gives h the path of a request with the path of its connection's ask
+// before it, so that h sees which name a request reached.
+func atName(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = r.Context().Value(askKey{}).(*numbered).path + r.URL.Path
+		h(w, r)
+	}
 }
 
 const tryCall = `
@@ -144,7 +140,10 @@ func TestErrorInAServicesOwnForm(t *testing.T) {
 }
 
 func TestNameThatTheRealmLacks(t *testing.T) {
-	got := run(t, answer(404, `{"code":"not_found","message":"not found"}`), "", fmt.Sprintf(tryCall, `call("nope", "X", {})`))
+	l := startLinker(t, &linker{refuse: func(string) (int, string) {
+		return 404, `{"code":"not_found","message":"not found"}`
+	}})
+	got := run(t, nil, l.socket, fmt.Sprintf(tryCall, `call("nope", "X", {})`))
 	if got["code"] != "not_found" || got["message"] != "not found" || got["status"] != 404.0 {
 		t.Errorf("got %v", got)
 	}
@@ -179,21 +178,6 @@ func TestAnswerThatBreaks(t *testing.T) {
 	}, "", fmt.Sprintf(tryCall, `call("a", "B", {})`))
 	msg, _ := got["message"].(string)
 	if got["code"] != "internal" || got["status"] != nil || !strings.HasPrefix(msg, "the call of /a/B broke: IncompleteRead") {
-		t.Errorf("got %v", got)
-	}
-}
-
-func TestNames(t *testing.T) {
-	var s seen
-	got := run(t, func(w http.ResponseWriter, r *http.Request) {
-		s = seen{method: r.Method, path: r.URL.Path}
-		io.WriteString(w, `{"about":"x","realm":"r","services":[],"images":[],"volumes":[]}`)
-	}, "", fmt.Sprintf(tryCall, `names()`))
-	if s.method != "GET" || s.path != "/" {
-		t.Errorf("request %+v", s)
-	}
-	ok, _ := got["ok"].(map[string]any)
-	if ok["realm"] != "r" || len(ok) != 5 {
 		t.Errorf("got %v", got)
 	}
 }

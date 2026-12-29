@@ -175,7 +175,7 @@ func TestTheHostReadsASetOfARealm(t *testing.T) {
 	}
 	// A name that leads to a service of the host, a path below a server and a
 	// path that the realm lacks have no answer.
-	for _, path := range []string{"h/t", "set/s/Call", "set/none", "none", "set//s", "m/a/Call"} {
+	for _, path := range []string{"h/t", "set/s/Call", "set/none", "none", "m/a/Call"} {
 		wantCodeOf(t, mustCall(t, root, "GET", "/@"+id+":"+path, ""), http.StatusNotFound, "not_found")
 	}
 }

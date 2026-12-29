@@ -126,7 +126,7 @@ func TestEveryFailedCheckIsReportedAtOnce(t *testing.T) {
 
 // The program at the path of sealab-tether is the monitor of each task. One
 // that answers as conmon alone does, as a sealab-tether that carries no
-// attached task does, or as one that takes no connection from the Linker does,
+// attached task does, or as one that takes no delivery does,
 // stops the install.
 func TestAProgramThatIsNotThisMonitorStopsTheInstall(t *testing.T) {
 	for name, version := range map[string]string{
@@ -136,7 +136,8 @@ func TestAProgramThatIsNotThisMonitorStopsTheInstall(t *testing.T) {
 		// The tether of v0.1.0-rc.3.
 		"a tether that takes no connection": "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n",
 		// The tether of v0.1.0-rc.4.
-		"a tether of v0.1.0-rc.4": "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n",
+		"a tether of v0.1.0-rc.4":         "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n",
+		"a tether that takes no delivery": "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\nhanded: SEALAB_TETHER_LINKER\n",
 	} {
 		f := newFake(t)
 		f.tether = version

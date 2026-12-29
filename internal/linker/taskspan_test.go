@@ -3,7 +3,6 @@ package linker
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -140,7 +139,7 @@ func TestATaskHasASpanOfItsLifeBelowTheSpanOfItsStart(t *testing.T) {
 		t.Fatalf("the task's environment names the trace context %s, want the trace %s and the span of the life %s", env, trace, span)
 	}
 	// A call of the task is below the span of the life.
-	_, _, line := g.call(t, id, "Plain", "")
+	_, line := g.call(t, id, "Plain", "")
 	g.wantBy(t, "a call of the task", line, service.TraceByLinker, g.pathOf(t, id), trace, span)
 	path := g.pathOf(t, id)
 	if _, sent := g.spans[span]; sent {
@@ -200,8 +199,9 @@ func TestTheSpanOfALifeStatesHowTheTaskEnded(t *testing.T) {
 	below, spawn := g.spawnFrom(t, id, "")
 	belowPath := g.pathOf(t, below)
 	belowTrace, belowParent, belowSpan := g.lifeOf(t, below)
-	if belowTrace != trace || belowParent != spawn["span_id"] || spawn["parent_span_id"] != span {
-		t.Fatalf("the task below has the trace %s below %s, and its Spawn is %v, want the trace %s, below the Spawn, which is below %s", belowTrace, belowParent, spawn, trace, span)
+	ask := g.spanOf(t, fmt.Sprint(spawn["parent_span_id"])).span
+	if belowTrace != trace || belowParent != spawn["span_id"] || ask["parentSpanId"] != span {
+		t.Fatalf("the task below has the trace %s below %s, and its Spawn is %v, want the trace %s, below the Spawn, whose ask is below %s", belowTrace, belowParent, spawn, trace, span)
 	}
 	callOK(t, rootCaller(g.l), taskSvc+"/Stop", `{"task":"`+id+`"}`)
 	g.wantLife(t, "a task that a Stop ended", id, path, trace, parent, span, "stopped", "", "", by, false)
@@ -255,7 +255,7 @@ func TestTheSpanOfALifeIsBelowTheSpanThatAMakerNames(t *testing.T) {
 	if env.TraceID != trace || env.SpanID != span || env.Flags != "01" {
 		t.Fatalf("the task's environment names %s, want the maker's trace and flags below the span %s of the life", env, span)
 	}
-	_, _, line := g.call(t, id, "Made", "")
+	_, line := g.call(t, id, "Made", "")
 	g.wantBy(t, "a call of the task", line, service.TraceByMaker, g.pathOf(t, id), trace, span)
 	path := g.pathOf(t, id)
 	endRun(g.fr, id, "exited", ptr(0))
@@ -275,7 +275,7 @@ func TestTheSpanOfALifeHoldsOverARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.l = relink(t, g.fr, g.l, g.mod)
-	_, _, line := g.call(t, id, "Again", "")
+	_, line := g.call(t, id, "Again", "")
 	g.wantBy(t, "a call after a restart", line, service.TraceByLinker, path, trace, span)
 	if err := g.l.Close(); err != nil {
 		t.Fatal(err)
@@ -307,12 +307,12 @@ func TestATaskWithNoSpanOfItsLifeInItsRecordHasNone(t *testing.T) {
 	trace, parent, _ := g.lifeOf(t, id)
 	path := g.pathOf(t, id)
 	g.rewriteRecord(t, id, func(rec map[string]any) { delete(rec, "span") })
-	_, _, line := g.call(t, id, "NoLife", "")
+	_, line := g.call(t, id, "NoLife", "")
 	g.wantBy(t, "a call of a task with no span of its life", line, service.TraceByLinker, path, trace, parent)
 	// A value that is no span id is no span.
 	for i, damaged := range []string{"XYZ", "ABCDEF0123456789", "0000000000000000"} {
 		g.rewriteRecord(t, id, func(rec map[string]any) { rec["span"] = damaged })
-		_, _, line = g.call(t, id, fmt.Sprint("Damaged", i), "")
+		_, line = g.call(t, id, fmt.Sprint("Damaged", i), "")
 		g.wantBy(t, "a call of a task whose record holds the span "+damaged, line, service.TraceByLinker, path, trace, parent)
 	}
 	// The record holds 16 digits that are no span id when the task ends.
@@ -337,7 +337,7 @@ func TestTheSpanOfALifeIsInTheRecordWithNoTelemetryService(t *testing.T) {
 	g := newTraceRig(t, "")
 	id, env := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
 	_, _, span := g.lifeOf(t, id)
-	if _, _, line := g.call(t, id, "Plain", ""); line["parent_span_id"] != span || env.SpanID != span {
+	if _, line := g.call(t, id, "Plain", ""); line["parent_span_id"] != span || env.SpanID != span {
 		t.Fatalf("the line of a call is %v and the environment names %s, want both below the span of the life %s", line, env, span)
 	}
 	endRun(g.fr, id, "exited", ptr(0))
@@ -352,20 +352,15 @@ func TestTheSpanOfALifeOfATaskThatRunStartsIsBelowTheRun(t *testing.T) {
 	g := newTraceRigWith(t, "", make(chan sent, 64))
 	id, _ := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
 	trace, _, span := g.lifeOf(t, id)
-	resp := runCall(t, socketOf(g.dir, id), strings.NewReader(runBody))
-	ran := resp.Header.Get(TaskHeader)
-	if resp.StatusCode != http.StatusOK || ran == "" {
-		t.Fatalf("Run answers %d, headers %v", resp.StatusCode, resp.Header)
-	}
-	w := g.fr.pipe(t, ran)
+	ran := startRun(t, socketOf(g.dir, id))
 	ranPath := g.pathOf(t, ran)
 	ranTrace, ranParent, ranSpan := g.lifeOf(t, ran)
 	endRun(g.fr, ran, "exited", ptr(0))
-	endFrames(t, g.fr, ran, w)
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
 	reconciled(t, g.l)
-	run := g.lineWhere(t, "the Run", func(l map[string]any) bool { return l["endpoint"] == "Run" })
+	run := g.lineWhere(t, "the Run", func(l map[string]any) bool {
+		return l["msg"] == "connection" && l["service"] == sysTaskName && l["realm"] == id
+	})
+	g.askBelow(t, run)
 	if ranTrace != trace || run["trace_id"] != trace || run["parent_span_id"] != span || ranParent != run["span_id"] {
 		t.Fatalf("the Run's line is %v and the task's record names the trace %s below %s, want the trace %s, the Run below %s, and the task below the Run", run, ranTrace, ranParent, trace, span)
 	}
@@ -399,7 +394,7 @@ func TestATaskThatStartsATaskInAnotherRealmHasItInItsTrace(t *testing.T) {
 	if farTrace != trace || farParent != spawn["span_id"] {
 		t.Fatalf("the task of the other realm has the trace %s below %s, want the trace %s of its caller, below the Spawn %v", farTrace, farParent, trace, spawn["span_id"])
 	}
-	_, _, line := g.call(t, far, "Far", "")
+	_, line := g.call(t, far, "Far", "")
 	g.wantBy(t, "a call of the task of the other realm", line, service.TraceByLinker, farPath, trace, farSpan)
 	endRun(g.fr, far, "exited", ptr(0))
 	reconciled(t, g.l)

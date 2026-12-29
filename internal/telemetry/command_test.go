@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // The command refuses a setting that it cannot serve, with one line that
@@ -98,37 +98,18 @@ func TestTheCommandServesAndStops(t *testing.T) {
 	go func() {
 		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, &stderr)
 	}()
-	clientOf := func(socket string) *http.Client {
-		return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}}}
-	}
-	post := func(c *http.Client, path, scope, body string) (*http.Response, error) {
-		req, err := http.NewRequest("POST", "http://sealab"+path, strings.NewReader(body))
+	post := func(c *http.Client, path, body string) *http.Response {
+		t.Helper()
+		resp, err := c.Post("http://sealab"+path, "application/json", strings.NewReader(body))
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v; the command wrote %s", path, err, &stderr)
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(service.ScopeHeader, scope)
-		// The intake reads the speaker header; the read service ignores it.
-		req.Header.Set(service.SpeakerHeader, service.SpeakerSystem)
-		return c.Do(req)
+		return resp
 	}
-	intake, reader := clientOf(socket), clientOf(readSocket)
-	defer intake.CloseIdleConnections()
-	defer reader.CloseIdleConnections()
-	var resp *http.Response
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var err error
-		if resp, err = post(intake, "/"+svcName+"/Traces", "/ab/cd", tracesOf(callSpan(spanID(1), call{"m", noon, 1, 2, 3, 4}))); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the service does not answer: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// The intake reads the speaker of CONNECT; the read service ignores it.
+	intake := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/ab/cd", Name: svcName, Speaker: true})
+	reader := servicetest.Client(t, readSocket, servicetest.Delivery{Caller: "/ab", Name: readName})
+	resp := post(intake, "/Traces", tracesOf(callSpan(spanID(1), call{"m", noon, 1, 2, 3, 4})))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("the answer is %d", resp.StatusCode)
@@ -136,32 +117,21 @@ func TestTheCommandServesAndStops(t *testing.T) {
 	if values, _ := attributes(t, kept(t, dir, "traces")[0], "resourceSpans", 0); values["sealab.path"] != "/ab/cd" {
 		t.Fatalf("the kept export has %v", values)
 	}
-	for {
-		var err error
-		if resp, err = post(reader, "/"+readName+"/Usage", "/ab", `{}`); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the read service does not answer: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	resp = post(reader, "/Usage", `{}`)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"path":"/cd"`) || !strings.Contains(string(body), `"output_tokens":2`) {
 		t.Fatalf("Usage on the read socket: the answer is %d %s", resp.StatusCode, body)
 	}
-	for name, try := range map[string]func() (*http.Response, error){
-		"the read service on the socket of the intake": func() (*http.Response, error) { return post(intake, "/"+readName+"/Usage", "/", `{}`) },
-		"the intake on the socket of the read service": func() (*http.Response, error) { return post(reader, "/"+svcName+"/Traces", "/", `{}`) },
+	for what, c := range map[string]struct{ socket, name string }{
+		"the read service on the socket of the intake": {socket, readName},
+		"the intake on the socket of the read service": {readSocket, svcName},
 	} {
-		resp, err := try()
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s: the answer is %d, want 404", name, resp.StatusCode)
+		_, server := servicetest.Pair(t)
+		reply := servicetest.Reply(t, servicetest.Send(t, c.socket, servicetest.Delivery{Caller: "/", Name: c.name}.Message(), server))
+		// REFUSE, with the code not_found.
+		if !strings.HasPrefix(string(reply), "\x03\x00\x09not_found") {
+			t.Errorf("%s: the answer is %q, want REFUSE not_found", what, reply)
 		}
 	}
 	intake.CloseIdleConnections()
@@ -190,28 +160,16 @@ func TestTheReadSocketIsBesideTheServicesOwn(t *testing.T) {
 	go func() {
 		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", t.TempDir()}, io.Discard, &stderr)
 	}()
-	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", want)
-	}}}
-	defer c.CloseIdleConnections()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		req, _ := http.NewRequest("POST", "http://sealab/"+readName+"/Usage", strings.NewReader(`{}`))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(service.ScopeHeader, "/")
-		resp, err := c.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("Usage at %s answers %d", want, resp.StatusCode)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no read service answers at %s: %v; the command wrote %s", want, err, stderr.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+	c := servicetest.Client(t, want, servicetest.Delivery{Caller: "/", Name: readName})
+	resp, err := c.Post("http://sealab/Usage", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("no read service answers at %s: %v; the command wrote %s", want, err, stderr.String())
 	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("Usage at %s answers %d", want, resp.StatusCode)
+	}
+	c.CloseIdleConnections()
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("the command ends with %v", err)
@@ -219,7 +177,7 @@ func TestTheReadSocketIsBesideTheServicesOwn(t *testing.T) {
 
 	// A directory that is absent is an error that names it: the unit lacks
 	// the second name.
-	err := serve(context.Background(), []string{"--name", svcName, "--socket", socket, "--read-name", "main.absent", "--state", t.TempDir()}, io.Discard, io.Discard)
+	err = serve(context.Background(), []string{"--name", svcName, "--socket", socket, "--read-name", "main.absent", "--state", t.TempDir()}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(services, "main.absent")) {
 		t.Fatalf("with no directory of the read name the command ends with %v, want an error that names the directory", err)
 	}
@@ -232,7 +190,7 @@ func TestTheCommandTakesNoSocketThatAnotherProgramServes(t *testing.T) {
 		t.Run(which, func(t *testing.T) {
 			socket, readSocket := sockets(t)
 			taken := map[string]string{"the intake": socket, "the read service": readSocket}[which]
-			ln, err := net.Listen("unix", taken)
+			ln, err := net.Listen("unixpacket", taken)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -253,7 +211,7 @@ func TestTheCommandTakesNoSocketThatAnotherProgramServes(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), taken) || !strings.Contains(err.Error(), "another program") {
 				t.Fatalf("the command ended with %v, want an error that names %s and another program", err, taken)
 			}
-			c, err := net.Dial("unix", taken)
+			c, err := net.Dial("unixpacket", taken)
 			if err != nil {
 				t.Fatalf("the other program no longer serves its socket: %v", err)
 			}
@@ -266,7 +224,7 @@ func TestTheCommandTakesNoSocketThatAnotherProgramServes(t *testing.T) {
 	// A socket that a program left behind is taken: nothing serves it.
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "s.sock")
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: socket, Net: "unixpacket"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +236,7 @@ func TestTheCommandTakesNoSocketThatAnotherProgramServes(t *testing.T) {
 		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--state", dir}, io.Discard, io.Discard)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if c, err := net.Dial("unix", socket); err == nil {
+		if c, err := net.Dial("unixpacket", socket); err == nil {
 			c.Close()
 			break
 		}

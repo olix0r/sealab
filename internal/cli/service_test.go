@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -121,12 +120,13 @@ func TestServiceVerbsForARealm(t *testing.T) {
 func TestServiceVerbsInsideARealm(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task", "--image", "runs")
 	id := h.task(t, "daftpunk")
 	_, out, _ := h.in(id, "service", "list")
-	want := "SERVICE     PROTOCOL                   ENDPOINTS\n" +
-		"/anthropic  anthropic.com/messages/v1  Ask\n" +
-		"/sys/task   sealab.olix0r.net/task/v1  Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n"
+	want := "SERVICE       PROTOCOL                      ENDPOINTS\n" +
+		"/anthropic    anthropic.com/messages/v1     Ask\n" +
+		"/sys/service  sealab.olix0r.net/service/v1  List, Describe\n" +
+		"/sys/task     sealab.olix0r.net/task/v1     Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n"
 	if out != want {
 		t.Errorf("service list inside:\n%s\nwant:\n%s", out, want)
 	}
@@ -139,7 +139,7 @@ func TestServiceVerbsInsideARealm(t *testing.T) {
 	wantLines(t, "describe of an endpoint inside", out, `  \$ sealab service call /anthropic/Ask text=hi`)
 	code, out, errb := h.in(id, "service", "describe", "team.anthropic")
 	wantRefusal(t, "describe of a name that the realm lacks", code, out, errb, 1,
-		"not_found: the caller's realm holds no service team.anthropic; it holds /anthropic, /sys/task", "")
+		"not_found: the caller's realm holds no service team.anthropic; it holds /anthropic, /sys/service, /sys/task", "")
 	code, out, errb = h.in(id, "service", "describe", "sealab.realm")
 	wantRefusal(t, "describe of a service of the system that the realm lacks", code, out, errb, 1,
 		`not_found: realm daftpunk does not hold /sys/realm`, "")
@@ -217,13 +217,14 @@ func TestServiceCallRefusesANameGoneBetweenTheReads(t *testing.T) {
 	h.serve(t, "bar", "x.example/bar/v1")
 	h.must(t, "realm", "new", "team", "--bind", "foo=bar", "--image", "runs")
 	shows := 0
+	pass := passTo(h.root)
 	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/Show") {
-			h.handler.ServeHTTP(w, r)
+			pass.ServeHTTP(w, r)
 			return
 		}
 		rec := httptest.NewRecorder()
-		h.handler.ServeHTTP(rec, r)
+		pass.ServeHTTP(rec, r)
 		body := rec.Body.Bytes()
 		if shows++; shows == 2 {
 			// A Bind --exact took foo from the realm after the first read.
@@ -239,8 +240,7 @@ func TestServiceCallRefusesANameGoneBetweenTheReads(t *testing.T) {
 		w.WriteHeader(rec.Code)
 		w.Write(body)
 	})
-	socket := filepath.Join(filepath.Dir(h.root), "proxy.sock")
-	serveFor(t, socket, proxy)
+	socket := findListen(t, proxy)
 	code, out, errb := sealabAt(socket, "service", "call", "foo/Ask", `{"text":"hi"}`, "--realm", "team")
 	if shows != 2 {
 		t.Fatalf("Show was read %d times", shows)

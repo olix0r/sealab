@@ -12,7 +12,6 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // The view calls the lists of realms and tasks, and finds the read service, by
@@ -23,7 +22,7 @@ func TestTheViewFindsItsServicesByTheirPathsFirst(t *testing.T) {
 	for _, l := range findtest.Layouts {
 		t.Run(l.Says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: l.Layout}
-			c := newClient(servicetest.Listen(t, s))
+			c := newClient(standIn(t, s))
 			reader := s.Target("sealab.telemetry.read")
 			if l.Layout != findtest.Paths {
 				reader = "sealab.telemetry.read"
@@ -55,7 +54,7 @@ func TestTheViewFindsItsServicesByTheirPathsFirst(t *testing.T) {
 // service.
 func TestTheViewCallsShowByThePath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
-	c := newClient(servicetest.Listen(t, s))
+	c := newClient(standIn(t, s))
 	ctx := context.Background()
 	rootSubject{}.read(ctx, c)
 	(&realmSubject{id: "rrrr0001"}).read(ctx, c)
@@ -77,7 +76,7 @@ func TestTheViewNamesTheReadServiceByThePathThatItCouldNotRead(t *testing.T) {
 		}
 		s.ServeHTTP(w, r)
 	})
-	snap, err := newClient(servicetest.Listen(t, down)).read(context.Background(), time.Now())
+	snap, err := newClient(standIn(t, down)).read(context.Background(), time.Now())
 	if err != nil || !strings.HasPrefix(snap.noUsage, "no usage: no service /telemetry/read of the protocol ") {
 		t.Errorf("%v: %q; saw %v", err, snap.noUsage, s.Seen())
 	}
@@ -87,7 +86,7 @@ func TestTheViewNamesTheReadServiceByThePathThatItCouldNotRead(t *testing.T) {
 // description of a service goes to the path.
 func TestTheViewCallsItsServicesByThePath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
-	c := newClient(servicetest.Listen(t, s))
+	c := newClient(standIn(t, s))
 	ctx := context.Background()
 	snap, err := c.lists(ctx, time.Now())
 	if err != nil {
@@ -119,7 +118,7 @@ func TestTheMessageOfTooManyPartsNamesTheFormThatWasFound(t *testing.T) {
 			form + "/Usage": `{"more":"a"}`,
 			form + "/Trace": `{"cursor":"a"}`,
 		}}
-		c := newClient(servicetest.Listen(t, s))
+		c := newClient(standIn(t, s))
 		ctx := context.Background()
 		_, _, err := c.usage(ctx, reader, readapi.UsageInput{})
 		if want := form + "/Usage has more than 20 parts"; err == nil || err.Error() != want {

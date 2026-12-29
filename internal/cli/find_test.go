@@ -4,13 +4,22 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
+
+// findListen serves h as a whole realm, so that h answers the descriptions too,
+// and returns the path of its socket.
+func findListen(t *testing.T, h http.Handler) string {
+	t.Helper()
+	l := connecttest.New(t)
+	l.Realm(h)
+	return l.Socket
+}
 
 // A verb of realm, task or volume calls its service by its path when the path
 // describes the protocol, and by today's name otherwise. It asks GET of the
@@ -27,7 +36,7 @@ func TestAVerbFindsItsServiceByItsPathFirst(t *testing.T) {
 		} {
 			t.Run(l.Says+" "+c.name, func(t *testing.T) {
 				s := &findtest.Stand{Layout: l.Layout, Refuse: l.Layout == findtest.Paths}
-				code, _, errb := runAt(servicetest.Listen(t, s), c.args...)
+				code, _, errb := runAt(findListen(t, s), c.args...)
 				if code != 0 {
 					t.Fatalf("exit %d: %s; saw %v", code, errb, s.Seen())
 				}
@@ -48,7 +57,7 @@ func TestACommandDecidesOnceForAService(t *testing.T) {
 		answers[service+"/Wait"] = `{"id":"abcd1234","state":"exited","exit_code":0}`
 	}
 	s := &findtest.Stand{Layout: findtest.Paths, Answers: answers}
-	code, _, errb := runAt(servicetest.Listen(t, s), "task", "wait", "abcd1234")
+	code, _, errb := runAt(findListen(t, s), "task", "wait", "abcd1234")
 	if code != 0 || s.Count("GET /sys/task") != 1 {
 		t.Errorf("exit %d %s: saw %v", code, errb, s.Seen())
 	}
@@ -60,7 +69,7 @@ func TestTheReadServiceIsFoundByItsPathFirst(t *testing.T) {
 	for _, l := range findtest.Layouts {
 		t.Run(l.Says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: l.Layout, Refuse: l.Layout == findtest.Paths}
-			c := &client{ctx: context.Background(), getenv: at(servicetest.Listen(t, s))}
+			c := &client{ctx: context.Background(), getenv: at(findListen(t, s))}
 			got, err := readerOf(c)
 			want := strings.TrimPrefix(s.Target("sealab.telemetry.read"), "/")
 			if l.Layout == findtest.Paths {
@@ -76,7 +85,7 @@ func TestTheReadServiceIsFoundByItsPathFirst(t *testing.T) {
 // service describe and service call take a path as well as a name.
 func TestServiceVerbsTakeAPath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
-	sock := servicetest.Listen(t, s)
+	sock := findListen(t, s)
 	for _, c := range []struct {
 		args []string
 		want string
@@ -112,13 +121,12 @@ func TestRunAndOutputCallTheTaskServiceByItsPath(t *testing.T) {
 		"Output": {"task", "output", "abcd1234"},
 	} {
 		s := &findtest.Stand{Layout: findtest.Paths}
-		// task run speaks HTTP/2, which the Linker's server takes.
-		dir := t.TempDir()
-		sock := filepath.Join(dir, "r.sock")
-		serveFor(t, sock, s)
-		runAt(sock, args...)
-		if s.Count("POST /sys/task/"+endpoint) == 0 {
-			t.Errorf("%v: saw %v", args, s.Seen())
+		l := connecttest.New(t)
+		l.Realm(s)
+		l.Frames("/sys/task/Run", "t0000001", func(string, io.Reader, io.Writer) {})
+		runAt(l.Socket, args...)
+		if s.Count("POST /sys/task/"+endpoint) == 0 && !slices.Contains(l.Paths(), "/sys/task/"+endpoint) {
+			t.Errorf("%v: saw %v, asks %v", args, s.Seen(), l.Paths())
 		}
 	}
 }
@@ -127,7 +135,7 @@ func TestRunAndOutputCallTheTaskServiceByItsPath(t *testing.T) {
 // that shows a call of it names no realm, as for today's name.
 func TestAServiceAtItsPathIsASystemService(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
-	c := &client{ctx: context.Background(), getenv: at(servicetest.Listen(t, s))}
+	c := &client{ctx: context.Background(), getenv: at(findListen(t, s))}
 	if !c.holds(&rootInfo{}, volumeService) || c.named(volumeService) != "/sys/volume" {
 		t.Errorf("holds and named; saw %v", s.Seen())
 	}
@@ -148,7 +156,7 @@ func TestAPathBelowASetIsDescribedWhole(t *testing.T) {
 		}
 		s.ServeHTTP(w, r)
 	})
-	code, out, errb := runAt(servicetest.Listen(t, set), "service", "describe", "/telemetry/read")
+	code, out, errb := runAt(findListen(t, set), "service", "describe", "/telemetry/read")
 	if code != 0 || !strings.HasPrefix(out, "/telemetry/read\n") {
 		t.Errorf("exit %d, %q %q; saw %v", code, out, errb, s.Seen())
 	}
@@ -158,7 +166,7 @@ func TestAPathBelowASetIsDescribedWhole(t *testing.T) {
 // service.
 func TestTheLastLineOfATaskIsReadByThePath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
-	c := &client{ctx: context.Background(), getenv: at(servicetest.Listen(t, s))}
+	c := &client{ctx: context.Background(), getenv: at(findListen(t, s))}
 	if _, err := c.lastLineOf("abcd1234"); err != nil || s.Count("POST /sys/task/Output") != 1 {
 		t.Errorf("%v: saw %v", err, s.Seen())
 	}
@@ -168,7 +176,7 @@ func TestTheLastLineOfATaskIsReadByThePath(t *testing.T) {
 // an apply.
 func TestApplyLacksNoServiceThatItHoldsAtItsPath(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
-	c := &client{ctx: context.Background(), getenv: at(servicetest.Listen(t, s))}
+	c := &client{ctx: context.Background(), getenv: at(findListen(t, s))}
 	text := &realmText{Volumes: []string{"v"}, Realms: map[string]statedRealm{
 		"r": {Daemons: map[string]daemonMembers{"d": {}}},
 	}}
@@ -188,7 +196,7 @@ func TestAViewSharesTheDecisionOfItsCommand(t *testing.T) {
 		{"/sys/task", []string{"view", "task", "abcd1234", "--json"}},
 	} {
 		s := &findtest.Stand{Layout: findtest.Paths}
-		_, _, errb := runAt(servicetest.Listen(t, s), c.args...)
+		_, _, errb := runAt(findListen(t, s), c.args...)
 		// The command line calls Show, and the view calls List.
 		if s.Count("POST "+c.path+"/Show") == 0 || s.Count("POST "+c.path+"/List") == 0 || s.Count("GET "+c.path) != 1 {
 			t.Errorf("%v: %s: saw %v, want one GET %s", c.args, errb, s.Seen(), c.path)

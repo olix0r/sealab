@@ -1,5 +1,5 @@
 //! The two ends of a bridge: the endpoint of iroh, the one link to the peer,
-//! and the copies between the link's streams and the unix sockets.
+//! the deliveries of the socket of --serve and the streams of the peer.
 
 use std::{
     io,
@@ -18,14 +18,9 @@ use iroh::{
         Connection, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream, presets,
     },
 };
-use tokio::{
-    io::AsyncWriteExt,
-    net::{UnixListener, UnixStream},
-    sync::watch,
-    task::JoinSet,
-};
+use tokio::{sync::watch, task::JoinSet};
 
-use crate::{Error, connect, log, plain, seqpacket::Socket, udp};
+use crate::{Error, connect, log, seqpacket::Socket, udp};
 
 const ALPN: &[u8] = b"sealab-bridge/0";
 /// A peer that died sends no close: its link ends after this long with nothing
@@ -39,12 +34,12 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// stayed up for BACKOFF_MAX. The help states these numbers.
 const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
-/// The streams that the peer may hold open at once, which are the calls of
-/// --listen and the connections of --serve of one direction at once. The
-/// Linker lets 256 calls at once into one served name. noq counts up to 1/8 of this limit as open after those streams have
-/// ended, so the limit is above 256 by that part: with a limit of 256, a call
-/// waits with no answer while fewer than 256 are open.
-const MAX_CALLS: u32 = 293;
+/// The streams that the peer may hold open at once, which are the connections
+/// of --serve of one direction at once. The link carries at least 256. noq
+/// counts up to 1/8 of this limit as open after those streams have ended, so
+/// the limit is above 256 by that part: with a limit of 256, a connection waits
+/// with no answer while fewer than 256 are open.
+pub(crate) const MAX_CALLS: u32 = 293;
 const _: () = assert!(MAX_CALLS - MAX_CALLS / 8 >= 256);
 /// The least time between two lines of the log for refused keys.
 const REFUSED_EVERY: Duration = Duration::from_secs(60);
@@ -142,7 +137,6 @@ impl Net {
 pub struct Config {
     pub key: SecretKey,
     pub peer: PublicKey,
-    pub listen: Option<PathBuf>,
     pub serve: Option<PathBuf>,
     pub connect: Option<PathBuf>,
     pub net: Net,
@@ -212,7 +206,6 @@ pub struct Bridge {
 impl Bridge {
     pub async fn start(config: Config) -> Result<Bridge, Error> {
         // The socket is made first: a start that cannot listen sends nothing.
-        let listener = config.listen.as_deref().map(listen).transpose()?;
         let server = config.serve.as_deref().map(serve).transpose()?;
         let (endpoint, _port) = config.net.bind(config.key).await?;
         let shared = Arc::new(Shared {
@@ -229,9 +222,6 @@ impl Bridge {
         tasks.spawn(shared.clone().accept(endpoint.clone()));
         if let Some(addr) = config.net.dial_addr(config.peer) {
             tasks.spawn(shared.clone().dial(endpoint.clone(), addr));
-        }
-        if let Some(listener) = listener {
-            tasks.spawn(shared.clone().serve_socket(listener));
         }
         if let Some(server) = server {
             tasks.spawn(shared.clone().serve_deliveries(server));
@@ -339,8 +329,8 @@ impl Shared {
         }
     }
 
-    /// Makes a proven connection of the peer the link, and copies each of its
-    /// streams to the socket of --connect until the connection ends.
+    /// Makes a proven connection of the peer the link, and takes each of its
+    /// streams until the connection ends.
     async fn serve_link(self: Arc<Self>, conn: Connection) {
         log!("link up: {}", path(&conn));
         self.links.send_modify(|l| l.open.push(conn.clone()));
@@ -360,9 +350,9 @@ impl Shared {
         });
     }
 
-    /// One stream of the peer. A stream that starts with the byte CONNECT is a
-    /// connection of connect/v1, which the Linker at --connect gets as an ask.
-    /// Each other stream goes to a new connection of the socket of --connect.
+    /// One stream of the peer: a connection of connect/v1, which the Linker at
+    /// --connect gets as an ask. A stream that does not start with the byte
+    /// CONNECT is reset, and reaches no socket.
     async fn inbound(self: Arc<Self>, mut send: SendStream, mut recv: RecvStream) {
         let mut first = [0];
         let read = match recv.read(&mut first).await {
@@ -372,36 +362,13 @@ impl Shared {
         if first[..read] == [connect::CONNECT] {
             return connect::lend(self.connect.as_deref(), send, recv).await;
         }
-        let unix = match &self.connect {
-            Some(socket) => UnixStream::connect(socket)
-                .await
-                .map_err(|e| format!("connect to {}: {e}", socket.display())),
-            None => Err("no --connect".into()),
-        };
-        match unix {
-            Ok(mut unix) => match unix.write_all(&first[..read]).await {
-                Ok(()) => copy(unix, send, recv).await,
-                Err(_) => drop(send.reset(1u32.into())),
-            },
-            Err(e) => {
-                self.say(format!("a stream of the peer reached no socket: {e}"));
-                let _ = send.reset(2u32.into());
-                let _ = recv.stop(2u32.into());
-            }
-        }
-    }
-
-    /// Copies each connection of the socket of --listen to a new stream.
-    async fn serve_socket(self: Arc<Self>, listener: UnixListener) {
-        loop {
-            match listener.accept().await {
-                Ok((unix, _)) => drop(tokio::spawn(self.clone().outbound(unix))),
-                Err(e) => {
-                    self.say(format!("accept on the socket: {e}"));
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-            }
-        }
+        self.say(format!(
+            "refused a stream of the peer that does not start with the byte {}: the peer runs a \
+             sealab-bridge of another version",
+            connect::CONNECT
+        ));
+        let _ = send.reset(2u32.into());
+        let _ = recv.stop(2u32.into());
     }
 
     /// Takes the deliveries of the socket of --serve.
@@ -421,14 +388,6 @@ impl Shared {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
-        }
-    }
-
-    /// One connection of the socket of --listen, to a new stream of the link.
-    async fn outbound(self: Arc<Self>, unix: UnixStream) {
-        match self.open().await {
-            Ok((send, recv)) => copy(unix, send, recv).await,
-            Err(reason) => unavailable(unix, &reason).await,
         }
     }
 
@@ -476,60 +435,9 @@ fn path(conn: &Connection) -> String {
     }
 }
 
-/// Copies both directions until each has ended. The end of one direction
-/// passes on as a half close. A failure resets the stream, so that the peer
-/// does not read a cut answer as a whole one.
-async fn copy(mut unix: UnixStream, send: SendStream, recv: RecvStream) {
-    let mut quic = tokio::io::join(recv, send);
-    if tokio::io::copy_bidirectional(&mut unix, &mut quic)
-        .await
-        .is_err()
-    {
-        let (mut recv, mut send) = quic.into_inner();
-        let _ = send.reset(1u32.into());
-        let _ = recv.stop(1u32.into());
-    }
-}
-
-/// Answers a caller that reaches no peer: HTTP 503 with a sealab error. This
-/// is the one place where the bridge writes HTTP, and it reads none: it
-/// answers before the request, and drops what the caller sends.
-async fn unavailable(mut unix: UnixStream, reason: &str) {
-    let mut message = String::from("the bridge has no link to its peer: ");
-    for c in plain(reason).chars() {
-        match c {
-            '"' | '\\' => message.extend(['\\', c]),
-            c => message.push(c),
-        }
-    }
-    let body = format!("{{\"code\":\"unavailable\",\"message\":\"{message}\"}}\n");
-    let answer = format!(
-        "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    if unix.write_all(answer.as_bytes()).await.is_err() || unix.shutdown().await.is_err() {
-        return;
-    }
-    // A close with bytes unread resets the socket, and the caller can lose
-    // the answer: read the request away, for a bounded time.
-    let mut sink = tokio::io::sink();
-    let drain = tokio::io::copy(&mut unix, &mut sink);
-    let _ = tokio::time::timeout(Duration::from_secs(1), drain).await;
-}
-
-/// Binds the socket of --listen.
-fn listen(path: &Path) -> Result<UnixListener, Error> {
-    place(path, |p| UnixListener::bind(p))
-}
-
-/// Binds the socket of --serve.
+/// Binds the socket of --serve under another name and renames it into place,
+/// so that no Linker meets it before it has its mode.
 fn serve(path: &Path) -> Result<Socket, Error> {
-    place(path, Socket::listen)
-}
-
-/// Binds a socket under another name and renames it into place, so that no
-/// caller meets it before it has its mode.
-fn place<T>(path: &Path, bind: impl FnOnce(&Path) -> io::Result<T>) -> Result<T, Error> {
     let name = path.display();
     match std::fs::symlink_metadata(path) {
         Ok(m) if !m.file_type().is_socket() => {
@@ -539,9 +447,9 @@ fn place<T>(path: &Path, bind: impl FnOnce(&Path) -> io::Result<T>) -> Result<T,
     }
     let file = path.file_name().ok_or(format!("{name} has no file name"))?;
     let pending = path.with_file_name(format!(".{}.pending", file.to_string_lossy()));
-    let made = (|| -> io::Result<T> {
+    let made = (|| -> io::Result<Socket> {
         let _ = std::fs::remove_file(&pending);
-        let listener = bind(&pending)?;
+        let listener = Socket::listen(&pending)?;
         std::fs::set_permissions(&pending, std::fs::Permissions::from_mode(SOCKET_MODE))?;
         std::fs::rename(&pending, path)?;
         Ok(listener)

@@ -1,16 +1,16 @@
 package linker
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,29 +64,25 @@ func wantDropped(t *testing.T, log *syncBuffer, want int) {
 	}
 }
 
-// A call of a service of the host from the host's socket makes a span in the
-// path of the root, with the attributes of the span of a realm's call. A Run
-// or a Spawn from the root makes one too.
-func TestACallOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
+// An ask of a service of the host from the host's socket makes a span in the
+// path of the root, with the attributes of the span of a realm's ask. A Spawn
+// from the root makes one too.
+func TestAnAskOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
-	if w := do(l.Root(), "POST", "/"+serviceA+"/Echo", `{}`); w.Code != http.StatusOK {
-		t.Fatalf("the call answers %d", w.Code)
+	if a := mustCall(t, rootCaller(l), "POST", "/"+serviceA+"/Echo", `{}`); a.status != http.StatusOK {
+		t.Fatalf("the call answers %d", a.status)
 	}
 	s := next(t, got)
-	if s.path != "/" || s.speaker != "system" || !slices.Equal(s.names(), []string{serviceA + "/Echo"}) {
-		t.Fatalf("the call gives the spans %v of %q for the speaker %q, want the one of Echo, of / for system", s.names(), s.path, s.speaker)
+	if s.path != "/" || s.speaker != "system" || !slices.Equal(s.names(), []string{serviceA + " connection"}) {
+		t.Fatalf("the ask gives the spans %v of %q for the speaker %q, want one, of / for system", s.names(), s.path, s.speaker)
 	}
-	sp := s.spans[0]
-	for key, want := range map[string]string{"sealab.service": serviceA, "sealab.host_service": serviceA, "sealab.endpoint": "Echo"} {
-		if got := attrValue(sp, key)["stringValue"]; got != want {
+	for key, want := range map[string]string{"sealab.service": serviceA, "sealab.host_service": serviceA, "http.response.status_code": "101"} {
+		if got := attr(s.spans[0], key); got != want {
 			t.Errorf("%s is %v, want %s", key, got, want)
 		}
-	}
-	if got := attrValue(sp, "http.response.status_code")["intValue"]; got != "200" {
-		t.Errorf("the status is %v, want 200", got)
 	}
 	none(t, got)
 	startTask(t, rootCaller(l), `["`+serviceA+`"]`)
@@ -95,27 +91,33 @@ func TestACallOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 	}
 }
 
-// A call of the read service from the host's socket makes no span: `sealab
-// top` polls it there, and its reads would fill the store that it reads. The
-// Linker's own endpoints, which top polls too, make none.
-func TestACallOfTheReaderOrOfTheLinkerFromTheRootMakesNoSpan(t *testing.T) {
+// A call of a service of the Linker's own from the host's socket, which `sealab
+// top` polls, makes no span of the call.
+func TestACallOfTheLinkerFromTheRootMakesNoSpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		h := c.Services.(*fakeHost)
-		h.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
-		h.put(host.TelemetryReadName, answering(host.TelemetryReadName))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
-	for _, c := range []struct{ method, path string }{
-		{"POST", "/" + host.TelemetryReadName + "/Usage"},
-		{"POST", "/" + host.TelemetryReadName + "/Follow"},
-		{"POST", "/" + RealmService + "/List"},
-		{"POST", "/" + TaskService + "/List"},
-		{"POST", "/" + VolumeService + "/List"},
-		{"GET", "/"},
-	} {
-		do(l.Root(), c.method, c.path, `{}`)
+	for _, path := range []string{"/" + RealmService, "/" + TaskService, "/" + VolumeService, "/" + ServicePath} {
+		mustCall(t, rootCaller(l), "POST", path+"/List", `{}`)
 	}
 	none(t, got)
+}
+
+// faultyHost is a host whose first deliveries to the telemetry service panic, each
+// with one of faults.
+type faultyHost struct {
+	*fakeHost
+	faults []any
+}
+
+func (h *faultyHost) Delivery(ctx context.Context, name string) (net.Conn, error) {
+	if len(h.faults) > 0 {
+		fault := h.faults[0]
+		h.faults = h.faults[1:]
+		panic(fault)
+	}
+	return h.fakeHost.Delivery(ctx, name)
 }
 
 // A panic of an export does not end the Linker. A relay that fails after
@@ -128,42 +130,18 @@ func TestAnExportThatPanicsDoesNotEndTheLinker(t *testing.T) {
 	t.Cleanup(func() { spanReport = old })
 	log := &syncBuffer{}
 	got := make(chan sent, 16)
-	var exports atomic.Int32
-	taking := telemetryStandIn(got, http.StatusOK)
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch exports.Add(1) {
-			case 1:
-				panic(http.ErrAbortHandler)
-			case 2:
-				panic("a fault of the relay")
-			}
-			taking.ServeHTTP(w, r)
-		}))
-	})
-	wait := func(n int32) {
-		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); exports.Load() < n; time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("the telemetry service got %d exports, want %d", exports.Load(), n)
-			}
-		}
+	table := testTable()
+	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
+	s := newSpanSender(&faultyHost{table, []any{http.ErrAbortHandler, "a fault of the relay"}}, slog.New(slog.NewJSONHandler(log, nil)))
+	t.Cleanup(s.close)
+	for n := range 2 {
+		s.add(spanOf("/a", "Lost"))
+		wantDropped(t, log, n+1)
 	}
-	// The start is two exports, the record of the task's start and the
-	// span of the Spawn, and both panic.
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`)))
-	wait(2)
-	for n := range int32(2) {
-		if a := mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`); a.status != http.StatusOK {
-			t.Fatalf("the call answers %d %s", a.status, a.body)
-		}
-		wait(n + 3)
+	s.add(spanOf("/a", "Third"))
+	if s := next(t, got); !slices.Equal(s.names(), []string{serviceA + "/Third"}) {
+		t.Fatalf("after two exports that panicked, the service gets %v, want the third span", s.names())
 	}
-	if s := next(t, got); !slices.Equal(s.names(), []string{serviceA + "/Echo"}) {
-		t.Fatalf("after two exports that panicked, the service gets %v, want the span of the call", s.names())
-	}
-	wantDropped(t, log, 2)
 	if text := log.String(); strings.Count(text, `"msg":"an export of spans panicked"`) != 1 || !strings.Contains(text, "a fault of the relay") || !strings.Contains(text, "spanSender).send") {
 		t.Fatalf("the log has no one line of the fault with its value and its stack: %s", text)
 	}
@@ -256,8 +234,7 @@ func TestTheSpansThatAStopLosesAreCounted(t *testing.T) {
 	}
 }
 
-// Run makes a span as Spawn does, in the path of its caller, when the call
-// ends.
+// The ask of Run makes a span of the connection, in the path of its caller.
 func TestRunMakesASpanInThePathOfItsCaller(t *testing.T) {
 	got := make(chan sent, 16)
 	fr := newFakeRunner()
@@ -266,61 +243,13 @@ func TestRunMakesASpanInThePathOfItsCaller(t *testing.T) {
 	})
 	id := startTask(t, rootCaller(l), spawning)
 	next(t, got)
-	resp := runCall(t, socketOf(dir, id), strings.NewReader(runBody))
-	child := resp.Header.Get(TaskHeader)
-	if resp.StatusCode != http.StatusOK || child == "" {
-		t.Fatalf("answer %d, headers %v", resp.StatusCode, resp.Header)
+	startRun(t, socketOf(dir, id))
+	s := nextOfAny(t, got)
+	for s.path == "/" {
+		s = nextOfAny(t, got)
 	}
-	w := fr.pipe(t, child)
-	none(t, got)
-	endRun(fr, child, "exited", ptr(0))
-	endFrames(t, fr, child, w)
-	io.Copy(io.Discard, resp.Body)
-	s := next(t, got)
-	if want := "/" + realmOfTask(t, l, id) + "/" + id; s.path != want || !slices.Equal(s.names(), []string{keyShown(TaskService) + "/Run"}) {
+	if want := "/" + realmOfTask(t, l, id) + "/" + id; s.path != want || !slices.Equal(s.names(), []string{sysTaskName + " connection"}) {
 		t.Fatalf("the export has the spans %v of %q, want the one of Run, of %q", s.names(), s.path, want)
-	}
-}
-
-// A call that is cut after its status has the status of an error in its
-// span, whatever status the service gave.
-func TestTheSpanOfACallThatIsCutSaysSo(t *testing.T) {
-	got := make(chan sent, 16)
-	log := &syncBuffer{}
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
-		c.Services.(*fakeHost).put("test.Cuts", Upstream(serveUnix(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			// The service promises a body that it does not send.
-			conn, buf, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				panic(err)
-			}
-			buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
-			buf.Flush()
-			conn.Close()
-		}))))
-	})
-	id := startTask(t, rootCaller(l), `["test.Cuts"]`)
-	next(t, got)
-	exchange(t, socketOf(dir, id), "POST /test.Cuts/Call HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}", 1, "POST")
-	s := next(t, got)
-	if !slices.Equal(s.names(), []string{"test.Cuts/Call"}) {
-		t.Fatalf("the spans are %v, want the one of the call", s.names())
-	}
-	status, _ := s.spans[0]["status"].(map[string]any)
-	if status["code"] != float64(2) || attr(s.spans[0], "http.response.status_code") != "200" {
-		t.Fatalf("the span of a call that was cut is %v, want the status of an error with the 200 of the service", s.spans[0])
-	}
-	// The line of the call names the host's service too.
-	var line map[string]any
-	for _, l := range callMaps(t, log, 3) {
-		if l["endpoint"] == "Call" {
-			line = l
-		}
-	}
-	if line["aborted"] != true || line["host_service"] != "test.Cuts" {
-		t.Fatalf("the line of the call is %v, want aborted, with the host's service", line)
 	}
 }
 
@@ -353,7 +282,5 @@ func TestATelemetryDirectoryThatNoProgramServesHoldsNoCall(t *testing.T) {
 	if took := time.Since(began); took > 2*time.Second {
 		t.Fatalf("the call took %v", took)
 	}
-	// The record of the task's start, the span of the Spawn and the span
-	// of the call: wantDropped waits for the whole sum.
-	wantDropped(t, log, 3)
+	waitFor(t, func() bool { return len(droppedCounts(t, log)) > 0 })
 }

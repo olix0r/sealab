@@ -20,16 +20,16 @@ use tokio::{
 };
 
 use crate::{
-    bridge::{Bridge, Config},
+    bridge::{Bridge, Config, MAX_CALLS},
     seqpacket::Socket,
     tests::{LOOPBACK, addr_of, dir, net, run, stock},
 };
 
 const TRACE: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-b7ad6b7169203331-01";
-const CALLER: &str = "/k3v9x2ma/p07dq4ze";
+pub(crate) const CALLER: &str = "/k3v9x2ma/p07dq4ze";
 
 /// The result of the future, which must come within 20 s.
-async fn soon<T>(what: &str, future: impl Future<Output = T>) -> T {
+pub(crate) async fn soon<T>(what: &str, future: impl Future<Output = T>) -> T {
     let result = tokio::time::timeout(Duration::from_secs(20), future).await;
     result.unwrap_or_else(|_| panic!("no {what} in 20 s"))
 }
@@ -52,7 +52,6 @@ async fn start(
     let config = Config {
         key,
         peer: peer.public(),
-        listen: None,
         serve,
         connect,
         net: net(0, to),
@@ -102,13 +101,13 @@ impl Pair {
     }
 }
 
-fn string(out: &mut Vec<u8>, s: &[u8]) {
+pub(crate) fn string(out: &mut Vec<u8>, s: &[u8]) {
     out.extend((s.len() as u16).to_be_bytes());
     out.extend(s);
 }
 
 /// A CONNECT of the layout of the page.
-fn connect_message(caller: &str, rest: &str, early: &[u8]) -> Vec<u8> {
+pub(crate) fn connect_message(caller: &str, rest: &str, early: &[u8]) -> Vec<u8> {
     let mut m = vec![1];
     m.extend([7; 16]);
     m.extend(TRACE.as_bytes());
@@ -153,7 +152,7 @@ fn send_with_fds(socket: &Socket, message: &[u8], fds: &[RawFd]) {
 
 /// What the Linker of the borrowing host does with a client: it delivers one
 /// end of a stream pair. This gives the delivery and the client's end.
-async fn delivery(serve: &Path, message: &[u8]) -> (Socket, UnixStream) {
+pub(crate) async fn delivery(serve: &Path, message: &[u8]) -> (Socket, UnixStream) {
     let (client, given) = std::os::unix::net::UnixStream::pair().unwrap();
     client.set_nonblocking(true).unwrap();
     let socket = Socket::connect(serve).unwrap();
@@ -162,14 +161,14 @@ async fn delivery(serve: &Path, message: &[u8]) -> (Socket, UnixStream) {
 }
 
 /// The next message of a delivery, or nothing at its end.
-async fn message(delivery: &Socket) -> Vec<u8> {
+pub(crate) async fn message(delivery: &Socket) -> Vec<u8> {
     let mut buf = vec![0; 8192];
     let packet = soon("message", delivery.recv(&mut buf)).await;
     buf.truncate(packet.map(|p| p.len).unwrap_or(0));
     buf
 }
 
-fn refusal(code: &str, message: &str) -> Vec<u8> {
+pub(crate) fn refusal(code: &str, message: &str) -> Vec<u8> {
     let mut m = vec![3];
     string(&mut m, code.as_bytes());
     string(&mut m, message.as_bytes());
@@ -185,7 +184,7 @@ fn code(message: &[u8]) -> String {
 
 /// A head of HTTP, with its empty line, read byte by byte: nothing after it
 /// is taken.
-async fn head(conn: &mut UnixStream) -> String {
+pub(crate) async fn head(conn: &mut UnixStream) -> String {
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         head.push(
@@ -204,7 +203,7 @@ async fn ask(linker: &UnixListener) -> (UnixStream, String) {
     (conn, head)
 }
 
-async fn switch(conn: &mut UnixStream, headers: &str) {
+pub(crate) async fn switch(conn: &mut UnixStream, headers: &str) {
     let answer = format!(
         "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: sealab-connect/1\r\n{headers}\r\n"
     );
@@ -731,7 +730,7 @@ async fn the_link_carries_256_connections_of_serve_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_link_carries_listen_and_serve_in_both_directions() {
+async fn one_link_carries_serve_in_both_directions() {
     let (dir_a, dir_b) = (dir(), dir());
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
     let linker_a = UnixListener::bind(dir_a.join("sealab.sock")).unwrap();
@@ -739,7 +738,6 @@ async fn one_link_carries_listen_and_serve_in_both_directions() {
     let all = |dir: &Path, key: &SecretKey, peer: &SecretKey, to| Config {
         key: key.clone(),
         peer: peer.public(),
-        listen: Some(dir.join("listen.sock")),
         serve: Some(dir.join("serve.sock")),
         connect: Some(dir.join("sealab.sock")),
         net: net(0, to),
@@ -755,11 +753,6 @@ async fn one_link_carries_listen_and_serve_in_both_directions() {
     soon("link", async { tokio::join!(a.up(), b.up()) }).await;
 
     for (from, far) in [(&dir_a, &linker_b), (&dir_b, &linker_a)] {
-        let mut caller = UnixStream::connect(from.join("listen.sock")).await.unwrap();
-        caller.write_all(b"a call").await.unwrap();
-        let (mut conn, _) = soon("call", far.accept()).await.unwrap();
-        assert_eq!(read(&mut conn, 6).await, b"a call");
-
         let serve = from.join("serve.sock");
         let (delivery, _client) = delivery(&serve, &connect_message(CALLER, "/cider", b"")).await;
         let (mut conn, got) = ask(far).await;
@@ -780,11 +773,62 @@ fn the_command_line_takes_serve_as_the_one_socket() {
             command,
             Ok(crate::Command::Run {
                 serve: Some(_),
-                listen: None,
                 connect: None,
                 ..
             })
         ),
         "{command:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_above_the_limit_of_the_link_waits_until_others_end_or_it_ends() {
+    let p = pair().await;
+    let limit = MAX_CALLS as usize;
+    let cider = connect_message(CALLER, "/cider", b"");
+    let mut open = Vec::new();
+    for _ in 0..limit {
+        let held = delivery(&p.serve, &cider).await;
+        open.push((held, ask(&p.linker).await.0));
+    }
+    let no_ask = async |what| {
+        let asked = tokio::time::timeout(Duration::from_secs(1), p.linker.accept()).await;
+        assert!(asked.is_err(), "{what} reached the far Linker");
+    };
+
+    let (above, mut client) = delivery(&p.serve, &cider).await;
+    no_ask("a delivery above the limit").await;
+    drop(above);
+    assert_eq!(to_end(&mut client).await, b"");
+
+    let _waiting = delivery(&p.serve, &connect_message(CALLER, "/waiting", b"")).await;
+    no_ask("the next delivery above the limit").await;
+    // More than the eighth of the limit that noq counts as open after its end.
+    open.truncate(limit - limit / 4);
+    let (_conn, got) = ask(&p.linker).await;
+    assert!(got.starts_with("GET /waiting HTTP/1.1\r\n"), "{got}");
+    p.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_stops_reading_still_answers() {
+    let p = pair().await;
+    let (delivery, mut client) = delivery(&p.serve, &connect_message(CALLER, "/cider", b"")).await;
+    let (mut conn, _) = ask(&p.linker).await;
+    switch(&mut conn, "Sealab-Wire: h2c\r\n").await;
+    assert_eq!(message(&delivery).await, [2, 1, 0, 0]);
+    delivery.send(&[4]).await.unwrap();
+    // SAFETY: shutdown takes no pointer.
+    let shut = unsafe { libc::shutdown(conn.as_raw_fd(), libc::SHUT_RD) };
+    assert_eq!(shut, 0, "{}", std::io::Error::last_os_error());
+
+    soon("write", client.write_all(&[7; 100_000]))
+        .await
+        .unwrap();
+    // The write of the far bridge fails before the answer comes.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = conn.write_all(b"the answer").await;
+    drop(conn);
+    assert_eq!(to_end(&mut client).await, b"the answer");
+    p.close().await;
 }

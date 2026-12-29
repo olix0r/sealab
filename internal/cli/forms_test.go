@@ -12,11 +12,11 @@ import (
 func TestPoint9TheLookupCallsTodaysNameWhereTheSystemsPathIsASet(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	code, out, errb := h.sealab("realm", "new", "team", "--bind", "sealab.task", "--bind", "/sys/task/extra=team.anthropic", "--image", "runs")
+	code, out, errb := h.sealab("realm", "new", "team", "--bind", "/sys/service", "--bind", "sealab.task", "--bind", "/sys/task/extra=team.anthropic", "--image", "runs")
 	wantRefusal(t, "a bind below the path of the service", code, out, errb, 1, "invalid_argument: the bind of /sys/task/extra is below /sys/task, which leads to a server: only a set takes a longer bind below it", "")
 	// A realm with the set and without the service gets the refusal that names
 	// what it lacks, also for the name written as a path.
-	h.must(t, "realm", "new", "bare", "--bind", "/sys/task/extra=team.anthropic", "--image", "runs")
+	h.must(t, "realm", "new", "bare", "--bind", "/sys/service", "--bind", "/sys/task/extra=team.anthropic", "--image", "runs")
 	bare := h.task(t, "bare")
 	code, out, errb = h.in(bare, "service", "describe", "/sys/task", "--json")
 	if code != 0 || !strings.Contains(out, `"entries"`) {

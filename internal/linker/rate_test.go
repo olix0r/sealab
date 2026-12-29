@@ -1,11 +1,13 @@
 package linker
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,12 +28,24 @@ func rateLinker(t *testing.T, burst int) (l *Linker, dir string, clk *fakeClock)
 	return l, dir, clk
 }
 
-// callOn makes a request on socket in the background, and returns the channel
-// of its answer. A call with no answer in time gives the status 0.
+// callOn makes one request on socket in the background, and returns the channel
+// of its answer. The request is no ask: the Linker counts it as it counts an ask,
+// and refuses it. A call with no answer in time gives the status 0.
 func callOn(socket, method, path, body string) <-chan answer {
 	done := make(chan answer, 1)
 	go func() {
-		a, _ := socketCaller(socket)(method, path, body)
+		client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext:       func(context.Context, string, string) (net.Conn, error) { return net.Dial("unix", socket) },
+		}}
+		var a answer
+		if req, err := http.NewRequest(method, "http://sealab"+path, strings.NewReader(body)); err == nil {
+			if resp, err := client.Do(req); err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				a = answer{resp.StatusCode, b, resp.Header}
+			}
+		}
 		done <- a
 	}()
 	return done
@@ -63,7 +77,7 @@ func wantPasses(t *testing.T, clk *fakeClock, socket, method, path, body string)
 // turn, and returns the channel of its answer.
 func wantWaits(t *testing.T, clk *fakeClock, socket string) <-chan answer {
 	t.Helper()
-	done := callOn(socket, "GET", "/", "")
+	done := callOn(socket, "GET", "/x", "")
 	waitFor(t, func() bool {
 		select {
 		case a := <-done:
@@ -79,7 +93,7 @@ func wantAnswered(t *testing.T, done <-chan answer) {
 	t.Helper()
 	select {
 	case a := <-done:
-		if a.status != http.StatusOK {
+		if a.status == 0 || a.status == http.StatusServiceUnavailable {
 			t.Fatalf("the call that waited: %d %s", a.status, a.body)
 		}
 	case <-time.After(5 * time.Second):
@@ -120,10 +134,15 @@ func TestABucketLeftAloneFillsToWhatItHoldsAndNoMore(t *testing.T) {
 func TestEveryCallOnATasksSocketTakesATurn(t *testing.T) {
 	l, dir, clk := rateLinker(t, 4)
 	socket := socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`","/sys/task"]`))
-	wantPasses(t, clk, socket, "GET", "/", "")
-	wantPasses(t, clk, socket, "GET", "/"+serviceA, "")
-	wantPasses(t, clk, socket, "POST", taskSvc+"/List", "{}")
-	wantPasses(t, clk, socket, "POST", "/no.Such/List", "{}")
+	// An ask takes one, and so does each call on a connection to a name below
+	// /sys: List takes two.
+	inside := socketCaller(socket)
+	mustCall(t, inside, "POST", "/"+serviceA+"/Echo", "{}")
+	mustCall(t, inside, "POST", taskSvc+"/List", "{}")
+	mustCall(t, inside, "POST", "/no.Such/List", "{}")
+	if clk.waiting() != 0 {
+		t.Fatal("a call waits for a turn under the bound")
+	}
 	done := wantWaits(t, clk, socket)
 	clk.advance(rateEvery)
 	wantAnswered(t, done)
@@ -153,7 +172,8 @@ func TestTheTasksOfOneRealmShareTheBound(t *testing.T) {
 		share(t, clk, socketOf(dir, a), socketOf(dir, b))
 	})
 	t.Run("a task and a task that it runs", func(t *testing.T) {
-		l, dir, clk := rateLinker(t, 3)
+		// The ask for the Spawn and the Spawn take two turns.
+		l, dir, clk := rateLinker(t, 4)
 		a := startTask(t, rootCaller(l), `["/sys/task"]`)
 		out := callOK(t, socketCaller(socketOf(dir, a)), taskSvc+"/Spawn", `{"image":"img"}`)
 		share(t, clk, socketOf(dir, a), socketOf(dir, out["id"].(string)))
@@ -269,11 +289,11 @@ func TestACallWhoseClientGoesAwayWhileItWaitsEndsAndTakesNoTurn(t *testing.T) {
 		wantPasses(t, clk, socket, "GET", "/", "")
 		// The test makes the realm and the task with calls of the root.
 		taskLines := func() []map[string]any {
-			return slices.DeleteFunc(logLines(t, log, "call"), func(l map[string]any) bool { return l["realm"] == "root" })
+			return slices.DeleteFunc(logLines(t, log, "connection"), func(l map[string]any) bool { return l["realm"] == "root" })
 		}
 		waitFor(t, func() bool { return len(taskLines()) >= 2 })
 		if lines := taskLines(); len(lines) != 2 {
-			t.Fatalf("%d lines \"call\" of the task, want 2: %v", len(lines), lines)
+			t.Fatalf("%d lines \"connection\" of the task, want 2: %v", len(lines), lines)
 		}
 	}
 	for name, request := range map[string]string{
@@ -329,7 +349,7 @@ func TestACallWhoseClientShutsItsWritesWhileItWaitsGetsNoAnswer(t *testing.T) {
 func TestACallBehindOthersEndsAtOnceWhenItsClientGoesAway(t *testing.T) {
 	l, _, clk := rateLinker(t, 1)
 	b := l.newTurns()
-	socket, _, _ := boundRealmWith(t, serveUnix(t, http.NotFoundHandler()), 256, stillTimeout, func(bl *boundListener) { bl.turns = b })
+	socket, _, _ := boundRealmWith(t, http.NotFoundHandler(), 256, stillTimeout, func(bl *boundListener) { bl.turns = b })
 	waiting := func() int {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -365,10 +385,10 @@ func TestACallRefusedForTheOpenCallsTakesATurn(t *testing.T) {
 		arrived <- struct{}{}
 		<-release
 	}))
-	socket, _, _ := boundRealmWith(t, upstream, 256, stillTimeout, func(bl *boundListener) { bl.maxCalls, bl.turns = 1, b })
+	socket, _, _ := boundRealmWith(t, Upstream(upstream), 256, stillTimeout, func(bl *boundListener) { bl.maxCalls, bl.turns = 1, b })
 	held := callOn(socket, "GET", "/"+readService+"/Hold", "")
 	<-arrived
-	refused := mustCall(t, socketCaller(socket), "GET", "/", "")
+	refused := <-callOn(socket, "GET", "/", "")
 	if refused.status != http.StatusServiceUnavailable {
 		t.Fatalf("the call above the bound: %d %s", refused.status, refused.body)
 	}
@@ -388,7 +408,7 @@ func TestACallRefusedForTheOpenCallsTakesATurn(t *testing.T) {
 func TestALaterCallDoesNotTakeTheTurnOfACallThatWaits(t *testing.T) {
 	l, _, clk := rateLinker(t, 1)
 	b := l.newTurns()
-	socket, _, _ := boundRealmWith(t, serveUnix(t, http.NotFoundHandler()), 256, stillTimeout, func(bl *boundListener) { bl.turns = b })
+	socket, _, _ := boundRealmWith(t, http.NotFoundHandler(), 256, stillTimeout, func(bl *boundListener) { bl.turns = b })
 	wantPasses(t, clk, socket, "GET", "/", "")
 	done := wantWaits(t, clk, socket)
 	// Time passes, and the wait of the call has not ended yet.

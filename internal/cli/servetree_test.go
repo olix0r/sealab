@@ -382,7 +382,7 @@ func TestATaskDoesNotReadARightSideBelowAServiceOfTheHostWithAHyphen(t *testing.
 	})
 	h.serve(t, "demo.Echo", "x.example/echo/v1")
 	h.must(t, "realm", "bind", "--bind", "/team=./team")
-	h.must(t, "realm", "new", "m", "--image", "runs", "--bind", "/sys/realm", "--bind", "/team", "--bind", "/demo.Echo")
+	h.must(t, "realm", "new", "m", "--image", "runs", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/team", "--bind", "/demo.Echo")
 	task := h.task(t, "m")
 	if code, out, errb := h.in(task, "realm", "new", "c", "--bind", "/s/v=/demo.Echo/my-app", "--bind", "/s/s=/team/inbox/my-app", "--bind", "/s/n=/team/inbox/none"); code != 0 {
 		t.Fatalf("realm new: exit %d\n%s%s", code, out, errb)

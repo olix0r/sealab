@@ -14,7 +14,6 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // addresses counts the addresses that freeAddress gives.
@@ -62,7 +61,7 @@ func holdsTelemetry(names ...string) *realm {
 // and does not reach the realm.
 func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 	rl := holdsTelemetry(host.TelemetryWriteName)
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	post := func(path, body string) int {
 		req, err := http.NewRequest("POST", "http://"+r.c.otlpAddress+path, strings.NewReader(body))
@@ -141,7 +140,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 func TestTheProxyCallsTheTelemetryServiceByItsName(t *testing.T) {
 	rl := holdsTelemetry("a", host.TelemetryWriteName)
 	rl.servers = map[string]bool{"a": true}
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	status, err := r.during(t, func() {
 		resp, err := http.Post("http://"+r.c.otlpAddress+"/v1/logs", "application/json", strings.NewReader(`{}`))
@@ -162,7 +161,7 @@ func TestTheProxyCallsTheTelemetryServiceByItsName(t *testing.T) {
 // The Linker lists a name in GET / as a path, with "/" first.
 func TestTheProxyFindsTheTelemetryServiceThatTheListingGivesAsAPath(t *testing.T) {
 	rl := holdsTelemetry("/" + host.TelemetryWriteName)
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	status, err := r.during(t, func() {
 		resp, err := http.Post("http://"+r.c.otlpAddress+"/v1/logs", "application/json", strings.NewReader(`{}`))
@@ -185,7 +184,7 @@ func TestTheProxyFindsTheTelemetryServiceThatTheListingGivesAsAPath(t *testing.T
 func TestTheProxyServesNoOTLPWithoutTheTelemetryName(t *testing.T) {
 	rl := holdsTelemetry("a")
 	rl.servers = map[string]bool{"a": true}
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	status, err := r.during(t, func() {
 		if resp, err := http.Post("http://"+r.c.otlpAddress+"/v1/logs", "application/json", strings.NewReader(`{}`)); err == nil {
@@ -207,7 +206,7 @@ func TestAnAddressOfOTLPThatIsHeldCostsTheCommandNothing(t *testing.T) {
 	}
 	defer ln.Close()
 	rl := holdsTelemetry(host.TelemetryWriteName)
-	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = ln.Addr().String()
 	status, err := r.during(t, func() {})
 	if err != nil || status != 3 || !r.ran() {

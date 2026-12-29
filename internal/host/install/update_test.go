@@ -14,6 +14,7 @@ const (
 	// The variables of a task's unit, as "systemctl show" prints them.
 	detached = "SEALAB_TETHER_STDOUT=/o/d2 SEALAB_TETHER_STDOUT_KEEP=4096 SEALAB_TETHER_STDERR=/o/d2.log SEALAB_TETHER_STDERR_KEEP=4096"
 	attached = detached + " SEALAB_TETHER_CALLER=/run/user/1000/sealab/linker/callers/t9"
+	serving  = detached + " SEALAB_TETHER_SERVE=9 SEALAB_TETHER_TASK=s8"
 )
 
 func init() { builds[nextSealabDigest] = "v0.2.0" }
@@ -129,18 +130,20 @@ func TestTheLinkersCheckStopsAnUpdate(t *testing.T) {
 	}
 }
 
-// A task run without --detach ends with a restart, so the command refuses and
-// names it, and prints nothing of its command line.
+// A task that an earlier version ran without --detach can end with a restart, so
+// the command refuses and names it, and prints nothing of its command line. An
+// attached task of this version does not.
 func TestAnAttachedTaskStopsAnUpdate(t *testing.T) {
 	f := installed(t)
 	f.realms["a1"] = "team"
 	f.envs["sealab-realm-a1-t9.service"] = attached
 	f.envs["sealab-realm-a1-d2.service"] = detached
+	f.envs["sealab-realm-a1-s8.service"] = serving
 	// Nothing restarts, so the task does not matter.
 	f.must(Options{})
 	f.next()
 	got := f.refused(Options{})
-	if len(got) != 1 || !strings.Contains(got[0], "task t9 in the realm team") || strings.Contains(got[0], "d2") {
+	if len(got) != 1 || !strings.Contains(got[0], "task t9 in the realm team") || strings.Contains(got[0], "d2") || strings.Contains(got[0], "s8") {
 		t.Fatalf("%q", got)
 	}
 	delete(f.envs, "sealab-realm-a1-t9.service")

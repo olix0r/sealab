@@ -437,7 +437,7 @@ func TestTheProviderReceivesNoSealabHeader(t *testing.T) {
 	}
 	defer s.Close()
 	req := servicetest.NewRequest("/ab/cd", "POST", "/main.llama/Call", "{}")
-	req.Header.Set("Sealab-Duplex", "1")
+	req.Header.Set("Sealab-Any", "1")
 	req.Header["sealab-anything"] = []string{"x"}
 	req.Header.Set("Sealabs-Own", "kept")
 	w := httptest.NewRecorder()

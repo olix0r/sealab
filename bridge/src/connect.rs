@@ -25,8 +25,8 @@ use tokio::{
 
 use crate::seqpacket::Socket;
 
-/// The types of the messages. A stream of the link that starts with CONNECT is
-/// a connection of this protocol: no request of HTTP starts with that byte.
+/// The types of the messages. CONNECT is also the first byte of each stream of
+/// the link, so that a later form of the stream can start with another byte.
 pub const CONNECT: u8 = 1;
 const ACCEPT: u8 = 2;
 const REFUSE: u8 = 3;

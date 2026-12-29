@@ -12,12 +12,13 @@ import (
 )
 
 // tracesOf runs the command line with env beside the socket, and returns the
-// values of the trace header of each request that the socket got, by path.
+// values of the trace header of each request and of each ask that the socket
+// got, by path. An ask has the path "ask PATH".
 func tracesOf(t *testing.T, env map[string]string, args ...string) map[string][]string {
 	t.Helper()
 	var mu sync.Mutex
 	got := map[string][]string{}
-	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l := standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
 		mu.Lock()
 		got[r.URL.Path] = append([]string{}, r.Header.Values(service.TraceHeader)...)
@@ -34,12 +35,15 @@ func tracesOf(t *testing.T, env map[string]string, args ...string) map[string][]
 		case "/sealab.task/Output":
 			io.WriteString(w, "out\n")
 		default:
-			w.Header().Set(taskIDHeader, "t0000001")
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"id":"t0000001"}`)
 		}
 	}))
-	all := map[string]string{"SEALAB_SOCKET": sock}
+	l.Frames("/sealab.task/Run", "t0000001", func(_ string, in io.Reader, out io.Writer) {
+		inputOf(in)
+		service.WriteFrame(out, service.FrameStatus, []byte(`{"state":"exited","exit_code":0}`))
+	})
+	all := map[string]string{"SEALAB_SOCKET": l.Socket}
 	for k, v := range env {
 		all[k] = v
 	}
@@ -47,6 +51,9 @@ func tracesOf(t *testing.T, env map[string]string, args ...string) map[string][]
 	Run(args, strings.NewReader(""), &out, &errb, lookup(all))
 	mu.Lock()
 	defer mu.Unlock()
+	for _, a := range l.Asks() {
+		got["ask "+a.Path] = append([]string{}, a.Header.Values(service.TraceHeader)...)
+	}
 	if len(got) == 0 {
 		t.Fatalf("%v made no request: %s", args, errb.String())
 	}
@@ -66,7 +73,7 @@ func TestEachCallCarriesTheTraceContextOfTheEnvironment(t *testing.T) {
 	}{
 		{[]string{"service", "call", "demo.Echo/Say", "text=hi"}, "/demo.Echo/Say"},
 		{[]string{"service", "call", "demo.Echo/Say", `{"text":"hi"}`}, "/demo.Echo/Say"},
-		{[]string{"task", "run", "--realm", "daftpunk", "runs"}, "/sealab.task/Run"},
+		{[]string{"task", "run", "--realm", "daftpunk", "runs"}, "ask /sealab.task/Run"},
 		{[]string{"task", "run", "--detach", "--realm", "daftpunk", "runs"}, "/sealab.task/Spawn"},
 		{[]string{"service", "call", "demo.Echo/Ping"}, "/demo.Echo/Ping"},
 		{[]string{"task", "output", "t0000001"}, "/sealab.task/Output"},

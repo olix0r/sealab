@@ -119,7 +119,6 @@ func TestEachCallOnADeliveredConnectionSendsASpan(t *testing.T) {
 	quiet := service.Service{Name: "quiet", Description: "d", Unrecorded: true, Endpoints: messages().Endpoints}
 	for _, s := range []service.Service{messages(), quiet} {
 		socket := filepath.Join(connectDir(t), s.Name+".sock")
-		t.Setenv("SEALAB_CONNECT", "1")
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error)
 		go func() { done <- service.ServeAt(ctx, socket, s.Name, service.NewServer(service.Handler(s))) }()

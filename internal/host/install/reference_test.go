@@ -13,9 +13,9 @@ func TestTheReferenceOfTheTetherStatesTheLinesOfItsVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, after, found := strings.Cut(string(text), "`sealab-tether --version` prints three lines, ")
+	_, after, found := strings.Cut(string(text), "`sealab-tether --version` prints two lines, ")
 	line, _, _ := strings.Cut(after, "\n")
-	want := "`" + monitorLine + "` and `" + handedLine + "`."
+	want := "and `" + monitorLine + "`."
 	if !found || !strings.HasSuffix(line, want) {
 		t.Errorf("the reference states the lines %q, and an install asks for %s", line, want)
 	}

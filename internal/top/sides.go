@@ -175,7 +175,7 @@ func (c *client) readSides(ctx context.Context, of string, want func(*sides) []s
 	s.names = append(s.names, tasks...)
 	slices.SortStableFunc(s.names, func(a, b servedName) int { return cmp.Compare(a.name, b.name) })
 	s.names = slices.CompactFunc(s.names, func(a, b servedName) bool { return a.name == b.name })
-	// At a task's socket, the names that GET / lists tell a server from above
+	// At a task's socket, the names that the list gives tell a server from above
 	// from a set from above.
 	listed := map[string]bool{}
 	if snap.self != "" {

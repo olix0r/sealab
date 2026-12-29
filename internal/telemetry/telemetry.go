@@ -9,8 +9,8 @@
 //
 // The intake is a relay and no collector: it has four verbs, take, stamp,
 // keep and pass on. It reads an export to stamp it, to count it, and to read
-// out the spans, and the model calls of the Linker's spans, that the read
-// service gives and sums. It decides nothing from
+// out the spans, and the model calls that they state, that the read service
+// gives and sums. It decides nothing from
 // what it takes. A standard collector can stand behind it as the next
 // receiver.
 //
@@ -74,6 +74,7 @@ const (
 	DefaultMaxBytes = 512 << 20
 	// DefaultMaxRowsBytes bounds the rows that the service reads out of the
 	// exports, model calls, calls that wait and spans, by their sizes (rows.go).
+	// The records of connections have a bound of their own, maxConnections.
 	DefaultMaxRowsBytes = 1 << 30
 	// forwardTimeout bounds the wait for the next receiver. The call of the
 	// task waits for it, so it is short.
@@ -90,7 +91,7 @@ const (
 	// speakerTask is the speaker of an export that came through a realm's
 	// socket. speakerSystem is that of an export in the root's path, which
 	// only a part of the host can state, and of an export that the Linker
-	// states as its own, in CONNECT or with service.SpeakerHeader.
+	// states as its own, in CONNECT.
 	speakerTask   = "task"
 	speakerSystem = "system"
 	// speakerServer is the speaker of an answer of Trace and of Follow alone:
@@ -278,17 +279,11 @@ func (s *Service) take(sig signal) http.Handler {
 		if scope.IsRoot() {
 			speaker = speakerSystem
 		}
-		// The Linker states its own export in CONNECT, on a connection
-		// that it hands to this service, and with service.SpeakerHeader on
-		// a call that it relays, from which it removes a caller's header.
-		// The path of such an export is the path that it is about.
-		connected, byConnect := hop.Speaker(r.Context())
+		// The Linker states its own export in CONNECT. The server of
+		// deliveries gives that to the handler as service.SpeakerHeader,
+		// after it removes each such header that the client wrote. The path
+		// of such an export is the path that it is about.
 		switch stated := hop.Own(r.Context()).Values(service.SpeakerHeader); {
-		case byConnect:
-			// The header is a client's word here.
-			if connected {
-				speaker = speakerSystem
-			}
 		case len(stated) == 0:
 		case len(stated) == 1 && stated[0] == service.SpeakerSystem:
 			speaker = speakerSystem
@@ -391,7 +386,7 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 	}
 	// The store is the record: an export that the service cannot keep is
 	// refused, so that the client learns of the loss.
-	spans := tracedSpans(sig, resources, at)
+	spans := tracedSpans(sig, resources, at, speaker == speakerSystem)
 	for i, sp := range spans {
 		spans[i].sent = sent[[2]string{sp.traceID, sp.spanID}]
 	}

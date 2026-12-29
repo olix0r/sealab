@@ -2,9 +2,7 @@ package top
 
 import (
 	"context"
-	"net"
 	"net/http"
-	"net/http/httputil"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
@@ -29,7 +28,7 @@ func asksAtMost(t *testing.T, n int) {
 func (f *realLinker) deepTree(t *testing.T) {
 	t.Helper()
 	f.call(t, "/sys/realm/Bind", `{"images":{"img":"localhost/img"}}`)
-	const lent = `"/sys/realm":"/sys/realm","/sys/task":"/sys/task"`
+	const lent = `"/sys/realm":"/sys/realm","/sys/task":"/sys/task","/sys/service":"/sys/service"`
 	f.call(t, "/sys/realm/New", `{"name":"t","images":{"img":"img"},"bind":{`+lent+`}}`)
 	f.call(t, "/sys/realm/New", `{"name":"t/s","images":{"img":"img"}}`)
 	for _, n := range []string{"x", "y"} {
@@ -47,27 +46,14 @@ func (f *realLinker) deepTree(t *testing.T) {
 // the calls of Explain.
 func explainsAt(t *testing.T, socket string) (string, *atomic.Int64) {
 	t.Helper()
-	to := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) { r.Out.URL.Scheme, r.Out.URL.Host = "http", "sealab" },
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}},
-	}
+	to := connectclient.Forward(connectclient.From(context.Background(), socket))
 	var n atomic.Int64
-	at := filepath.Join(filepath.Dir(socket), "counted.sock")
-	ln, err := net.Listen("unix", at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/Explain") {
 			n.Add(1)
 		}
 		to.ServeHTTP(w, r)
-	})}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
-	return at, &n
+	})), &n
 }
 
 // One read asks Explain of at most maxAsks paths, and says that it is not

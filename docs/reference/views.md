@@ -147,7 +147,7 @@ The tree reads `List` of `/sys/realm` and `List` of `/sys/task` with `usage`, an
 The view makes the share of a processor from two reads of `cpu_usec`, and shows none for a first read or for a counter that went down.
 It reads at most 1000 parts of one answer of `Usage`; past that it shows no calls, and says why.
 The calls and the tokens are those that the inference service counted; a harness's own count is in no sum.
-The view learns the caller's task from the member `realm` of `GET /`.
+The view learns the caller's task from the member `realm` of `/sys/service/List`.
 The tree starts one `Follow` for its mark (see "The mark"), and no other: a view reads `Follow` of the read service.
 The view of a realm or of the host starts one `Follow` of its path with `last` set to 1,000, so it reads the newest exports and not the oldest that the store keeps, and it gets from them the traces that it shows.
 A `Follow` of a view that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says `Follow starts again`.
@@ -291,7 +291,6 @@ Without `--near`, `--open` splits the pane of the caller, so three views opened 
 sealab has no language for layouts and no command that closes a pane: `rex block close PANE` closes one.
 When `rex` ends with the status 3 for a PANE that `--near` gave, the command fails with the code `not_found` and the status 1, names PANE, and opens nothing.
 The command that runs is `rex split -s $REX_BLOCK -b $REX_BLOCK --split=right --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`, or for `tab` `rex run -s $REX_BLOCK --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`.
-With `SEALAB_CONNECT=1`, each command also has `--env SEALAB_CONNECT=1`.
 It is a list of arguments with no shell.
 ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
 `-b` names the pane to split: without it, Rex takes the focused pane when `REX_BLOCK` is stale, and that pane can be any work of the person.
@@ -420,16 +419,17 @@ Tab moves between these sections and the calls, and the line of status then has 
 The lower part is one line for each call into the name from the path of the realm, or `/`, and below, the newest at the bottom, which the view follows as the view of a realm follows traces.
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
-The calls that the Linker relays are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
-The view also reads by `Calls` the calls that a server states with a span of its own, with the lists, each 2 seconds (see `telemetry.md`, "The read service").
+The view reads by `Calls` the calls that a server states with a span of its own, with the lists, each 2 seconds (see `telemetry.md`, "The read service").
 The Linker's span of a connection ends at the answer to the ask, so `Calls` holds the calls that start before that end, and the calls of the connections that a store holds from the Linker of v0.1.0-rc.4 (see `telemetry.md`, "The store").
+It also reads the calls that the Linker states: those of `/sys/task/Spawn`, and those that a store holds from an earlier Linker, which relayed each call.
+They are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
 The status and the bytes of a call that a server states are the server's word: the status is what the server says that it answered.
-Of a relayed call, the status is what the Linker saw.
+Of a call that the Linker states, the status is what the Linker saw.
 What the server's span does not state shows as `-`.
-At the path `/`, the view finds a call that a server states by the host's name of the service, as it finds a relayed one.
+At the path `/`, the view finds a call that a server states by the host's name of the service, as it finds one that the Linker states.
 For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
 The Linker makes no span of a call of `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
-Of a relayed call, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
+Of a call that the Linker states, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
 The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
 A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.
 The view reads the lists and `Show` of the realm each 2 seconds.
@@ -473,7 +473,7 @@ A read that fails leaves the other holders, and the view says how many realms ar
 At a task's socket, `held by` names only realms that `Show` and `List` give to the task, and the view says that the list is of these alone.
 There `Explain` does not say where a name leads that the task's realm holds from above, so two such names count as two servers.
 Nor do `Show` and the lists there give each name that the task's realm serves, so the view takes from `Explain` which of the names of that realm lead to a server of it.
-For a path that leads above the task, `Explain` names no server, and the view takes the name of the task's realm at which the path stops, or for a set the name below it that `GET /` lists.
+For a path that leads above the task, `Explain` names no server, and the view takes the name of the task's realm at which the path stops, or for a set the name below it that `/sys/service/List` gives.
 
 ## The view of a trace
 

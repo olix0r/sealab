@@ -21,11 +21,25 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
+	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/service"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
+
+// standIn starts a stand-in Linker whose realm h serves, and returns its
+// socket.
+func standIn(t testing.TB, h http.Handler) string {
+	l := connecttest.New(t)
+	l.Realm(h)
+	return l.Socket
+}
+
+// upstreamOf is the handler that passes a call on to the realm of socket.
+func upstreamOf(socket string) http.Handler {
+	return connectclient.Forward(connectclient.From(context.Background(), socket))
+}
 
 // unixClient is an HTTP client of the unix socket at path.
 func unixClient(socket string) *http.Client {
@@ -534,7 +548,7 @@ func (r *run) runWithin(t *testing.T, limit time.Duration) (int, error) {
 // With the host's bundle of certificate authorities, the command gets the two
 // variables that name it. One that is set stays, also when it is empty.
 func TestTheCommandIsPointedAtTheCertificatesThatTheTaskHas(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	ca := filepath.Join(t.TempDir(), "ca.crt")
 	if err := os.WriteFile(ca, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -561,7 +575,7 @@ func TestTheCommandIsPointedAtTheCertificatesThatTheTaskHas(t *testing.T) {
 // the test's, and nothing that the proxy adds in a task with no certificates.
 func TestTheCommandGetsExactlyTheEnvironmentOfTheConfig(t *testing.T) {
 	t.Setenv("SEALAB_TEST_CANARY", "sealab-test-canary-7f3a")
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	r := newRun(t, sock, `printf '%s|%s|%s' "$A" "${SEALAB_TEST_CANARY-unset}" "${ANTHROPIC_UNIX_SOCKET-unset}"`)
 	r.c.Environ = []string{"PATH=/usr/bin:/bin", "A=1"}
 	status, err := Run(context.Background(), r.c)
@@ -577,7 +591,7 @@ func TestTheCommandGetsExactlyTheEnvironmentOfTheConfig(t *testing.T) {
 }
 
 func TestTheCommandHasTheStandardInputOfTheConfigOrDevNull(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	r := newRun(t, sock, `cat; echo to-stderr >&2`)
 	if status, err := Run(context.Background(), r.c); err != nil || status != 0 || r.out() != "" || r.errput() != "to-stderr\n" {
 		t.Errorf("no stdin: status %d, %v, stdout %q, stderr %q", status, err, r.out(), r.errput())
@@ -595,7 +609,7 @@ func TestTheCommandHasTheStandardInputOfTheConfigOrDevNull(t *testing.T) {
 func TestRunServesTheKindBeforeTheCommandStartsAndExitsWithItsStatus(t *testing.T) {
 	rl := holdsAnthropic(anthropicService, "sealab.runner.Read")
 	rl.answer = func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "the model's answer\n") }
-	sock := servicetest.Listen(t, rl)
+	sock := standIn(t, rl)
 	r := newRun(t, sock, holdScript)
 	var answer string
 	status, err := r.during(t, func() {
@@ -643,7 +657,7 @@ func TestTheVariableNamesTheRealmsServiceAndAnEmptyOneIsTheDefault(t *testing.T)
 		{"SEALAB_PROXY_ANTHROPIC_SERVICE=", "/anthropic/Messages"},
 	} {
 		rl := holdsAnthropic("anthropic", "team.anthropic", "apple-press")
-		sock := servicetest.Listen(t, rl)
+		sock := standIn(t, rl)
 		r := newRun(t, sock, holdScript)
 		r.c.Environ = append(r.c.Environ, c.env)
 		status, err := r.during(t, func() {
@@ -700,7 +714,7 @@ func TestAKindThatIsRequiredAndNotServedEndsBeforeTheCommand(t *testing.T) {
 			[]string{"realm bind", "--bind"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sock := servicetest.Listen(t, c.realm)
+			sock := standIn(t, c.realm)
 			r := newRun(t, sock, holdScript)
 			if c.env != "" {
 				r.c.Environ = append(r.c.Environ, c.env)
@@ -730,7 +744,7 @@ func TestAKindThatIsRequiredAndNotServedEndsBeforeTheCommand(t *testing.T) {
 }
 
 func TestAnUnknownKindIsAnError(t *testing.T) {
-	r := newRun(t, servicetest.Listen(t, holdsAnthropic(anthropicService)), holdScript)
+	r := newRun(t, standIn(t, holdsAnthropic(anthropicService)), holdScript)
 	r.c.Require = []string{"nonesuch"}
 	if status, err := Run(context.Background(), r.c); err == nil || status != 1 || !strings.Contains(err.Error(), `"nonesuch"`) || r.ran() {
 		t.Errorf("status %d, %v, ran %v", status, err, r.ran())
@@ -738,7 +752,7 @@ func TestAnUnknownKindIsAnError(t *testing.T) {
 }
 
 func TestADefaultNameThatTheRealmDoesNotHoldIsNoError(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic("sealab.task", "team.anthropic"))
+	sock := standIn(t, holdsAnthropic("sealab.task", "team.anthropic"))
 	r := newRun(t, sock, `: > "$DIR/ran"; exit 4`)
 	status, err := Run(context.Background(), r.c)
 	if err != nil || status != 4 || !r.ran() || r.errput() != "" {
@@ -750,7 +764,7 @@ func TestADefaultNameThatTheRealmDoesNotHoldIsNoError(t *testing.T) {
 }
 
 func TestADefaultNameOfAnotherProtocolIsNotServedAndIsSaid(t *testing.T) {
-	sock := servicetest.Listen(t, &realm{services: []string{"anthropic"}, protocols: map[string]string{"anthropic": "example.org/other/v1"}})
+	sock := standIn(t, &realm{services: []string{"anthropic"}, protocols: map[string]string{"anthropic": "example.org/other/v1"}})
 	r := newRun(t, sock, `: > "$DIR/ran"; exit 4`)
 	status, err := Run(context.Background(), r.c)
 	if err != nil || status != 4 || !r.ran() {
@@ -768,14 +782,14 @@ func TestADefaultNameOfAnotherProtocolIsNotServedAndIsSaid(t *testing.T) {
 // still runs, unless a kind is required.
 func TestARealmSocketThatGivesNoAnswerServesNoKind(t *testing.T) {
 	hang := make(chan struct{})
-	hung := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hung := standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-hang:
 		case <-r.Context().Done():
 		}
 	}))
 	t.Cleanup(func() { close(hang) })
-	notJSON := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "no") }))
+	notJSON := standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "no") }))
 	for name, sock := range map[string]string{
 		"absent":   filepath.Join(shortDir(t), "none.sock"),
 		"hangs":    hung,
@@ -812,7 +826,7 @@ func TestARealmSocketThatGivesNoAnswerServesNoKind(t *testing.T) {
 }
 
 func TestAStaleSocketIsReplacedAndTheDirectoryIsClosedToOthers(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	r := newRun(t, sock, holdScript)
 	// An earlier run of the proxy in the same container left the socket,
 	// in a directory that others could enter.
@@ -852,7 +866,7 @@ func TestTheNotesOfFailedCallsGoToStderrOnlyWhenTheCommandFails(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"code":"not_found","message":"not found"}`+"\n")
 		}
-		r := newRun(t, servicetest.Listen(t, rl), c.script)
+		r := newRun(t, standIn(t, rl), c.script)
 		r.during(t, func() {
 			resp, err := r.anthropicAddress().Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}"))
 			if err != nil {
@@ -870,7 +884,7 @@ func TestTheNotesOfFailedCallsGoToStderrOnlyWhenTheCommandFails(t *testing.T) {
 
 func TestAStopDuringTheReadEndsTheProxyAndStartsNoCommand(t *testing.T) {
 	release := make(chan struct{})
-	sock := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sock := standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// GET / of a Linker that does not answer.
 		select {
 		case <-release:
@@ -902,7 +916,7 @@ func TestAStopDuringTheReadEndsTheProxyAndStartsNoCommand(t *testing.T) {
 }
 
 func TestASignalReachesTheCommandAndRunEndsWithItsStatus(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	r := newRun(t, sock, `trap 'exit 7' TERM; : > "$DIR/ready"; while :; do sleep 0.02; done`)
 	signals := make(chan os.Signal, 1)
 	r.c.Signals = signals
@@ -924,7 +938,7 @@ func TestASignalReachesTheCommandAndRunEndsWithItsStatus(t *testing.T) {
 }
 
 func TestACommandThatIgnoresTheStopIsKilledAndAKilledCommandGives128AndTheSignal(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	r := newRun(t, sock, `trap '' TERM; : > "$DIR/ready"; while :; do sleep 0.02; done`)
 	signals := make(chan os.Signal, 1)
 	r.c.Signals = signals
@@ -947,7 +961,7 @@ func TestACommandThatIgnoresTheStopIsKilledAndAKilledCommandGives128AndTheSignal
 }
 
 func TestADirectoryThatIsALinkIsRefused(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	r := newRun(t, sock, holdScript)
 	target := filepath.Join(r.dir, "target")
 	os.Mkdir(target, 0o755)
@@ -971,7 +985,7 @@ func TestTheReadTimeoutIsTheLinkersBoundAndAMargin(t *testing.T) {
 
 // A stop that arrives after the read and before the start starts nothing.
 func TestAStopAfterTheReadStartsNoCommand(t *testing.T) {
-	sock := servicetest.Listen(t, holdsAnthropic(anthropicService))
+	sock := standIn(t, holdsAnthropic(anthropicService))
 	// The command inherits an ignored SIGTERM, so a command that starts runs
 	// to its end whatever the proxy passes on.
 	signal.Ignore(syscall.SIGTERM)
@@ -987,7 +1001,7 @@ func TestAStopAfterTheReadStartsNoCommand(t *testing.T) {
 }
 
 func TestACommandThatCannotBeStartedGives126(t *testing.T) {
-	r := newRun(t, servicetest.Listen(t, holdsAnthropic(anthropicService)), "")
+	r := newRun(t, standIn(t, holdsAnthropic(anthropicService)), "")
 	script := r.path("script")
 	os.WriteFile(script, []byte("#!/no/such/interpreter\n"), 0o755)
 	r.c.Path, r.c.Args = script, []string{"script"}
@@ -1063,7 +1077,7 @@ func TestTheProxyRelaysNoSealabHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Sealab-Duplex", "1")
+	req.Header.Set("Sealab-Any", "1")
 	req.Header.Set(service.ScopeHeader, "/forged")
 	req.Header["sealab-anything"] = []string{"x"}
 	req.Header.Set("Sealabs-Own", "kept")
@@ -1086,36 +1100,32 @@ func TestTheProxyRelaysNoSealabHeader(t *testing.T) {
 	}
 }
 
-// A task has one socket. The relay makes each call of the model on it, also
+// A task has one socket. The proxy makes each call of the model on it, also
 // when a socket call/NAME.sock is beside it.
-func TestTheRelayTakesTheRealmSocketThoughItsNameHasASocket(t *testing.T) {
-	dir := t.TempDir()
+func TestTheProxyTakesTheRealmSocketThoughItsNameHasASocket(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
-	listen := func(path, who string) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		ln, err := net.Listen("unix", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	answer := func(who string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			defer mu.Unlock()
 			got = append(got, who+" "+r.URL.Path)
-		})}
-		go srv.Serve(ln)
-		t.Cleanup(func() { srv.Close() })
+		})
 	}
-	socket := filepath.Join(dir, "sealab.sock")
-	listen(socket, "realm")
-	h := relayHandler(Kinds[0], socket, "model/anthropic", nil)
-	send := func() {
-		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader("{}")))
+	socket := standIn(t, answer("realm"))
+	name := filepath.Join(filepath.Dir(socket), "call", "model", "anthropic.sock")
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	listen(filepath.Join(dir, "call", "model", "anthropic.sock"), "name")
-	send()
+	ln, err := net.Listen("unix", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: answer("name")}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	h := relayHandler(Kinds[0], upstreamOf(socket), "model/anthropic", nil)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader("{}")))
 	mu.Lock()
 	defer mu.Unlock()
 	if len(got) != 1 || !strings.HasPrefix(got[0], "realm /model/anthropic/") {

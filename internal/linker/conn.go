@@ -88,9 +88,13 @@ type boundListener struct {
 	callsFull bool
 	// closed says that Close has run.
 	closed bool
-	// held are the connections that switched and that the Linker serves:
-	// Close closes them, since no server of this listener knows them.
-	held map[*stillConn]bool
+	// held are the connections that switched and that the Linker serves, each
+	// with its server: Close ends them, since the server of this listener does
+	// not know them.
+	held map[*stillConn]*http.Server
+	// drains, when it is not nil, counts the held connections that Close gives
+	// drainGrace to end the calls in progress. With nil, Close closes them at once.
+	drains *sync.WaitGroup
 	// changed is signalled when open or refusing falls, and at Close.
 	changed *sync.Cond
 }
@@ -161,25 +165,38 @@ func (l *boundListener) Accept() (net.Conn, error) {
 func (l *boundListener) Close() error {
 	l.mu.Lock()
 	l.closed = true
-	held := slices.Collect(maps.Keys(l.held))
+	held := maps.Clone(l.held)
 	l.mu.Unlock()
 	l.changed.Broadcast()
-	for _, s := range held {
-		s.Close()
+	for s, srv := range held {
+		if l.drains == nil {
+			s.Close()
+			continue
+		}
+		l.drains.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), drainGrace)
+			defer cancel()
+			srv.Shutdown(ctx)
+			s.Close()
+		})
 	}
 	return l.Listener.Close()
 }
 
-// hold keeps s, which switched, until it closes, and closes it at once when
-// the listener is closed.
-func (l *boundListener) hold(s *stillConn) {
+// drainGrace is the time that a call of a service of the system has to end at the
+// stop of the host's socket.
+const drainGrace = 8 * time.Second
+
+// hold keeps s, which switched and which srv serves, until it closes, and closes
+// it at once when the listener is closed.
+func (l *boundListener) hold(s *stillConn, srv *http.Server) {
 	l.mu.Lock()
 	closed := l.closed
 	if !closed {
 		if l.held == nil {
-			l.held = map[*stillConn]bool{}
+			l.held = map[*stillConn]*http.Server{}
 		}
-		l.held[s] = true
+		l.held[s] = srv
 	}
 	l.mu.Unlock()
 	if closed {

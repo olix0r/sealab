@@ -207,7 +207,11 @@ func TestTheInstanceServesOnItsSocket(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	resp := servicetest.Post(t, sock, "/ab", "/main.anthropic/Messages", strings.NewReader(`{"model":"m"}`))
+	client := servicetest.Client(t, sock, servicetest.Delivery{Caller: "/ab", Name: "main.anthropic"})
+	resp, err := client.Post("http://sealab/Messages", "application/json", strings.NewReader(`{"model":"m"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != 200 || string(body) != `{"type":"message","content":[]}` {

@@ -39,7 +39,7 @@ type volume struct {
 	Mode   string `json:"mode"`
 }
 
-// volumeEntry is a volume in GET / and in Show.
+// volumeEntry is a volume in List of /sys/service and in Show.
 type volumeEntry struct {
 	Name   string `json:"name,omitempty" jsonschema:"The realm's name for the volume. Absent on the host."`
 	Path   string `json:"path,omitempty" jsonschema:"Where each task of the realm has the volume: /vol/NAME. Absent on the host."`

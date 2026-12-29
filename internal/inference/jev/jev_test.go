@@ -11,9 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/inferencetest"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
@@ -38,6 +41,35 @@ type instance struct {
 	socket string
 	svc    *inference.Service
 	got    chan seen
+	log    *logBuffer
+}
+
+// logBuffer keeps what the service logs.
+type logBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// call returns the line of the call, when the service has written it.
+func (l *logBuffer) call(t *testing.T) string {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		l.mu.Lock()
+		s := l.b.String()
+		l.mu.Unlock()
+		if strings.Contains(s, "msg=call") {
+			return s
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no line of a call: %s", s)
+		}
+	}
 }
 
 func start(t *testing.T, status int, header map[string]string, body string) *instance {
@@ -62,18 +94,19 @@ func start(t *testing.T, status int, header map[string]string, body string) *ins
 	if err := os.WriteFile(key, []byte(testKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	log := &logBuffer{}
 	s, err := inference.New(inference.Config{
 		Name:     "main.jev",
 		KeyFile:  key,
 		Provider: Provider(),
 		Upstream: srv.URL,
-		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:      slog.New(slog.NewTextHandler(log, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	return &instance{socket: servicetest.Listen(t, service.Handler(s.Services()...)), svc: s, got: got}
+	return &instance{socket: servicetest.Listen(t, service.Handler(s.Services()...)), svc: s, got: got, log: log}
 }
 
 // call sends a call to the endpoint as the Linker forwards one.
@@ -135,17 +168,9 @@ func TestAnAnswerIsCountedByItsModelAndItsTokens(t *testing.T) {
 	if string(b) != answer {
 		t.Fatalf("the answer is %q", b)
 	}
-	facts, err := service.ReadFacts(resp.Trailer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, f := range facts {
-		got = append(got, f.Key+"="+f.Value)
-	}
 	want := "gen_ai.response.model=jev-1.16.0,gen_ai.usage.input_tokens=120,gen_ai.usage.output_tokens=7"
-	if strings.Join(got, ",") != want {
-		t.Errorf("the facts are %q, want %q", got, want)
+	if got := inferencetest.Facts(in.log.call(t)); got != want || len(resp.Trailer) != 0 {
+		t.Errorf("the facts are %q with the trailer %v, want %q and none", got, resp.Trailer, want)
 	}
 }
 

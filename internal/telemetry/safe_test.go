@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -321,11 +320,11 @@ func TestTheCommandStopsWhileAReaderFollows(t *testing.T) {
 	go func() {
 		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, io.Discard)
 	}()
-	client := unixClient(readSocket)
+	client := servicetest.Client(t, readSocket, servicetest.Delivery{Caller: "/", Name: readName})
+	client.Timeout = 0
 	var resp *http.Response
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		req, _ := http.NewRequest("POST", "http://sealab/"+readName+"/Follow", strings.NewReader(`{}`))
-		req.Header.Set(service.ScopeHeader, "/")
+		req, _ := http.NewRequest("POST", "http://sealab/Follow", strings.NewReader(`{}`))
 		var err error
 		if resp, err = client.Do(req); err == nil {
 			break
@@ -351,12 +350,6 @@ func TestTheCommandStopsWhileAReaderFollows(t *testing.T) {
 	if _, err := io.ReadAll(resp.Body); err != nil {
 		t.Logf("the follow ended with %v", err)
 	}
-}
-
-func unixClient(socket string) *http.Client {
-	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	}}}
 }
 
 // The parts of one answer of Usage sum one state of the store: each part
@@ -528,13 +521,12 @@ func TestTheCommandStopsWhileAReaderOfFollowDoesNotRead(t *testing.T) {
 	go func() {
 		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, io.Discard)
 	}()
-	client := unixClient(socket)
+	client := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/ab/t1", Name: svcName})
 	// The exports are more than the buffers of a socket hold.
 	big := strings.Replace(traces, `"name":"`, `"name":"`+strings.Repeat("n", 200), 1)
 	sent := 0
 	for deadline := time.Now().Add(10 * time.Second); sent < 400; {
-		req, _ := http.NewRequest("POST", "http://sealab/"+svcName+"/Traces", strings.NewReader(strings.Replace(big, "nnnn", fmt.Sprintf("%04d", sent), 1)))
-		req.Header.Set(service.ScopeHeader, "/ab/t1")
+		req, _ := http.NewRequest("POST", "http://sealab/Traces", strings.NewReader(strings.Replace(big, "nnnn", fmt.Sprintf("%04d", sent), 1)))
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -551,13 +543,10 @@ func TestTheCommandStopsWhileAReaderOfFollowDoesNotRead(t *testing.T) {
 		}
 		sent++
 	}
-	conn, err := net.Dial("unix", readSocket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := servicetest.Delivered(t, readSocket, servicetest.Delivery{Caller: "/", Name: readName})
 	defer conn.Close()
 	body := `{"cursor":"0"}`
-	fmt.Fprintf(conn, "POST /%s/Follow HTTP/1.1\r\nHost: sealab\r\n%s: /\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", readName, service.ScopeHeader, len(body), body)
+	fmt.Fprintf(conn, "POST /Follow HTTP/1.1\r\nHost: sealab\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
 	// The reader reads the status line and no more, so the service fills
 	// the socket and waits in a write.
 	if line, err := bufio.NewReader(io.LimitReader(conn, 12)).ReadString(' '); err != nil || line != "HTTP/1.1 " {

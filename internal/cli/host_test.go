@@ -1,13 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 	"tangled.org/olix0r.net/sealab/internal/linker"
@@ -49,7 +50,7 @@ func newStandInRunner(t *testing.T, dir string) *standInRunner {
 			io.WriteString(w, `{}`)
 		}
 	})
-	serveFor(t, r.sock, h)
+	serveHTTP(t, r.sock, h)
 	return r
 }
 
@@ -64,7 +65,7 @@ func (r *standInRunner) requests() []string {
 type dirLinker struct {
 	services string
 	runner   *standInRunner
-	root     *httptest.Server
+	root     string
 }
 
 func newDirLinker(t *testing.T) *dirLinker {
@@ -91,8 +92,9 @@ func newDirLinker(t *testing.T) *dirLinker {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dl.root = httptest.NewServer(l.Root())
-	t.Cleanup(func() { dl.root.Close(); l.Close() })
+	dl.root = filepath.Join(dir, "root.sock")
+	stop := serveRoot(t, dl.root, l)
+	t.Cleanup(func() { stop(); l.Close() })
 	return dl
 }
 
@@ -110,9 +112,122 @@ func (dl *dirLinker) serve(t *testing.T, name, protocol string) func() {
 	}))
 }
 
-// serveFor serves h on a unix socket at path until the returned function or
-// the end of the test, and the socket goes with it.
+// serveRoot serves the root of l on a unix socket at path, as the command
+// linker does, until the returned function or the end of the test.
+func serveRoot(t *testing.T, path string, l *linker.Linker) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.ServeUnixWith(ctx, path, linker.NewServer(l.Root(), slog.New(slog.DiscardHandler)), l.Listener)
+	}()
+	var once sync.Once
+	stop := func() { once.Do(func() { cancel(); <-done }) }
+	t.Cleanup(stop)
+	waitForSocket(t, "unix", path)
+	return stop
+}
+
+// serveFor serves h as the server of a name on the socket at path, which takes
+// the deliveries of connect/v1, until the returned function or the end of the
+// test, and the socket goes with it. The name is that of the directory for the
+// socket of a service of the host, and else that of the file NAME.sock. h sees
+// the path of a call below /NAME.
 func serveFor(t *testing.T, path string, h http.Handler) func() {
+	t.Helper()
+	name := strings.TrimSuffix(filepath.Base(path), ".sock")
+	if filepath.Base(path) == host.SocketName {
+		name = filepath.Base(filepath.Dir(path))
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.ServeAt(ctx, path, name, linker.NewServer(h, slog.New(slog.DiscardHandler)))
+	}()
+	var once sync.Once
+	stop := func() { once.Do(func() { cancel(); <-done }) }
+	t.Cleanup(stop)
+	waitForSocket(t, "unixpacket", path)
+	// The Linker dials the socket of a task only with this mode.
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	return stop
+}
+
+// serveTree serves h on the socket of the served name at path, as the server of
+// each name below it too, which the package service refuses. h sees the path of
+// the name and of the endpoint.
+func serveTree(t *testing.T, path string, h http.Handler) {
+	t.Helper()
+	ln, err := listenTether(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Linker dials the socket of a task only with this mode.
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done); ln.Close() })
+	name := "/" + strings.TrimSuffix(filepath.Base(path), ".sock")
+	go func() {
+		for {
+			d, err := ln.AcceptUnix()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer d.Close()
+				conn, record, err := readConnect(d)
+				if err != nil {
+					return
+				}
+				// ACCEPT for h2c, with no task, and then SWITCHED.
+				if _, err := d.Write([]byte{2, 1, 0, 0}); err != nil {
+					conn.Close()
+					return
+				}
+				if n, err := d.Read(make([]byte, 16)); err != nil || n != 1 {
+					conn.Close()
+					return
+				}
+				srv := linker.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					r = r.Clone(r.Context())
+					r.URL.Path, r.URL.RawPath = name+record.rest+strings.TrimSuffix(r.URL.Path, "/"), ""
+					h.ServeHTTP(w, r)
+				}), slog.New(slog.DiscardHandler))
+				l := &oneConn{conn: &earlyConn{Conn: conn, r: io.MultiReader(bytes.NewReader(record.early), conn)}, done: done}
+				srv.Serve(l)
+			}()
+		}
+	}()
+}
+
+// oneConn is a listener that accepts conn once, and then waits for done.
+type oneConn struct {
+	conn net.Conn
+	done chan struct{}
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	if c := l.conn; c != nil {
+		l.conn = nil
+		return c, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+
+func (l *oneConn) Close() error   { return nil }
+func (l *oneConn) Addr() net.Addr { return &net.UnixAddr{} }
+
+// serveHTTP serves h over HTTP on a unix socket at path until the returned
+// function or the end of the test, as the Runner's socket is served.
+func serveHTTP(t *testing.T, path string, h http.Handler) func() {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -123,16 +238,27 @@ func serveFor(t *testing.T, path string, h http.Handler) func() {
 	var once sync.Once
 	stop := func() { once.Do(func() { cancel(); <-done }) }
 	t.Cleanup(stop)
-	for i := 0; i < 200; i++ {
-		// The file is there before the socket listens, so its presence is not enough.
-		if c, err := net.Dial("unix", path); err == nil {
+	waitForSocket(t, "unix", path)
+	return stop
+}
+
+// passTo is the handler that passes each call on to the realm of socket.
+func passTo(socket string) http.Handler {
+	return connectclient.Forward(connectclient.From(context.Background(), socket))
+}
+
+// waitForSocket waits for the socket at path to listen. The file is there
+// before the socket listens, so its presence is not enough.
+func waitForSocket(t *testing.T, network, path string) {
+	t.Helper()
+	for range 200 {
+		if c, err := net.Dial(network, path); err == nil {
 			c.Close()
-			return stop
+			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("no socket at %s", path)
-	return stop
 }
 
 type listing struct {
@@ -143,9 +269,14 @@ type listing struct {
 	} `json:"services"`
 }
 
+// client calls at the root of the Linker.
+func (dl *dirLinker) client(t *testing.T) *http.Client {
+	return &http.Client{Transport: connectclient.From(t.Context(), dl.root)}
+}
+
 func (dl *dirLinker) list(t *testing.T) listing {
 	t.Helper()
-	resp, err := http.Get(dl.root.URL + "/")
+	resp, err := dl.client(t).Get("http://sealab/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +298,7 @@ func (l listing) names() []string {
 
 func (dl *dirLinker) post(t *testing.T, path string) int {
 	t.Helper()
-	resp, err := http.Post(dl.root.URL+path, "application/json", strings.NewReader(`{"id":"abcdefgh"}`))
+	resp, err := dl.client(t).Post("http://sealab"+path, "application/json", strings.NewReader(`{"id":"abcdefgh"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

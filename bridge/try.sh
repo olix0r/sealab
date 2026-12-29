@@ -45,8 +45,7 @@ call() {
 
 remove
 
-# The host apple: a daemon serves cider, and the realm us of the peer holds it
-# under the name that the bridge has on the other host. The daemon runs in a
+# The host apple: a daemon serves cider, and the realm us of the peer holds it. The daemon runs in a
 # realm with no tether: an "in" rule gives its port to one task.
 step sealab realm new try-apple --image base --tether /bridge="$IN" --volume "$src":bridge >/dev/null
 step sealab realm new try-apple/cider --image base >/dev/null
@@ -56,7 +55,7 @@ def press(body):
     return {"cider": "pressed %d apples" % body.get("apples", 0), "caller": sealab.caller()}
 sealab.serve("cider", "presses apples", {"Press": sealab.Endpoint(press, "press apples")})' >/dev/null
 step sealab realm bind try-apple --bind /cider=./cider/cider >/dev/null
-step sealab realm new try-apple/us --bind /apple/cider=/cider --image base --tether /bridge --volume bridge:bridge >/dev/null
+step sealab realm new try-apple/us --bind /cider=/cider --image base --tether /bridge --volume bridge:bridge >/dev/null
 key_apple=$(step sealab task run --realm try-apple/us base -- $bridge key --key /vol/bridge/apple.key)
 
 # The host us: the realm peers holds the bridge, and the host binds it.
@@ -70,7 +69,7 @@ host=$(step sealab task run --realm try-us/peers base -- python3 -c 'import sock
 step sealab daemon new bridge --realm try-apple/us base -- \
   $bridge --key /vol/bridge/apple.key --peer "$key_us" --connect /run/sealab/sealab.sock --port "$PORT" >/dev/null
 step sealab daemon new apple --realm try-us/peers --serve apple --local base -- \
-  $bridge --key /vol/bridge/us.key --peer "$key_apple" --listen /run/sealab/serve/apple.sock --peer-addr "$host:$PORT" >/dev/null
+  $bridge --key /vol/bridge/us.key --peer "$key_apple" --serve /run/sealab/serve/apple.sock --peer-addr "$host:$PORT" >/dev/null
 step sealab realm bind try-us --bind /peers=./peers >/dev/null
 
 call /peers/apple/cider/Press '{"apples": 3}' || fail "the call of /peers/apple/cider/Press: $out"
@@ -78,10 +77,11 @@ echo "$out"
 case $out in *'pressed 3 apples'*) ;; *) fail "the answer of /peers/apple/cider/Press: $out" ;; esac
 
 # apple lends cider alone: the Linker of apple refuses any other path of the peer.
-out=$(sealab task run --realm try-us base -- curl -sS --unix-socket /run/sealab/sealab.sock \
-  -d '{}' -w ' [http %{http_code}]' http://sealab/peers/apple/sys/task/List 2>&1) || true
+if out=$(sealab task run --realm try-us base -- sealab service call /peers/apple/sys/task/List '{}' 2>&1); then
+  fail "a name that apple does not lend answers: $out"
+fi
 echo "/peers/apple/sys/task/List: $out"
-case $out in *not_found*'[http 404]') ;; *) fail "a name that apple does not lend is not refused: $out" ;; esac
+case $out in *not_found*) ;; *) fail "a name that apple does not lend is not refused: $out" ;; esac
 
 # An outage: with the far bridge stopped the path answers unavailable, and
 # it works again after the start.

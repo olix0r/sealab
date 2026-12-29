@@ -388,9 +388,7 @@ type StartInput struct {
 	Tethers      []string          `json:"tethers,omitempty" jsonschema:"The rules of the task's tethers, one in each text: at most 64, each as CheckTethers takes it. The task then has a network that is closed by default and reaches what the tethers lead to, and nothing else. With tethers, network must be absent. When the host has no sealab-tether, a start with tethers is refused and starts nothing. An absent or empty list is no rule."`
 	TetherFor    string            `json:"tether_for,omitempty" jsonschema:"What the task serves, for a reader of a process list on the host: such as the task's realm and its label. The Runner gives the task's sealab-tether at most 128 bytes of it, each that is no printable ASCII as \"?\", and decides nothing by it. When absent, the process list names no realm and no task."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
-	Caller       string            `json:"caller,omitempty" jsonschema:"The path on the host of a unix stream socket that already listens, at which the caller of the task takes its streams: an absolute, clean path of at most 107 bytes. The task's sealab-tether connects to it before the task runs, and a connection that fails fails the start. With handed, it is instead a seqpacket socket: see handed. It sends what the task writes to standard output and to standard error, and gives the task the bytes that it receives as standard input. When the connection ends before the task, the task gets SIGTERM. The output is kept as for any task. When absent, no one is attached to the task."`
-	Handed       bool              `json:"handed,omitempty" jsonschema:"When true, caller is a unix seqpacket socket at which the Linker hands the task's sealab-tether the connection of the caller, before the task runs: the tether takes it there, and also sends the task's status on that connection. handed comes with caller. When absent or false, caller is a stream socket to which the tether connects."`
-	Listen       bool              `json:"listen,omitempty" jsonschema:"When true, the Runner binds the task's socket before the unit starts, and gives the unit the listening socket. The socket is a unix seqpacket socket, task.sock in the realm directory of the task, with mode 0600. The task's sealab-tether gets it as descriptor 3, which the variable SEALAB_TETHER_LISTEN states, and binds nothing: it takes the delivery of the task's connection there, as sealab.olix0r.net/connect/v1 has it. The task is then attached. listen does not come with caller."`
+	Listen       bool              `json:"listen,omitempty" jsonschema:"When true, the Runner binds the task's socket before the unit starts, and gives the unit the listening socket. The socket is a unix seqpacket socket, task.sock in the realm directory of the task, with mode 0600. The task's sealab-tether gets it as the descriptor that the variable SEALAB_TETHER_SERVE states, and binds nothing: it takes the delivery of the task's connection there, as sealab.olix0r.net/connect/v1 has it. The task is then attached: what it writes also goes to that connection, which gives it its standard input, and it gets SIGTERM when the connection ends. When absent, no one is attached to the task."`
 }
 
 // MakeInput is the body of Make. It has the members of a realm and no other:
@@ -1112,16 +1110,6 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	if err != nil {
 		return startOutput{}, err
 	}
-	// The path of a unix socket holds at most 107 bytes.
-	if in.Caller != "" && (len(in.Caller) > maxSocketPath || !cleanPath(in.Caller)) {
-		return startOutput{}, service.Errorf(service.InvalidArgument, "%q is no path of a caller's socket: an absolute, clean path of at most %d bytes", in.Caller, maxSocketPath)
-	}
-	if in.Listen && in.Caller != "" {
-		return startOutput{}, service.Errorf(service.InvalidArgument, "listen does not come with caller")
-	}
-	if in.Handed && in.Caller == "" {
-		return startOutput{}, service.Errorf(service.InvalidArgument, "handed comes with caller, the socket at which the Linker hands over the caller's connection")
-	}
 	// The pidfile of the task's monitor is beside the file of its standard
 	// output; see seat.go.
 	path, ok := r.outputs().path(in.ID)
@@ -1170,8 +1158,6 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	argv = slices.Insert(argv, slices.Index(argv, "--"), mounts...)
 	partsOf := seatPartsScript
 	if in.Listen {
-		// podman passes descriptor 3 on to its monitor, sealab-tether.
-		argv = slices.Insert(argv, slices.Index(argv, "--"), "--preserve-fds=1")
 		partsOf = seatListenPartsScript
 	}
 	if len(parts) > 0 {

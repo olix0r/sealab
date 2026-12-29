@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/inferencetest"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
@@ -240,19 +241,11 @@ func TestADecideCallStatesNoFactAndAMessagesCallStatesItsCount(t *testing.T) {
 		resp := servicetest.Post(t, sock, "/ab/cd", "/main.llama/"+c.endpoint, strings.NewReader(`{}`))
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		facts, err := service.ReadFacts(resp.Trailer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		for _, f := range facts {
-			got = append(got, f.Key+"="+f.Value)
-		}
-		if strings.Join(got, ",") != c.facts {
-			t.Errorf("%s of %s: the facts are %q, want %q", c.endpoint, c.answer, got, c.facts)
-		}
 		// The line comes at the end of the call, and can follow the answer.
 		line := log.wait()
+		if got := inferencetest.Facts(line); got != c.facts || len(resp.Trailer) != 0 {
+			t.Errorf("%s of %s: the facts are %q with the trailer %v, want %q and none", c.endpoint, c.answer, got, resp.Trailer, c.facts)
+		}
 		for _, want := range []string{"msg=call ", "realm=/ab/cd ", "status=200 "} {
 			if !strings.Contains(line, want) {
 				t.Errorf("%s: the line lacks %q: %s", c.endpoint, want, line)
@@ -368,27 +361,22 @@ func TestAStreamWhoseDeltaStatesTheOutputAloneGivesTheOutputAndNoCacheWrite(t *t
 		`data: {"type":"message_start","message":{"model":"llama-test","usage":{"input_tokens":20,"cache_read_input_tokens":4,"output_tokens":0}}}` + "\n\n" +
 		"event: message_delta\n" +
 		`data: {"type":"message_delta","delta":{},"usage":{"output_tokens":9}}` + "\n\n"
+	var log lines
 	s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The service asks for a close after the answer, so an answer before the
 		// whole body can break the write of the rest of it.
 		io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, stream)
-	}))
+	}), func(c *inference.Config) {
+		c.Log = slog.New(slog.NewTextHandler(&log, nil))
+	})
 	sock := servicetest.Listen(t, service.Handler(s.Services()...))
 	resp := servicetest.Post(t, sock, "/ab/cd", "/main.llama/Messages", strings.NewReader(`{"stream":true}`))
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	facts, err := service.ReadFacts(resp.Trailer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, f := range facts {
-		got = append(got, f.Key+"="+f.Value)
-	}
 	want := "gen_ai.response.model=llama-test,gen_ai.usage.input_tokens=24,gen_ai.usage.cache_read.input_tokens=4,gen_ai.usage.output_tokens=9"
-	if string(b) != stream || strings.Join(got, ",") != want {
-		t.Errorf("the body is %q and the facts %q, want %q", b, got, want)
+	if got := inferencetest.Facts(log.wait()); string(b) != stream || got != want || len(resp.Trailer) != 0 {
+		t.Errorf("the body is %q and the facts %q with the trailer %v, want %q", b, got, resp.Trailer, want)
 	}
 }

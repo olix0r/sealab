@@ -35,10 +35,9 @@ With a network, `up` and the four processes of `up` run below it.
 podman --conmon /path/to/sealab-tether run --detach --cgroups=split --sdnotify=ignore --log-driver=passthrough --conmon-pidfile FILE …
 ```
 
-`sealab-tether --version` prints three lines, `conmon version 2.1.13`, `caller: SEALAB_TETHER_CALLER` and `handed: SEALAB_TETHER_LINKER`.
+`sealab-tether --version` prints two lines, `conmon version 2.1.13` and `serve: SEALAB_TETHER_SERVE`.
 It is believed that podman asks its monitor for its version, takes no monitor without the first line, and reads no further.
-`sealab host install` asks for the second line: a `conmon` does not print it, and neither does a `sealab-tether` that carries no attached task.
-It asks for the third line too: a `sealab-tether` that takes no handed caller does not print it.
+`sealab host install` asks for the second line: a `conmon` does not print it, and neither does a `sealab-tether` that serves no connection of an attached task.
 podman starts `sealab-tether --api-version 1 -c ID -r RUNTIME -b BUNDLE -p CONTAINER_PIDFILE --exit-dir DIR --conmon-pidfile FILE …`, with two pipes whose numbers are in `_OCI_STARTPIPE` and `_OCI_SYNCPIPE`.
 `sealab-tether` takes the seat when its first word is `--api-version`.
 It knows which options of `conmon` 2.1.13 take a value, each also as `--name=VALUE`.
@@ -57,18 +56,15 @@ The caller says the rest in variables, which podman passes on to the tether and 
 | `SEALAB_TETHER_ALLOW` | what `up --allow` takes |
 | `SEALAB_TETHER_AT` | the file of the network |
 | `SEALAB_TETHER_FACTS`, `SEALAB_TETHER_FACTS_KEEP` | the file of the facts and its bound, with the rules of the file of standard error |
-| `SEALAB_TETHER_CALLER` | the unix stream socket of the caller of an attached task, or the path of `SEALAB_TETHER_LINKER`: see "The caller of an attached task" |
-| `SEALAB_TETHER_LINKER` | the path of the socket where the Linker hands the tether the caller at its start |
-| `SEALAB_TETHER_SERVE` | the number of the listening `SOCK_SEQPACKET` socket of the task, which the tether inherits: see "A served connection" |
+| `SEALAB_TETHER_SERVE` | the number of the listening `SOCK_SEQPACKET` socket of the task, which the tether inherits: see "The connection of an attached task" |
 | `SEALAB_TETHER_TASK` | the id of a served task, 1 to 32 of `[a-z0-9]` |
 | `SEALAB_TETHER_FOR` | what the tether serves, for its rows in a process list: see "The processes" |
 
 The first three rows are needed.
 A bound is a whole number of bytes from 4096 to 1073741824.
 The variables of the network, from `SEALAB_TETHER_ALLOW` to `SEALAB_TETHER_FACTS_KEEP`, come all together, for a task with a network, or not at all.
-`SEALAB_TETHER_CALLER` comes for an attached task alone.
-`SEALAB_TETHER_LINKER` counts only when its path is that of `SEALAB_TETHER_CALLER`.
-`SEALAB_TETHER_SERVE` comes with `SEALAB_TETHER_TASK`, for an attached task, and the tether then ignores `SEALAB_TETHER_CALLER` and `SEALAB_TETHER_LINKER`.
+`SEALAB_TETHER_SERVE` comes with `SEALAB_TETHER_TASK`, for an attached task alone.
+A task with no `SEALAB_TETHER_SERVE` is not attached: its streams go to its files alone.
 Each file exists before the start: the tether makes none of them.
 The files of standard output and of the facts are empty.
 The file of standard error may hold bytes, and other writers append to it.
@@ -82,16 +78,14 @@ The start:
 1. The tether reads one byte from the start pipe.
 2. It forks. The first process exits 0. The second stays, in a new session, as a child subreaper, and holds back its signals.
 3. It writes its pid into the file of `--conmon-pidfile`.
-4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. For an attached task it connects to the socket of the caller.
-   When the path of `SEALAB_TETHER_CALLER` is that of `SEALAB_TETHER_LINKER`, the tether takes the caller's connection from the Linker at that path.
-   With `SEALAB_TETHER_SERVE`, it takes the client's connection from the delivery on that socket.
+4. It reads the variables, opens the files, and removes a `DIR/.ID` that an earlier end left in the directory of `--exit-dir`. With `SEALAB_TETHER_SERVE`, it takes the caller's connection from the delivery on that socket.
 5. With a network, it starts itself as `up --allow TEXT --facts /dev/stdout --at FILE`, with a pipe as standard output and its own standard error as standard error, and waits for the line `ready`. An `up` that ends, or closes its standard output, before that line fails the start.
 6. It runs `RUNTIME [--systemd-cgroup, with -s] RUNTIME-ARG… create --bundle BUNDLE --pid-file CONTAINER_PIDFILE ID` with its own standard input, and two pipes as standard output and standard error. An attached task gets a third pipe as standard input, and not that of the tether.
 7. It reads the task's pid from CONTAINER_PIDFILE. Then it sends `MAINPID=PID`, with its own pid, and `READY=1` in one datagram to the notify socket, and waits on a barrier, as `sd_notify_barrier` does, until systemd has taken that datagram.
 8. It writes `{"data": PID}`, with the task's pid, and a newline to the sync pipe. podman then starts the task.
 9. It confines itself. It starts no program after step 6.
 
-The wait for the Linker in step 4, or for its delivery, ends after 10 seconds, and the start then fails.
+The wait for the delivery in step 4 ends after 10 seconds, and the start then fails.
 No other step of the start has a bound of its own: the start timeout of the unit bounds them all.
 A step from 3 to 8 that fails ends the start: the tether says why in one line on its standard error, writes `{"data": -1, "message": TEXT}` to the sync pipe, and exits 1.
 TEXT is what that line says after `sealab: `.
@@ -106,7 +100,7 @@ When `up` ends before the task does, the tether says `sealab: the network of thi
 
 The end, when the task's first process has ended:
 
-1. The tether reads both pipes of the task to their ends, within 2 seconds. A wait for a full receiver of a caller does not count: see "The caller of an attached task".
+1. The tether reads both pipes of the task to their ends, within 2 seconds. A wait for a full receiver of a caller does not count: see "The connection of an attached task".
 2. With a network, it then sends SIGTERM to `up`, and reads the facts to their end, within 5 seconds.
 3. It frees the blocks of the file of standard error that are past its bound, since other writers append to it.
 4. It writes the status as decimal text into `DIR/ID` of `--exit-dir`, by a rename that replaces a file of that name, and exits with that status.
@@ -125,8 +119,7 @@ Landlock lets the tether write, make and remove files below the directory of `--
 The seccomp list also permits `openat` to make a file, and `renameat2`, both in that directory alone.
 It permits `kill` for SIGTERM to the task and to `up`, and for SIGKILL to the tether.
 For an attached task it also permits SIGKILL to the task.
-The connection to the caller is open before the confinement, and needs no right beside those.
-A served connection adds nothing to these walls.
+The caller's connection is open before the confinement, and needs no right beside those.
 The tether takes the delivery, and closes the delivery and the listening socket, before it confines itself.
 
 ### The files of the seat
@@ -136,36 +129,21 @@ The tether takes the delivery, and closes the delivery and the listening socket,
 - A write that fails, as on a full disk, drops its bytes. The tether says so once on its standard error with the error, and reads on. The file of standard output then takes no byte, and its size stays the count of the bytes that are written. So a reader finds no byte that the task did not print. The file of standard error tries again with the next bytes.
 - When a free of blocks fails, the tether says so once. It then appends nothing once the file holds 2 times the bound of data, and it tries the free again as the stream goes on.
 
-### The caller of an attached task
+### The connection of an attached task
 
-This part is about `SEALAB_TETHER_CALLER`.
-A served connection has the same frames and the same rules for the bytes, and "A served connection" gives the rest.
+With `SEALAB_TETHER_SERVE`, the tether is the server of the task's connection, as `sealab.olix0r.net/connect/v1` says.
+The caller is the client of that connection.
+The Runner binds the socket, listens on it and passes it: the tether binds nothing.
 
-With `SEALAB_TETHER_CALLER`, the tether sends each byte of both streams to the socket at that path, and gives the task the input that comes back.
-A connection that fails is a failed step of the start.
+1. The tether takes a delivery and reads its `CONNECT`, with the caller's connection as its one descriptor.
+2. It closes a delivery whose message is no `CONNECT`, and takes the next one.
+   It answers a `name` other than `task`, or a `rest` other than `/Run`, with `REFUSE` and `not_found`, and takes the next one.
+3. It answers with `ACCEPT`, for frames, with the id of `SEALAB_TETHER_TASK`.
+4. It waits for `SWITCHED`. A delivery that ends before it fails the start, and the caller's connection closes with no byte.
+5. It closes the delivery and the listening socket.
 
-When the path is that of `SEALAB_TETHER_LINKER`, the tether connects to no socket of a caller.
-The Linker hands it the connection on the connection of its start, with the bytes that the Linker has read from it, and the tether starts the runtime after it holds it.
-While no Linker listens at the path, and after one that goes before the end of the start, the tether tries to connect again, for 10 seconds in all.
-A start with no such connection fails.
-After the start the tether reads nothing from the Linker and says nothing to it, and the caller's connection goes on when the Linker goes.
-The connection from the Linker is a handed connection, and it differs in three points:
-
-- After both empty frames of a task that ran, the tether sends the frame of kind 3.
-- A failed start sends each frame that is queued, within 2 seconds, and then tells the Linker what the caller got: bytes of standard error, and each empty frame. The Linker writes the rest of the answer. A frame that does not go in that time tells the Linker nothing.
-- A SIGTERM to the tether is a stop, and the status says `stopped`.
-
-The connection of the start is of the type `SOCK_SEQPACKET`, and each of its records starts with one byte of kind.
-The version of these records is 1, a whole number of four bytes with the high byte first.
-
-| Kind | From | What follows the kind |
-|---|---|---|
-| 1 | the Linker | its version, as its first record |
-| 3 | the tether | nothing: it is at its start, and asks for the caller |
-| 6 | the Linker | at most 8 KiB of what the Linker has read from the caller, with the caller's connection as a descriptor |
-| 4 | the Linker | nothing: each descriptor of the start has come |
-| 6 | the tether | its version, to a Linker that said another one; the tether then leaves that Linker |
-| 7 | the tether | one byte of bits, for a start that failed: 1 for bytes of standard error, 2 for the empty frame of standard output, 4 for that of standard error |
+The wait for the delivery and for `SWITCHED` is 10 seconds in all.
+The tether sends each byte of both streams on the connection, and gives the task the input that comes back.
 
 The caller's connection carries frames, as `/sys/task/Run` does: one byte of kind, four bytes of length with the high byte first, and the payload.
 
@@ -173,10 +151,9 @@ The caller's connection carries frames, as `/sys/task/Run` does: one byte of kin
 |---|---|---|
 | 1 | the tether | bytes of standard output, at most 64 KiB; empty when this stream has ended |
 | 2 | the tether | bytes of standard error, at most 64 KiB; empty when this stream has ended |
-| 3 | the tether, on a handed connection | the JSON object `{"state":STATE,"exit_code":N}`: STATE is `stopped` after a SIGTERM to the tether, and else `exited` for N of 0 and `failed` for another N |
+| 3 | the tether | the JSON object `{"state":STATE,"exit_code":N}`: STATE is `stopped` after a SIGTERM to the tether, and else `exited` for N of 0 and `failed` for another N. After a failed start, `{"state":"failed"}` |
 | 0 | the caller | nothing to read: the tether skips the frame |
-| 3 | the tether, on a served connection | as on a handed one; after a failed start, `{"state":"failed"}` |
-| 4 | the tether, on a served connection | `{"code":"internal","message":TEXT}`, for a fault of the tether |
+| 4 | the tether | `{"code":"internal","message":TEXT}`, for a fault of the tether |
 | 5 | the caller | bytes of standard input, at most 1 MiB; empty at the end of the input |
 
 The bytes:
@@ -189,33 +166,13 @@ The bytes:
 
 The end:
 
-- The task's end: the tether sends what it has read and the two empty frames, and ends then. It waits for a full receiver with no bound.
-- A SIGTERM to the tether goes on to the task, and the tether goes on sending. From 2 seconds after the task's end it drops the connection, with what the receiver has not taken.
-- The connection can end before the task: the caller closes it or writes no more, a send fails, or a frame cannot be read, which is a kind other than 0 and 5 or a length above 1 MiB. The tether then drops the frames that it has not sent, and writes on into the two files. It is no fault. The tether sends SIGTERM to the task, once, and SIGKILL when the task still lives 10 seconds later, since process 1 of a task ignores a SIGTERM that it has no handler for. With that SIGTERM it writes the line `sealab: the call ended; the task is stopped` on its standard error, unless a SIGTERM to the tether asks for the stop too. The task's standard input stays open, unless the empty frame has come: an end of it would tell the task that its input is whole.
-- A failed start, and a fault, end the connection at any point of the frames. Both empty frames can come before that end: they say that both streams have ended, and not that the task started or ended well.
-
-### A served connection
-
-With `SEALAB_TETHER_SERVE`, the tether is the server of the task's connection, as `sealab.olix0r.net/connect/v1` says.
-The Runner binds the socket, listens on it and passes it: the tether binds nothing.
-
-1. The tether takes a delivery and reads its `CONNECT`, with the client's connection as its one descriptor.
-2. It closes a delivery whose message is no `CONNECT`, and takes the next one.
-   It answers a `name` other than `task`, or a `rest` other than `/Run`, with `REFUSE` and `not_found`, and takes the next one.
-3. It answers with `ACCEPT`, for frames, with the id of `SEALAB_TETHER_TASK`.
-4. It waits for `SWITCHED`. A delivery that ends before it fails the start, and the client's connection closes with no byte.
-5. It closes the delivery and the listening socket.
-
-The wait for the delivery and for `SWITCHED` is 10 seconds in all.
-The tether alone writes on this connection, so it differs from the caller's connection in these points:
-
-- After both empty frames of a task that ran, the tether sends the frame of kind 3.
-- A failed start sends what the pipes held. A client that got no byte of standard error then gets the end of the file of standard error, at most 64 KiB. The two empty frames and the status follow.
+- The task's end: the tether sends what it has read, the two empty frames and the frame of kind 3, and ends then. It waits for a full receiver with no bound.
+- A SIGTERM to the tether is a stop: it goes on to the task, the tether goes on sending, and the status says `stopped`. From 2 seconds after the task's end it drops the connection, with what the receiver has not taken.
+- The connection can end before the task: the caller leaves, as it closes the connection or its write side, a send fails, or a frame cannot be read, which is a kind other than 0 and 5 or a length above 1 MiB. The tether then drops the frames that it has not sent, and writes on into the two files. It is no fault. The tether sends SIGTERM to the task, once, and SIGKILL when the task still lives 10 seconds later, since process 1 of a task ignores a SIGTERM that it has no handler for. With that SIGTERM it writes the line `sealab: the call ended; the task is stopped` on its standard error, unless a SIGTERM to the tether asks for the stop too. The task's standard input stays open, unless the empty frame has come: an end of it would tell the task that its input is whole.
+- A failed start sends what the pipes held. A caller that got no byte of standard error then gets the end of the file of standard error, at most 64 KiB. The two empty frames and the status follow.
 - During a failed start, each wait for the receiver to take what the tether holds ends after 2 seconds, also when the receiver takes some bytes in that time. The tether then drops the connection, with no status, and the start fails as any other.
 - A fault of the tether while the task runs is a frame of kind 4, and then the tether kills itself. A receiver that is still behind after a wait of 2 seconds gets no such frame, and its connection ends as a cut.
-- A SIGTERM to the tether is a stop, and the status says `stopped`.
-
-A client that closes the connection, or its write side, leaves: the task gets SIGTERM, and SIGKILL 10 seconds later.
+- A failed start and a fault can end the connection at any point of the frames. Both empty frames can come before that end: they say that both streams have ended, and not that the task started or ended well.
 
 ## What `up` does
 

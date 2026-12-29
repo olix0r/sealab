@@ -12,11 +12,11 @@ A start that names a network of the realm has that network instead (`docs/refere
 The root of a task with a device other than `/dev/kvm` is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
-bin/sealab realm new team-work --bind /model/anthropic=/main.anthropic --bind /sys/task --memory 4G \
+bin/sealab realm new team-work --bind /model/anthropic=/main.anthropic --bind /sys/service --bind /sys/task --memory 4G \
     --image agent --image base
 bin/sealab task run --realm team-work agent -- claude 'the task'
 bin/sealab task run --detach --realm team-work --label probe base -- \
-  sh -c 'curl -s --unix-socket /run/sealab/sealab.sock http://sealab/'
+  sealab service list
 bin/sealab task wait --realm team-work probe
 bin/sealab realm remove team-work
 ```
@@ -167,8 +167,8 @@ The task stays after the command, as any task does, and `task output` reads what
 `task run` can return before the system holds the end of the task: `task show` can then still say `running`, and `task remove` can refuse the task.
 A script that reads the end or removes the task runs `sealab task wait` of it first.
 An interrupt and a closed standard output end the call, and the task ends with its call.
-The bytes of a call that passes no server pass no Linker, and a restart of the Linker ends neither the call nor the task (`host.md`, "An attached task").
-The bytes of a call that a server passes on, such as a bridge, pass each Linker on the way, and a restart of one of them ends the call with `unavailable`, and the task gets SIGTERM.
+The bytes of its connection pass no Linker, and a restart of the Linker ends neither the connection nor the task (`host.md`, "An attached task").
+The same holds through a bridge, whose own end or restart ends the connection, and the task gets SIGTERM.
 A restart of the Runner ends no call.
 
 `task run --detach` starts a task that outlives the command, and `task wait` by id waits for it:

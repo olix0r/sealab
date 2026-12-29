@@ -20,6 +20,7 @@ use tokio::{
 use crate::{
     Command,
     bridge::{Bridge, Config, Net, Refused},
+    connect_tests::{CALLER, connect_message, delivery, head, message, refusal, string, switch},
     key, parse, udp,
 };
 
@@ -53,9 +54,9 @@ fn pattern(mark: u8, i: usize) -> u8 {
     mark ^ (i as u8) ^ ((i >> 11) as u8)
 }
 
-/// A server on a unix socket. It reads a request to its end, and answers with
-/// the request and then ANSWER bytes of its mark's pattern, in pieces. It
-/// counts its connections.
+/// The Linker of a lending host, on a unix socket, that switches each ask. It
+/// reads a request to its end, and answers with the request and then ANSWER
+/// bytes of its mark's pattern, in pieces. It counts its connections.
 fn server(path: &Path, mark: u8) -> Arc<AtomicUsize> {
     let listener = UnixListener::bind(path).unwrap();
     let count = Arc::new(AtomicUsize::new(0));
@@ -65,6 +66,7 @@ fn server(path: &Path, mark: u8) -> Arc<AtomicUsize> {
             let (mut conn, _) = listener.accept().await.unwrap();
             seen.fetch_add(1, Ordering::SeqCst);
             tokio::spawn(async move {
+                take_ask(&mut conn).await;
                 let mut request = Vec::new();
                 conn.read_to_end(&mut request).await.unwrap();
                 conn.write_all(&request).await.unwrap();
@@ -78,22 +80,47 @@ fn server(path: &Path, mark: u8) -> Arc<AtomicUsize> {
     count
 }
 
-/// Sends the request to the socket, ends its direction, and reads the answer
-/// to its end. A bridge that ends the call before it has the request leaves
-/// the answer that it gave until then.
-async fn call(socket: &Path, request: &[u8]) -> Vec<u8> {
-    let mut conn = UnixStream::connect(socket).await.unwrap();
-    if conn.write_all(request).await.is_ok() {
-        let _ = conn.shutdown().await;
-    }
-    let mut answer = Vec::new();
-    let _ = conn.read_to_end(&mut answer).await;
-    answer
+/// Reads the head of an ask, and switches the connection.
+async fn take_ask(conn: &mut UnixStream) {
+    head(conn).await;
+    switch(conn, "Sealab-Wire: h2c\r\n").await;
+}
+
+/// Delivers a connection to the socket of --serve, sends the request on it,
+/// ends its direction, and reads the answer to its end. The error is the
+/// REFUSE of the delivery, or nothing for a delivery that ends with no answer.
+async fn call(socket: &Path, request: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let (delivery, client) = delivery(socket, &connect_message(CALLER, "/cider", b"")).await;
+    let (mut from, mut to) = client.into_split();
+    let send = async {
+        if to.write_all(request).await.is_ok() {
+            let _ = to.shutdown().await;
+        }
+    };
+    let receive = async {
+        let answer = message(&delivery).await;
+        if answer.first() != Some(&2) {
+            return Err(answer);
+        }
+        let _ = delivery.send(&[4]).await;
+        let mut answer = Vec::new();
+        let _ = from.read_to_end(&mut answer).await;
+        Ok(answer)
+    };
+    tokio::join!(send, receive).1
+}
+
+/// The REFUSE of a call with no link, up to the reason.
+fn no_link(refused: &[u8]) -> bool {
+    let mut code = vec![3];
+    string(&mut code, b"unavailable");
+    let message = refused.strip_prefix(&code[..]).and_then(|m| m.get(2..));
+    message.is_some_and(|m| m.starts_with(b"the bridge has no link to its peer: "))
 }
 
 /// Calls through the socket, and checks the whole answer of the server with the mark.
 async fn check(socket: &Path, request: &[u8], mark: u8) {
-    let answer = call(socket, request).await;
+    let answer = call(socket, request).await.expect("a refusal");
     assert_eq!(
         answer.len(),
         request.len() + ANSWER,
@@ -110,13 +137,12 @@ async fn check(socket: &Path, request: &[u8], mark: u8) {
     assert_eq!(wrong, None, "a byte of the answer differs");
 }
 
-/// One end: it listens on DIR/listen.sock, and connects to DIR/server.sock.
+/// One end: it serves DIR/serve.sock, and asks at DIR/server.sock.
 async fn end(dir: &Path, key: SecretKey, peer: &SecretKey, net: Net) -> Bridge {
     Bridge::start(Config {
         key,
         peer: peer.public(),
-        listen: Some(dir.join("listen.sock")),
-        serve: None,
+        serve: Some(dir.join("serve.sock")),
         connect: Some(dir.join("server.sock")),
         net,
     })
@@ -155,7 +181,7 @@ async fn a_call_and_a_streamed_answer_cross_both_ways() {
     let p = pair().await;
     let at_a = server(&p.dir_a.join("server.sock"), 0xa5);
     let at_b = server(&p.dir_b.join("server.sock"), 0x3c);
-    let (to_b, to_a) = (p.dir_a.join("listen.sock"), p.dir_b.join("listen.sock"));
+    let (to_b, to_a) = (p.dir_a.join("serve.sock"), p.dir_b.join("serve.sock"));
 
     check(&to_b, b"POST /one/Call HTTP/1.1\r\n\r\n{}", 0x3c).await;
     check(&to_a, b"POST /other/Call HTTP/1.1\r\n\r\n{}", 0xa5).await;
@@ -179,7 +205,7 @@ async fn a_call_and_a_streamed_answer_cross_both_ways() {
     );
 
     let mode = std::fs::metadata(&to_b).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o666, "the mode of the socket of --listen");
+    assert_eq!(mode, 0o666, "the mode of the socket of --serve");
     p.a.close().await;
     p.b.close().await;
 }
@@ -237,8 +263,9 @@ async fn a_third_key_aims_no_datagram_of_a_bridge() {
     p.b.close().await;
 }
 
-/// A server on a unix socket. It answers a call that starts with `s` at once,
-/// and no other call before it holds `calls` such calls at once.
+/// The Linker of a lending host that switches each ask. It answers a call that
+/// starts with `s` at once, and no other call before it holds `calls` such
+/// calls at once.
 fn holder(path: &Path, calls: usize) {
     let listener = UnixListener::bind(path).unwrap();
     let held = Arc::new(tokio::sync::watch::Sender::new(0));
@@ -247,6 +274,7 @@ fn holder(path: &Path, calls: usize) {
             let (mut conn, _) = listener.accept().await.unwrap();
             let held = held.clone();
             tokio::spawn(async move {
+                take_ask(&mut conn).await;
                 if conn.read_u8().await.unwrap() == b's' {
                     conn.write_all(b"short").await.unwrap();
                     return;
@@ -264,7 +292,7 @@ async fn the_link_carries_256_calls_at_once() {
     const CALLS: usize = 256;
     let p = pair().await;
     holder(&p.dir_b.join("server.sock"), CALLS);
-    let to_b = p.dir_a.join("listen.sock");
+    let to_b = p.dir_a.join("serve.sock");
     let calls = (0..CALLS).map(|_| {
         let to_b = to_b.clone();
         tokio::spawn(async move { call(&to_b, b"x").await })
@@ -275,7 +303,7 @@ async fn the_link_carries_256_calls_at_once() {
         let answer = answer
             .unwrap_or_else(|_| panic!("call {i} of {CALLS} at once got no answer in 20 s"))
             .unwrap();
-        assert_eq!(answer, b"held", "call {i}");
+        assert_eq!(answer, Ok(b"held".to_vec()), "call {i}");
     }
     p.a.close().await;
     p.b.close().await;
@@ -287,7 +315,7 @@ async fn a_call_gets_its_answer_while_fewer_than_256_calls_are_open() {
     const FIRST: usize = 250;
     let p = pair().await;
     holder(&p.dir_b.join("server.sock"), CALLS);
-    let to_b = p.dir_a.join("listen.sock");
+    let to_b = p.dir_a.join("serve.sock");
     let hold = || {
         let to_b = to_b.clone();
         tokio::spawn(async move { call(&to_b, b"x").await })
@@ -300,7 +328,7 @@ async fn a_call_gets_its_answer_while_fewer_than_256_calls_are_open() {
         let answer = answer.unwrap_or_else(|_| {
             panic!("short call {i} got no answer in 8 s beside {FIRST} open calls")
         });
-        assert_eq!(answer, b"short", "short call {i}");
+        assert_eq!(answer, Ok(b"short".to_vec()), "short call {i}");
     }
     // After them, the link still takes open calls up to 256.
     held.extend((FIRST..CALLS).map(|_| hold()));
@@ -309,10 +337,32 @@ async fn a_call_gets_its_answer_while_fewer_than_256_calls_are_open() {
         let answer = answer
             .unwrap_or_else(|_| panic!("call {i} of {CALLS} at once got no answer in 20 s"))
             .unwrap();
-        assert_eq!(answer, b"held", "call {i}");
+        assert_eq!(answer, Ok(b"held".to_vec()), "call {i}");
     }
     p.a.close().await;
     p.b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_of_the_peer_that_starts_with_no_byte_1_is_reset() {
+    let dir_b = dir();
+    let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
+    let b = end(&dir_b, key_b, &key_a, net(0, None)).await;
+    let at_b = server(&dir_b.join("server.sock"), 0x3c);
+    let a = stock(key_a, None).await;
+    let link = a.connect(addr_of(&b), b"sealab-bridge/0").await.unwrap();
+    // A request of HTTP, another byte, and a stream that ends with no byte.
+    for bytes in [&b"POST /one/Call HTTP/1.1\r\n\r\n{}"[..], b"\x02", b""] {
+        let (mut send, mut recv) = link.open_bi().await.unwrap();
+        let _ = send.write_all(bytes).await;
+        let _ = send.finish();
+        let got = tokio::time::timeout(Duration::from_secs(10), recv.read_to_end(1 << 20)).await;
+        let got = got.expect("the stream stayed open for 10 s");
+        assert!(got.is_err(), "{bytes:?} got {got:?}");
+    }
+    assert_eq!(at_b.load(Ordering::SeqCst), 0, "a stream reached a socket");
+    a.close().await;
+    b.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -325,11 +375,15 @@ async fn a_third_key_reaches_no_socket() {
     for bridge in [&p.a, &p.b] {
         let addr = addr_of(bridge);
         // The handshake can end before the bridge closes the connection, so
-        // the dial may succeed. The stream then carries a request, and must
-        // get nothing back.
+        // the dial may succeed. The stream then carries a connection as the
+        // peer sends it, and must get nothing back.
         if let Ok(conn) = third.connect(addr, b"sealab-bridge/0").await {
             if let Ok((mut send, mut recv)) = conn.open_bi().await {
-                let _ = send.write_all(b"POST /one/Call HTTP/1.1\r\n\r\n{}").await;
+                let mut connection = vec![1];
+                for field in ["/cider", CALLER, "", ""] {
+                    string(&mut connection, field.as_bytes());
+                }
+                let _ = send.write_all(&connection).await;
                 let _ = send.finish();
                 let got = recv.read_to_end(1 << 20).await;
                 assert!(got.is_err(), "the third key read {got:?}");
@@ -347,7 +401,7 @@ async fn a_third_key_reaches_no_socket() {
     );
 
     // The link of the two peers stands, and carries a call.
-    check(&p.dir_a.join("listen.sock"), b"after", 0x3c).await;
+    check(&p.dir_a.join("serve.sock"), b"after", 0x3c).await;
     assert_eq!(
         (at_a.load(Ordering::SeqCst), at_b.load(Ordering::SeqCst)),
         (0, 1)
@@ -362,7 +416,7 @@ async fn an_older_link_carries_the_calls_after_a_newer_link_ends() {
     let dir_b = dir();
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
     let b = end(&dir_b, key_b, &key_a, net(0, None)).await;
-    let to_a = dir_b.join("listen.sock");
+    let to_a = dir_b.join("serve.sock");
     // The peer holds two connections at once, as two ends that dial each
     // other do. Each answers a call with its own name.
     let a = stock(key_a, None).await;
@@ -373,40 +427,41 @@ async fn an_older_link_carries_the_calls_after_a_newer_link_ends() {
         tokio::spawn(async move {
             while let Ok((mut send, mut recv)) = serve.accept_bi().await {
                 let _ = recv.read_to_end(1 << 20).await;
+                // ACCEPT h2c with no task, and then the name.
+                let _ = send.write_all(&[2, 1, 0, 0]).await;
                 let _ = send.write_all(name.as_bytes()).await;
                 let _ = send.finish();
             }
         });
         // The bridge makes the connection its link a moment after the dial returns.
-        let mut answer = Vec::new();
+        let mut answer = Ok(Vec::new());
         for _ in 0..100 {
             answer = call(&to_a, b"x").await;
-            if answer == name.as_bytes() {
+            if answer == Ok(name.into()) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert_eq!(
-            String::from_utf8_lossy(&answer),
-            name,
-            "the link of the bridge"
-        );
+        assert_eq!(answer, Ok(name.into()), "the link of the bridge");
         links.push(conn);
     }
 
     links[1].close(0u32.into(), b"");
     // A call that the bridge sends into the newer link before the close
-    // reaches it ends with no answer. No call gets a 503.
+    // reaches it ends with no answer. No call finds no link.
     let mut answers = 0;
     for _ in 0..100 {
-        let answer = call(&to_a, b"x").await;
-        if !answer.is_empty() {
-            assert_eq!(
-                String::from_utf8_lossy(&answer),
-                "older",
-                "a call while the older link is open"
-            );
-            answers += 1;
+        match call(&to_a, b"x").await {
+            Ok(answer) if !answer.is_empty() => {
+                assert_eq!(
+                    String::from_utf8_lossy(&answer),
+                    "older",
+                    "a call while the older link is open"
+                );
+                answers += 1;
+            }
+            Ok(_) => {}
+            Err(refused) => assert!(!no_link(&refused), "a call found no link: {refused:?}"),
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -416,7 +471,7 @@ async fn an_older_link_carries_the_calls_after_a_newer_link_ends() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_call_gets_503_while_the_far_end_is_gone_and_the_next_call_returns() {
+async fn a_call_is_refused_while_the_far_end_is_gone_and_the_next_call_returns() {
     let (dir_a, dir_b) = (dir(), dir());
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
     let b = end(&dir_b, key_b.clone(), &key_a, net(0, None)).await;
@@ -429,34 +484,22 @@ async fn a_call_gets_503_while_the_far_end_is_gone_and_the_next_call_returns() {
         .await
         .expect("no link in 20 s");
     server(&dir_b.join("server.sock"), 0x3c);
-    let to_b = dir_a.join("listen.sock");
+    let to_b = dir_a.join("serve.sock");
     check(&to_b, b"before", 0x3c).await;
 
     b.close().await;
-    // The close reaches a at once; until it does, a call ends with no answer.
-    let request = b"POST /one/Call HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}";
-    let mut answer = String::new();
+    // The close reaches a at once; until it does, a call ends in another way.
+    let mut answer = Ok(Vec::new());
     for _ in 0..100 {
-        answer = String::from_utf8(call(&to_b, request).await).unwrap();
-        if !answer.is_empty() {
+        answer = call(&to_b, b"gone").await;
+        if answer.as_ref().is_err_and(|refused| no_link(refused)) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let (head, body) = answer.split_once("\r\n\r\n").expect("no answer of HTTP");
-    assert!(head.starts_with("HTTP/1.1 503 "), "the head: {head}");
     assert!(
-        head.contains("\r\nContent-Type: application/json"),
-        "the head: {head}"
-    );
-    assert!(
-        head.contains(&format!("\r\nContent-Length: {}", body.len())),
-        "the head: {head}"
-    );
-    let start = "{\"code\":\"unavailable\",\"message\":\"the bridge has no link to its peer: ";
-    assert!(
-        body.starts_with(start) && body.ends_with("\"}\n"),
-        "the body: {body}"
+        answer.as_ref().is_err_and(|refused| no_link(refused)),
+        "{answer:?}"
     );
 
     // The far end comes back, over the socket file that its last start
@@ -565,7 +608,7 @@ pub(crate) fn run(args: &[&str]) -> Result<Command, crate::Error> {
 async fn the_default_names_no_third_party() {
     let peer = SecretKey::generate().public();
     let (peer_text, peer_addr) = (peer.to_string(), SocketAddr::new(LOOPBACK, 47842));
-    let most = ["--key", "k", "--peer", &peer_text, "--listen", "s"];
+    let most = ["--key", "k", "--peer", &peer_text, "--serve", "s"];
     let Command::Run { net, .. } =
         run(&[&most[..], &["--peer-addr", "127.0.0.1:47842"]].concat()).unwrap()
     else {
@@ -599,8 +642,7 @@ async fn the_default_names_no_third_party() {
     let bridge = Bridge::start(Config {
         key: SecretKey::generate(),
         peer,
-        listen: Some(dir().join("listen.sock")),
-        serve: None,
+        serve: Some(dir().join("serve.sock")),
         connect: None,
         net: Net {
             addr: LOOPBACK,
@@ -697,8 +739,7 @@ async fn the_relay_and_the_lookup_service_reach_the_endpoint() {
         Bridge::start(Config {
             key: SecretKey::generate(),
             peer: SecretKey::generate().public(),
-            listen: Some(dir().join("listen.sock")),
-            serve: None,
+            serve: Some(dir().join("serve.sock")),
             connect: None,
             net,
         })
@@ -800,13 +841,13 @@ async fn a_link_of_two_ends_that_name_a_relay_goes_direct_to_the_address_of_the_
     server(&dir_b.join("server.sock"), 0x3c);
     server(&dir_a.join("server.sock"), 0xa5);
     check(
-        &dir_a.join("listen.sock"),
+        &dir_a.join("serve.sock"),
         b"POST /one/Call HTTP/1.1\r\n\r\n{}",
         0x3c,
     )
     .await;
     check(
-        &dir_b.join("listen.sock"),
+        &dir_b.join("serve.sock"),
         b"POST /other/Call HTTP/1.1\r\n\r\n{}",
         0xa5,
     )
@@ -861,7 +902,7 @@ async fn a_far_end_that_dies_with_no_close_ends_the_link_after_the_idle_timeout(
         .await
         .expect("no link in 20 s");
     holder(&dir_b.join("server.sock"), usize::MAX);
-    let to_b = dir_a.join("listen.sock");
+    let to_b = dir_a.join("serve.sock");
 
     let in_flight = tokio::spawn({
         let to_b = to_b.clone();
@@ -878,7 +919,7 @@ async fn a_far_end_that_dies_with_no_close_ends_the_link_after_the_idle_timeout(
     let answer = answer
         .expect("the call in flight did not end in 15 s")
         .unwrap();
-    assert_eq!(answer, b"", "the call in flight got an answer");
+    assert_eq!(answer, Ok(Vec::new()), "the call in flight got an answer");
     // The peer was heard at most 1 s before the cut, which is the keep-alive.
     let after = start.elapsed();
     assert!(
@@ -886,9 +927,9 @@ async fn a_far_end_that_dies_with_no_close_ends_the_link_after_the_idle_timeout(
         "the link ended after {after:?}"
     );
 
-    let answer = String::from_utf8(call(&to_b, b"y").await).unwrap();
+    let answer = call(&to_b, b"y").await;
     assert!(
-        answer.starts_with("HTTP/1.1 503 "),
+        answer.as_ref().is_err_and(|refused| no_link(refused)),
         "the next call: {answer:?}"
     );
     a.close().await;
@@ -924,13 +965,13 @@ async fn two_ends_that_dial_each_other_carry_calls_both_ways() {
     // after it cross as the calls before it.
     for _ in 0..3 {
         check(
-            &dir_a.join("listen.sock"),
+            &dir_a.join("serve.sock"),
             b"POST /one/Call HTTP/1.1\r\n\r\n{}",
             0x3c,
         )
         .await;
         check(
-            &dir_b.join("listen.sock"),
+            &dir_b.join("serve.sock"),
             b"POST /other/Call HTTP/1.1\r\n\r\n{}",
             0xa5,
         )
@@ -945,13 +986,12 @@ async fn two_ends_that_dial_each_other_carry_calls_both_ways() {
 async fn a_bridge_with_no_connect_gives_its_peer_no_call() {
     let (dir_a, dir_b) = (dir(), dir());
     let (key_a, key_b) = (SecretKey::generate(), SecretKey::generate());
-    // b listens, and names no socket for the calls of its peer. A server
+    // b serves, and names no socket for the calls of its peer. A server
     // stands where --connect of the other tests points.
     let b = Bridge::start(Config {
         key: key_b.clone(),
         peer: key_a.public(),
-        listen: Some(dir_b.join("listen.sock")),
-        serve: None,
+        serve: Some(dir_b.join("serve.sock")),
         connect: None,
         net: net(0, None),
     })
@@ -972,15 +1012,11 @@ async fn a_bridge_with_no_connect_gives_its_peer_no_call() {
     .await
     .expect("no link in 20 s");
 
-    // The link is up, so the answer is no 503: the stream ends with no byte.
+    // The link is up, so the refusal is that of the far bridge.
     for _ in 0..2 {
         assert_eq!(
-            call(
-                &dir_a.join("listen.sock"),
-                b"POST /one/Call HTTP/1.1\r\n\r\n{}"
-            )
-            .await,
-            b""
+            call(&dir_a.join("serve.sock"), b"x").await,
+            Err(refusal("unavailable", "the far bridge has no --connect"))
         );
     }
     assert_eq!(
@@ -989,7 +1025,7 @@ async fn a_bridge_with_no_connect_gives_its_peer_no_call() {
         "a call of the peer reached a socket"
     );
     // The other direction works: b calls what a connects.
-    check(&dir_b.join("listen.sock"), b"back", 0xa5).await;
+    check(&dir_b.join("serve.sock"), b"back", 0xa5).await;
     assert_eq!(at_a.load(Ordering::SeqCst), 1);
     a.close().await;
     b.close().await;
@@ -1046,16 +1082,16 @@ fn the_command_line_requires_the_key_the_peer_and_a_socket() {
         Ok(Command::Key { .. })
     ));
     for bad in [
-        &["--peer", &peer, "--listen", "s"][..],
-        &["--key", "k", "--listen", "s"],
+        &["--peer", &peer, "--serve", "s"][..],
+        &["--key", "k", "--serve", "s"],
         &["--key", "k", "--peer", &peer],
-        &["--key", "k", "--peer", "not-a-key", "--listen", "s"],
+        &["--key", "k", "--peer", "not-a-key", "--serve", "s"],
         &[
             "--key",
             "k",
             "--peer",
             &peer,
-            "--listen",
+            "--serve",
             "s",
             "--peer-addr",
             "example.com:1",
@@ -1065,12 +1101,15 @@ fn the_command_line_requires_the_key_the_peer_and_a_socket() {
             "k",
             "--peer",
             &peer,
-            "--listen",
+            "--serve",
             "s",
             "--peer-addr",
             "[::1]:1",
         ],
         &["key", "--key", "k", "--peer", &peer],
+        &[
+            "--key", "k", "--peer", &peer, "--serve", "s", "--listen", "s",
+        ],
     ] {
         assert!(run(bad).is_err(), "{bad:?} starts");
     }

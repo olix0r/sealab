@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // TestMain lets a test run the command in a process of its own, as the
@@ -48,17 +49,7 @@ func TestOptionsStarReachesTheRulesOnTheRealSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { cmd.Process.Signal(syscall.SIGTERM); cmd.Wait() }()
-	var conn net.Conn
-	for i := 0; ; i++ {
-		if conn, err = net.Dial("unix", sock); err == nil {
-			break
-		}
-		if i == 200 {
-			t.Fatalf("no socket after 4 seconds: %s", stderr.String())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	defer conn.Close()
+	conn := servicetest.Delivered(t, sock, servicetest.Delivery{Caller: "/ab", Name: "main.openai"})
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := conn.Write([]byte("OPTIONS * HTTP/1.1\r\nHost: sealab\r\n\r\n")); err != nil {
 		t.Fatal(err)
@@ -67,7 +58,7 @@ func TestOptionsStarReachesTheRulesOnTheRealSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(line, "HTTP/1.1 400 ") {
-		t.Fatalf("the status line is %q, want 400 from the rules", line)
+	if !strings.HasPrefix(line, "HTTP/1.1 404 ") {
+		t.Fatalf("the status line is %q, want 404 from the rules", line)
 	}
 }

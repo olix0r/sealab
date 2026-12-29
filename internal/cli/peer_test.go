@@ -4,8 +4,14 @@ package cli
 // through a server in the middle.
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,45 +19,86 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
 )
 
-// link is the server in the middle. It copies bytes between each connection to
-// its socket and one to the socket of a task of the far host, and reads no
-// HTTP, as a bridge does.
+// link is the server in the middle. It takes each delivery of its socket, asks
+// the far socket for the rest of the name, and copies the bytes of the two
+// connections both ways, as a bridge does.
 type link struct {
 	mu    sync.Mutex
-	ln    net.Listener
+	ln    *net.UnixListener
 	conns []net.Conn
 	gone  bool
 }
 
 func (l *link) serve(far string) {
 	for {
-		in, err := l.ln.Accept()
+		d, err := l.ln.AcceptUnix()
 		if err != nil {
 			return
 		}
-		out, err := net.Dial("unix", far)
-		if err != nil {
-			in.Close()
-			continue
-		}
-		l.mu.Lock()
-		if l.gone {
-			in.Close()
-			out.Close()
-		} else {
-			l.conns = append(l.conns, in, out)
-		}
-		l.mu.Unlock()
-		// Each direction ends on its own, as the two halves of a socket do.
-		for _, way := range [][2]net.Conn{{in, out}, {out, in}} {
-			go func() {
-				io.Copy(way[0], way[1])
-				way[0].(*net.UnixConn).CloseWrite()
-			}()
-		}
+		go l.take(d, far)
 	}
+}
+
+// keep holds conn until the cut, and closes it when the cut has been.
+func (l *link) keep(conn net.Conn) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.gone {
+		conn.Close()
+		return
+	}
+	l.conns = append(l.conns, conn)
+}
+
+// take passes the connection of the delivery d on to the far socket.
+func (l *link) take(d *net.UnixConn, far string) {
+	defer d.Close()
+	in, record, err := readConnect(d)
+	if err != nil {
+		return
+	}
+	l.keep(in)
+	out, err := net.Dial("unix", far)
+	if err != nil {
+		in.Close()
+		return
+	}
+	l.keep(out)
+	fmt.Fprintf(out, "GET %s HTTP/1.1\r\nHost: sealab\r\nConnection: Upgrade\r\nUpgrade: sealab-connect/1\r\nTraceparent: %s\r\n\r\n", "/"+record.name+record.rest, record.trace)
+	// Each direction ends on its own, as the two halves of a socket do. What
+	// the client sends goes before the answer: the start of a task is such.
+	copyHalf := func(to net.Conn, from io.Reader) {
+		io.Copy(to, from)
+		to.(*net.UnixConn).CloseWrite()
+	}
+	go copyHalf(out, io.MultiReader(bytes.NewReader(record.early), in))
+	br := bufio.NewReader(out)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		in.Close()
+		return
+	}
+	str := func(b []byte, v string) []byte {
+		return append(binary.BigEndian.AppendUint16(b, uint16(len(v))), v...)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		var e service.Error
+		json.NewDecoder(resp.Body).Decode(&e)
+		d.Write(str(str([]byte{3}, e.Code), e.Message))
+		in.Close()
+		return
+	}
+	wire := map[string]byte{"h2c": 1, "http/1.1": 2, "frames": 3}[resp.Header.Get("Sealab-Wire")]
+	d.Write(str([]byte{2, wire}, resp.Header.Get("Task-Id")))
+	if n, err := d.Read(make([]byte, 16)); err != nil || n != 1 {
+		in.Close()
+		return
+	}
+	go copyHalf(in, br)
 }
 
 // cut takes the server in the middle away.
@@ -77,7 +124,7 @@ func peered(t *testing.T) (near, far *testHost, me string, l *link) {
 	far.runner.plan["localhost/stays:dev"] = memPlan{out: "here\n", echo: true}
 	far.must(t, "realm", "bind", "--image", "echo=localhost/echo:dev", "--image", "stays=localhost/stays:dev")
 	far.must(t, "realm", "new", "us", "--bind", "/far/sys/realm=/sys/realm", "--bind", "/far/sys/task=/sys/task",
-		"--image", "runs", "--image", "echo", "--image", "stays", "--memory", "1G", "--processes", "100")
+		"--bind", "/sys/service", "--image", "runs", "--image", "echo", "--image", "stays", "--memory", "1G", "--processes", "100")
 	far.must(t, "realm", "new", "other", "--image", "echo")
 	socket := filepath.Join(far.realms, far.task(t, "us"), "sealab.sock")
 
@@ -90,7 +137,7 @@ func peered(t *testing.T) (near, far *testHost, me string, l *link) {
 	task := near.runner.started(t, daemon[1])
 	near.eventually(t, `state   running`, "daemon", "show", "far", "--realm", "peers")
 	path := filepath.Join(near.realms, task, "serve", "far.sock")
-	ln, err := net.Listen("unix", path)
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +148,7 @@ func peered(t *testing.T) (near, far *testHost, me string, l *link) {
 	go l.serve(socket)
 	t.Cleanup(l.cut)
 	near.must(t, "realm", "bind", "--bind", "/peers=./peers")
-	near.must(t, "realm", "new", "me", "--bind", "/sys/realm=/peers/far/sys/realm", "--bind", "/sys/task=/peers/far/sys/task", "--image", "runs")
+	near.must(t, "realm", "new", "me", "--bind", "/sys/service", "--bind", "/sys/realm=/peers/far/sys/realm", "--bind", "/sys/task=/peers/far/sys/task", "--image", "runs")
 	return near, far, near.task(t, "me"), l
 }
 
@@ -117,7 +164,7 @@ func TestTheCommandLineWorksThroughAServer(t *testing.T) {
 		}
 		return out
 	}
-	must("realm", "new", "sub", "--image", "echo", "--image", "stays", "--bind", "/sys/task=/far/sys/task")
+	must("realm", "new", "sub", "--bind", "/sys/service", "--image", "echo", "--image", "stays", "--bind", "/sys/task=/far/sys/task")
 	// The far host's --json says what the far realm gave.
 	wantContains := func(what, out string, parts ...string) {
 		t.Helper()
@@ -182,7 +229,8 @@ func TestAnAttachedTaskEndsWhenTheServerInTheMiddleGoes(t *testing.T) {
 			t.Errorf("task run: exit %d, stderr %q", code, f.errb.String())
 		}
 		t.Logf("task run: exit %d, stderr %q", code, f.errb.String())
-	case <-time.After(20 * time.Second):
+	// The command asks Show for startGrace, and no call reaches the far host.
+	case <-time.After(startGrace + 10*time.Second):
 		t.Fatal("task run did not end")
 	}
 	far.eventually(t, `.*us/sub .*stopped.*`, "task", "list", "--realm", "us/sub")

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -119,32 +118,59 @@ type fakeRunner struct {
 	// MakeVolume and RemoveVolume, and nothing changes.
 	makeVolumeErr   error
 	removeVolumeErr error
-	// pipes holds, by id, the connection that the stand-in for the tether
-	// made to the caller of an attached task: the test writes the tether's
-	// frames there, and closes it.
+	// dir is the directory of the realms, and pipes holds the connection that the
+	// stand-in for the tether of each attached task took, by the task's id.
+	dir   string
 	pipes map[string]net.Conn
-	// inputs holds what the stand-in for the tether read of the frames of
-	// input, by id.
-	inputs map[string]*fedInput
-	// noTether says that the stand-in for the tether does not connect.
-	noTether bool
 }
 
-// fedInput is the input that a stand-in for the tether reads for a task.
-type fedInput struct {
-	mu   sync.Mutex
-	data []byte
-	// frames holds the payload of each frame of input, the empty one last.
-	frames []string
-	// err is how the input ended: io.EOF for the empty frame.
-	err  error
-	done chan struct{}
+// tether binds the socket of the attached task id, as the Runner does, unless a
+// test bound it, and takes one delivery there, as sealab-tether does. A test gets the
+// connection of the caller with pipe.
+func (f *fakeRunner) tether(id string) {
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: filepath.Join(dir, id, runner.TaskSocket), Net: "unixpacket"})
+	if err != nil {
+		return
+	}
+	go func() {
+		defer ln.Close()
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		d, err := takeDelivery(conn)
+		if err != nil {
+			return
+		}
+		conn.Write(append([]byte{2, 3, 0, byte(len(id))}, id...))
+		if n, err := conn.Read(make([]byte, 8)); err != nil || n != 1 {
+			d.client.Close()
+			return
+		}
+		f.mu.Lock()
+		if f.pipes == nil {
+			f.pipes = map[string]net.Conn{}
+		}
+		f.pipes[id] = d.client
+		f.mu.Unlock()
+	}()
 }
 
-func (in *fedInput) bytes() []byte {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-	return append([]byte(nil), in.data...)
+// pipe returns the connection that the stand-in for the tether of the task id took.
+func (f *fakeRunner) pipe(t *testing.T, id string) net.Conn {
+	t.Helper()
+	var c net.Conn
+	waitFor(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		c = f.pipes[id]
+		return c != nil
+	})
+	return c
 }
 
 type runAnswer struct {
@@ -167,6 +193,9 @@ func (f *fakeRunner) Start(_ context.Context, scope service.RealmPath, in runner
 			return err
 		}
 	}
+	if in.Listen {
+		f.tether(in.ID)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.runs[scope.Last()]; f.admits && !scope.IsRoot() && !ok {
@@ -176,87 +205,7 @@ func (f *fakeRunner) Start(_ context.Context, scope service.RealmPath, in runner
 	if p, err := scope.Child(in.ID); err == nil {
 		f.paths[in.ID] = p
 	}
-	if in.Caller != "" && !f.noTether {
-		return f.tetherLocked(in.ID, in.Caller)
-	}
 	return nil
-}
-
-// tetherLocked connects to the Linker's socket of the task id, as sealab-tether
-// does before the runtime runs. It takes the caller's connection when the
-// Linker hands it over, and reads the frames of input there.
-func (f *fakeRunner) tetherLocked(id, path string) error {
-	control, err := askForCaller(path)
-	if err != nil {
-		return err
-	}
-	go func() {
-		defer control.Close()
-		conn, err := takeCaller(control)
-		if err != nil {
-			return
-		}
-		fed := &fedInput{done: make(chan struct{})}
-		f.mu.Lock()
-		if f.inputs == nil {
-			f.inputs, f.pipes = map[string]*fedInput{}, map[string]net.Conn{}
-		}
-		f.inputs[id], f.pipes[id] = fed, conn
-		f.mu.Unlock()
-		defer close(fed.done)
-		for {
-			kind, p, err := service.ReadFrame(conn)
-			fed.mu.Lock()
-			switch {
-			case err != nil:
-				// A connection that ends before the empty frame is no end of
-				// input.
-				fed.err = errors.Join(io.ErrUnexpectedEOF, err)
-			case kind != service.FrameInput:
-				fed.err = fmt.Errorf("a frame of kind %d", kind)
-			default:
-				fed.frames = append(fed.frames, string(p))
-				fed.data = append(fed.data, p...)
-				if len(p) == 0 {
-					fed.err = io.EOF
-				}
-			}
-			over := fed.err != nil
-			fed.mu.Unlock()
-			if over {
-				return
-			}
-		}
-	}()
-	return nil
-}
-
-// input returns what the stand-in for the tether read of the input of the run
-// id, once it connected.
-func (f *fakeRunner) input(t *testing.T, id string) *fedInput {
-	t.Helper()
-	var in *fedInput
-	waitFor(t, func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		in = f.inputs[id]
-		return in != nil
-	})
-	return in
-}
-
-// pipe returns the connection of the stand-in for the tether of the run id,
-// once it connected.
-func (f *fakeRunner) pipe(t *testing.T, id string) net.Conn {
-	t.Helper()
-	var w net.Conn
-	waitFor(t, func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		w = f.pipes[id]
-		return w != nil
-	})
-	return w
 }
 
 // Version answers as version says, and with no version it answers as a Runner
@@ -791,13 +740,13 @@ func (f *fakeHost) Names() ([]string, error) {
 	return slices.Sorted(maps.Keys(f.s)), nil
 }
 
-func (f *fakeHost) Lookup(name string) http.Handler {
+func (f *fakeHost) Has(name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if name == host.TelemetryWriteName {
 		f.telemetry++
 	}
-	return f.s[name]
+	return f.s[name] != nil
 }
 
 // telemetryLookups returns the count of the lookups of host.TelemetryWriteName.
@@ -862,7 +811,19 @@ func newLinkerAt(t *testing.T, fr *fakeRunner, dir, state string, mod func(*Conf
 	if err != nil {
 		return nil, err
 	}
-	t.Cleanup(func() { l.Close() })
+	linkers.Store(dir, l)
+	fr.mu.Lock()
+	fr.dir = dir
+	fr.mu.Unlock()
+	t.Cleanup(func() {
+		// A Close that comes twice must not wait for the drains while the
+		// server of the host's socket ends and adds one.
+		if l.cascadeCtx.Err() != nil {
+			awaitRoot(l)
+		}
+		l.Close()
+		rootServers.Delete(l)
+	})
 	return l, nil
 }
 
@@ -876,42 +837,43 @@ type answer struct {
 // caller makes a request of one realm.
 type caller func(method, path, body string) (answer, error)
 
-func rootCaller(l *Linker) caller {
+func rootCaller(l *Linker) caller { return rootCallerWith(l, nil) }
+
+// rootCallerWith is rootCaller with the headers of h on each ask and each call.
+func rootCallerWith(l *Linker, h http.Header) caller {
 	return func(method, path, body string) (answer, error) {
-		w := do(l.Root(), method, path, body)
-		return answer{w.Code, w.Body.Bytes(), w.Header()}, nil
+		if id, name, ok := strings.Cut(strings.TrimPrefix(path, "/@"), ":"); ok && strings.HasPrefix(path, "/@") {
+			// The description of a name as the realm with the id holds it.
+			path, body, method = "/"+ServicePath+"/Describe", jsonOf(describeServiceInput{Service: "/" + name, Realm: id}), http.MethodPost
+		}
+		if method == http.MethodGet {
+			return told(l.root, path)
+		}
+		return roundTrip(context.Background(), dialRoot(l), method, path, body, h)
 	}
 }
 
 func socketOf(dir, id string) string { return filepath.Join(dir, id, "sealab.sock") }
 
 func socketCaller(socket string) caller {
-	client := &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-			},
-			DisableKeepAlives: true,
-		},
+	return func(method, path, body string) (answer, error) {
 		// A realm that accepts and never answers fails a test, and does
 		// not hang it.
-		Timeout: 10 * time.Second,
-	}
-	return func(method, path, body string) (answer, error) {
-		req, err := http.NewRequest(method, "http://sealab"+path, strings.NewReader(body))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if method != http.MethodGet {
+			return roundTrip(ctx, dialAt(socket), method, path, body, nil)
+		}
+		conn, err := dialAt(socket)()
 		if err != nil {
 			return answer{}, err
 		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return answer{}, err
+		conn.Close()
+		m := realmAt(socket)
+		if m == nil {
+			return answer{}, fmt.Errorf("no Linker of the test serves %s", socket)
 		}
-		defer resp.Body.Close()
-		var buf bytes.Buffer
-		if _, err := buf.ReadFrom(resp.Body); err != nil {
-			return answer{}, err
-		}
-		return answer{resp.StatusCode, buf.Bytes(), resp.Header}, nil
+		return told(m, path)
 	}
 }
 
@@ -1143,7 +1105,7 @@ func TestATasksSocketAcceptsBeforeTheTaskStarts(t *testing.T) {
 	var dialErr error
 	var dir string
 	fr.onStart = func(in runner.StartInput) error {
-		seen, dialErr = socketCaller(socketOf(dir, in.ID))("GET", "/", "")
+		seen, dialErr = socketCaller(socketOf(dir, in.ID))("POST", "/"+serviceA+"/Echo", `{}`)
 		return nil
 	}
 	l, dir := newTestLinker(t, fr, nil)
@@ -1151,8 +1113,8 @@ func TestATasksSocketAcceptsBeforeTheTaskStarts(t *testing.T) {
 	if dialErr != nil {
 		t.Fatalf("the task's socket did not answer when the Runner started the task: %v", dialErr)
 	}
-	if got := readRoot(t, seen).names(); !slices.Equal(got, []string{serviceA}) {
-		t.Fatalf("GET / at the start lists %v", got)
+	if seen.status != http.StatusOK {
+		t.Fatalf("a call at the start answers %d %s", seen.status, seen.body)
 	}
 }
 
@@ -1589,7 +1551,10 @@ func TestCloseStopsServingAndRemovesNothing(t *testing.T) {
 	if got, want := entries(t, l.state), []string{realm + ".json", childID + ".json", grandID + ".json"}; !sameSet(got, want) {
 		t.Fatalf("the state directory holds %v, want %v", got, want)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"`+realm+`","image":"img"}`), http.StatusServiceUnavailable, service.Unavailable)
+	// The stop ends each connection to a service of the system.
+	if a, err := root("POST", taskSvc+"/Spawn", `{"realm":"`+realm+`","image":"img"}`); err == nil {
+		wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
+	}
 	if n := len(fr.started()); n != 2 {
 		t.Fatalf("the Runner received %d starts after Close, want 2 before it", n)
 	}
@@ -1619,8 +1584,9 @@ func TestASpawnThatOutlivesTheLinkerRemovesItsTask(t *testing.T) {
 		return nil
 	}
 	fr.mu.Unlock()
-	done := make(chan answer)
+	done := make(chan answer, 1)
 	go func() {
+		// The stop ends the connection, or the caller gets the refusal first.
 		a, _ := rootCaller(l)("POST", taskSvc+"/Spawn", `{"realm":"a","image":"img"}`)
 		done <- a
 	}()
@@ -1629,16 +1595,16 @@ func TestASpawnThatOutlivesTheLinkerRemovesItsTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(release)
-	a := <-done
-	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
+	if a := <-done; a.status == http.StatusOK {
+		t.Fatalf("the caller learned the id: %s", a.body)
+	}
 	id := fr.started()[0].ID
+	waitFor(t, func() bool { return len(fr.removed()) > 0 })
 	wantClosed(t, dir, id)
 	if got := fr.removed(); !slices.Equal(got, []string{id}) {
 		t.Fatalf("the Runner removed %v, want [%s]: the caller never learned the id", got, id)
 	}
-	if _, err := os.Lstat(recordFile(l, id)); !os.IsNotExist(err) {
-		t.Fatalf("the record of the task stays: %v", err)
-	}
+	waitFor(t, func() bool { _, err := os.Lstat(recordFile(l, id)); return os.IsNotExist(err) })
 }
 
 // The Runner's Start returns once systemd has the unit, so a task can call its
@@ -1737,10 +1703,14 @@ func TestATaskLogsItsCallsUnderItsID(t *testing.T) {
 	mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+serviceA+"/Call", `{}`)
 
 	var calls []string
-	for _, line := range waitForLines(t, &buf, 3) {
+	for _, line := range waitForLines(t, &buf, 2) {
 		calls = append(calls, line.Realm+" "+line.Service+"/"+line.Endpoint)
 	}
-	want := []string{RootRealm + " " + keyShown(RealmService) + "/New", RootRealm + " " + keyShown(TaskService) + "/Spawn", id + " " + serviceA + "/Call"}
+	waitFor(t, func() bool { return len(logLines(t, &buf, "connection")) >= 3 })
+	for _, line := range logLines(t, &buf, "connection")[2:] {
+		calls = append(calls, fmt.Sprint(line["realm"], " ", line["service"]))
+	}
+	want := []string{RootRealm + " " + keyShown(RealmService) + "/New", RootRealm + " " + keyShown(TaskService) + "/Spawn", id + " " + serviceA}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("call lines %v, want %v", calls, want)
 	}
@@ -1761,9 +1731,6 @@ func TestNewRefusesABadConfiguration(t *testing.T) {
 		{"an absent realm directory", func(c *Config) { c.RealmDir = filepath.Join(dir, "absent") }},
 		{"no state directory", func(c *Config) { c.StateDir = "" }},
 		{"no socket directory", func(c *Config) { c.SocketDir = "" }},
-		{"a socket directory whose caller's socket path is too long", func(c *Config) {
-			c.SocketDir = filepath.Join(dir, strings.Repeat("s", 107-len(dir)-len("//callers/01234567")+1))
-		}},
 		{"a relative state directory", func(c *Config) { c.StateDir = "state" }},
 		{"the state directory is the realm directory", func(c *Config) { c.StateDir = dir }},
 		{"the state directory is in the realm directory", func(c *Config) { c.StateDir = filepath.Join(dir, "state") }},
@@ -1800,6 +1767,7 @@ func TestNewRefusesABadConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New refused a realm directory of %d bytes: %v", len(fits), err)
 	}
+	linkers.Store(fits, l)
 	defer l.Close()
 	id := startTask(t, rootCaller(l), "")
 	if n := len(socketOf(fits, id)); n != 107 {

@@ -17,43 +17,61 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"testing"
 	"time"
 )
 
-// streamRealm serves the demo realm whose read service is h, on its own
-// socket, with NewServer on a boundListener whose bound is max and whose
-// stillness is still.
+// relayed returns the handler of a connection that switched to /sys/task of the
+// demo realm, on which h answers each endpoint, as Upstream answers Output from
+// the Runner. A request names an endpoint below readService, and so does what h
+// gets.
+func relayed(t *testing.T, h http.Handler, log *slog.Logger) http.Handler {
+	t.Helper()
+	l := &Linker{host: hostOf(nil), log: log, realms: map[string]*child{}, hidden: map[string]bool{}, cascadeCtx: context.Background()}
+	own := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = "/" + readService + strings.TrimPrefix(r.URL.Path, "/"+TaskService)
+		h.ServeHTTP(w, r)
+	})
+	realm, err := newRealmHeld("demo", demoPath, &realmTable{l: l, own: own}, newHeldSet(map[string]paths.Bind{sysTaskName: lentBind(sysTaskName, TaskService)}, heldWords{}), false, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/"+readService)
+		realm.serveCall(w, r, strings.Split(sysTaskName, "/"), realm.traceOf(http.Header{}, nil))
+	})
+}
+
+const sysTaskName = "sys/task"
+
+// streamRealm serves relayed over h, behind Upstream, on a socket with NewServer on
+// a boundListener whose bound is max and whose stillness is still.
 func streamRealm(t *testing.T, h http.Handler, max int, still time.Duration) (socket string, log *syncBuffer) {
 	t.Helper()
 	socket, _, log = boundRealm(t, serveUnix(t, h), max, still)
 	return socket, log
 }
 
-// boundRealm serves the demo realm whose read service listens on upstream,
-// as streamRealm does, and also returns the realm's listener, which counts
-// its open connections.
+// boundRealm is streamRealm of the server that listens on upstream, and also
+// returns the listener, which counts its open connections.
 func boundRealm(t *testing.T, upstream string, max int, still time.Duration) (socket string, bound *boundListener, log *syncBuffer) {
 	t.Helper()
-	return boundRealmWith(t, upstream, max, still, func(*boundListener) {})
+	return boundRealmWith(t, Upstream(upstream), max, still, func(*boundListener) {})
 }
 
-// boundRealmWith is boundRealm with a change to the listener before it serves.
-func boundRealmWith(t *testing.T, upstream string, max int, still time.Duration, mod func(*boundListener)) (socket string, bound *boundListener, log *syncBuffer) {
+// boundRealmWith is boundRealm of the handler h, with a change to the listener before
+// it serves.
+func boundRealmWith(t *testing.T, h http.Handler, max int, still time.Duration, mod func(*boundListener)) (socket string, bound *boundListener, log *syncBuffer) {
 	t.Helper()
 	log = &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(log, nil))
-	table := Services{readService: Upstream(upstream)}
-	realm, err := NewRealm("demo", demoPath, table, []string{readService}, logger)
-	if err != nil {
-		t.Fatal(err)
-	}
+	srv := NewServer(relayed(t, h, logger), nil)
 	socket = filepath.Join(shortDir(t), "sealab.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(realm, nil)
 	bound = newBoundListener(ln, max, still, "demo", logger)
 	mod(bound)
 	go srv.Serve(bound)
@@ -141,9 +159,8 @@ func TestABodyAndAnAnswerFarAbove1MiBPassAndTheLinkerHoldsNeither(t *testing.T) 
 }
 
 // Each hop is framed anew. No hop-by-hop header, no header that Connection
-// names, and no trailer passes in either direction but the facts of an answer,
-// which the Linker writes again (see factspass_test.go). A client that names
-// Sealab-Realm in Connection neither drops nor forges the realm's header.
+// names, and no trailer passes in either direction. A client that names Sealab-Realm in
+// Connection neither drops nor forges the realm's header.
 func TestEachHopIsFramedAnew(t *testing.T) {
 	type got struct {
 		header, trailer http.Header

@@ -9,13 +9,13 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -50,14 +50,7 @@ func (startedRunner) Volumes(context.Context) ([]string, map[string]string, erro
 type oneService struct{}
 
 func (oneService) Names() ([]string, error) { return []string{"anthropic"}, nil }
-func (oneService) Lookup(name string) http.Handler {
-	if name != "anthropic" {
-		return nil
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"service":"anthropic","protocol":"a/v1","endpoints":[]}`)
-	})
-}
+func (oneService) Has(name string) bool     { return name == "anthropic" }
 
 func (oneService) Delivery(context.Context, string) (net.Conn, error) {
 	return nil, errors.New("the service takes no delivery")
@@ -91,20 +84,36 @@ func newRealLinker(t *testing.T) *realLinker {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: l.Root()}
-	go srv.Serve(ln)
+	srv := linker.NewServer(l.Root(), slog.New(slog.DiscardHandler))
+	go srv.Serve(l.Listener(ln))
 	t.Cleanup(func() { srv.Close() })
 	return &realLinker{l, socket, realms}
+}
+
+// post calls an endpoint on the root's socket, and gives the status 0 and the
+// error when no answer comes.
+func (f *realLinker) post(endpoint, body string) (int, []byte) {
+	connect := connectclient.New(f.root, "")
+	defer connect.Close()
+	resp, err := (&http.Client{Transport: connect}).Post("http://sealab"+endpoint, "application/json", strings.NewReader(body))
+	if err != nil {
+		return 0, []byte(err.Error())
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, []byte(err.Error())
+	}
+	return resp.StatusCode, answer
 }
 
 // call calls the root, and fails the test unless the answer is a 200.
 func (f *realLinker) call(t *testing.T, endpoint, body string) map[string]any {
 	t.Helper()
-	w := httptest.NewRecorder()
-	f.l.Root().ServeHTTP(w, httptest.NewRequest("POST", endpoint, strings.NewReader(body)))
+	status, answer := f.post(endpoint, body)
 	var out map[string]any
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
-		t.Fatalf("%s %s: %d %s", endpoint, body, w.Code, w.Body)
+	if status != http.StatusOK || json.Unmarshal(answer, &out) != nil {
+		t.Fatalf("%s %s: %d %s", endpoint, body, status, answer)
 	}
 	return out
 }
@@ -122,7 +131,7 @@ func (f *realLinker) tree(t *testing.T) (realms []string) {
 	f.call(t, "/sys/task/NewDaemon", `{"name":"api","realm":"atrt/bsky","image":"img","args":["run"],"serve":["read"]}`)
 	f.call(t, "/sys/task/NewDaemon", `{"name":"bridge","realm":"peers","image":"img","args":["run"],"serve":["apple"],"local":true}`)
 	f.call(t, "/sys/realm/Bind", `{"bind":{"/a1":"./svc/notes","/a2":"./svc/notes","/atrt":"./atrt","/far":"./peers/apple"}}`)
-	f.call(t, "/sys/realm/New", `{"name":"team","images":{"img":"img"},"bind":{"/one":"/a1","/two":"/a2","/bsky":"/atrt/bsky","/whole":"/atrt","/deep":"/a1/Call","/model":"/anthropic","/modeldeep":"/anthropic/v1","/far":"/far","/task":"/sys/task","/sys/realm":"/sys/realm","/sys/task":"/sys/task"}}`)
+	f.call(t, "/sys/realm/New", `{"name":"team","images":{"img":"img"},"bind":{"/one":"/a1","/two":"/a2","/bsky":"/atrt/bsky","/whole":"/atrt","/deep":"/a1/Call","/model":"/anthropic","/modeldeep":"/anthropic/v1","/far":"/far","/task":"/sys/task","/sys/realm":"/sys/realm","/sys/task":"/sys/task","/sys/service":"/sys/service"}}`)
 	f.call(t, "/sys/realm/New", `{"name":"team/sub","bind":{"/in":"/one","/all":"/bsky","/part":"/deep","/m":"/model","/x":"/whole"}}`)
 	// A name lent two realms down, a bind of the realm's own, and a name that
 	// a task serves.
@@ -180,10 +189,9 @@ func (f *realLinker) namesOf(t *testing.T, realm string) []string {
 func (f *realLinker) explained(t *testing.T, realm, path string) string {
 	t.Helper()
 	in, _ := json.Marshal(map[string]string{"realm": realm, "path": "/" + path})
-	w := httptest.NewRecorder()
-	f.l.Root().ServeHTTP(w, httptest.NewRequest("POST", "/sys/realm/Explain", strings.NewReader(string(in))))
+	status, answer := f.post("/sys/realm/Explain", string(in))
 	var out struct{ End, Realm, Daemon, Task, Name string }
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+	if status != http.StatusOK || json.Unmarshal(answer, &out) != nil {
 		return ""
 	}
 	switch {

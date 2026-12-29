@@ -20,39 +20,30 @@ func TestThePythonClientCallsEachNameOnTheSocketOfTheTask(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 is missing")
 	}
-	dir, err := os.MkdirTemp("", "sl")
+	l := startLinker(t, &linker{handler: func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/Stream" {
+			io.WriteString(w, "{}")
+			return
+		}
+		ndjson(`{"n":1}`)(w, r)
+	}})
+	var mu sync.Mutex
+	var beside []string
+	path := filepath.Join(filepath.Dir(l.socket), "call", "model", "anthropic.sock")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	decoy, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	var mu sync.Mutex
-	var saw []string
-	listen := func(name, path string) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		l, err := net.Listen("unix", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			io.Copy(io.Discard, r.Body)
-			mu.Lock()
-			saw = append(saw, name+" "+r.Method+" "+r.URL.Path)
-			mu.Unlock()
-			if !strings.HasSuffix(r.URL.Path, "/Stream") {
-				io.WriteString(w, "{}")
-				return
-			}
-			w.Header().Set("Content-Type", "application/x-ndjson")
-			io.WriteString(w, `{"n":1}`+"\n")
-		})}
-		go srv.Serve(l)
-		t.Cleanup(func() { srv.Close() })
-	}
-	sock := filepath.Join(dir, "sealab.sock")
-	listen("sealab", sock)
-	listen("name", filepath.Join(dir, "call", "model", "anthropic.sock"))
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		beside = append(beside, r.Method+" "+r.URL.Path)
+	})}
+	go srv.Serve(decoy)
+	t.Cleanup(func() { srv.Close() })
 	here, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatal(err)
@@ -62,14 +53,14 @@ import sealab
 sealab.call("/model/anthropic", "Count", {})
 print(*[line["n"] for line in sealab.stream("model/anthropic", "Stream", {})])
 `
-	out, err := runPython(py, program, []string{"PYTHONPATH=" + here, "SEALAB_SOCKET=" + sock}, pythonLimit)
+	out, err := runPython(py, program, []string{"PYTHONPATH=" + here, "SEALAB_SOCKET=" + l.socket}, pythonLimit)
 	if err != nil || strings.TrimSpace(string(out)) != "1" {
 		t.Errorf("%v: %s", err, out)
 	}
-	want := []string{"sealab POST /model/anthropic/Count", "sealab POST /model/anthropic/Stream"}
+	want := []string{"1 /model/anthropic POST /Count", "1 /model/anthropic POST /Stream"}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(saw, want) {
-		t.Errorf("saw %q, want %q", saw, want)
+	if _, saw := l.paths(); !slices.Equal(saw, want) || len(beside) != 0 {
+		t.Errorf("saw %q, want %q, and %q beside the socket", saw, want, beside)
 	}
 }

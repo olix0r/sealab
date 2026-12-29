@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/inferencetest"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
@@ -666,7 +667,7 @@ func answerWith(t *testing.T, ct, body string) *httptest.Server {
 	return srv
 }
 
-func TestTheStreamStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
+func TestTheStreamStatesItsCountOnTheLine(t *testing.T) {
 	srv := answerWith(t, "text/event-stream", event1+event2)
 	in := start(t, srv.URL, loginFile(testToken, time.Hour))
 	resp := in.call(t, "StreamGenerateContent", agyHeaders(), "{}")
@@ -675,24 +676,13 @@ func TestTheStreamStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
 	if err != nil || string(b) != event1+event2 {
 		t.Fatalf("the body is %q, %v", b, err)
 	}
-	facts, err := service.ReadFacts(resp.Trailer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parts []string
-	for _, f := range facts {
-		if !vocabulary[f.Key] {
-			t.Errorf("the trailer holds the key %q", f.Key)
-		}
-		parts = append(parts, f.Key+"="+f.Value)
-	}
-	if got := strings.Join(parts, ","); got != wantFacts {
-		t.Errorf("the trailer is %q, want %q", got, wantFacts)
-	}
 	log := waitLog(t, in)
-	for _, f := range facts {
-		if !strings.Contains(log, f.Key+"="+f.Value) {
-			t.Errorf("the line lacks %s=%s: %s", f.Key, f.Value, log)
+	if got := inferencetest.Facts(log); got != wantFacts || len(resp.Trailer) != 0 {
+		t.Errorf("the facts are %q with the trailer %v, want %q and none", got, resp.Trailer, wantFacts)
+	}
+	for _, f := range strings.Split(inferencetest.Facts(log), ",") {
+		if key, _, _ := strings.Cut(f, "="); !vocabulary[key] {
+			t.Errorf("the line states the key %q", key)
 		}
 	}
 	if strings.Contains(log, "no_count") {
@@ -702,7 +692,7 @@ func TestTheStreamStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
 
 // The answer of generateContent is one object, and the reader takes it at its
 // end, with no event before it.
-func TestAPlainAnswerStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
+func TestAPlainAnswerStatesItsCountOnTheLine(t *testing.T) {
 	const body = `{"response":{"candidates":[],"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":30,"cachedContentTokenCount":40,"candidatesTokenCount":9,"thoughtsTokenCount":5},"modelVersion":"gemini-3.8-flash"}}`
 	in := start(t, answerWith(t, "application/json", body).URL, loginFile(testToken, time.Hour))
 	resp := in.call(t, "GenerateContent", agyHeaders(), "{}")
@@ -711,22 +701,8 @@ func TestAPlainAnswerStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
 	if err != nil || string(b) != body {
 		t.Fatalf("status %d, the body is %q, %v", resp.StatusCode, b, err)
 	}
-	facts, err := service.ReadFacts(resp.Trailer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parts []string
-	for _, f := range facts {
-		parts = append(parts, f.Key+"="+f.Value)
-	}
-	if got := strings.Join(parts, ","); got != wantFacts {
-		t.Errorf("the trailer is %q, want %q", got, wantFacts)
-	}
-	log := waitLog(t, in)
-	for _, part := range strings.Split(wantFacts, ",") {
-		if !strings.Contains(log, part) {
-			t.Errorf("the line lacks %s: %s", part, log)
-		}
+	if got := inferencetest.Facts(waitLog(t, in)); got != wantFacts || len(resp.Trailer) != 0 {
+		t.Errorf("the facts are %q with the trailer %v, want %q and none", got, resp.Trailer, wantFacts)
 	}
 }
 
@@ -738,8 +714,8 @@ func TestTheOtherFourCallsStateNoCountAndTheLineSaysWhy(t *testing.T) {
 		resp := in.call(t, name, agyHeaders(), "{}")
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		if facts, err := service.ReadFacts(resp.Trailer); err != nil || len(facts) != 0 {
-			t.Errorf("%s: the trailer holds %v, %v", name, facts, err)
+		if len(resp.Trailer) != 0 {
+			t.Errorf("%s: the trailer is %v", name, resp.Trailer)
 		}
 	}
 	waitFor(t, func() bool { return strings.Count(in.log.String(), "msg=call") == 4 })

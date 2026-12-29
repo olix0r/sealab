@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"maps"
 	"math/rand/v2"
-	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
@@ -33,7 +32,7 @@ func (f *realLinker) randomTree(t *testing.T, r *rand.Rand) ([]string, map[strin
 	}
 	word := func() string { return words[r.IntN(len(words))] }
 	f.call(t, "/sys/realm/Bind", `{"images":{"img":"localhost/img"}}`)
-	system := map[string]string{"/sys/realm": "/sys/realm", "/sys/task": "/sys/task"}
+	system := map[string]string{"/sys/realm": "/sys/realm", "/sys/task": "/sys/task", "/sys/service": "/sys/service"}
 	realms := []string{""}
 	for range 7 {
 		name := path.Join(realms[r.IntN(len(realms))], word())
@@ -130,9 +129,8 @@ func (f *realLinker) randomTree(t *testing.T, r *rand.Rand) ([]string, map[strin
 
 // status returns the status of a call of the root.
 func (f *realLinker) status(endpoint, body string) int {
-	w := httptest.NewRecorder()
-	f.l.Root().ServeHTTP(w, httptest.NewRequest("POST", endpoint, strings.NewReader(body)))
-	return w.Code
+	status, _ := f.post(endpoint, body)
+	return status
 }
 
 // reached is where a path of a realm leads: the server, "set" or "", and what
@@ -188,7 +186,6 @@ func (o *oracle) explain(t *testing.T, realm, p string) reached {
 func newOracle(t *testing.T, socket string) *oracle {
 	t.Helper()
 	o := &oracle{c: newClient(socket), listed: map[string]bool{}, paths: map[[2]string]reached{}}
-	t.Cleanup(o.c.http.CloseIdleConnections)
 	snap, err := o.c.lists(context.Background(), time.Now())
 	if err != nil {
 		t.Fatal(err)

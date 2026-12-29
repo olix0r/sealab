@@ -67,7 +67,7 @@ func BenchmarkCall(b *testing.B) {
 	if err := os.MkdirAll(serve, 0o777); err != nil {
 		b.Fatal(err)
 	}
-	ln, err := net.Listen("unix", filepath.Join(serve, "echo.sock"))
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: filepath.Join(serve, "echo.sock"), Net: "unixpacket"})
 	if err != nil {
 		b.Fatal(err)
 	}

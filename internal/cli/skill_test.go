@@ -136,7 +136,7 @@ func TestTheGuideSaysWhatRealmShowPrintsInATask(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.volumes = []string{"team.src"}
 	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
-	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--image", "agent", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--image", "agent", "--image", "runs")
 	code, show, errb := h.in(h.task(t, "dev"), "realm", "show")
 	if code != 0 {
 		t.Fatalf("realm show in a task: exit %d, %s", code, errb)
@@ -573,7 +573,7 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	h.runner.volumes = []string{"team.src", "team.traces"}
 	h.must(t, "realm", "bind", "--image", "agent=localhost/agent:dev", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "dev", "--bind", "/model/anthropic=/team.anthropic", "--bind", "sealab.task", "--bind", "sealab.realm",
+	h.must(t, "realm", "new", "dev", "--bind", "/model/anthropic=/team.anthropic", "--bind", "/sys/service", "--bind", "sealab.task", "--bind", "sealab.realm",
 		"--volume", "team.src:src", "--volume", "team.traces:traces", "--workdir", "/vol/src",
 		"--image", "agent", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")

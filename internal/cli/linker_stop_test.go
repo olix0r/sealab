@@ -33,7 +33,7 @@ func TestAFollowAndAWaitGoOnAfterAStopOfTheLinker(t *testing.T) {
 	}
 	// The Runner is behind a socket, as on a host, and outlives the Linker.
 	runnerSock := filepath.Join(dir, "runner.sock")
-	serveFor(t, runnerSock, h.runner.read())
+	serveHTTP(t, runnerSock, h.runner.read())
 	log := slog.New(slog.DiscardHandler)
 	hostDir, err := host.OpenDir(h.services)
 	if err != nil {

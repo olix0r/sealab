@@ -107,11 +107,8 @@ const (
 	word           = "sealab"
 	installedImage = sealabImage + ":installed"
 	// monitorLine is the line of "sealab-tether --version" that names the
-	// variable of the caller of an attached task.
-	monitorLine = "caller: SEALAB_TETHER_CALLER"
-	// handedLine is the line of it that names the variable of the socket at
-	// which the Linker hands over the caller's connection.
-	handedLine = "handed: SEALAB_TETHER_LINKER"
+	// variable of the socket of an attached task.
+	monitorLine = "serve: SEALAB_TETHER_SERVE"
 )
 
 // units are the units that an install owns, in the order of their starts: the
@@ -225,8 +222,8 @@ func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
 }
 
 // checkRestarts fills in the units to start, and refuses a restart that ends a
-// task: one of "task run" without --detach ends with its call, and a restart of
-// the Linker ends the call.
+// task: one that an earlier version started with "task run" without --detach
+// ends with its call, and a restart of the Linker can end the call.
 func (h *Host) checkRestarts(ctx context.Context, p *plan, bad func(string, ...any)) {
 	for _, unit := range units {
 		if p.want[unit] == "" {
@@ -262,7 +259,7 @@ func (h *Host) checkRestarts(ctx context.Context, p *plan, bad func(string, ...a
 		switch {
 		case err != nil:
 			bad("cannot read how the %s started: %v", t, err)
-		case runner.Attached(env):
+		case runner.EndsWithLinker(env):
 			bad("the %s runs, and \"sealab task run\" without --detach waits for it: a restart of the Linker can end it. Wait for it, or stop it with \"sealab task stop %s\"", t, t.id)
 		}
 	}
@@ -379,9 +376,9 @@ func (h *Host) tether() string {
 }
 
 // checkTether checks that the program at tether is a sealab-tether that the
-// Runner can use as podman's monitor, and that takes a caller's connection from
-// the Linker. A conmon, and an older sealab-tether, say a version of conmon too,
-// so the check asks for the lines that they do not say.
+// Runner can use as podman's monitor, and that takes a caller's connection at the
+// task's socket. A conmon, and an older sealab-tether, say a version of conmon too,
+// so the check asks for the line that they do not say.
 func (h *Host) checkTether(ctx context.Context, tether string, bad func(string, ...any)) {
 	if !host.Executable(tether) {
 		bad("no program %s: the files of a release hold it beside sealab", tether)
@@ -392,12 +389,8 @@ func (h *Host) checkTether(ctx context.Context, tether string, bad func(string, 
 		bad("the Runner cannot use %s: \"%s --version\" fails: %v", tether, tether, err)
 		return
 	}
-	lines := strings.Split(out, "\n")
-	for _, line := range []string{monitorLine, handedLine} {
-		if !slices.Contains(lines, line) {
-			bad("the Runner cannot use %s as the monitor of podman: \"%s --version\" lacks the line %q: take the sealab-tether of this version, which the files of a release hold beside sealab", tether, tether, line)
-			return
-		}
+	if !slices.Contains(strings.Split(out, "\n"), monitorLine) {
+		bad("the Runner cannot use %s as the monitor of podman: \"%s --version\" lacks the line %q: take the sealab-tether of this version, which the files of a release hold beside sealab", tether, tether, monitorLine)
 	}
 }
 

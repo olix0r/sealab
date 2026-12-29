@@ -27,7 +27,7 @@ func runHost(t *testing.T) *testHost {
 	h.runner.plan["localhost/late:dev"] = memPlan{out: "partial\n", err: "oops\n", exit: exitCode(3)}
 	h.runner.plan["localhost/loud:dev"] = memPlan{err: strings.Repeat("é", 3000), exit: exitCode(2)}
 	h.must(t, "realm", "bind", "--image", "data=localhost/data:dev", "--image", "silent=localhost/silent:dev", "--image", "late=localhost/late:dev", "--image", "loud=localhost/loud:dev")
-	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.task", "--image", "data",
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "sealab.task", "--image", "data",
 		"--image", "silent", "--image", "late", "--image", "loud")
 	return h
 }
@@ -70,23 +70,23 @@ func TestTaskRunSendsStandardInputToTheTask(t *testing.T) {
 	}
 }
 
-// runAnswer serves an answer of Run that the test writes, and
-// runs the command against it.
-func runAnswer(t *testing.T, write func(w http.ResponseWriter)) (int, string, string) {
+// runAnswer serves a connection of Run that the test writes to, and runs the
+// command against it.
+func runAnswer(t *testing.T, write func(out io.Writer)) (int, string, string) {
 	t.Helper()
-	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(taskIDHeader, "t0000001")
-		w.WriteHeader(http.StatusOK)
-		write(w)
-	}))
+	l := standIn(t, http.NotFoundHandler())
+	l.Frames("/sealab.task/Run", "t0000001", func(_ string, in io.Reader, out io.Writer) {
+		inputOf(in)
+		write(out)
+	})
 	var out, errb syncBuffer
-	code := Run([]string{"task", "run", "--realm", "daftpunk", "runs"}, strings.NewReader(""), &out, &errb, at(sock))
+	code := Run([]string{"task", "run", "--realm", "daftpunk", "runs"}, strings.NewReader(""), &out, &errb, at(l.Socket))
 	return code, out.String(), errb.String()
 }
 
 // An error frame ends the command with the error that it holds.
 func TestTaskRunEndsOnAnErrorFrameWithThatError(t *testing.T) {
-	code, out, errb := runAnswer(t, func(w http.ResponseWriter) {
+	code, out, errb := runAnswer(t, func(w io.Writer) {
 		service.WriteFrame(w, service.FrameOutput, []byte("so far\n"))
 		service.WriteErrorFrame(w, service.Errorf(service.NotFound, "task t0000001 is gone"))
 	})
@@ -98,13 +98,13 @@ func TestTaskRunEndsOnAnErrorFrameWithThatError(t *testing.T) {
 // An answer that ends before a status frame or an error frame is unavailable,
 // whatever the frames before it, and the message names the task.
 func TestTaskRunOfAnAnswerWithoutAStatusIsUnavailable(t *testing.T) {
-	for name, write := range map[string]func(http.ResponseWriter){
-		"no frame": func(http.ResponseWriter) {},
-		"after the ends": func(w http.ResponseWriter) {
+	for name, write := range map[string]func(io.Writer){
+		"no frame": func(io.Writer) {},
+		"after the ends": func(w io.Writer) {
 			service.WriteFrame(w, service.FrameOutput, nil)
 			service.WriteFrame(w, service.FrameLog, nil)
 		},
-		"a cut frame": func(w http.ResponseWriter) { w.Write([]byte{service.FrameOutput, 0, 0, 0, 9, 'x'}) },
+		"a cut frame": func(w io.Writer) { w.Write([]byte{service.FrameOutput, 0, 0, 0, 9, 'x'}) },
 	} {
 		code, _, errb := runAnswer(t, write)
 		if code != 1 || !strings.HasPrefix(errb, "sealab: unavailable: ") || !strings.Contains(errb, "t0000001") {
@@ -180,37 +180,6 @@ func TestTaskRunInterruptIsCanceledWithStatus130(t *testing.T) {
 	}
 }
 
-// An interrupt that comes before the head of the answer ends the call with the
-// code canceled and the status 130, and says that the answer gave no id.
-func TestTaskRunInterruptBeforeTheHeadIsCanceledWithStatus130(t *testing.T) {
-	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-	}))
-	keep := make(chan os.Signal, 1)
-	signal.Notify(keep, syscall.SIGINT)
-	defer signal.Stop(keep)
-	var out, errb syncBuffer
-	done := make(chan int, 1)
-	go func() {
-		done <- Run([]string{"task", "run", "--realm", "daftpunk", "runs"}, strings.NewReader(""), &out, &errb, at(sock))
-	}()
-	var code int
-	for sent := false; !sent; {
-		select {
-		case code = <-done:
-			sent = true
-		case <-time.After(100 * time.Millisecond):
-			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	want := "sealab: canceled: the call was interrupted before the answer gave the task's id\n"
-	if code != 130 || errb.String() != want || out.String() != "" {
-		t.Errorf("exit %d, stdout %q, stderr %q, want %q", code, out.String(), errb.String(), want)
-	}
-}
-
 // brokenWriter fails each write as a closed pipe does.
 type brokenWriter struct{}
 
@@ -281,7 +250,7 @@ func TestTaskRunOfAnErrorBeforeTheHeadReturnsWhileStandardInputStaysOpen(t *test
 
 // An alive frame says nothing to the caller: the command gives the output and the status alone.
 func TestTaskRunSkipsAnAliveFrame(t *testing.T) {
-	code, out, errb := runAnswer(t, func(w http.ResponseWriter) {
+	code, out, errb := runAnswer(t, func(w io.Writer) {
 		service.WriteFrame(w, service.FrameAlive, nil)
 		service.WriteFrame(w, service.FrameOutput, []byte("data\n"))
 		service.WriteFrame(w, service.FrameAlive, nil)
@@ -297,14 +266,17 @@ func TestTaskRunSkipsAnAliveFrame(t *testing.T) {
 func pathOf(t *testing.T, args ...string) string {
 	t.Helper()
 	var path string
-	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l := standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path = r.URL.Path
-		w.Header().Set(taskIDHeader, "t0000001")
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"id":"t0000001"}`)
 	}))
+	l.Frames("/sealab.task/Run", "t0000001", func(_ string, _ io.Reader, w io.Writer) {
+		path = "/sealab.task/Run"
+		service.WriteFrame(w, service.FrameStatus, []byte(`{"id":"t0000001","state":"exited","exit_status":0}`))
+	})
 	var out, errb syncBuffer
-	Run(args, strings.NewReader(""), &out, &errb, at(sock))
+	Run(args, strings.NewReader(""), &out, &errb, at(l.Socket))
 	return path
 }
 

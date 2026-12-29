@@ -68,12 +68,11 @@ func TestAPartThatIsNoPartOfAPathDoesNotReachAServer(t *testing.T) {
 	newNamed(t, f.root, `{"name":"c","bind":{"/s":"/peers"}}`)
 	socket := socketOf(f.dir, spawnIn(t, f.root, `{"realm":"c","image":"img"}`))
 	before := len(f.server.calls())
-	for _, part := range []string{"", ".", "..", "a%2fb", "%2e%2e", "a%20b", "a\tb", "a\x01b", "1a", "_a", "-a", ".a"} {
+	for _, part := range []string{"", ".", "..", "a%2fb", "%2e%2e", "a%20b", "a\tb", "a\x01b"} {
 		for _, tail := range []string{"", "/Press"} {
 			path := "/s/apple/" + part + tail
-			// A path that ends in an empty part is one "/" after the name.
-			if got := postRaw(t, socket, path); got != "not_found" && got != "" {
-				t.Errorf("POST %q answers %q, want not_found", path, got)
+			if got, want := postRaw(t, socket, path), refusalOf(path); got != want && got != "" {
+				t.Errorf("POST %q answers %q, want %s", path, got, want)
 			}
 		}
 	}
@@ -82,30 +81,38 @@ func TestAPartThatIsNoPartOfAPathDoesNotReachAServer(t *testing.T) {
 	}
 }
 
-// The first part below a service of the host or of the system is an endpoint
-// name, which has no hyphen and no dot.
-func TestAHyphenDirectlyBelowAServiceOfTheHostOrTheSystemIsRefused(t *testing.T) {
+// A part of any form below a service of the host reaches it, as below a server of a
+// realm: the service says what it serves. An ask names no part below a service of
+// the system. Explain says the same.
+func TestAPartOfAnyFormBelowAServiceOfTheHostReachesIt(t *testing.T) {
 	f := newBelowFixture(t)
 	drainSpans(t, f)
-	var got []string
-	f.l.host.(*fakeHost).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = append(got, r.URL.Path)
-		io.WriteString(w, r.URL.Path)
-	}))
-	for _, path := range []string{"/" + serviceA + "/my-app", "/" + serviceA + "/my-app/Press", "/" + serviceA + "/a.b", "/sys/task/my-app", "/sys/realm/a-b-c"} {
-		a := mustCall(t, f.root, "POST", path, `{}`)
-		var e struct{ Code, Message string }
-		json.Unmarshal(a.body, &e)
-		if a.status != http.StatusNotFound || e.Message != "not found" {
-			t.Errorf("POST %s answers %d %s, want the Linker's not_found", path, a.status, a.body)
+	refusal := func(path string) *answer {
+		t.Helper()
+		conn, err := dialRoot(f.l)()
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer conn.Close()
+		_, a, err := askFor(conn, path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
 	}
-	if len(got) != 0 {
-		t.Errorf("the service of the host got %v", got)
+	for _, below := range []string{"my-app", "my-app/Press", "a.b", "100"} {
+		if a := refusal("/" + serviceA + "/" + below); a != nil {
+			t.Errorf("an ask of %s below the service gets %d %s, want a switch", below, a.status, a.body)
+		}
+		wantExplained(t, f.root, `{"path":"/`+serviceA+"/"+below+`"}`, `{"steps":[],"end":"server","name":"`+serviceA+`","rest":"`+below+`"}`, "")
 	}
-	for _, path := range []string{"/" + serviceA + "/my-app/1", "/sys/task/my-app/1"} {
-		a := mustCall(t, f.root, "POST", realmSvc+"/Explain", `{"path":"`+path+`"}`)
-		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
+	for _, path := range []string{"/sys/task/my-app", "/sys/realm/a-b-c", "/sys/task/100"} {
+		a := refusal(path)
+		if a == nil {
+			t.Errorf("an ask of %s switches", path)
+			continue
+		}
+		wantCodeOf(t, *a, http.StatusNotFound, "not_found")
 	}
 }
 
@@ -117,7 +124,7 @@ func TestExplainOfARestBelowAHyphen(t *testing.T) {
 	for _, rest := range []string{"/Press", "/1"} {
 		wantExplained(t, f.root, `{"path":"/peers/apple/my-app`+rest+`"}`, "{"+strings.ReplaceAll(steps, "%[1]s", rest)+"}", "")
 	}
-	wantCodeOf(t, mustCall(t, f.root, "POST", realmSvc+"/Explain", `{"path":"/peers/apple/1"}`), http.StatusBadRequest, "invalid_argument")
+	wantExplained(t, f.root, `{"path":"/peers/apple/1"}`, `{"steps":[{"from":"/peers","to":"./peers","path":"./peers/apple/1"}],"end":"server","realm":"peers","daemon":"apple","name":"apple","rest":"1"}`, "")
 	// A local path of a server too.
 	wantExplained(t, f.root, `{"path":"./peers/apple/my-app"}`, `{"steps":[],"end":"server","realm":"peers","daemon":"apple","name":"apple","rest":"my-app"}`, "")
 	// A bind of the caller's own realm that leads above it.
@@ -125,19 +132,19 @@ func TestExplainOfARestBelowAHyphen(t *testing.T) {
 	wantExplained(t, f.taskIn(t, "c"), `{"path":"/cider/my-app/1"}`, `{"steps":[{"from":"/cider"}],"end":"above"}`, "")
 }
 
-// The line and the span of a call name the server as the service, and the part
-// below its name as the endpoint.
+// The line and the span of an ask name the server as the service, and not the
+// part below its name.
 func TestTheLineAndTheSpanOfACallBelowAHyphen(t *testing.T) {
 	f := newBelowFixture(t)
 	reaches(t, f.root, "/peers/apple/apple-press/Press", "/apple/apple-press/Press")
 	var line map[string]any
 	for _, text := range strings.Split(f.log.String(), "\n") {
 		var l map[string]any
-		if json.Unmarshal([]byte(text), &l) == nil && l["msg"] == "call" && l["service"] == "peers/apple" {
+		if json.Unmarshal([]byte(text), &l) == nil && l["msg"] == "connection" && l["service"] == "peers/apple" {
 			line = l
 		}
 	}
-	if line["endpoint"] != "apple-press" || line["status"] != float64(http.StatusOK) {
+	if line["status"] != float64(http.StatusSwitchingProtocols) {
 		t.Errorf("the line is %v", line)
 	}
 	deadline := time.After(3 * time.Second)
@@ -148,7 +155,7 @@ func TestTheLineAndTheSpanOfACallBelowAHyphen(t *testing.T) {
 				if attrValue(sp, "sealab.service")["stringValue"] != "peers/apple" {
 					continue
 				}
-				if got := attrValue(sp, "sealab.endpoint")["stringValue"]; got != "apple-press" || sp["name"] != "peers/apple-press" {
+				if got, has := attrValue(sp, "sealab.endpoint")["stringValue"]; has || sp["name"] != "sealab.connection" {
 					t.Errorf("the span %v names the endpoint %v", sp["name"], got)
 				}
 				return

@@ -16,7 +16,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/host`: the services of the host: their names, their directory and their units.
   `install` below it holds the steps of `sealab host install`.
 - `internal/find`: finds a service of the system for a client. `findtest` below it is a stand-in for the Linker.
-- `internal/connectclient`: the Go client of `connect/v1`, which the variable `SEALAB_CONNECT=1` turns on. `connecttest` below it is a stand-in for the Linker.
+- `internal/connectclient`: the Go client of `connect/v1`. `connecttest` below it is a stand-in for the Linker.
 - `internal/inference`: what the inference services share. A package below it holds what is of one provider.
 - `internal/gitservice`: the git service and git's helper.
 - `internal/itemservice`: the service of a list of open items (`docs/reference/services.md`, "A list of open items").
@@ -101,7 +101,8 @@ The first build fetches the crates that `bridge/Cargo.lock` names, and a build w
 The tests run two ends in one process over the loopback, with unix sockets in the directory of temporary files, and use no other network.
 The second command links the C library statically, so the binary runs in an image with no library, such as `images/bridge/Containerfile` builds.
 `bridge/try.sh` is the end-to-end run, in a realm with two tethers (see its head).
-When `SEALAB_TEST_BRIDGE` names the built binary, the tests of `internal/linker` that join two Linkers with a bridge run two of it over the loopback, in the place of a copy of bytes:
+When `SEALAB_TEST_BRIDGE` names the built binary, by an absolute path, the test of `internal/linker` that joins two Linkers with a bridge runs two of it over the loopback.
+Without it, the test skips.
 
 ```
 SEALAB_TEST_BRIDGE=$PWD/bridge/target/x86_64-unknown-linux-gnu/release/sealab-bridge go test -run Bridge ./internal/linker/

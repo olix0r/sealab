@@ -3,7 +3,6 @@ package linker
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"strings"
@@ -217,10 +216,8 @@ func TestATaskOverTheBoundOfItsEnvironmentIsRefused(t *testing.T) {
 		if !strings.Contains(string(a.body), want) {
 			t.Errorf("%s: NewDaemon answered %s", what, a.body)
 		}
-		resp := runCall(t, socket, strings.NewReader(body+"\n"))
-		got, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(got), want) {
-			t.Errorf("%s: Run answered %d %s", what, resp.StatusCode, got)
+		if a = runAsk(t, socket, body+"\n"); a.status != http.StatusBadRequest || !strings.Contains(string(a.body), want) {
+			t.Errorf("%s: Run answered %d %s", what, a.status, a.body)
 		}
 	}
 	if n := len(fr.started()); n != started {

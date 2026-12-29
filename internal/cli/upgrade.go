@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab"
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/internal/version"
 )
@@ -106,7 +107,8 @@ func askVersion(getenv Getenv) (*version.Build, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx := withConnect(withTraceParent(context.Background(), getenv), getenv)
+	ctx := withTraceParent(context.Background(), getenv)
+	defer connectclient.CloseAll(ctx)
 	answer, err := doContext(ctx, askVersionWait, sock, http.MethodPost, "/sys/version/Get", []byte("{}"))
 	var ae *apiError
 	if errors.As(err, &ae) && ae.Code == "not_found" {

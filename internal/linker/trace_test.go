@@ -47,7 +47,10 @@ func callMaps(t *testing.T, log *syncBuffer, n int) []map[string]any {
 func seeing(seen chan<- http.Header, answer string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
-		seen <- r.Header.Clone()
+		// The Linker reads the description of a service that a realm binds.
+		if r.Method == http.MethodPost {
+			seen <- r.Header.Clone()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, answer)
 	})
@@ -62,42 +65,28 @@ const (
 	clientSpan  = "00f067aa0ba902b7"
 )
 
-// A service gets one trace context: the client's trace, and the Linker's own
-// span of the call as the parent. The line of the call has the same ids, so
-// one id joins the line of the Linker and the line of the service.
-func TestACallCarriesTheClientsTraceToTheServiceAndItsLineSaysIt(t *testing.T) {
-	seen := make(chan http.Header, 1)
+// A call to a name below /sys is in the trace of its own trace context, below the
+// client's span, and its line has a span of the Linker's own.
+func TestACallCarriesTheClientsTraceAndItsLineSaysIt(t *testing.T) {
 	const body, answer = `{"a":"bcdef"}`, `{"runs":[]}`
-	socket, log := realmOver(t, seeing(seen, answer))
-	got := exchange(t, socket, post("traceparent: 00-"+clientTrace+"-"+clientSpan+"-00\r\ntracestate: vendor=x\r\n", body), 1, "POST")
+	socket, log := realmOver(t, seeing(make(chan http.Header, 1), answer))
+	got := exchange(t, socket, post("traceparent: 00-"+clientTrace+"-"+clientSpan+"-00\r\n", body), 1, "POST")
 	if len(got) != 1 || got[0].status != http.StatusOK {
 		t.Fatalf("answers %v, want 200", statuses(got))
 	}
-	h := <-seen
-	tp, ok := service.ParseTraceParent(h.Values(service.TraceHeader))
-	if !ok {
-		t.Fatalf("the service got the trace context %q, want one valid value", h.Values(service.TraceHeader))
-	}
-	if tp.TraceID != clientTrace || tp.Flags != "00" {
-		t.Fatalf("the service got %+v, want the client's trace and flags", tp)
-	}
-	if tp.SpanID == clientSpan {
-		t.Fatal("the service got the client's span as its parent, want the Linker's")
-	}
-	if v := h.Values(service.TraceStateHeader); len(v) != 1 || v[0] != "vendor=x" {
-		t.Fatalf("the service got the trace state %q, want the client's", v)
-	}
 	line := callMaps(t, log, 1)[0]
+	if span, _ := line["span_id"].(string); len(span) != 16 || span == clientSpan {
+		t.Fatalf("the line has the span %q, want one of the Linker's own", span)
+	}
 	for name, want := range map[string]any{
 		"trace_id":       clientTrace,
-		"span_id":        tp.SpanID,
 		"parent_span_id": clientSpan,
 		"bytes_up":       float64(len(body)),
 		"bytes_down":     float64(len(answer)),
-		"service":        readService,
+		"service":        sysTaskName,
 		"endpoint":       "List",
 		"status":         float64(http.StatusOK),
-		"host_service":   readService,
+		"host_service":   TaskService,
 	} {
 		if line[name] != want {
 			t.Errorf("the line has %s %v, want %v: %v", name, line[name], want, line)
@@ -108,15 +97,14 @@ func TestACallCarriesTheClientsTraceToTheServiceAndItsLineSaysIt(t *testing.T) {
 	}
 	// demo/demo.sh reads the status and the service of the host as one
 	// run of the line, so nothing stands between the two.
-	if run := `"status":200,"host_service":"` + readService + `"`; !strings.Contains(log.String(), run) {
+	if run := `"status":200,"host_service":"` + TaskService + `"`; !strings.Contains(log.String(), run) {
 		t.Errorf("the line is %s, want the run %s", log.String(), run)
 	}
 }
 
-// A call with no trace context, or with one that is not valid, starts a new
-// trace. No part of the client's value reaches the service, and its trace
-// state does not either.
-func TestACallWithNoValidTraceContextStartsANewTrace(t *testing.T) {
+// A call with no trace context, or with one that is not valid, is in the trace of
+// the ask, below its span.
+func TestACallWithNoValidTraceContextIsInTheTraceOfTheAsk(t *testing.T) {
 	valid := "00-" + clientTrace + "-" + clientSpan + "-01"
 	for name, extra := range map[string]string{
 		"no context":         "",
@@ -127,59 +115,16 @@ func TestACallWithNoValidTraceContextStartsANewTrace(t *testing.T) {
 		"junk":               "traceparent: junk\r\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			seen := make(chan http.Header, 1)
-			socket, log := realmOver(t, seeing(seen, `{}`))
+			socket, log := realmOver(t, seeing(make(chan http.Header, 1), `{}`))
 			got := exchange(t, socket, post(extra, `{}`), 1, "POST")
 			if len(got) != 1 || got[0].status != http.StatusOK {
 				t.Fatalf("answers %v, want 200", statuses(got))
 			}
-			h := <-seen
-			tp, ok := service.ParseTraceParent(h.Values(service.TraceHeader))
-			if !ok {
-				t.Fatalf("the service got the trace context %q, want one valid value", h.Values(service.TraceHeader))
-			}
-			if tp.TraceID == clientTrace || tp.SpanID == clientSpan || tp.Flags != "01" {
-				t.Fatalf("the service got %+v, want a new trace", tp)
-			}
-			if v := h.Values(service.TraceStateHeader); len(v) != 0 {
-				t.Fatalf("the service got the trace state %q with a trace that is not the client's", v)
-			}
 			line := callMaps(t, log, 1)[0]
-			if line["trace_id"] != tp.TraceID || line["span_id"] != tp.SpanID {
-				t.Fatalf("the line has the trace %v and the span %v, want %s and %s", line["trace_id"], line["span_id"], tp.TraceID, tp.SpanID)
-			}
-			if p, ok := line["parent_span_id"]; ok {
-				t.Fatalf("the line names the parent %v of a trace that the Linker started", p)
+			if p, _ := line["parent_span_id"].(string); len(p) != 16 || p == clientSpan || line["trace_id"] == clientTrace {
+				t.Fatalf("the line is %v, want the trace of the ask below its span", line)
 			}
 		})
-	}
-}
-
-// A call that the Linker answers itself has a trace and a span too, and the
-// bytes of the Linker's own answer.
-func TestTheLineOfACallThatTheLinkerAnswersHasATrace(t *testing.T) {
-	seen := make(chan http.Header, 1)
-	socket, log := realmOver(t, seeing(seen, `{}`))
-	raw := "POST /other.Name/List HTTP/1.1\r\nHost: sealab\r\ntraceparent: 00-" + clientTrace + "-" + clientSpan + "-01\r\nContent-Length: 2\r\n\r\n{}"
-	got := exchange(t, socket, raw, 1, "POST")
-	if len(got) != 1 || got[0].status != http.StatusNotFound {
-		t.Fatalf("answers %v, want 404", statuses(got))
-	}
-	line := callMaps(t, log, 1)[0]
-	if line["trace_id"] != clientTrace || line["parent_span_id"] != clientSpan {
-		t.Fatalf("the line is %v, want the client's trace and span", line)
-	}
-	if s, _ := line["span_id"].(string); len(s) != 16 || s == clientSpan {
-		t.Fatalf("the line has the span %q, want one of the Linker's own", s)
-	}
-	if down, _ := line["bytes_down"].(float64); down <= 0 {
-		t.Fatalf("the line has bytes_down %v, want the bytes of the refusal", line["bytes_down"])
-	}
-	if up, ok := line["bytes_up"].(float64); !ok || up != 0 {
-		t.Fatalf("the line has bytes_up %v, want 0: the Linker read no byte of the body", line["bytes_up"])
-	}
-	if _, ok := line["duration"].(float64); !ok {
-		t.Fatalf("the line has no duration: %v", line)
 	}
 }
 
@@ -219,7 +164,7 @@ func spawnWith(t *testing.T, l *Linker, fr *fakeRunner, extra http.Header, body 
 		r.Header[name] = values
 	}
 	w := httptest.NewRecorder()
-	l.Root().ServeHTTP(w, r)
+	rootHandler(l).ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("Spawn %s: answer %d %s", body, w.Code, w.Body)
 	}
@@ -244,22 +189,16 @@ func TestATaskIsBelowItsLifeInTheTraceOfItsRealmsEnvironment(t *testing.T) {
 
 // A client that names traceparent in Connection asks each hop to remove the
 // header. The Linker reads the trace before it removes the header, so the
-// call stays in the client's trace, at the service and in the line.
+// call stays in the client's trace.
 func TestATraceContextThatConnectionNamesStillNamesTheTrace(t *testing.T) {
-	seen := make(chan http.Header, 1)
-	socket, log := realmOver(t, seeing(seen, `{}`))
+	socket, log := realmOver(t, seeing(make(chan http.Header, 1), `{}`))
 	got := exchange(t, socket, post("Connection: traceparent\r\ntraceparent: 00-"+clientTrace+"-"+clientSpan+"-01\r\n", `{}`), 1, "POST")
 	if len(got) != 1 || got[0].status != http.StatusOK {
 		t.Fatalf("answers %v, want 200", statuses(got))
 	}
-	h := <-seen
-	tp, ok := service.ParseTraceParent(h.Values(service.TraceHeader))
-	if !ok || tp.TraceID != clientTrace || tp.SpanID == clientSpan {
-		t.Fatalf("the service got the trace context %q, want the client's trace below the Linker's span", h.Values(service.TraceHeader))
-	}
 	line := callMaps(t, log, 1)[0]
-	if line["trace_id"] != clientTrace || line["parent_span_id"] != clientSpan || line["span_id"] != tp.SpanID {
-		t.Fatalf("the line is %v, want the client's trace and span, and the span that the service got", line)
+	if line["trace_id"] != clientTrace || line["parent_span_id"] != clientSpan {
+		t.Fatalf("the line is %v, want the client's trace and span", line)
 	}
 }
 

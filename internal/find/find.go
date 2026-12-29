@@ -77,9 +77,8 @@ type Cache struct {
 // lock is held while Find asks, so the lookup of one service waits for no
 // lookup of another.
 type decision struct {
-	mu     sync.Mutex
-	name   string
-	attach bool
+	mu   sync.Mutex
+	name string
 }
 
 // of returns the decision for the service at path.
@@ -98,7 +97,7 @@ func (c *Cache) of(path string) *decision {
 // Find returns the name by which to call s: its path when get of the path
 // gives a description with the protocol of s, and else today's name. A
 // caller that finds today's name by a search does so when Find returns it.
-// get sends GET of a path of the socket, and notFound says that its error has
+// get reads the description at a path of the realm, and notFound says that its error has
 // the code not_found. Any other error is Find's own, and is no decision: the
 // next call asks again.
 func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound func(error) bool) (string, error) {
@@ -114,28 +113,18 @@ func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound f
 	case err == nil:
 		var d struct {
 			Protocol string `json:"protocol"`
-			Attach   int    `json:"attach"`
 		}
 		if err := json.Unmarshal(answer, &d); err != nil {
-			return "", fmt.Errorf("the answer to GET %s is no description: %w", s.Path, err)
+			return "", fmt.Errorf("the answer for %s is no description: %w", s.Path, err)
 		}
 		if d.Protocol == s.Protocol {
-			name, found.attach = s.Path, d.Attach == 1
+			name = s.Path
 		}
 	case !notFound(err):
 		return "", err
 	}
 	found.name = name
 	return name, nil
-}
-
-// Attaches reports whether the description of s that Find read says attach: a
-// call of its Run can ask for the connection. It is false before Find.
-func (c *Cache) Attaches(s Service) bool {
-	found := c.of(s.Path)
-	found.mu.Lock()
-	defer found.mu.Unlock()
-	return found.attach
 }
 
 type key struct{}

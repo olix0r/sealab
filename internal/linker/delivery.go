@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"os"
 	"slices"
 	"time"
 
@@ -49,19 +50,42 @@ const (
 	maxReply = 1 + 2 + maxRefusalCode + 2 + maxRefusalMessage
 	// maxTaskID is the longest task id of an ACCEPT.
 	maxTaskID = 32
+	// handWait bounds one write of the Linker on a connection that it gives
+	// away.
+	handWait = time.Second
 )
 
-// connectMsg is a CONNECT. The Linker sends no export of its own by a
-// delivery, so the byte speaker is 0.
-type connectMsg struct {
-	id                  [16]byte
-	trace, caller, name string
-	rest, label         string
-	early               []byte
+// destination is where a name that is a service leads now: the Linker itself, for
+// a name below /sys, or a server, which takes a delivery.
+type destination struct {
+	system bool
+	// name is the name as the server serves it, and realm the path of the
+	// server's realm.
+	name  string
+	realm service.RealmPath
+	// key and task are those of a server that is a daemon or a task: task is the
+	// task whose socket a delivery dials, or "" when a daemon has no live task.
+	key  serveKey
+	task string
+	// dial opens a delivery. It is nil for the Linker itself, and for a daemon
+	// with no live task.
+	dial func(context.Context) (net.Conn, error)
 }
 
-func newConnect(trace, caller, name, rest, label string, early []byte) connectMsg {
-	m := connectMsg{trace: trace, caller: caller, name: name, rest: rest, label: label, early: early}
+// connectMsg is a CONNECT.
+type connectMsg struct {
+	id    [16]byte
+	trace string
+	// speaker says that the Linker sends its own export, and that caller is
+	// the path that the export is about.
+	speaker      bool
+	caller, name string
+	rest, label  string
+	early        []byte
+}
+
+// newConnect returns a CONNECT with a new id.
+func newConnect() (m connectMsg) {
 	rand.Read(m.id[:])
 	return m
 }
@@ -71,7 +95,11 @@ func newConnect(trace, caller, name, rest, label string, early []byte) connectMs
 func (m connectMsg) encode() []byte {
 	b := append([]byte{msgConnect}, m.id[:]...)
 	b = append(b, m.trace...)
-	b = append(b, 0)
+	speaker := byte(0)
+	if m.speaker {
+		speaker = 1
+	}
+	b = append(b, speaker)
 	for _, s := range []string{m.caller, m.name, m.rest, m.label, string(m.early)} {
 		b = binary.BigEndian.AppendUint16(b, uint16(len(s)))
 		b = append(b, s...)
@@ -186,4 +214,78 @@ func dialDelivery(ctx context.Context, wait time.Duration, dial func(context.Con
 		cancel()
 		conn.Close()
 	}, nil
+}
+
+// deliverPair delivers one end of a new connection to the server that dial
+// reaches, with m, and returns the other end, on which the Linker calls the
+// server. A refusal of the server is an error of the type refusal.
+func deliverPair(ctx context.Context, wait time.Duration, dial func(context.Context) (net.Conn, error), m connectMsg) (net.Conn, error) {
+	ours, theirs, err := connPair()
+	if err != nil {
+		return nil, err
+	}
+	defer theirs.Close()
+	server, done, err := dialDelivery(ctx, wait, dial)
+	if err == nil {
+		defer done()
+		var a accepted
+		a, err = deliver(server, m, theirs)
+		if err == nil && a.wire == wireFrames {
+			err = errBrokenReply
+		}
+		if err == nil {
+			err = switched(server)
+		}
+	}
+	if err != nil {
+		ours.Close()
+		return nil, err
+	}
+	return ours, nil
+}
+
+// withFD calls f with the descriptor of c, which stays open until f returns.
+func withFD(c net.Conn, f func(fd int)) error {
+	u, ok := c.(*net.UnixConn)
+	if !ok {
+		return errors.New("the connection is no unix socket")
+	}
+	raw, err := u.SyscallConn()
+	if err != nil {
+		return err
+	}
+	return raw.Control(func(s uintptr) { f(int(s)) })
+}
+
+// connPair returns the two ends of a new pair of connected sockets.
+func connPair() (net.Conn, net.Conn, error) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	var conns [2]net.Conn
+	for i, fd := range fds {
+		f := os.NewFile(uintptr(fd), "pair")
+		conn, ferr := net.FileConn(f)
+		f.Close()
+		conns[i], err = conn, cmp.Or(err, ferr)
+	}
+	if err != nil {
+		for _, conn := range conns {
+			if conn != nil {
+				conn.Close()
+			}
+		}
+		return nil, nil, err
+	}
+	return conns[0], conns[1], nil
+}
+
+// passConn is conn as the descriptor of it can be passed: a stillConn holds
+// the socket that it wraps.
+func passConn(conn net.Conn) net.Conn {
+	if s, ok := conn.(*stillConn); ok {
+		return s.Conn
+	}
+	return conn
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 )
 
 // typedDescription describes a service with an endpoint in another format and
@@ -105,13 +107,16 @@ func TestTaskOutputSaysThatItsBodyIsJSON(t *testing.T) {
 	h := newTaskHost(t)
 	id := h.task(t, "daftpunk")
 	h.runner.print(id, "kept\n")
+	connect := connectclient.New(h.root, "")
+	t.Cleanup(connect.Close)
+	linker := connectclient.Forward(connect)
 	sock := unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if strings.HasSuffix(q.URL.Path, "/Output") {
 			mu.Lock()
 			types = append(types, q.Header.Get("Content-Type"))
 			mu.Unlock()
 		}
-		h.handler.ServeHTTP(w, q)
+		linker.ServeHTTP(w, q)
 	}))
 	if code, out, errb := runAt(sock, "task", "output", id); code != 0 || out != "kept\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errb)

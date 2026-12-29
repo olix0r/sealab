@@ -229,7 +229,7 @@ What each value is depends on the build:
   If a destination pipe closes during the copy, the command exits 141 without an error object.
   For other copy errors, the command writes a JSON error after the task bytes on standard output when it can still write there.
 - Where a command makes several calls, `--json` prints one object of its own:
-  - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `/sys/realm/Show`, built from `GET /` of the task's socket, which needs none of the system's services.
+  - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `/sys/realm/Show`, built from `/sys/service/List`, which needs `/sys/service` and none of the system's other services.
     It has no `source` of an inward bind, which `sealab service call /sys/realm/Show` gives, and it adds `server` to a name that a task serves.
     On the host, it prints the answer of `/sys/realm/Show` about the root.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
@@ -237,7 +237,7 @@ What each value is depends on the build:
     An element is the answer of the endpoint for that realm, or `{"name":NAME,"error":{"code":...,"message":...}}`.
     An element of `remove` has the member `name` too.
     For a realm that goes with the removal of one above it, the counts of the element are 0.
-  - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own path.
+  - `service list --realm NAME` prints `{"services":[...]}`, each entry as `/sys/service/List` of that realm would give it, under the realm's own path.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
   - `host install --json` prints `{"dry_run":...,"steps":[...]}`, with each step as the text mode prints it.

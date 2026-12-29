@@ -3,8 +3,8 @@
 A bridge joins a realm of one host to a realm of another host, so that a task of one host calls a service of the other by a path, as it calls any service.
 It is the program `sealab-bridge`, which runs as a daemon of a realm on each host, and the two programs hold one link between them, over iroh.
 Each program holds a secret key and names the public key of the other: it admits and dials that key alone.
-It copies bytes between a unix socket and a stream of the link.
-It reads HTTP only for a connection of `--serve` ("The protocol connect/v1").
+It speaks `sealab.olix0r.net/connect/v1` (`docs/reference/connect.md`): on the borrowing host it is a server, and on the lending host it is a client of the Linker ("The protocol connect/v1").
+Both hosts need a version of `sealab-bridge` and of sealab that speaks it.
 The host that lends decides what the other host reaches by the binds of the realm of its bridge, and by nothing else.
 
 The source is in `bridge/`, and `docs/reference/building.md`, "The bridge", says how to build it.
@@ -67,13 +67,12 @@ Each host makes one realm for the other host.
 On `apple`, the realm `us` holds what `apple` lends, and nothing else:
 
 ```
-sealab realm new us --bind /apple/cider=/cider --image base --tether /net/bridge --volume bridge:bridge
+sealab realm new us --bind /cider=/cider --image base --tether /net/bridge --volume bridge:bridge
 sealab task run -i --realm us base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
 sealab task run --realm us base -- /vol/bridge/sealab-bridge key --key /vol/bridge/apple.key
 ```
 
-The Linker of `apple` receives each call under the name that the bridge serves on `us`, which is `apple` here.
-So the realm binds each service that it lends under that prefix: `/apple/cider`.
+The realm binds each service that it lends at the path that the other host names below the bridge: the path `/peers/apple/cider` of `us` is `/cider` of the realm.
 
 On `us`, the realm `peers` holds the bridge:
 
@@ -89,7 +88,7 @@ The public key is no secret.
 
 ### The two daemons
 
-On `apple`, the bridge connects each stream of the peer to the socket of its own task:
+On `apple`, the bridge asks the Linker at the socket of its own task for each connection of the peer:
 
 ```
 sealab daemon new bridge --realm us base -- \
@@ -102,7 +101,7 @@ On `us`, the bridge serves the name `apple` and dials, and the root binds the re
 ```
 sealab daemon new apple --realm peers --serve apple --local base -- \
   /vol/bridge/sealab-bridge --key /vol/bridge/us.key --peer KEY-OF-APPLE \
-  --listen /run/sealab/serve/apple.sock --peer-addr ADDRESS-OF-APPLE:47842
+  --serve /run/sealab/serve/apple.sock --peer-addr ADDRESS-OF-APPLE:47842
 sealab realm bind --bind /peers=./peers
 ```
 
@@ -130,7 +129,8 @@ In a task that holds `/peers`:
 sealab service call /peers/apple/cider/Press '{"apples": 3}'
 ```
 
-The call reaches the daemon `apple`, crosses the link, and arrives at the Linker of `apple` as a call of `/apple/cider/Press` by the task of the daemon `bridge`.
+The connection reaches the daemon `apple` and crosses the link.
+The bridge of `apple` asks its Linker for `/cider`, as the task of the daemon `bridge`, and the call `Press` goes on that connection.
 
 A harness reaches a model that a peer lends by a bind of the model, or by its path below the peer.
 The variable of the proxy names the path (`docs/reference/agents.md`, "The proxy"), in the `--env` of the realm or of the task:
@@ -140,13 +140,13 @@ sealab realm new borrow --bind /model/anthropic=/peers/apple/model --image agent
 sealab task run --realm borrow agent -- claude -p 'TASK'
 ```
 
-Here `apple` lends a service of the protocol `anthropic.com/messages/v1` as `/apple/model`.
+Here `apple` lends a service of the protocol `anthropic.com/messages/v1` as `/model`.
 
 ### Read each other's version
 
 This walk needs no login and no model.
 Each side lends `/sys/version` to the realm of its peer, and reads the version of the other host.
-"Join two hosts" serves one direction, so make the two daemons again, each with both `--listen` and `--connect`.
+"Join two hosts" serves one direction, so make the two daemons again, each with both `--serve` and `--connect`.
 
 On `apple`, the bridge also serves the name `us`, which the root binds below `/peers`:
 
@@ -154,9 +154,9 @@ On `apple`, the bridge also serves the name `us`, which the root binds below `/p
 sealab daemon remove bridge --realm us
 sealab daemon new bridge --realm us --serve us --local base -- \
   /vol/bridge/sealab-bridge --key /vol/bridge/apple.key --peer KEY-OF-US \
-  --connect /run/sealab/sealab.sock --listen /run/sealab/serve/us.sock --port 47842
+  --connect /run/sealab/sealab.sock --serve /run/sealab/serve/us.sock --port 47842
 sealab realm bind --bind /peers/us=./us/us
-sealab realm bind us --bind /apple/version=/sys/version
+sealab realm bind us --bind /version=/sys/version
 ```
 
 On `us`, the bridge also connects to the socket of its own task, so `apple` can call what the realm `peers` holds:
@@ -165,9 +165,9 @@ On `us`, the bridge also connects to the socket of its own task, so `apple` can 
 sealab daemon remove apple --realm peers
 sealab daemon new apple --realm peers --serve apple --local base -- \
   /vol/bridge/sealab-bridge --key /vol/bridge/us.key --peer KEY-OF-APPLE \
-  --listen /run/sealab/serve/apple.sock --connect /run/sealab/sealab.sock \
+  --serve /run/sealab/serve/apple.sock --connect /run/sealab/sealab.sock \
   --peer-addr ADDRESS-OF-APPLE:47842
-sealab realm bind peers --bind /us/version=/sys/version
+sealab realm bind peers --bind /version=/sys/version
 ```
 
 Then `us` reads the version of `apple`:
@@ -188,29 +188,20 @@ A maker who does not want that lends nothing.
 
 ### The tokens of a borrowed model
 
-The Linker of `apple` puts the tokens of a call on its own span, and gives the same facts to its caller, the bridge (`docs/realm-contract.md`, "What the Linker does").
-The bridge copies them to `us`.
-It needs no telemetry service on `apple`: with none, `apple` makes no span and still passes the facts.
-The same holds when a daemon or a task serves the lent model on `apple`.
-The Linker of `us` reads the facts of its bridge, as of every server that a caller reaches by a bind.
-The holder of the key of `apple` then states the numbers and the model of each call that it answers, true or not.
-So whoever binds a name of a peer trusts the peer with the cost of those calls.
-The numbers of the telemetry of `apple` do not depend on the peer.
+The server on `apple` records each call and its tokens, in the telemetry of `apple`.
+It sends its span to the `/telemetry/write` that its own realm holds.
+The telemetry service counts the call for the caller of the connection that reaches the server, which is the task of the daemon `bridge`.
 
-When the two ends of a bridge are on one host, the Linker makes two spans of each call of the borrowed model, and each holds the facts.
-One span is at the path of the task that calls the borrowed model, and one is at the path of the task of the lending bridge.
-Each realm that holds both of these tasks, in it or below it, counts the call twice.
-The root holds every task, so the sums of the whole host hold the call twice.
-On one host, bind the model to the borrowing realm and use no bridge.
-Where a bridge must stay, put the lending bridge in a realm directly below the root that holds no borrower: then only the sums of the whole host hold the call twice.
+`us` records the connection to the bridge and no call: its Linker records the caller and the start (`docs/reference/connect.md`, "Records").
+So the sums of `us` hold no tokens of a borrowed model.
 
 ### Run work on another host
 
 Here the two hosts join as in "Join two hosts", and the bridge of the borrowing host serves the name `far` in the place of `apple`.
-The lending realm binds `/far/sys/realm=/sys/realm` and `/far/sys/task=/sys/task`:
+The lending realm holds `/sys/realm` and `/sys/task`:
 
 ```
-sealab realm bind us --bind /far/sys/realm=/sys/realm --bind /far/sys/task=/sys/task
+sealab realm bind us --bind /sys/realm=/sys/realm --bind /sys/task=/sys/task
 ```
 
 The borrowing realm binds `/sys/realm` and `/sys/task` below the peer:
@@ -227,7 +218,8 @@ Give that realm the images, volumes and limits that the other host may use, and 
 A task that starts in `us` itself gets the tether of the bridge, and fails while the bridge holds the port.
 So the other host runs each task with `--realm`, in a realm that it makes below `us`.
 
-When the link drops, an attached `sealab task run` ends with `unavailable`, and the lending Linker stops its task.
+When the link drops, the connection of an attached `sealab task run` ends.
+The tether of the lending host then sends the task SIGTERM, and SIGKILL 10 seconds later (`docs/reference/connect.md`, "A task's connection").
 A detached task runs on.
 
 ## See what a bridge lends
@@ -278,24 +270,31 @@ The program runs as the user 1000 of its container, as a task of `base` does, an
 ## What the far side sees
 
 A service of `apple` sees one caller for every call of the other host: the task of the daemon `bridge` in the realm `us`.
-Its `Sealab-Realm` names that realm, that daemon and that task, by ids.
-It does not learn which task of `us` made the call.
-The calls count against the limits of the realm `us`, and against the Linker's bounds on the calls of one realm.
+The `CONNECT` of each connection also has, as its `label`, the path of the caller on `us`.
+The holder of the key of `us` states that path, so it grants nothing, and no server decides a right by it.
+The work that the calls make counts against the limits of the realm `us`.
 
 ## What `sealab service list` shows
 
 `sealab service list` shows the name of a bridge as `a set`, and `sealab service describe` of the name lists what the other host lends.
 `sealab service describe` of a path below the name gives that path's description, or its set.
-The Linker of `us` asks the bridge with `GET /apple`, and `apple` answers with the listing of a set, because `/apple` is the set of the names that it lends.
-The Linker of `us` states the `service` of each entry of that listing as the caller's own path ("A set from a server" in `docs/realm-contract.md`).
+The Linker of `us` asks the bridge for `GET /`, and the bridge of `apple` builds the set from `/sys/service` of its realm.
+So the realm of the lending bridge holds `/sys/service`, or the other host gets no set:
 
-A name that `apple` lends directly below `/apple` can be any part of a path, such as one with a `-`: the listing of `us` has it, and a call of its path reaches `apple`.
-The listing states what the other host says that it holds, and nothing about trust.
+```
+sealab realm bind us --bind /sys/service=/sys/service
+```
+
+The holder of the key of `us` can then call `/sys/service` of the realm `us`, which says what the realm holds and its limits.
+The Linker of `us` states the `service` of each entry of the set as the caller's own path ("A set from a server" in `docs/realm-contract.md`).
+
+A name that `apple` lends can be any part of a path, such as one with a `-`: the set on `us` has it, and a call of its path reaches `apple`.
+The set states what the other host says that it holds, and nothing about trust.
 
 ## What the holder of the peer key can do
 
 On the host that lends, the holder of the key of `us` calls each path that the realm `us` holds, as often as that realm's limits allow.
-The bridge checks only the form of the path of a connection of `--serve`, and grants nothing by a path: the realm is the wall.
+The bridge checks only the form of the path of a connection, and grants nothing by a path: the realm is the wall.
 So give that realm only what the other host may use, and never `/sys/realm` or `/sys/task` unless those are the lending.
 A path that the realm does not hold answers `not_found`.
 
@@ -317,9 +316,9 @@ To lend less, remove the realm and make it again with fewer binds.
 
 ```
 sealab-bridge key --key FILE
-sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--serve SOCKET]
-              [--connect SOCKET] [--port PORT] [--addr IP]
-              [--peer-addr IP:PORT] [--relay URL] [--lookup]
+sealab-bridge --key FILE --peer KEY [--serve SOCKET] [--connect SOCKET]
+              [--port PORT] [--addr IP] [--peer-addr IP:PORT]
+              [--relay URL] [--lookup]
 ```
 
 - `--key FILE` names the secret key.
@@ -327,56 +326,49 @@ sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--serve SOCKET]
   It writes the file under another name and renames it into place, so a stop at any moment leaves the whole key or no key file.
   It refuses a file that holds no key, such as an empty file, with a message that names the file.
 - `--peer KEY` names the one public key that the program admits and dials.
-- `--listen SOCKET` listens on the unix socket and copies each connection to a new stream.
-  The socket has mode 0666, which a served name needs (`docs/realm-contract.md`, "A call into a served name"), and the program makes it under another name and renames it into place.
 - `--serve SOCKET` takes the deliveries of `sealab.olix0r.net/connect/v1` ("The protocol connect/v1").
-- `--connect SOCKET` copies each stream of the peer's `--listen` to a new connection of the unix socket.
-  For a connection of the peer's `--serve`, it asks the Linker at the socket for the rest of the name ("The protocol connect/v1").
+  The socket has mode 0666, which a served name needs, and the program makes it under another name and renames it into place.
+- `--connect SOCKET` asks the Linker at the unix socket for each connection of the peer's `--serve` ("The protocol connect/v1").
 - `--port PORT` and `--addr IP` name the local UDP socket.
   The default is a port that the system picks, on `0.0.0.0`.
 - `--peer-addr IP:PORT` names where the peer accepts.
   A peer with an IPv6 address needs an IPv6 `--addr`, such as `::`, because the program refuses a mix of the two.
 
-The program needs at least one of `--listen`, `--serve` and `--connect`.
-One process may take all three, and one link carries both directions.
-One link carries at least 256 calls of `--listen` or connections of `--serve` at once in each direction, and 256 is the number of calls that the Linker lets into one served name at once.
-A call of `--listen` above the limit of the link waits, with no answer, until enough others end.
+The program needs at least one of `--serve` and `--connect`.
+One process may take both, and one link carries both directions.
+One link carries at least 256 connections of `--serve` at once in each direction.
 A connection of `--serve` above the limit waits until enough others end or its Linker ends the delivery, which `connect/v1` has it do after 30 seconds.
 A program with `--peer-addr`, `--relay` or `--lookup` dials, and any program accepts its peer.
-When both programs dial, they hold two connections, and a new call goes to the newest connection that is open.
+When both programs dial, they hold two links, and a new stream goes on the newest link that is open.
 
 A link ends after 5 seconds with nothing from the peer, and each end sends a keep-alive each second.
 A program that dials waits 1 second after a link ends or a dial fails, and dials again.
 It doubles the wait each time, to at most 30 seconds, until a link stays up for 30 seconds.
-With no link, a caller of `--listen` gets at once an answer of HTTP with the status 503 and the sealab error `unavailable`, which states the reason.
-This is the one place where `--listen` writes HTTP.
-With no link, a delivery of `--serve` gets the refusal `unavailable` with the reason.
-A call in flight fails when its link ends.
+With no link, a delivery of `--serve` gets at once the refusal `unavailable` with the reason, and the client gets it from its Linker.
+A connection that is open fails when its link ends.
 
 The log has one line for a link that comes up, with its path, `direct` with the address or `relay` with the URL; one line for a link that goes down, with the reason; and one line for the first refused key.
 After that line, the refused keys have at most one line each minute, which names one key and counts the other refusals since the last such line.
 It has no line for a call.
+It has a line for a stream of the peer that does not start with the byte 1, which the program resets.
 A failure that repeats, such as a dial that fails, has one line until the failure changes.
 A line holds a space in place of each control character, so a reason that the peer gives starts no line of its own.
 
 ### The protocol connect/v1
 
-No Linker of this version of sealab speaks `sealab.olix0r.net/connect/v1`, so no join of two hosts uses `--serve` yet.
-
 On the host that borrows, `--serve SOCKET` makes the program a server of the protocol.
 It binds the socket, of the type `SOCK_SEQPACKET`, with mode 0666, and takes one delivery for each connection of a client.
 It sends the rest of the name, the caller, the trace and the client's bytes to the peer, and answers with what the peer answers.
 
-On the host that lends, `--connect SOCKET` also takes these connections.
+On the host that lends, `--connect SOCKET` takes these connections.
 The program asks the Linker at the socket for the rest of the name, so the lending realm binds each service with no prefix for the peer: `/cider`, not `/apple/cider`.
 The ask carries the trace, and the caller of the other host in `Sealab-Caller-Label`, which grants nothing.
 For an empty rest, and for a rest that names a set, the program reads the set from `/sys/service` of its realm and answers `GET /` with it.
 A realm that does not hold `/sys/service` gives no set.
 
 The link carries one stream for each connection.
-With `--listen`, a stream holds the bytes of the connection and nothing else.
-With `--serve`, the stream starts with the byte 1, then the rest, the caller, the trace and the bytes that the Linker had read, and the peer's answer comes before the server's bytes.
-The peer tells the two apart by that first byte, which starts no request of HTTP.
+The stream starts with the byte 1, then the rest, the caller, the trace and the bytes that the Linker had read, and the peer's answer comes before the server's bytes.
+A program resets a stream that starts with another byte, so that a later form of the stream can differ.
 
 ### What leaves the host
 

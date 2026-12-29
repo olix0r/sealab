@@ -1,11 +1,12 @@
 package linker
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
+	"net/textproto"
 	"os"
 	"strings"
 	"testing"
@@ -91,7 +92,7 @@ func (g *traceRig) spanOf(t *testing.T, id string) readSpan {
 		if sp, ok := g.spans[id]; ok {
 			return sp
 		}
-		e := next(t, g.got)
+		e := nextOfAny(t, g.got)
 		for _, sp := range e.spans {
 			spanID, _ := sp["spanId"].(string)
 			g.spans[spanID] = readSpan{path: e.path, span: sp}
@@ -113,11 +114,11 @@ func (g *traceRig) lineWhere(t *testing.T, what string, want func(map[string]any
 	}
 }
 
-// linesWhere returns each line of a call that is as want says.
+// linesWhere returns each line of a call, and of an ask, that is as want says.
 func (g *traceRig) linesWhere(want func(map[string]any) bool) (found []map[string]any) {
 	for raw := range strings.SplitSeq(strings.TrimSpace(g.log.String()), "\n") {
 		var line map[string]any
-		if json.Unmarshal([]byte(raw), &line) == nil && line["msg"] == "call" && want(line) {
+		if json.Unmarshal([]byte(raw), &line) == nil && (line["msg"] == "call" || line["msg"] == "connection") && want(line) {
 			found = append(found, line)
 		}
 	}
@@ -129,6 +130,15 @@ func (g *traceRig) linesWhere(want func(map[string]any) bool) (found []map[strin
 // parent.
 func (g *traceRig) wantBy(t *testing.T, what string, line map[string]any, by, path, trace, parent string) {
 	t.Helper()
+	// A call on a connection to a name below /sys that brings no context is below the
+	// span of the ask, and parent is what that span is below.
+	if ask, _ := line["parent_span_id"].(string); line["msg"] == "call" && ask != parent {
+		sp := g.spanOf(t, ask)
+		if above, _ := sp.span["parentSpanId"].(string); sp.span["name"] != "sealab.connection" || above != parent || sp.path != path || sp.span["traceId"] != trace {
+			t.Errorf("%s: the span above it is %v of %s, want the ask of %s, in the trace %s below %q", what, sp.span, sp.path, path, trace, parent)
+		}
+		parent = ask
+	}
 	if lineBy, _ := line["trace_by"].(string); lineBy != by || line["trace_id"] != trace || (parent != "" && line["parent_span_id"] != parent) {
 		t.Errorf("%s: the line is %v, want trace_by %s in the trace %s below %q", what, line, by, trace, parent)
 	}
@@ -158,21 +168,59 @@ func (g *traceRig) spawn(t *testing.T, traceparent, body string) (string, servic
 	return starts[len(starts)-1].ID, tp
 }
 
-// call makes one call of the service from the task id, with extra as its
-// headers, and returns the trace context that the service got, its trace
-// state, and the line of the call.
-func (g *traceRig) call(t *testing.T, id, endpoint, extra string) (service.TraceParent, []string, map[string]any) {
+// call makes one call of the service from the task id, on an ask with extra as its
+// headers, and returns the trace context that the service got and the line of the
+// ask, with the parent and the word of its trace.
+func (g *traceRig) call(t *testing.T, id, endpoint, extra string) (service.TraceParent, map[string]any) {
 	t.Helper()
-	raw := "POST /" + seesService + "/" + endpoint + " HTTP/1.1\r\nHost: sealab\r\n" + extra + "Content-Length: 2\r\n\r\n{}"
-	if got := exchange(t, socketOf(g.dir, id), raw, 1, "POST"); len(got) != 1 || got[0].status != http.StatusOK {
-		t.Fatalf("the call answers %v, want 200", statuses(got))
+	if a := askLines(t, socketOf(g.dir, id), "/"+seesService, endpoint, extra, "", `{}`); a.status != http.StatusOK {
+		t.Fatalf("the call answers %d, want 200", a.status)
 	}
 	h := <-g.seen
 	tp, ok := service.ParseTraceParent(h.Values(service.TraceHeader))
 	if !ok {
 		t.Fatalf("the service got the trace context %q, want one valid value", h.Values(service.TraceHeader))
 	}
-	return tp, h.Values(service.TraceStateHeader), g.line(t, endpoint)
+	line := g.connection(t, tp.SpanID)
+	// The line of an ask names no parent and no word: the span does. The rule of
+	// both is traceOf.
+	of := realmAt(socketOf(g.dir, id)).traceOf(headerOf(extra), nil)
+	if of.parent != "" {
+		line["parent_span_id"] = of.parent
+	}
+	if of.by != "" {
+		line["trace_by"] = of.by
+	}
+	return tp, line
+}
+
+// askBelow gives the line of an ask the parent and the word that its span has.
+func (g *traceRig) askBelow(t *testing.T, line map[string]any) {
+	t.Helper()
+	id, _ := line["span_id"].(string)
+	span := g.spanOf(t, id).span
+	line["parent_span_id"], line["trace_by"] = span["parentSpanId"], attr(span, service.TraceByAttr)
+}
+
+// headerOf returns the header lines of extra as the Linker reads them.
+func headerOf(extra string) http.Header {
+	h, _ := textproto.NewReader(bufio.NewReader(strings.NewReader(extra + "\r\n"))).ReadMIMEHeader()
+	return http.Header(h)
+}
+
+// connection waits for the line of the ask whose span is span, and returns it.
+func (g *traceRig) connection(t *testing.T, span string) map[string]any {
+	t.Helper()
+	var line map[string]any
+	waitFor(t, func() bool {
+		for _, l := range logLines(t, g.log, "connection") {
+			if l["span_id"] == span {
+				line = l
+			}
+		}
+		return line != nil
+	})
+	return line
 }
 
 // line waits for the line of the call of endpoint, and returns it.
@@ -214,38 +262,24 @@ func TestACallWithNoTraceContextIsInTheTraceOfItsTask(t *testing.T) {
 	if trace, parent, span := g.lifeOf(t, id); start.TraceID != clientTrace || trace != clientTrace || parent != g.line(t, "Spawn")["span_id"] || start.SpanID != span {
 		t.Fatalf("the task has %+v, and its record the trace %s below %s with the span %s of its life: want the trace of the call that started it, the life below the span of that call's line, and the task's programs below the life", start, trace, parent, span)
 	}
-	// A trace state with no trace context speaks of no trace of the call,
-	// so it does not pass.
-	tp, state, line := g.call(t, id, "One", "tracestate: vendor=x\r\n")
+	tp, line := g.call(t, id, "One", "tracestate: vendor=x\r\n")
 	wantIn(t, "a call with no context", tp, line, start)
-	if len(state) != 0 {
-		t.Errorf("the service got the trace state %q beside a trace that the client did not name", state)
-	}
-	again, state, line := g.call(t, id, "Two", "traceparent: junk\r\ntracestate: vendor=x\r\n")
+	again, line := g.call(t, id, "Two", "traceparent: junk\r\ntracestate: vendor=x\r\n")
 	wantIn(t, "a call with a context that is not valid", again, line, start)
 	if again.SpanID == tp.SpanID {
 		t.Errorf("two calls have the one span %s", tp.SpanID)
 	}
-	if len(state) != 0 {
-		t.Errorf("the service got the trace state %q beside a context that is not valid", state)
-	}
 	const other, otherSpan = "33333333333333333333333333333333", "4444444444444444"
 	// Two contexts are none, as for a caller with no trace.
 	valid := "traceparent: 00-" + other + "-" + otherSpan + "-00\r\n"
-	twice, state, line := g.call(t, id, "Twice", valid+valid+"tracestate: vendor=x\r\n")
+	twice, line := g.call(t, id, "Twice", valid+valid+"tracestate: vendor=x\r\n")
 	wantIn(t, "a call with two contexts", twice, line, start)
-	if len(state) != 0 {
-		t.Errorf("the service got the trace state %q beside two contexts", state)
-	}
 	// A context that the client also names in Connection is still the
 	// client's own.
-	named, _, line := g.call(t, id, "Named", "Connection: traceparent\r\n"+valid)
+	named, line := g.call(t, id, "Named", "Connection: traceparent\r\n"+valid)
 	wantIn(t, "a call with a context that Connection names", named, line, service.TraceParent{TraceID: other, SpanID: otherSpan, Flags: "00"})
-	own, state, line := g.call(t, id, "Three", "traceparent: 00-"+other+"-"+otherSpan+"-00\r\ntracestate: vendor=x\r\n")
+	own, line := g.call(t, id, "Three", "traceparent: 00-"+other+"-"+otherSpan+"-00\r\ntracestate: vendor=x\r\n")
 	wantIn(t, "a call with a context of its own", own, line, service.TraceParent{TraceID: other, SpanID: otherSpan, Flags: "00"})
-	if len(state) != 1 || state[0] != "vendor=x" {
-		t.Errorf("the service got the trace state %q beside the client's own trace, want the client's", state)
-	}
 
 	// A task that a call with no context started is in the trace that the
 	// Linker started for that call.
@@ -253,22 +287,19 @@ func TestACallWithNoTraceContextIsInTheTraceOfItsTask(t *testing.T) {
 	if fresh.TraceID == "" || fresh.TraceID == clientTrace {
 		t.Fatalf("the second task has %+v, want a new trace", fresh)
 	}
-	tp, _, line = g.call(t, id, "Four", "")
+	tp, line = g.call(t, id, "Four", "")
 	wantIn(t, "a call of a task that a call with no context started", tp, line, fresh)
 
-	// The root is no task: each call of it with no context starts a trace.
+	// The root is no task: each ask of it with no context starts a trace.
 	seen := map[any]bool{}
 	for range 2 {
-		do(g.l.Root(), "POST", "/"+seesService+"/Root", `{}`)
+		do(rootHandler(g.l), "POST", "/"+seesService+"/Root", `{}`)
 		h := <-g.seen
 		tp, _ := service.ParseTraceParent(h.Values(service.TraceHeader))
 		if tp.TraceID == "" || seen[tp.TraceID] || tp.TraceID == fresh.TraceID || tp.TraceID == clientTrace {
 			t.Fatalf("a call of the root has the trace %q, want a new one at each call", tp.TraceID)
 		}
 		seen[tp.TraceID] = true
-	}
-	if _, has := g.line(t, "Root")["parent_span_id"]; has {
-		t.Errorf("the line of a call of the root names a parent: %v", g.line(t, "Root"))
 	}
 }
 
@@ -285,14 +316,14 @@ func TestTheTraceOfATaskIsTheTraceContextOfItsEnvironment(t *testing.T) {
 	if want := g.under(t, id, chosen); got != want {
 		t.Fatalf("the task has %+v, want the trace of its realm's environment below the span of its life: %+v", got, want)
 	}
-	tp, _, line := g.call(t, id, "Realm", "")
+	tp, line := g.call(t, id, "Realm", "")
 	wantIn(t, "a call of a task whose realm names the variable", tp, line, got)
 	if line["trace_by"] != service.TraceByMaker {
 		t.Errorf("a call of a task whose realm names the variable has the word %v, want %s", line["trace_by"], service.TraceByMaker)
 	}
 	// A program that sends the task's own TRACEPARENT, as the CLI and the
 	// module for Python do, is in the same place, with the same word.
-	tp, _, line = g.call(t, id, "Sent", "traceparent: "+got.String()+"\r\n")
+	tp, line = g.call(t, id, "Sent", "traceparent: "+got.String()+"\r\n")
 	wantIn(t, "a call that sends the TRACEPARENT of its task", tp, line, got)
 	if line["trace_by"] != service.TraceByMaker {
 		t.Errorf("a call that sends the TRACEPARENT of its task has the word %v, want %s", line["trace_by"], service.TraceByMaker)
@@ -303,7 +334,7 @@ func TestTheTraceOfATaskIsTheTraceContextOfItsEnvironment(t *testing.T) {
 	if want := g.under(t, id, service.TraceParent{TraceID: "55555555555555555555555555555555", SpanID: "6666666666666666", Flags: "00"}); got != want {
 		t.Fatalf("the task has %+v, want the trace of its own env below the span of its life: %+v", got, want)
 	}
-	tp, _, line = g.call(t, id, "Own", "")
+	tp, line = g.call(t, id, "Own", "")
 	wantIn(t, "a call of a task whose own env names the variable", tp, line, got)
 	// Show gives the env as the task's maker gave it.
 	shown := callOK(t, rootCaller(g.l), taskSvc+"/Show", `{"task":"`+id+`"}`)
@@ -323,7 +354,7 @@ func TestTheTraceOfATaskIsTheTraceContextOfItsEnvironment(t *testing.T) {
 		}
 	}
 	span, _ := spawn["span_id"].(string)
-	tp, _, line = g.call(t, id, "Junk", "")
+	tp, line = g.call(t, id, "Junk", "")
 	wantIn(t, "a call of a task whose env names no trace context", tp, line, g.under(t, id, service.TraceParent{TraceID: clientTrace, SpanID: span, Flags: "01"}))
 
 	// An empty value is a value: the task keeps it, and it names no trace.
@@ -336,7 +367,7 @@ func TestTheTraceOfATaskIsTheTraceContextOfItsEnvironment(t *testing.T) {
 	if len(trace) != 32 || trace == clientTrace {
 		t.Fatalf("Show gives the trace %q of a task whose env names an empty value, want the new trace of its Spawn", trace)
 	}
-	tp, _, line = g.call(t, id, "Empty", "")
+	tp, line = g.call(t, id, "Empty", "")
 	if tp.TraceID != trace || line["trace_id"] != trace || line["parent_span_id"] == nil {
 		t.Errorf("a call of that task has %+v and the line %v, want the trace %s below the span of the Spawn", tp, line, trace)
 	}
@@ -371,7 +402,7 @@ func TestTheTraceOfATaskHoldsOverARestartAndListAndShowGiveIt(t *testing.T) {
 	}
 	l2 := relink(t, g.fr, g.l, g.mod)
 	shows(l2, start.TraceID)
-	tp, _, line := g.call(t, id, "After", "")
+	tp, line := g.call(t, id, "After", "")
 	wantIn(t, "a call after a restart", tp, line, start)
 
 	// The record of a task that an earlier Linker started holds no trace,
@@ -411,47 +442,26 @@ func TestTheTraceOfATaskHoldsOverARestartAndListAndShowGiveIt(t *testing.T) {
 		last = relink(t, g.fr, last, g.mod)
 		shows(last, "")
 		endpoint := fmt.Sprintf("Record%v", value != nil)
-		tp, _, line = g.call(t, id, endpoint, "")
+		tp, line = g.call(t, id, endpoint, "")
 		if _, has := line["parent_span_id"]; has || tp.TraceID == start.TraceID || line["trace_id"] != tp.TraceID {
 			t.Errorf("a call of a task whose record holds the trace %v has %+v and the line %v, want a new trace with no parent", value, tp, line)
 		}
 	}
 }
 
-// Wait and the status frame of Run give the trace of the task, as Show and
-// List do, and the end of a task keeps the trace in its record.
-func TestWaitAndTheStatusFrameOfRunGiveTheTraceOfTheTask(t *testing.T) {
+// Wait gives the trace of the task, as Show and List do, and the end of a task
+// that Run started keeps the trace in its record.
+func TestWaitGivesTheTraceOfTheTask(t *testing.T) {
 	g := newTraceRig(t, "")
 	id, start := g.spawn(t, "", `{"realm":"dev","image":"img"}`)
 	if got := callOK(t, rootCaller(g.l), taskSvc+"/Wait", `{"task":"`+id+`"}`); got["trace_id"] != start.TraceID {
 		t.Errorf("Wait gives the trace %v, want %s", got["trace_id"], start.TraceID)
 	}
-	// The task runs a task in the foreground, with no trace context: the
-	// task below is in the trace of its caller.
-	resp := runCall(t, socketOf(g.dir, id), strings.NewReader(runBody))
-	child := resp.Header.Get(TaskHeader)
-	if resp.StatusCode != http.StatusOK || child == "" {
-		t.Fatalf("answer %d, headers %v", resp.StatusCode, resp.Header)
-	}
-	w := g.fr.pipe(t, child)
+	// The task starts a task with Run, with no trace context: the task below is in
+	// the trace of its caller.
+	child := startRun(t, socketOf(g.dir, id))
 	endRun(g.fr, child, "exited", ptr(0))
-	endFrames(t, g.fr, child, w)
-	var status map[string]any
-	for status == nil {
-		kind, payload, err := service.ReadFrame(resp.Body)
-		if err != nil {
-			t.Fatalf("the answer of Run ends with %v before a status frame", err)
-		}
-		if kind == service.FrameStatus {
-			if err := json.Unmarshal(payload, &status); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	io.Copy(io.Discard, resp.Body)
-	if status["trace_id"] != start.TraceID {
-		t.Errorf("the status frame of Run gives the trace %v, want %s, the trace of the task that ran it", status["trace_id"], start.TraceID)
-	}
+	reconciled(t, g.l)
 	// The end of the task below wrote its record again.
 	if shown := callOK(t, socketCaller(socketOf(g.dir, id)), taskSvc+"/Show", `{"task":"`+child+`"}`); shown["trace_id"] != start.TraceID || shown["state"] != "exited" {
 		t.Errorf("Show of the task that ended gives %v, want it exited, with the trace %s", shown, start.TraceID)
@@ -475,17 +485,15 @@ func (g *traceRig) pathOf(t *testing.T, id string) string {
 // line of the Spawn.
 func (g *traceRig) spawnFrom(t *testing.T, id, extra string) (string, map[string]any) {
 	t.Helper()
-	const body = `{"image":"img"}`
-	raw := "POST " + taskSvc + "/Spawn HTTP/1.1\r\nHost: sealab\r\n" + extra + "Content-Length: " + fmt.Sprint(len(body)) + "\r\n\r\n" + body
 	spawns := func(l map[string]any) bool { return l["endpoint"] == "Spawn" && l["realm"] == id }
 	before := len(g.linesWhere(spawns))
-	got := exchange(t, socketOf(g.dir, id), raw, 1, "POST")
-	if len(got) != 1 || got[0].status != http.StatusOK {
-		t.Fatalf("the Spawn answers %v, want 200", statuses(got))
+	got := askLines(t, socketOf(g.dir, id), taskSvc, "Spawn", extra, extra, `{"image":"img"}`)
+	if got.status != http.StatusOK {
+		t.Fatalf("the Spawn answers %d, want 200", got.status)
 	}
 	var out struct{ ID string }
-	if err := json.Unmarshal([]byte(got[0].body), &out); err != nil || out.ID == "" {
-		t.Fatalf("the Spawn answers %q: %v", got[0].body, err)
+	if err := json.Unmarshal([]byte(got.body), &out); err != nil || out.ID == "" {
+		t.Fatalf("the Spawn answers %q: %v", got.body, err)
 	}
 	// The line of a call can come after its answer, and an earlier Spawn of
 	// id has a line too: wait for one line more than the log held.
@@ -537,7 +545,7 @@ func TestTheLineAndTheSpanOfACallSayWhoChoseItsTrace(t *testing.T) {
 	}
 	call := func(id, endpoint, extra string) map[string]any {
 		t.Helper()
-		_, _, line := g.call(t, id, endpoint, extra)
+		_, line := g.call(t, id, endpoint, extra)
 		return line
 	}
 	spawnFrom := func(id, extra string) (string, map[string]any) {
@@ -558,11 +566,6 @@ func TestTheLineAndTheSpanOfACallSayWhoChoseItsTrace(t *testing.T) {
 	// A context that names the trace of the caller's own task chooses a
 	// parent and no trace, so the word of the task's trace stands.
 	g.wantBy(t, "a call with a context in its task's own trace", call(t1, "Own", "traceparent: 00-"+a.TraceID+"-"+span+"-01\r\n"), service.TraceByLinker, pathOf(t1), a.TraceID, span)
-	// The line of a call that the Linker refuses has the word too.
-	exchange(t, socketOf(g.dir, t1), "POST /test.Absent/Refused HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}", 1, "POST")
-	if refused := g.line(t, "Refused"); refused["status"] != float64(http.StatusNotFound) || refused["trace_by"] != service.TraceByLinker || refused["trace_id"] != a.TraceID {
-		t.Errorf("the line of a refused call is %v, want 404 with trace_by %s in the trace %s", refused, service.TraceByLinker, a.TraceID)
-	}
 
 	// A client names the trace of a Spawn with a context, and the task
 	// that the Spawn starts is in a trace that a client chose.
@@ -641,7 +644,7 @@ func TestTheWordOfATraceInMoreRowsOfItsRule(t *testing.T) {
 	g := newTraceRigWith(t, "", make(chan sent, 64))
 	call := func(id, endpoint, extra string) map[string]any {
 		t.Helper()
-		_, _, line := g.call(t, id, endpoint, extra)
+		_, line := g.call(t, id, endpoint, extra)
 		return line
 	}
 	const span = "7777777777777777"
@@ -667,19 +670,14 @@ func TestTheWordOfATraceInMoreRowsOfItsRule(t *testing.T) {
 	g.wantBy(t, "a call two tasks below a client's choice", call(two, "Two", ""), service.TraceByClient, g.pathOf(t, two), clientTrace, g.spanBelow(t, two, fmt.Sprint(twoSpawn["span_id"])))
 
 	// A task that Run starts has the word of the Run, as with Spawn.
-	resp := runCall(t, socketOf(g.dir, t2), strings.NewReader(runBody))
-	ran := resp.Header.Get(TaskHeader)
-	if resp.StatusCode != http.StatusOK || ran == "" {
-		t.Fatalf("Run answers %d, headers %v", resp.StatusCode, resp.Header)
-	}
-	w := g.fr.pipe(t, ran)
+	ran := startRun(t, socketOf(g.dir, t2))
 	_, ranParent, ranSpan := g.lifeOf(t, ran)
 	ranLine := call(ran, "Ran", "")
 	endRun(g.fr, ran, "exited", ptr(0))
-	endFrames(t, g.fr, ran, w)
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	runLine := g.lineWhere(t, "the Run of "+ran, func(l map[string]any) bool { return l["endpoint"] == "Run" && l["realm"] == t2 })
+	runLine := g.lineWhere(t, "the Run of "+ran, func(l map[string]any) bool {
+		return l["msg"] == "connection" && l["service"] == sysTaskName && l["status"] == float64(101) && l["realm"] == t2 && l["span_id"] == ranParent
+	})
+	g.askBelow(t, runLine)
 	if runLine["trace_by"] != service.TraceByClient || runLine["trace_id"] != clientTrace {
 		t.Errorf("the line of a Run by a task of a client's trace is %v, want trace_by %s in the trace %s", runLine, service.TraceByClient, clientTrace)
 	}

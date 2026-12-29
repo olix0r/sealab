@@ -6,21 +6,21 @@ import (
 	"strings"
 )
 
-// ScopeHeader carries the realm path of the caller on the hop from the Linker
-// to a service. docs/realm-contract.md, "The caller and its scope", fixes it.
-// A server of connect/v1 sets it itself, from CONNECT, in place of what the
-// client wrote.
+// ScopeHeader carries the realm path of the caller to Handler.
+// docs/realm-contract.md, "The caller and its scope", fixes it. A server of
+// connect/v1 removes what the client wrote and sets it from CONNECT, so no
+// client of a realm states it, and a server of a name learns its caller from
+// CONNECT alone. The Linker's hop to the Runner, on a private socket, also
+// uses it.
 const ScopeHeader = "Sealab-Realm"
 
-// SpeakerHeader says, on the hop from the Linker to the telemetry service,
-// that the Linker itself states the export: its value is SpeakerSystem. The
-// path in ScopeHeader is then the path that the export is about, and not a
-// caller's.
+// SpeakerHeader says to the telemetry service that the Linker itself states
+// the export: its value is SpeakerSystem. The path in ScopeHeader is then the
+// path that the export is about, and not a caller's.
 //
-// The Linker removes the header from every call that it forwards, so no
-// caller of a realm's socket or of the host's can state it. A server of
-// connect/v1 removes it from each request, and sets it from CONNECT alone. A
-// service that reads it trusts the Linker for that, as it does for ScopeHeader.
+// A server of connect/v1 removes the header from each request, and sets it from
+// CONNECT alone. A service that reads it trusts the Linker for that, as it does
+// for ScopeHeader.
 const SpeakerHeader = "Sealab-Speaker"
 
 // SpeakerSystem is the one value of SpeakerHeader.
@@ -167,8 +167,7 @@ func (p RealmPath) From(q RealmPath) RealmPath {
 type scopeKey struct{}
 
 // Scope returns the scope of the call that ctx belongs to: the realm path of
-// the caller. Handler puts it in the context of each call, from the request's
-// ScopeHeader.
+// the caller of CONNECT. Handler puts it in the context of each call.
 //
 // This function is the only place in the repository where a service learns
 // its caller. No endpoint takes the caller's realm as input, and no endpoint

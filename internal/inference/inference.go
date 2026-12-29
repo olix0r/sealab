@@ -73,7 +73,7 @@ const (
 	// maxRequestID bounds the request id in a log line.
 	maxRequestID = 128
 	// max1xx bounds the 1xx answers that the service reads and drops
-	// before the final answer, as the Linker bounds them.
+	// before the final answer.
 	max1xx = 5
 )
 
@@ -101,9 +101,9 @@ type Provider struct {
 	// the id. A redirect that Service.relay answers with 502 has none.
 	RequestID string
 	// HeadTimeout bounds the wait for the head of an answer after the body
-	// has gone, and Stillness the time within an answer with no byte. Both
-	// must stay below the Linker's 15 minutes of stillness, so that the
-	// client gets the service's own answer and not a closed connection.
+	// has gone, and Stillness the time within an answer with no byte. An
+	// answer that is not a stream can take ten minutes to begin, so both are
+	// above that. Nothing else bounds the time of a call.
 	HeadTimeout time.Duration
 	Stillness   time.Duration
 	// Account is a second kind of credential, which a file can hold in place
@@ -610,9 +610,9 @@ type record struct {
 	credential string
 	// traceID and parentSpanID are the trace of the call and the span that
 	// it is below, from the one service.TraceHeader that arrived. Both are
-	// empty when the call has none or one that is not valid. The Linker's
-	// line of the same call has the same trace, and has this span as its
-	// own.
+	// empty when the call has none or one that is not valid. A server of
+	// connect/v1 gives a call with no valid header the trace of CONNECT and
+	// the Linker's span of the connection.
 	traceID, parentSpanID string
 	err                   string
 	// reader reads the count of the answer. It is nil when the call has no
@@ -895,7 +895,8 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 	removeScope(down)
 	down.Del("Content-Length")
 	ok2xx := resp.StatusCode >= 200 && resp.StatusCode < 300
-	// A trailer needs an answer with no Content-Length.
+	// A 2xx answer passes with no Content-Length: the client then has its end
+	// only when the relay has ended, and has read the count.
 	if resp.ContentLength >= 0 && bodyAllowed(resp.StatusCode) && !ok2xx {
 		down.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}

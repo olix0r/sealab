@@ -78,10 +78,10 @@ For a local path that meets a bind, it names that bind and says that a local pat
 bin/sealab realm explain /model/anthropic --realm daftpunk
 ```
 
-A task in `daftpunk` calls `/model/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.
-The task cannot call `/main.anthropic/Messages`: it holds no such path, and the Linker answers `not_found`.
+A task in `daftpunk` asks for `/model/anthropic`, and the Linker hands its connection to `main.anthropic` under that name, so the service sees its own name.
+The task cannot ask for `/main.anthropic`: it holds no such path, and the Linker answers `not_found`.
 A realm below it, `daftpunk/helper`, binds a path of `daftpunk`, such as `--bind /model/anthropic`, and reaches `main.anthropic` too, through both binds.
-The Linker checks each bind when it makes it, and again for a realm below when the realm above changes and when a restart restores the realm, and it resolves the path at each call, one step for each realm on the way up.
+The Linker checks each bind when it makes it, and again for a realm below when the realm above changes and when a restart restores the realm, and it resolves the path at each ask, one step for each realm on the way up.
 A bind that leads to nothing answers `unavailable`, and a path that no bind matches answers `not_found`.
 
 A source that the maker does not hold gets `not_found`, the same answer as a path that does not exist; the command line names the source and what the maker holds.
@@ -97,7 +97,8 @@ A realm holds at most 128 binds: those that its maker bound, its inward binds an
 
 A description names a service by the path that the realm holds (`docs/realm-contract.md`, "What a realm can learn about names").
 
-A task learns its own services with `sealab realm show`, which reads `GET /` and needs neither `/sys/realm` nor `/sys/task`.
+A task learns its own services with `sealab realm show`, which reads `/sys/service/List`: it needs `/sys/service`, and neither `/sys/realm` nor `/sys/task`.
+A realm that lacks `/sys/service` reaches its services all the same, and its tasks read no list of them.
 A maker learns the services of a realm that it made with `sealab realm show NAME`.
 Neither ever gives the name of a service of the host that the caller does not hold under that name.
 
@@ -173,7 +174,7 @@ The same word from the same source changes nothing, and a word that leads to the
 A source of the wrong form returns `invalid_argument`, and a word missing from the immediate parent returns `not_found`.
 
 `sealab realm show` prints the realm's images in a table of their own, with the columns `IMAGE` and `SOURCE`, also inside a realm, where `SOURCE` is the full name that the word leads to.
-`GET /` of a task gives them in the member `images`.
+`/sys/service/List` gives them in the member `images`.
 `task list` prints the word of a task, and `task show` prints `WORD=FULL NAME`.
 Both commands print the full name alone when the task's record has no `word`.
 The JSON of each command gives the full name in `image` and includes `word` when the task's record holds one.
@@ -399,14 +400,13 @@ A realm below gets none of them: its maker gives its own, as it gives its volume
 Whoever runs a task in a realm trusts the realm's maker: a variable such as `LD_PRELOAD` or `PATH` changes what the task's program does, and a maker that cannot run a task itself gives one all the same.
 `realm bind --env KEY=VALUE` sets a variable and leaves the others; with `--exact`, the realm has the variables of the call alone.
 The realm's record holds it, so it is there after a restart and a reboot, and `sealab realm show NAME` prints it in a table of its own, with the columns `VARIABLE` and `VALUE`.
-`GET /` does not give it: a task reads its own environment.
+`/sys/service/List` does not give it: a task reads its own environment.
 A value is not a secret: other processes of the host user can read it, and the realm's record holds it.
-sealab sets one variable in a task, `TRACEPARENT`: the trace of the call that started the task (`docs/realm-contract.md`, "What the Linker does").
+sealab sets one variable in a task, `TRACEPARENT`: the trace of the ask or the call that started the task (`docs/realm-contract.md`, "What the Linker does").
 A maker that gives a trace context in that variable chooses the trace of each task of the realm.
-`sealab` and the module `sealab` for Python send the `TRACEPARENT` of their environment on each call, so the calls of a traced program are in its trace.
+`sealab` and the module `sealab` for Python send the `TRACEPARENT` of their environment on each ask, so the calls of a traced program are in its trace.
 `sealab task show` prints the id of the trace in the line `trace`.
-These send no trace context: `git-remote-sealab`, the proxy's own reads of the realm socket, which are `GET /model`, `GET /telemetry/write` and `GET /`, and the calls with which `sealab top` and a command of `sealab view` read what the view shows.
-The call with which `sealab top REALM` finds its realm sends the trace context.
+`git-remote-sealab`, `sealab-proxy`, `sealab top` and `sealab view` send it too, on each connection that they ask for.
 podman sets `container` and `HOSTNAME`, and a variable of the realm's, as one of the task's `--env`, passes over them.
 
 ## A realm's working directory
@@ -425,7 +425,7 @@ A realm below gets none: its maker gives its own, as it gives its environment.
 In a realm with none, a task that gives no `--workdir` starts in the image's own working directory, such as `/work` for `localhost/sealab-base:dev`.
 `realm bind --workdir PATH` replaces the working directory, and a `realm bind` without `--workdir` leaves it; with `--exact`, the realm has the path of the call, or none.
 The realm's record holds it, so a task that starts after a restore of the realm, and gives no `--workdir`, starts in it, and `sealab realm show NAME` prints it on the line `workdir`.
-`GET /` does not give it, as it gives none of the environment: a task that gives no `--workdir` starts in it.
+`/sys/service/List` does not give it, as it gives none of the environment: a task that gives no `--workdir` starts in it.
 
 A path is absolute and clean, of at most 1024 bytes, and not below `/tmp`, `/var/tmp`, `/run` or `/dev`. It need not be in a volume.
 sealab makes no working directory:
@@ -504,7 +504,7 @@ A system that is older than this `sealab` has no `unbind`: the command says so, 
 
 The inside of a realm is the volumes that it owns, its inward binds, and the realms directly below it with their daemons.
 `sealab realm apply` brings that inside to a text, writes it as one text, and compares a text with it.
-It reads `GET /`, `/sys/realm/List` and `/sys/realm/Show`, so it needs a realm that holds `/sys/realm`.
+It reads `/sys/service/List`, `/sys/realm/List` and `/sys/realm/Show`, so it needs a realm that holds `/sys/service` and `/sys/realm`.
 `--print` and `--check` change nothing.
 It acts on the realm of the task that runs it, and takes no `--realm`.
 The host has no text for its root, so the command there is a misuse.

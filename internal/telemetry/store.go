@@ -49,6 +49,14 @@ func init() {
 // they have a bound of their own, of their sizes, above which the rows of the
 // exports that arrived first go (see trimRows).
 //
+// connection holds the Linker's record of each connection, which the rule of a
+// server's span reads (connectionOf). It is a table apart from span, so the
+// bound of the rows does not take a record while the connection lives on. It
+// has a bound of its own, a count, maxConnections: used is the sequence number
+// of the last export that brought the record or a call on the connection, and
+// the record unused the longest goes first. A refused ask gives no
+// connection, so it has no record.
+//
 // seq is never used twice: AUTOINCREMENT keeps the last one apart from the
 // rows, so a cursor holds across a removal and across a start.
 //
@@ -159,6 +167,15 @@ CREATE INDEX IF NOT EXISTS served_trace ON served(trace_id, start, span);
 CREATE INDEX IF NOT EXISTS served_name ON served(name, caller);
 CREATE INDEX IF NOT EXISTS served_host ON served(host, caller);
 CREATE INDEX IF NOT EXISTS served_seq ON served(seq);
+CREATE TABLE IF NOT EXISTS connection(
+  trace_id TEXT NOT NULL,
+  span_id  TEXT NOT NULL,
+  path     TEXT NOT NULL,
+  start    INTEGER NOT NULL,
+  facts    TEXT NOT NULL,
+  used     INTEGER NOT NULL) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS connection_key ON connection(trace_id, span_id);
+CREATE INDEX IF NOT EXISTS connection_used ON connection(used);
 CREATE TABLE IF NOT EXISTS span(
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   seq      INTEGER NOT NULL,
@@ -215,11 +232,23 @@ WHERE span.open = 1`
 const openSpanInsert = `INSERT OR IGNORE INTO span(seq, path, speaker, trace_id, span_id, parent, name, start, duration, failed, trace_by, links, facts, open)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
+// maxConnections is the most records of connections that the store holds. A
+// record of the greatest bounds, two names and a server path of maxSpanName
+// bytes and a caller path of 145, takes about 1270 bytes of the file, so the
+// table with its two indexes takes at most about 80 MiB.
+const maxConnections = 65536
+
+// fillConnections gives a store that has no table of connections the records
+// of the newest spans of connections that it holds.
+var fillConnections = fmt.Sprintf(`INSERT OR IGNORE INTO connection(trace_id, span_id, path, start, facts, used)
+SELECT trace_id, span_id, path, start, facts, seq FROM span
+WHERE speaker = '%s' AND name = '%s' AND instr(',' || facts, ',%s=') = 0 ORDER BY seq DESC LIMIT %d;`,
+	speakerSystem, otlp.ConnectionSpanName, refusedKey, maxConnections)
+
 // removeAtOnce is the most exports that one step of a removal reads.
 const removeAtOnce = 64
 
-// modelCall is one call of a model, as the facts of the Linker's span state
-// it.
+// modelCall is one call of a model, as the facts of a span state it.
 type modelCall struct {
 	// at is the time of the call in nanoseconds of Unix time: the start of
 	// its span.
@@ -300,8 +329,10 @@ type tracedSpan struct {
 	// span of a task's it is the task's word about its own choice.
 	traceBy string
 	// facts are the attributes of the span that service.ValidFact takes, at
-	// most maxSpanFacts, in the order of the export. The store keeps them
-	// for a span of the system's alone.
+	// most maxSpanFacts, one for each key, in the order of the export. A span
+	// of a connection of the system has those of connectionFact too. The
+	// store keeps them for a span of the system's and for a span with a
+	// marked link.
 	facts []service.Fact
 	// label and realm are the label of the task and the last part of its
 	// realm's name, for the span of a task's life, named otlp.TaskSpanName,
@@ -380,6 +411,8 @@ type store struct {
 	// maxRows bounds the sum of the sizes of the rows of model calls, of the
 	// calls that wait and of spans.
 	maxRows int64
+	// maxConnections bounds the count of the records of connections.
+	maxConnections int
 
 	// putting holds one put from its first read of total to its write of
 	// total. Without it, a second put reads total between the first one's
@@ -422,8 +455,8 @@ func openStore(dir string, maxBytes, maxRows int64) (*store, error) {
 	}
 	// The tables are made once, so a file with tables of another form would
 	// keep them, and fail later at each statement that names what it lacks.
-	var tables, form int
-	err = first.QueryRow("SELECT count(*) FROM sqlite_master").Scan(&tables)
+	var tables, records, form int
+	err = first.QueryRow("SELECT count(*), count(*) FILTER (WHERE name = 'connection') FROM sqlite_master").Scan(&tables, &records)
 	if err == nil {
 		err = first.QueryRow("PRAGMA user_version").Scan(&form)
 	}
@@ -436,7 +469,11 @@ func openStore(dir string, maxBytes, maxRows int64) (*store, error) {
 	}
 	// The form is written with the tables, in one transaction: a stop
 	// between the two would leave tables that no build reads.
-	for _, q := range []string{"PRAGMA page_size = 8192", "BEGIN;" + schema + fmt.Sprintf("PRAGMA user_version = %d; COMMIT", storeForm)} {
+	fill := ""
+	if records == 0 {
+		fill = fillConnections
+	}
+	for _, q := range []string{"PRAGMA page_size = 8192", "BEGIN;" + schema + fill + fmt.Sprintf("PRAGMA user_version = %d; COMMIT", storeForm)} {
 		if _, err := first.Exec(q); err != nil {
 			first.Close()
 			return nil, err
@@ -461,7 +498,7 @@ func openStore(dir string, maxBytes, maxRows int64) (*store, error) {
 		return nil, err
 	}
 	r.SetMaxOpenConns(4)
-	s := &store{w: w, r: r, maxBytes: maxBytes, maxRows: maxRows, changed: make(chan struct{})}
+	s := &store{w: w, r: r, maxBytes: maxBytes, maxRows: maxRows, maxConnections: maxConnections, changed: make(chan struct{})}
 	if err := w.QueryRow("SELECT (SELECT coalesce(sum(bytes), 0) FROM export), (SELECT coalesce(sum(bytes), 0) FROM arrival)").Scan(&s.total, &s.rows); err != nil {
 		s.close()
 		return nil, err
@@ -518,6 +555,8 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 	// here is the sum of the sizes of the rows that this export makes, and
 	// moved that of the open rows that its spans take the place of.
 	var here, moved int64
+	// connected says that this export brought a record of a connection.
+	var connected bool
 	for _, sp := range spans {
 		// A span has an identity, so an export that comes twice gives it
 		// once: the unique index holds the trace, the span, the path and
@@ -628,6 +667,11 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 			here += size
 		}
 		if speaker == speakerSystem && kept.name == otlp.ConnectionSpanName {
+			added, err := keepConnection(ctx, tx, seq, k, kept)
+			if err != nil {
+				return err
+			}
+			connected = connected || added
 			counts, left, err := countWaiting(ctx, tx, seq, k, kept)
 			if err != nil {
 				return err
@@ -649,6 +693,11 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 				return err
 			}
 			moved += size
+		}
+	}
+	if connected {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM connection WHERE rowid IN (SELECT rowid FROM connection ORDER BY used DESC, rowid DESC LIMIT -1 OFFSET ?)", s.maxConnections); err != nil {
+			return err
 		}
 	}
 	if here > 0 {
@@ -745,19 +794,21 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 // at path is, the Linker's names of the server, and false for any other span.
 // It is the one rule of a server's span, for Usage, Trace, Calls and Follow.
 // A span of a server is one call of the path C when (1) a marked link of it
-// names the Linker's span of a connection, of the speaker system, in C; (2)
-// that span names path as the server of the connection, and states no refusal;
-// and (3) sp starts at or after that span. The caller and the server are then
+// names a connection of C of which the store holds the record; (2) the record
+// names path as the server of the connection, and states no refusal; and (3)
+// sp starts at or after the start of the Linker's span of the connection. A
+// call whose record went under maxConnections counts for nobody. The caller
+// and the server are then
 // the Linker's word, and the amount alone is the server's. The parent of sp
 // says nothing: for a call that brings a trace context it is the client's span.
 //
-// The Linker's span ends with its answer to the ask, and the connection lives
+// The Linker's span ends at its answer to the ask, and the connection lives
 // on, so the end of that span bounds nothing.
 func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (caller string, names serverNames, ok bool, err error) {
 	var from, facts string
 	var start int64
-	err = q.QueryRowContext(ctx, "SELECT path, start, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
-		sp.connection.traceID, sp.connection.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&from, &start, &facts)
+	err = q.QueryRowContext(ctx, "SELECT path, start, facts FROM connection WHERE trace_id = ? AND span_id = ?",
+		sp.connection.traceID, sp.connection.spanID).Scan(&from, &start, &facts)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", names, false, nil
@@ -788,27 +839,48 @@ func namesOf(conn tracedSpan) (n serverNames) {
 	return n
 }
 
-// recorded reports whether the store holds the Linker's span or record of the
-// connection that link names.
+// keepConnection keeps the record of the connection whose span is conn, of the
+// caller with the key caller, of the export seq, and reports whether it wrote
+// one. A span replaces the record that the record of its start made.
+func keepConnection(ctx context.Context, tx *sql.Tx, seq int64, caller string, conn tracedSpan) (bool, error) {
+	if conn.refused() {
+		return false, nil
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO connection(trace_id, span_id, path, start, facts, used) VALUES(?, ?, ?, ?, ?, ?)
+		ON CONFLICT(trace_id, span_id) DO UPDATE SET start = excluded.start, facts = excluded.facts, used = excluded.used WHERE connection.path = excluded.path`,
+		conn.traceID, conn.spanID, caller, conn.start, factsText(conn.facts), seq)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// recorded reports whether the store holds the record of the connection that
+// link names.
 func recorded(ctx context.Context, tx *sql.Tx, link spanLink) (known bool, err error) {
-	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ?)",
-		link.traceID, link.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&known)
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM connection WHERE trace_id = ? AND span_id = ?)",
+		link.traceID, link.spanID).Scan(&known)
 	return known, err
 }
 
 // keepServed keeps the row id of the span sp of a server at path in served, when the
 // span counts for the caller of its connection or waits for that connection,
 // and returns the size of the row. It keeps none, and returns 0, when the rule
-// has failed, or when the store holds the span already.
+// has failed, or when the store holds the span already. A span that counts
+// refreshes the record of its connection.
 func keepServed(ctx context.Context, tx *sql.Tx, seq, id int64, speaker, path string, sp tracedSpan) (int64, error) {
 	caller, names, ok, err := connectionOf(ctx, tx, sp, path)
 	if err != nil {
 		return 0, err
 	}
-	if !ok {
-		if known, err := recorded(ctx, tx, sp.connection); err != nil || known {
+	if ok {
+		if _, err := tx.ExecContext(ctx, "UPDATE connection SET used = ?1 WHERE trace_id = ?2 AND span_id = ?3 AND used < ?1",
+			seq, sp.connection.traceID, sp.connection.spanID); err != nil {
 			return 0, err
 		}
+	} else if known, err := recorded(ctx, tx, sp.connection); err != nil || known {
+		return 0, err
 	}
 	trace := cmp.Or(sp.sent, sp.traceID)
 	res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO served(span, seq, speaker, path, trace_id, span_id, link_trace, link_span, start, caller, name, host, status, bytes_up, bytes_down) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -873,11 +945,13 @@ func countServed(ctx context.Context, tx *sql.Tx, caller string, conn tracedSpan
 	return grown, shrunk, nil
 }
 
+// refused reports whether the span of a connection states a refusal.
+func (sp tracedSpan) refused() bool { return sp.hasFact(refusedKey) }
+
 // handedTo reports whether the span conn of a connection says that the Linker
-// handed it to path, and at is not before it.
+// handed it to path, and at is not before its start.
 func handedTo(conn tracedSpan, path string, at int64) bool {
-	refused := slices.ContainsFunc(conn.facts, func(f service.Fact) bool { return f.Key == refusedKey })
-	return !refused && at >= conn.start && slices.Contains(conn.facts, service.Fact{Key: serverPathKey, Value: path})
+	return !conn.refused() && at >= conn.start && slices.Contains(conn.facts, service.Fact{Key: serverPathKey, Value: path})
 }
 
 // wait keeps the call c of a server at path until the Linker's record of the
@@ -1210,7 +1284,7 @@ func (s *store) before(ctx context.Context, path string, signals []string, n int
 func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExport, bool, error) {
 	from, before := span(key(path))
 	rows, err := s.r.QueryContext(ctx, `SELECT v.caller, v.name, v.status, v.bytes_up, v.bytes_down, v.trace_id, s.span_id, s.parent, s.name, v.start, s.duration, s.failed, s.links, s.facts
-		FROM served v JOIN span s ON s.id = v.span WHERE v.seq = ? AND v.caller >= ? AND v.caller < ? ORDER BY v.caller, v.span`, e.seq, from, before)
+		FROM served v JOIN span s ON s.id = v.span WHERE v.seq = ? AND v.caller >= ? AND v.caller < ? ORDER BY v.caller, v.name, v.span`, e.seq, from, before)
 	if err != nil {
 		return e, false, err
 	}
@@ -1233,13 +1307,17 @@ func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExp
 			return e, false, err
 		}
 		e.path = cmp.Or(e.path, caller)
+		// No reader gets facts of a span with the name of a connection, as in
+		// Trace.
+		if endpoint == otlp.ConnectionSpanName {
+			facts = ""
+		}
 		attrs := []any{}
 		for _, f := range factsOf(facts) {
 			if f.Key == upFact || f.Key == downFact {
 				continue
 			}
-			// The column facts holds text. A whole number is an integer again,
-			// as on the Linker's span of a call.
+			// The column facts holds text. A whole number is an integer again.
 			if n, err := strconv.ParseInt(f.Value, 10, 64); err == nil && n >= 0 && strconv.FormatInt(n, 10) == f.Value {
 				attrs = append(attrs, intAttribute(f.Key, n))
 			} else {
@@ -1269,8 +1347,7 @@ func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExp
 		if linked != nil {
 			sp["links"] = linked
 		}
-		// The rows of one caller and name are next to each other or are two
-		// resources, which OTLP takes.
+		// The order of the rows puts those of one caller and name together.
 		now := [2]string{caller, name}
 		var resource map[string]any
 		scope := map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": []any{}}

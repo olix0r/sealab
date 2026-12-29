@@ -3,9 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -76,14 +74,7 @@ func newUsageStub(t *testing.T) *usageStub {
 			{Path: "/w2", Model: "big", Calls: 3, InputTokens: 1, OutputTokens: 20, First: "2026-12-14T11:00:00Z"},
 		}})
 	})
-	h.socket = filepath.Join(t.TempDir(), "s.sock")
-	ln, err := net.Listen("unix", h.socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
+	h.socket = standIn(t, mux).Socket
 	return h
 }
 

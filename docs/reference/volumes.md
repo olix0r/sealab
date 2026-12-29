@@ -44,7 +44,7 @@ A part is a bind of a directory that the start opened, which copies nothing of t
 A path that a task's image declares a volume of, with `VOLUME`, gets no volume: the task reads the image's directory there, read-only, as the rest of its root.
 The Runner runs each task with `--image-volume=ignore`; podman's default gives such a path a volume of its own on the disk, which no realm gave and no memory limit binds.
 
-A task learns its realm's volumes from the member `volumes` of `GET /`, apart from the services: each with its name, its path `/vol/NAME` and its mode.
+A task learns its realm's volumes from the member `volumes` of `/sys/service/List`, apart from the services: each with its name, its path `/vol/NAME` and its mode.
 `sealab realm show` prints them in a table of their own, with the columns `VOLUME`, `PATH` and `MODE`, and for a realm that you made with the column `SOURCE`, the source as its maker gave it.
 The realm's record holds each volume as its maker gave it, and a restart and a reboot resolve the sources again (see `docs/reference/tasks.md`, "A reboot").
 A record of a volume by a path, of the form before names, holds no name: a start holds its realm, with what is below it, and the journal says why.

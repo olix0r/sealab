@@ -1,20 +1,20 @@
 //! Reference models, bounded-exhaustive grids, and stateful property tests for
 //! `sealab-tether` in the monitor's seat (`src/seat.rs`): CLI parsing, start
 //! steps 1-9, systemd notify + barrier, sync pipe, network `up` child, signals,
-//! dead network, dead task, orphans, pipe/facts bounds, the caller of an
+//! dead network, dead task, orphans, pipe/facts bounds, the client of an
 //! attached task, and exit file.
 
 #[allow(dead_code)]
 mod common;
 
-use common::{bytes, without_landlock};
+use common::{bytes, connect_record, without_landlock, Bound};
 use proptest::prelude::*;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixDatagram, UnixListener, UnixStream};
+use std::os::unix::net::{SocketAddr, UnixDatagram, UnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -208,24 +208,32 @@ impl Fixture {
     }
 }
 
-/// Takes the tether's connection, as the caller of an attached task does, and
-/// reads its frames to the end: the bytes of both streams, and whether the empty
-/// frame of each came.
-fn caller(listener: UnixListener) -> std::thread::JoinHandle<([Vec<u8>; 2], [bool; 2])> {
+/// Reads the frames of the client of an attached task to the end: the bytes of
+/// both streams, whether the empty frame of each came, and the status.
+type Got = ([Vec<u8>; 2], [bool; 2], Option<serde_json::Value>);
+
+fn client(mut stream: UnixStream) -> std::thread::JoinHandle<Got> {
     std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
         stream.set_read_timeout(Some(WAIT)).unwrap();
         let (mut streams, mut ended) = ([Vec::new(), Vec::new()], [false; 2]);
+        let mut status = None;
         let mut header = [0; 5];
         loop {
             match stream.read_exact(&mut header) {
                 Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return (streams, ended),
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                    return (streams, ended, status)
+                }
                 Err(e) => panic!("no frame: {e}"),
             }
             let [kind, length @ ..] = header;
             let mut payload = vec![0; u32::from_be_bytes(length) as usize];
             stream.read_exact(&mut payload).unwrap();
+            assert!(status.is_none(), "a frame after the status");
+            if kind == 3 {
+                status = Some(serde_json::from_slice(&payload).unwrap());
+                continue;
+            }
             let at = usize::from(kind - 1);
             assert!(!ended[at], "a frame after the empty frame");
             ended[at] = payload.is_empty();
@@ -1569,8 +1577,8 @@ proptest! {
     /// Proptest over randomized seat lifecycle scenarios (exit codes, signals,
     /// abstract vs path notify socket, SIGTERM injection, external stderr writer,
     /// orphan grandchildren, an attached task) checked against
-    /// `model_seat_outcome`. The caller of an attached task gets each byte of the
-    /// task, and none of another writer.
+    /// `model_seat_outcome`. The client of an attached task gets each byte of the
+    /// task, none of another writer, and then the status.
     #[test]
     fn prop_seat_lifecycle_refines_model(
         exit_code in prop_oneof![Just(0i32), Just(1), Just(7), Just(125), 0i32..=200],
@@ -1583,9 +1591,11 @@ proptest! {
     ) {
         let f = Fixture::with_systemd("plife", !use_abstract_notify);
         let mut cmd = f.command(&f.line());
-        let linker = attached.then(|| {
-            cmd.env("SEALAB_TETHER_CALLER", f.path("caller"));
-            caller(UnixListener::bind(f.path("caller")).unwrap())
+        // The delivery waits at the socket before the tether starts.
+        let delivered = attached.then(|| {
+            let bound = Bound::new(f.path("task.sock"), &mut cmd);
+            let delivery = bound.deliver(&connect_record("task", "/Run", b""));
+            (bound, delivery)
         });
 
         let _abstract_guard = if use_abstract_notify {
@@ -1638,6 +1648,11 @@ proptest! {
         );
 
         let h = spawn_seat(cmd, true, false);
+        let reader = delivered.map(|(_bound, (delivery, stream))| {
+            delivery.accepted();
+            delivery.switched();
+            client(stream)
+        });
         h.expect_started(&f);
 
         if inject_sigterm {
@@ -1667,8 +1682,14 @@ proptest! {
         // Verify stderr size includes external bytes + task bytes.
         let expected_stderr_len = ext_stderr_len + if inject_sigterm { 0 } else { 4 };
         prop_assert_eq!(fs::metadata(f.path("stderr")).unwrap().len() as usize, expected_stderr_len);
-        if let Some(linker) = linker {
-            let (streams, ended) = linker.join().unwrap();
+        if let Some(reader) = reader {
+            let (streams, ended, told) = reader.join().unwrap();
+            let state = match () {
+                () if inject_sigterm => "stopped",
+                () if status == 0 => "exited",
+                () => "failed",
+            };
+            prop_assert_eq!(told, Some(serde_json::json!({ "state": state, "exit_code": status })));
             prop_assert_eq!(ended, [true, true]);
             prop_assert_eq!(String::from_utf8_lossy(&streams[0]), f.text("stdout"));
             let stderr: &[u8] = if inject_sigterm { b"" } else { b"err\n" };

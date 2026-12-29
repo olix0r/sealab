@@ -3,12 +3,12 @@ package linker
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,7 +188,7 @@ func TestAServiceOfTheHostMovesIntoARealmAndBack(t *testing.T) {
 	want("/test.B/Call")
 }
 
-// The line and the span of a call into a name of the root name it as they name a
+// The line and the span of an ask for a name of the root name it as they name a
 // service of the host, from the host and from a realm that holds it under
 // another name, and also when nothing serves it.
 func TestTheSpanOfACallIntoANameOfTheRootNamesItAsAServiceOfTheHost(t *testing.T) {
@@ -202,39 +202,35 @@ func TestTheSpanOfACallIntoANameOfTheRootNamesItAsAServiceOfTheHost(t *testing.T
 	mustCall(t, task, "POST", "/mail/Task", `{}`)
 	callOK(t, root, realmSvc+"/Remove", `{"realm":"svc"}`)
 	wantCodeOf(t, mustCall(t, task, "POST", "/mail/Gone", `{}`), http.StatusServiceUnavailable, "unavailable")
-	asked := map[string]string{"Host": "bot", "Task": "mail", "Gone": "mail"}
-	// The line of a call can come after its answer.
-	of := func() (out []map[string]any) {
-		for _, line := range logLines(t, f.log, "call") {
-			if _, ok := asked[line["endpoint"].(string)]; ok {
-				out = append(out, line)
-			}
-		}
-		return out
-	}
-	waitFor(t, func() bool { return len(of()) >= len(asked) })
-	lines := 0
-	for _, line := range of() {
-		if name, ok := asked[line["endpoint"].(string)]; ok {
-			lines++
-			if line["service"] != name || line["host_service"] != "bot" {
-				t.Errorf("the line of a call is %v, want the service %s and the host_service bot", line, name)
-			}
+	// asked counts the asks by the name that the caller holds: one of the host, and
+	// two of the task.
+	asked := map[string]int{"bot": 1, "mail": 2}
+	// The line of an ask can come after its answer.
+	var lines []map[string]any
+	waitFor(t, func() bool {
+		lines = slices.DeleteFunc(logLines(t, f.log, "connection"), func(l map[string]any) bool { return asked[l["service"].(string)] == 0 })
+		return len(lines) >= 3
+	})
+	got := map[string]int{}
+	for _, line := range lines {
+		got[line["service"].(string)]++
+		if line["host_service"] != "bot" {
+			t.Errorf("the line of an ask is %v, want the host_service bot", line)
 		}
 	}
-	if lines != len(asked) {
-		t.Errorf("the log has %d lines of the calls, want %d", lines, len(asked))
+	if !maps.Equal(got, asked) {
+		t.Errorf("the log has the asks %v, want %v", got, asked)
 	}
-	for seen := 0; seen < len(asked); {
-		for _, sp := range next(t, f.telemetry).spans {
-			endpoint, _ := attrValue(sp, "sealab.endpoint")["stringValue"].(string)
-			name, ok := asked[endpoint]
-			if !ok {
+	clear(got)
+	for !maps.Equal(got, asked) {
+		for _, sp := range nextOfAny(t, f.telemetry).spans {
+			name, _ := attrValue(sp, "sealab.service")["stringValue"].(string)
+			if asked[name] == 0 {
 				continue
 			}
-			seen++
-			if attrValue(sp, "sealab.service")["stringValue"] != name || attrValue(sp, "sealab.host_service")["stringValue"] != "bot" || sp["name"] != "bot/"+endpoint {
-				t.Errorf("the span of a call is %v, want the service %s, the host_service bot and the name bot/%s", sp, name, endpoint)
+			got[name]++
+			if attrValue(sp, "sealab.host_service")["stringValue"] != "bot" || sp["name"] != "sealab.connection" {
+				t.Errorf("the span of an ask is %v, want the host_service bot", sp)
 			}
 		}
 	}
@@ -425,49 +421,6 @@ func (r unlistedVolumes) Volumes(ctx context.Context) ([]string, map[string]stri
 		return nil, nil, errors.New("no list of volumes")
 	}
 	return r.RunnerClient.Volumes(ctx)
-}
-
-// The host is one caller of a name of the root, and each realm directly below
-// is another: each has its own open calls.
-func TestTheHostAndEachRealmBelowAreCallersOfANameOfTheRoot(t *testing.T) {
-	f := newRootFixture(t)
-	root := rootCaller(f.l)
-	release := make(chan struct{})
-	f.bind(t, f.server, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			<-release
-		}
-		answering("inbox").ServeHTTP(w, r)
-	}))
-	f.without("test.B")
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"test.B":"svc/inbox"}}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["test.B"]}`)
-	inA, inB := f.taskIn(t, "a"), f.taskIn(t, "a/b")
-	// open counts the open calls into the name, from one caller.
-	open := func(caller string) int {
-		c := &f.l.serveCalls
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if o := c.open[serveKey{f.svc, "inbox"}]; o != nil {
-			return o.from[caller]
-		}
-		return 0
-	}
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer close(release)
-	for _, c := range []struct {
-		counted string
-		callers []caller
-	}{{"", []caller{root, root}}, {f.a, []caller{inA, inB}}} {
-		for i := range maxServeCallsFrom {
-			wg.Go(func() { c.callers[i%2]("POST", "/test.B/Call", `{}`) })
-		}
-		waitFor(t, func() bool { return open(c.counted) == maxServeCallsFrom })
-		for _, who := range c.callers {
-			wantCodeOf(t, mustCall(t, who, "POST", "/test.B/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
-		}
-	}
 }
 
 // While the restore goes on, a name of the root answers unavailable, on the

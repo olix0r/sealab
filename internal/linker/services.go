@@ -1,12 +1,10 @@
 package linker
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,13 +13,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -109,14 +105,14 @@ func checkRealmRef(ref string) error {
 // nameEntry is one name in an answer about a realm.
 type nameEntry struct {
 	Name     string `json:"name" jsonschema:"The left side of a bind of the realm: a path, such as /model or /model/anthropic, which a task in it calls, with everything below it."`
-	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent for a path that has more services below it. Absent when its description states none, and when it cannot be read now."`
+	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as List of /sys/service gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent for a path that has more services below it. Absent when its description states none, and when it cannot be read now."`
 	To       string `json:"to,omitempty" jsonschema:"The caller's own path that this bind leads to, such as /team.anthropic. Absent in an answer about the caller's realm, and for a name that leads to no service of the host, but for a name that leads to a name that the root binds."`
 	Source   string `json:"source,omitempty" jsonschema:"For a name that leads to no service of the host: where it leads, as \"daemon NAME\" for a name that the daemon NAME of the realm serves, as \"task ID\" for a name that the task ID of the realm serves, ./REALM/.../NAME for an inward name of the realm, a path that starts at the realm, /REALM/.../NAME for a name that a realm above serves or takes inward, a path that starts at the root, or for a task at the task's realm, and \"nothing serves it now\" for a name of the realm that no live daemon and no live task of the realm serves; an inward name gives its target whether or not a daemon or a task serves it now. For the host, a name that leads to a name that the root binds has to and that path, as /REALM/.../NAME. In an answer about the caller's realm, only an inward name has it: its target, or \"nothing serves it now\" for one with the empty target that no live daemon and no live task of the realm serves. Absent for a name that leads to a service of the host, for a name that the caller's base holds from above, and in each entry of realms, as List and Show give them."`
 	Own      bool   `json:"own,omitempty" jsonschema:"true for a bind of the realm's own, whose right side is a path from the realm itself: one that a Bind with no realm made, one that a Bind of the realm with a local right side made, or one of a name that a daemon or a task of the realm serves or served. Absent for a bind that the maker made, for a name of the host in an answer about the root, and in each entry of realms, as List and Show give them."`
 	Given    string `json:"given,omitempty" jsonschema:"What the maker of the realm gave as the right side of the bind, a path such as /team.anthropic or ./svc/bsky, in a form that New and Bind take again. Only an entry of an answer about a realm directly below the caller's realm has it, and no entry of realms. Absent for a served name and for an inward name of the realm."`
 }
 
-// selfInfo says where the caller is: the member realm of GET /, and the head
+// selfInfo says where the caller is: the member realm of List of /sys/service, and the head
 // of Show with no realm.
 type selfInfo struct {
 	Name         string   `json:"name,omitempty" jsonschema:"The name of the caller's realm, from the host down, such as daftpunk or daftpunk/helper. A task that a task ran with no realm named is in the realm of that task. Absent on the host."`
@@ -311,7 +307,7 @@ type taskOutput struct {
 	ExitCode      *int              `json:"exit_code,omitempty" jsonschema:"The exit status of a task that ended: 0 for exited, and for failed and stopped the status with which it ended, such as 137 when the kernel killed it at the memory limit. Absent while the task is starting or running, and when it ended with no status."`
 	Reason        string            `json:"reason,omitempty" jsonschema:"Why the task ended: self, stopped, tether or lost. self: it ended by itself, also when the kernel killed it. stopped: a stop ended it. tether: the sealab-tether that carried it was killed or failed, or the network of a task ended while the task ran, so it is failed and has no exit status. lost: the host no longer holds it, as after a reboot, and its exit status and what it printed are gone. Absent while the task is starting or running."`
 	StartedAt     time.Time         `json:"started_at,omitzero" jsonschema:"When the system accepted the task, as RFC 3339 text. Absent for a task that an earlier version of the system recorded."`
-	TraceID       string            `json:"trace_id,omitempty" jsonschema:"The id of the trace that the task is in: 32 hexadecimal digits. A call of the task that brings no trace context of its own is in this trace, and so is each task that it starts with such a call. It is the trace of the call that started the task, or the trace that the task's own env or its realm's environment names in TRACEPARENT. Absent for a task that an earlier version of the system recorded."`
+	TraceID       string            `json:"trace_id,omitempty" jsonschema:"The id of the trace that the task is in: 32 hexadecimal digits. A call of the task that brings no trace context of its own is in this trace, but for a call on a connection whose ask named another trace, and so is each task that it starts with such a call. It is the trace of the call that started the task, or the trace that the task's own env or its realm's environment names in TRACEPARENT. Absent for a task that an earlier version of the system recorded."`
 	EndedAt       time.Time         `json:"ended_at,omitzero" jsonschema:"When the system learned that the task ended, or when a stop of it began, as RFC 3339 text. Absent while the task is starting or running."`
 	OutputKept    int64             `json:"output_kept" jsonschema:"The number of bytes of the task's standard output that are kept: the first bytes that it printed. It is the count of the bytes that stay, and not the size of one answer of Output."`
 	OutputDropped int64             `json:"output_dropped" jsonschema:"The number of bytes that the task printed on standard output after the kept bytes, which are dropped. Above 0, the end of the output is missing, and the result is cut."`
@@ -435,13 +431,14 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 	return service.Service{
 		Name:        TaskService,
 		Protocol:    TaskProtocol,
-		Attach:      true,
-		Description: fmt.Sprintf("Runs tasks in realms and reads them. A task is a program in a container with a read-only root and /tmp to write in. Its start gives it its network. A start that gives a word of its realm's networks starts the task on that network. A start that gives none gives the task the realm's tethers: it reaches what they lead to, and nothing else; in a realm with no tether, such a task has no network. The word states what the task is for, and is no wall inside the realm: another task of the realm may give it. It has the devices whose words its start gives. A task whose only device is /dev/kvm has a read-only root too. The root of a task with another device is not read-only: what the task writes there is on the host's disk, no limit counts it, and it goes with the task. A task holds what its realm holds, under the same names, and sees its realm's socket at %[1]s. A task runs in a realm that the caller made, and belongs to it: it holds its names, and it does not end when the caller ends. A task of Run ends with its call. With no realm named, a task runs in the caller's realm, below the caller: it holds the caller's names, and it ends when the caller ends. The host names a realm always. A task is starting, running, exited, failed or stopped. A task that ended stays, with its state, its exit status and what it printed, until a Remove of it, of a task above it or of its realm, or until a bound drops it: a realm holds at most %[2]d ended tasks that ran directly in it, a task at most %[2]d that it ran with no realm named, and the host at most %[3]d in all. The one that ended first goes when one more ends. The caller can read the tasks it ran with no realm named, the tasks in realms it made, and the tasks below them. A calling task can also read itself by id. Any other task answers not_found, exactly as one that does not exist. Inside a realm, the realms that the caller made are the realms below the caller's realm, and reading them needs /sys/realm too: two tasks directly in one realm see neither each other nor each other's tasks. The caller stops and removes the tasks that the caller ran with no realm named, and the tasks that were run in a realm that the caller made.", socket, maxEndedInRealm, l.maxEnded),
+		Description: fmt.Sprintf("Runs tasks in realms and reads them. A task is a program in a container with a read-only root and /tmp to write in. Its start gives it its network. A start that gives a word of its realm's networks starts the task on that network. A start that gives none gives the task the realm's tethers: it reaches what they lead to, and nothing else; in a realm with no tether, such a task has no network. The word states what the task is for, and is no wall inside the realm: another task of the realm may give it. It has the devices whose words its start gives. A task whose only device is /dev/kvm has a read-only root too. The root of a task with another device is not read-only: what the task writes there is on the host's disk, no limit counts it, and it goes with the task. A task holds what its realm holds, under the same names, and sees its realm's socket at %[1]s. A task runs in a realm that the caller made, and belongs to it: it holds its names, and it does not end when the caller ends. A task of Run ends with its connection. With no realm named, a task runs in the caller's realm, below the caller: it holds the caller's names, and it ends when the caller ends. The host names a realm always. A task is starting, running, exited, failed or stopped. A task that ended stays, with its state, its exit status and what it printed, until a Remove of it, of a task above it or of its realm, or until a bound drops it: a realm holds at most %[2]d ended tasks that ran directly in it, a task at most %[2]d that it ran with no realm named, and the host at most %[3]d in all. The one that ended first goes when one more ends. The caller can read the tasks it ran with no realm named, the tasks in realms it made, and the tasks below them. A calling task can also read itself by id. Any other task answers not_found, exactly as one that does not exist. Inside a realm, the realms that the caller made are the realms below the caller's realm, and reading them needs /sys/realm too: two tasks directly in one realm see neither each other nor each other's tasks. The caller stops and removes the tasks that the caller ran with no realm named, and the tasks that were run in a realm that the caller made.", socket, maxEndedInRealm, l.maxEnded),
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Run",
-				Description: fmt.Sprintf("Starts a task, sends it the call's body as its standard input, and answers with frames of its standard output and standard error, and at the end its status. The call is HTTP/2, by prior knowledge: its body and its answer overlap. A call that the system forwards to a server comes on HTTP/1.1 with the header Sealab-Duplex, and that call is taken too. When the description of this service has the member attach, a caller can ask for its connection in place of that: a call on HTTP/1.1 with the header Sealab-Attach: frames, whose body is the object and a newline alone, with its Content-Length. When the task starts, the answer is 101 with Upgrade: sealab-frames and the header %[1]s. After the head, the connection carries frames both ways, and the caller can send its frames before it reads the 101: the caller sends frames of kind 5, input, bytes for the task's standard input, and an empty one ends it, and it receives the frames of the answer that are stated below. The status of this road states state and exit_code, and no other member, for a task that ran; it comes from the task's sealab-tether, so it can come before List and Wait hold the end. The bytes pass no part of the system: a restart of the system does not end the task, and the end of the connection is the caller's leave. This road has no alive frame, and no stillness cuts it. Any other call on HTTP/1.1 gets invalid_argument, before the body is read, and the message names Spawn. The body is the object that Spawn takes on its first line, up to the first newline or the end of the body, and then the task's standard input, with no bound. The end of the body is the end of the input, and a body that breaks stops the task. The task is a task as any other: Spawn's errors apply, List and Show give it, and the bounds on ended tasks count it. When the task cannot start, the answer is the error that Spawn gives, as JSON, with its status and with no header %[1]s. When the task starts, the answer has status 200, Content-Type application/octet-stream and the header %[1]s, whose value is the task's id, and it begins at once, before the task writes a byte. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload, which says that the call lives and counts for the stillness below; 1, output, bytes that the task wrote to standard output; 2, log, bytes that the task wrote to standard error; 3, status, the task as Wait gives it, as JSON; and 4, error, an error in the form of the contract, as JSON. All frames have one order: a caller that does not read the log holds the output back. An output frame or a log frame with no payload ends that stream. The last frame of a whole answer is the status, or an error. The status frame holds the task's id, state and exit status, and a task that failed or was stopped ends in a status: no error code stands for a task that failed. An error frame says that a service failed, and not what the task did. An answer that ends with neither is cut, with no last chunk, and a cut says only that the call broke. The output is kept as for a task of Spawn, so Show, Wait, Output and the status frame give it; the log goes to its file too, as for any task, so Output of stream stderr gives its end. The task ends with its call: when the call ends before the task has, as when the caller goes, a write fails, or the answer is cut, the task gets SIGTERM, and no write of it fails, and it is stopped; a task that runs for a caller that asked for its connection gets that SIGTERM from its sealab-tether, and ends as exited or failed, and not as stopped. A task that closes both its streams and runs on holds its call until it ends. A task whose processes have ended is running until the caller has taken its last bytes, and a stop can cut the bytes that a slow caller has not taken. A task that cannot start, as for a command that is not there or a network that does not start, has its reason in its log. When the runtime wrote words, the answer gives those words as log frames before the status. When the log stream ended with no byte, the answer gives the status alone, and Output of stream stderr gives the reason. Else the answer gives the end of the log as log frames before the status. A call on which no byte moves for 15 minutes is cut, so a caller whose own call has a shorter limit than the task's time uses Spawn, and then Wait. An alive frame comes when the task wrote nothing for one minute, so a quiet task whose caller reads the answer is not cut.", TaskHeader),
-				Call:        service.Switching(l.run(self)),
+				Description: fmt.Sprintf("Starts a task with its streams. It is no call on a connection: the ask for /sys/task/Run on the socket of the realm starts the task, and this endpoint answers not_found. Right after the head of the ask, the caller sends the object that Spawn takes, as one line of JSON that a newline ends, of at most 1 MiB, and does not wait for an answer first. When the task starts, the answer is 101 with Sealab-Wire: frames and the header %[1]s, whose value is the task's id. When the task cannot start, the answer is the error that Spawn gives, as JSON, with its status and with no header %[1]s. The task is a task as any other: Spawn's errors apply, List and Show give it, and the bounds on ended tasks count it. After the head of the 101, the connection carries frames both ways. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The caller sends frames of kind 5, input, bytes for the task's standard input, and an empty one ends it. It gets frames of these kinds: 1, output, bytes that the task wrote to standard output; 2, log, bytes that the task wrote to standard error; 3, status, a JSON object with state and, when the command ran, exit_code; and 4, error, an error in the form of the contract, as JSON. An output frame or a log frame with no payload ends that stream. All frames have one order: a caller that does not read the log holds the output back. The last frame of a whole answer is the status, or an error. A task that failed or was stopped ends in a status: no error code stands for a task that failed. A connection that ends with neither is cut, and says only that the connection broke: Show gives the end of the task. The status comes from the task's sealab-tether, so it can come before List and Wait hold the end. The bytes pass no part of the system: a restart of the system does not end the task, and no stillness cuts the connection. The output is kept as for a task of Spawn, so Show, Wait and Output give it; the log goes to its file too, as for any task, so Output of stream stderr gives its end. The task ends with its connection: when the caller closes it, or its side of it, the task gets SIGTERM, and SIGKILL 10 seconds later, and it ends as exited or failed, and not as stopped. A task that closes both its streams and runs on holds its connection until it ends. A task whose processes have ended is running until the caller has taken its last bytes, and a stop can cut the bytes that a slow caller has not taken. A task that cannot start after the 101, as for a command that is not there or a network that does not start, has its reason in its log.", TaskHeader),
+				Call: service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					service.WriteError(w, service.Errorf(service.NotFound, "Run is no call on a connection: ask for %s", "/"+TaskPath+runRest))
+				})),
 			},
 			{
 				Name:        "Spawn",
@@ -450,7 +447,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 					Input:  `{"realm":"daftpunk","label":"build","image":"tools","args":["make","test"]}`,
 					Output: `{"id":"p07dq4ze"}`,
 				}, {
-					Input:  `{"image":"client","args":["curl","-sS","--unix-socket","` + socket + `","http://sealab/"]}`,
+					Input:  `{"image":"client","args":["sealab","service","list"]}`,
 					Output: `{"id":"t5n1b8wq"}`,
 				}},
 				Call: service.Typed(func(ctx context.Context, in runInput) (spawnOutput, error) {
@@ -492,8 +489,8 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name: "Output",
-				Description: fmt.Sprintf("Returns what a task printed on one of its two streams, standard output or standard error, in the order of the writes, or the facts of its tethers. The body is one JSON object: task, required, the task's id or label; realm, the realm in which a label is read; stream, stdout, stderr or tether, stdout when absent; from, a count of bytes from the start of stdout, 0 when absent, and it must be 0 for stderr and tether; lines, a count of lines of stderr or of tether, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and it must be 0 for stdout; and follow, a boolean that is false when absent. When realm holds a realm name or id, a label names a task that was run with that realm named, and with an id, the task must have been run with that realm named, or a daemon of that realm must have started it. An empty string or null has the same effect as omitting realm. The answer is not JSON: on success the answer has status 200 and Content-Type application/octet-stream. Of stdout, its body contains the kept bytes at or after from, exactly as the task printed them. An answer holds at most %[1]d bytes by default. Of stdout the first bytes are kept, and the bytes after them are dropped and counted; Show, Wait and List give the counts output_kept and output_dropped. The log is what the task wrote to stderr, as it wrote it, and the host holds the last %[5]d bytes of it. It also holds what podman says when it cannot start the task, and what sealab-tether says. Of stderr the answer is the end of the log: its last bytes, at most as many as the bound. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. For stdout, the header %[2]s gives the number of bytes of the stream before the first byte of the answer; an answer of stderr has no such header. With follow false, the answer has a Content-Length and holds what the task printed up to the call. With follow true, it is a stream with no Content-Length: the kept bytes, then each byte that the task prints after and that is kept, as it comes, until the task ends. For stderr, the end of the log, then each byte that the log gains, until the task has ended; a follow that falls behind what the host holds of the log jumps to the first byte that it holds. A stream can be cut, as when no byte moves for the call's stillness, and a cut does not stop the task. After a cut of stdout, call again with from at the header %[2]s of the last answer plus the bytes of its body that the caller has. After a cut of stderr, call again with no from: the answer holds the end of the log again. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers. It is empty for a task that had no tether. For example: curl --unix-socket %[3]s -d '{\"task\":\"p07dq4ze\",\"follow\":true}' http://sealab/%[4]s/Output. Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is beyond the size of stdout, from is above 0 for stderr or tether, or lines is below 0 or above 0 for stdout; not_found when the caller can see no task of that id or label; internal when the output cannot be read.",
-					runner.DefaultOutputLimit, runner.OutputDroppedHeader, socket, TaskService, runner.LogKeep),
+				Description: fmt.Sprintf("Returns what a task printed on one of its two streams, standard output or standard error, in the order of the writes, or the facts of its tethers. The body is one JSON object: task, required, the task's id or label; realm, the realm in which a label is read; stream, stdout, stderr or tether, stdout when absent; from, a count of bytes from the start of stdout, 0 when absent, and it must be 0 for stderr and tether; lines, a count of lines of stderr or of tether, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and it must be 0 for stdout; and follow, a boolean that is false when absent. When realm holds a realm name or id, a label names a task that was run with that realm named, and with an id, the task must have been run with that realm named, or a daemon of that realm must have started it. An empty string or null has the same effect as omitting realm. The answer is not JSON: on success the answer has status 200 and Content-Type application/octet-stream. Of stdout, its body contains the kept bytes at or after from, exactly as the task printed them. An answer holds at most %[1]d bytes by default. Of stdout the first bytes are kept, and the bytes after them are dropped and counted; Show, Wait and List give the counts output_kept and output_dropped. The log is what the task wrote to stderr, as it wrote it, and the host holds the last %[4]d bytes of it. It also holds what podman says when it cannot start the task, and what sealab-tether says. Of stderr the answer is the end of the log: its last bytes, at most as many as the bound. When bytes of the log lie before them, the answer starts at the first line that begins among them, and a line longer than all of them shows its end. For stdout, the header %[2]s gives the number of bytes of the stream before the first byte of the answer; an answer of stderr has no such header. With follow false, the answer has a Content-Length and holds what the task printed up to the call. With follow true, it is a stream with no Content-Length: the kept bytes, then each byte that the task prints after and that is kept, as it comes, until the task ends. For stderr, the end of the log, then each byte that the log gains, until the task has ended; a follow that falls behind what the host holds of the log jumps to the first byte that it holds. A stream can be cut, as when no byte moves for the call's stillness, and a cut does not stop the task. After a cut of stdout, call again with from at the header %[2]s of the last answer plus the bytes of its body that the caller has. After a cut of stderr, call again with no from: the answer holds the end of the log again. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers. It is empty for a task that had no tether. For example: sealab service call /%[3]s/Output '{\"task\":\"p07dq4ze\",\"follow\":true}'. Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is beyond the size of stdout, from is above 0 for stderr or tether, or lines is below 0 or above 0 for stdout; not_found when the caller can see no task of that id or label; internal when the output cannot be read.",
+					runner.DefaultOutputLimit, runner.OutputDroppedHeader, TaskPath, runner.LogKeep),
 				Call: service.Stream(l.output(self)),
 			},
 			{
@@ -1402,8 +1399,8 @@ func (l *Linker) spawn(ctx context.Context, caller *child, in runInput) (spawnOu
 }
 
 // runWith checks in, draws the task's child and launches it, and returns the
-// child. The task's start is begin: the Runner's Start, which Spawn calls, and
-// which Run calls with the path of a socket. A begin that answers not_found is
+// child. The task's start is begin: the Runner's Start, and the
+// ask for Run also has the Runner make the socket of the task's connection. A begin that answers not_found is
 // called once more after ensure.
 func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin func(context.Context, service.RealmPath, runner.StartInput) error) (*child, error) {
 	if in.Image == "" {
@@ -1884,12 +1881,12 @@ func (l *Linker) output(caller *child) http.Handler {
 	})
 }
 
-// maxRunBody bounds the first line of the body of a call of Run, as
+// maxRunBody bounds the start object of an ask for Run, as
 // service.Typed bounds the body of Spawn.
 const maxRunBody = 1 << 20
 
-// runCheck is the check of the body of Spawn, which Run applies to its
-// body too, so that the two refuse the same bodies.
+// runCheck is the check of the body of Spawn, which an ask for Run applies to
+// its start object too, so that the two refuse the same objects.
 var runCheck = func() *jsonschema.Resolved {
 	check, err := service.SchemaFor[runInput]().Resolve(nil)
 	if err != nil {
@@ -1898,7 +1895,7 @@ var runCheck = func() *jsonschema.Resolved {
 	return check
 }()
 
-// parseStart reads the object that starts a task, as the line of Run gives it.
+// parseStart reads the object that starts a task, as the line after an ask for Run gives it.
 func parseStart(body []byte) (runInput, error) {
 	var in runInput
 	// Decode alone takes a null for a member that Spawn's schema refuses.
@@ -1908,193 +1905,10 @@ func parseStart(body []byte) (runInput, error) {
 		err = runCheck.Validate(instance)
 	}
 	if err != nil {
-		return in, service.Errorf(service.InvalidArgument, "the first line of the body does not fit the input of Spawn: %v", err)
+		return in, service.Errorf(service.InvalidArgument, "the start object does not fit the input of Spawn: %v", err)
 	}
 	return in, service.Decode(body, &in)
 }
-
-// run returns the handler of Run of TaskService for caller. See Run.
-func (l *Linker) run(caller *child) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// On a connection that the Linker switched, the ask of /sys/task/Run
-		// is the one way to run a task with its streams.
-		if r.Context().Value(switchedKey{}) != nil {
-			service.WriteError(w, service.Errorf(service.NotFound, "Run is no call on a connection: ask for /sys/task/Run"))
-			return
-		}
-		// A Linker forwards a call of HTTP/2 to a server on HTTP/1.1: see
-		// duplexHeader.
-		// A caller that asks for the connection sends the object alone as its
-		// body, and the input after the answer.
-		asks := r.ProtoMajor == 1 && hop.Own(r.Context()).Get(attachHeader) == attachValue && r.ContentLength >= 0 && r.ContentLength <= maxRunBody+1
-		if r.ProtoMajor != 2 && !asks && hop.Own(r.Context()).Get(duplexHeader) == "" {
-			service.WriteError(w, service.Errorf(service.InvalidArgument, "Run takes HTTP/2 by prior knowledge alone: its body and its answer overlap; Spawn takes the same object as JSON on HTTP/1.1, starts the task, and answers with its id"))
-			return
-		}
-		rc := http.NewResponseController(w)
-		br := bufio.NewReader(r.Body)
-		body, err := readFirstLine(br, maxRunBody)
-		if err != nil {
-			service.WriteError(w, service.Errorf(service.InvalidArgument, "the body cannot be read: its first line is the object that Spawn takes"))
-			return
-		}
-		in, err := parseStart(body)
-		if err != nil {
-			service.WriteError(w, err)
-			return
-		}
-		if asks {
-			readOut(br)
-		}
-		// The relay reads the caller's body through input.
-		// The handler returns only after that read has stopped.
-		ctx, cancel := context.WithCancel(r.Context())
-		// A body that breaks says that the caller is gone. An HTTP/1.1
-		// server does not end the context for that while the handler reads.
-		input := &inputGate{src: br, lost: cancel}
-		defer func() {
-			cancel()
-			input.stop()
-			// A read of the caller's body that waits ends by a deadline
-			// in the past.
-			rc.SetReadDeadline(time.Unix(1, 0))
-			input.wait()
-		}()
-		// The socket of the tether is made at the start, which knows the
-		// task's id, and made anew at a second try of the start.
-		var hand *handoff
-		defer func() {
-			if hand != nil {
-				hand.Close()
-			}
-		}()
-		c, err := l.runWith(ctx, caller, in, func(ctx context.Context, scope service.RealmPath, start runner.StartInput) error {
-			if hand != nil {
-				hand.Close()
-			}
-			var err error
-			if hand, err = l.listenTether(start.ID); err != nil {
-				return fmt.Errorf("the socket of the task %s cannot be made: %w", start.ID, err)
-			}
-			start.Caller, start.Handed = hand.path, true
-			return l.runner.Start(ctx, scope, start)
-		})
-		if err != nil {
-			service.WriteError(w, err)
-			return
-		}
-		// The watch of the task writes c.rec under l.mu when the task ends.
-		l.mu.Lock()
-		scope := scopeOf(caller, c)
-		l.mu.Unlock()
-		if asks {
-			handed, ended := l.serveAsked(w, r, caller, c, scope, hand)
-			if !handed && !ended {
-				l.stopChild(context.WithoutCancel(r.Context()), c, scope, "its caller went")
-			}
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set(TaskHeader, c.id)
-		w.WriteHeader(http.StatusOK)
-		rc.Flush()
-		// The stop of the Linker cuts the answer as it cuts any relayed one.
-		relayed, done := cutAtStop(w, r, relayStopGrace)
-		defer done()
-		defer context.AfterFunc(relayed.Context(), func() {
-			if cutByStop(relayed.Context()) {
-				cancel()
-			}
-		})()
-		// ended is true when the task has ended: it exited, failed or was stopped, so that a Stop would add nothing.
-		ended := false
-		defer func() {
-			// At the stop of the Linker the connection closes, and the task gets
-			// SIGTERM from its tether: a Stop from here would hold the stop for
-			// as long as the task takes to end.
-			if !ended && !cutByStop(relayed.Context()) {
-				// The call is over, so the stop has a context of its own.
-				l.stopChild(context.WithoutCancel(r.Context()), c, scope, "its caller went")
-			}
-		}()
-		// The state of the task, as Wait gives it, is the last frame.
-		run, err := l.relayAttached(ctx, w, hand, input, scope, c)
-		ended = runner.Ended(run.State)
-		if err == nil {
-			var status []byte
-			status, err = l.statusOf(caller, c, run)
-			if err == nil {
-				err = service.WriteFrame(w, service.FrameStatus, status)
-			}
-			if err != nil {
-				panic(http.ErrAbortHandler)
-			}
-		} else if service.WriteErrorFrame(w, err) != nil {
-			panic(http.ErrAbortHandler)
-		}
-		if err := rc.Flush(); err != nil {
-			panic(http.ErrAbortHandler)
-		}
-	})
-}
-
-// readFirstLine reads the bytes of br up to the first newline, or up to the
-// end of the body, and fails when they are more than max.
-func readFirstLine(br *bufio.Reader, max int) ([]byte, error) {
-	var line []byte
-	for {
-		b, err := br.ReadByte()
-		switch {
-		case err == io.EOF:
-			return line, nil
-		case err != nil:
-			return nil, err
-		case b == '\n':
-			return line, nil
-		case len(line) == max:
-			return nil, errors.New("the line is too long")
-		}
-		line = append(line, b)
-	}
-}
-
-// inputGate is the caller's body as the request to the Runner reads it. stop
-// ends every Read from now on, and wait returns when no Read is in progress.
-// A Read that fails calls lost.
-type inputGate struct {
-	src  io.Reader
-	lost func()
-
-	mu      sync.Mutex
-	reading sync.WaitGroup
-	stopped bool
-}
-
-var errInputStopped = errors.New("the call ended")
-
-func (g *inputGate) Read(p []byte) (int, error) {
-	g.mu.Lock()
-	if g.stopped {
-		g.mu.Unlock()
-		return 0, errInputStopped
-	}
-	g.reading.Add(1)
-	g.mu.Unlock()
-	defer g.reading.Done()
-	n, err := g.src.Read(p)
-	if err != nil && err != io.EOF {
-		g.lost()
-	}
-	return n, err
-}
-
-func (g *inputGate) stop() {
-	g.mu.Lock()
-	g.stopped = true
-	g.mu.Unlock()
-}
-
-func (g *inputGate) wait() { g.reading.Wait() }
 
 // stopTask answers Stop of TaskService for caller.
 func (l *Linker) stopTask(ctx context.Context, caller *child, ref, realm string) (stopOutput, error) {

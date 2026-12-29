@@ -351,40 +351,26 @@ func TestTheUnitOfATaskWithTethersSetsNoPath(t *testing.T) {
 	}
 }
 
-// A task that starts with a caller is an attached task. Its unit is that of any
-// task, with tethers or with none, and the variable SEALAB_TETHER_CALLER with
-// the caller's path. No other unit starts.
-func TestAnAttachedTaskIsTheUnitOfTheSeatWithItsCaller(t *testing.T) {
-	const caller = "/run/user/1000/sealab/linker/callers/ab12"
+// A task that starts with listen is an attached task. Its unit is that of any
+// task, with tethers or with none, and the variables of its socket. No other unit
+// starts.
+func TestAnAttachedTaskIsTheUnitOfTheSeatWithItsSocket(t *testing.T) {
 	for name, tethers := range map[string]string{"no tethers": ``, "tethers": `,"tethers":["out x"]`} {
 		t.Run(name, func(t *testing.T) {
 			_, h, f, out := runRunner(t, 0, "ab12")
-			call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","caller":"`+caller+`"`+tethers+`}`, &struct{}{})
+			call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","listen":true`+tethers+`}`, &struct{}{})
 			unit := "sealab-realm-ab12.service"
 			if want := []string{"sealab.slice", "sealab-realm.slice", "sealab-realm-ab12.slice", unit}; !slices.Equal(f.order, want) {
 				t.Fatalf("made %q, want %q", f.order, want)
 			}
 			got := f.started[unit]
-			if i := slices.Index(got.Env, "SEALAB_TETHER_CALLER="+caller); i < 0 || got.Argv[5] != "--conmon" {
-				t.Errorf("the unit is %+v, want the seat's with the caller", got)
+			if !slices.Contains(got.Env, "SEALAB_TETHER_SERVE=9") || !slices.Contains(got.Env, "SEALAB_TETHER_TASK=ab12") || !slices.Contains(got.Argv, "--conmon") {
+				t.Errorf("the unit is %+v, want the seat's with the socket", got)
 			}
 			if !slices.Contains(got.Env, "SEALAB_TETHER_STDOUT="+filepath.Join(out, "ab12")) {
 				t.Errorf("the unit's variables are %q, want the files of any task", got.Env)
 			}
 		})
-	}
-}
-
-// The caller's path is one of a unix socket, which the Runner gives to the
-// unit as it is.
-func TestStartRefusesACallerThatIsNoPathOfASocket(t *testing.T) {
-	for _, caller := range []string{"callers/ab12", "/run/../ab12", "/" + strings.Repeat("a", 107)} {
-		_, h, f, _ := runRunner(t, 0, "ab12")
-		w := call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","caller":"`+caller+`"}`, nil)
-		wantError(t, w, service.InvalidArgument, "is no path of a caller's socket")
-		if len(f.order) != 0 {
-			t.Errorf("%q: made %q", caller, f.order)
-		}
 	}
 }
 
@@ -400,45 +386,20 @@ func TestStartWithNoOutputDirectoryStartsNothing(t *testing.T) {
 	}
 }
 
-// The variables of an attached task's unit alone are ones of Attached, by
-// which "sealab host install" finds the tasks that a restart of the Linker
-// would end. systemctl shows them on one line, with a space between them.
-func TestAttachedTellsAnAttachedTaskFromADetachedOne(t *testing.T) {
+// A restart of the Linker ends an attached task of an earlier version, by which
+// "sealab host install" waits for it, and no task of this version. systemctl shows
+// the variables on one line, with a space between them.
+func TestARestartOfTheLinkerEndsNoAttachedTaskOfThisVersion(t *testing.T) {
 	_, h, f, _ := runRunner(t, 0, "ab12", "cd34")
 	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, &struct{}{})
-	call(t, h, "/"+WriteService+"/Start", `{"id":"cd34","image":"localhost/i","caller":"/run/user/1000/sealab/linker/callers/cd34"}`, &struct{}{})
-	for unit, want := range map[string]bool{"sealab-realm-ab12.service": false, "sealab-realm-cd34.service": true} {
-		env := strings.Join(f.started[unit].Env, " ")
-		if got := Attached(env); got != want {
-			t.Errorf("%s: Attached is %v for %q", unit, got, env)
-		}
+	call(t, h, "/"+WriteService+"/Start", `{"id":"cd34","image":"localhost/i","listen":true}`, &struct{}{})
+	envs := map[string]bool{"SEALAB_TETHER_STDOUT=/o/t1 SEALAB_TETHER_CALLER=/run/user/1000/sealab/linker/callers/t1": true}
+	for _, unit := range []string{"sealab-realm-ab12.service", "sealab-realm-cd34.service"} {
+		envs[strings.Join(f.started[unit].Env, " ")] = false
 	}
-}
-
-// A start with handed gives the unit the path of the caller as the socket of
-// the Linker too, at which sealab-tether takes the caller's connection.
-func TestAHandedCallerIsTheSocketOfTheLinkerInTheUnit(t *testing.T) {
-	const caller = "/run/user/1000/sealab/linker/callers/ab12"
-	for body, want := range map[string]bool{`,"handed":true`: true, ``: false} {
-		_, h, f, _ := runRunner(t, 0, "ab12")
-		call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","caller":"`+caller+`"`+body+`}`, &struct{}{})
-		env := f.started["sealab-realm-ab12.service"].Env
-		if !slices.Contains(env, "SEALAB_TETHER_CALLER="+caller) {
-			t.Errorf("handed %v: the unit's variables are %q, with no caller", want, env)
+	for env, want := range envs {
+		if got := EndsWithLinker(env); got != want {
+			t.Errorf("EndsWithLinker is %v for %q", got, env)
 		}
-		if got := slices.Contains(env, "SEALAB_TETHER_LINKER="+caller); got != want {
-			t.Errorf("handed %v: the unit's variables are %q", want, env)
-		}
-	}
-}
-
-// The Linker hands over a caller's connection, so a start with handed names the
-// socket of a caller.
-func TestStartRefusesHandedWithNoCaller(t *testing.T) {
-	_, h, f, _ := runRunner(t, 0, "ab12")
-	w := call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","handed":true}`, nil)
-	wantError(t, w, service.InvalidArgument, "handed comes with caller")
-	if len(f.order) != 0 {
-		t.Errorf("made %q", f.order)
 	}
 }

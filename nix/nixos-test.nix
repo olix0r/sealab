@@ -191,7 +191,7 @@ let
       sealab daemon new cider --realm lend/orchard --serve cider base -- python3 -I -c "$(cat ${cider})" >/dev/null
       sealab realm bind lend --bind /system/cider=./orchard/cider --bind /system/perry=./orchard/cider >/dev/null
       sealab realm new lend/taster --bind /system/perry=/system/perry --image base >/dev/null
-      sealab realm new lend/user --bind /system/cider=/system/cider --image bridge-image --network bridge --volume bridge:bridge >/dev/null
+      sealab realm new lend/user --bind /cider=/system/cider --image bridge-image --network bridge --volume bridge:bridge >/dev/null
       sealab task run --realm lend/user bridge-image -- key --key /vol/bridge/system.key
     else
       sealab daemon new bridge --realm lend/user --network bridge bridge-image -- \
@@ -207,7 +207,7 @@ let
       sealab task run --realm peers bridge-image -- key --key /vol/bridge/user.key
     else
       sealab daemon new system --realm peers --serve system --local --network bridge bridge-image -- \
-        --key /vol/bridge/user.key --peer "$1" --listen /run/sealab/serve/system.sock --peer-addr "$2:47842" >/dev/null
+        --key /vol/bridge/user.key --peer "$1" --serve /run/sealab/serve/system.sock --peer-addr "$2:47842" >/dev/null
       sealab realm bind --bind /peers=./peers >/dev/null
       sealab realm new borrow --bind /peers=/peers --image base >/dev/null
     fi
@@ -719,7 +719,7 @@ pkgs.testers.runNixOSTest {
         # volume owns the key file that the bridge made.
         user.succeed(borrower + "sealab realm new peek --image base --volume bridge:bridge'")
         user.succeed(borrower + "sealab task run --realm peek base -- test -O /vol/bridge/user.key'")
-        # The realm `lend` holds `perry` under the same prefix, and a task of
+        # The realm `lend` holds `perry` beside `cider`, and a task of
         # `lend/taster` reaches it. The realm of the bridge does not bind it.
         system.succeed(lender + "sealab task run --realm lend/taster base -- sealab service call /system/perry/Press \"{}\"' | grep -q pressed")
         refused = user.fail(call + "perry/Press \"{}\" 2>&1'")

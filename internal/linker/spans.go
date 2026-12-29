@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -40,8 +41,8 @@ var (
 	spanReport = time.Minute
 )
 
-// callSpan is the Linker's span of one call: what the line of the call
-// holds, and the facts that the service states in its trailer.
+// callSpan is the Linker's span of one call, with what the line of the call
+// holds, or of one connection, or of the life of one task.
 type callSpan struct {
 	// path is the path of the caller, which the export states.
 	path string
@@ -54,7 +55,7 @@ type callSpan struct {
 	// record names none. The span then has no such attribute.
 	traceBy string
 	// service is the name that the caller asked for, and target the name
-	// of the host that it reached. A call into a server
+	// of the host that it reached. A connection to a server
 	// has a target only when the root binds the name.
 	service, target, endpoint string
 	status                    int
@@ -65,10 +66,6 @@ type callSpan struct {
 	began    time.Time
 	duration time.Duration
 	up, down int64
-	// facts are the facts of the service's trailer, in its order. A list
-	// that breaks a rule is dropped whole, and factsDropped says so.
-	facts        []sealabservice.Fact
-	factsDropped bool
 	// life is set for the span of a task's life, which is no span of a
 	// call: the members of a call above are then unset.
 	life *taskLife
@@ -96,7 +93,7 @@ const connectSpanName = "sealab.connection"
 // connection that the Linker gates has one, when the host has a telemetry
 // service.
 func (s *spanSender) connections() bool {
-	return s != nil && s.host.Lookup(host.TelemetryWriteName) != nil
+	return s != nil && s.host.Has(host.TelemetryWriteName)
 }
 
 // connectionSpan returns the span of a connection in the form of OTLP.
@@ -245,16 +242,16 @@ func (t *taskLife) errorType() string {
 // one. A record of a start is in the queue as a span is, and is dropped and
 // counted as one; the comments below say span for both.
 //
-// A call never waits for it. add puts a span in a queue and returns, and one
+// A connection and a call never wait for it. add puts a span in a queue and returns, and one
 // goroutine sends what the queue holds. A span that finds the queue full,
 // whose export the service does not take, or that waits when the sender
 // stops, is dropped and counted: the line of the call in the log stays the
 // record of the call. The queue is one for all callers, so a caller that
 // fills it makes the spans of the others drop.
 //
-// The sender calls the service's handler itself, and not through a realm:
-// its export is no call of a realm, so it makes no span and no line of a
-// call, and the Linker sends on what no caller can state, the speaker.
+// The sender delivers a connection to the service itself, and not through a
+// realm: its export is no ask of a realm, so it makes no span and no line, and
+// its CONNECT states what no other does, the speaker.
 type spanSender struct {
 	host  HostServices
 	log   *slog.Logger
@@ -278,8 +275,7 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 
 // NoSpan says that no call of the service at the key target of the root makes
 // a span, whoever the caller is: the system's own services but the task
-// service, whose Run and Spawn make one, and the intake of the telemetry
-// service.
+// service, whose Spawn makes one, and the intake of the telemetry service.
 func NoSpan(target string) bool {
 	switch target {
 	case TelemetryWritePath, RealmPath, ServicePath, VersionPath, VolumePath:
@@ -288,40 +284,19 @@ func NoSpan(target string) bool {
 	return false
 }
 
-// wanted reports whether a span of a call to target, at endpoint, is sent.
-// root says that the caller is the root: the host's socket. server says that
-// the call goes to a server: the span is sent, though target is empty for a
-// name that the root does not bind.
-//
-// Run and Spawn make a span, from every caller: they start a task, and the
-// task has that span above its own. A call of an endpoint of a host's
-// service makes a span, from the root too. A call of the read service from
-// the root makes none: a view that the operator runs polls it, so its reads
-// would fill the store that it reads. The target decides, and no name that
-// the caller used. A realm's call of the read service makes a span. A call
-// of the system's own services makes none, as these are what a view polls
-// too. A call of the telemetry service makes none: each export would make a
-// span, and that span an export.
-func (s *spanSender) wanted(root bool, target string, server bool, endpoint string) bool {
-	switch {
-	case s == nil, target == "" && !server, endpoint == "", NoSpan(target):
-		return false
-	case target == TaskPath:
-		if endpoint != "Run" && endpoint != "Spawn" {
-			return false
-		}
-	case root && target == TelemetryReadPath:
-		return false
-	}
-	// With no telemetry service on the host, no span is made at all.
-	return s.host.Lookup(host.TelemetryWriteName) != nil
+// wanted reports whether a span of a call of an endpoint of the host's name
+// target is sent. Spawn alone makes one, from every caller: it starts a task, and
+// the task has that span above its own. The other calls that the Linker serves are
+// what a view polls.
+func (s *spanSender) wanted(target, endpoint string) bool {
+	return target == TaskPath && endpoint == "Spawn" && s.connections()
 }
 
 // addLives queues each span of a task's life, and each record of a task's
 // start, when the host has a telemetry service. A span with no trace is
 // none. It makes syscalls, so the caller holds no lock.
 func (s *spanSender) addLives(lives []callSpan) {
-	if s == nil || len(lives) == 0 || s.host.Lookup(host.TelemetryWriteName) == nil {
+	if len(lives) == 0 || !s.connections() {
 		return
 	}
 	for _, sp := range lives {
@@ -437,10 +412,6 @@ func (s *spanSender) run() {
 // send gives the endpoint of the telemetry service one export of one path,
 // and reports whether the service took it.
 func (s *spanSender) send(path, endpoint string, export map[string]any) (took bool) {
-	h := s.host.Lookup(host.TelemetryWriteName)
-	if h == nil {
-		return false
-	}
 	body, err := json.Marshal(export)
 	if err != nil {
 		return false
@@ -455,15 +426,7 @@ func (s *spanSender) send(path, endpoint string, export map[string]any) (took bo
 		case <-ctx.Done():
 		}
 	}()
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab/"+host.TelemetryWriteName+"/"+endpoint, bytes.NewReader(body))
-	if err != nil {
-		return false
-	}
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set(sealabservice.ScopeHeader, path)
-	r.Header.Set(sealabservice.SpeakerHeader, sealabservice.SpeakerSystem)
-	w := &discard{header: http.Header{}}
-	// The handler runs in the sender's goroutine, where a panic that goes
+	// The delivery and the relay run in the sender's goroutine, where a panic that goes
 	// on ends the Linker, and the Linker does not end because of telemetry.
 	// So every panic is one export that failed. A relay that fails after
 	// the status panics with http.ErrAbortHandler, which says no more than
@@ -480,7 +443,22 @@ func (s *spanSender) send(path, endpoint string, export map[string]any) (took bo
 			s.log.LogAttrs(context.Background(), slog.LevelError, "an export of spans panicked", slog.String("panic", fmt.Sprint(p)), slog.String("stack", string(debug.Stack())), slog.String("service", host.TelemetryWriteName))
 		}
 	}()
-	h.ServeHTTP(w, r)
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+upstreamHost+"/"+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	r.Header.Set("Content-Type", "application/json")
+	msg := newConnect()
+	trace, _ := sealabservice.NextHop(nil)
+	msg.trace, msg.speaker, msg.caller, msg.name = trace.String(), true, path, host.TelemetryWriteName
+	conn, err := deliverPair(ctx, spanTimeout, func(ctx context.Context) (net.Conn, error) {
+		return s.host.Delivery(ctx, host.TelemetryWriteName)
+	}, msg)
+	if err != nil {
+		return false
+	}
+	w := &discard{header: http.Header{}}
+	UpstreamDial(func(context.Context) (net.Conn, error) { return conn, nil }).ServeHTTP(w, r)
 	return w.status == http.StatusOK
 }
 
@@ -544,16 +522,6 @@ func exportOf(spans []callSpan) map[string]any {
 		if sp.left {
 			attrs = append(attrs, strAttr("error", clientWentAway))
 		}
-		for _, f := range sp.facts {
-			if n, ok := wholeNumber(f.Value); ok {
-				attrs = append(attrs, numAttr(f.Key, n))
-			} else {
-				attrs = append(attrs, strAttr(f.Key, f.Value))
-			}
-		}
-		if sp.factsDropped {
-			attrs = append(attrs, map[string]any{"key": "sealab.facts_dropped", "value": map[string]any{"boolValue": true}})
-		}
 		span := map[string]any{
 			"traceId": sp.trace.TraceID,
 			"spanId":  sp.trace.SpanID,
@@ -567,7 +535,7 @@ func exportOf(spans []callSpan) map[string]any {
 		if sp.parent != "" {
 			span["parentSpanId"] = sp.parent
 		}
-		// An answer of a service that failed and a call that was cut are
+		// An answer of a call that failed and a call that was cut are
 		// errors of the call. A refusal of the caller's own fault is none, and
 		// neither is a call that the caller left before an answer began.
 		if !sp.left && (sp.aborted || sp.status >= http.StatusInternalServerError) {
@@ -579,21 +547,6 @@ func exportOf(spans []callSpan) map[string]any {
 		"resource":   map[string]any{"attributes": []any{strAttr("service.name", "sealab-linker")}},
 		"scopeSpans": []any{map[string]any{"scope": map[string]any{"name": "sealab.linker"}, "spans": list}},
 	}}}
-}
-
-// wholeNumber reads v as a whole number of an int64: digits only, and no
-// leading zero unless v is "0". Any other value is a word.
-func wholeNumber(v string) (int64, bool) {
-	if v == "" || v[0] == '0' && len(v) > 1 {
-		return 0, false
-	}
-	for i := range len(v) {
-		if v[i] < '0' || v[i] > '9' {
-			return 0, false
-		}
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	return n, err == nil
 }
 
 // recordsOf returns the records of tasks' starts as one export of OTLP logs

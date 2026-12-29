@@ -8,7 +8,7 @@
 // A Service is a name and its endpoints. Typed makes an endpoint of a function,
 // and Stream makes one in another format. Handler serves services over HTTP,
 // NewServer makes a server of it, and ServeAt serves a server on the socket,
-// as a server of connect/v1 when ConnectEnv says so. The example of the package is the
+// as a server of connect/v1. The example of the package is the
 // least program that serves a name. Package servicetest checks a service in
 // its tests.
 //
@@ -16,14 +16,12 @@
 package service
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -134,6 +132,13 @@ type Endpoint struct {
 	// TakesRest says that the endpoint takes a path below its own, which Rest
 	// gives. An endpoint that does not say so answers not_found for one.
 	TakesRest bool
+	// Admit, when not nil, takes each call of the endpoint or refuses it,
+	// before anything reads the body. Scope(ctx) gives the caller. An error is
+	// the answer of the call, as WriteError writes it. Else Handler calls
+	// release when the call has ended. A refused call has a span, as each call
+	// has, so a bound on calls belongs here and not in a handler around
+	// Handler.
+	Admit func(ctx context.Context) (release func(), err error)
 }
 
 // Example is one call and its answer. Input and Output each hold one JSON
@@ -153,9 +158,6 @@ type Service struct {
 	// Description says what the service is for.
 	Description string
 	Endpoints   []Endpoint
-	// Attach says that the endpoint Run of the service takes a call that asks
-	// for its connection. The description then says so.
-	Attach bool
 	// Unrecorded says that no call of the service sends a span. The service
 	// that takes spans is one: the export of the span of a call would be a
 	// call of it, with a span of its own.
@@ -169,12 +171,9 @@ type Call struct {
 	check         *jsonschema.Resolved
 	// f receives the body, which is "{}" when the client sent none.
 	f func(ctx context.Context, body []byte) (any, error)
-	// stream is the handler of an endpoint that Stream or Switching makes, and
-	// nil for one that Typed makes.
+	// stream is the handler of an endpoint that Stream makes, and nil for one
+	// that Typed makes.
 	stream http.Handler
-	// switches says that Switching made the call: its body and its answer
-	// overlap, and its handler can take the connection.
-	switches bool
 }
 
 // Stream makes the Call of an endpoint in another format: an endpoint without
@@ -196,50 +195,17 @@ type Call struct {
 //
 // A stream goes one way at a time, as docs/realm-contract.md, "A stream",
 // says: h reads the body before it writes the answer. Once h has written the
-// status of its answer, a read of the body fails. The Linker stops reading a
-// body when the answer begins, so a read after it would wait until the call
-// ends.
+// status of its answer, a read of the body fails, so that no handler depends
+// on a body and an answer that overlap.
 //
 // The body, the answer and the errors are the format's. Handler keeps the
 // rules that bind every service: a 101 or a 3xx that h writes becomes
 // internal, and h cannot take the connection.
-//
-// A handler that states facts sets no Content-Length, or its facts are lost.
 func Stream(h http.Handler) Call {
 	if h == nil {
 		panic("service: Stream of a nil handler")
 	}
 	return Call{stream: h}
-}
-
-// Switching makes the Call of an endpoint whose body and answer overlap, and
-// whose h can also answer 101 and take the connection, by Switch. The Linker's
-// Run is the one such endpoint. It is served and described as a Stream call is,
-// with these differences: h reads the body as long as it likes, also after its
-// answer began, because the body is not wrapped; Handler calls
-// EnableFullDuplex on the connection's writer before h runs, which HTTP/1.1
-// needs for that; and the writer offers SetReadDeadline besides
-// SetWriteDeadline, so that h can end a read of the body that waits.
-// docs/realm-contract.md, "A stream", names that call.
-func Switching(h http.Handler) Call {
-	if h == nil {
-		panic("service: Switching of a nil handler")
-	}
-	return Call{stream: h, switches: true}
-}
-
-// Switch answers 101 with the headers of w, and returns the connection of the
-// request, as http.Hijacker does. w is the writer of an endpoint that Switching
-// made, and the request is on HTTP/1.1.
-func Switch(w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
-	s, ok := w.(*switchWriter)
-	if !ok {
-		return nil, nil, http.ErrNotSupported
-	}
-	s.wrote = true
-	s.answered.Store(true)
-	s.w.WriteHeader(http.StatusSwitchingProtocols)
-	return http.NewResponseController(s.w).Hijack()
 }
 
 // Typed makes the Call of f. The schema of the body is derived from In, and
@@ -545,9 +511,10 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 // maxBody bounds the body of a call.
 const maxBody = 1 << 20
 
-// Handler serves the given services on the paths of the contract. The Linker
-// forwards paths of the form /<service>, /<service>/<endpoint> and
-// /<service>/<endpoint>/<rest>; this handler never normalizes a path.
+// Handler serves the given services on the paths of the contract: paths of the
+// form /<service>, /<service>/<endpoint> and /<service>/<endpoint>/<rest>,
+// which a server of connect/v1 makes of the path that the client sends. This
+// handler never normalizes a path.
 //
 // GET of /<service> gives the description. A path below an endpoint that takes
 // a rest goes to that endpoint, and Rest gives the endpoint what follows its
@@ -572,6 +539,7 @@ func Handler(services ...Service) http.Handler {
 	streams := map[string]Call{}
 	takesRest := map[string]bool{}
 	unrecorded := map[string]bool{}
+	admits := map[string]func(context.Context) (func(), error){}
 	for _, s := range services {
 		body, err := describe(s)
 		if err != nil {
@@ -581,6 +549,7 @@ func Handler(services ...Service) http.Handler {
 		for _, e := range s.Endpoints {
 			takesRest["/"+s.Name+"/"+e.Name] = e.TakesRest
 			unrecorded["/"+s.Name+"/"+e.Name] = s.Unrecorded
+			admits["/"+s.Name+"/"+e.Name] = e.Admit
 			if e.Call.stream != nil {
 				streams["/"+s.Name+"/"+e.Name] = e.Call
 				continue
@@ -627,6 +596,14 @@ func Handler(services ...Service) http.Handler {
 		}
 		facts := &Facts{}
 		serve := func(w http.ResponseWriter) {
+			if admit := admits[path]; admit != nil {
+				release, err := admit(withScope(r.Context(), scope))
+				if err != nil {
+					WriteError(w, err)
+					return
+				}
+				defer release()
+			}
 			if isStream {
 				serveStream(stream, w, r, scope, facts)
 				return
@@ -663,7 +640,6 @@ func serveTyped(call func(context.Context, []byte) (any, error), w http.Response
 		ctx = withTrace(ctx, tp)
 	}
 	out, err := call(ctx, body)
-	facts.send(w)
 	if err != nil {
 		WriteError(w, err)
 		return
@@ -696,35 +672,18 @@ func serveStream(c Call, w http.ResponseWriter, r *http.Request, scope RealmPath
 	r = r.Clone(withFacts(withScope(r.Context(), scope), facts))
 	r = r.WithContext(hop.WithOwn(r.Context(), hop.RemoveOwn(r.Header)))
 	sw := &streamWriter{w: w}
-	var out http.ResponseWriter = sw
-	if c.switches {
-		// HTTP/2 always overlaps a body and its answer: its EnableFullDuplex
-		// returns nil. An HTTP/1.1 server needs the switch; another writer may
-		// answer ErrNotSupported.
-		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			WriteError(w, Errorf(Internal, "the service failed"))
-			return
-		}
-		out = &switchWriter{sw}
-	} else if r.Body != nil {
+	if r.Body != nil {
 		r.Body = &streamBody{ReadCloser: r.Body, sw: sw}
 	}
-	c.stream.ServeHTTP(out, r)
+	c.stream.ServeHTTP(sw, r)
 	if !sw.wrote {
 		sw.WriteHeader(http.StatusOK)
-	}
-	// The flush makes the answer chunked, and only a chunked answer has a
-	// trailer. An answer that carries a Content-Length has none.
-	if !sw.refused && len(facts.pairs) > 0 {
-		sw.FlushError()
-		facts.send(w)
 	}
 }
 
 // streamWriter is the ResponseWriter of an endpoint in another format. It
 // turns a 101 and every 3xx into internal, as docs/realm-contract.md, "What a
-// service does", forbids both, and sends no other 1xx, which the Linker
-// relays to no client. It flushes and sets the deadline of a write, so that a
+// service does", forbids both, and sends no other 1xx. It flushes and sets the deadline of a write, so that a
 // handler can end a write that blocks. It offers nothing else: neither Hijack
 // nor Unwrap, so that http.ResponseController cannot reach the connection.
 type streamWriter struct {
@@ -794,17 +753,6 @@ func (s *streamWriter) SetWriteDeadline(t time.Time) error {
 	return http.NewResponseController(s.w).SetWriteDeadline(t)
 }
 
-// switchWriter is the writer of a Switching endpoint. It also sets the deadline
-// of a read, so that a handler can end a read of the body that waits.
-type switchWriter struct{ *streamWriter }
-
-// SetReadDeadline sets the deadline of the reads of the body; a deadline in
-// the past ends a read that blocks. http.ResponseController.SetReadDeadline
-// calls it.
-func (d *switchWriter) SetReadDeadline(t time.Time) error {
-	return http.NewResponseController(d.w).SetReadDeadline(t)
-}
-
 // FlushError flushes, and returns the error of a part that cannot be sent.
 // http.ResponseController.Flush calls it.
 func (s *streamWriter) FlushError() error {
@@ -841,13 +789,9 @@ func describe(s Service) ([]byte, error) {
 		Protocol    string `json:"protocol,omitempty"`
 		Description string `json:"description"`
 		Endpoints   []any  `json:"endpoints"`
-		Attach      int    `json:"attach,omitempty"`
 	}
 	// A nil list would encode as null, and the contract says [].
 	d := description{Service: s.Name, Protocol: s.Protocol, Description: s.Description, Endpoints: []any{}}
-	if s.Attach {
-		d.Attach = 1
-	}
 	for _, e := range s.Endpoints {
 		if e.Call.stream != nil {
 			if len(e.Examples) > 0 {

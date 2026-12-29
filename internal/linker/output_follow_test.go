@@ -46,11 +46,11 @@ func TestOutputPassesFollowToTheRunnerAndNothingElseChanges(t *testing.T) {
 // stillness binds a call that passes through Upstream.
 //
 // The stillness binds each call on a socket, and on a busy machine a Spawn can
-// be silent for longer. So the root makes the realm and the task, in process,
+// be silent for longer. So the stillness here is longer than a call of the root,
 // and the followed call is the one call on the socket. The task is silent until
 // the cut ends its call, and prints again only when no cut comes.
 func TestAFollowedOutputThatIsSilentForTheStillnessIsCut(t *testing.T) {
-	const still, silent = 200 * time.Millisecond, 5 * time.Second
+	const still, silent = 2 * time.Second, 8 * time.Second
 	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The server sees that the caller goes only after the whole body.
 		io.Copy(io.Discard, r.Body)

@@ -32,6 +32,7 @@ type Linker struct {
 
 	mu    sync.Mutex
 	names map[string]func(net.Conn, *bufio.Reader)
+	rest  http.Handler
 	asks  []Ask
 	conns map[net.Conn]bool
 }
@@ -71,15 +72,56 @@ func New(t testing.TB) *Linker {
 
 // Serve holds the name at path as a server of HTTP whose ask gives wire, "h2c"
 // or "http/1.1". The handler sees the path of a request after the switch.
-func (l *Linker) Serve(path, wire string, h http.Handler) {
+func (l *Linker) Serve(path, wire string, h http.Handler) { l.hold(path, serve(wire, h)) }
+
+// Realm holds each name that the stand-in does not hold otherwise: h serves it
+// over h2c, and sees each request by its path in the realm, the name and then
+// the endpoint. List of /sys/service comes to h as GET of "/", and Describe as
+// GET of the path, or as GET /@ID:PATH when its input names the realm ID.
+func (l *Linker) Realm(h http.Handler) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rest = h
+}
+
+// inRealm is h as the server of the name at path.
+func inRealm(path string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.Clone(r.Context())
+		switch {
+		case path == "/sys/service" && (r.URL.Path == "/List" || r.URL.Path == "/Describe"):
+			var in struct{ Realm, Service string }
+			json.NewDecoder(r.Body).Decode(&in)
+			list := r.URL.Path == "/List"
+			r.Method, r.URL.Path, r.Body, r.ContentLength = http.MethodGet, in.Service, http.NoBody, 0
+			r.Header.Del("Content-Type")
+			if in.Realm != "" {
+				r.URL.Path = "/@" + in.Realm + ":" + strings.TrimPrefix(in.Service, "/")
+			}
+			if list {
+				r.URL.Path = "/"
+			}
+		case r.URL.Path == "/":
+			r.URL.Path = path
+		default:
+			r.URL.Path = path + r.URL.Path
+		}
+		r.URL.RawPath = ""
+		r.RequestURI = r.URL.RequestURI()
+		h.ServeHTTP(w, r)
+	})
+}
+
+// serve is the holder of a server of HTTP.
+func serve(wire string, h http.Handler) func(net.Conn, *bufio.Reader) {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(wire == "h2c")
-	l.hold(path, func(conn net.Conn, br *bufio.Reader) {
+	return func(conn net.Conn, br *bufio.Reader) {
 		switched(conn, wire, "")
 		srv := &http.Server{Handler: h, Protocols: protocols}
 		srv.Serve(&oneConn{conn: &buffered{conn, br}})
-	})
+	}
 }
 
 // Discovery holds /sys/service: List answers list, and Describe answers the
@@ -176,6 +218,9 @@ func (l *Linker) gate(conn net.Conn) {
 	l.mu.Lock()
 	l.asks = append(l.asks, Ask{req.RequestURI, req.Header})
 	f := l.names[req.RequestURI]
+	if f == nil && l.rest != nil {
+		f = serve("h2c", inRealm(req.RequestURI, l.rest))
+	}
 	l.mu.Unlock()
 	if f == nil {
 		refuse(conn, service.NotFound, "the realm holds no name "+req.RequestURI)

@@ -6,92 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
-
-// fullList returns a list of 16 pairs that has n bytes, with values of at
-// most 128 bytes, for n from 63 to 2288.
-func fullList(n int) string {
-	p := make([]string, 16)
-	extra := n - (16*4 + 15)
-	for i := range p {
-		pad := min(extra, 127)
-		extra -= pad
-		p[i] = "k" + string(rune('a'+i)) + "=v" + strings.Repeat("v", pad)
-	}
-	return strings.Join(p, ",")
-}
-
-func TestReadFactsRefusesEachBrokenRule(t *testing.T) {
-	pairs := func(n int) string {
-		var p []string
-		for i := range n {
-			p = append(p, "k"+strconv.Itoa(i)+"=v")
-		}
-		return strings.Join(p, ",")
-	}
-	for name, v := range map[string]string{
-		"empty":            "",
-		"no equals":        "a",
-		"empty pair":       "a=b,",
-		"empty key":        "=b",
-		"empty value":      "a=",
-		"key upper case":   "A=b",
-		"key leading dot":  ".a=b",
-		"key trailing dot": "a.=b",
-		"key double dot":   "a..b=c",
-		"key dash":         "a-b=c",
-		"key 65 bytes":     strings.Repeat("k", 65) + "=v",
-		"sealab key":       "sealab.facts_dropped=1",
-		"status key":       "http.response.status_code=200",
-		"value 129 bytes":  "a=" + strings.Repeat("v", 129),
-		"value quote":      `a="b"`,
-		"value equals":     "a=b=c",
-		"value non-ASCII":  "a=é",
-		"space":            "a=b, c=d",
-		"key twice":        "a=b,a=c",
-		"17 pairs":         pairs(17),
-		"2049 bytes":       fullList(2049),
-	} {
-		_, err := ReadFacts(http.Header{FactsTrailer: {v}})
-		if err == nil {
-			t.Errorf("%s: %q is read", name, v)
-		}
-	}
-	if _, err := ReadFacts(http.Header{FactsTrailer: {"a=b", "c=d"}}); err == nil {
-		t.Error("two values are read")
-	}
-}
-
-func TestReadFactsReadsTheBounds(t *testing.T) {
-	if f, err := ReadFacts(http.Header{}); f != nil || err != nil {
-		t.Fatalf("no trailer: %v, %v", f, err)
-	}
-	var p []string
-	for i := range 16 {
-		p = append(p, "k"+strconv.Itoa(i)+"=v")
-	}
-	for name, v := range map[string]string{
-		"key 64 bytes":   strings.Repeat("k", 64) + "=v",
-		"value 128":      "a=" + strings.Repeat("v", 128),
-		"16 pairs":       strings.Join(p, ","),
-		"all characters": "a.b_c9=Az09._-:/@",
-		"one dot":        "http.response.status=200",
-	} {
-		if _, err := ReadFacts(http.Header{FactsTrailer: {v}}); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	v := fullList(2048)
-	if _, err := ReadFacts(http.Header{FactsTrailer: {v}}); err != nil {
-		t.Errorf("2048 bytes: %v", err)
-	}
-	if _, err := ReadFacts(http.Header{FactsTrailer: {fullList(2049)}}); err == nil {
-		t.Error("2049 bytes are read")
-	}
-}
 
 func TestFactsAddLeavesOutWhatBreaksARule(t *testing.T) {
 	f := &Facts{}
@@ -116,9 +33,8 @@ func TestFactsAddLeavesOutWhatBreaksARule(t *testing.T) {
 	if nilFacts.Add("a", "1") {
 		t.Error("Add on nil keeps a pair")
 	}
-	got, err := ReadFacts(http.Header{FactsTrailer: {f.encode()}})
-	if want := []Fact{{"a", "1"}, {"c.d", "x/y@z"}}; err != nil || !slices.Equal(got, want) {
-		t.Fatalf("read %v, %v; want %v", got, err, want)
+	if want := []Fact{{"a", "1"}, {"c.d", "x/y@z"}}; !slices.Equal(f.pairs, want) {
+		t.Fatalf("the list is %v; want %v", f.pairs, want)
 	}
 }
 
@@ -145,11 +61,8 @@ func TestFactsAddStopsAtTheCountAndTheSize(t *testing.T) {
 	if !f.Add("z", strings.Repeat("v", 66)) {
 		t.Error("a list of 2048 bytes is left out")
 	}
-	if len(f.encode()) != 2048 || f.size != 2048 {
-		t.Errorf("the list has %d bytes, size %d", len(f.encode()), f.size)
-	}
-	if _, err := ReadFacts(http.Header{FactsTrailer: {f.encode()}}); err != nil {
-		t.Error(err)
+	if f.size != 2048 {
+		t.Errorf("the size is %d", f.size)
 	}
 }
 
@@ -188,7 +101,6 @@ func factsServer(t *testing.T, streamH http.HandlerFunc) *httptest.Server {
 				}),
 			},
 			{Name: "Raw", Description: "Streams.", Call: Stream(streamH)},
-			{Name: "Duplex", Description: "Streams.", Call: Switching(streamH)},
 		},
 	}
 	srv := httptest.NewServer(Handler(s))
@@ -212,81 +124,67 @@ func postFacts(t *testing.T, srv *httptest.Server, path, body string) (*http.Res
 	return resp, string(b)
 }
 
-func wantFacts(t *testing.T, resp *http.Response, want []Fact) {
-	t.Helper()
-	got, err := ReadFacts(resp.Trailer)
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("trailer %v: facts %v, %v; want %v", resp.Trailer, got, err, want)
+// The facts of a call go in the server's span alone: no answer carries them,
+// typed or of a stream, flushed or not. Each answer keeps its length.
+func TestNoAnswerCarriesTheFacts(t *testing.T) {
+	stream := func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		FactsOf(r.Context()).Add("upstream.status_code", "200")
+		w.Write([]byte("part"))
+		if r.URL.RawQuery == "flush" {
+			http.NewResponseController(w).Flush()
+		}
 	}
-}
-
-func TestATypedAnswerCarriesTheFacts(t *testing.T) {
-	srv := factsServer(t, nil)
-	resp, body := postFacts(t, srv, "/test.Facts/Say", `{"word":"hi"}`)
-	if resp.StatusCode != 200 || body != `{"word":"hi"}`+"\n" {
-		t.Fatalf("answer %d %q", resp.StatusCode, body)
-	}
-	wantFacts(t, resp, []Fact{{"gen_ai.usage.input_tokens", "12"}, {"model", "x-1"}})
-}
-
-func TestATypedErrorCarriesTheFacts(t *testing.T) {
-	srv := factsServer(t, nil)
-	resp, body := postFacts(t, srv, "/test.Facts/Say", `{"word":""}`)
-	if resp.StatusCode != 503 || !strings.Contains(body, `"unavailable"`) {
-		t.Fatalf("answer %d %q", resp.StatusCode, body)
-	}
-	wantFacts(t, resp, []Fact{{"gen_ai.usage.input_tokens", "12"}, {"model", "x-1"}})
-}
-
-func TestAStreamCarriesTheFacts(t *testing.T) {
-	for name, flush := range map[string]bool{"flushed": true, "never flushed": false} {
-		for _, path := range []string{"/test.Facts/Raw", "/test.Facts/Duplex"} {
-			srv := factsServer(t, func(w http.ResponseWriter, r *http.Request) {
-				io.Copy(io.Discard, r.Body)
-				FactsOf(r.Context()).Add("upstream.status_code", "200")
-				w.Write([]byte("part"))
-				if flush {
-					http.NewResponseController(w).Flush()
-				}
-			})
-			resp, body := postFacts(t, srv, path, "in")
-			if resp.StatusCode != 200 || body != "part" {
-				t.Fatalf("%s %s: answer %d %q", name, path, resp.StatusCode, body)
-			}
-			wantFacts(t, resp, []Fact{{"upstream.status_code", "200"}})
+	srv := factsServer(t, stream)
+	for _, c := range []struct {
+		path, body string
+		status     int
+		answer     string
+	}{
+		{"/test.Facts/Say", `{"word":"hi"}`, 200, `{"word":"hi"}` + "\n"},
+		{"/test.Facts/Say", `{"word":""}`, 503, `{"code":"unavailable","message":"down"}` + "\n"},
+		{"/test.Facts/Quiet", `{"word":"hi"}`, 200, `{"word":"hi"}` + "\n"},
+		{"/test.Facts/Raw", "in", 200, "part"},
+		{"/test.Facts/Raw?flush", "in", 200, "part"},
+	} {
+		resp, body := postFacts(t, srv, c.path, c.body)
+		if resp.StatusCode != c.status || body != c.answer {
+			t.Errorf("%s: answer %d %q", c.path, resp.StatusCode, body)
+		}
+		if len(resp.Trailer) != 0 {
+			t.Errorf("%s: the trailer is %v", c.path, resp.Trailer)
+		}
+		if c.path != "/test.Facts/Raw?flush" && resp.ContentLength != int64(len(body)) {
+			t.Errorf("%s: the length is %d", c.path, resp.ContentLength)
 		}
 	}
 }
 
-func TestAnAnswerWithNoFactKeepsItsHeaders(t *testing.T) {
-	srv := factsServer(t, func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
-		w.Write([]byte("part"))
-	})
-	resp, body := postFacts(t, srv, "/test.Facts/Quiet", `{"word":"hi"}`)
-	if body != `{"word":"hi"}`+"\n" || resp.ContentLength != int64(len(body)) || len(resp.Trailer) != 0 || len(resp.TransferEncoding) != 0 {
-		t.Fatalf("typed: length %d, trailer %v, encoding %v", resp.ContentLength, resp.Trailer, resp.TransferEncoding)
-	}
-	resp, body = postFacts(t, srv, "/test.Facts/Raw", "in")
-	if body != "part" || resp.ContentLength != 4 || len(resp.Trailer) != 0 || len(resp.TransferEncoding) != 0 {
-		t.Fatalf("stream: length %d, trailer %v, encoding %v", resp.ContentLength, resp.Trailer, resp.TransferEncoding)
-	}
-}
-
-func TestValidFactTakesThePairsThatReadFactsTakes(t *testing.T) {
+func TestValidFactKeepsTheRules(t *testing.T) {
 	for _, c := range []struct {
 		key, value string
 		want       bool
 	}{
 		{"gen_ai.usage.input_tokens", "42", true},
 		{"gen_ai.response.model", "claude-sonnet-5-5", true},
+		{strings.Repeat("k", 64), strings.Repeat("v", 128), true},
+		{"a.b_c9", "Az09._-:/@", true},
+		{"http.response.status", "200", true},
 		{"", "1", false},
 		{"A", "1", false},
+		{".a", "1", false},
+		{"a.", "1", false},
+		{"a..b", "1", false},
+		{"a-b", "1", false},
+		{strings.Repeat("k", 65), "1", false},
 		{"sealab.facts_dropped", "1", false},
 		{"http.response.status_code", "200", false},
 		{"a", "", false},
 		{"a", "x,y", false},
 		{"a", "x=y", false},
+		{"a", "x y", false},
+		{"a", `"x"`, false},
+		{"a", "é", false},
 		{"a", strings.Repeat("v", 129), false},
 	} {
 		if got := ValidFact(c.key, c.value); got != c.want {

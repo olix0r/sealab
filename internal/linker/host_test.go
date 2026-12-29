@@ -1,7 +1,6 @@
 package linker
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
@@ -200,26 +198,14 @@ func serveSocket(t *testing.T, path string, h http.Handler) func() {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- service.ServeUnix(ctx, path, &http.Server{Handler: h}) }()
-	stopped := false
+	ln := listenPacket(t, path)
+	go packetServer(ln, h, nil)
 	stop := func() {
-		if !stopped {
-			stopped = true
-			cancel()
-			<-done
-		}
+		ln.Close()
+		os.Remove(path)
 	}
 	t.Cleanup(stop)
-	for range 200 {
-		if _, err := os.Stat(path); err == nil {
-			return stop
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("no socket at %s", path)
-	return nil
+	return stop
 }
 
 // The Linker finds a service of the host in its directory at each request,

@@ -23,13 +23,6 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/hop"
 )
 
-// ConnectEnv is the variable that says how ServeAt, ServeNamed and
-// ListenServed serve a name. With "1", the socket takes deliveries of
-// connect/v1. Unset or empty, it takes the requests that the Linker forwards,
-// over HTTP on a stream socket. Any other value fails the start: a server that
-// guessed would be one that no call reaches.
-const ConnectEnv = "SEALAB_CONNECT"
-
 // The messages of a delivery, by their first byte.
 const (
 	msgConnect  = 1
@@ -413,9 +406,9 @@ func serveDelivered(srv *http.Server, name string, spans *SpanSender) {
 			ctx = context.WithValue(ctx, spannedCallKey{}, spannedCall{sender: spans, service: name, connection: c.Trace})
 		}
 		r = r.Clone(ctx)
-		// The handler below learns the caller, the speaker and the trace as
-		// from a request that the Linker forwarded, so that one handler serves
-		// both ways. What the client wrote in those headers goes.
+		// Handler, below, learns the caller, the speaker and the trace from
+		// these headers. What the client wrote in them goes first, so no
+		// client of a realm states one.
 		hop.RemoveOwn(r.Header)
 		r.Header.Set(ScopeHeader, c.Caller.String())
 		if c.Speaker {
@@ -437,18 +430,11 @@ func serveDelivered(srv *http.Server, name string, spans *SpanSender) {
 	})
 }
 
-// listenServed returns the listener at path for srv, the server of name, in the
-// way that ConnectEnv says, and the function that ends what the listener
-// started, which the caller runs after the server has stopped.
+// listenServed returns the listener of deliveries at path for srv, the server
+// of name, and the function that ends what the listener started, which the
+// caller runs after the server has stopped. It sets srv to serve the
+// deliveries.
 func listenServed(path, name string, mode os.FileMode, srv *http.Server) (net.Listener, func(), error) {
-	switch v := os.Getenv(ConnectEnv); v {
-	case "":
-		ln, err := listenUnix("unix", path, mode)
-		return ln, func() {}, err
-	case "1":
-	default:
-		return nil, nil, fmt.Errorf("%s is %q: set it to 1 to take deliveries of connect/v1, or leave it unset", ConnectEnv, v)
-	}
 	ln, err := listenUnix("unixpacket", path, mode)
 	if err != nil {
 		return nil, nil, err

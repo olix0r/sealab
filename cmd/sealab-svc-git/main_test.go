@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -87,15 +86,8 @@ func TestTheServiceTakesItsBounds(t *testing.T) {
 }
 
 // TestACallWhoseBodyStopsEndsAfterTheTimeout serves the service as serve
-// does, the old way and by connect/v1, and sends a push whose body stops after
-// its first bytes.
+// does, and sends a push whose body stops after its first bytes.
 func TestACallWhoseBodyStopsEndsAfterTheTimeout(t *testing.T) {
-	for name, connect := range map[string]string{"stream": "", "connect": "1"} {
-		t.Run(name, func(t *testing.T) { bodyStops(t, connect) })
-	}
-}
-
-func bodyStops(t *testing.T, connect string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is missing")
 	}
@@ -116,7 +108,6 @@ func bodyStops(t *testing.T, connect string) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(sock)
-	t.Setenv("SEALAB_CONNECT", connect)
 	socket := filepath.Join(sock, "s.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -129,25 +120,9 @@ func bodyStops(t *testing.T, connect string) {
 	// The test's own bound: the client waits for its body, also after a
 	// timeout of its own.
 	time.AfterFunc(15*time.Second, func() { pw.CloseWithError(io.ErrUnexpectedEOF) })
-	var c *http.Client
-	path := "/git.test/Push"
-	if connect != "" {
-		c, path = servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/r", Name: "git.test"})), "/Push"
-	} else {
-		for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-			if c, err := net.Dial("unix", socket); err == nil {
-				c.Close()
-				break
-			} else if time.Now().After(end) {
-				t.Fatal(err)
-			}
-		}
-		c = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		}}}
-	}
-	req, _ := http.NewRequest(http.MethodPost, "http://sealab"+path, pr)
-	req.Header.Set(service.ScopeHeader, "/r")
+	c := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/r", Name: "git.test"})
+	c.Timeout = 0
+	req, _ := http.NewRequest(http.MethodPost, "http://sealab/Push", pr)
 	began := time.Now()
 	resp, err := c.Do(req)
 	if err != nil {

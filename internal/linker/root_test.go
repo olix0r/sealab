@@ -16,9 +16,8 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// rootAnswer is the answer to GET /, with each entry kept as it came.
+// rootAnswer is the answer of List, with each entry kept as it came.
 type rootAnswer struct {
-	About    string                       `json:"about"`
 	Realm    *selfInfo                    `json:"realm"`
 	Services []map[string]json.RawMessage `json:"services"`
 	Volumes  []volumeEntry                `json:"volumes"`
@@ -42,7 +41,7 @@ func readRoot(t *testing.T, a answer) rootAnswer {
 	delete(members, "images")
 	delete(members, "networks")
 	delete(members, "devices")
-	if got := slices.Sorted(maps.Keys(members)); !slices.Equal(got, []string{"about", "services"}) && !slices.Equal(got, []string{"about", "realm", "services"}) {
+	if got := slices.Sorted(maps.Keys(members)); !slices.Equal(got, []string{"services"}) && !slices.Equal(got, []string{"realm", "services"}) {
 		t.Fatalf("GET / has the members %v", got)
 	}
 	var r rootAnswer
@@ -121,20 +120,20 @@ func describing(name, body string) http.Handler {
 
 // rootOf serves a realm that holds every service of table on a real socket
 // and returns its answer to GET /.
-func rootOf(t *testing.T, table Services, mod func(*Realm)) rootAnswer {
+func rootOf(t *testing.T, table map[string]http.Handler, mod func(*Realm)) rootAnswer {
 	t.Helper()
-	realm, err := NewRealm("demo", demoPath, table, slices.Collect(maps.Keys(table)), nil)
+	realm, err := tableRealm("demo", demoPath, table, slices.Collect(maps.Keys(table)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if mod != nil {
 		mod(realm)
 	}
-	return readRoot(t, mustCall(t, socketCaller(serveRealm(t, realm)), "GET", "/", ""))
+	return readRoot(t, mustCall(t, rootCallerOf(realm), "GET", "/", ""))
 }
 
 func TestRootExplainsTheRealmInOneRequest(t *testing.T) {
-	table := Services{
+	table := map[string]http.Handler{
 		"b.B": Upstream(serveUnix(t, describing("b.B", ""))),
 		"a.A": Upstream(serveUnix(t, describing("a.A", ""))),
 		"c.C": describing("c.C", ""),
@@ -151,13 +150,6 @@ func TestRootExplainsTheRealmInOneRequest(t *testing.T) {
 			t.Errorf("the entry of %s is %v, want the service's description %v", name, got, want)
 		}
 	}
-	for _, s := range []string{"GET /", "GET /<service>", "POST /<service>/<endpoint>", `"code"`, `"message"`,
-		"invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown",
-		"has one of them only when its start gives such a word", "whose start gives no network has the realm's tethers"} {
-		if !strings.Contains(r.About, s) {
-			t.Errorf("about does not say %q:\n%s", s, r.About)
-		}
-	}
 }
 
 func must(b []byte, err error) []byte {
@@ -172,27 +164,24 @@ func equalJSON(a, b any) bool {
 }
 
 func TestRootOfARealmThatHoldsNothing(t *testing.T) {
-	realm, err := NewRealm("empty", demoPath, Services{serviceA: answering(serviceA)}, nil, nil)
+	realm, err := tableRealm("empty", demoPath, map[string]http.Handler{serviceA: answering(serviceA)}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := readRoot(t, mustCall(t, rootCallerOf(realm), "GET", "/", ""))
-	if len(r.Services) != 0 || r.About == "" {
+	if r := readRoot(t, mustCall(t, rootCallerOf(realm), "GET", "/", "")); len(r.names()) != 0 {
 		t.Fatalf("answer %+v", r)
 	}
 }
 
-func rootCallerOf(h http.Handler) caller {
-	return func(method, path, body string) (answer, error) {
-		w := do(h, method, path, body)
-		return answer{w.Code, w.Body.Bytes(), w.Header()}, nil
-	}
+// rootCallerOf returns a caller of what the realm m says of itself: see told.
+func rootCallerOf(m *Realm) caller {
+	return func(_, path, _ string) (answer, error) { return told(m, path) }
 }
 
 func TestADownServiceIsAnErrorEntryAndTheOthersAreDescribed(t *testing.T) {
-	r := rootOf(t, Services{
-		"a.A":    Upstream(serveUnix(t, describing("a.A", ""))),
-		"down.D": Upstream(shortDir(t) + "/absent.sock"),
+	r := rootOf(t, map[string]http.Handler{
+		"a.A":    describing("a.A", ""),
+		"down.D": nil,
 		"z.Z":    describing("z.Z", ""),
 	}, nil)
 	if got := r.names(); !slices.Equal(got, []string{"a.A", "down.D", "z.Z"}) {
@@ -230,7 +219,7 @@ func TestALyingDescriptionIsAnErrorEntryAndItsContentDoesNotAppear(t *testing.T)
 			if !strings.Contains(body, marker) && name != "the name in another case" && name != "null" {
 				t.Fatalf("the body does not hold the marker")
 			}
-			r := rootOf(t, Services{
+			r := rootOf(t, map[string]http.Handler{
 				"x.Liar": Upstream(serveUnix(t, describing("x.Liar", body))),
 				"y.True": describing("y.True", ""),
 			}, nil)
@@ -249,7 +238,7 @@ func TestALyingDescriptionIsAnErrorEntryAndItsContentDoesNotAppear(t *testing.T)
 	}
 	// A status other than 200 is not a description, even with one as its
 	// body.
-	r := rootOf(t, Services{"x.Liar": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	r := rootOf(t, map[string]http.Handler{"x.Liar": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		io.WriteString(w, description("x.Liar"))
 	})}, nil)
@@ -269,7 +258,7 @@ func TestADescriptionOfExactlyTheBoundIsAccepted(t *testing.T) {
 	if len(body) != maxDescription {
 		t.Fatalf("the body is %d bytes, want %d", len(body), maxDescription)
 	}
-	r := rootOf(t, Services{"x.Big": Upstream(serveUnix(t, describing("x.Big", body)))}, nil)
+	r := rootOf(t, map[string]http.Handler{"x.Big": describing("x.Big", body)}, nil)
 	if _, ok := r.entry(t, "x.Big")["endpoints"]; !ok {
 		t.Fatalf("a description of %d bytes is refused: %s", len(body), r.entry(t, "x.Big")["error"])
 	}
@@ -285,8 +274,8 @@ func TestASlowServiceIsAnErrorEntry(t *testing.T) {
 		}
 	})
 	start := time.Now()
-	r := rootOf(t, Services{
-		"slow.S": Upstream(serveUnix(t, slow)),
+	r := rootOf(t, map[string]http.Handler{
+		"slow.S": slow,
 		"a.A":    describing("a.A", ""),
 	}, func(m *Realm) { m.describeTimeout = 100 * time.Millisecond })
 	if d := time.Since(start); d > 5*time.Second {
@@ -310,7 +299,7 @@ func TestDescriptionsAreReadConcurrently(t *testing.T) {
 			describing(name, "").ServeHTTP(w, r)
 		})
 	}
-	r := rootOf(t, Services{"a.A": both("a.A"), "b.B": both("b.B")}, func(m *Realm) { m.describeTimeout = 2 * time.Second })
+	r := rootOf(t, map[string]http.Handler{"a.A": both("a.A"), "b.B": both("b.B")}, func(m *Realm) { m.describeTimeout = 2 * time.Second })
 	for _, name := range []string{"a.A", "b.B"} {
 		if _, ok := r.entry(t, name)["endpoints"]; !ok {
 			t.Fatalf("%s is not described: %v", name, r.entry(t, name))
@@ -320,7 +309,7 @@ func TestDescriptionsAreReadConcurrently(t *testing.T) {
 
 func TestRootIsBuiltForEachRequest(t *testing.T) {
 	socket := shortDir(t) + "/late.sock"
-	realm, err := NewRealm("demo", demoPath, Services{"late.L": Upstream(socket)}, []string{"late.L"}, nil)
+	realm, err := tableRealm("demo", demoPath, map[string]http.Handler{"late.L": Upstream(socket)}, []string{"late.L"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,22 +324,22 @@ func TestRootIsBuiltForEachRequest(t *testing.T) {
 
 func TestRootAsksNoServiceThatTheRealmDoesNotHold(t *testing.T) {
 	s := newStandIn(t)
-	table := Services{
-		readService:  Upstream(s.socket),
-		writeService: Upstream(s.socket),
-		"other.O":    Upstream(s.socket),
+	table := map[string]http.Handler{
+		serviceA:     s,
+		writeService: s,
+		"other.O":    s,
 	}
-	realm, err := NewRealm("demo", demoPath, table, []string{readService}, nil)
+	realm, err := tableRealm("demo", demoPath, table, []string{serviceA}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := readRoot(t, mustCall(t, socketCaller(serveRealm(t, realm)), "GET", "/", ""))
-	if got := r.names(); !slices.Equal(got, []string{readService}) {
+	r := readRoot(t, mustCall(t, rootCallerOf(realm), "GET", "/", ""))
+	if got := r.names(); !slices.Equal(got, []string{serviceA}) {
 		t.Fatalf("services %v", got)
 	}
 	got := s.requests()
-	if len(got) != 1 || got[0].Method != "GET" || got[0].Path != "/"+readService || got[0].Host != "sealab" || got[0].Body != "" {
-		t.Fatalf("the upstream received %+v, want one GET /%s", got, readService)
+	if len(got) != 1 || got[0].Method != "GET" || got[0].Path != "/"+serviceA || got[0].Host != "sealab" || got[0].Body != "" {
+		t.Fatalf("the upstream received %+v, want one GET of %s", got, serviceA)
 	}
 }
 
@@ -360,7 +349,7 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 	if got := r.names(); !slices.Equal(got, rootShows) {
 		t.Fatalf("services %v, want %v", got, rootShows)
 	}
-	d := servicetest.Check(t, bareDescriptions(t, l.Root()), keyShown(RealmService))
+	d := servicetest.Check(t, bareDescriptions(t, rootHandler(l)), keyShown(RealmService))
 	var got servicetest.Description
 	if err := service.Decode(must(json.Marshal(r.entry(t, sysRealm))), &got); err != nil {
 		t.Fatal(err)
@@ -384,7 +373,7 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	for _, svc := range []string{RealmService, TaskService, VolumeService} {
-		d := servicetest.Check(t, bareDescriptions(t, l.Root()), keyShown(svc))
+		d := servicetest.Check(t, bareDescriptions(t, rootHandler(l)), keyShown(svc))
 		all := d.Description
 		for _, e := range d.Endpoints {
 			if len(e.Examples) == 0 && e.Name != "Output" && e.Name != "Run" {
@@ -400,13 +389,5 @@ func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 				t.Errorf("the description of %s names %s", svc, other)
 			}
 		}
-	}
-}
-
-// The prose of GET / is what a task reads to learn what it can do: it names
-// no attribute, since a realm has none.
-func TestTheProseOfTheRootNamesNoAttribute(t *testing.T) {
-	if strings.Contains(strings.ToLower(about), "attribute") {
-		t.Fatalf("the prose of GET / names an attribute: %s", about)
 	}
 }

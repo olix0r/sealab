@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 
-	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 	"tangled.org/olix0r.net/sealab/service"
@@ -28,9 +26,15 @@ import (
 // answer, a millisecond later.
 func asked(t *testing.T, h http.Handler, id int, caller, server string, status int) {
 	t.Helper()
+	askedBy(t, h, id, caller, server, "/svc/model", status)
+}
+
+// askedBy is asked for a caller that holds the service by name.
+func askedBy(t *testing.T, h http.Handler, id int, caller, server, name string, status int) {
+	t.Helper()
 	str := func(k, v string) string { return fmt.Sprintf(`{"key":%q,"value":{"stringValue":%q}}`, k, v) }
 	attrs := []string{
-		str("sealab.service", "/svc/model"),
+		str("sealab.service", name),
 		str(otlp.ServerPathAttr, server),
 		str("sealab.connection.id", "9f1c2e4ab7d04c0e8a53d1f06b2e7c19"),
 		str("sealab.caller_label", "bridged"),
@@ -215,51 +219,19 @@ func TestFollowGivesACallerTheSpansOfItsCalls(t *testing.T) {
 	}
 }
 
-// The relay's call has its facts on the Linker's span, from the trailer. A
-// server's span that links that span adds no call: a link counts only for the
-// Linker's span of a connection.
-func TestARelayedCallCountsOnce(t *testing.T) {
+// A link counts only for the Linker's span of a connection. A server's span
+// that links a span of the speaker system with another name adds no call to
+// the one that that span states, whatever server path it names.
+func TestALinkToASpanOfNoConnectionAddsNoCall(t *testing.T) {
 	h, _, _ := newService(t, nil)
-	relayed := spanOf(traceA, spanID(1), "", "model/Messages", noon, time.Second, "")
-	relayed = relayed[:len(relayed)-1] + `,"attributes":[{"key":"sealab.server.path","value":{"stringValue":"/svc/s1"}},{"key":"gen_ai.response.model","value":{"stringValue":"of-the-trailer"}}]}`
-	if w := exportAs(h, "/ab/t1", tracesOf(relayed), service.SpeakerSystem); w.Code != http.StatusOK {
+	stated := spanOf(traceA, spanID(1), "", "model/Messages", noon, time.Second, "")
+	stated = stated[:len(stated)-1] + `,"attributes":[{"key":"sealab.server.path","value":{"stringValue":"/svc/s1"}},{"key":"gen_ai.response.model","value":{"stringValue":"of-the-system"}}]}`
+	if w := exportAs(h, "/ab/t1", tracesOf(stated), service.SpeakerSystem); w.Code != http.StatusOK {
 		t.Fatalf("the Linker's span: %d %s", w.Code, w.Body)
 	}
 	sendSpans(t, h, "/svc/s1", linkedCall(2, 1, true, noon.Add(time.Millisecond), "of-the-server"))
-	if got := usageCalls(t, h); !slices.Equal(got, []string{"/ab/t1 of-the-trailer 1"}) {
-		t.Errorf("Usage gives %q, want the call of the trailer alone", got)
-	}
-}
-
-// A connection of connect/v1 says in CONNECT who speaks, and the header
-// Sealab-Speaker says nothing on it.
-func TestTheSpeakerOfAConnectionIsTheOneOfCONNECT(t *testing.T) {
-	for name, c := range map[string]struct {
-		system bool
-		header string
-		want   string
-	}{
-		"a task that states the header": {false, service.SpeakerSystem, speakerTask},
-		"the Linker with no header":     {true, "", speakerSystem},
-		"a header that is no speaker":   {false, "other", speakerTask},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, _, _ := newService(t, nil)
-			r := servicetest.NewRequest("/ab/t1", "POST", "/"+svcName+"/Traces", tracesOf(spanOf(traceA, spanID(1), "", "x", noon, time.Second, "")))
-			r.Header.Set("Content-Type", "application/json")
-			if c.header != "" {
-				r.Header.Set(service.SpeakerHeader, c.header)
-			}
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, r.WithContext(hop.WithSpeaker(r.Context(), c.system)))
-			if w.Code != http.StatusOK {
-				t.Fatalf("the export: %d %s", w.Code, w.Body)
-			}
-			got := traceOf(t, h, "/ab/t1", `{"trace_id":"`+traceA+`"}`).Spans
-			if len(got) != 1 || got[0].Speaker != c.want {
-				t.Errorf("Trace gives %+v, want the speaker %s", got, c.want)
-			}
-		})
+	if got := usageCalls(t, h); !slices.Equal(got, []string{"/ab/t1 of-the-system 1"}) {
+		t.Errorf("Usage gives %q, want the call of the system alone", got)
 	}
 }
 
@@ -362,5 +334,43 @@ func TestAFormOfAServersExportStaysWithinTheBoundOfALine(t *testing.T) {
 	// As many spans as fit, and not all of them.
 	if got := strings.Count(string(l.Export), `"kind":2`); got == 0 || got >= sent || len(l.Export) < MaxKept-1024 {
 		t.Errorf("the form holds %d spans of %d in %d bytes, want the first that fit", got, sent, len(l.Export))
+	}
+}
+
+// Follow has one resource for each caller and each name, also when the spans
+// of one name are not next to each other in the server's export.
+func TestFollowHasOneResourceForEachCallerAndName(t *testing.T) {
+	h, _, _ := newService(t, nil)
+	askedBy(t, h, 1, "/ab/t1", "/svc/s1", "/a", 101)
+	askedBy(t, h, 8, "/ab/t1", "/svc/s1", "/b", 101)
+	sendSpans(t, h, "/svc/s1", servedSpan(2, 1, "counts"), servedSpan(3, 8, "counts"), servedSpan(4, 1, "counts"))
+	lines := followed(t, h, "/ab", `{"once":true,"last":1}`)
+	if len(lines) != 1 {
+		t.Fatalf("Follow gives %d lines, want 1", len(lines))
+	}
+	var export struct {
+		ResourceSpans []struct {
+			Resource struct {
+				Attributes []struct {
+					Value struct{ StringValue string }
+				}
+			}
+			ScopeSpans []struct{ Spans []struct{ SpanID string } }
+		}
+	}
+	if err := json.Unmarshal(lines[0].Export, &export); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range export.ResourceSpans {
+		g := r.Resource.Attributes[0].Value.StringValue
+		for _, sp := range r.ScopeSpans[0].Spans {
+			g += " " + sp.SpanID
+		}
+		got = append(got, g)
+	}
+	want := []string{"/a " + spanID(2) + " " + spanID(4), "/b " + spanID(3)}
+	if !slices.Equal(got, want) {
+		t.Errorf("Follow gives the resources %q, want %q", got, want)
 	}
 }

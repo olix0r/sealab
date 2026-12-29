@@ -180,6 +180,39 @@ func TestServeUnixWithFailsAndLeavesNoListenerWhenTheNotifySocketIsGone(t *testi
 	}
 }
 
+// ServeAt on a path of its own makes a socket of the mode 0600, and says ready
+// once that socket takes a delivery.
+func TestServeAtOnAPathSaysReadyAndHasMode0600(t *testing.T) {
+	notify, got := notifySocket(t)
+	t.Setenv("NOTIFY_SOCKET", notify)
+	sock := filepath.Join(shortDir(t), "a.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeAt(ctx, sock, "a", &http.Server{Handler: http.NotFoundHandler()}) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case msg := <-got:
+		if msg != "READY=1" {
+			t.Fatalf("the message is %q", msg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no message")
+	}
+	c, err := net.Dial("unixpacket", sock)
+	if err != nil {
+		t.Fatalf("the socket takes no delivery when the message arrives: %v", err)
+	}
+	c.Close()
+	if info, err := os.Stat(sock); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the socket has mode %v, %v", info, err)
+	}
+}
+
 // serveForStop serves h on a new socket until the test calls the returned
 // stop, which gives what ServeUnix returned, or fails the test when ServeUnix
 // has not returned within within.
@@ -294,59 +327,6 @@ func serveNamedDir(t *testing.T) string {
 	return dir
 }
 
-func getVia(t *testing.T, sock string) string {
-	t.Helper()
-	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-	}}}
-	var err error
-	for range 100 {
-		var resp *http.Response
-		if resp, err = c.Get("http://x/"); err == nil {
-			defer resp.Body.Close()
-			b, _ := io.ReadAll(resp.Body)
-			return string(b)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal(err)
-	return ""
-}
-
-func TestServeNamedServesTwoNamesAtOnceWithMode0666(t *testing.T) {
-	dir := serveNamedDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 2)
-	for _, name := range []string{"one", "two.x"} {
-		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, name) })}
-		go func() { done <- serveNamed(ctx, dir, name, srv) }()
-	}
-	for _, name := range []string{"one", "two.x"} {
-		sock := filepath.Join(dir, name+".sock")
-		if got := getVia(t, sock); got != name {
-			t.Errorf("%s says %q", name, got)
-		}
-		info, err := os.Stat(sock)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0o666 {
-			t.Errorf("%s has mode %o, want 666", name, info.Mode().Perm())
-		}
-	}
-	cancel()
-	for range 2 {
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("serveNamed: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("serveNamed did not return after cancel")
-		}
-	}
-}
-
 func TestServeNamedRefusesABadName(t *testing.T) {
 	dir := serveNamedDir(t)
 	for _, name := range []string{"", "../x", "a/b", "a..b", ".a", "1a", "a b"} {
@@ -360,30 +340,6 @@ func TestServeNamedRefusesABadName(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("a bad name left %d entries", len(entries))
 	}
-}
-
-func TestServeNamedKeepsTheStoppingOfServeUnix(t *testing.T) {
-	dir := serveNamedDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	stopping := make(chan (<-chan struct{}), 1)
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		stopping <- Stopping(r.Context())
-		io.WriteString(w, "ok")
-	})}
-	done := make(chan error, 1)
-	go func() { done <- serveNamed(ctx, dir, "a", srv) }()
-	getVia(t, filepath.Join(dir, "a.sock"))
-	ch := <-stopping
-	if ch == nil {
-		t.Fatal("Stopping is nil")
-	}
-	cancel()
-	select {
-	case <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Stopping did not close")
-	}
-	<-done
 }
 
 // A task that serves a name sends no READY, though a maker's environment

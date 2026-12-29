@@ -1,9 +1,8 @@
-//! The connection of an attached task to its caller, as the seat holds it: the
+//! The connection of an attached task to its client, as the seat holds it: the
 //! bytes of both streams go out in frames, and the frames of standard input go
-//! into the task's pipe. The connection is one that the seat makes, one that
-//! the Linker hands it, or one that a delivery serves to it. On the last two the
-//! seat also sends the task's status. On a served one it alone writes, so it
-//! also ends a failed start and reports its own fault.
+//! into the task's pipe. A delivery serves the connection to the seat. The seat
+//! alone writes on it, so it also sends the task's status, ends a failed start
+//! and reports its own fault.
 //!
 //! A frame is one byte of kind, four bytes of length with the high byte first,
 //! and the payload.
@@ -15,11 +14,9 @@
 
 use crate::log::CHUNK;
 use crate::sys;
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 /// The kinds of the frames of the two streams, and of standard input.
@@ -33,12 +30,6 @@ pub const ALIVE: u8 = 0;
 
 /// The most bytes of a frame of standard input.
 pub const MOST: u32 = 1 << 20;
-
-/// What a caller got before a start failed: bytes of standard error, and the
-/// empty frame of each stream. The Linker sends the rest.
-pub const SAID_LOG: u8 = 1;
-pub const SAID_OUTPUT_END: u8 = 2;
-pub const SAID_LOG_END: u8 = 4;
 
 /// The bytes of a kind and a length.
 const HEADER: usize = 5;
@@ -105,93 +96,24 @@ pub struct Caller {
     chunk: Vec<u8>,
     /// The seat owes the status, and it is not queued.
     owes_status: bool,
-    /// The connection gets each frame that is queued before `close` ends it.
-    handed: bool,
-    /// A delivery served the connection.
-    served: bool,
-    /// The start of a served connection is not done: the end of a stream waits
+    /// The start of the task is not done: the end of a stream waits
     /// for its outcome, since a failed start can still add to the log.
     starting: bool,
     /// The streams that have ended while `starting`.
     held: Vec<u8>,
-    /// The bits of what was queued: `SAID_LOG` and the two beside it.
-    said: u8,
-    /// Each queued frame went before `close` dropped the connection.
-    whole: bool,
+    /// Bytes of standard error were queued.
+    logged: bool,
 }
 
 impl Caller {
-    /// Connects to the socket at `path`, and gives the task's end of the pipe
-    /// of standard input.
-    pub fn connect(path: &OsStr) -> io::Result<(Caller, PipeReader)> {
-        let connection = UnixStream::connect(path)?;
-        Caller::new(OwnedFd::from(connection))
-    }
-
-    /// Takes a connection that the Linker hands the seat, with the first bytes
-    /// of the frames that the Linker read from it.
-    pub fn handed(connection: OwnedFd, early: &[u8]) -> io::Result<(Caller, PipeReader)> {
-        let (mut caller, input) = Caller::new(connection)?;
-        caller.handed = true;
-        caller.owes_status = true;
-        if !caller
-            .frames
-            .take(early, &mut caller.input, &mut caller.over)
-        {
-            caller.drop_connection();
-        }
-        // No event of the connection or the pipe may come for these bytes.
-        caller.feed();
-        Ok((caller, input))
-    }
-
     /// Takes a connection that a delivery serves to the seat, with the bytes
-    /// of the frames that came before it.
+    /// of the frames that came before it, and gives the task's end of the pipe
+    /// of standard input.
     pub fn served(connection: OwnedFd, early: &[u8]) -> io::Result<(Caller, PipeReader)> {
-        let (mut caller, input) = Caller::handed(connection, early)?;
-        caller.served = true;
-        caller.starting = true;
-        Ok((caller, input))
-    }
-
-    pub fn is_served(&self) -> bool {
-        self.served
-    }
-
-    /// The task runs, so a stream that ends says so at once.
-    pub fn started(&mut self) {
-        self.starting = false;
-        for kind in std::mem::take(&mut self.held) {
-            self.queue(kind, &[]);
-        }
-    }
-
-    /// Ends a served connection whose start failed: `log` when it got no byte
-    /// of standard error, the end of both streams, and the status.
-    pub fn fail_start(&mut self, log: &[u8], wait: Duration) {
-        self.starting = false;
-        if self.said & SAID_LOG == 0 && !log.is_empty() {
-            self.queue(STDERR, log);
-        }
-        self.queue(STDOUT, &[]);
-        self.queue(STDERR, &[]);
-        // The command never ran, so it has no exit status.
-        self.queue(STATUS, br#"{"state":"failed"}"#);
-        self.close(wait);
-    }
-
-    /// Ends a served connection with the fault of the tether.
-    pub fn fault(&mut self, message: &str, wait: Duration) {
-        let error = serde_json::json!({ "code": "internal", "message": message });
-        self.queue(ERROR, error.to_string().as_bytes());
-        self.close(wait);
-    }
-
-    fn new(connection: OwnedFd) -> io::Result<(Caller, PipeReader)> {
         sys::set_nonblocking(connection.as_fd())?;
         let (input, pipe) = io::pipe()?;
         sys::set_nonblocking(pipe.as_fd())?;
-        let caller = Caller {
+        let mut caller = Caller {
             // A plain descriptor: the filter has `read` and `write`, and the
             // standard library sends on a `UnixStream` with another call.
             connection: Some(File::from(connection)),
@@ -203,15 +125,49 @@ impl Caller {
             over: false,
             frames: Frames::default(),
             chunk: vec![0; CHUNK],
-            owes_status: false,
-            handed: false,
-            served: false,
-            starting: false,
+            owes_status: true,
+            starting: true,
             held: Vec::new(),
-            said: 0,
-            whole: false,
+            logged: false,
         };
+        if !caller
+            .frames
+            .take(early, &mut caller.input, &mut caller.over)
+        {
+            caller.drop_connection();
+        }
+        // No event of the connection or the pipe may come for these bytes.
+        caller.feed();
         Ok((caller, input))
+    }
+
+    /// The task runs, so a stream that ends says so at once.
+    pub fn started(&mut self) {
+        self.starting = false;
+        for kind in std::mem::take(&mut self.held) {
+            self.queue(kind, &[]);
+        }
+    }
+
+    /// Ends the connection of a start that failed: `log` when it got no byte
+    /// of standard error, the end of both streams, and the status.
+    pub fn fail_start(&mut self, log: &[u8], wait: Duration) {
+        self.starting = false;
+        if !self.logged && !log.is_empty() {
+            self.queue(STDERR, log);
+        }
+        self.queue(STDOUT, &[]);
+        self.queue(STDERR, &[]);
+        // The command never ran, so it has no exit status.
+        self.queue(STATUS, br#"{"state":"failed"}"#);
+        self.close(wait);
+    }
+
+    /// Ends the connection with the fault of the tether.
+    pub fn fault(&mut self, message: &str, wait: Duration) {
+        let error = serde_json::json!({ "code": "internal", "message": message });
+        self.queue(ERROR, error.to_string().as_bytes());
+        self.close(wait);
     }
 
     /// The connection has not taken each frame, so the pipes of the streams
@@ -225,12 +181,7 @@ impl Caller {
         if self.starting && bytes.is_empty() {
             self.held.push(kind);
         } else if self.connection.is_some() {
-            self.said |= match (kind, bytes.is_empty()) {
-                (STDERR, false) => SAID_LOG,
-                (STDOUT, true) => SAID_OUTPUT_END,
-                (STDERR, true) => SAID_LOG_END,
-                _ => 0,
-            };
+            self.logged |= kind == STDERR && !bytes.is_empty();
             self.out.push(kind);
             self.out
                 .extend_from_slice(&(bytes.len() as u32).to_be_bytes());
@@ -238,8 +189,8 @@ impl Caller {
         }
     }
 
-    /// Queues the status frame of a task that ran, once, for a handed
-    /// connection. `true` says that it queued one.
+    /// Queues the status frame of a task that ran, once. `true` says that it
+    /// queued one.
     pub fn queue_status(&mut self, status: &[u8]) -> bool {
         if !self.owes_status || self.connection.is_none() {
             return false;
@@ -250,29 +201,19 @@ impl Caller {
         true
     }
 
-    /// Ends the connection for `drain`. A handed connection first gets each
-    /// frame that is queued, within `wait`: the Linker writes after them.
-    pub fn close(&mut self, wait: Duration) {
-        if self.handed && self.connection.is_some() {
-            let deadline = Instant::now() + wait;
-            self.send();
-            while let Some(connection) = self.connection.as_ref().filter(|_| self.full()) {
-                let left = deadline.saturating_duration_since(Instant::now());
-                let fds = [(Some(connection.as_fd()), libc::POLLOUT)];
-                if left.is_zero() || sys::wait(fds, Some(left)).is_err() {
-                    break;
-                }
-                self.send();
+    /// Ends the connection, after each frame that is queued, within `wait`.
+    fn close(&mut self, wait: Duration) {
+        let deadline = Instant::now() + wait;
+        self.send();
+        while let Some(connection) = self.connection.as_ref().filter(|_| self.full()) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let fds = [(Some(connection.as_fd()), libc::POLLOUT)];
+            if left.is_zero() || sys::wait(fds, Some(left)).is_err() {
+                break;
             }
-            self.whole = self.connection.is_some() && !self.full();
+            self.send();
         }
         self.drop_connection();
-    }
-
-    /// What a handed connection got before `close`, when it got each frame
-    /// whole.
-    pub fn said(&self) -> Option<u8> {
-        self.whole.then_some(self.said)
     }
 
     /// Ends the connection, and drops the frames that it has not taken. The

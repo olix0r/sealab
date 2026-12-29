@@ -18,10 +18,10 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// This file lists the paths of a realm that are sets: GET of one, and the
-// servers of GET /. A server can answer with a set too, which checkSet reads.
+// This file lists the paths of a realm that are sets: what is below one, and the
+// servers of a listing. A server can answer with a set too, which checkSet reads.
 
-// maxListed bounds the entries of GET /.
+// maxListed bounds the entries of a listing.
 const maxListed = 256
 
 // set is what a path of a realm holds directly below it.
@@ -156,7 +156,7 @@ func (s lister) list(key string) set {
 	return s.l.listLocked(s.h, parts)
 }
 
-// serverPaths returns the paths of GET / of the realm: each server that the
+// serverPaths returns the paths of a listing of the realm: each server that the
 // binds keys reach, and each bind that leads to nothing, sorted, at most
 // maxListed, and whether the list is cut.
 func (s lister) serverPaths(keys []string) ([]string, bool) {
@@ -184,7 +184,7 @@ func (s lister) serverPaths(keys []string) ([]string, bool) {
 			}
 		}
 		// A path that goes on below a server is a bind of a lender, which
-		// GET of the set lists too.
+		// the answer for the set lists too.
 		if bind || f.kind != paths.NotFound {
 			found[key] = true
 		}
@@ -199,17 +199,17 @@ func (s lister) serverPaths(keys []string) ([]string, bool) {
 	return out, false
 }
 
-// setEntry is one entry of the answer of GET of a set.
+// setEntry is one entry of the answer for a set.
 type setEntry struct {
 	Service string `json:"service"`
-	// Server marks the entry of GET / of a server that answers with a set.
+	// Server marks the entry of a listing of a server that answers with a set.
 	Server   bool           `json:"server,omitempty"`
 	Protocol string         `json:"protocol,omitempty"`
 	Set      bool           `json:"set,omitempty"`
 	Error    *service.Error `json:"error,omitempty"`
 }
 
-// serveSet answers GET of the path key, which is the set in, with one entry
+// serveSet answers for the path key, which is the set in, with one entry
 // for each part directly below it.
 func (m *Realm) serveSet(w http.ResponseWriter, r *http.Request, s lister, key string, in set) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
@@ -249,7 +249,7 @@ func (m *Realm) serveSet(w http.ResponseWriter, r *http.Request, s lister, key s
 	writeEntries(w, entries)
 }
 
-// writeEntries writes the answer of GET of a set.
+// writeEntries writes the answer for a set.
 func writeEntries(w http.ResponseWriter, entries []setEntry) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

@@ -8,7 +8,7 @@ The telemetry service of an install of `sealab host install` is the exception: t
 What makes a unit a service for sealab is one convention: the program serves on the socket `$XDG_RUNTIME_DIR/sealab/services/<name>/service.sock`.
 Its name is the name of that directory, and nothing registers it but that directory.
 The directory `$XDG_RUNTIME_DIR/sealab/services` has mode 0700 and belongs to the host user: the Linker's unit makes it, and the Linker sets the mode at its start.
-Whatever can reach a service's socket can state any realm path in the header `Sealab-Realm` (see `docs/realm-contract.md`), so this mode alone keeps another user of the host from every service.
+Whatever can reach a service's socket can state any caller in the `CONNECT` of a delivery (see `docs/reference/connect.md`, "The server's side"), so this mode alone keeps another user of the host from every service.
 
 A name is a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores.
 It has at most 48 bytes, so that the path of its socket binds: a unix socket takes at most 107 bytes.
@@ -65,7 +65,7 @@ A host whose bundle of certificate authorities is at another path puts that path
 ### What the Linker finds
 
 The Linker's unit mounts `$XDG_RUNTIME_DIR/sealab/services` at the same path, and the Linker's flag `--services` names it.
-The Linker reads the directory when it needs it: for a listing of the host's socket, for a `New` or a `Bind` that binds a name, and for each call.
+The Linker reads the directory when it needs it: for a listing of the host's socket, for a `New` or a `Bind` that binds a name, and for each ask.
 It has no watch, no timer and no record of the directory, so what it finds is the directory as it is at that request.
 
 - A directory of a service's name with a socket in it is a service.
@@ -73,16 +73,16 @@ It has no watch, no timer and no record of the directory, so what it finds is th
 - Anything else is no service: a name that is no service name, a name that starts with `sealab` and is neither `sealab.telemetry.write` nor `sealab.telemetry.read`, a link or a file in place of the directory, and a link, a regular file, a FIFO or a directory at the socket's path.
 - The Linker follows no link below the directory. It opens the directory, the service's directory and the socket each without following a link, checks that the last is a socket, and connects to the socket that it opened, through `/proc/self/fd`. A program owns its own directory, and could put a link at its socket's path between a check and a connect by the path; the Linker reaches sockets that no service may, such as the Runner's.
 - A listing reads at most 64 entries of the directory.
-  Above that, `GET /` and `/sys/realm/Show` with no realm of the host's socket answer `unavailable`, with a message that names the directory and says to remove from it each entry that is not a service, and the Linker logs "the host's services cannot be listed" with the same reason.
+  Above that, `/sys/service/List` and `/sys/realm/Show` with no realm of the host's socket answer `unavailable`, with a message that names the directory and says to remove from it each entry that is not a service, and the Linker logs "the host's services cannot be listed" with the same reason.
   They do not give a part of the services: which entries a partial read gives depends on the file system, and a listing that lacks a service looks whole.
-  A call by name, `GET /<service>` and a `New` or a `Bind` that binds a name into a realm read no listing, and still reach their service.
+  An ask by name, a description and a `New` or a `Bind` that binds a name into a realm read no listing, and still reach their service.
   A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
 The host's own socket holds every service of the directory, the system's services at `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version` and `/sys/volume`, and each name that the root binds (see "A name that the root binds").
 A realm below it holds the paths that it reaches a service by: those that its maker bound into it, the binds of the names that a daemon or a task of the realm serves, and its inward binds (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
-A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
-A realm whose name leads to it gets the same, and keeps the name: when the program serves again, the next call reaches it.
+A service that stops keeps its directory: the host's socket lists it with an error, and an ask answers `unavailable`.
+A realm whose name leads to it gets the same, and keeps the name: when the program serves again, the next ask reaches it.
 When the directory goes, the host's socket no longer holds the name, unless the root binds it, and a `New` of the host's socket that binds it gets `not_found`.
 The host's directory gives each service the path `/NAME`.
 A restart of the Linker restores a realm whose record names a service that the directory no longer has, with that name unavailable.
@@ -103,7 +103,7 @@ The root lends `/bsky/read` as it lends a service of the directory, and `service
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 Lend a set, such as `/model`, only to a realm that may have all that ever comes into it: a bind that the root adds below the set later reaches that realm with no further bind, so a realm that may use two models gets `/model/KIND` for each.
 To bind a name at the root is to trust its server to take the calls of that name.
-It also trusts the server's facts, such as a count of tokens, which the Linker puts on the span of each call (see `docs/reference/telemetry.md`, "The Linker's spans").
+It also trusts the server's facts, such as a count of tokens, which the server states in its own span of each call (see `docs/reference/connect.md`, "Records").
 Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `/sys/realm` and `/sys/task`, so give no realm of the path a `/sys/realm` or a `/sys/task` that it does not need.
 
 A bind can go on below a server, so that a realm gets a part of what the server serves:
@@ -112,14 +112,15 @@ A bind can go on below a server, so that a realm gets a part of what the server 
 bin/sealab realm new daftpunk --bind /cider=/peers/apple/cider
 ```
 
-A call of `/cider/Press` there reaches the server of `/peers/apple` as a call of `cider/Press` below its name.
+An ask for `/cider/Press` there reaches the server of `/peers/apple` with `/cider/Press` as the `rest` of `CONNECT`.
+Only a server that takes a `rest` serves it, such as a bridge: a server of package `service` answers `not_found`.
 A bind below a server limits a caller to the paths below it.
 It limits no query string, header or body, which pass as the caller wrote them.
 What those paths can do is the server's matter: lend one when you know that server.
 Through a bridge the far Linker resolves the path part by part, so the limit there is the far realm's bind.
 
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
-Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
+Each realm that holds the name reaches the server at its next ask, with no change of the realm and no restart of its tasks.
 Between the two steps, a call of the name answers `unavailable`.
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
@@ -158,7 +159,7 @@ The proxy checks the protocol of a model's service (see `docs/reference/agents.m
 `sealab-svc-llama` has a second endpoint, `Decide`, which the protocol does not cover (see `docs/reference/inference.md`, "The llama service").
 The operator runs the program, so its word is the operator's.
 A protocol says what a service speaks, so that a client can find it, and grants no right to call.
-The Linker passes it into the entry of `GET /` and into the answer of `/sys/realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
+The Linker passes it into the entry of `/sys/service/List` and into the answer of `/sys/realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
 Nothing checks that the program speaks the protocol that it states.
 
 ### A service of the host, from start to end
@@ -240,31 +241,27 @@ The names of the two packages can change until the module has a first version.
 `service.NewServer` makes the server of a handler with the defaults of a service: the head of a request has 10 seconds, and `OPTIONS *` reaches the handler.
 `service.ServeAt` and `service.ServeNamed` serve it.
 
-With the variable `SEALAB_CONNECT` set to `1`, the socket of `ServeAt`, `ServeNamed` and `ListenServed` takes the deliveries of the protocol `sealab.olix0r.net/connect/v1`, and no forwarded request.
-No Linker of this version speaks that protocol, so leave the variable unset.
-Unset or empty, the socket serves as this document says, and any other value ends the start with an error.
-The inference services, the services of git, items and telemetry, and the inbox of a front read the variable.
+The socket of `ServeAt`, `ServeNamed` and `ListenServed` takes the deliveries of the protocol `sealab.olix0r.net/connect/v1` (`docs/reference/connect.md`).
 On a delivered connection the server speaks HTTP/2 by prior knowledge and HTTP/1.1, and the path names the endpoint alone, such as `POST /File`, with `GET /` for the description.
 The server closes a delivered connection on which no whole head of a first request, or preface of HTTP/2, comes within 10 seconds, and it sets no bound on the idle time after the first request, unless the program sets `IdleTimeout` or `ReadTimeout`.
-`service.Scope` gives the caller that the Linker states of the connection, whatever a header says, and `service.ConnectionOf` gives the rest of what the Linker states.
-The server sends a span for each call to the `/telemetry/write` of its realm, and no span for a service whose `Unrecorded` is set.
-A program with no realm, such as a unit of the host, sends none.
+`service.Scope` gives the caller of `CONNECT`, whatever a header says, and `service.ConnectionOf` gives the rest of what the Linker states.
+The server sends a span for each `POST` of an endpoint that it has to the `/telemetry/write` of its realm, and it sends none for any other request, or for a service whose `Unrecorded` is set.
+A handler states a fact of a call with `service.FactsOf`, and the fact goes in that span alone.
+A program with no realm, such as a unit of the host, sends no span.
+`Admit` of an `Endpoint` takes or refuses each call before anything reads the body, and a call that it refuses has a span too.
 
 `service.Handler` gives a `GET` of `/<service>` the description.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
 A path below any other endpoint gets `not_found`, as does one with an empty part, `.` or `..` after the endpoint.
-A part below the endpoint of a call through the Linker is any part that is not empty, is not `.` or `..`, and has no `/`, no space and no control character, so it may start with a digit.
 `service.Rest` gives its bytes as the caller sent them.
-The Linker answers `not_found` for a path with a `%`, so an id with other characters goes in the query or in the body.
 
 A service in Go offers an endpoint in another format with `service.Stream`.
 The endpoint has a name and a description and no schema.
 Its handler learns the caller with `service.Scope`, as every handler does, and reads the body and writes the answer itself.
 It reads the body before it writes the answer: once the handler has written the status, a read of the body fails.
-The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the `Sealab-Realm` check, the path never normalized, `POST` alone, no redirect and no `101`.
+The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the check of the caller, the path never normalized, `POST` alone, no redirect and no `101`.
 A `3xx` or a `101` that the handler writes becomes `internal`, and the handler cannot take the connection.
-A handler of `service.Stream` or of `service.Switching` gets a request with no header whose name starts with `Sealab-`, in any case of letters.
-A server that hands a request on through these handlers hands on no `Sealab-Duplex`, so an attached `Run` through a server in the middle needs a server that passes bytes, as `sealab-bridge` does.
+A handler of `service.Stream` gets a request with no header whose name starts with `Sealab-`, in any case of letters.
 The handler must hold at most 1 MiB of a body or of an answer in memory.
 A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.
 `service.ServeUnix` closes that channel when the service begins to stop, and then waits at most 8 seconds for the calls in progress.
@@ -273,10 +270,5 @@ A stream that waits on nothing else holds the stop for those 8 seconds, and a co
 ## A stream
 
 A body or an answer may be a stream of any length, as `docs/realm-contract.md`, "A stream", defines it.
-`docs/realm-contract.md`, "What the Linker does", says what the Linker passes, and when it cuts a call.
-It cuts a call on which no byte moves for 15 minutes, and closes a connection that is still for as long.
-The line "call" of the Linker's log has `aborted` true when the call ended before the end of the answer, also when the Linker stopped.
-When the caller of an endpoint of a service of the host, of an endpoint of a served name, or of `/sys/task/Output` leaves before an answer begins, the line has the status 0, `aborted` true and `error` `the client went away`.
-The line of a call has the status 503 when the service cannot be reached and the caller still waits.
-When a stop of the Linker cuts a relayed call before the service has answered, the line has the status 503 and no `aborted`, and the client gets no answer.
-A Codex agent closes each model call when it has the end of the response, so the line of such a call can have `aborted` true with the status 200.
+The bytes pass from the caller to the server on the connection that the Linker hands over, so the Linker reads none of them and cuts no call for stillness.
+The server sets the bounds of time of its calls.

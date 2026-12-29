@@ -59,22 +59,15 @@ A task with no tether has the one row of its main process.
 
 ## An attached task
 
-A task of `task run` without `--detach` has the unit of any task, with two variables more, `SEALAB_TETHER_CALLER` and `SEALAB_TETHER_LINKER`.
-Both hold the path of a unix socket, with mode 0600, that the Linker makes for the task in `$XDG_RUNTIME_DIR/sealab/linker/callers`, which no task mounts.
-The Linker makes the socket before it asks the Runner for the start, takes one connection, and removes the socket.
-`sealab-tether` connects to it at its start, and the Linker hands the tether a connection there, before the task can start.
-A start with no such connection fails.
+The caller of `task run` without `--detach` holds one connection to the task, and the task's `sealab-tether` holds its other end (`docs/realm-contract.md`, "The call that carries a task").
+The Runner makes the socket `task.sock`, with mode 0600, in the task's directory before it starts the task, and the unit hands the listening socket to `sealab-tether`, with the variables `SEALAB_TETHER_SERVE` and `SEALAB_TETHER_TASK`.
+The Linker connects to that socket once and hands over the caller's connection, before the runtime starts.
 The tether writes each part of a stream to its file first, and then sends it on that connection, and it takes the task's standard input from there.
-No byte of the task passes through the Runner, so a restart of the Runner ends no attached task.
+No byte of the task passes the Runner or the Linker, so a restart of either ends no attached task.
 When the connection ends before the task, the task gets SIGTERM, and `sealab-tether` writes on into the files.
 The task's log then says `sealab: the call ended; the task is stopped`, unless a stop of the task reached `sealab-tether` first.
+The task ends as `exited` or `failed`, and not as `stopped`.
 A task that still runs 10 seconds after that SIGTERM gets SIGKILL from its `sealab-tether`.
-
-For a `task run` that asks for its connection, as the command of this version does, the Linker hands the tether the connection of the call itself.
-The bytes of the task then pass the task's `sealab-tether` and no Linker, and a restart of the Linker does not end such a task.
-A caller that leaves gives the task SIGTERM, and the task ends as `exited` or `failed`, not `stopped`.
-The Linker's span of that call ends with the task, or earlier at a stop of the Linker, which the task outlives.
-For each other caller, the Linker hands the tether one end of a pair and relays the other end, so a restart of the Linker ends the task.
 
 ## A task that an earlier Runner started
 
@@ -157,21 +150,22 @@ The Linker also bounds the open connections to each realm socket: `--max-connect
 The bound is the same for every realm, the root's included, and each realm's connections count apart.
 A connection above the bound gets `unavailable` and is closed, and another realm's socket still answers.
 The Linker writes one line "connections refused" each time a socket reaches its bound.
-The Linker also bounds the open calls of a socket, on all its connections, at 256, and one HTTP/2 connection carries at most 100 calls at once.
-A call above the bound gets `unavailable`.
+A connection that the Linker handed to a server leaves this count.
+The Linker also bounds the asks with no answer yet and the open calls of names below `/sys`, on all connections of a socket, at 256 together.
+One above the bound gets `unavailable`.
 The Linker writes one line "calls refused" each time a socket reaches that bound.
-The Linker also bounds the rate of the calls of the tasks of one realm together: 10,000 calls at once, and 1,000 a second after that.
-A call above that waits until its turn (`docs/realm-contract.md`, "The caps").
+The Linker also bounds the rate of the asks and of the calls of names below `/sys` of the tasks of one realm together: 10,000 at once, and 1,000 a second after that.
+One above that waits until its turn (`docs/realm-contract.md`, "The caps").
 The unit passes none of the three flags, so the defaults hold.
 
 ## The Runner's socket
 
-The Linker states the caller's realm path in the header `Sealab-Realm` of each request that it forwards, and the root realm's path is `/`.
-A service refuses a request without exactly one such header, so a direct call to the Runner's socket must give one.
+The Linker calls the Runner on a socket of HTTP that no realm holds, and states the caller's realm path in the header `Sealab-Realm`, where the root's path is `/`.
+The Runner refuses a request without exactly one such header, so a direct call must give one.
 No realm reaches the Runner's services, the host's socket included: only the operator, on the Runner's own socket:
 
 ```
 curl -s --unix-socket $XDG_RUNTIME_DIR/sealab/runner/runner.sock -H 'Sealab-Realm: /' -d '{}' http://sealab/sealab.runner.Read/List
 ```
 
-Whatever can reach a service's socket can state any realm path.
+Whatever can reach the Runner's socket, or the socket of a service of the host, can state any realm path.

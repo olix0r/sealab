@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -32,7 +31,7 @@ func newSilent() *silent {
 // It answers GET, which is the fetch of a description, at once.
 func (h *silent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		io.WriteString(w, description(serviceA))
+		io.WriteString(w, description(readService))
 		return
 	}
 	buf := make([]byte, 1)
@@ -56,25 +55,16 @@ func await(t *testing.T, c <-chan struct{}, what string) {
 	}
 }
 
-// callRig is a Linker with the one service serviceA on its host, the
-// telemetry service beside it, and the socket of a task that holds serviceA.
+// callRig is the socket of relayed over a handler, and its log.
 type callRig struct {
-	l      *Linker
 	log    *syncBuffer
-	spans  chan sent
 	socket string
 }
 
 func newCallRig(t *testing.T, h http.Handler) *callRig {
 	t.Helper()
-	g := &callRig{log: &syncBuffer{}, spans: make(chan sent, 16)}
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Log = slog.New(slog.NewJSONHandler(g.log, nil))
-		c.Services = hostOf(map[string]http.Handler{serviceA: h, host.TelemetryWriteName: telemetryStandIn(g.spans, http.StatusOK)})
-	})
-	g.l = l
-	g.socket = socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`"]`))
-	return g
+	socket, _, log := boundRealmWith(t, h, DefaultMaxConnections, stillTimeout, func(*boundListener) {})
+	return &callRig{log, socket}
 }
 
 // lineOf waits for the line "call" of the call of endpoint.
@@ -98,53 +88,23 @@ func lineOf(t *testing.T, log fmt.Stringer, endpoint string) map[string]any {
 	return line
 }
 
-// callSpanNamed waits for the span of the call of endpoint.
-func callSpanNamed(t *testing.T, spans <-chan sent, endpoint string) map[string]any {
-	t.Helper()
-	for {
-		for _, sp := range next(t, spans).spans {
-			if name, _ := sp["name"].(string); strings.HasSuffix(name, "/"+endpoint) {
-				return sp
-			}
-		}
-	}
-}
-
-// wantLeft checks the line and the span of a call whose caller left before an
+// wantLeft checks the line of a call whose caller left before an
 // answer began.
-func wantLeft(t *testing.T, log fmt.Stringer, spans <-chan sent, endpoint string) {
+func wantLeft(t *testing.T, log fmt.Stringer, endpoint string) {
 	t.Helper()
 	line := lineOf(t, log, endpoint)
 	if line["status"] != float64(0) || line["aborted"] != true || line["error"] != "the client went away" || line["bytes_down"] != float64(0) {
 		t.Errorf("the line is %v, want status 0, aborted, the error and no bytes down", line)
 	}
-	if spans == nil {
-		return
-	}
-	sp := callSpanNamed(t, spans, endpoint)
-	if attr(sp, "error") != "the client went away" || attr(sp, "http.response.status_code") != "" {
-		t.Errorf("the span is %v, want the error and no status code", sp)
-	}
-	if _, has := sp["status"]; has {
-		t.Errorf("the span is of a failed call: %v", sp)
-	}
 }
 
-// wantUnavailable checks the records of a call that stays the service's
+// wantUnavailable checks the line of a call that stays the service's
 // failure.
-func wantUnavailable(t *testing.T, log fmt.Stringer, spans <-chan sent, endpoint string) {
+func wantUnavailable(t *testing.T, log fmt.Stringer, endpoint string) {
 	t.Helper()
 	line := lineOf(t, log, endpoint)
 	if _, has := line["error"]; has || line["status"] != float64(503) || line["aborted"] == true {
 		t.Errorf("the line is %v, want status 503 alone", line)
-	}
-	if spans == nil {
-		return
-	}
-	sp := callSpanNamed(t, spans, endpoint)
-	status, _ := sp["status"].(map[string]any)
-	if attr(sp, "error") != "" || attr(sp, "http.response.status_code") != "503" || status["code"] != float64(2) {
-		t.Errorf("the span is %v, want a failed call with 503", sp)
 	}
 }
 
@@ -195,7 +155,7 @@ func TestACallerThatLeavesBeforeTheAnswerIsNoFailedCall(t *testing.T) {
 		t.Run(strings.ReplaceAll(proto, "/", " "), func(t *testing.T) {
 			h := newSilent()
 			g := newCallRig(t, Upstream(serveUnix(t, h)))
-			path := "/" + serviceA + "/Echo"
+			path := "/" + readService + "/Echo"
 			if proto == "HTTP/2" {
 				leaveH2(t, g.socket, path, strings.NewReader(`{}`), func() { await(t, h.arrived, "request") })
 			} else {
@@ -204,30 +164,7 @@ func TestACallerThatLeavesBeforeTheAnswerIsNoFailedCall(t *testing.T) {
 				conn.Close()
 			}
 			await(t, h.closed, "close at the service")
-			wantLeft(t, g.log, g.spans, "Echo")
-		})
-	}
-}
-
-func TestACallerThatLeavesACallOfATaskIsNoFailedCall(t *testing.T) {
-	for _, proto := range []string{"HTTP/1.1", "HTTP/2"} {
-		t.Run(strings.ReplaceAll(proto, "/", " "), func(t *testing.T) {
-			f := newServeFixture(t)
-			root := rootCaller(f.l)
-			f.daemonLive(t, f.daemon)
-			task := spawnIn(t, root, servingBody("a", "foo"))
-			caller := socketOf(f.dir, spawnIn(t, root, `{"realm":"a","image":"img"}`))
-			h := newSilent()
-			f.listen(t, task, "foo", h)
-			if proto == "HTTP/2" {
-				leaveH2(t, caller, "/foo/Echo", strings.NewReader(`{}`), func() { await(t, h.arrived, "request") })
-			} else {
-				conn := sendRaw(t, caller, rawPost("/foo/Echo", `{}`, 2))
-				await(t, h.arrived, "request")
-				conn.Close()
-			}
-			await(t, h.closed, "close at the server")
-			wantLeft(t, f.log, f.telemetry, "Echo")
+			wantLeft(t, g.log, "Echo")
 		})
 	}
 }
@@ -237,7 +174,7 @@ func TestACallerThatLeavesWhileItsBodyGoesOutIsNoFailedCall(t *testing.T) {
 		t.Run(strings.ReplaceAll(proto, "/", " "), func(t *testing.T) {
 			h := newSilent()
 			g := newCallRig(t, Upstream(serveUnix(t, h)))
-			path := "/" + serviceA + "/Echo"
+			path := "/" + readService + "/Echo"
 			if proto == "HTTP/2" {
 				pr, pw := io.Pipe()
 				defer pw.Close()
@@ -249,7 +186,7 @@ func TestACallerThatLeavesWhileItsBodyGoesOutIsNoFailedCall(t *testing.T) {
 				conn.Close()
 			}
 			await(t, h.closed, "close at the service")
-			wantLeft(t, g.log, g.spans, "Echo")
+			wantLeft(t, g.log, "Echo")
 		})
 	}
 }
@@ -267,7 +204,7 @@ func TestACallerThatLeavesWhileTheLinkerDialsIsNoFailedCall(t *testing.T) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 			}))
 			hold.Store(true)
-			path := "/" + serviceA + "/Echo"
+			path := "/" + readService + "/Echo"
 			if proto == "HTTP/2" {
 				leaveH2(t, g.socket, path, nil, func() { await(t, dialing, "dial") })
 			} else {
@@ -277,7 +214,7 @@ func TestACallerThatLeavesWhileTheLinkerDialsIsNoFailedCall(t *testing.T) {
 				await(t, dialing, "dial")
 				conn.Close()
 			}
-			wantLeft(t, g.log, g.spans, "Echo")
+			wantLeft(t, g.log, "Echo")
 		})
 	}
 }
@@ -297,17 +234,17 @@ func TestAServiceThatCannotBeDialedStaysUnavailableThoughTheCallerLeft(t *testin
 		return net.Dial("unix", absent)
 	}))
 	hold.Store(true)
-	conn := sendRaw(t, g.socket, rawPost("/"+serviceA+"/Echo", "", 0))
+	conn := sendRaw(t, g.socket, rawPost("/"+readService+"/Echo", "", 0))
 	await(t, dialing, "dial")
 	conn.Close()
-	wantUnavailable(t, g.log, g.spans, "Echo")
+	wantUnavailable(t, g.log, "Echo")
 }
 
 func TestAServiceThatGivesNoAnswerToAWaitingCallerStaysUnavailable(t *testing.T) {
 	hijack := func(say string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
-				io.WriteString(w, description(serviceA))
+				io.WriteString(w, description(readService))
 				return
 			}
 			io.Copy(io.Discard, r.Body)
@@ -328,9 +265,9 @@ func TestAServiceThatGivesNoAnswerToAWaitingCallerStaysUnavailable(t *testing.T)
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newCallRig(t, h(t))
-			a := mustCall(t, socketCaller(g.socket), "POST", "/"+serviceA+"/Echo", `{}`)
+			a := <-callOn(g.socket, "POST", "/"+readService+"/Echo", `{}`)
 			wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
-			wantUnavailable(t, g.log, g.spans, "Echo")
+			wantUnavailable(t, g.log, "Echo")
 		})
 	}
 }
@@ -344,7 +281,7 @@ func TestACallThatAStillnessBoundEndsStaysUnavailable(t *testing.T) {
 		socket, log := streamRealm(t, h, 8, still)
 		sendRaw(t, socket, rawPost("/"+readService+"/List", `{}`, 2))
 		await(t, h.closed, "close at the service")
-		wantUnavailable(t, log, nil, "List")
+		wantUnavailable(t, log, "List")
 	})
 	t.Run("the call of HTTP 2", func(t *testing.T) {
 		h := newSilent()
@@ -369,47 +306,21 @@ func TestACallThatAStillnessBoundEndsStaysUnavailable(t *testing.T) {
 			}
 		}
 		c.wait(id, 5*time.Second)
-		wantUnavailable(t, log, nil, "List")
+		wantUnavailable(t, log, "List")
 	})
-}
-
-func TestACallThatAStopCutsIsNoCallerThatLeft(t *testing.T) {
-	h := newSilent()
-	log := &lockedBuffer{}
-	spans := make(chan sent, 16)
-	l := hostServing(t, h.ServeHTTP, logTo(log), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(spans, http.StatusOK))
-	})
-	c, stop := stoppable(t, l)
-	go func() {
-		if resp, err := c.Post("http://sealab/"+serviceA+"/Echo", "application/json", strings.NewReader(`{}`)); err == nil {
-			resp.Body.Close()
-		}
-	}()
-	await(t, h.arrived, "request")
-	if err := stop(); err != nil {
-		t.Errorf("ServeUnix: %v", err)
-	}
-	wantLine(t, log, "Echo", http.StatusServiceUnavailable, false)
-	for _, line := range logLines(t, log, "call") {
-		if _, has := line["error"]; has {
-			t.Errorf("the line has an error: %v", line)
-		}
-	}
-	sp := callSpanNamed(t, spans, "Echo")
-	if attr(sp, "error") != "" || attr(sp, "http.response.status_code") != "503" {
-		t.Errorf("the span is %v, want 503 and no error", sp)
-	}
 }
 
 // Linker.Close closes the server of a task's socket, which ends the context
 // of a call as a caller that leaves does. The caller of these calls waits.
 func TestACallOfATaskThatAStopCutsIsNoCallerThatLeft(t *testing.T) {
-	// cut sends a call on the socket, stops l when h has the request, and
+	// cut sends a call on a connection to the tasks of the socket, stops l when h has the request, and
 	// wants no answer.
 	cut := func(t *testing.T, l *Linker, h *silent, socket, path, body string) {
 		t.Helper()
-		conn := sendRaw(t, socket, rawPost(path, body, len(body)))
+		a := sendAsk(t, socket, askHead(taskSvc))
+		a.wantSwitch(t, "h2c", "")
+		conn := a.conn
+		io.WriteString(conn, rawPost(path, body, len(body)))
 		await(t, h.arrived, "request")
 		if err := l.Close(); err != nil {
 			t.Fatal(err)
@@ -419,14 +330,6 @@ func TestACallOfATaskThatAStopCutsIsNoCallerThatLeft(t *testing.T) {
 		}
 		await(t, h.closed, "close at the service")
 	}
-	t.Run("a service of the host", func(t *testing.T) {
-		h := newSilent()
-		g := newCallRig(t, Upstream(serveUnix(t, h)))
-		cut(t, g.l, h, g.socket, "/"+serviceA+"/Echo", `{}`)
-		// The span can be lost here: Close ends the export of spans and
-		// does not wait for the call.
-		wantUnavailable(t, g.log, nil, "Echo")
-	})
 	t.Run("Output", func(t *testing.T) {
 		h := newSilent()
 		log := &syncBuffer{}
@@ -439,14 +342,14 @@ func TestACallOfATaskThatAStopCutsIsNoCallerThatLeft(t *testing.T) {
 		below := socketCaller(socket)
 		newWordsBelow(t, below, `{"name":"sub"}`, "img")
 		spawnIn(t, below, `{"realm":"sub","image":"img","label":"o"}`)
-		cut(t, l, h, socket, taskSvc+"/Output", `{"realm":"sub","task":"o"}`)
-		wantUnavailable(t, log, nil, "Output")
+		cut(t, l, h, socket, "/Output", `{"realm":"sub","task":"o"}`)
+		wantUnavailable(t, log, "Output")
 	})
 }
 
 func TestACallerThatLeavesAfterTheAnswerBeganKeepsItsStatus(t *testing.T) {
 	g := newCallRig(t, Upstream(serveUnix(t, http.HandlerFunc(endless))))
-	conn := sendRaw(t, g.socket, rawPost("/"+serviceA+"/Echo", `{}`, 2))
+	conn := sendRaw(t, g.socket, rawPost("/"+readService+"/Echo", `{}`, 2))
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -459,11 +362,6 @@ func TestACallerThatLeavesAfterTheAnswerBeganKeepsItsStatus(t *testing.T) {
 	if _, has := line["error"]; has || line["status"] != float64(200) || line["aborted"] != true {
 		t.Errorf("the line is %v, want status 200, aborted and no error", line)
 	}
-	sp := callSpanNamed(t, g.spans, "Echo")
-	status, _ := sp["status"].(map[string]any)
-	if attr(sp, "error") != "" || attr(sp, "http.response.status_code") != "200" || status["code"] != float64(2) {
-		t.Errorf("the span is %v, want a cut call with 200", sp)
-	}
 }
 
 // A caller that closes its sending half still reads, and gets the answer that
@@ -471,7 +369,7 @@ func TestACallerThatLeavesAfterTheAnswerBeganKeepsItsStatus(t *testing.T) {
 func TestACallerThatClosesItsSendingHalfGetsTheSameAnswer(t *testing.T) {
 	h := newSilent()
 	g := newCallRig(t, Upstream(serveUnix(t, h)))
-	conn := sendRaw(t, g.socket, rawPost("/"+serviceA+"/Echo", `{}`, 2))
+	conn := sendRaw(t, g.socket, rawPost("/"+readService+"/Echo", `{}`, 2))
 	await(t, h.arrived, "request")
 	if err := conn.CloseWrite(); err != nil {
 		t.Fatal(err)
@@ -484,7 +382,7 @@ func TestACallerThatClosesItsSendingHalfGetsTheSameAnswer(t *testing.T) {
 	if want := `{"code":"unavailable","message":"the service cannot be reached"}` + "\n"; resp.StatusCode != http.StatusServiceUnavailable || string(body) != want {
 		t.Errorf("the answer is %d %q, want 503 %q", resp.StatusCode, body, want)
 	}
-	wantLeft(t, g.log, g.spans, "Echo")
+	wantLeft(t, g.log, "Echo")
 }
 
 // A call of Output is relayed from the Runner, through the writer of an
@@ -514,7 +412,7 @@ func TestACallerThatLeavesACallOfOutputIsNoFailedCall(t *testing.T) {
 	cancel()
 	await(t, done, "end of the call")
 	await(t, h.closed, "close at the Runner")
-	wantLeft(t, log, nil, "Output")
+	wantLeft(t, log, "Output")
 }
 
 // A stop does not cut an Output with no follow: the server closes its
@@ -556,7 +454,7 @@ func TestAnAnswerToABodyThatTheCallerCutIsNoAnswerOfTheCall(t *testing.T) {
 				t.Cleanup(func() { conn.Close() })
 				return lingering{conn.(*net.UnixConn)}, nil
 			}))
-			path := "/" + serviceA + "/Echo"
+			path := "/" + readService + "/Echo"
 			if proto == "HTTP/2" {
 				pr, pw := io.Pipe()
 				defer pw.Close()
@@ -568,7 +466,7 @@ func TestAnAnswerToABodyThatTheCallerCutIsNoAnswerOfTheCall(t *testing.T) {
 				conn.Close()
 			}
 			await(t, h.closed, "close at the service")
-			wantLeft(t, g.log, g.spans, "Echo")
+			wantLeft(t, g.log, "Echo")
 		})
 	}
 }

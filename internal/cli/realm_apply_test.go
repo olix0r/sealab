@@ -2,12 +2,9 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"io"
-	"net"
 	"net/http"
-	"net/http/httputil"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,33 +24,28 @@ func readOnly(t *testing.T, h *testHost, id string, edit func(map[string]any)) s
 func inFront(t *testing.T, h *testHost, id string, edit func(map[string]any), first func(http.ResponseWriter, *http.Request, http.Handler) bool) string {
 	t.Helper()
 	task := filepath.Join(h.realms, id, "sealab.sock")
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) { r.Out.URL.Scheme, r.Out.URL.Host = "http", "sealab" },
-		Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", task)
-		}},
-		ModifyResponse: func(resp *http.Response) error {
-			if edit == nil || resp.Request.URL.Path != "/sys/realm/Show" {
-				return nil
-			}
-			var answer map[string]any
-			if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
-				return err
-			}
-			edit(answer)
-			b, err := json.Marshal(answer)
-			resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
-			resp.Header.Del("Content-Length")
-			return err
-		},
-	}
-	dir, err := os.MkdirTemp("", "dpx-ro")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "ro.sock")
-	stop := serveFor(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	pass := passTo(task)
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if edit == nil || r.URL.Path != "/sys/realm/Show" {
+			pass.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		pass.ServeHTTP(rec, r)
+		var answer map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Error(err)
+		}
+		edit(answer)
+		b, err := json.Marshal(answer)
+		if err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rec.Code)
+		w.Write(b)
+	})
+	socket := findListen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if first != nil && first(w, r, proxy) {
 			return
 		}
@@ -65,7 +57,6 @@ func inFront(t *testing.T, h *testHost, id string, edit func(map[string]any), fi
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 	}))
-	t.Cleanup(stop)
 	return socket
 }
 
@@ -84,7 +75,7 @@ func applyHost(t *testing.T) (*testHost, string) {
 	t.Cleanup(h.serve(t, "team.posts", "example.org/posts/v1"))
 	h.runner.volumes = []string{"team.code", "team.docs"}
 	h.must(t, "realm", "bind", "--network", "inet=pasta:--map-guest-addr,none", "--device", "gpu=nvidia.com/gpu=0")
-	h.must(t, "realm", "new", "blog", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
+	h.must(t, "realm", "new", "blog", "--bind", "sealab.realm", "--bind", "/sys/service", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
 		"--image", "runs", "--network", "inet", "--device", "gpu", "--volume", "team.code:code", "--volume", "team.docs:docs:ro")
 	id := h.task(t, "blog")
 	for _, args := range [][]string{
@@ -538,7 +529,7 @@ func TestApplyMisuse(t *testing.T) {
 func TestApplyRefusesATextThatGivesAPathInTwoForms(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/service", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
 	socket := readOnly(t, h, h.task(t, "dev"), nil)
 	const text = `{"protocol":"sealab.olix0r.net/realm/v1","realms":{"a":{"bind":{"sealab.task":"/sys/task","/sys/task":"/sys/realm"}}}}`
 	for _, args := range [][]string{{"--check", "-"}, {"-"}} {
@@ -551,7 +542,7 @@ func TestApplyRefusesATextThatGivesAPathInTwoForms(t *testing.T) {
 func TestApplyInARealmWithoutSealabRealm(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "bare", "--image", "runs")
+	h.must(t, "realm", "new", "bare", "--bind", "/sys/service", "--image", "runs")
 	code, out, errb := h.in(h.task(t, "bare"), "realm", "apply", "--print")
 	wantRefusal(t, "apply --print", code, out, errb, 1, "not_found: realm bare does not hold /sys/realm", "")
 }

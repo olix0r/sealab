@@ -11,11 +11,10 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// With SEALAB_CONNECT=1 both sockets take deliveries of connect/v1. The speaker
+// Both sockets take deliveries of connect/v1. The speaker
 // comes from CONNECT, and the service states no span of a call that it takes,
 // because the export of such a span is a call that it takes.
 func TestTheCommandTakesDeliveries(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "1")
 	dir := t.TempDir()
 	socket, readSocket := sockets(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -61,7 +60,6 @@ func TestTheCommandTakesDeliveries(t *testing.T) {
 
 // With no --read-name the one socket takes deliveries too.
 func TestTheCommandWithNoReaderTakesDeliveries(t *testing.T) {
-	t.Setenv("SEALAB_CONNECT", "1")
 	socket, _ := sockets(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

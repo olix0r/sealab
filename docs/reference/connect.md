@@ -4,8 +4,7 @@ This page is for the author of a client or a server.
 A client asks the Linker for a name, the Linker gates the ask, and the Linker hands the client's connection to the server.
 The bytes of each call then pass no Linker.
 
-**Status:** sealab does not speak this protocol yet.
-[The contract](../realm-contract.md) states what sealab does now.
+[The contract](../realm-contract.md) states what an ask, a call and a server mean, and this page states the bytes.
 
 ## The parts
 
@@ -167,7 +166,7 @@ They replace `GET /` on the socket.
 | Endpoint | Input | Answer |
 |---|---|---|
 | `List` | `{}` | `realm`: `name`, `task`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `owned`. Then `services`, `images`, `networks`, `devices`, `tethers` and `volumes`, and `cut`. |
-| `Describe` | `{"service":PATH}`, a path of at most 1024 bytes | The description of the service: `service`, `description`, `endpoints`, and `protocol` and `server` when it has them. For a set, `{"entries":[...]}`. |
+| `Describe` | `{"service":PATH}`, a path of at most 1024 bytes. From the host alone, also `"realm":ID`: PATH is then a path of that realm. | The description of the service: `service`, `description`, `endpoints`, and `protocol` and `server` when it has them. For a set, `{"entries":[...]}`. |
 
 The members have the meaning and the bounds of [the contract](../realm-contract.md#requests), "Requests".
 `services` has at most 256 entries, and `cut` says that more are there.
@@ -181,7 +180,6 @@ The description of `/sys/task` states its members.
 The Linker that serves `/sys/task/Run` reads the start object and its newline, and `early` holds only the bytes that it read after that newline.
 The `101` has `Sealab-Wire: frames` and the header `Task-Id`.
 This ask is the only way to run a task with its streams, and `Run` is no call on a connection to `/sys/task`.
-The header `Sealab-Attach` is no part of this protocol.
 A start that fails before the switch is a refusal.
 
 A frame of `sealab.olix0r.net/frames/v1` is one byte of kind, four bytes of length with the high byte first, and the payload, of at most 1 MiB.
@@ -253,7 +251,7 @@ The span runs from the ask to the answer, not to the end of the connection.
 | `http.response.status_code` | 101, or the status of the refusal. |
 
 A server records each call in a span of its own, and this is the only record of a call's facts, such as its tokens.
-The Linker reads no answer, and no trailer `Sealab-Facts` carries facts.
+The Linker reads no answer, and no trailer carries facts.
 The server sends its span to the `/telemetry/write` that its own realm holds, at `Traces`, in OTLP.
 The telemetry service takes the speaker from `CONNECT` alone, and never from the header `Sealab-Speaker`.
 
@@ -266,7 +264,8 @@ The telemetry service takes the speaker from `CONNECT` alone, and never from the
 | attributes | The facts, `http.response.status_code` when an answer began, `http.request.body.size` and `http.response.body.size`. |
 | status | 2 for a status of 500 or more and for a cut answer. |
 
-The telemetry service counts a call for the caller of the linked connection, also after the Linker's span has ended.
+The telemetry service counts a call for the caller of the linked connection, also after the Linker's span has ended, while it holds the record of the connection.
+It holds the records of 65,536 connections, and the one with no call for the longest goes first ([telemetry.md](telemetry.md), "The store").
 A tether of a server task can record the bytes and the life of each connection that it holds.
 Across a bridge, the server on N records the call and its tokens.
 Host A records the connection to the bridge: its Linker the caller and the start, and the tether of the bridge the life and the bytes.

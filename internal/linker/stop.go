@@ -9,12 +9,6 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// relayStopGrace is the part of the grace of a stop that a relayed answer has.
-// The Linker cannot tell from the form of a call whether its answer has an end
-// of its own. A call that ends by itself is most often short, and gets its
-// whole answer within this. One that is still open then is cut.
-const relayStopGrace = time.Second
-
 // errStopCut is the cause of the end of a context that the stop of the server
 // ended.
 var errStopCut = errors.New("the Linker stops")

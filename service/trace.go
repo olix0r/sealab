@@ -7,13 +7,14 @@ import (
 )
 
 // TraceHeader carries the trace context of a call, in the form of W3C Trace
-// Context, version 00: 00-TRACE-PARENT-FLAGS. The Linker sets exactly one on
-// the hop to a service: the trace id of the call, and the id of the Linker's
-// own span of the call as the parent. A service writes the trace id on its
+// Context, version 00: 00-TRACE-PARENT-FLAGS. A server of connect/v1 gives
+// Handler exactly one valid value on each call: the client's own, or else the
+// trace of CONNECT, with the Linker's span of the connection as the parent. A
+// service writes the trace id on its
 // line of the call, so that one id joins the lines of every part.
 //
 // A trace id is no authority and no statement of a caller. A client chooses
-// it, so no rule may read it: who called is ScopeHeader alone.
+// it, so no rule may read it: who called is Scope alone.
 const TraceHeader = "Traceparent"
 
 // TraceStateHeader carries what a tracing system adds to a trace context. It
