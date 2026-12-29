@@ -8,11 +8,13 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
@@ -77,7 +79,7 @@ func (s *Service) ReadServices() []service.Service {
 	if s.readName == "" {
 		return nil
 	}
-	return []service.Service{{
+	out := service.Service{
 		Name:     s.readName,
 		Protocol: ReadProtocol,
 		Description: "Reads the telemetry that the tasks of the caller's realm and of the realms below it sent. " +
@@ -169,7 +171,32 @@ func (s *Service) ReadServices() []service.Service {
 				Call: service.Stream(http.HandlerFunc(s.follow)),
 			},
 		},
-	}}
+	}
+	for i := range out.Endpoints {
+		e := &out.Endpoints[i]
+		e.Admit, e.IOTimeout = s.admitRead, s.bodyTimeout
+		bound := fmt.Sprintf(" The service holds at most %d calls of its endpoints of one path and %d of all paths at once, and at most %d of the root, which count apart, and refuses one more with unavailable. The read of a body takes at most %v", maxPathReads, maxReads, maxRootReads, bodyTimeout)
+		if e.Name == "Follow" {
+			// The handler bounds its own reads and writes.
+			e.IOTimeout = 0
+			bound += fmt.Sprintf(". A call of Follow counts until it ends, and it ends when a write waits %v for its reader.", writeTimeout)
+		} else {
+			bound += ", and so does the write of the answer."
+		}
+		e.Description += bound
+	}
+	return []service.Service{out}
+}
+
+// admitRead takes a place for a call of the read service, until the call ends.
+// The root is the system: its callers are the operator's, whom no task shuts
+// out.
+func (s *Service) admitRead(ctx context.Context) (func(), error) {
+	caller, err := service.Scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.reads.enter(caller.String(), caller.IsRoot())
 }
 
 // below returns the absolute path of a path that a caller gave, which is
@@ -415,11 +442,15 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		service.WriteError(w, err)
 		return
 	}
+	rc := http.NewResponseController(w)
+	rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
 	path, names, cursor, last, once, fresh, err := followOf(caller, r.Body)
 	if err != nil {
 		service.WriteError(w, err)
 		return
 	}
+	// The server watches the connection for its end while the call goes on.
+	rc.SetReadDeadline(time.Time{})
 	if last > 0 {
 		if cursor, err = s.store.before(ctx, path.String(), names, last); err != nil {
 			s.log.LogAttrs(ctx, 0, "follow", slogErr(err))
@@ -441,8 +472,23 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
-	rc := http.NewResponseController(w)
-	flush := rc.Flush
+	// Each write has writeTimeout to reach its reader: a line that nobody
+	// takes does not hold the call. A stop ends a write at once, and no write
+	// after it moves that deadline.
+	var deadline sync.Mutex
+	stopped := false
+	writeBy := func(t time.Time) {
+		deadline.Lock()
+		defer deadline.Unlock()
+		if !stopped {
+			rc.SetWriteDeadline(t)
+		}
+	}
+	flush := func() error {
+		writeBy(time.Now().Add(s.writeTimeout))
+		defer writeBy(time.Time{})
+		return rc.Flush()
+	}
 	// A line holds an export as the store holds it. json.Marshal would
 	// write <, > and & of the export as six bytes each, and a line would
 	// then be far above the bound of a kept export.
@@ -454,6 +500,7 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		if err := enc.Encode(v); err != nil {
 			return err
 		}
+		writeBy(time.Now().Add(s.writeTimeout))
 		if _, err := w.Write(buf.Bytes()); err != nil {
 			return err
 		}
@@ -482,6 +529,9 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		defer close(watched)
 		select {
 		case <-s.stopping:
+			deadline.Lock()
+			defer deadline.Unlock()
+			stopped = true
 			rc.SetWriteDeadline(time.Now())
 		case <-returned:
 		}

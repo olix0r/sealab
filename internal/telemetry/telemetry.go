@@ -67,6 +67,20 @@ const (
 // holds a place of its path until then.
 const bodyTimeout = 30 * time.Second
 
+// writeTimeout bounds the wait of a write of Follow for its reader.
+const writeTimeout = time.Minute
+
+// The bounds of the calls of the read service at one time: those of one path,
+// those of all paths together, and those of the root, which have places of
+// their own. A call of Follow lasts until its caller ends it, and holds a line
+// of up to 2 MiB while the caller does not read. sealab top runs up to 8 calls
+// of Follow at once, and more reads beside them.
+const (
+	maxPathReads = 32
+	maxReads     = 128
+	maxRootReads = 64
+)
+
 // Protocol is what the intake service speaks to its clients.
 const Protocol = otlp.Protocol
 
@@ -151,10 +165,13 @@ type Service struct {
 	// gate holds one place for each export that the service reads as a
 	// tree at one time; see stampsAtOnce.
 	gate chan struct{}
-	// intake counts the exports that the service reads or holds.
-	intake intake
+	// intake counts the exports that the service reads or holds, and reads the
+	// calls of the read service.
+	intake, reads places
 	// bodyTimeout is the constant bodyTimeout. A test sets it.
 	bodyTimeout time.Duration
+	// writeTimeout is the constant writeTimeout. A test sets it.
+	writeTimeout time.Duration
 	// stamping is called with true when an export has a place of gate, and
 	// with false when it gives the place back. A test counts with it.
 	stamping func(begin bool)
@@ -196,7 +213,7 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the store of the exports: %w", err)
 	}
-	s := &Service{name: cfg.Name, readName: cfg.ReadName, log: cfg.Log, store: st, gate: make(chan struct{}, stampsAtOnce), intake: intake{paths: map[string]int{}}, bodyTimeout: bodyTimeout, stopping: make(chan struct{})}
+	s := &Service{name: cfg.Name, readName: cfg.ReadName, log: cfg.Log, store: st, gate: make(chan struct{}, stampsAtOnce), intake: newPlaces("exports", maxPathExports, maxExports, maxSystemExports), reads: newPlaces("reads", maxPathReads, maxReads, maxRootReads), bodyTimeout: bodyTimeout, writeTimeout: writeTimeout, stopping: make(chan struct{})}
 	if socket := cfg.ForwardSocket; socket != "" {
 		s.forward = &http.Client{
 			Timeout: forwardTimeout,
@@ -254,41 +271,49 @@ func (s *Service) Services() []service.Service {
 	return []service.Service{out}
 }
 
-// intake counts the exports that the service reads or holds, by the path of the
-// caller. The exports of the system count apart.
-type intake struct {
+// places counts the calls that a service holds at one time, by the path of the
+// caller, and refuses one above a bound. The calls of the system count apart.
+type places struct {
+	// what names the calls in a refusal.
+	what                       string
+	maxPath, maxAll, maxSystem int
+
 	mu          sync.Mutex
 	paths       map[string]int
 	all, system int
 }
 
-// enter takes a place for an export of path, before anything reads its body, and
+func newPlaces(what string, maxPath, maxAll, maxSystem int) places {
+	return places{what: what, maxPath: maxPath, maxAll: maxAll, maxSystem: maxSystem, paths: map[string]int{}}
+}
+
+// enter takes a place for a call of path, before anything reads its body, and
 // returns the function that gives it back. With no place free, it refuses the
-// export, and does not wait: a wait would hold the connections of the callers.
-func (i *intake) enter(path, speaker string) (leave func(), err error) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if speaker == speakerSystem {
-		if i.system == maxSystemExports {
-			return nil, service.Errorf(service.Unavailable, "the service holds %d exports of the system, the most that it takes at once", maxSystemExports)
+// call, and does not wait: a wait would hold the connections of the callers.
+func (p *places) enter(path string, system bool) (leave func(), err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if system {
+		if p.system == p.maxSystem {
+			return nil, service.Errorf(service.Unavailable, "the service holds %d %s of the system, the most that it takes at once", p.maxSystem, p.what)
 		}
-		i.system++
-		return func() { i.mu.Lock(); defer i.mu.Unlock(); i.system-- }, nil
+		p.system++
+		return func() { p.mu.Lock(); defer p.mu.Unlock(); p.system-- }, nil
 	}
 	switch {
-	case i.paths[path] == maxPathExports:
-		return nil, service.Errorf(service.Unavailable, "the service holds %d exports of the caller, the most that it takes at once; send again later", maxPathExports)
-	case i.all == maxExports:
-		return nil, service.Errorf(service.Unavailable, "the service holds %d exports, the most that it takes at once; send again later", maxExports)
+	case p.paths[path] == p.maxPath:
+		return nil, service.Errorf(service.Unavailable, "the service holds %d %s of the caller, the most that it takes at once; send again later", p.maxPath, p.what)
+	case p.all == p.maxAll:
+		return nil, service.Errorf(service.Unavailable, "the service holds %d %s, the most that it takes at once; send again later", p.maxAll, p.what)
 	}
-	i.paths[path]++
-	i.all++
+	p.paths[path]++
+	p.all++
 	return func() {
-		i.mu.Lock()
-		defer i.mu.Unlock()
-		i.all--
-		if i.paths[path]--; i.paths[path] == 0 {
-			delete(i.paths, path)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.all--
+		if p.paths[path]--; p.paths[path] == 0 {
+			delete(p.paths, path)
 		}
 	}, nil
 }
@@ -343,7 +368,7 @@ func (s *Service) take(sig signal) http.Handler {
 			fail(service.Errorf(service.InvalidArgument, "the header %s is not %s", service.SpeakerHeader, service.SpeakerSystem))
 			return
 		}
-		leave, err := s.intake.enter(scope.String(), speaker)
+		leave, err := s.intake.enter(scope.String(), speaker == speakerSystem)
 		if err != nil {
 			fail(err)
 			return

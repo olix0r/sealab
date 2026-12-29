@@ -139,6 +139,11 @@ type Endpoint struct {
 	// has, so a bound on calls belongs here and not in a handler around
 	// Handler.
 	Admit func(ctx context.Context) (release func(), err error)
+	// IOTimeout, when not 0, bounds the read of the body and the write of the
+	// answer of a call of an endpoint that Typed makes: a caller that stalls
+	// either does not hold the call for longer. A handler of Stream bounds its
+	// own reads and writes.
+	IOTimeout time.Duration
 }
 
 // Example is one call and its answer. Input and Output each hold one JSON
@@ -540,6 +545,7 @@ func Handler(services ...Service) http.Handler {
 	takesRest := map[string]bool{}
 	unrecorded := map[string]bool{}
 	admits := map[string]func(context.Context) (func(), error){}
+	timeouts := map[string]time.Duration{}
 	for _, s := range services {
 		body, err := describe(s)
 		if err != nil {
@@ -550,6 +556,7 @@ func Handler(services ...Service) http.Handler {
 			takesRest["/"+s.Name+"/"+e.Name] = e.TakesRest
 			unrecorded["/"+s.Name+"/"+e.Name] = s.Unrecorded
 			admits["/"+s.Name+"/"+e.Name] = e.Admit
+			timeouts["/"+s.Name+"/"+e.Name] = e.IOTimeout
 			if e.Call.stream != nil {
 				streams["/"+s.Name+"/"+e.Name] = e.Call
 				continue
@@ -618,7 +625,7 @@ func Handler(services ...Service) http.Handler {
 				serveStream(stream, w, r, scope, facts)
 				return
 			}
-			serveTyped(calls[path], w, r, scope, facts)
+			serveTyped(calls[path], timeouts[path], w, r, scope, facts)
 		}
 		if unrecorded[path] {
 			serve(w)
@@ -639,9 +646,24 @@ type handler struct {
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.serve(w, r) }
 
-// serveTyped answers a call of an endpoint that Typed makes.
-func serveTyped(call func(context.Context, []byte) (any, error), w http.ResponseWriter, r *http.Request, scope RealmPath, facts *Facts) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+// serveTyped answers a call of an endpoint that Typed makes. timeout is the
+// endpoint's IOTimeout.
+func serveTyped(call func(context.Context, []byte) (any, error), timeout time.Duration, w http.ResponseWriter, r *http.Request, scope RealmPath, facts *Facts) {
+	rc := http.NewResponseController(w)
+	// bounded runs a read or a write with a deadline of timeout. The deadline
+	// goes after it: the server watches the connection while the call runs.
+	bounded := func(set func(time.Time) error, f func()) {
+		if timeout > 0 {
+			set(time.Now().Add(timeout))
+			defer set(time.Time{})
+		}
+		f()
+	}
+	var body []byte
+	var err error
+	bounded(rc.SetReadDeadline, func() {
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	})
 	if err != nil {
 		WriteError(w, Errorf(InvalidArgument, "the body cannot be read"))
 		return
@@ -670,7 +692,12 @@ func serveTyped(call func(context.Context, []byte) (any, error), w http.Response
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(append(encoded, '\n'))
+	bounded(rc.SetWriteDeadline, func() {
+		w.Write(append(encoded, '\n'))
+		if timeout > 0 {
+			rc.Flush()
+		}
+	})
 }
 
 // splitRest splits /<service>/<endpoint>/<rest>, and reports false for any

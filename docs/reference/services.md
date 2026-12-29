@@ -249,6 +249,7 @@ The server sends a span for each `POST` of an endpoint that it has to the `/tele
 A handler states a fact of a call with `service.FactsOf`, and the fact goes in that span alone.
 A program with no realm, such as a unit of the host, sends no span.
 `Admit` of an `Endpoint` takes or refuses each call before anything reads the body, and a call that it refuses has a span too.
+`IOTimeout` of an `Endpoint` bounds the read of the body and the write of the answer of a call of a typed endpoint.
 
 `service.Handler` gives a `GET` of `/<service>` the description.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.

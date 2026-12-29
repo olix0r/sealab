@@ -21,13 +21,13 @@ A server of the host is in no realm and sends no span, so the views and `Usage` 
 The telemetry service keeps the records of 65,536 connections, and a call on a connection whose record has gone counts for no caller.
 The server bounds its connections, and the Linker bounds no calls into one served name.
 A server of the package `service` ends a connection on which no call runs for 2 minutes, and a client then asks again.
-The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and refuses one more with `unavailable`.
+The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and 32 reads of one path and 128 of all paths, with 64 more for the root, and refuses one more with `unavailable`.
+A call of `Follow` counts until it ends; a body and an answer of a read have 30 seconds, and a write of `Follow` waits at most 1 minute for its reader, as `IOTimeout` of an `Endpoint` of package `service` lets a server bound its own typed calls.
 `/sys/service` lists and describes what a realm holds, and a realm holds it only when its maker binds it.
 
 ### Do
 
-1. Install the Linker, the Runner, `sealab-tether` and the telemetry service of this version together, with `sealab host install`, and restart them.
-   The command refuses while a task of `sealab task run` of an earlier version runs.
+1. Install the Linker, the Runner, `sealab-tether` and the telemetry service of this version together, with `sealab host install`, and restart them; the command refuses while a task of `sealab task run` of an earlier version runs.
 2. Build again, against this version, each image that holds `sealab` or the module `sealab` for Python, and each server that sealab does not ship.
 3. Bind `/sys/service` in the realm `sealab` of the work environment, and in each realm whose tasks list what they hold, such as with `sealab service list`, `sealab realm show` or `sealab realm apply`: `sealab realm bind REALM --bind /sys/service`.
 4. Stop each task and daemon, and start it again.
@@ -37,8 +37,7 @@ Until then, an earlier client gets `invalid_argument` for each request on `seala
 
 ### Stop using
 
-`GET /` and the paths `/NAME/ENDPOINT` on `sealab.sock`, `GET /@REALM:PATH` of the host, the headers `Sealab-Realm`, `Sealab-Attach` and `Sealab-Duplex`, the trailer `Sealab-Facts`, the variables `SEALAB_TETHER_CALLER` and `SEALAB_TETHER_LINKER`, and the flag `--listen` of `sealab-bridge`.
-In package `service`, `Switching`, `Switch`, `Service.Attach`, `FactsTrailer`, `ReadFacts`, `SendFacts`, `SpanSender` and `NewSpanSender`.
+`GET /` and the paths `/NAME/ENDPOINT` on `sealab.sock`, `GET /@REALM:PATH` of the host, the headers `Sealab-Realm`, `Sealab-Attach` and `Sealab-Duplex`, the trailer `Sealab-Facts`, the variables `SEALAB_TETHER_CALLER` and `SEALAB_TETHER_LINKER`, and the flag `--listen` of `sealab-bridge`; in package `service`, `Switching`, `Switch`, `Service.Attach`, `FactsTrailer`, `ReadFacts`, `SendFacts`, `SpanSender` and `NewSpanSender`.
 
 ### Going back
 

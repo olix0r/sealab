@@ -495,6 +495,9 @@ A read that fails at the store has one line, `usage`, `trace`, `calls` or `follo
 - It keeps both exports that a client sent twice, and counts a span that comes twice as one call.
 - It bounds the calls at once of the intake, for each path and for all paths together, and refuses one above a bound with `unavailable`; it has no bound on what one realm fills of the exports.
   It holds at most 8 exports of one path, 64 of all paths and 8 more of the speaker `system`, and it waits at most 30 seconds for the body of one.
+  It bounds the calls at once of the read service too, 32 of one path and 128 of all paths, and refuses one above a bound with `unavailable`; a call of `Follow` counts until it ends.
+  The root keeps 64 places of its own.
+  It waits at most 30 seconds for the body of a read and for the write of an answer, and a call of `Follow` ends when one of its writes waits 1 minute for its reader.
 - It has no bound of the rows for each path: one bound holds the rows of all paths, so a loud sender pushes out the rows of every other path, and `Usage` then forgets their calls (`docs/notes/open.md`, "Telemetry").
   It keeps no sum of the calls whose rows went.
   A row has a bound: a fact's value has at most 128 bytes, and a span's name 256.
