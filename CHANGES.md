@@ -27,7 +27,7 @@ Install the Linker, the Runner, `sealab-tether` and the telemetry service of thi
 It refuses a `sealab-tether` that cannot carry a `sealab task run` without `--detach` for this Linker, such as that of v0.1.0-rc.3 or v0.1.0-rc.4.
 It refuses a unit file that changed since it wrote the file: if you added `--calls=false` to the unit of the Linker by hand, remove the file first.
 Stop each task and daemon that v0.1.0-rc.4 started, and start it again.
-Until then, such a task has sockets below `call` that get no answer, so each `POST` that its `sealab` command, its proxy or `sealab.py` sends to a name with such a socket fails, and only a `GET`, such as that of `sealab service describe`, works.
+Until then, such a task has sockets below `call` that get no answer, so each `POST` of a `sealab` command other than `sealab top`, `sealab view realm`, `sealab view task` and `sealab view usage`, each model call through its proxy, and each `sealab.call` and `sealab.stream` fails when its name has such a socket; a `GET`, such as that of `sealab service describe`, still works.
 Build each program that says `first_line` again, with this version, and start it: each server of `sealab.serve` from an image of v0.1.0-rc.4, each inference service of v0.1.0-rc.4 that runs in a realm with `/telemetry/write`, the Tinker service of v0.1.0-rc.4 wherever it runs, also as a unit of the host, and each program of package `service` that sets `FirstLine`.
 Until then, the Linker refuses its description: `sealab service list` shows none of its endpoints and no protocol.
 `sealab service describe`, `sealab service call` and the proxy of a task refuse its name, so an agent cannot reach such an inference service through its proxy.
