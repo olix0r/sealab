@@ -158,7 +158,7 @@ func hostInstall(c *client, a *args) error {
 		}{o.DryRun, append([]string{}, steps...)})
 		return c.write(printRaw(c.stdout, b))
 	}
-	last := fmt.Sprintf("sealab %s is set up. A first task:\n  sealab realm new first --image sealab\n  sealab task run --realm first sealab -- service list\n", h.Build.Version)
+	last := fmt.Sprintf("sealab %s is set up. A first task:\n  sealab realm new first --bind /sys/service --image sealab\n  sealab task run --realm first sealab -- service list\n", h.Build.Version)
 	if o.DryRun {
 		last = "dry run: nothing changed\n"
 	}

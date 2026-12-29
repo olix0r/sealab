@@ -58,7 +58,7 @@ pkgs.testers.runNixOSTest {
         host.succeed(user("sealab host install"))
 
     with subtest("a task runs"):
-        host.succeed(user("sealab realm new first --image sealab"))
+        host.succeed(user("sealab realm new first --bind /sys/service --image sealab"))
         host.succeed(user("sealab task run --realm first sealab -- service list"))
 
     # The two directories are those that the ExecStartPre= programs make. The

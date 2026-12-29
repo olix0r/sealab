@@ -248,7 +248,7 @@ func passingHost(t *testing.T) (Getenv, string) {
 // An install that passes prints each step and then what it did, and with --json
 // one object with the steps. A dry run says that nothing changed.
 func TestAHostInstallPrintsItsStepsAndItsEnd(t *testing.T) {
-	setUp := "sealab " + version.Current().Version + " is set up. A first task:\n  sealab realm new first --image sealab\n  sealab task run --realm first sealab -- service list\n"
+	setUp := "sealab " + version.Current().Version + " is set up. A first task:\n  sealab realm new first --bind /sys/service --image sealab\n  sealab task run --realm first sealab -- service list\n"
 	for _, c := range []struct {
 		dry  bool
 		args []string
@@ -305,5 +305,29 @@ func TestACheckThatCannotRunRefusesNoInstall(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(state, 0o700) })
 	if code, out, errb := hostRun(env, "host", "install", "--dry-run", "--images", images); code != 0 || errb != "" {
 		t.Errorf("exit %d, stderr %q, stdout:\n%s", code, errb, out)
+	}
+}
+
+// The two commands that a host install prints work as printed: the realm that
+// the first makes holds what the program of the second asks for.
+func TestTheFirstTaskOfAHostInstallListsItsServices(t *testing.T) {
+	env, images := passingHost(t)
+	code, out, errb := hostRun(env, "host", "install", "--images", images)
+	_, text, ok := strings.Cut(out, "A first task:\n")
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if code != 0 || !ok || len(lines) != 2 {
+		t.Fatalf("exit %d, stderr %q, stdout:\n%s", code, errb, out)
+	}
+	realm := strings.Fields(lines[0])[1:]
+	run, program, _ := strings.Cut(lines[1], " -- ")
+	// The options of task run come before the image, which is the last word.
+	words := strings.Fields(run)[1:]
+	task := slices.Insert(words, len(words)-1, "--detach")
+	h := newTestHost(t)
+	h.must(t, "realm", "bind", "--image", "sealab=localhost/sealab:dev")
+	h.must(t, realm...)
+	id := strings.TrimSpace(h.must(t, task...))
+	if code, out, errb := h.in(id, strings.Fields(program)...); code != 0 || !strings.Contains(out, "/sys/service") {
+		t.Errorf("%s in the task: exit %d, stdout %q, stderr %q", program, code, out, errb)
 	}
 }

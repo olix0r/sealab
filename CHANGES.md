@@ -23,7 +23,7 @@ The server bounds its connections, and the Linker bounds no calls into one serve
 A server of the package `service` ends a connection on which no call runs for 2 minutes, and a client then asks again.
 The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and 32 reads of one path and 128 of all paths, with 64 more for the root, and refuses one more with `unavailable`.
 A call of `Follow` counts until it ends; a body and an answer of a read have 30 seconds, and a write of `Follow` waits at most 1 minute for its reader, as `IOTimeout` of an `Endpoint` of package `service` lets a server bound its own typed calls.
-`/sys/service` lists and describes what a realm holds, and a realm holds it only when its maker binds it.
+A task that lists what its realm holds needs `/sys/service`, which a realm holds only when its maker binds it, and the first task that `sealab host install` prints binds it: `sealab realm new first --bind /sys/service --image sealab`.
 
 ### Do
 

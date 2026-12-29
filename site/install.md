@@ -19,7 +19,7 @@ sealab host install
 
 #### 3. Run a task in a realm
 ```
-sealab realm new first --image sealab
+sealab realm new first --bind /sys/service --image sealab
 sealab task run --realm first sealab -- service list
 ```
 The task lists the services of its realm. Next, [run an agent](#run-an-agent).
@@ -39,7 +39,7 @@ sealab host install
 
 #### 3. Run a task in a realm
 ```
-sealab realm new first --image sealab
+sealab realm new first --bind /sys/service --image sealab
 sealab task run --realm first sealab -- service list
 ```
 The task lists the services of its realm. Next, [run an agent](#run-an-agent).

@@ -123,3 +123,33 @@ func TestARealmWhoseAgentIsAskedWhatItHoldsHasTheServiceOfThat(t *testing.T) {
 		t.Errorf("the documents have %d such examples, want 9 at the least", examples)
 	}
 }
+
+// A task that lists what its realm holds asks /sys/service, so each realm that
+// these texts make for such a task holds it.
+func TestEachRealmWhoseTaskListsItsServicesHasTheServiceOfThat(t *testing.T) {
+	listed := regexp.MustCompile("task run [^\n`]*--realm ([a-z-]+) [^\n`]*-- (?:sealab )?(?:service list|realm show)")
+	files, err := filepath.Glob("docs/reference/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	examples := 0
+	for _, file := range append(files, "README.md", "site/install.md", "nix/profile-test.nix", "internal/cli/install.go") {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// install.go writes each line of its text with \n.
+		lines := strings.ReplaceAll(string(text), `\n`, "\n")
+		for _, m := range listed.FindAllStringSubmatchIndex(lines, -1) {
+			examples++
+			realm := lines[m[2]:m[3]]
+			made := regexp.MustCompile("realm new "+realm+" [^\n`\"]*").FindAllString(lines[:m[0]], -1)
+			if len(made) == 0 || !strings.Contains(made[len(made)-1], "/sys/service") {
+				t.Errorf("%s: a task of %s lists what it holds, and the realm lacks /sys/service: %q", file, realm, made)
+			}
+		}
+	}
+	if examples < 4 {
+		t.Errorf("the texts have %d such tasks, want 4 at the least", examples)
+	}
+}
