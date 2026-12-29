@@ -10,6 +10,7 @@
         "/model/anthropic",
         "/model/antigravity",
         "/sys/realm",
+        "/sys/service",
         "/sys/task",
         "/telemetry/write"
       ],

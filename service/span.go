@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// The bounds of a SpanSender: the spans that wait, the tries of one span with
+// The bounds of a spanSender: the spans that wait, the tries of one span with
 // the waits between them, one try, and the wait of Close.
 const (
 	spanQueue   = 256
@@ -27,13 +27,6 @@ const (
 )
 
 var spanWaits = [...]time.Duration{200 * time.Millisecond, time.Second}
-
-// telemetryURL names the telemetry service that a realm holds under
-// telemetry/write, and spanURL its endpoint for spans.
-const (
-	telemetryURL = "http://sealab/telemetry/write"
-	spanURL      = telemetryURL + "/Traces"
-)
 
 // ConnectionLinkAttr marks the link of a server's span to the Linker's span of
 // the connection that the call came on. By this link alone, and not by the
@@ -44,12 +37,12 @@ const (
 // and the same rule holds.
 const ConnectionLinkAttr = "sealab.connection"
 
-// SpanSender sends the span of a call that the Linker does not see, so that the
+// spanSender sends the span of a call that the Linker does not see, so that the
 // service states it. Handler sends one for a request that holds a spannedCall,
 // which a server of connect/v1 with a realm sets for each call.
 // One span goes at a time, apart from the call, which does not wait. A span
 // that cannot wait or cannot be sent is lost, and a line of the log says so.
-type SpanSender struct {
+type spanSender struct {
 	log    *slog.Logger
 	client *http.Client
 	queue  chan []byte
@@ -59,46 +52,25 @@ type SpanSender struct {
 	// ctx ends the tries when Close has waited its bound.
 	ctx    context.Context
 	cancel context.CancelFunc
-	// url is the endpoint for spans, and unheld logs once that the realm holds
-	// no telemetry service.
-	url    string
+	// unheld logs once that the realm holds no telemetry service.
 	unheld sync.Once
 }
 
-// NewSpanSender returns a sender through the realm socket at socket, or
-// RealmSocket when socket is empty. The caller closes it.
-func NewSpanSender(socket string, log *slog.Logger) *SpanSender {
-	if socket == "" {
-		socket = RealmSocket
-	}
-	return newSender(spanURL, &http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		},
-	}, log)
-}
-
-// newConnectSender returns a sender of a server of connect/v1: it asks the
+// newSpanSender returns a sender of a server of connect/v1: it asks the
 // realm socket for a connection to /telemetry/write, and keeps it for the spans
 // that follow.
-func newConnectSender(socket string, log *slog.Logger) *SpanSender {
-	return newSender("http://sealab/Traces", &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return ask(ctx, socket, "/telemetry/write")
-		},
-	}, log)
-}
-
-func newSender(url string, transport *http.Transport, log *slog.Logger) *SpanSender {
+func newSpanSender(socket string, log *slog.Logger) *spanSender {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &SpanSender{
-		log:    log,
-		client: &http.Client{Timeout: spanTimeout, Transport: transport},
-		queue:  make(chan []byte, spanQueue),
-		stop:   make(chan struct{}), done: make(chan struct{}),
+	s := &spanSender{
+		log: log,
+		client: &http.Client{Timeout: spanTimeout, Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return ask(ctx, socket, "/telemetry/write")
+			},
+		}},
+		queue: make(chan []byte, spanQueue),
+		stop:  make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancel: cancel,
-		url: url,
 	}
 	go s.run()
 	return s
@@ -149,24 +121,8 @@ type switched struct {
 
 func (c *switched) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-// Reaches reports whether the realm of the sender holds the telemetry service
-// for writing: the realm socket answers for the name, and not with not_found.
-// A telemetry service that is down is held all the same.
-func (s *SpanSender) Reaches() bool {
-	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, telemetryURL, nil)
-	if err != nil {
-		return false
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	return resp.StatusCode != http.StatusNotFound
-}
-
 // Close sends the spans that wait, for at most 2 seconds, and drops the rest.
-func (s *SpanSender) Close() {
+func (s *spanSender) Close() {
 	s.once.Do(func() { close(s.stop) })
 	select {
 	case <-s.done:
@@ -177,7 +133,7 @@ func (s *SpanSender) Close() {
 	s.client.CloseIdleConnections()
 }
 
-func (s *SpanSender) send(body []byte) {
+func (s *spanSender) send(body []byte) {
 	select {
 	case <-s.stop:
 	default:
@@ -190,7 +146,7 @@ func (s *SpanSender) send(body []byte) {
 	s.log.Warn("the span of a call was dropped")
 }
 
-func (s *SpanSender) run() {
+func (s *spanSender) run() {
 	defer close(s.done)
 	for {
 		select {
@@ -216,7 +172,7 @@ func (s *SpanSender) run() {
 // post sends one span, and sends it again, as it is, after a failure that can
 // pass. The telemetry service counts the call of a span once, however often the
 // span comes.
-func (s *SpanSender) post(body []byte) {
+func (s *spanSender) post(body []byte) {
 	for try := 0; ; try++ {
 		again, err := s.try(body)
 		if err == nil {
@@ -242,8 +198,8 @@ func (s *SpanSender) post(body []byte) {
 }
 
 // try makes one export, and says with an error whether another try can pass.
-func (s *SpanSender) try(body []byte) (again bool, err error) {
-	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, s.url, bytes.NewReader(body))
+func (s *spanSender) try(body []byte) (again bool, err error) {
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, "http://sealab/Traces", bytes.NewReader(body))
 	if err != nil {
 		return false, err
 	}
@@ -264,7 +220,7 @@ func (s *SpanSender) try(body []byte) (again bool, err error) {
 // spannedCall is what Handler needs to send the span of a call. It is the value
 // of spannedCallKey in the context of the request.
 type spannedCall struct {
-	sender *SpanSender
+	sender *spanSender
 	// service is the name of the service as its server knows it.
 	service string
 	// connection names the trace of the caller's task, and the Linker's span

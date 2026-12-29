@@ -1896,18 +1896,18 @@ A body or an answer may be a stream: bytes that each part passes on as they arri
 
     | Kind | The payload |
     | --- | --- |
-    | 0, alive | None. It says that the call lives. |
+    | 0, alive | Not sent on a task's connection. A reader skips it. |
     | 1, output | Bytes of the task's standard output. |
     | 2, log | Bytes of the task's standard error. |
-    | 3, status | The task as `Wait` gives it, as JSON: its id, its state and its status. |
+    | 3, status | A JSON object with `state` and, when the command ran, `exit_code`, and no other member. |
     | 4, error | An error of a service in the form of "Errors", as JSON. |
 
-  - Kind 5 goes to a task, on the connection of `sealab-tether` or of a caller that asked for its connection, and no answer of `Run` holds it.
+  - The caller sends frames of kind 5, input, with bytes of the task's standard input, and an empty one ends the input. The task's `sealab-tether` sends the kinds 1 to 4.
   - A frame of output or of log with no payload ends that stream.
   - All frames have one order.
     A caller that does not read the log holds the output back.
-  - The last frame of a whole answer is the status or an error.
-    An answer that ends without either is cut, and a cut says only that the call broke.
+  - The last frame that the `sealab-tether` sends is the status or an error.
+    A connection that ends without either is cut, and a cut says only that the connection broke.
 - An error can arrive inside a stream, after a status of 200, when the format allows it. The Linker's log line then holds 200.
 - The Linker logs one line for a call that streams, at its end.
 - A followed call is bound by the stillness of a call as every call is: the Linker ends a call of `/sys/task/Output` with `follow` that moves no byte for the stillness.

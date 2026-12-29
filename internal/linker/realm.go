@@ -377,7 +377,8 @@ func (m *Realm) serveCall(w http.ResponseWriter, r *http.Request, asked []string
 	trace := m.traceOf(r.Header, &ask)
 	// Spawn gives the trace of its call to the task that it starts.
 	r = r.WithContext(context.WithValue(context.WithValue(r.Context(), traceKey{}, trace.next), traceByKey{}, trace.by))
-	rec := &statusRecorder{ResponseWriter: w, closing: m.closing}
+	rec := &statusRecorder{ResponseWriter: w, closing: m.closing, ended: make(chan struct{})}
+	defer close(rec.ended)
 	r = r.WithContext(context.WithValue(r.Context(), recordKey{}, rec))
 	var up *countedBody
 	if r.Body != nil && r.Body != http.NoBody {
@@ -482,7 +483,8 @@ type callTrace struct {
 type traceKey struct{}
 
 // recordKey is the key of a call's *statusRecorder in the context of its
-// request, for a handler whose writer does not lead to it; see leftWriter.
+// request, for a handler whose writer does not lead to it; see leftWriter and
+// freeAnswered.
 type recordKey struct{}
 
 // traceByKey is the key of callTrace.by in the context of a call's request.
@@ -691,6 +693,8 @@ type statusRecorder struct {
 	left bool
 	// closing closes when Linker.Close begins.
 	closing <-chan struct{}
+	// ended closes when the handler of the call has returned.
+	ended chan struct{}
 }
 
 // clientWentAway is the error of the record of a call whose caller left.

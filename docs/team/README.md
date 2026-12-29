@@ -27,7 +27,7 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 
 A driver runs in a realm that holds:
 
-- the services `git`, `/model/anthropic`, `/sys/realm` and `/sys/task`;
+- the services `git`, `/model/anthropic`, `/sys/realm`, `/sys/service` and `/sys/task`;
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
   The realm of a track has the one image `dev` in their place, and no volume `gomod`;
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
@@ -53,7 +53,7 @@ A realm without the volume and the four variables builds from the image's own mo
 An agent in a realm that holds those services, images and volumes makes the driver's realm below itself, and lends its own volumes, with a directory of its records that it makes first:
 
     mkdir -p /vol/trace/track
-    sealab realm new track --bind git --bind /model/anthropic --bind /sys/realm --bind /sys/task \
+    sealab realm new track --bind git --bind /model/anthropic --bind /sys/realm --bind /sys/service --bind /sys/task \
       --image agent --image work --image base \
       --volume src:src --volume trace/track:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
       --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \

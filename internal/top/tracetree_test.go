@@ -222,13 +222,13 @@ func TestChildrenAreInTheOrderOfTheirStarts(t *testing.T) {
 	}
 }
 
-// A call that started one task gives its line to the task, and a call that
+// An ask of Run that started one task gives its line to the task, and a call that
 // started two shows its own line. A call with an error of its own shows too,
 // so that the error does not go. The count of a fold holds none of the calls
 // that show on no line.
 func TestACallThatStartedOneTaskShowsOnNoLine(t *testing.T) {
 	call := func(id int, parent string, ms int) readapi.Span {
-		return sp("/", "system", sid(id), parent, "sealab.task/Run", ms, 5)
+		return sp("/", "system", sid(id), parent, otlp.ConnectionSpanName, ms, 5)
 	}
 	life := func(id, parent int, path string) readapi.Span {
 		return sp(path, "system", sid(id), sid(parent), otlp.TaskSpanName, 10, 100)
@@ -238,15 +238,15 @@ func TestACallThatStartedOneTaskShowsOnNoLine(t *testing.T) {
 		t.Errorf("a call of one task: %q", got)
 	}
 	two := []readapi.Span{call(1, "", 0), life(2, 1, "/r/a"), life(3, 1, "/r/b")}
-	if got := picture(buildTree(two).lines(nil)); strings.Join(got, "|") != "sealab.task/Run / +0| sealab.task /r/a +0| sealab.task /r/b +0" {
+	if got := picture(buildTree(two).lines(nil)); strings.Join(got, "|") != "sealab.connection / +0| sealab.task /r/a +0| sealab.task /r/b +0" {
 		t.Errorf("a call of two tasks: %q", got)
 	}
 	bad := call(1, "", 0)
 	bad.Error = true
-	if got := picture(buildTree([]readapi.Span{bad, life(2, 1, "/r/a")}).lines(nil)); strings.Join(got, "|") != "sealab.task/Run / +0| sealab.task /r/a +0" {
+	if got := picture(buildTree([]readapi.Span{bad, life(2, 1, "/r/a")}).lines(nil)); strings.Join(got, "|") != "sealab.connection / +0| sealab.task /r/a +0" {
 		t.Errorf("a call with an error: %q", got)
 	}
-	other := sp("/", "task", sid(1), "", "sealab.task/Run", 0, 5)
+	other := sp("/", "task", sid(1), "", otlp.ConnectionSpanName, 0, 5)
 	if got := picture(buildTree([]readapi.Span{other, life(2, 1, "/r/a")}).lines(nil)); len(got) != 2 {
 		t.Errorf("a span of a task that has the name of a call: %q", got)
 	}

@@ -45,9 +45,14 @@ const (
 // waits this long for the answer to CONNECT.
 var deliveryTimeout = 30 * time.Second
 
-// maxConns bounds the connections of one server, with the deliveries that are
-// not yet connections: each holds a descriptor.
+// maxConns bounds the connections of the callers of one server, with the
+// deliveries that are not yet connections: each holds a descriptor.
 var maxConns int64 = 1024
+
+// maxSpeakerConns bounds in the same way the connections on which the Linker sends
+// its own export. They have places of their own, so that callers that take every
+// place of maxConns do not shut the Linker out.
+const maxSpeakerConns = 16
 
 // realmSocket is where a server finds the /telemetry/write of its realm.
 var realmSocket = RealmSocket
@@ -199,22 +204,25 @@ func unixStream(fd int) (net.Conn, error) {
 type deliveries struct {
 	ln *net.UnixListener
 	// name is the one name that the server serves.
-	name  string
-	log   *slog.Logger
-	conns chan net.Conn
-	errs  chan error
-	done  chan struct{}
-	once  sync.Once
-	// live counts the connections and the deliveries.
-	live atomic.Int64
+	name string
+	// serves says whether the server serves a rest below its name.
+	serves func(rest string) bool
+	log    *slog.Logger
+	conns  chan net.Conn
+	errs   chan error
+	done   chan struct{}
+	once   sync.Once
+	// live counts the connections of callers and their deliveries, and speakers
+	// those of the Linker's own export.
+	live, speakers atomic.Int64
 
 	mu      sync.Mutex
 	pending map[*net.UnixConn]bool
 	closed  bool
 }
 
-func newDeliveries(ln *net.UnixListener, name string, log *slog.Logger) *deliveries {
-	l := &deliveries{ln: ln, name: name, log: log, conns: make(chan net.Conn), errs: make(chan error), done: make(chan struct{}), pending: map[*net.UnixConn]bool{}}
+func newDeliveries(ln *net.UnixListener, name string, serves func(string) bool, log *slog.Logger) *deliveries {
+	l := &deliveries{ln: ln, name: name, serves: serves, log: log, conns: make(chan net.Conn), errs: make(chan error), done: make(chan struct{}), pending: map[*net.UnixConn]bool{}}
 	go l.run()
 	return l
 }
@@ -282,17 +290,13 @@ func (l *deliveries) take(d *net.UnixConn) {
 		l.mu.Unlock()
 	}()
 
-	over := l.live.Add(1) > maxConns
-	release := sync.OnceFunc(func() { l.live.Add(-1) })
-	c, err := l.deliver(d, over)
+	c, err := l.deliver(d)
 	if err != nil {
 		l.log.Warn("a delivery gave no connection", "name", l.name, "error", err)
 	}
 	if c == nil {
-		release()
 		return
 	}
-	c.release = release
 	select {
 	case l.conns <- c:
 	case <-l.done:
@@ -303,7 +307,7 @@ func (l *deliveries) take(d *net.UnixConn) {
 // deliver takes the steps of a delivery up to SWITCHED. It returns no
 // connection, and has closed the client's, for a delivery that it refuses or
 // that is void.
-func (l *deliveries) deliver(d *net.UnixConn, over bool) (*delivered, error) {
+func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 	if err := d.SetDeadline(time.Now().Add(deliveryTimeout)); err != nil {
 		return nil, err
 	}
@@ -311,14 +315,25 @@ func (l *deliveries) deliver(d *net.UnixConn, over bool) (*delivered, error) {
 	if err != nil {
 		return nil, err
 	}
+	places, bound := &l.live, maxConns
+	if record.Speaker {
+		places, bound = &l.speakers, maxSpeakerConns
+	}
+	over := places.Add(1) > bound
+	release := sync.OnceFunc(func() { places.Add(-1) })
+	defer func() {
+		if c == nil {
+			release()
+		}
+	}()
 	var refusal *Error
 	switch {
 	case record.Name != l.name:
 		refusal = &Error{NotFound, fmt.Sprintf("the server has no name %q", record.Name)}
-	case record.Rest != "":
-		refusal = &Error{NotFound, "the server serves nothing below its name"}
+	case record.Rest != "" && !l.serves(record.Rest):
+		refusal = &Error{NotFound, "the server serves nothing at the rest of the ask"}
 	case over:
-		refusal = &Error{Unavailable, fmt.Sprintf("the server holds %d connections, the most that it takes", maxConns)}
+		refusal = &Error{Unavailable, fmt.Sprintf("the server holds %d connections, the most that it takes", bound)}
 	}
 	if refusal != nil {
 		client.Close()
@@ -346,7 +361,7 @@ func (l *deliveries) deliver(d *net.UnixConn, over bool) (*delivered, error) {
 		}
 		return nil, fmt.Errorf("the type %d came in place of SWITCHED", b[0])
 	}
-	return &delivered{Conn: client, record: record, early: early}, nil
+	return &delivered{Conn: client, record: record, early: early, release: release}, nil
 }
 
 // delivered is a client's connection, with what CONNECT stated of it. A read
@@ -377,9 +392,10 @@ func (c *delivered) Close() error {
 func (c *delivered) CloseWrite() error { return c.Conn.(*net.UnixConn).CloseWrite() }
 
 // serveDelivered makes srv serve the connections of deliveries of name: HTTP/2
-// by prior knowledge and HTTP/1.1, where the path names the endpoint alone and
-// the caller is the one of CONNECT. With spans, each call sends one.
-func serveDelivered(srv *http.Server, name string, spans *SpanSender) {
+// by prior knowledge and HTTP/1.1, where the path names the endpoint after the
+// rest of CONNECT, and the caller is the one of CONNECT. With spans, each call
+// sends one.
+func serveDelivered(srv *http.Server, name string, spans *spanSender) {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
@@ -417,7 +433,7 @@ func serveDelivered(srv *http.Server, name string, spans *SpanSender) {
 		if _, ok := ParseTraceParent(r.Header.Values(TraceHeader)); !ok {
 			r.Header.Set(TraceHeader, c.Trace.String())
 		}
-		prefix := "/" + name
+		prefix := "/" + name + c.Rest
 		switch {
 		case r.URL.Path == "/":
 			r.URL.Path, r.URL.RawPath = prefix, ""
@@ -439,13 +455,18 @@ func listenServed(path, name string, mode os.FileMode, srv *http.Server) (net.Li
 	if err != nil {
 		return nil, nil, err
 	}
-	var spans *SpanSender
+	var spans *spanSender
 	end := func() {}
 	// A program with no realm, such as a unit of the host, sends no span.
 	if _, err := os.Stat(realmSocket); err == nil {
-		spans = newConnectSender(realmSocket, slog.Default())
+		spans = newSpanSender(realmSocket, slog.Default())
 		end = spans.Close
 	}
+	// A handler that is not of Handler judges each path itself.
+	serves := func(string) bool { return true }
+	if h, ok := srv.Handler.(*handler); ok {
+		serves = func(rest string) bool { return h.serves("/" + name + rest) }
+	}
 	serveDelivered(srv, name, spans)
-	return newDeliveries(ln.(*net.UnixListener), name, slog.Default()), end, nil
+	return newDeliveries(ln.(*net.UnixListener), name, serves, slog.Default()), end, nil
 }

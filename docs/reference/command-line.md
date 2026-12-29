@@ -24,15 +24,16 @@ SERVICE          PROTOCOL                      ENDPOINTS
 /sys/version     sealab.olix0r.net/version/v1  Get
 /sys/volume      sealab.olix0r.net/volume/v1   New, List, Show, Remove
 
-$ sealab realm new daftpunk --bind /model/anthropic=/main.anthropic --bind /sys/task \
-    --image base --image agent
+$ sealab realm new daftpunk --bind /model/anthropic=/main.anthropic --bind /sys/service \
+    --bind /sys/task --image base --image agent
 realm   daftpunk
 id      8azi3trx
 limits  memory 2G, processes 512, cpus -, live -
 
-SERVICE           PROTOCOL                   SOURCE
-/model/anthropic  anthropic.com/messages/v1  /main.anthropic
-/sys/task         sealab.olix0r.net/task/v1  /sys/task
+SERVICE           PROTOCOL                      SOURCE
+/model/anthropic  anthropic.com/messages/v1     /main.anthropic
+/sys/service      sealab.olix0r.net/service/v1  /sys/service
+/sys/task         sealab.olix0r.net/task/v1     /sys/task
 
 IMAGE  SOURCE
 agent  localhost/sealab-agent:dev
@@ -54,7 +55,7 @@ $ sealab task wait --realm daftpunk agent
 task 6f9yphxl exited, exit 0
 
 $ sealab task output --realm daftpunk agent
-This realm holds /model/anthropic and /sys/task.
+This realm holds /model/anthropic, /sys/service and /sys/task.
 
 $ sealab realm remove daftpunk
 realm daftpunk removed
@@ -95,7 +96,7 @@ echo '{"realm":"daftpunk"}' | bin/sealab service call /sys/realm/Show -
 An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
 `SERVICE` is a path with `/` between its parts, which starts with `/`, such as `/sys/task` or `/anthropic`, or a name, which is the path of that one part.
 The last part of `/sys/task/List` is the endpoint.
-`describe` takes a path for the service whole when `GET` of the path gives a description or a set, or when its parent is no service.
+`describe` takes a path for the service whole when the path has a description or is a set, or when its parent is no service.
 `call` reads the service's description first, to learn the endpoint's input.
 When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member, a missing required member, or a member whose value has the wrong type, and prints the command's usage in text mode.
 `sealab service describe SERVICE/ENDPOINT` gives the endpoint's input.
@@ -108,7 +109,7 @@ A name that leads to a name that the root binds is called as one that leads to a
 A call with `--realm` of `/sys/realm`, `/sys/task` or `/sys/volume` is refused: each answers about its caller.
 Call `/sys/realm`, `/sys/task` and `/sys/volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
 
-The programs of sealab call a service of the system by its path, such as `/sys/task`, when `GET` of the path gives the protocol of the service, and by its name of before, such as `sealab.task`, when it gives another protocol or `not_found` (`docs/realm-contract.md`, "Requests").
+The programs of sealab call a service of the system by its path, such as `/sys/task`, when the description of the path gives the protocol of the service, and by its name of before, such as `sealab.task`, when it gives another protocol or `not_found` (`docs/realm-contract.md`, "Requests").
 `service describe` of a path that is a set prints each entry directly below it, with its protocol, or `a set`.
 
 An endpoint without schemas carries another format, which its description names.

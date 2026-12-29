@@ -348,7 +348,7 @@ The view shows the first 256 members of a set, and says how many it leaves out.
 The view asks for the set of a member only when a person opens it.
 A name, a protocol and an error of a set are the text of a server, and have the bounds of the text that a sender brought.
 The protocol of a name is the one that `Show` of the realm gives.
-When `Show` gives none, the view reads `GET` of a path of its own socket that leads to the server.
+When `Show` gives none, the view reads the description of a path of its own socket that leads to the server.
 A name that no such path leads to shows `-` and says why: the host reads a local name only through a path that leads to it.
 In a read of the holders that is not whole, it says in place of this that the read stopped at its bound.
 "Who holds a server" says how the view finds the realms of `held by`.
@@ -408,7 +408,7 @@ At a task's socket it needs `--realm`, and without it is a misuse.
 The upper part has the name, the protocol, the realm and the source, and the endpoints of the description or, for a name that answers with a set, the set.
 The source of a name that a daemon serves is `daemon NAME`, of a name that a task serves `task ID`, of an inward name `./REALM/.../NAME2`, and of a name from a realm above or from the root `/REALM/.../NAME2`; a name that leads to a service of the host has that service for its source.
 At the path `/`, the view shows no realm and no source.
-The endpoints are those that `GET /SERVICE` gives for the name of the host that the name leads to; any other name that a daemon or a task serves or that leads inward has none, and shows `-`.
+The endpoints are those of the description of the host's service that the name leads to; any other name that a daemon or a task serves or that leads inward has none, and shows `-`.
 A name that answers with a set has the section `set` in place of the endpoints, and it opens as a set of the line `serves` does.
 The view reads the set by the name of the host that the name leads to, and else by a path of its own socket that leads to the server.
 Below it, the section `held by` has a line for each path of a realm that leads to the server, with the realm, `/` for the root, and the path.
@@ -420,7 +420,7 @@ The lower part is one line for each call into the name from the path of the real
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
 The view reads by `Calls` the calls that a server states with a span of its own, with the lists, each 2 seconds (see `telemetry.md`, "The read service").
-The Linker's span of a connection ends at the answer to the ask, so `Calls` holds the calls that start before that end, and the calls of the connections that a store holds from the Linker of v0.1.0-rc.4 (see `telemetry.md`, "The store").
+The Linker's span of a connection ends at the answer to the ask and the connection lives on, so `Calls` holds each call that starts at or after the start of that span, while the store holds the record of the connection (see `telemetry.md`, "The store").
 It also reads the calls that the Linker states: those of `/sys/task/Spawn`, and those that a store holds from an earlier Linker, which relayed each call.
 They are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
 The status and the bytes of a call that a server states are the server's word: the status is what the server says that it answered.
@@ -494,7 +494,7 @@ team/work     repair             1m11s error |                           █    
 
 The view is the tree of the spans of one trace, which `Trace` of the read service gives, across tasks.
 A line has the realm of a task, the name, indented by its place on the screen, the duration, a mark for an error, the bar, and `+N`.
-A call of `/sys/task/Run` or `/sys/task/Spawn` of the speaker `system` that started one task, and has one child, which is the span of that task's life, and no error of its own, shows on no line, and the task stands in its place.
+An ask of `/sys/task/Run` or a call of `/sys/task/Spawn`, of the speaker `system`, that started one task, and has one child, which is the span of that task's life, and no error of its own, shows on no line, and the task stands in its place.
 `+N` does not count it.
 A call that started two tasks, and a call with an error, show their own lines.
 `--span` with the id of such a call selects the line of its task.
@@ -556,7 +556,7 @@ Its parent is the span of the parent's id in its own path, the span of its own s
 A span that is its own parent, and spans that name each other in a ring, have no parent at the break: the span that came first stands at the left edge, and each span shows once.
 A span whose parent the trace does not hold stands below the open or ended span of the life of its own task, when the trace holds it, and else at the left edge.
 A tool arrives before the turn that holds it, because a span is sent when it ends: it moves below its turn when the turn comes, and the selection stays on the line that shows it: its own line, or the line of the chain or of the repeats that it is one of, and else the lines above it unfold and the repeats that hold it open until it has a line of its own.
-In the same way, a task that a call of `Run` started stands at the left edge until that call ends, and then below the task that made the call.
+In the same way, a task that an ask of `Run` started stands at the left edge until the Linker's span of the ask comes, soon after the start, and then below the task that asked.
 Children are in the order of their starts.
 The view builds the lines of what is open alone: a span that comes below a closed line or a closed group changes the count and the times of that line and no other line, and a key never waits for the tree of the whole trace.
 The selection stays on the line of its span, or on the line of the repeats or of the chain that holds it, while spans arrive.

@@ -172,6 +172,8 @@ func TestAConnectionAboveTheBoundIsRefused(t *testing.T) {
 	socket, _ := serveConnect(t, service.Handler(messages()))
 	d := servicetest.Delivery{Caller: "/a", Name: "messages"}
 	first := servicetest.Delivered(t, socket, d)
+	// The Linker's own export has places that no caller takes.
+	servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages", Speaker: true})
 	_, server := servicetest.Pair(t)
 	if code, _ := refusal(t, servicetest.Reply(t, servicetest.Send(t, socket, d.Message(), server))); code != "unavailable" {
 		t.Errorf("above the bound: %s", code)

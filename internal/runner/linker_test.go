@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -43,9 +43,9 @@ const (
 // replace an error of realm show with its own, and find discards the errors
 // of the directories that it cannot read. It ends with status 7.
 const script = `sock=/run/sealab/sealab.sock
-names=$(sealab realm show --json 2>&1 | jq -c '[.services[].name]' 2>&1)
-called=$(curl -sS --unix-socket $sock -d '{}' http://sealab/$HELD/Call 2>&1)
-refused=$(curl -sS --unix-socket $sock -d '{}' -w ' %{http_code}' http://sealab/$UNHELD/Call 2>&1)
+names=$(sealab realm show --json 2>&1 | jq -c '[.services[].service]' 2>&1)
+called=$(sealab service call "/$HELD/Call" '{}' 2>&1)
+refused=$(sealab service call "/$UNHELD/Call" '{}' 2>&1)
 made=$(sealab realm new below --bind sealab.task --image base 2>&1) || made="failed: $made"
 child=$(sealab task run --detach --realm below base -- sh -c 'echo child line' 2>/tmp/run) || child="failed: $(cat /tmp/run)"
 waited=$(sealab task wait --json --for 60s "$child" 2>&1)
@@ -136,7 +136,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		ID string `json:"id"`
 	}
 	root.call(t, "a. Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"base":%q}}`, baseImage), &struct{}{})
-	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["sealab.realm","sealab.task",%q],"images":{"base":"base"}}`, heldService), &made)
+	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["sealab.realm","sealab.task","/sys/service",%q],"images":{"base":"base"}}`, heldService), &made)
 	run, err := json.Marshal(map[string]any{
 		"realm": "once",
 		"image": "base",
@@ -177,16 +177,13 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 
 	// b. What the task saw inside its container.
 	var names []string
-	if err := json.Unmarshal([]byte(saw.Names), &names); err != nil || !slices.Equal(names, []string{"/" + heldService, "/sys/realm", "/sys/task"}) {
-		t.Errorf("b. realm show inside the task gives the names %s, and not exactly the realm's three", saw.Names)
+	if err := json.Unmarshal([]byte(saw.Names), &names); err != nil || !slices.Equal(names, []string{"/" + heldService, "/sys/realm", "/sys/service", "/sys/task"}) {
+		t.Errorf("b. realm show inside the task gives the names %s, and not exactly the realm's four", saw.Names)
 	}
 	if !strings.Contains(saw.Called, held.token) {
 		t.Errorf("b. the call of %s from the task gives %q, without the stand-in's answer", heldService, saw.Called)
 	}
-	var refusal struct {
-		Code string `json:"code"`
-	}
-	if body, ok := strings.CutSuffix(saw.Refused, " 404"); !ok || json.Unmarshal([]byte(body), &refusal) != nil || refusal.Code != "not_found" {
+	if !strings.Contains(saw.Refused, "not_found: ") {
 		t.Errorf("b. the call of %s, which the realm does not hold, gives %q, and not not_found", unheldService, saw.Refused)
 	}
 	if strings.HasPrefix(saw.Made, "failed") || strings.HasPrefix(saw.Child, "failed") || saw.Child == "" {
@@ -334,8 +331,10 @@ func serve(t *testing.T, what string, run func(context.Context) error, socket st
 	}
 }
 
-// standIn is a service of the host that serves on its socket in the
-// directory of the host's services. A GET of /NAME gets its description, and
+// standIn is a service of the host that takes deliveries on its socket in the
+// directory of the host's services. The server of deliveries gives it each
+// request with the path /NAME/ENDPOINT, or /NAME for a GET of "/", and with the
+// caller of CONNECT in Sealab-Realm. A GET of /NAME gets its description, and
 // it records nothing of that. Every other request, of any method and any
 // path, is recorded with its path and the values of its Sealab-Realm header,
 // and gets the stand-in's token as JSON.
@@ -374,7 +373,7 @@ func newStandIn(t *testing.T, services, name string) *standIn {
 	}
 	socket := filepath.Join(services, name, host.SocketName)
 	serve(t, "the stand-in "+name, func(ctx context.Context) error {
-		return service.ServeUnix(ctx, socket, &http.Server{Handler: handler})
+		return service.ServeAt(ctx, socket, name, &http.Server{Handler: handler})
 	}, socket)
 	return s
 }
@@ -386,17 +385,13 @@ func (s *standIn) posts() []standInCall {
 	return slices.Clone(s.calls)
 }
 
-// client calls a realm's socket.
+// client calls the services of a realm's socket by their paths: it asks for the
+// name, and calls the endpoint on that connection.
 type client struct{ http *http.Client }
 
 func newClient(socket string) *client {
 	return &client{http: &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-			},
-			DisableKeepAlives: true,
-		},
+		Transport: connectclient.New(socket, ""),
 		// A Wait holds the call for up to 60 seconds.
 		Timeout: 90 * time.Second,
 	}}

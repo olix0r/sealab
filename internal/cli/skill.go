@@ -75,13 +75,13 @@ When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm.
 A task has the network that it names, else its realm's tethers, else none. Only a device other than /dev/kvm makes its root writable.
 With tethers it reaches what `+"`sealab realm show`"+` lists under TETHER, and each other address or name is refused: `+"`sealab task output --tether TASK`"+` lists them.
 A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.
-/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's limit.
+/tmp, /var/tmp and /dev/shm are memory, within your realm's limit.
 No person reads your questions: decide, act, and end with your answer.
 
 Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, networks, devices, and each service that it holds, with any protocol.
-`+"`sealab service list`"+` gives each service's endpoints.
+`+"`sealab service list`"+` gives each service's endpoints. Both need `+"`/sys/service`"+`.
 A protocol is for discovery: it grants nothing.
-This table needs services that your realm may not hold: `+"`/sys/task`"+` for tasks, `+"`/sys/realm`"+` for realms, `+"`/sys/volume`"+` for volumes.
+The table needs services that your realm can lack: `+"`/sys/task`"+` for tasks, `+"`/sys/realm`"+` for realms, `+"`/sys/volume`"+` for volumes.
 
 | To | Run |
 |---|---|
@@ -90,7 +90,7 @@ This table needs services that your realm may not hold: `+"`/sys/task`"+` for ta
 | send text to an agent that runs | `+"`sealab skill agent`"+` |
 | read the result alone | `+"`sealab task output helper 2>/dev/null`"+` |
 | stop | `+"`sealab task stop helper`"+` |
-| make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind /sys/task --volume src:src --workdir /vol/src --image base`"+` |
+| make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind /sys/service --bind /sys/task --volume src:src --workdir /vol/src --image base`"+` |
 | make a volume to lend below | `+"`sealab volume new data`"+` |
 | call an endpoint with an input schema | `+"`sealab service describe SERVICE`"+`, then `+"`sealab service describe SERVICE/ENDPOINT`"+`, then `+"`sealab service call SERVICE/ENDPOINT KEY=VALUE`"+` |
 | clone a git remote, in an image for the work | `+"`git clone %[2]s::NAME DIR`"+` |
@@ -98,7 +98,7 @@ This table needs services that your realm may not hold: `+"`/sys/task`"+` for ta
 A whole body ('{...}', @FILE, -) replaces KEY=VALUE; an endpoint with no schemas takes only it.
 In Python: `+"`sealab.call(SERVICE, ENDPOINT, BODY)`"+`.
 
-- `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
+- `+"`sealab task run`"+` ends the task with your call. For a task longer than your tool call, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
 - An agent's realm needs its model at /model/KIND or /KIND: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
 
 Read more: %[5]s
@@ -212,11 +212,11 @@ A realm below gets none of your environment: give it --env. Bound it with --proc
 - Start the worker: ` + "`sealab task run --realm work --detach --label worker agent -- claude 'the task of the worker'`" + `
 - Wait for it, and read its report: ` + "`sealab task wait --output --realm work --for 5m worker`" + `
 
-A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service alone, so it runs no task.
+A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service and ` + "`/sys/service`" + ` alone, so it runs no task.
 A Codex reviewer runs codex with CODEX_MODEL, and its realm binds /model/openai.
 
 - Make the directory: ` + "`mkdir /vol/traces/review`" + `
-- Make the realm of a reviewer: ` + "`sealab realm new review --bind /model/anthropic --volume src:src --volume traces/review:traces --image agent --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
+- Make the realm of a reviewer: ` + "`sealab realm new review --bind /model/anthropic --bind /sys/service --volume src:src --volume traces/review:traces --image agent --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
 - Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer agent -- claude 'the task of the reviewer'`" + `
 
 A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
@@ -294,7 +294,7 @@ An agent's record of its session stays in a volume when its realm or its task se
 This example uses your `+"`traces`"+` volume: for one harness, give its model and its variable only.
 
 - Make the directory: `+"`mkdir /vol/traces/helper`"+`
-- Make a realm that keeps the records: `+"`sealab realm new helper --bind /model/anthropic --bind /model/openai --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`
+- Make a realm that keeps the records: `+"`sealab realm new helper --bind /model/anthropic --bind /model/openai --bind /sys/service --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`
 The realm helper reaches that directory alone, and you have its records at `+"`/vol/traces/helper`"+`.
 
 Claude Code writes each session record below `+"`projects`"+` in its config directory.

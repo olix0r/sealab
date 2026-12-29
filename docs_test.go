@@ -93,3 +93,33 @@ func TestNoBlockRestartsAfterACheckThatItDoesNotHold(t *testing.T) {
 		t.Error("no block has the check")
 	}
 }
+
+// An agent that must say what its realm holds asks /sys/service, so each example
+// of such a question makes a realm that holds it.
+func TestARealmWhoseAgentIsAskedWhatItHoldsHasTheServiceOfThat(t *testing.T) {
+	asked := regexp.MustCompile("task run (?:--detach )?--realm ([a-z-]+) (?:--label [a-z]+ )?agent -- [a-z]+ (?:\\\\\n *)?'(?:What can you reach|List what this realm holds)")
+	files, err := filepath.Glob("docs/reference/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	examples := 0
+	for _, file := range append(files, "README.md", "site/install.md") {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range asked.FindAllStringSubmatchIndex(string(text), -1) {
+			examples++
+			realm := string(text[m[2]:m[3]])
+			// The nearest text before the question that makes the realm: a command
+			// with the lines that it goes on in, or an entry of the module of Nix.
+			made := regexp.MustCompile("realm new "+realm+" (?:[^\\n`\\\\]|\\\\\n)*|realms\\."+realm+" = \\{[^}]*").FindAllString(string(text[:m[0]]), -1)
+			if len(made) == 0 || !strings.Contains(made[len(made)-1], "/sys/service") {
+				t.Errorf("%s: the agent in %s is asked what it holds, and the realm lacks /sys/service: %q", file, realm, made)
+			}
+		}
+	}
+	if examples < 9 {
+		t.Errorf("the documents have %d such examples, want 9 at the least", examples)
+	}
+}

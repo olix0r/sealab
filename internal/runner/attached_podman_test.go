@@ -4,14 +4,13 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/cli"
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -128,26 +127,14 @@ func TestAnAttachedTaskPrintsWhileTheRunnerRestarts(t *testing.T) {
 func TestAnAttachedTaskWhoseCallerLeavesEnds(t *testing.T) {
 	h := newAttachedHost(t)
 	root := newClient(h.socket)
-	// Run takes HTTP/2 by prior knowledge alone.
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-	run := &http.Client{Transport: &http.Transport{
-		Protocols: protocols,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", h.socket)
-		},
-	}}
-	resp, err := run.Post("http://sealab/sealab.task/Run", "application/json", strings.NewReader(
-		`{"realm":"attached","label":"leaves","image":"base","args":["sh","-c","echo ready; sleep 300"]}`+"\n"))
+	run, err := connectclient.New(h.socket, "").Run(context.Background(), "/sys/task/Run",
+		[]byte(`{"realm":"attached","label":"leaves","image":"base","args":["sh","-c","echo ready; sleep 300"]}`+"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("Run answers %d", resp.StatusCode)
-	}
+	defer run.Close()
 	for {
-		kind, payload, err := service.ReadFrame(resp.Body)
+		kind, payload, err := run.Next()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,8 +142,6 @@ func TestAnAttachedTaskWhoseCallerLeavesEnds(t *testing.T) {
 			break
 		}
 	}
-	var shown shownTask
-	root.call(t, "Show", "/sealab.task/Show", `{"task":"leaves","realm":"attached"}`, &shown)
-	resp.Body.Close()
-	root.waitEnd(t, "Wait", shown.ID)
+	run.Close()
+	root.waitEnd(t, "Wait", run.ID)
 }

@@ -219,7 +219,7 @@ func (m *Realm) serveSet(w http.ResponseWriter, r *http.Request, s lister, key s
 		service.WriteError(w, service.Errorf(service.Unavailable, "the realm is answering other requests for descriptions"))
 		return
 	}
-	defer m.free(&fetches)
+	defer m.freeAnswered(r.Context(), &fetches)
 	entries := []setEntry{}
 	var servers []string
 	var at []int

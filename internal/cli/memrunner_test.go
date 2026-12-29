@@ -895,6 +895,10 @@ func (h *testHost) serve(t *testing.T, name, protocol string) func() {
 		`"outputSchema":{"type":"object"},"examples":[{"input":{"text":"hi"},"output":{"from":"` + name + `"}}]}]}`
 	return serveFor(t, filepath.Join(h.services, name, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path != "/"+name {
+			service.WriteError(w, service.Errorf(service.NotFound, "no such path"))
+			return
+		}
 		if r.Method == http.MethodGet {
 			io.WriteString(w, desc)
 			return

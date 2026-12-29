@@ -20,8 +20,9 @@ import (
 	"time"
 )
 
-// telemetryStub is a telemetry service at a realm socket. It keeps each body
-// that it gets, and answers the statuses in order, and 200 after them.
+// telemetryStub is a Linker at a realm socket that switches each ask for
+// /telemetry/write, and the telemetry service on that connection. It keeps each
+// body that it gets, and answers the statuses in order, and 200 after them.
 type telemetryStub struct {
 	socket   string
 	mu       sync.Mutex
@@ -53,9 +54,29 @@ func newTelemetryStub(t *testing.T, statuses ...int) *telemetryStub {
 		}
 		w.WriteHeader(status)
 	})}
-	go srv.Serve(ln)
+	go srv.Serve(askedListener{ln})
 	t.Cleanup(func() { srv.Close() })
 	return s
+}
+
+// askedListener gives each connection of a realm socket after the ask for
+// /telemetry/write on it, and refuses any other request.
+type askedListener struct{ net.Listener }
+
+func (l askedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	br := bufio.NewReader(c)
+	r, err := http.ReadRequest(br)
+	if err != nil || r.URL.Path != "/telemetry/write" || r.Header.Get("Upgrade") != upgrade {
+		// The server reads the end of the connection.
+		c.Close()
+		return c, nil
+	}
+	io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: "+upgrade+"\r\nSealab-Wire: h2c\r\n\r\n")
+	return &switched{Conn: c, r: br}, nil
 }
 
 func (s *telemetryStub) got() []string {
@@ -97,7 +118,7 @@ func sentSpans(t *testing.T, bodies []string) []string {
 		var export struct {
 			ResourceSpans []struct{ ScopeSpans []struct{ Spans []sentSpan } }
 		}
-		if err := json.Unmarshal([]byte(body), &export); err != nil || path != "/telemetry/write/Traces" {
+		if err := json.Unmarshal([]byte(body), &export); err != nil || path != "/Traces" {
 			t.Fatalf("the export to %s is %s: %v", path, body, err)
 		}
 		sp := export.ResourceSpans[0].ScopeSpans[0].Spans[0]
@@ -153,7 +174,7 @@ var testConnection = TraceParent{TraceID: strings.Repeat("a", 32), SpanID: strin
 // description send none.
 func TestEachCallWithAConnectionSendsASpan(t *testing.T) {
 	stub := newTelemetryStub(t)
-	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
 	stream := func(status int, cut bool) Call {
 		return Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			FactsOf(r.Context()).Add("answer", "stream")
@@ -221,14 +242,14 @@ func TestEachCallWithAConnectionSendsASpan(t *testing.T) {
 func TestASpanThatFailsIsSentAgain(t *testing.T) {
 	stub := newTelemetryStub(t, http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusOK, http.StatusBadRequest)
 	var log bytes.Buffer
-	spans := NewSpanSender(stub.socket, slog.New(slog.NewTextHandler(&log, nil)))
+	spans := newSpanSender(stub.socket, slog.New(slog.NewTextHandler(&log, nil)))
 	spans.send([]byte("one"))
 	spans.send([]byte("two"))
 	within(t, "fourth try", func() bool { return len(stub.got()) >= 4 })
 	spans.Close()
 	var got []string
 	for _, b := range stub.got() {
-		got = append(got, strings.TrimPrefix(b, "/telemetry/write/Traces "))
+		got = append(got, strings.TrimPrefix(b, "/Traces "))
 	}
 	if want := []string{"one", "one", "one", "two"}; !slices.Equal(got, want) {
 		t.Errorf("the service got %q, want %q", got, want)
@@ -245,7 +266,7 @@ func TestTheSpansThatWaitHaveABound(t *testing.T) {
 	stub.hold = make(chan struct{})
 	t.Cleanup(func() { close(stub.hold) })
 	var log bytes.Buffer
-	spans := NewSpanSender(stub.socket, slog.New(slog.NewTextHandler(&log, nil)))
+	spans := newSpanSender(stub.socket, slog.New(slog.NewTextHandler(&log, nil)))
 	spans.send([]byte("first"))
 	within(t, "first try", func() bool { return len(stub.got()) == 1 })
 	for range spanQueue + 3 {
@@ -265,7 +286,7 @@ func TestTheSpansThatWaitHaveABound(t *testing.T) {
 func TestAStopSendsTheSpansThatWait(t *testing.T) {
 	stub := newTelemetryStub(t)
 	stub.hold = make(chan struct{})
-	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
 	spans.send([]byte("first"))
 	within(t, "first try", func() bool { return len(stub.got()) == 1 })
 	// So many that a sender that only picks between a span and the stop does
@@ -290,7 +311,7 @@ func TestAStopSendsTheSpansThatWait(t *testing.T) {
 // The span of a call states the status of the answer and the bytes of both bodies. For a body with a stated length that the handler leaves, it states that length. An answer that was cut before its status states none.
 func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 	stub := newTelemetryStub(t)
-	spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
 	h := Handler(Service{Name: "model", Description: "d", Endpoints: []Endpoint{
 		{Name: "Ask", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })},
 		{Name: "Lost", Description: "d", Call: Typed(func(context.Context, struct{}) (struct{}, error) {
@@ -378,25 +399,4 @@ func statedAnswers(t *testing.T, bodies []string) []string {
 		got = append(got, strings.Join([]string{sp.Name, cmp.Or(of["http.response.status_code"], "-"), of["http.request.body.size"], of["http.response.body.size"]}, " "))
 	}
 	return got
-}
-
-// A sender reaches the telemetry service when the realm socket answers for the
-// name, whatever the answer, unless it is not_found.
-func TestReachesSaysWhetherTheRealmHoldsTheTelemetryService(t *testing.T) {
-	for status, want := range map[int]bool{http.StatusOK: true, http.StatusServiceUnavailable: true, http.StatusNotFound: false} {
-		stub := newTelemetryStub(t, status)
-		spans := NewSpanSender(stub.socket, slog.New(slog.DiscardHandler))
-		if got := spans.Reaches(); got != want {
-			t.Errorf("Reaches is %v for a realm that answers %d, want %v", got, status, want)
-		}
-		spans.Close()
-		if got := stub.got(); !slices.Equal(got, []string{"/telemetry/write "}) {
-			t.Errorf("the realm was asked %q", got)
-		}
-	}
-	spans := NewSpanSender(filepath.Join(shortDir(t), "none.sock"), slog.New(slog.DiscardHandler))
-	defer spans.Close()
-	if spans.Reaches() {
-		t.Error("Reaches is true with no realm socket")
-	}
 }

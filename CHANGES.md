@@ -20,6 +20,8 @@ The Linker logs a line `connection` for each ask, and the server records each ca
 A server of the host is in no realm and sends no span, so the views and `Usage` count no tokens of a model that a unit of the host serves.
 The telemetry service keeps the records of 65,536 connections, and a call on a connection whose record has gone counts for no caller.
 The server bounds its connections, and the Linker bounds no calls into one served name.
+A server of the package `service` ends a connection on which no call runs for 2 minutes, and a client then asks again.
+The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and refuses one more with `unavailable`.
 `/sys/service` lists and describes what a realm holds, and a realm holds it only when its maker binds it.
 
 ### Do
@@ -27,7 +29,7 @@ The server bounds its connections, and the Linker bounds no calls into one serve
 1. Install the Linker, the Runner, `sealab-tether` and the telemetry service of this version together, with `sealab host install`, and restart them.
    The command refuses while a task of `sealab task run` of an earlier version runs.
 2. Build again, against this version, each image that holds `sealab` or the module `sealab` for Python, and each server that sealab does not ship.
-3. Bind `/sys/service` in each realm whose tasks list what they hold, such as with `sealab service list`, `sealab realm show` or `sealab realm apply`: `sealab realm bind REALM --bind /sys/service`.
+3. Bind `/sys/service` in the realm `sealab` of the work environment, and in each realm whose tasks list what they hold, such as with `sealab service list`, `sealab realm show` or `sealab realm apply`: `sealab realm bind REALM --bind /sys/service`.
 4. Stop each task and daemon, and start it again.
 5. Where a bridge joins two hosts, update both: put `--serve` in the place of `--listen`, and bind each service in the lending realm without the name of the peer in front: `--bind /cider=/system/cider`, where it was `--bind /apple/cider=/system/cider` for a peer that calls it `apple`.
 
@@ -36,7 +38,7 @@ Until then, an earlier client gets `invalid_argument` for each request on `seala
 ### Stop using
 
 `GET /` and the paths `/NAME/ENDPOINT` on `sealab.sock`, `GET /@REALM:PATH` of the host, the headers `Sealab-Realm`, `Sealab-Attach` and `Sealab-Duplex`, the trailer `Sealab-Facts`, the variables `SEALAB_TETHER_CALLER` and `SEALAB_TETHER_LINKER`, and the flag `--listen` of `sealab-bridge`.
-In package `service`, `Switching`, `Switch`, `Service.Attach`, `FactsTrailer`, `ReadFacts` and `SendFacts`.
+In package `service`, `Switching`, `Switch`, `Service.Attach`, `FactsTrailer`, `ReadFacts`, `SendFacts`, `SpanSender` and `NewSpanSender`.
 
 ### Going back
 

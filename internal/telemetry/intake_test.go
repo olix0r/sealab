@@ -1,0 +1,128 @@
+//go:build cgo
+
+package telemetry
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
+)
+
+// serveIntake serves the service of f on a socket of deliveries, and returns a client
+// for each caller. A client's calls share one connection of HTTP/2.
+func serveIntake(t *testing.T, f *fixture) func(caller string, speaker bool) *http.Client {
+	t.Helper()
+	socket, _ := sockets(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.ServeAt(ctx, socket, svcName, service.NewServer(service.Handler(f.s.Services()...)))
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	return func(caller string, speaker bool) *http.Client {
+		return servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: caller, Name: svcName, Speaker: speaker}))
+	}
+}
+
+// stall begins n exports that never end their bodies, and returns when
+// the service holds them.
+func stall(t *testing.T, f *fixture, c *http.Client, n int) {
+	t.Helper()
+	held := func() int {
+		f.s.intake.mu.Lock()
+		defer f.s.intake.mu.Unlock()
+		return f.s.intake.all
+	}
+	// The first call makes the connection, which the others share.
+	post(t, c)
+	want := held() + n
+	for range n {
+		r, w := io.Pipe()
+		t.Cleanup(func() { w.Close() })
+		go func() {
+			resp, err := c.Post("http://sealab/Traces", "application/json", r)
+			if err == nil {
+				resp.Body.Close()
+			}
+		}()
+	}
+	for end := time.Now().Add(2 * time.Second); held() != want; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the service holds %d exports, want %d", held(), want)
+		}
+	}
+}
+
+// post sends one whole export and returns the status.
+func post(t *testing.T, c *http.Client) int {
+	t.Helper()
+	resp, err := c.Post("http://sealab/Traces", "application/json", strings.NewReader(`{"resourceSpans":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// The intake holds a bounded count of exports for each path, and refuses one more
+// before it reads the body. Another path still sends.
+func TestTheExportsOfOnePathHaveABound(t *testing.T) {
+	f := newFixture(t, nil)
+	client := serveIntake(t, f)
+	stall(t, f, client("/ab/t1", false), maxPathExports)
+	// The body never ends, so only a refusal before the read of it answers.
+	r, w := io.Pipe()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", "http://sealab/Traces", r)
+	req.Header.Set("Content-Type", "application/json")
+	// A second connection of the path counts with the first.
+	resp, err := client("/ab/t1", false).Do(req)
+	if err != nil {
+		t.Fatalf("an export above the bound of its path gets no answer: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("an export above the bound of its path gets %d, want 503", resp.StatusCode)
+	}
+	if status := post(t, client("/ab/t2", false)); status != http.StatusOK {
+		t.Errorf("an export of another path gets %d, want 200", status)
+	}
+}
+
+// The exports of all paths have a bound too, and the system's own have places that
+// no task takes.
+func TestTheExportsOfAllPathsHaveABound(t *testing.T) {
+	f := newFixture(t, nil)
+	client := serveIntake(t, f)
+	for i := range maxExports / maxPathExports {
+		stall(t, f, client("/ab/t"+string(rune('a'+i)), false), maxPathExports)
+	}
+	if status := post(t, client("/cd/t1", false)); status != http.StatusServiceUnavailable {
+		t.Errorf("an export above the bound of the service gets %d, want 503", status)
+	}
+	if status := post(t, client("/cd/t1", true)); status != http.StatusOK {
+		t.Errorf("an export of the system gets %d, want 200", status)
+	}
+}
+
+// A body that does not come in time gives its place back.
+func TestABodyThatStallsHasABoundOfTime(t *testing.T) {
+	f := newFixture(t, nil)
+	f.s.bodyTimeout = 200 * time.Millisecond
+	client := serveIntake(t, f)
+	c := client("/ab/t1", false)
+	stall(t, f, c, maxPathExports)
+	for end := time.Now().Add(2 * time.Second); post(t, c) != http.StatusOK; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the exports that stall keep their places")
+		}
+	}
+}

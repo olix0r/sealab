@@ -527,7 +527,7 @@ const maxBody = 1 << 20
 // docs/realm-contract.md, "What a service does", requires. A call's endpoint
 // reads the path with Scope.
 //
-// An endpoint that Stream or Switching makes is matched the same way, and its handler runs
+// An endpoint that Stream makes is matched the same way, and its handler runs
 // only for a POST of its path, or of a path below it that it takes, in a valid
 // scope.
 //
@@ -558,7 +558,18 @@ func Handler(services ...Service) http.Handler {
 		}
 	}
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// find returns the endpoint of path, and the rest below it when it takes one.
+	find := func(path string) (endpoint, rest string, ok bool) {
+		if above, below, ok := splitRest(path); ok && takesRest[above] {
+			path, rest = above, below
+		}
+		return path, rest, calls[path] != nil || streams[path].stream != nil
+	}
+	serves := func(path string) bool {
+		_, _, ok := find(path)
+		return ok
+	}
+	return &handler{serves: serves, serve: func(w http.ResponseWriter, r *http.Request) {
 		scope, err := scopeOf(r.Header.Values(ScopeHeader))
 		if err != nil {
 			WriteError(w, err)
@@ -580,16 +591,15 @@ func Handler(services ...Service) http.Handler {
 			w.Write(body)
 			return
 		}
-		if endpoint, rest, ok := splitRest(path); ok && takesRest[endpoint] {
-			path = endpoint
-			r = r.WithContext(context.WithValue(r.Context(), restKey{}, rest))
-		}
-		call, ok := calls[path]
-		stream, isStream := streams[path]
-		if !ok && !isStream {
+		path, rest, ok := find(path)
+		if !ok {
 			WriteError(w, Errorf(NotFound, "not found"))
 			return
 		}
+		if rest != "" {
+			r = r.WithContext(context.WithValue(r.Context(), restKey{}, rest))
+		}
+		stream, isStream := streams[path]
 		if r.Method != http.MethodPost {
 			WriteError(w, Errorf(InvalidArgument, "a call is made with POST"))
 			return
@@ -608,7 +618,7 @@ func Handler(services ...Service) http.Handler {
 				serveStream(stream, w, r, scope, facts)
 				return
 			}
-			serveTyped(call, w, r, scope, facts)
+			serveTyped(calls[path], w, r, scope, facts)
 		}
 		if unrecorded[path] {
 			serve(w)
@@ -616,8 +626,18 @@ func Handler(services ...Service) http.Handler {
 		}
 		// The span has the name of the endpoint; its resource names the service.
 		around(w, r, path[strings.LastIndexByte(path, '/')+1:], facts, serve)
-	})
+	}}
 }
+
+// handler is what Handler returns.
+type handler struct {
+	serve http.HandlerFunc
+	// serves says whether path is that of an endpoint, or one below it that it
+	// takes. A server of connect/v1 refuses an ask whose rest leads to none.
+	serves func(path string) bool
+}
+
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.serve(w, r) }
 
 // serveTyped answers a call of an endpoint that Typed makes.
 func serveTyped(call func(context.Context, []byte) (any, error), w http.ResponseWriter, r *http.Request, scope RealmPath, facts *Facts) {
@@ -683,8 +703,8 @@ func serveStream(c Call, w http.ResponseWriter, r *http.Request, scope RealmPath
 
 // streamWriter is the ResponseWriter of an endpoint in another format. It
 // turns a 101 and every 3xx into internal, as docs/realm-contract.md, "What a
-// service does", forbids both, and sends no other 1xx. It flushes and sets the deadline of a write, so that a
-// handler can end a write that blocks. It offers nothing else: neither Hijack
+// service does", forbids both, and sends no other 1xx. It flushes, and sets the
+// deadline of a read and of a write, so that a handler can end one that blocks. It offers nothing else: neither Hijack
 // nor Unwrap, so that http.ResponseController cannot reach the connection.
 type streamWriter struct {
 	w http.ResponseWriter
@@ -751,6 +771,12 @@ func (s *streamWriter) Flush() { s.FlushError() }
 // calls it.
 func (s *streamWriter) SetWriteDeadline(t time.Time) error {
 	return http.NewResponseController(s.w).SetWriteDeadline(t)
+}
+
+// SetReadDeadline sets the deadline of the reads of the body.
+// http.ResponseController.SetReadDeadline calls it.
+func (s *streamWriter) SetReadDeadline(t time.Time) error {
+	return http.NewResponseController(s.w).SetReadDeadline(t)
 }
 
 // FlushError flushes, and returns the error of a part that cannot be sent.

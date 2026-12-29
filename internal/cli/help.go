@@ -532,10 +532,10 @@ Options:
                     Each task binds
                     /run/sealab/serve/NAME.sock, with mode 0666, and takes on
                     it a delivery of connect/v1 for each connection, as the
-                    package service of sealab does. A handler of that package
-                    gets GET /NAME for the description, and reads in
-                    Sealab-Realm the path of the caller, by ids, from the lowest
-                    realm that holds the caller and the daemon.
+                    package service of sealab does. That package answers GET /
+                    with the description, and service.Scope gives a handler the
+                    path of the caller, by ids, from the lowest realm that holds
+                    the caller and the daemon.
                     A NAME is a label: a lower-case letter, then lower-case
                     letters, digits or -, with a letter or a digit last, of at
                     most 63 bytes. The earlier form is still read: parts joined
@@ -1011,10 +1011,11 @@ changes the units that differ, and restarts only what changed: a run with
 nothing to do changes nothing. Before the first change, "sealab linker --check"
 of this version must pass, and "sealab-tether --version" must say that the
 program carries an attached task, as that of this version does. A restart of the
-Linker can end a task of "sealab task run" without --detach, so the command
-refuses to restart the Linker or the Runner while one runs, and names it. When
-the Linker does not answer in time, or a unit does not start, the command puts
-the old units and the tag back, starts the old units and ends with an error.
+Linker can end a task that an earlier version started with "sealab task run"
+without --detach, so the command refuses to restart the Linker or the Runner
+while one runs, and names it. When the Linker does not answer in time, or a unit
+does not start, the command puts the old units and the tag back, starts the old
+units and ends with an error.
 
 Examples:
   sealab host install --dry-run

@@ -55,13 +55,12 @@ The image `localhost/sealab-nonroot:dev` is `quay.io/podman/stable` with `USER 1
 Some tests of `internal/linker` run the real `sealab-tether` with a Linker and real services, and skip without it.
 They take the binary that `SEALAB_TETHER_BIN` names, and else `tether/target/debug/sealab-tether`: build it with `cargo build --locked --manifest-path tether/Cargo.toml`.
 
-Four property tests in `internal/linker` draw sequences from a seed and compare the Linker with a model.
-The head of each file says what it draws: `tree_test.go`, `propnames_test.go`, `propcalls_test.go` and `propserve_test.go`.
+Three property tests in `internal/linker` draw sequences from a seed and compare the Linker with a model.
+The head of each file says what it draws: `tree_test.go`, `propnames_test.go` and `propserve_test.go`.
 A failure prints its seed.
 `SEALAB_TREE_SEQUENCES`, `SEALAB_TREE_FROM` and `SEALAB_TREE_SEED` set the count, the first seed and the one seed of the test of the tree.
 `SEALAB_TREE_NOSHRINK=1` prints its failure with no cut-down.
-`SEALAB_PROP_CASES` and `SEALAB_PROP_SEED` set the count and the one seed of the three others.
-`SEALAB_PROP_FROM` sets the first seed of `propcalls_test.go` alone.
+`SEALAB_PROP_CASES` and `SEALAB_PROP_SEED` set the count and the one seed of the two others.
 Give a long run a timeout of its own, because `go test` stops a test binary after 10 minutes:
 `SEALAB_TREE_SEQUENCES=20000 go test -timeout 60m -run TestTheLinkerAgreesWithTheModelOfTheTree -count=1 ./internal/linker/`.
 
@@ -306,7 +305,7 @@ It holds no `-`, because `src.TRACK` is the name of a volume.
 
 The root holds these already:
 
-- The realm `sealab`, with `/anthropic`, `/antigravity`, `/git`, `/model/anthropic`, `/model/antigravity`, `/sys/realm`, `/sys/task` and `/telemetry/write`.
+- The realm `sealab`, with `/anthropic`, `/antigravity`, `/git`, `/model/anthropic`, `/model/antigravity`, `/sys/realm`, `/sys/service`, `/sys/task` and `/telemetry/write`.
 - In that realm, the tether `/net/crates`, and the volume `trace`.
 
 The command does these, and each step leaves what is there:

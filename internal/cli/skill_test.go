@@ -31,6 +31,21 @@ func wholeGuide() string {
 	return g
 }
 
+// The guide tells each agent to run "sealab realm show" first, so each realm with
+// an image that it makes holds the service that the command asks.
+func TestEachRealmOfTheGuideHoldsWhatRealmShowNeeds(t *testing.T) {
+	n := 0
+	for _, cmd := range regexp.MustCompile("`sealab realm new [^`]*--image [^`]*`").FindAllString(wholeGuide(), -1) {
+		n++
+		if !strings.Contains(cmd, "--bind /sys/service ") {
+			t.Errorf("the guide makes a realm in which realm show fails: %s", cmd)
+		}
+	}
+	if n < 4 {
+		t.Errorf("the guide makes %d realms with an image, want 4 at the least", n)
+	}
+}
+
 // The guide says where a task starts and writes, how to learn what a realm
 // holds, what git reaches, what the harness refuses, and that no person reads
 // a question. It is general: it names no repository and no epoch.
@@ -169,7 +184,7 @@ func TestTheRealmThatTheGuideMakesRunsTheImageThatTheGuideGives(t *testing.T) {
 	h.runner.volumes = []string{"team.src"}
 	h.runner.plan["localhost/base:dev"] = memPlan{exit: exitCode(0)}
 	h.must(t, "realm", "bind", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "base", "--image", "runs")
+	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "/sys/service", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")
 	for _, line := range []string{newCmd[1], runCmd[1]} {
 		code, out, errb := h.in(maker, shellWords(t, strings.TrimPrefix(line, "sealab "))...)

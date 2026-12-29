@@ -77,8 +77,7 @@ func serveDelivery(conn *net.UnixConn, h http.Handler) {
 		d.client.Close()
 		return
 	}
-	ln := &oneConn{conn: make(chan net.Conn, 1), closed: make(chan struct{}), addr: d.client.LocalAddr()}
-	ln.conn <- &earlyConn{d.client, io.MultiReader(strings.NewReader(d.early), d.client)}
+	ln := newOneConn(&earlyConn{d.client, io.MultiReader(strings.NewReader(d.early), d.client)}, d.client.LocalAddr())
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)

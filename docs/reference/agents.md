@@ -3,7 +3,7 @@
 An agent runs in a realm as a task of the agent image, here `localhost/sealab-agent:dev` under the word `agent`, and the task names the harness, here `claude`, with the agent's task as its one argument (see "The agent image"):
 
 ```
-bin/sealab realm new agents --bind /model/anthropic=/main.anthropic --bind /sys/task \
+bin/sealab realm new agents --bind /model/anthropic=/main.anthropic --bind /sys/service --bind /sys/task \
     --image agent --image base
 bin/sealab task run --realm agents agent -- claude \
   'List what this realm holds, and say what you found.'
@@ -57,7 +57,7 @@ The image of an agent that works on sealab is `images/agent` built with `--build
 A try on a host, with a realm that holds `anthropic`:
 
 ```
-bin/sealab realm new try --bind /model/anthropic=/main.anthropic --image agent
+bin/sealab realm new try --bind /model/anthropic=/main.anthropic --bind /sys/service --image agent
 bin/sealab task run --realm try agent -- claude 'List what this realm holds.'
 ```
 

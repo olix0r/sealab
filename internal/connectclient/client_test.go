@@ -200,6 +200,17 @@ func TestARealmWithoutDiscoveryReadsADescriptionFromTheService(t *testing.T) {
 	if status, got := do(t, c, "GET", "/", ""); status != 404 {
 		t.Errorf("GET /: %d %q", status, got)
 	}
+	// A service states its own name, and the realm holds it by a path.
+	for path, bodies := range map[string][2]string{
+		"/model": {`{"service":"team.anthropic","description":"d","endpoints":[{"name":"service","description":"{\"service\":1}"}]}`,
+			`{"service":"/model","description":"d","endpoints":[{"name":"service","description":"{\"service\":1}"}]}`},
+		"/set": {`{"entries":[{"service":"a"}]}`, `{"entries":[{"service":"a"}]}`},
+	} {
+		l.Serve(path, "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, bodies[0]) }))
+		if status, got := do(t, c, "GET", path, ""); status != 200 || got != bodies[1] {
+			t.Errorf("GET %s: %d %s, want %s", path, status, got, bodies[1])
+		}
+	}
 }
 
 // The start object follows the head of the ask, and the frames come both ways.

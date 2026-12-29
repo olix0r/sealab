@@ -433,6 +433,69 @@ func TestAnIdleConnectionOutlivesTheHeadTimeout(t *testing.T) {
 	}
 }
 
+// NewServer bounds the time for which a connection has no call. A connection that
+// sends the preface of HTTP/2 and nothing more ends at that bound too: it holds a
+// place of the server.
+func TestAnIdleConnectionEnds(t *testing.T) {
+	socket := filepath.Join(connectDir(t), "messages.sock")
+	srv := service.NewServer(service.Handler(messages()))
+	if srv.IdleTimeout != 2*time.Minute {
+		t.Errorf("the bound of an idle connection is %v", srv.IdleTimeout)
+	}
+	srv.IdleTimeout = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- service.ServeAt(ctx, socket, "messages", srv) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for what, sent := range map[string]string{
+		"the preface alone":  "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00",
+		"a call of HTTP/1.1": "GET / HTTP/1.1\r\nHost: sealab\r\n\r\n",
+	} {
+		c := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"})
+		io.WriteString(c, sent)
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.Copy(io.Discard, c); err != nil {
+			t.Errorf("%s: the idle connection stays: %v", what, err)
+		}
+	}
+}
+
+// An ask can name an endpoint, or with TakesRest a path below it, as its rest: a
+// bind can lead there. The path of each request follows that rest.
+func TestARestOfTheAskComesBeforeThePathOfACall(t *testing.T) {
+	socket, _ := serveConnect(t, service.Handler(service.Service{Name: "graph", Description: "d", Endpoints: []service.Endpoint{
+		{Name: "Get", Description: "d", TakesRest: true, Call: service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "rest "+service.Rest(r.Context()))
+		}))},
+		{Name: "One", Description: "d", Call: service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "one")
+		}))},
+	}}), "graph")
+	for _, c := range []struct {
+		rest, path string
+		status     int
+		body       string
+	}{
+		{"/Get", "/", 200, "rest"},
+		{"/Get", "/a/b", 200, "rest a/b"},
+		{"/Get/a", "/b", 200, "rest a/b"},
+		{"/One", "/", 200, "one"},
+		{"/One", "/a", 404, ""},
+	} {
+		h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "graph", Rest: c.rest}))
+		if status, _, body := get(t, h2, "POST", c.path, ""); status != c.status || c.status == 200 && body != c.body {
+			t.Errorf("rest %s, POST %s: %d %q, want %d %q", c.rest, c.path, status, body, c.status, c.body)
+		}
+	}
+	for _, rest := range []string{"/One/a", "/None", "/Get/../One"} {
+		_, server := servicetest.Pair(t)
+		d := servicetest.Delivery{Caller: "/a", Name: "graph", Rest: rest}
+		if code, _ := refusal(t, servicetest.Reply(t, servicetest.Send(t, socket, d.Message(), server))); code != "not_found" {
+			t.Errorf("the rest %s is refused with %s, want not_found", rest, code)
+		}
+	}
+}
+
 // A path below an endpoint that takes a rest reaches it on a delivered
 // connection, with each byte as the client sent it.
 func TestARestBelowAnEndpointOfADelivery(t *testing.T) {

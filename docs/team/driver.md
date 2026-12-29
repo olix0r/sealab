@@ -43,7 +43,7 @@ Where this file gives a name, a path or a number, this file holds.
    Its label is `worker`.
    The worker runs in a realm of its own below yours, named `work`.
    That realm:
-   - reaches the model's service and can run tasks of its own, and reaches nothing else of yours;
+   - reaches the model's service and `/sys/service`, and can run tasks of its own, and reaches nothing else of yours;
    - has your images `agent`, `work` and `base`, each under the same word;
    - has your volume `src`, at the path where you have it, and the variable `GOCACHE` with the value that you have, which you give again as the guide says of each variable: the Go cache is a directory of `src`;
    - has your volume `gomod`, read-only, by `--volume gomod:gomod:ro`, and the four variables `GOPROXY`, `GOSUMDB`, `GOMODCACHE` and `GOPATH` with the values that you have, each given again: `go` reads its modules from that volume. Read the values in your own environment, as `sealab realm show` does not give those of your own realm. When your realm has no volume `gomod`, leave these out;
@@ -83,7 +83,7 @@ Where this file gives a name, a path or a number, this file holds.
    The brief of one reviewer of the round, and of no other, has also the line `CHECKS: all` after the line `LENS: `.
    Its label is `reviewer`, and with lenses `reviewer-LENS`.
    The reviewers run in one realm below yours, named `review`, which is as the worker's realm but for this:
-   - it reaches the model's service, and `/telemetry/write` when the worker's realm does, and no other service, so it runs no task of its own;
+   - it reaches the model's service, `/sys/service`, and `/telemetry/write` when the worker's realm does, and no other service, so it runs no task of its own;
    - it has the one image `agent`;
    - it has the variable `GOCACHE`, the volume `gomod` and the four variables of the modules as the worker has them, since it runs the tests;
    - it has the directory `/vol/trace/review` of your volume `trace`, which you make with `mkdir -p`, by `--volume trace/review:trace`;

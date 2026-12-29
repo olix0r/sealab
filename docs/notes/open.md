@@ -55,8 +55,8 @@ This note holds the points of the design that are not settled, each as a questio
   The Linker knows which realms a task made, and the telemetry service does not.
 - **Usage as metrics of OTLP.** The usage of a slice is in `List` and `Show` alone.
   The id of a task on each metric makes a series for each task, with no bound in a store.
-- **The spans of a view.** A view in a realm adds a span at each poll of `Usage`.
-  Does a service say in its answer that its call makes no span?
+- **The spans of a view.** A view in a realm adds a span at each ask for the read service, and none at a poll on a connection that it keeps.
+  Does a service say in its description that an ask for it makes no span?
 - **A parent that is a claim.** A task can put a span below any span of its own trace, and the span does not say so.
   Does a member of the span say it?
 - **Spans that link to a trace.** Does `Trace` give them?

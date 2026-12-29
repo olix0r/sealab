@@ -156,10 +156,10 @@ in
       default = true;
       description = ''
         Whether the host runs the telemetry service, as a third unit beside
-        the Linker and the Runner. It takes the Linker's span of each call,
-        and `sealab top` reads the tokens of the model calls from it. A
-        daemon cannot be this service, because its two names are the
-        system's.
+        the Linker and the Runner. It takes the Linker's span of each
+        connection and the servers' spans of their calls, and `sealab top`
+        reads the tokens of the model calls from it. A daemon cannot be this
+        service, because its two names are the system's.
       '';
     };
 

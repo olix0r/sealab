@@ -53,6 +53,20 @@ const MaxResources = 1024
 // and every task of every realm can send at once, so the others wait.
 const stampsAtOnce = 4
 
+// The bounds of the exports that the intake reads or holds at one time: those of
+// one path, those of all paths, and those of the system, which have places of their
+// own. Each export takes up to MaxExport of memory, and MaxKept as it is kept, and
+// one task can open many connections, so no bound of a connection stands for these.
+const (
+	maxPathExports   = 8
+	maxExports       = 64
+	maxSystemExports = 8
+)
+
+// bodyTimeout bounds the read of the body of an export. A caller that sends no byte
+// holds a place of its path until then.
+const bodyTimeout = 30 * time.Second
+
 // Protocol is what the intake service speaks to its clients.
 const Protocol = otlp.Protocol
 
@@ -137,6 +151,10 @@ type Service struct {
 	// gate holds one place for each export that the service reads as a
 	// tree at one time; see stampsAtOnce.
 	gate chan struct{}
+	// intake counts the exports that the service reads or holds.
+	intake intake
+	// bodyTimeout is the constant bodyTimeout. A test sets it.
+	bodyTimeout time.Duration
 	// stamping is called with true when an export has a place of gate, and
 	// with false when it gives the place back. A test counts with it.
 	stamping func(begin bool)
@@ -178,7 +196,7 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the store of the exports: %w", err)
 	}
-	s := &Service{name: cfg.Name, readName: cfg.ReadName, log: cfg.Log, store: st, gate: make(chan struct{}, stampsAtOnce), stopping: make(chan struct{})}
+	s := &Service{name: cfg.Name, readName: cfg.ReadName, log: cfg.Log, store: st, gate: make(chan struct{}, stampsAtOnce), intake: intake{paths: map[string]int{}}, bodyTimeout: bodyTimeout, stopping: make(chan struct{})}
 	if socket := cfg.ForwardSocket; socket != "" {
 		s.forward = &http.Client{
 			Timeout: forwardTimeout,
@@ -227,12 +245,52 @@ func (s *Service) Services() []service.Service {
 				"The service keeps an export of protobuf as the same JSON. " +
 				"invalid_argument: the body is not such an export, or it is above the bound, or as JSON with the service's attributes on each resource it is above " + strconv.Itoa(MaxKept) + " bytes, " +
 				"or as protobuf it has more than " + strconv.Itoa(MaxMessages) + " messages, nests them deeper than " + strconv.Itoa(maxDepth) + ", or has a field of the wrong wire type; the export is not kept. " +
+				"unavailable: the service holds as many exports of the caller, or of all callers, as it takes at once, or it cannot keep the export; send it again later. " +
 				"The service writes its own attributes of the prefix sealab. on each resource, and removes each one that the client wrote there. " +
 				"For a task's export of traces or logs with a Traceparent header, it puts each span and log record of another trace in the trace of that header, which is the task's trace unless the program named another, and links a moved span to its place.",
 			Call: service.Stream(s.take(sig)),
 		})
 	}
 	return []service.Service{out}
+}
+
+// intake counts the exports that the service reads or holds, by the path of the
+// caller. The exports of the system count apart.
+type intake struct {
+	mu          sync.Mutex
+	paths       map[string]int
+	all, system int
+}
+
+// enter takes a place for an export of path, before anything reads its body, and
+// returns the function that gives it back. With no place free, it refuses the
+// export, and does not wait: a wait would hold the connections of the callers.
+func (i *intake) enter(path, speaker string) (leave func(), err error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if speaker == speakerSystem {
+		if i.system == maxSystemExports {
+			return nil, service.Errorf(service.Unavailable, "the service holds %d exports of the system, the most that it takes at once", maxSystemExports)
+		}
+		i.system++
+		return func() { i.mu.Lock(); defer i.mu.Unlock(); i.system-- }, nil
+	}
+	switch {
+	case i.paths[path] == maxPathExports:
+		return nil, service.Errorf(service.Unavailable, "the service holds %d exports of the caller, the most that it takes at once; send again later", maxPathExports)
+	case i.all == maxExports:
+		return nil, service.Errorf(service.Unavailable, "the service holds %d exports, the most that it takes at once; send again later", maxExports)
+	}
+	i.paths[path]++
+	i.all++
+	return func() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		i.all--
+		if i.paths[path]--; i.paths[path] == 0 {
+			delete(i.paths, path)
+		}
+	}, nil
 }
 
 // record is the one log line of a call.
@@ -269,12 +327,6 @@ func (s *Service) take(sig signal) http.Handler {
 			rec.status, rec.err = e.Status(), e.Message
 			service.WriteError(w, e)
 		}
-		body, asProtobuf, err := readExport(r)
-		rec.up = int64(len(body))
-		if err != nil {
-			fail(err)
-			return
-		}
 		speaker := speakerTask
 		if scope.IsRoot() {
 			speaker = speakerSystem
@@ -291,6 +343,22 @@ func (s *Service) take(sig signal) http.Handler {
 			fail(service.Errorf(service.InvalidArgument, "the header %s is not %s", service.SpeakerHeader, service.SpeakerSystem))
 			return
 		}
+		leave, err := s.intake.enter(scope.String(), speaker)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer leave()
+		rc := http.NewResponseController(w)
+		rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
+		body, asProtobuf, err := readExport(r)
+		rec.up = int64(len(body))
+		if err != nil {
+			fail(err)
+			return
+		}
+		// The server watches the connection for its end while the call goes on.
+		rc.SetReadDeadline(time.Time{})
 		var task *service.TraceParent
 		if tp, ok := service.ParseTraceParent(r.Header.Values(service.TraceHeader)); ok && speaker == speakerTask {
 			task = &tp

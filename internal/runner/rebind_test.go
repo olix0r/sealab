@@ -17,7 +17,7 @@ import (
 // rebindHost is a real Linker over a real Runner, as in
 // TestATaskLivesOnceThroughTheLinkerOverTheRunner, with two stand-ins of
 // services of the host. Each test of a change of a realm calls
-// sealab.realm/Bind over HTTP: the image's sealab is not this build.
+// sealab.realm/Bind on the root's socket.
 type rebindHost struct {
 	root         *client
 	held, unheld *standIn
@@ -108,7 +108,7 @@ func TestARealmBelowReachesTheNewSourceOfANameAfterABindAgain(t *testing.T) {
 	h := newRebindHost(t)
 	h.root.call(t, "New of the realm above", "/sealab.realm/New", fmt.Sprintf(`{"name":"up","bind":{"via":%q},"images":{"base":"base"}}`, heldService), &struct{}{})
 	h.root.call(t, "New of the realm below", "/sealab.realm/New", `{"name":"up/down","bind":{"n":"via"},"images":{"base":"base"}}`, &struct{}{})
-	call := []string{"curl", "-sS", "--unix-socket", "/run/sealab/sealab.sock", "-d", "{}", "http://sealab/n/Call"}
+	call := []string{"sealab", "service", "call", "/n/Call", "{}"}
 	if got := h.run(t, "before", "up/down", call...); !strings.Contains(got, h.held.token) {
 		t.Fatalf("the call before the change gives %q, without the token of %s", got, heldService)
 	}

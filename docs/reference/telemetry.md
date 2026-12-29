@@ -215,8 +215,8 @@ The Linker sends one more span for each task when the task ends: the span of the
   For a task whose environment names a trace context in `TRACEPARENT`, its parent is the span that the maker named.
 - The task's calls with no `traceparent` are below it, but for those on a connection whose ask brought a `Traceparent`, and so are the task's programs that read `TRACEPARENT`, whether or not a maker named that variable (see `docs/reference/realms.md`, "A realm's environment").
   So a task that `Run` starts and a task that `Spawn` starts have one form: the span of the call, then the span of the task's life, then what the task did.
-  With `Run`, the call lasts as long as the task; with `Spawn`, the call's span ends at once and the task goes on.
-- It starts when the Linker accepted the task, and ends when the Linker learned of the end, which can be after the end of a `Run`.
+  The span of an ask of `Run` ends when the task has started, and that of a call of `Spawn` ends at its answer, and the task goes on after both.
+- It starts when the Linker accepted the task, and ends when the Linker learned of the end, which can be after the end of the connection of a `Run`.
   A task that ended while no Linker ran has its span when the next Linker starts, with that time as its end.
 - Its attributes are `sealab.task.state`, `process.exit.code` when the Runner gave an exit status, `sealab.task.reason` when there is one, `sealab.task.label` for a task with a label, `sealab.realm.name` for a task in a realm, `sealab.trace_by`, and `error.type` for a span that states an error.
   `sealab.realm.name` is the last part of the name of the realm that the task is in, such as `viewnear` for `sealab/views/viewnear`: a task that a task ran with no realm named is in that task's realm.
@@ -493,7 +493,8 @@ A read that fails at the store has one line, `usage`, `trace`, `calls` or `follo
 
 - It answers no question but the four of the read service: it has no query language.
 - It keeps both exports that a client sent twice, and counts a span that comes twice as one call.
-- It bounds no realm: it has no bound on calls at once, on the calls of one realm, or on what one realm fills of the exports.
+- It bounds the calls at once of the intake, for each path and for all paths together, and refuses one above a bound with `unavailable`; it has no bound on what one realm fills of the exports.
+  It holds at most 8 exports of one path, 64 of all paths and 8 more of the speaker `system`, and it waits at most 30 seconds for the body of one.
 - It has no bound of the rows for each path: one bound holds the rows of all paths, so a loud sender pushes out the rows of every other path, and `Usage` then forgets their calls (`docs/notes/open.md`, "Telemetry").
   It keeps no sum of the calls whose rows went.
   A row has a bound: a fact's value has at most 128 bytes, and a span's name 256.

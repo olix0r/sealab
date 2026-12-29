@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -406,7 +407,14 @@ func readStart(br *bufio.Reader) (runInput, error) {
 type oneConn struct {
 	conn   chan net.Conn
 	closed chan struct{}
+	once   sync.Once
 	addr   net.Addr
+}
+
+func newOneConn(c net.Conn, addr net.Addr) *oneConn {
+	o := &oneConn{conn: make(chan net.Conn, 1), closed: make(chan struct{}), addr: addr}
+	o.conn <- c
+	return o
 }
 
 func (o *oneConn) Accept() (net.Conn, error) {
@@ -418,12 +426,10 @@ func (o *oneConn) Accept() (net.Conn, error) {
 	}
 }
 
+// Close can run at once in the end of the connection and in the stop of the
+// server.
 func (o *oneConn) Close() error {
-	select {
-	case <-o.closed:
-	default:
-		close(o.closed)
-	}
+	o.once.Do(func() { close(o.closed) })
 	return nil
 }
 
@@ -450,8 +456,7 @@ func (m *Realm) serveSwitched(ctx context.Context, c *connection, conn net.Conn,
 	}), m.log)
 	ctx = context.WithoutCancel(ctx)
 	srv.BaseContext = func(net.Listener) context.Context { return ctx }
-	ln := &oneConn{conn: make(chan net.Conn, 1), closed: make(chan struct{}), addr: s.LocalAddr()}
-	ln.conn <- s
+	ln := newOneConn(s, s.LocalAddr())
 	srv.ConnState = func(_ net.Conn, state http.ConnState) {
 		if state == http.StateClosed || state == http.StateHijacked {
 			ln.Close()

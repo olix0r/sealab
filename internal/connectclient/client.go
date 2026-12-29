@@ -6,10 +6,12 @@
 package connectclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"slices"
@@ -194,13 +196,53 @@ func (c *Client) discover(req *http.Request) (*http.Response, error) {
 	case errors.As(err, &refused) && refused.Err.Code == service.NotFound && path != "/" && !strings.HasPrefix(path, "/@"):
 		// The realm holds no discovery: the service describes itself.
 		direct := req.Clone(req.Context())
-		return c.on(direct, path, "")
+		resp, err := c.on(direct, path, "")
+		if err != nil || resp.StatusCode != http.StatusOK {
+			return resp, err
+		}
+		return named(resp, path)
 	case errors.As(err, &refused):
 		return refused.response(req), nil
 	case err != nil:
 		return nil, err
 	}
 	return c.send(call, rt, servicePath, endpoint)
+}
+
+// maxDescription bounds a description that a service gives of itself, as the
+// Linker bounds one.
+const maxDescription = 256 << 10
+
+// named returns resp, the description that a service gives of itself, with the
+// path by which the realm holds the service in place of the service's own name,
+// as Describe of /sys/service gives it. Each other byte stays.
+func named(resp *http.Response, path string) (*http.Response, error) {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDescription+1))
+	resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxDescription {
+		return nil, fmt.Errorf("the description of %s has more than %d bytes", path, maxDescription)
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.Token()
+	for dec.More() {
+		key, _ := dec.Token()
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			break
+		}
+		if key == "service" {
+			end := int(dec.InputOffset())
+			name, _ := json.Marshal(path)
+			body = slices.Concat(body[:end-len(value)], name, body[end:])
+			break
+		}
+	}
+	resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	resp.Header.Del("Content-Length")
+	return resp, nil
 }
 
 // on sends req to the endpoint of the service at path.

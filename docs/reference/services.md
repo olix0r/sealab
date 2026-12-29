@@ -243,7 +243,7 @@ The names of the two packages can change until the module has a first version.
 
 The socket of `ServeAt`, `ServeNamed` and `ListenServed` takes the deliveries of the protocol `sealab.olix0r.net/connect/v1` (`docs/reference/connect.md`).
 On a delivered connection the server speaks HTTP/2 by prior knowledge and HTTP/1.1, and the path names the endpoint alone, such as `POST /File`, with `GET /` for the description.
-The server closes a delivered connection on which no whole head of a first request, or preface of HTTP/2, comes within 10 seconds, and it sets no bound on the idle time after the first request, unless the program sets `IdleTimeout` or `ReadTimeout`.
+The server closes a delivered connection on which no whole head of a first request, or preface of HTTP/2, comes within 10 seconds, and one on which no call runs for 2 minutes, unless the program sets another `IdleTimeout`.
 `service.Scope` gives the caller of `CONNECT`, whatever a header says, and `service.ConnectionOf` gives the rest of what the Linker states.
 The server sends a span for each `POST` of an endpoint that it has to the `/telemetry/write` of its realm, and it sends none for any other request, or for a service whose `Unrecorded` is set.
 A handler states a fact of a call with `service.FactsOf`, and the fact goes in that span alone.
@@ -254,6 +254,8 @@ A program with no realm, such as a unit of the host, sends no span.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
 A path below any other endpoint gets `not_found`, as does one with an empty part, `.` or `..` after the endpoint.
 `service.Rest` gives its bytes as the caller sent them.
+An ask can have a rest that names an endpoint, and with `TakesRest` a path below it: the path of each request then follows that rest.
+An ask with any other rest gets `not_found`, and no connection.
 
 A service in Go offers an endpoint in another format with `service.Stream`.
 The endpoint has a name and a description and no schema.

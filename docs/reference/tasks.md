@@ -79,7 +79,7 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   A realm stays until its maker removes it, or until the realm that it is below goes.
   `sealab realm remove NAME` stops every task that runs in it and in every realm below it, waits for them, removes the realms with every ended task, and with `--json` gives how many of each.
   When not every stop has landed, it prints `realm NAME removing`: the removal goes on, and the names are free already.
-- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `/sys/task`, every verb of `volume` needs `/sys/volume`, and `realm new`, `list`, `show NAME`, `bind`, `unbind`, `remove`, `explain` and `apply` need `/sys/realm`.
+- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `/sys/task`, every verb of `volume` needs `/sys/volume`, `realm new`, `list`, `show NAME`, `bind`, `unbind`, `remove`, `explain` and `apply` need `/sys/realm`, and `realm show` with no NAME, `service list` with no `--realm` and `realm apply` need `/sys/service`.
   `realm apply FILE` needs `/sys/task` too to make or replace a daemon, and `/sys/volume` to make a volume.
   When a command needs a system service that the caller's own realm lacks, the CLI reports the missing service.
   A task that holds `/sys/realm` adds to its own realm, and takes from it, only an inward name, with `realm bind` or `realm unbind` and no realm named (see `docs/realm-contract.md`, "A change of a realm" and "A removal from a realm").

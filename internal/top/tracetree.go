@@ -252,12 +252,14 @@ func (t *tree) link() *tree {
 }
 
 // collapsed says that the span is a call that started one task and has
-// nothing else to say: a call of Run or of Spawn, with no error, above one
-// span, which is a task's life. Its line is the task's.
+// nothing else to say: an ask of Run or a call of Spawn, with no error, above
+// one span, which is a task's life. Its line is the task's. A store can hold the
+// call of Run of an earlier Linker.
 func (s *tspan) collapsed() bool {
 	i := max(0, strings.LastIndexByte(s.name, '/'))
 	service, endpoint := s.name[:i], s.name[i:]
-	return s.key.speaker == "system" && find.Task.Is(service) && (endpoint == "/Run" || endpoint == "/Spawn") &&
+	starts := s.name == otlp.ConnectionSpanName || find.Task.Is(service) && (endpoint == "/Run" || endpoint == "/Spawn")
+	return s.key.speaker == "system" && starts &&
 		!s.err && len(s.kids) == 1 && s.kids[0].isLife()
 }
 

@@ -68,7 +68,7 @@ bin/sealab realm remove first
 The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 `realm new` with no `--memory` and no `--processes` gives a realm directly below the root 2 GiB and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
 No service of the host is installed yet, so the root holds the services `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version` and `/sys/volume` alone.
-The Linker's log then has a line with `status=404` for `model` and for `telemetry` at a task's start, where the proxy of the task looks for them: that is no fault.
+The Linker's log then has lines `connection` with `status=404` and an empty `service` at a task's start, where the proxy of the task looks for `/sys/service`, a model and the telemetry service: that is no fault.
 
 The commands of the documents are written as `bin/sealab` or as `sealab`: for the second form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
 
@@ -149,7 +149,7 @@ systemctl --user daemon-reload
 systemctl --user start sealab-svc-anthropic.service
 
 bin/sealab realm bind --image agent=localhost/sealab-agent:dev
-bin/sealab realm new reef --bind /model/anthropic=/anthropic --image agent
+bin/sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent
 bin/sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
@@ -465,7 +465,7 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 ```
 
 A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent` and `ant`.
-`sealab realm new reef --bind /model/anthropic=/anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
+`sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
 
@@ -488,7 +488,7 @@ The fragment `openai` states the inference service for OpenAI in the same form, 
 - A change of `login` reaches no daemon that is there: remove the daemon and start the unit again, as the text on the fragment `git` below says.
 
 A switch then makes the realm `svc/openai` with a daemon that serves `openai`, and gives the root the service `/openai` and the words `agent` and `oai`.
-`sealab realm new pair --bind /model/openai=/openai --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
+`sealab realm new pair --bind /model/openai=/openai --bind /sys/service --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
 
 The fragment `antigravity` states the inference service for the harness `agy`, on a Google account's subscription (`docs/reference/inference.md`, "The Antigravity service"):
 
@@ -513,7 +513,7 @@ podman run --rm -it --pull=never --read-only --tmpfs /tmp --tmpfs /var/tmp \
 
 The program runs `agy login --no-browser`, which prints an address to open and takes a code, and puts the login in the directory as the file `antigravity-oauth-token`.
 On NixOS the account of sealab is that of the module, and "For an account of NixOS" says how to act as it; its directory is below its own home, such as `/var/lib/sealab/secrets/antigravity`.
-`sealab realm new trio --bind /model/antigravity=/antigravity --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
+`sealab realm new trio --bind /model/antigravity=/antigravity --bind /sys/service --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
 
 A login ends within the hour, and the service never renews one.
 So the switch also makes the realm `svc/antigravity-login`, which holds the directory writable, with the daemon `renew`.
@@ -757,7 +757,7 @@ bin/sealab linker --check
 At an error of this command, do not restart, and take the way out that its line gives, with the Linker that runs.
 Keep FILE and OLD: "A step back" of the topic starts with them, before any build.
 
-- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which can end with its call (`docs/reference/host.md`, "An attached task").
+- A restart of the Linker ends no realm and no task, but for a task that an earlier version started with `task run` without `--detach`, which can end with its call.
 - A restart of the Runner stops no task and ends no call of `task run`, but it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
 - A daemon's task that runs is such a task. "The daemons" of the topic says which daemons to start again, and how. It leaves a daemon with `--cron` that waits: its next task takes the new image.
@@ -771,7 +771,7 @@ It is a fault when `journalctl --user -u sealab-linker` then has the error `the 
 
 ## Stop and uninstall
 
-A stop of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which can end with its call (`docs/reference/host.md`, "An attached task").
+A stop of the Linker ends no realm and no task, but for a task that an earlier version started with `task run` without `--detach`, which can end with its call.
 Remove each realm first, while the Linker runs: `bin/sealab realm list` lists them, and `bin/sealab realm remove NAME` stops every task in a realm and in every realm below it, and removes them.
 
 ```

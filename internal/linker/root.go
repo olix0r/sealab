@@ -48,7 +48,7 @@ func (m *Realm) list(w http.ResponseWriter, r *http.Request) {
 		service.WriteError(w, service.Errorf(service.Unavailable, "the realm is answering other requests for descriptions"))
 		return
 	}
-	defer m.free(&fetches)
+	defer m.freeAnswered(r.Context(), &fetches)
 	names, held, err := m.holds()
 	if err != nil {
 		service.WriteError(w, service.Errorf(service.Unavailable, "%s", err.Error()))
@@ -112,7 +112,7 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, t
 		service.WriteError(w, service.Errorf(service.Unavailable, "the realm is answering other requests for descriptions"))
 		return
 	}
-	defer m.free(&fetches)
+	defer m.freeAnswered(r.Context(), &fetches)
 	targets := []string{token}
 	if len(below) == 0 {
 		targets = m.targets(targets)
@@ -407,6 +407,17 @@ func (m *Realm) free(fetches *sync.WaitGroup) {
 		fetches.Wait()
 		<-m.describing
 	}()
+}
+
+// freeAnswered is free for the place of an answer to the call of ctx. The place
+// stays until the handler of the call has returned, so until the client has read
+// the answer or the call has ended: the answer is in memory until then. The end of
+// ctx is not that: a client of HTTP/1.1 ends it when it closes its write side.
+func (m *Realm) freeAnswered(ctx context.Context, fetches *sync.WaitGroup) {
+	if rec, ok := ctx.Value(recordKey{}).(*statusRecorder); ok {
+		fetches.Go(func() { <-rec.ended })
+	}
+	m.free(fetches)
 }
 
 // fetch is one fetch of a description. The fetch owns got until it closes

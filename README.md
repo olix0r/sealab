@@ -14,20 +14,21 @@ A program that runs in one is a *task*, in a container with no network, or with 
 A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
-$ sealab realm new reef --bind /model/anthropic=/anthropic --image agent --memory 2G --cpus 2
+$ sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
 realm   reef
 id      rn2ceetx
 limits  memory 2G, processes 512, cpus 2, live -
 
-SERVICE           PROTOCOL                   SOURCE
-/model/anthropic  anthropic.com/messages/v1  /anthropic
+SERVICE           PROTOCOL                      SOURCE
+/model/anthropic  anthropic.com/messages/v1     /anthropic
+/sys/service      sealab.olix0r.net/service/v1  /sys/service
 
 IMAGE  SOURCE
 agent  localhost/sealab-agent:dev
 
 $ sealab task run --realm reef agent -- claude 'What can you reach from here? Try https://example.com. Answer in two short lines.' 2>/dev/null
-I can't reach https://example.com. There's no network, and DNS fails to resolve the host.
-The realm `reef` holds only the `anthropic` service (messages API) and the `agent` image.
+I can reach only the Anthropic model service and the realm's service list; this realm (`reef`) has no networks or tethers.
+https://example.com failed: `curl: (6) Could not resolve host: example.com`.
 
 $ sealab realm remove reef
 realm reef removed

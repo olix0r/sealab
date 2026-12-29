@@ -83,7 +83,7 @@ The Linker closes the connection after it.
 | 503 | `unavailable` | The name leads to nothing now, the server does not answer, or a bound is full. |
 
 A server's refusal reaches the client with the server's `code` and `message`.
-The Linker holds at most 256 connections of one task's socket that have not switched.
+The Linker holds at most 256 connections of one socket by default: those that have not switched, and those to a name below `/sys` until they end.
 
 ## The server's side
 

@@ -45,7 +45,7 @@ sealab.homeModules.default
       switch = "home-manager switch --flake /home/me/home#me";
     };
     realms.work = {
-      bind = [ "/anthropic" ];
+      bind = [ "/anthropic" "/sys/service" ];
       images = [ "base" "agent" ];
     };
   };
@@ -55,7 +55,7 @@ sealab.homeModules.default
 - The first module installs sealab. On NixOS, add `services.sealab.hostPrograms = "/run/current-system/sw/bin";`.
 - The fragment states the inference service, which alone reads the credential, and the image `agent`, which holds Claude Code.
 - `skill` places the skill `sealab` for your agent, with the place of this file and the command of a switch.
-- `realms.work` is a realm for the work. It holds the model, a base image for commands, and the image of the agents, and it holds no network.
+- `realms.work` is a realm for the work. It holds the model, the service that says what the realm holds, a base image for commands, and the image of the agents, and it holds no network.
 
 ## 3. Switch
 

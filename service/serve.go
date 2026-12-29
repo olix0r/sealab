@@ -41,13 +41,18 @@ func Stopping(ctx context.Context) <-chan struct{} {
 // bounds it on a realm socket.
 const headTimeout = 10 * time.Second
 
+// idleTimeout bounds the time for which a connection has no call. It is long
+// enough that a client that polls keeps its connection, and a client whose
+// connection ended asks again.
+const idleTimeout = 2 * time.Minute
+
 // NewServer returns a server of h with the defaults of a service: a bound on
-// the head of a request, and no answer of net/http's own to "OPTIONS *", which
+// the head of a request and on an idle connection, and no answer of net/http's own to "OPTIONS *", which
 // Go gives before h sees it, so that h's rules hold for it too. A body and an
 // answer have no bound of time, because a stream can last long. A program with
 // another need sets the member.
 func NewServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: headTimeout, DisableGeneralOptionsHandler: true}
+	return &http.Server{Handler: h, ReadHeaderTimeout: headTimeout, IdleTimeout: idleTimeout, DisableGeneralOptionsHandler: true}
 }
 
 // ServeUnix serves srv on a unix socket at path until ctx ends, then shuts

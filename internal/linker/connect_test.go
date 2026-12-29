@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -719,6 +720,60 @@ func TestTheServiceServiceListsAndDescribes(t *testing.T) {
 	}
 	if status, body = callH2(t, c, "POST", "/Describe", `{"service":"/sys"}`); status != 200 || !strings.Contains(string(body), `"entries"`) {
 		t.Errorf("Describe of a set: %d %s", status, body)
+	}
+}
+
+// List holds its place until its client has read the answer: the realm builds no
+// more answers at once than its places, when nobody reads them.
+func TestAnUnreadListKeepsItsPlace(t *testing.T) {
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = namesTable() })
+	l.describeTimeout = time.Second
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"c","bind":["/sys/service"]}`)
+	path := filepath.Join(shortDir(t), "d.sock")
+	ln := listenPacket(t, path)
+	t.Cleanup(func() { ln.Close() })
+	l.host.(*fakeHost).delivery(serviceA, path)
+	go packetServer(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"service":%q,"description":%q,"endpoints":[]}`, serviceA, strings.Repeat("d", 200<<10))
+	}), nil)
+	// The answer is larger than what the connection holds.
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":{"a":"`+serviceA+`","b":"`+serviceA+`","c":"`+serviceA+`","d":"`+serviceA+`"}}`)
+	task := spawnIn(t, root, `{"realm":"c","image":"img"}`)
+	list := func() *askConn {
+		a := sendAsk(t, socketOf(dir, task), askHead("/sys/service")+"POST /List HTTP/1.1\r\nHost: sealab\r\nContent-Length: 2\r\n\r\n{}")
+		a.wantSwitch(t, "h2c", "")
+		return a
+	}
+	var unread []*askConn
+	for range maxDescribing {
+		a := list()
+		if resp := a.response(t); resp.StatusCode != http.StatusOK {
+			t.Fatalf("List answers %d", resp.StatusCode)
+		}
+		// The end of what the client sends does not give the place back.
+		a.conn.(*net.UnixConn).CloseWrite()
+		unread = append(unread, a)
+	}
+	if resp := list().response(t); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("List beside %d answers that nobody reads: %d, want %d", maxDescribing, resp.StatusCode, http.StatusServiceUnavailable)
+	}
+	for _, a := range unread {
+		a.conn.Close()
+	}
+	waitFor(t, func() bool { return list().response(t).StatusCode == http.StatusOK })
+}
+
+// The end of a connection and the stop of its socket can both close the listener
+// of the connection, at once.
+func TestTheListenerOfAConnectionClosesOnce(t *testing.T) {
+	for range 1000 {
+		ln := newOneConn(nil, nil)
+		var closes sync.WaitGroup
+		for range 8 {
+			closes.Go(func() { ln.Close() })
+		}
+		closes.Wait()
 	}
 }
 

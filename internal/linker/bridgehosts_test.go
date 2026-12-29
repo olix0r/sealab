@@ -3,6 +3,7 @@ package linker
 import (
 	"bufio"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -141,4 +142,33 @@ func TestACallCrossesABridgeBetweenTwoLinkers(t *testing.T) {
 	if a := mustCall(t, socketCaller(socket), "GET", "/inbox/cider", ""); a.status != http.StatusOK || !strings.Contains(string(a.body), "Holds letters.") {
 		t.Errorf("the description of the service across the bridge is %d %s", a.status, a.body)
 	}
+}
+
+// A bind can lead below a server to an endpoint, and with TakesRest the call goes
+// on below it: a server of the library serves the rest of the ask.
+func TestABindBelowAnEndpointReachesAServerOfTheLibrary(t *testing.T) {
+	f := newServeFixture(t)
+	f.wired(t)
+	srv := service.NewServer(service.Handler(service.Service{Name: "inbox", Description: "d", Endpoints: []service.Endpoint{{
+		Name: "Get", Description: "d", TakesRest: true,
+		Call: service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "rest "+service.Rest(r.Context()))
+		})),
+	}}}))
+	ln, end, err := service.ListenServed(f.serveDir(t, f.daemon), "inbox", srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close(); end() })
+	newNamed(t, rootCaller(f.l), `{"name":"us","bind":{"/get":"./a/b/inbox/Get"}}`)
+	socket := socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"us","image":"img"}`))
+	for _, c := range []struct{ name, endpoint, want string }{
+		{"/get", "", "rest "}, {"/get", "a", "rest a"}, {"/get", "a/b", "rest a/b"}, {"/get/a", "b", "rest a/b"},
+	} {
+		if a := askLines(t, socket, c.name, c.endpoint, "", "", ""); a.status != http.StatusOK || a.body != c.want {
+			t.Errorf("POST /%s at %s: %d %q, want %q", c.endpoint, c.name, a.status, a.body, c.want)
+		}
+	}
+	sendAsk(t, socket, askHead("/get/a/../b")).wantRefusal(t, 400, "invalid_argument")
 }
