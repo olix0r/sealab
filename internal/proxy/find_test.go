@@ -106,7 +106,8 @@ func TestTheVariableOfAKindTakesAPath(t *testing.T) {
 }
 
 // A failed read of the set /model fails the kinds that the proxy looks for in
-// the set alone: a kind whose variable gives a path is served.
+// the set alone: a kind whose variable gives a path is served, and so is the
+// address of telemetry.
 func TestAPathIsServedWhenTheReadOfTheSetFails(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths, Described: map[string]string{"/guard/budget": "anthropic.com/messages/v1"}}
 	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,14 +119,23 @@ func TestAPathIsServedWhenTheReadOfTheSetFails(t *testing.T) {
 	})
 	r := newRun(t, servicetest.Listen(t, down), holdScript)
 	r.c.Environ = append(r.c.Environ, "SEALAB_PROXY_ANTHROPIC_SERVICE=/guard/budget")
+	r.c.otlpAddress = freeAddress(t)
 	status, err := r.during(t, func() {
-		resp, err := r.anthropicAddress().Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}"))
-		if err != nil {
-			t.Error(err)
-			return
+		for client, url := range map[*http.Client]string{
+			r.anthropicAddress(): "http://localhost/v1/messages",
+			http.DefaultClient:   "http://" + r.c.otlpAddress + "/v1/traces",
+		} {
+			resp, err := client.Post(url, "application/json", strings.NewReader("{}"))
+			if err != nil {
+				t.Error(err)
+				continue
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("%s: status %d", url, resp.StatusCode)
+			}
 		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
 	})
 	if err != nil || status != 3 {
 		t.Fatalf("status %d, %v: %s", status, err, r.errput())

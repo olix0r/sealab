@@ -707,20 +707,21 @@ func listing(ctx context.Context, socket string, timeout time.Duration) (realmHo
 }
 
 // holds reads what the proxy serves: the set of the models, and the intake of
-// telemetry. Each request waits at most timeout.
+// telemetry. Each request waits at most timeout. A failed read of the set is
+// the error, and the rest is read all the same: telemetry is not in the set.
 func holds(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
 	var set struct {
 		Entries []entry `json:"entries"`
 	}
 	// A realm with no model answers not_found, and the description of a
 	// service with the name model holds no model.
-	body, err := get(ctx, socket, modelSet, timeout)
+	body, setErr := get(ctx, socket, modelSet, timeout)
 	switch {
-	case isNotFound(err):
-	case err != nil:
-		return realmHolds{}, err
+	case isNotFound(setErr):
+		setErr = nil
+	case setErr != nil:
 	case json.Unmarshal(body, &set) != nil:
-		return realmHolds{}, fmt.Errorf("the realm socket %s answered GET %s with no JSON", socket, modelSet)
+		setErr = fmt.Errorf("the realm socket %s answered GET %s with no JSON", socket, modelSet)
 	}
 	h := realmHolds{Entries: set.Entries}
 	// An intake that does not answer costs the command nothing.
@@ -737,7 +738,7 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 			h.Telemetry, _ = telemetryService(root)
 		}
 	}
-	return h, nil
+	return h, setErr
 }
 
 // service returns what the realm must hold for the kind: the value of the
@@ -976,7 +977,8 @@ func Run(ctx context.Context, c Config) (int, error) {
 	}
 	if readErr != nil {
 		fmt.Fprintf(c.Stderr, "%s: no kind that the proxy looks for in the set is served: %v\n", Name, readErr)
-	} else if name := held.Telemetry; name != "" {
+	}
+	if name := held.Telemetry; name != "" {
 		ln, err := net.Listen("tcp", cmp.Or(c.otlpAddress, OTLPAddress))
 		switch {
 		case err == nil:
@@ -1081,7 +1083,7 @@ func otlpHandler(socket, name string) http.Handler {
 // stop arrives first: it then returns the signal. Each request waits at most
 // ReadTimeout, and a stop of the task must not wait for it, because the
 // Runner kills the container 10 seconds after its stop. A read that failed
-// gives the error and no names.
+// gives the error of holds, with what holds read beside it.
 func discover(ctx context.Context, c Config) (h realmHolds, sig os.Signal, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

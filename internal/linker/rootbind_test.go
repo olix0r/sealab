@@ -131,7 +131,7 @@ func TestARootBindRefusesWhatAnOwnBindRefuses(t *testing.T) {
 		t.Errorf("the record of the root holds %v", own)
 	}
 	// The Linker's own form of the name is no name that a maker lends.
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"/m":"@root:held"}}`), http.StatusNotFound, "not_found")
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"/m":"@root:held"}}`), http.StatusBadRequest, "invalid_argument")
 }
 
 // The root lends the name as it lends a service of the host, under itself and

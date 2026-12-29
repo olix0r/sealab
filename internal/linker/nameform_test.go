@@ -28,3 +28,41 @@ func TestTheLinkerRefusesABindWithANameAndGivesThePath(t *testing.T) {
 		}
 	}
 }
+
+// New and Bind refuse a right side that is neither a path nor a name: one that
+// is "./", and one with no "/". The lookup takes a right side as a path, so it
+// must not get one of these.
+func TestTheLinkerRefusesARightSideThatIsNoPath(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	for _, side := range []string{"1x", "./", ""} {
+		for _, c := range []struct{ path, body string }{
+			{realmSvc + "/New", `{"name":"c","bind":{"/x":%q}}`},
+			{realmSvc + "/Bind", `{"realm":"a","bind":{"/x":%q}}`},
+			{realmSvc + "/Bind", `{"bind":{"/x":%q}}`},
+		} {
+			body := fmt.Sprintf(c.body, side)
+			a := mustCall(t, root, "POST", c.path, body)
+			want := fmt.Sprintf("the body does not fit the input: bind gives %q, which is not a path: /PART", side)
+			if m := messageOf(a); a.status != http.StatusBadRequest || !strings.Contains(string(a.body), `"code":"invalid_argument"`) || !strings.HasPrefix(m, want) {
+				t.Errorf("%s %s: %d %s, want %s", c.path, body, a.status, a.body, want)
+			}
+		}
+	}
+}
+
+// The refusal of a Bind with no realm writes each side as a path, and a left
+// side that is no path as the caller gave it.
+func TestARootBindWritesTheRefusedBindAsPaths(t *testing.T) {
+	root := rootCaller(newServeFixture(t).l)
+	for body, want := range map[string]string{
+		`{"bind":{"/z":"/team.posts"}}`: "bind gives /z=/team.posts, and a Bind with no realm takes /PATH=./REALM/.../NAME2, ",
+		`{"bind":{"/1x":"/test.B"}}`:    "bind gives /1x=/test.B, and ",
+		`{"bind":{"/z":"/1x"}}`:         "bind gives /z=/1x, and ",
+	} {
+		a := mustCall(t, root, "POST", realmSvc+"/Bind", body)
+		if m := messageOf(a); a.status != http.StatusBadRequest || !strings.HasPrefix(m, want) {
+			t.Errorf("%s: %d %s, want %s", body, a.status, a.body, want)
+		}
+	}
+}

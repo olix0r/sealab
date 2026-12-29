@@ -524,9 +524,11 @@ func TestTheRootRefusesATokenAsASource(t *testing.T) {
 	f.wired(t)
 	f.bind(t, f.daemon, "inbox", answersOK)
 	root := rootCaller(f.l)
-	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"/inbox":"@`+f.b+`:inbox"}}`)
-	wantCodeOf(t, a, http.StatusNotFound, "not_found")
-	leaks(t, "the answer", string(a.body))
+	given := "@" + f.b + ":inbox"
+	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"/inbox":"`+given+`"}}`)
+	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
+	// The refusal quotes what the caller gave, and holds no other token.
+	leaks(t, "the answer", strings.ReplaceAll(string(a.body), given, ""))
 }
 
 // A name that a realm kept (its own entry has the empty target) reaches the

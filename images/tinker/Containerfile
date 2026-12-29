@@ -2,7 +2,7 @@
 # SDK, tinker. It is the stage lower of the base image with a venv at
 # /opt/tinker that holds the locked list of requirements.txt, with torch for
 # the CPU, and the binary of the base image above it. The entry point is the
-# proxy, so with a realm that holds the service tinker, the kind tinker serves
+# proxy, so with a realm that holds the service at /model/tinker, the kind tinker serves
 # the SDK at TINKER_BASE_URL, and the task holds no key
 # (docs/reference/inference.md, "The Tinker service").
 #

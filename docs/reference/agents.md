@@ -54,7 +54,7 @@ It holds three harnesses, Claude Code, the Codex CLI and the Antigravity CLI `ag
 Its stage `lower`, the image without the binary, is `localhost/sealab-work-lower:dev`.
 The image of an agent that works on sealab is `images/agent` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-agent:dev` (see `docs/reference/install.md`, "Install").
 
-A try on a host, with a realm that holds `anthropic`:
+A try on a host, with a realm that holds `/model/anthropic`:
 
 ```
 bin/sealab realm new try --bind /model/anthropic=/main.anthropic --image agent

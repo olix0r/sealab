@@ -64,9 +64,10 @@ func validKey(key string) bool {
 	return err == nil && len(p.Parts()) <= maxPathParts
 }
 
-// noPath reports whether the value of a bind is neither a path nor a name: it
-// holds a "/" and is no path. A value with no "/" that is no name is held by no
-// source, which the lookup says.
+// noPath reports whether the value of a bind holds a "/" and is no path. A value
+// with no "/" is a name or the empty target, which a record can hold: see
+// recordNames. boundNames.UnmarshalJSON refuses each value with no "/" from a
+// client, because the lookup of a held name panics on some that are no name.
 func noPath(to string) bool {
 	return strings.Contains(to, "/") && !validKey(strings.TrimPrefix(to, localPrefix))
 }
@@ -253,11 +254,16 @@ func (b boundNames) checkCount(others int) error {
 }
 
 // UnmarshalJSON reads the binds that a client gives: an object of paths or a
-// list of paths. A side that is a name is refused with the path to write.
+// list of paths. A side that is a name is refused with the path to write, and a
+// right side that is "./" or holds no "/" is refused as no path.
 func (b *boundNames) UnmarshalJSON(data []byte) error {
 	return b.unmarshal(data, func(side string, right bool) error {
 		if write, ok := paths.NameForm(side, right); ok {
 			return errNameForm(side, write)
+		}
+		// No code of its own: the refusal of the body gives one.
+		if right && (side == localPrefix || !strings.Contains(side, "/")) {
+			return errors.New(noPathText(side))
 		}
 		return nil
 	})
@@ -390,7 +396,12 @@ func (b boundNames) check() error {
 
 // errNoPath refuses a side of a bind that is no path.
 func errNoPath(side string) error {
-	return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a path: /PART, or ./PART on the right, with more parts after a \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\", at most %d parts", side, maxPathParts)
+	return service.Errorf(service.InvalidArgument, "%s", noPathText(side))
+}
+
+// noPathText is what the refusal of a side that is no path says.
+func noPathText(side string) string {
+	return fmt.Sprintf("bind gives %q, which is not a path: /PART, or ./PART on the right, with more parts after a \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\", at most %d parts", side, maxPathParts)
 }
 
 // split returns the binds of b that the maker of the realm lends, and the
@@ -416,7 +427,15 @@ func (b boundNames) checkInward(what string) error {
 	for _, name := range b.names() {
 		target, local := strings.CutPrefix(b[name], localPrefix)
 		if _, _, ok := splitTarget(target); !ok || !local {
-			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes /PATH=./REALM/.../NAME2, a path of at most %d parts", name, target, what, maxPathParts)
+			// Each side as a path, and one that is no path as the client gave it.
+			left, right := "/"+name, b[name]
+			if !validKey(name) {
+				left = strings.TrimPrefix(name, noKey)
+			}
+			if !strings.HasPrefix(right, "/") {
+				right = written(right)
+			}
+			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes /PATH=./REALM/.../NAME2, a path of at most %d parts", left, right, what, maxPathParts)
 		}
 		if !validKey(name) {
 			return errNoPath(strings.TrimPrefix(name, noKey))

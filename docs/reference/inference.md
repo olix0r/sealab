@@ -641,7 +641,7 @@ Build the base image and its stage `lower` first (see `docs/reference/install.md
 podman build -t localhost/sealab-tinker:dev -f images/tinker/Containerfile .
 ```
 
-A realm that holds the service `tinker` and the image runs a Python program in a task:
+A realm that holds the service at `/model/tinker` and the image runs a Python program in a task:
 
 ```
 sealab realm bind --image tinker=localhost/sealab-tinker:dev
