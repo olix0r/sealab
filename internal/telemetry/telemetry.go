@@ -90,11 +90,12 @@ const (
 	// speakerTask is the speaker of an export that came through a realm's
 	// socket. speakerSystem is that of an export in the root's path, which
 	// only a part of the host can state, and of an export that the Linker
-	// states as its own with service.SpeakerHeader.
+	// states as its own, in CONNECT or with service.SpeakerHeader.
 	speakerTask   = "task"
 	speakerSystem = "system"
-	// speakerServer is the speaker of an answer of Trace alone: a span of the
-	// server of a connection, which the caller reads at its own path.
+	// speakerServer is the speaker of an answer of Trace and of Follow alone:
+	// a span of the server of a connection, which the caller reads at its own
+	// path.
 	speakerServer = "server"
 )
 
@@ -275,10 +276,17 @@ func (s *Service) take(sig signal) http.Handler {
 		if scope.IsRoot() {
 			speaker = speakerSystem
 		}
-		// The Linker states its own export with service.SpeakerHeader, and
-		// removes that header from every call that it forwards. The path
-		// of such an export is the path that it is about.
+		// The Linker states its own export in CONNECT, on a connection
+		// that it hands to this service, and with service.SpeakerHeader on
+		// a call that it relays, from which it removes a caller's header.
+		// The path of such an export is the path that it is about.
+		connected, byConnect := hop.Speaker(r.Context())
 		switch stated := hop.Own(r.Context()).Values(service.SpeakerHeader); {
+		case byConnect:
+			// The header is a client's word here.
+			if connected {
+				speaker = speakerSystem
+			}
 		case len(stated) == 0:
 		case len(stated) == 1 && stated[0] == service.SpeakerSystem:
 			speaker = speakerSystem

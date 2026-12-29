@@ -19,7 +19,7 @@ import (
 // A span of a task is one model call of the caller of a connection only when
 // it has a marked link to the Linker's span of the connection, that span says
 // that the connection led to the path that the export came from, and the span
-// starts within the life of the connection. A parent that is the Linker's span
+// starts at or after that span. A parent that is the Linker's span
 // gives nothing, and no more does a link with no mark.
 func TestAServersSpanCountsForTheCallerOfItsConnection(t *testing.T) {
 	h, _, _ := newService(t, nil)
@@ -29,7 +29,6 @@ func TestAServersSpanCountsForTheCallerOfItsConnection(t *testing.T) {
 	sendSpans(t, h, "/svc/s1",
 		linkedCall(2, 1, true, noon.Add(time.Second), "counts"),
 		linkedCall(3, 1, true, noon.Add(-time.Second), "before-the-connection"),
-		linkedCall(4, 1, true, noon.Add(11*time.Second), "after-the-connection"),
 		linkedCall(5, 1, false, noon.Add(time.Second), "of-an-unmarked-link"),
 		parentAlone)
 	sendSpans(t, h, "/svc/other", linkedCall(6, 1, true, noon.Add(time.Second), "from-another-path"))

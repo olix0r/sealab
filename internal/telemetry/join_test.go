@@ -319,7 +319,7 @@ func TestAMoveInProtobufIsTheMoveInJSON(t *testing.T) {
 
 // A server's span keeps its trace only by a link that marks the Linker's span
 // of a connection, when the rule for Usage holds for it: the connection led to
-// the path of the export, and the span starts within its life. A span with any
+// the path of the export, and the span starts at or after that span. A span with any
 // other link goes to its task's trace.
 func TestASpanWithALinkToItsConnectionKeepsItsTrace(t *testing.T) {
 	h, dir, _ := newService(t, nil)
@@ -329,7 +329,7 @@ func TestASpanWithALinkToItsConnectionKeepsItsTrace(t *testing.T) {
 		linkedCall(2, 1, true, in, "of-its-connection"),
 		linkedCall(3, 1, false, in, "of-an-unmarked-link"),
 		linkedCall(4, 7, true, in, "of-no-connection"),
-		linkedCall(5, 1, true, noon.Add(time.Minute), "after-the-connection"))
+		linkedCall(5, 1, true, noon.Add(time.Minute), "after-the-connections-span"))
 	if code := exportWith(h, "/svc/s1", "Traces", "application/json", body, taskContext, ""); code != http.StatusOK {
 		t.Fatalf("the export: %d", code)
 	}
@@ -337,7 +337,7 @@ func TestASpanWithALinkToItsConnectionKeepsItsTrace(t *testing.T) {
 	if code := exportWith(h, "/svc/other", "Traces", "application/json", other, taskContext, ""); code != http.StatusOK {
 		t.Fatalf("the export: %d", code)
 	}
-	want := map[string]string{spanID(2): traceA, spanID(3): taskTrace, spanID(4): taskTrace, spanID(5): taskTrace, spanID(6): taskTrace}
+	want := map[string]string{spanID(2): traceA, spanID(3): taskTrace, spanID(4): taskTrace, spanID(5): traceA, spanID(6): taskTrace}
 	got := map[string]string{}
 	for _, s := range keptSpans(t, dir) {
 		if id := s["spanId"].(string); want[id] != "" {

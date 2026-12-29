@@ -171,7 +171,8 @@ CREATE TABLE IF NOT EXISTS span(
   failed   INTEGER NOT NULL,
   trace_by TEXT NOT NULL,
   links    TEXT NOT NULL,
-  -- facts holds the facts of a span of the system, in the form of factsText.
+  -- facts holds the facts of a span of the system, and of a span of a server
+  -- with a marked link, in the form of factsText.
   -- For its span of a task's life, named otlp.TaskSpanName, which has no
   -- facts, it holds the label and the realm name as the two pairs label=...
   -- and realm_name=..., in this order, each when present. A row of a build
@@ -236,6 +237,14 @@ const (
 	factCacheRead  = "gen_ai.usage.cache_read.input_tokens"
 	factCacheWrite = "gen_ai.usage.cache_write.input_tokens"
 	factOutput     = "gen_ai.usage.output_tokens"
+)
+
+// What a span states of the answer of its call, under the names that
+// OpenTelemetry has.
+const (
+	statusFact = "http.response.status_code"
+	upFact     = "http.request.body.size"
+	downFact   = "http.response.body.size"
 )
 
 // callOf returns the model call that the facts of a span state, and false
@@ -523,8 +532,14 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		// open row that comes after the span is ignored, as any second
 		// export is.
 		traceBy, facts := "", ""
-		if speaker == speakerSystem {
+		// A marked span of a task keeps its facts too: they are the only
+		// record of a call's facts. A reader gets them when the span counts
+		// for a caller, see trace.
+		switch {
+		case speaker == speakerSystem:
 			traceBy, facts = sp.traceBy, sp.factsColumn()
+		case sp.connection != (spanLink{}):
+			facts = factsText(sp.facts)
 		}
 		insert := spanInsert
 		if sp.open {
@@ -560,8 +575,11 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		kept := sp
 		kept.traceBy = traceBy
 		kept.facts, kept.label, kept.realm = nil, "", ""
-		if speaker == speakerSystem {
+		switch {
+		case speaker == speakerSystem:
 			kept.facts, kept.label, kept.realm = sp.facts, sp.label, sp.realm
+		case sp.connection != (spanLink{}):
+			kept.facts = sp.facts
 		}
 		here += spanSize(k, speaker, kept)
 		// A span of the system that states a fact of a call is one call,
@@ -722,30 +740,29 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 }
 
 // connectionOf returns the key of the path whose call the span sp of a server
-// at path is, the Linker's names of the server, and false for any other span. It is the one rule of a server's span, for Usage, Trace and Calls.
-// A span of a server is one model call
-// of the path C when (1) a marked link of it names the Linker's span of a
-// connection, of the speaker system, in C; (2) that span names path as the one
-// to which the Linker handed the connection; and (3) sp starts within the life
-// of the connection. The caller and the server are then the Linker's word, and
-// the amount alone is the server's. The parent of sp says nothing: for a call
-// that brings a trace context it is the client's span.
+// at path is, the Linker's names of the server, and false for any other span.
+// It is the one rule of a server's span, for Usage, Trace, Calls and Follow.
+// A span of a server is one call of the path C when (1) a marked link of it
+// names the Linker's span of a connection, of the speaker system, in C; (2)
+// that span names path as the server of the connection, and states no refusal;
+// and (3) sp starts at or after that span. The caller and the server are then
+// the Linker's word, and the amount alone is the server's. The parent of sp
+// says nothing: for a call that brings a trace context it is the client's span.
 //
-// The Linker writes no span of a connection. A store can hold those that the
-// Linker of v0.1.0-rc.4 wrote, and the rule is for them.
+// The Linker's span ends with its answer to the ask, and the connection lives
+// on, so the end of that span bounds nothing.
 func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (caller string, names serverNames, ok bool, err error) {
 	var from, facts string
-	var start, duration int64
-	var open bool
-	err = q.QueryRowContext(ctx, "SELECT path, start, duration, open, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
-		sp.connection.traceID, sp.connection.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&from, &start, &duration, &open, &facts)
+	var start int64
+	err = q.QueryRowContext(ctx, "SELECT path, start, facts FROM span WHERE trace_id = ? AND span_id = ? AND speaker = ? AND name = ? LIMIT 1",
+		sp.connection.traceID, sp.connection.spanID, speakerSystem, otlp.ConnectionSpanName).Scan(&from, &start, &facts)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", names, false, nil
 	case err != nil:
 		return "", names, false, err
 	}
-	conn := tracedSpan{start: start, duration: duration, open: open, facts: factsOf(facts)}
+	conn := tracedSpan{start: start, facts: factsOf(facts)}
 	if !handedTo(conn, path, sp.start) {
 		return "", names, false, nil
 	}
@@ -855,9 +872,10 @@ func countServed(ctx context.Context, tx *sql.Tx, caller string, conn tracedSpan
 }
 
 // handedTo reports whether the span conn of a connection says that the Linker
-// handed it to path, and at is within its life.
+// handed it to path, and at is not before it.
 func handedTo(conn tracedSpan, path string, at int64) bool {
-	return slices.Contains(conn.facts, service.Fact{Key: serverPathKey, Value: path}) && at >= conn.start && (conn.open || at <= conn.start+conn.duration)
+	refused := slices.ContainsFunc(conn.facts, func(f service.Fact) bool { return f.Key == refusedKey })
+	return !refused && at >= conn.start && slices.Contains(conn.facts, service.Fact{Key: serverPathKey, Value: path})
 }
 
 // wait keeps the call c of a server at path until the Linker's record of the
@@ -1021,10 +1039,11 @@ const usageQuery = `SELECT path, model, count(*), total(input), total(output), t
 // traceQuery gives the spans of a trace that are at and below a path, and then,
 // with their callers, the spans of servers that count for a caller at and below
 // it and that are no such span of the trace.
-const traceQuery = `SELECT id, path, speaker, span_id, parent, name, start, duration, failed, trace_by, links, facts, open, '' FROM span
+const traceQuery = `SELECT id, path, speaker, span_id, parent, name, start, duration, failed, trace_by, links, facts, open, '',
+		EXISTS (SELECT 1 FROM served c WHERE c.seq = span.seq AND c.span = span.id AND c.caller != '') FROM span
 	WHERE trace_id = ?1 AND path >= ?2 AND path < ?3 AND (start, id) > (?4, ?5)
 	UNION ALL
-	SELECT v.span, s.path, s.speaker, s.span_id, s.parent, s.name, v.start, s.duration, s.failed, s.trace_by, s.links, s.facts, s.open, v.caller FROM served v JOIN span s ON s.id = v.span
+	SELECT v.span, s.path, s.speaker, s.span_id, s.parent, s.name, v.start, s.duration, s.failed, s.trace_by, s.links, s.facts, s.open, v.caller, 1 FROM served v JOIN span s ON s.id = v.span
 	WHERE v.trace_id = ?1 AND v.caller >= ?2 AND v.caller < ?3 AND (v.start, v.span) > (?4, ?5)
 		AND NOT EXISTS (SELECT 1 FROM span t WHERE t.trace_id = ?1 AND t.span_id = s.span_id AND t.path = s.path AND t.speaker = s.speaker AND t.path >= ?2 AND t.path < ?3)
 	ORDER BY start, id LIMIT ?6`
@@ -1098,11 +1117,15 @@ func (s *store) trace(ctx context.Context, path, traceID string, afterStart, aft
 	for rows.Next() {
 		sp := keptSpan{tracedSpan: tracedSpan{traceID: traceID}}
 		var links, facts string
-		if err := rows.Scan(&sp.id, &sp.path, &sp.speaker, &sp.spanID, &sp.parent, &sp.name, &sp.start, &sp.duration, &sp.failed, &sp.traceBy, &links, &facts, &sp.open, &sp.caller); err != nil {
+		var call bool
+		if err := rows.Scan(&sp.id, &sp.path, &sp.speaker, &sp.spanID, &sp.parent, &sp.name, &sp.start, &sp.duration, &sp.failed, &sp.traceBy, &links, &facts, &sp.open, &sp.caller, &call); err != nil {
 			return nil, 0, false, err
 		}
 		sp.links = linksOf(links)
 		sp.setFactsColumn(facts)
+		if sp.speaker != speakerSystem && !call {
+			sp.facts = nil
+		}
 		out = append(out, sp)
 	}
 	return out, gone, anyGone, rows.Err()
@@ -1110,7 +1133,8 @@ func (s *store) trace(ctx context.Context, path, traceID string, afterStart, aft
 
 // after returns the sequence numbers of the next exports after a cursor, at
 // and below a path and of the signals, up to the sequence number upto,
-// oldest first and at most limit. It returns with them the last sequence
+// oldest first and at most limit. An export of a server that holds a call of
+// a path there counts as one of these exports: see callsOf. It returns with them the last sequence
 // number, at or below the path, of an export that is gone, or 0 for none.
 // Both are of one state of the store.
 //
@@ -1127,11 +1151,8 @@ func (s *store) after(ctx context.Context, path string, signals []string, cursor
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(upto), 0) FROM gone WHERE path >= ? AND path < ?", from, before).Scan(&gone); err != nil {
 		return nil, 0, err
 	}
-	args := []any{from, before, cursor, upto}
-	for _, sig := range signals {
-		args = append(args, sig)
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT seq FROM export WHERE path >= ? AND path < ? AND seq > ? AND seq <= ? AND signal IN (?"+strings.Repeat(", ?", len(signals)-1)+") ORDER BY seq LIMIT ?", append(args, limit)...)
+	query, args := exportsOf(from, before, cursor, upto, signals)
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY 1 LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1146,21 +1167,105 @@ func (s *store) after(ctx context.Context, path string, signals []string, cursor
 	return seqs, gone, rows.Err()
 }
 
-// before returns the cursor that starts the answer of Follow with the nth
-// newest export, at and below a path and of the signals: the sequence number
-// before that export, or 0 when the store holds fewer than n. It reads
-// sequence numbers alone, from the index of the path.
-func (s *store) before(ctx context.Context, path string, signals []string, n int) (cursor int64, err error) {
-	from, upto := span(key(path))
-	args := []any{from, upto}
+// exportsOf returns the query of the sequence numbers that after reads, with
+// its arguments: the exports of the signals that a path of the range from and
+// before sent, and those that hold a call of such a path, after cursor and up
+// to upto.
+func exportsOf(from, before string, cursor, upto int64, signals []string) (string, []any) {
+	in := "signal IN (?" + strings.Repeat(", ?", len(signals)-1) + ")"
+	args := []any{from, before, cursor, upto}
 	for _, sig := range signals {
 		args = append(args, sig)
 	}
-	err = s.r.QueryRowContext(ctx, "SELECT seq - 1 FROM export WHERE path >= ? AND path < ? AND signal IN (?"+strings.Repeat(", ?", len(signals)-1)+") ORDER BY seq DESC LIMIT 1 OFFSET ?", append(args, n-1)...).Scan(&cursor)
+	return "SELECT seq FROM export WHERE path >= ? AND path < ? AND seq > ? AND seq <= ? AND " + in +
+		" UNION SELECT e.seq FROM served v JOIN export e ON e.seq = v.seq WHERE v.caller >= ? AND v.caller < ? AND v.seq > ? AND v.seq <= ? AND e." + in, append(args, args...)
+}
+
+// before returns the cursor that starts the answer of Follow with the nth
+// newest export, at and below a path and of the signals: the sequence number
+// before that export, or 0 when the store holds fewer than n. It reads
+// sequence numbers alone.
+func (s *store) before(ctx context.Context, path string, signals []string, n int) (cursor int64, err error) {
+	from, upto := span(key(path))
+	query, args := exportsOf(from, upto, 0, math.MaxInt64, signals)
+	err = s.r.QueryRowContext(ctx, "SELECT seq - 1 FROM ("+query+") ORDER BY seq DESC LIMIT 1 OFFSET ?", append(args, n-1)...).Scan(&cursor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
 	return cursor, err
+}
+
+// callsOf returns what a reader of a path reads in the place of the export e,
+// which a server at another path sent: an export of the spans of e that count
+// for a caller at and below the path, a resource for each. It is made of the
+// rows, so it holds what Trace gives of such a span, and nothing that names
+// the server's path. Its path is that of the first caller. It returns false
+// when e holds no such call.
+func (s *store) callsOf(ctx context.Context, path string, e keptExport) (keptExport, bool, error) {
+	from, before := span(key(path))
+	rows, err := s.r.QueryContext(ctx, `SELECT v.caller, v.name, v.status, v.bytes_up, v.bytes_down, v.trace_id, s.span_id, s.parent, s.name, v.start, s.duration, s.failed, s.links, s.facts
+		FROM served v JOIN span s ON s.id = v.span WHERE v.seq = ? AND v.caller >= ? AND v.caller < ? ORDER BY v.caller, v.span`, e.seq, from, before)
+	if err != nil {
+		return e, false, err
+	}
+	defer rows.Close()
+	var resources, spans []any
+	var last [2]string
+	e.path = ""
+	for rows.Next() {
+		var caller, name, traceID, spanID, parent, endpoint, links, facts string
+		var status, up, down sql.NullInt64
+		var start, duration int64
+		var failed bool
+		if err := rows.Scan(&caller, &name, &status, &up, &down, &traceID, &spanID, &parent, &endpoint, &start, &duration, &failed, &links, &facts); err != nil {
+			return e, false, err
+		}
+		e.path = cmp.Or(e.path, caller)
+		attrs := []any{}
+		for _, f := range factsOf(facts) {
+			if f.Key != upFact && f.Key != downFact {
+				attrs = append(attrs, attribute(f.Key, f.Value))
+			}
+		}
+		for _, a := range []struct {
+			key string
+			n   sql.NullInt64
+		}{{statusFact, status}, {upFact, up}, {downFact, down}} {
+			if a.n.Valid {
+				attrs = append(attrs, map[string]any{"key": a.key, "value": map[string]any{"intValue": strconv.FormatInt(a.n.Int64, 10)}})
+			}
+		}
+		sp := map[string]any{"traceId": traceID, "spanId": spanID, "name": endpoint, "kind": 2,
+			"startTimeUnixNano": strconv.FormatInt(start, 10), "endTimeUnixNano": strconv.FormatInt(start+duration, 10), "attributes": attrs}
+		if parent != "" {
+			sp["parentSpanId"] = parent
+		}
+		if failed {
+			sp["status"] = map[string]any{"code": 2}
+		}
+		var linked []any
+		for _, l := range linksOf(links) {
+			linked = append(linked, map[string]any{"traceId": l.traceID, "spanId": l.spanID})
+		}
+		if linked != nil {
+			sp["links"] = linked
+		}
+		// The rows of one caller and name are next to each other or are two
+		// resources, which OTLP takes.
+		if now := [2]string{caller, name}; now != last {
+			last, spans = now, nil
+			of := cmp.Or(strings.TrimSuffix(caller, "/"), "/")
+			resources = append(resources, map[string]any{"resource": map[string]any{"attributes": []any{
+				attribute("service.name", name), attribute(pathAttr, of), attribute(speakerAttr, speakerServer)}}})
+		}
+		spans = append(spans, sp)
+		resources[len(resources)-1].(map[string]any)["scopeSpans"] = []any{map[string]any{"scope": map[string]any{"name": "sealab.service"}, "spans": spans}}
+	}
+	if err := rows.Err(); err != nil || len(resources) == 0 {
+		return e, false, err
+	}
+	e.body, err = encode(resources, otlp.Signals[0])
+	return e, err == nil, err
 }
 
 // keptExport is one export that the store holds.
