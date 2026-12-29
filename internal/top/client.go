@@ -12,6 +12,7 @@ package top
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,9 +25,11 @@ import (
 	"strings"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	system "tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // client reads a Linker's socket.
@@ -45,7 +48,7 @@ func newClient(socket string) *client {
 	}}
 	return &client{
 		socket: socket,
-		http:   &http.Client{Timeout: 10 * time.Second, Transport: transport},
+		http:   &http.Client{Timeout: connectclient.CallTimeout, Transport: transport},
 		stream: &http.Client{Transport: transport},
 	}
 }
@@ -68,15 +71,17 @@ func (c *client) send(ctx context.Context, h *http.Client, method, path string, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if connect := connectclient.From(ctx, c.socket); connect != nil {
+		h = &http.Client{Timeout: h.Timeout, Transport: connect}
+	}
 	resp, err := h.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("the socket %s does not answer: %w", c.socket, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		var e struct{ Code, Message string }
-		json.Unmarshal(answer, &e)
+		answer, _ := io.ReadAll(io.LimitReader(resp.Body, connectclient.MaxErrorBody))
+		e := cmp.Or(connectclient.DecodeError(answer), &service.Error{})
 		return nil, &callError{path, resp.StatusCode, e.Code, e.Message}
 	}
 	return resp, nil
@@ -107,7 +112,7 @@ func (c *client) call(ctx context.Context, method, path string, body, out any) e
 		return err
 	}
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, connectclient.MaxLargeAnswer))
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}

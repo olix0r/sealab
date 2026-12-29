@@ -178,7 +178,7 @@ func runNoun(noun string, rest []string, stdin io.Reader, stdout, stderr io.Writ
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	c := &client{ctx: find.With(withTraceParent(ctx, getenv)), cmd: &v.command, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	c := &client{ctx: find.With(withConnect(withTraceParent(ctx, getenv), getenv)), cmd: &v.command, json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
 	return report(v.run(c, a), a.json, usageOf(v.help), stdout, stderr)
 }
 

@@ -35,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/host"
@@ -107,6 +108,9 @@ type Kind struct {
 	// socket, and notes each failure. It takes what is the provider's from
 	// the kind k that it serves.
 	Handler func(k Kind, socket, service string, notes *Notes) http.Handler
+	// upstream passes the calls of the kind on in place of the relay to the
+	// realm socket, and is nil for the relay.
+	upstream http.Handler
 }
 
 // Call is one call of a provider: the path of the call on the address, and the
@@ -341,13 +345,20 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 // A request that is one of the kind's Calls, with any query, becomes a POST
 // of /NAME/ENDPOINT of that call with that query on the realm socket, also when
 // the call of the provider is a GET. The body and the answer
-// pass as they arrive, through the Linker's own relay, which holds at most
-// 32 KiB of either and frames the hop anew.
+// pass as they arrive: through the Linker's own relay, which holds at most 32
+// KiB of either, or with the switch of connect/v1 on a connection to the
+// service. There a call holds at most 64 KiB of an answer that the client has
+// not read, in HTTP/2's window and in the proxy's copy, and on HTTP/2 at most
+// 512 KiB of the body, one frame of the server's largest size. Each frames the
+// hop anew.
 // An error of sealab's own reaches the client in the provider's format; see
 // translator. The handler answers every other request itself, in the
 // provider's error format, and sends nothing else to the socket.
 func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
-	relay := linker.Upstream(socket)
+	relay := k.upstream
+	if relay == nil {
+		relay = linker.Upstream(socket)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var endpoint, query string
 		matched := slices.ContainsFunc(k.Calls, func(c Call) bool {
@@ -668,12 +679,15 @@ func get(ctx context.Context, socket, path string, timeout time.Duration) ([]byt
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	if connect := connectclient.From(ctx, socket); connect != nil {
+		client.Transport = connect
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach the realm socket %s: %w", socket, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, connectclient.MaxAnswer))
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach the realm socket %s: %w", socket, err)
 	}
@@ -934,6 +948,15 @@ func Run(ctx context.Context, c Config) (int, error) {
 		}
 		chosenFor[i] = chosen{name, named}
 	}
+	if connectclient.Enabled(variable(c.Environ, connectclient.SwitchEnv)) {
+		ctx = connectclient.With(ctx, variable(c.Environ, service.TraceEnv))
+	}
+	// upstream is how a call passes on: nil for the relay to the socket.
+	var upstream http.Handler
+	if connect := connectclient.From(ctx, c.Socket); connect != nil {
+		defer connect.Close()
+		upstream = connectclient.Forward(connect)
+	}
 	held, sig, err := discover(ctx, c)
 	if sig != nil {
 		return signalStatus(sig), nil
@@ -989,6 +1012,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 			fmt.Fprintf(c.Stderr, "%s: the kind %s is not served: %v\n", Name, k.Name, err)
 			continue
 		}
+		k.upstream = upstream
 		srv := serve(ln, k, k.Handle(c.Socket, service, notes), linker.StillTimeout)
 		defer srv.Close()
 	}
@@ -998,7 +1022,11 @@ func Run(ctx context.Context, c Config) (int, error) {
 		ln, err := net.Listen("tcp", cmp.Or(c.otlpAddress, OTLPAddress))
 		switch {
 		case err == nil:
-			srv := serve(ln, Kind{}, otlpHandler(c.Socket, name), linker.StillTimeout)
+			h := otlpHandler(c.Socket, name)
+			if upstream != nil {
+				h = otlpTo(upstream, name)
+			}
+			srv := serve(ln, Kind{}, h, linker.StillTimeout)
 			defer srv.Close()
 		case errors.Is(err, syscall.EADDRINUSE):
 			// Another program of the container holds the address, such
@@ -1079,7 +1107,11 @@ func telemetryService(h realmHolds) (string, bool) {
 // handler answers every other request itself, and sends nothing else to the
 // socket.
 func otlpHandler(socket, name string) http.Handler {
-	relay := linker.Upstream(socket)
+	return otlpTo(linker.Upstream(socket), name)
+}
+
+// otlpTo is otlpHandler with relay as the handler that passes a call on.
+func otlpTo(relay http.Handler, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		endpoint, ok := otlp.Endpoint(r.URL.Path)
 		if !ok || r.Method != http.MethodPost || r.URL.RawPath != "" {

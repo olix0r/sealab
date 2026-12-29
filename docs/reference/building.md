@@ -16,6 +16,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/host`: the services of the host: their names, their directory and their units.
   `install` below it holds the steps of `sealab host install`.
 - `internal/find`: finds a service of the system for a client. `findtest` below it is a stand-in for the Linker.
+- `internal/connectclient`: the Go client of `connect/v1`, which the variable `SEALAB_CONNECT=1` turns on. `connecttest` below it is a stand-in for the Linker.
 - `internal/inference`: what the inference services share. A package below it holds what is of one provider.
 - `internal/gitservice`: the git service and git's helper.
 - `internal/itemservice`: the service of a list of open items (`docs/reference/services.md`, "A list of open items").
