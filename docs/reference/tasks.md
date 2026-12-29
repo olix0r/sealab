@@ -167,9 +167,8 @@ The task stays after the command, as any task does, and `task output` reads what
 `task run` can return before the system holds the end of the task: `task show` can then still say `running`, and `task remove` can refuse the task.
 A script that reads the end or removes the task runs `sealab task wait` of it first.
 An interrupt and a closed standard output end the call, and the task ends with its call.
-With a Linker that runs with `--calls`, as by default, the bytes of a call that passes no server pass no Linker, and a restart of the Linker ends neither the call nor the task (`host.md`, "An attached task").
+The bytes of a call that passes no server pass no Linker, and a restart of the Linker ends neither the call nor the task (`host.md`, "An attached task").
 The bytes of a call that a server passes on, such as a bridge, pass each Linker on the way, and a restart of one of them ends the call with `unavailable`, and the task gets SIGTERM.
-With `--calls=false`, a restart of the Linker ends the call with `unavailable`, and the task gets SIGTERM from its `sealab-tether`.
 A restart of the Runner ends no call.
 
 `task run --detach` starts a task that outlives the command, and `task wait` by id waits for it:

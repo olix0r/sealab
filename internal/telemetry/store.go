@@ -730,6 +730,9 @@ func (s *store) newest(ctx context.Context) (int64, error) {
 // of the connection. The caller and the server are then the Linker's word, and
 // the amount alone is the server's. The parent of sp says nothing: for a call
 // that brings a trace context it is the client's span.
+//
+// The Linker writes no span of a connection. A store can hold those that the
+// Linker of v0.1.0-rc.4 wrote, and the rule is for them.
 func connectionOf(ctx context.Context, q querier, sp tracedSpan, path string) (caller string, names serverNames, ok bool, err error) {
 	var from, facts string
 	var start, duration int64

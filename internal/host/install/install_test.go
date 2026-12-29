@@ -136,7 +136,7 @@ func TestAProgramThatIsNotThisMonitorStopsTheInstall(t *testing.T) {
 		// The tether of v0.1.0-rc.3.
 		"a tether that takes no connection": "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\n",
 		// The tether of v0.1.0-rc.4.
-		"a tether of calls": "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n",
+		"a tether of v0.1.0-rc.4": "conmon version 2.1.13\ncaller: SEALAB_TETHER_CALLER\ncalls: 1\n",
 	} {
 		f := newFake(t)
 		f.tether = version

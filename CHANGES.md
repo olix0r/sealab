@@ -10,6 +10,40 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-29: the Linker routes each request of a task again
+
+### New
+
+Changed: a task has one socket, `/run/sealab/sealab.sock`, and the Linker resolves each request on it and sends it on, as in v0.1.0-rc.3: there is no directory `call` and no socket `call/NAME.sock`.
+A server that a daemon or a task serves reads its caller from the header `Sealab-Realm` again.
+The Linker writes its line "call" for each request to such a server, bounds the requests into each name, and states each request to the views, `sealab top` and `Usage`.
+A restart of the Linker ends each connection that it relays, but not a `sealab task run` without `--detach`, unless a server passes its request on, such as a bridge.
+The member `first_line` of a description is gone, and the Linker refuses a description that has it.
+The Linker takes the flag `--calls`, does nothing with it, and logs a warning, so a unit that holds the flag still starts the Linker.
+
+### Do
+
+Install the Linker, the Runner, `sealab-tether` and the telemetry service of this version together, and restart them, as `sealab host install` of a release does.
+It refuses a `sealab-tether` that cannot carry a `sealab task run` without `--detach` for this Linker, such as that of v0.1.0-rc.3 or v0.1.0-rc.4.
+It refuses a unit file that changed since it wrote the file: if you added `--calls=false` to the unit of the Linker by hand, remove the file first.
+Stop each task and daemon that v0.1.0-rc.4 started, and start it again.
+Until then, such a task has sockets below `call` that get no answer, so each request that its `sealab` command, its proxy or `sealab.py` sends to a name with such a socket fails.
+Build each server that says `first_line` again, with this version, and start it: each server of `sealab.serve` from an image of v0.1.0-rc.4, and each server of package `service` or of an inference engine that sets `FirstLine`.
+Until then, the Linker refuses its description: `sealab service list` shows none of its endpoints and no protocol.
+`sealab service describe`, `sealab service call` and the proxy of a task refuse its name, so an agent cannot reach such an inference service through its proxy.
+A request that reads no description, such as one of `sealab.call`, still reaches it with the caller in the header.
+A client in an image of v0.1.0-rc.4 needs no new image: it uses `sealab.sock` in a task with no directory `call`.
+Where a bridge joins two hosts, update the lending host and its servers first: a Linker of this version refuses a description with `first_line` from the other side.
+
+### Stop using
+
+`--calls`, the member `first_line`, and `Service.FirstLine` and `ReadFirstLine` of package `service`.
+
+### Going back
+
+Install v0.1.0-rc.4 with its `sealab-tether`: the install of v0.1.0-rc.4 refuses the `sealab-tether` of this version.
+Restart the Linker and the Runner, and stop and start each task and daemon.
+
 ## 2026-12-29: the view of what a realm holds shows no empty section
 
 ### New

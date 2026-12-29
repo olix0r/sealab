@@ -170,7 +170,7 @@ In the detail, each line of a value after its first starts with `| `, so no valu
 The mark of `brand/` stands in the bottom right corner of the tree, where it covers no text, and goes when it has no room.
 It rests when no task of the tree runs, and one dot of it blinks while one runs.
 It plays when a task starts or ends, and while the Linker is busy: when the calls that ended in the last 2 seconds took 800 ms or more together.
-The span of a connection is no such call: the Linker reads no byte of it.
+The span of a connection, which a store can hold from v0.1.0-rc.4, is no such call (see `telemetry.md`, "The store").
 Its form follows the names of the running tasks, so the same work has the same form.
 A double click on it plays it once.
 It reads the times, the speaker and the name of each span from one `Follow` of the signal `traces`, with `last` set to 1.
@@ -419,13 +419,13 @@ Tab moves between these sections and the calls, and the line of status then has 
 The lower part is one line for each call into the name from the path of the realm, or `/`, and below, the newest at the bottom, which the view follows as the view of a realm follows traces.
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
-The calls that the Linker relayed are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
-A call that reaches an endpoint on a connection that the Linker handed to the service is a span that the server states, and the view reads those by `Calls` with the lists, each 2 seconds (see `telemetry.md`, "The read service").
-A call on such a connection that the server refuses before an endpoint runs, such as one of an unknown endpoint, has no span, and the view does not show it.
-The status and the bytes of a call that the server states are the server's word: the status is what the server says that it answered.
+The calls that the Linker relays are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, but the span of a connection, from one `Follow` of the path with `last` 1,000 and the exports that come after.
+The view also reads by `Calls` the calls that a server states with a span of its own, with the lists, each 2 seconds (see `telemetry.md`, "The read service").
+The Linker writes no span of a connection, so `Calls` holds only calls of the connections that a store holds from the Linker of v0.1.0-rc.4 (see `telemetry.md`, "The store").
+The status and the bytes of a call that a server states are the server's word: the status is what the server says that it answered.
 Of a relayed call, the status is what the Linker saw.
 What the server's span does not state shows as `-`.
-At the path `/`, the view finds a call that the server states by the host's name of the service, as it finds a relayed one.
+At the path `/`, the view finds a call that a server states by the host's name of the service, as it finds a relayed one.
 For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
 The Linker makes no span of a call of `/sys/realm`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
 Of a relayed call, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
@@ -814,7 +814,7 @@ A trace with no span of that id fails with `not_found`.
 An agent goes down a trace by the `span_id` of the row that it wants.
 
 `tool` and `command` come from the exports of the path of a task, by `Follow` with `once`, and only when a row is a span of a task that is no task's life: the first picture of a team calls no `Follow`.
-`Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, and the one call of `view service` that finds the relayed calls, which each have `last` 1,000 and `once`, and for the one call of the mark of `sealab top` (see "The mark").
+`Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, and the one call of `view service` that finds the calls, which each have `last` 1,000 and `once`, and for the one call of the mark of `sealab top` (see "The mark").
 
 `view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden`, `hidden_error`, `count`, `longest_ns` and `levels`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `status_message`, `attributes`, `events` and `links`, each when the span has it.
 `attributes` is an object of keys and values, each a text.

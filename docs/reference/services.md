@@ -112,7 +112,7 @@ The root lends `/bsky/read` as it lends a service of the directory, and `service
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 Lend a set, such as `/model`, only to a realm that may have all that ever comes into it: a bind that the root adds below the set later reaches that realm with no further bind, so a realm that may use two models gets `/model/KIND` for each.
 To bind a name at the root is to trust its server to take the calls of that name.
-It also trusts the server's facts, such as a count of tokens, which the Linker puts on the span of each call that it relays (see `docs/reference/telemetry.md`, "The Linker's spans").
+It also trusts the server's facts, such as a count of tokens, which the Linker puts on the span of each call (see `docs/reference/telemetry.md`, "The Linker's spans").
 Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `/sys/realm` and `/sys/task`, so give no realm of the path a `/sys/realm` or a `/sys/task` that it does not need.
 
 A bind can go on below a server, so that a realm gets a part of what the server serves:
@@ -130,8 +130,6 @@ Through a bridge the far Linker resolves the path part by part, so the limit the
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
 Between the two steps, a call of the name answers `unavailable`.
-A service can take a connection that the Linker hands to it (see `docs/realm-contract.md`, "The span of a call on a handed connection").
-It states the facts of such a call in a span that it sends through `/telemetry/write` of its realm, so bind `/telemetry/write` into the realm of its server.
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
 
@@ -254,21 +252,6 @@ A path below any other endpoint gets `not_found`, as does one with an empty part
 A part below the endpoint of a call through the Linker is any part that is not empty, is not `.` or `..`, and has no `/`, no space and no control character, so it may start with a digit.
 `service.Rest` gives its bytes as the caller sent them.
 The Linker answers `not_found` for a path with a `%`, so an id with other characters goes in the query or in the body.
-
-A service can take a connection that the Linker hands to it, in place of the Linker's relay.
-It sets `Service.FirstLine`, and serves on the wrap that `service.ReadFirstLine` returns.
-The Linker writes the first line of such a connection, and reads no byte of it.
-So the Linker records the connection and no call on it.
-A service that states no facts sets `FirstLine` in each case.
-A service that states facts sets it only where it can send the span of each call: it gives `ReadFirstLine` a `SpanSender`, and sets `FirstLine` only when `SpanSender.Reaches` is true.
-The package holds these rules on such a connection:
-
-- The wait for the head of a request, the first line with it, and the wait for the next request end after 30 seconds.
-  This bound holds also for a relayed connection of the same server.
-- A connection on which no byte moves either way ends after the time that `ReadFirstLine` takes, such as `service.StillBound`, which is 15 minutes.
-- A path that the relay refuses is refused: one with an empty part, `.` or `..`, or with `%`, a space or a control character in a part.
-  It gets `not_found`, or status 400 from Go's server.
-  `service/testdata/paths.json` holds the paths that the tests of the relay and of both libraries try.
 
 A service in Go offers an endpoint in another format with `service.Stream`.
 The endpoint has a name and a description and no schema.

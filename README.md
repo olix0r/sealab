@@ -11,7 +11,7 @@
 
 An environment is called a *realm*.
 A program that runs in one is a *task*, in a container with no network, or with one that you gave the realm.
-A task reaches the services of its realm through unix sockets of its own, and sealab puts no credential in the container.
+A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
 $ sealab realm new reef --bind /model/anthropic=/anthropic --image agent --memory 2G --cpus 2
@@ -60,7 +60,7 @@ sealab adds names and boundaries, and leaves the rest where it is.
 - A service of the host is a unit that you install, start and stop yourself, but for the telemetry service, which `sealab host install` installs and starts. `sealab host unit` prints such a unit, and sealab finds the service by its socket. A program in a realm can also serve a name.
 
 Two units of sealab's own do the work.
-The *Linker* decides who reaches what: it serves the sockets of each task, and it has no network and cannot start a program itself.
+The *Linker* decides who reaches what: it serves the socket of each task, and it has no network and cannot start a program itself.
 The *Runner* starts and stops the tasks, and no task can reach it.
 
 ## What sealab does not do

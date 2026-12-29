@@ -37,7 +37,7 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
   A task is a program that runs in a realm, in a container.
   It holds the realm's services under the same paths, and has the network that its start names, or else the realm's tethers ("A task").
 - The root realm, the host's own socket, is the one exception: it holds every service of the host, each under its own service name, and the system's four services at `/sys/realm`, `/sys/task`, `/sys/version` and `/sys/volume` ("The system's paths"), and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
-- The Linker serves each task that runs on sockets of its own.
+- The Linker serves each task that runs on a socket of its own.
 
 A realm and a daemon survive a reboot of the host, and a task does not: see "A reboot".
 
@@ -47,10 +47,9 @@ The format of a body, the format of an answer and a service's errors are that se
 
 ## The socket
 
-- Each task that runs has one unix socket for everything that its realm holds, and beside it a socket for each single name, and no other task can see them. A realm has no socket, because no process is in it; a task that ended has none either.
-- Each realm and each task has its own directory on the host. A task's directory holds its socket and, when they are there, the directories `call` and `serve`, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
+- Each task that runs has one unix socket, and no other task can see it. A realm has no socket, because no process is in it; a task that ended has none either.
+- Each realm and each task has its own directory on the host. A task's directory holds its socket and, when it is there, the directory `serve`, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
-  The socket of a name is at `/run/sealab/call/NAME.sock`, and takes a path from the endpoint on. A name of more than 85 bytes has none, and with `sealab linker --calls=false` no name has one.
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
 - On a host whose Runner has the flag `--sealab-image`, a task also has the image `sealab` at `/run/sealab-bin`, read-only, and the proxy there starts its command (`docs/reference/images.md`).
@@ -106,8 +105,6 @@ The format of a body, the format of an answer and a service's errors are that se
 - The Linker bounds the open calls of one socket, on all its connections together, to 256. A call above the bound gets `unavailable`.
   One HTTP/2 connection carries at most 100 calls at once.
   A call that waits for its turn under the bound on the rate of calls ("The caps") is an open call.
-- These two bounds are on the connections that the Linker serves. A connection that it hands to a server is not under them ("A call into a served name").
-- A connection that the Linker hands to a server carries what that server speaks: the package `service` and `sealab.py` speak HTTP/1.1 alone on it.
 
 ## Names
 
@@ -939,7 +936,6 @@ A removal asks the Runner nothing.
 - An ended task that stays counts toward its own bound ("A task's end").
 - The Linker bounds the rate of the calls of the tasks of one realm together, with a token bucket that holds 10,000 turns, is full at first, and gains 1,000 turns a second.
   Each call on the socket of a task takes one turn: a call of a service, a call of the system, `GET /`, and a call that the Linker then refuses.
-  A call on a connection that the Linker handed to a server takes no turn, because the Linker reads no byte of it.
   A call above the bound waits until its turn, and is not refused.
   A call that waits is an open call of its socket ("The socket").
   A call above the bound of open calls of a socket is refused at once and waits for no turn, so the bound on the rate does not slow these refusals.
@@ -958,7 +954,7 @@ A maker learns the binds of a realm that it made, from `/sys/realm/Show` and `Li
 What the Linker itself writes names no id above the caller's realm, and no service of the host that the caller does not hold under that service name, except toward the service or the operator:
 
 - The member `name` of `realm` in `GET /`, which gives a task the name of its realm from the host down: it learns the name of each realm above its own.
-- The attribute `sealab.host_service` of the Linker's span of a call and of its span of a connection, which a reader of the caller's path gets from `Follow` of the telemetry service: the name of the service of the host, or the root's name of a server.
+- The attribute `sealab.host_service` of the Linker's span of a call, which a reader of the caller's path gets from `Follow` of the telemetry service: the name of the service of the host, or the root's name of a server.
 - The path on the hop. The Linker writes the service's own name into the path that it sends to the service, and the path that the realm holds stays in what the task sent (see "What the Linker does").
 - The member `service` of each description, and of each entry of a set, that `GET /` and `GET /<path>` give. The Linker sets it to the path that the task holds.
 - The answers of `/sys/realm` and `/sys/task`, and the Linker's own errors.
@@ -973,7 +969,7 @@ A server learns the ids of the caller's path below the lowest realm that holds b
 A server also gets the parts of a right side that goes on below it, and can say them in an answer.
 The Linker itself gives them to a maker alone: a task's `Explain` stops at its maker's bind with `above`.
 
-Everything else of a service reaches the caller unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
+Everything else of a service passes through the Linker unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
 A service of the host that names itself there tells the task that name, and the Linker cannot stop it.
 A service of the host is trusted not to name itself where that matters, as "What a service does" asks, and the Linker does not check it.
 
@@ -1174,7 +1170,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   - The status of a task that ran is the word of its `sealab-tether`: `state` and `exit_code`, and no other member.
     It can come before `Show` and `Wait` hold the end.
     A client that wants the rest reads the task by its `Task-Id`.
-  - A restart of the Linker ends no such task, also when the next Linker runs with `--calls=false`.
+  - A restart of the Linker does not end such a task.
     The end of the connection is the caller's leave: the `sealab-tether` sends the task SIGTERM, and the task ends by itself, not as `stopped`.
   - The connection has no alive frame, and no stillness cuts it.
   - A forwarded call carries no `Sealab-Attach`, so a server is never asked for a connection.
@@ -1501,8 +1497,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The list has at most 256 entries, and the answer then has the member `cut`, `true`: `GET` of a set lists what is below it.
   An entry is the description of the service that the path reaches, as "Descriptions" defines it. The Linker gets it from the service, by the service's own service name.
   The Linker checks the form of a description before it passes it on, by the rules of "Descriptions": the answer has status 200, the `service` member of a service of the host is the service's own name, and no member is present that "Descriptions" does not list, repeats, or spells in another case.
-  A server's description can also hold the member `server`, and the check reads neither that member nor `service` from a server: the Linker states both.
-  Apart from the check, the Linker reads whether the `service` of a server starts with `/`, to know whether it can hand the server a connection ("The span of a call on a handed connection").
+  A server's description can also hold the member `server`, and the Linker reads neither that member nor `service` from a server: it states both.
   Then it sets `service` to the path that reaches the server, with its `/`, so this member gives a realm its own path and not the service name of the host's service.
   The rest of the description passes as the service wrote it ("What a realm can learn about names").
   A service therefore cannot put another service's service name, or content of its own choosing, at the top of a realm's answer.
@@ -1624,8 +1619,7 @@ A service reads the scope of a call in one place in its code, from the header `S
 
 ## What the Linker does
 
-The Linker decides in this order, and the first rule that applies gives the answer.
-These rules are for each request that the Linker reads: it reads none of a connection that it hands to a server ("The span of a call on a handed connection").
+The Linker decides in this order, and the first rule that applies gives the answer:
 
 1. A request that asks for a protocol upgrade gets `invalid_argument`.
    An upgraded connection is a byte tunnel that these rules no longer govern.
@@ -1746,8 +1740,8 @@ It cuts a followed `Output` and a held `Wait` at once.
 It cannot tell whether an answer that it relays has an end, so such a call has 1 second to end, and the Linker then cuts it: a call of a service of the host or of a served name, and a `Run`.
 A cut answer never reads as whole.
 Every other call of the host's socket ends by itself, and has the grace of the stop.
-A call of a task that the Linker relays or answers itself is cut when the Linker ends, and a call on a connection that it handed to a server goes on.
-A call of `Run` whose connection the task's `sealab-tether` holds goes on too, from each socket ("The call that carries a task").
+A call of a task's socket is cut when the Linker ends.
+A call of `Run` whose connection the task's `sealab-tether` holds goes on too ("The call that carries a task").
 
 It writes one log line for each request that reaches these rules: realm, service, endpoint and the final status.
 The service and the endpoint in that line are the path that reaches the server, with no `/` first, and the endpoint that the client asked for. They do not say that such a service exists.
@@ -1792,12 +1786,10 @@ The value depends on where the two are, and not on the realms through which the 
 For a server in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
 A task in the server's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is the host, which reads a description or calls a name that the root binds, and no task.
-The Linker reads the `Sealab-Facts` of the answer of each call that it relays to a server that a caller reaches by a bind.
+The Linker reads the `Sealab-Facts` of the answer of every server that a caller reaches by a bind.
 The bind is the grant to count what the server states: there is no second grant.
 The facts that it reads go to the caller too ("What the Linker does").
 A bridge is a caller at the lending host and a server at the borrowing host, so the facts cross it.
-On a connection that the Linker handed to the server, the Linker reads no trailer, and the caller gets the answer as the server wrote it, with its `Sealab-Facts`.
-The count of such a call comes from the span that the server sends ("The span of a call on a handed connection").
 A name of the root, a lent name, an inward name and a path lead to the same facts of the same server.
 A server can state facts, such as a count of tokens that no one spent.
 They count as a cost of its own callers, and of no other caller.
@@ -1806,27 +1798,13 @@ It trusts no `protocol` of a server's description.
 The span of the call has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
 Nothing that the Linker holds in place of the name reaches the server or the caller.
 
-The Linker counts the open calls into one served name, from before the connect until the call ends, and a connection that it handed to the server as one open call until the connection ends: at most 256 in all, and at most 64 from each calling realm.
+The Linker counts the open calls into one served name, from before the connect until the call ends: at most 256 in all, and at most 64 from each calling realm.
 The calling realm is the realm directly below the realm that holds the name, on the caller's path, and the holder itself for a task of the holder.
 For a name that the root binds, each realm directly below the root is one calling realm, and the host is one.
 So two tasks of one realm share its 64, and all the realms below one realm that holds the name share that realm's 64.
 A call above either bound gets `unavailable` and makes no connect.
 A fetch of a description for `GET /`, `GET /<service>`, `GET /@REALM:PATH` and `/sys/realm/Show` counts under the same bounds; the host's socket counts as one calling realm, and so does each realm above the realm that holds the name.
 A call into a server has no timeout but the stillness.
-
-### The span of a call on a handed connection
-
-The Linker hands a connection to a server that says `first_line` in its own description, writes the first line, and then reads no byte of it.
-A server that is the socket of another realm passes on the description of a service there, whose `service` is a path that starts with `/`: the Linker hands it no connection, and relays each call.
-So the server states each call that reaches an endpoint on the connection: it sends the telemetry service a span with the facts of the call.
-When the name of the connection leads to the server no more, the Linker cuts the connection, also with a call in progress.
-The span also states the answer under the names of OpenTelemetry, `http.response.status_code`, `http.request.body.size` and `http.response.body.size`, which are the server's word (`docs/reference/telemetry.md`, "The read service").
-The span has a link to the Linker's span of the connection, which the first line names: the link holds the trace id and the span id of that span, and the attribute `sealab.connection`.
-This link is the one form by which the telemetry service counts the span for the caller of the connection.
-A parent that is the Linker's span of the connection, with no such link, gives nothing.
-The package `service` and `sealab.py` write the link and the two counts of bytes on each span of a call, whatever the parent of the span, and the status when an answer began.
-The span of a call whose connection ended at the 15 minutes before an answer began states no status, and 0 bytes of an answer.
-The other conditions of the count are in `docs/reference/telemetry.md`, "The store".
 
 ## What a service does
 
@@ -1864,7 +1842,6 @@ These rules bind every service, whatever its format.
   The Linker checks the form of a fact, and not what it says.
   A service that passes on the answer of another service of its own host passes no `Sealab-Facts`, or the tokens count twice: once on the span of its call of that service, and once on the span of the call that it answers.
   The facts of a server count for each caller that reaches it by a bind ("A call into a served name").
-  On a connection that the Linker handed to a server, the server states the facts in a span of its own ("The span of a call on a handed connection").
 
 ## The convention of sealab's own services
 
@@ -1878,21 +1855,17 @@ sealab's own services, such as `/sys/realm` and `/sys/task`, share one format. A
 
 ## Descriptions
 
-A description is a JSON object with three required members, and three more, `protocol`, `first_line` and `attach`, that a service may state:
+A description is a JSON object with three required members, and two more, `protocol` and `attach`, that a service may state:
 
 - `service`: the service name.
-  A service of the host gives its own service name, and the Linker checks it.
-  The Linker does not check that of a server, and reads only whether it starts with `/` ("The span of a call on a handed connection").
+  A service of the host gives its own service name, and the Linker does not read that of a server.
   A realm reads the service name that it holds the service under, because the Linker sets the member after its check (see "Requests").
 - `description`: prose that says what the service is for.
 - `endpoints`: a list, which is `[]` when the service has none.
 
 The member `protocol` says what the service speaks to its clients, a reference of an owner, a name and a version (see "Requests").
-A service that states the member `first_line` as `1` reads the first line of a connection, which gives the caller, the name, the part below it and the trace context (`service/firstline.go`).
-The member states a fact about the service, and not the road of a caller's call: a caller does nothing with it.
-The entry of a description carries it as the service wrote it, and a description with another value of `first_line` fails the check.
 The member `attach` as `1` says that the service's `Run` takes a call that asks for its connection ("The call that carries a task").
-The task service states it when its Linker runs with `--calls`, as by default.
+The task service states it.
 A description with another value of `attach` fails the check.
 
 Each entry of `endpoints` has these members:

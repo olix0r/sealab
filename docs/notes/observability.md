@@ -8,7 +8,7 @@ This note gives the reasons that a change of it must keep.
 
 Telemetry is best effort: a queue that is full drops a span, and a kill of a task loses what its program did not send.
 So no part of sealab makes a decision from it.
-The state of a task is the answer of `List`, and the line of a relayed call in the journal is the record of the call.
+The state of a task is the answer of `List`, and the line of a call in the journal is the record of the call.
 
 Telemetry does not replace the session record that a harness writes in a volume.
 The record is whole up to a kill, and the harness's exporter holds its records in memory.
@@ -19,9 +19,9 @@ Each record that Claude Code exports carries `session.id`, which is the name of 
 
 The Linker is the one sender of the system's telemetry.
 No service of the host sends, and the Runner does not.
-The Linker relays each call or hands over its connection, so it states each caller with no code and no bind of the caller. A server states the calls of a handed connection itself, through `/telemetry/write` of its realm.
-A service states what only it knows, such as the tokens of a model call, in the trailer of its answer to a relayed call.
-So on the relay a service needs no channel out, no mount and no sender, and no part asks who a sender is: the Linker knows which service it called.
+Each call passes the Linker, so each caller is covered with no code and no bind.
+A service states what only it knows, such as the tokens of a model call, in the trailer of its answer.
+So a service needs no channel out, no mount and no sender, and no part asks who a sender is: the Linker knows which service it called.
 Work of a service outside a call makes no span.
 
 Two other shapes are tempting, and each costs more:

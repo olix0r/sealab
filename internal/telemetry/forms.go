@@ -374,8 +374,8 @@ func hexID(v any, digits int) (string, bool) {
 	return strings.ToLower(s), true
 }
 
-// The keys in the column facts of a connection's span or record: the path to
-// which the Linker handed the connection, and the name by which the caller
+// The keys in the column facts of a connection's span or record: the path of
+// the server of the connection, and the name by which the caller
 // holds the service. The facts of a span of the system hold no key of sealab's
 // own, so neither key starts with "sealab.".
 const (
