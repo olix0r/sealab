@@ -245,9 +245,6 @@ It is the check `switch` of the flake, and a build of the Nix daemon runs it in 
 `nix/attrs-test.nix` evaluates the module of NixOS with the option `attrs` on two realms, and wants the assertion that refuses it.
 It is the check `attrs-refused` of the flake, for `x86_64-linux` alone, and it needs no machine: `nix build .#checks.x86_64-linux.attrs-refused`.
 
-`nix/calls-test.nix` boots one machine, and takes the measures of a task's calls through its tether by the relay and by the socket of the name.
-It needs KVM, as the check `calls` of the flake: `nix build -L .#checks.x86_64-linux.calls`.
-Each line of its log that starts with `MEASURE` is a result.
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.
 

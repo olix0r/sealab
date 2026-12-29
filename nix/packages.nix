@@ -573,8 +573,6 @@ in
 
   packages = rec {
     inherit sealab sealab-tether;
-    # The service of a llama.cpp server alone, for a test that brings the server.
-    sealab-svc-llama = binary "sealab-svc-llama" { };
     rasta = lib.warn "sealab: the package `rasta` has the name `sealab-tether` now" sealab-tether;
     sealab-bridge = bridge;
     # A whole install, for `sealab host install`: the programs, and

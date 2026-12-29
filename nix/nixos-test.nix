@@ -657,10 +657,6 @@ pkgs.testers.runNixOSTest {
             realm = json.loads(system.succeed(sealab + f"sealab realm show svc/{name} --json'"))
             assert realm["tethers"] == [{"name": f"/net/{name}", "text": text}], realm
             assert "networks" not in realm, realm
-            # An inference service holds the road for its spans, and the
-            # realm of the renewal does not.
-            held = [s["name"] for s in realm.get("services", [])]
-            assert ("/telemetry/write" in held) == (name != "antigravity-login"), realm
         daemons = json.loads(system.succeed(sealab + "sealab daemon list --json'"))["daemons"]
         networks = {d["realm"]: d.get("network") for d in daemons if d["realm"].startswith("svc/")}
         assert networks == {"svc/git": "lan"} | {f"svc/{name}": None for name in rules}, networks
