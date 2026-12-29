@@ -200,9 +200,10 @@ A connection that ends with no status and no error is a cut: the client reads th
 A client that closes the connection, or its write side, leaves: the tether sends the task SIGTERM, and SIGKILL 10 seconds later.
 A reader closes the connection on a kind that it does not know.
 
-The tether is the server of this connection.
-It cannot bind a socket before the Linker needs it, so it connects to the Linker's socket of the start, `SEALAB_TETHER_LINKER`.
-On that connection the Linker sends `CONNECT`, with the `name` `task` and the `rest` `/Run`, and the tether answers as a server does, with the task's id in `ACCEPT`.
+The tether is the server of this connection, and it takes the delivery as any server does.
+The Runner binds the task's socket, a `SOCK_SEQPACKET` socket in the realm directory of the task, before it starts the tether, and the tether gets the listening socket at its start: the tether binds nothing.
+The Linker connects to that socket and sends `CONNECT`, with the `name` `task` and the `rest` `/Run`, and the tether answers with the task's id in `ACCEPT`.
+So the Linker delivers to every server in one direction, also to a task's tether.
 It accepts before it starts the runtime, so it writes every frame, also for a start that fails after the switch.
 
 ## A bridge
