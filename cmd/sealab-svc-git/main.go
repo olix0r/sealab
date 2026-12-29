@@ -24,10 +24,6 @@ import (
 
 const name = "sealab-svc-git"
 
-// headTimeout bounds the time to read the head of a request, as the Linker
-// bounds it on a realm socket.
-const headTimeout = 10 * time.Second
-
 // copyDir is the directory of the copy of the remote, in the state's
 // directory.
 const copyDir = "copy.git"
@@ -65,9 +61,11 @@ func (p *patterns) Set(v string) error {
 // server is the server of the service, whose calls end after timeout. The
 // service ends a call whose body still moves, and the read's deadline ends a
 // read of a body that stops, which the service cannot end. The answer has
-// headTimeout more, so that the error of a call that ended can be sent.
+// bound of a head more, so that the error of a call that ended can be sent.
 func server(h http.Handler, timeout time.Duration) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: headTimeout, ReadTimeout: timeout, WriteTimeout: timeout + headTimeout}
+	srv := service.NewServer(h)
+	srv.ReadTimeout, srv.WriteTimeout = timeout, timeout+srv.ReadHeaderTimeout
+	return srv
 }
 
 func serve(args []string, stdout, stderr io.Writer) error {

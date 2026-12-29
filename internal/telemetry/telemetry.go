@@ -210,6 +210,8 @@ func (s *Service) Services() []service.Service {
 	out := service.Service{
 		Name:     s.name,
 		Protocol: Protocol,
+		// The span of a call of it would be a call of it.
+		Unrecorded: true,
 		Description: "Takes the telemetry of a task, and the Linker's spans and records of tasks' starts, as OpenTelemetry defines it: OTLP over HTTP, encoded as JSON or as protobuf. " +
 			"It states on each export the realm path of the caller, keeps the export, and answers. " +
 			"Nothing is read here. A client uses the service through an exporter of OTLP, which the image's proxy serves at a local address.",

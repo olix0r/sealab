@@ -21,7 +21,8 @@ const shutdownGrace = 8 * time.Second
 type stoppingKey struct{}
 
 // Stopping returns a channel that closes when the server of ctx's request
-// begins to stop, and nil for a context that no server of ServeUnix made. A
+// begins to stop, and nil for a context that no server of ServeUnix, ServeAt or
+// ServeNamed made. A
 // call that has no end of its own, such as a stream, ends when it closes, so
 // that the stop need not wait out its grace. A call that ends by itself may
 // go on: it has the grace to finish.
@@ -34,6 +35,19 @@ func Stopping(ctx context.Context) <-chan struct{} {
 		return nil
 	}
 	return c
+}
+
+// headTimeout bounds the time to read the head of a request, as the Linker
+// bounds it on a realm socket.
+const headTimeout = 10 * time.Second
+
+// NewServer returns a server of h with the defaults of a service: a bound on
+// the head of a request, and no answer of net/http's own to "OPTIONS *", which
+// Go gives before h sees it, so that h's rules hold for it too. A body and an
+// answer have no bound of time, because a stream can last long. A program with
+// another need sets the member.
+func NewServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: headTimeout, DisableGeneralOptionsHandler: true}
 }
 
 // ServeUnix serves srv on a unix socket at path until ctx ends, then shuts
@@ -52,15 +66,19 @@ func ServeUnix(ctx context.Context, path string, srv *http.Server) error {
 // Stopping of each request, and then waits for the calls in progress for at
 // most shutdownGrace. It sets srv.BaseContext.
 func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func(net.Listener) net.Listener) error {
-	return serveUnix(ctx, path, 0o600, true, srv, wrap)
+	ln, err := listenUnix("unix", path, 0o600)
+	if err != nil {
+		return err
+	}
+	return serveOn(ctx, ln, true, srv, wrap)
 }
 
 // ServeDir is the directory in a task where a server binds one socket
 // NAME.sock for each name that it serves.
 const ServeDir = "/run/sealab/serve"
 
-// ServeNamed serves srv on the socket NAME.sock in ServeDir, as ServeUnixWith
-// serves a path, with the same stop and the same Stopping, but with no READY=1,
+// ServeNamed serves srv on the socket NAME.sock in ServeDir, as ServeAt serves
+// name on a path, with the same stop and the same Stopping, but with no READY=1,
 // because a task is no unit of type notify and a maker's environment may hold
 // NOTIFY_SOCKET, and with mode 0666:
 // host.DialBelow, which dials the socket of a task that it does not trust,
@@ -71,16 +89,28 @@ func ServeNamed(ctx context.Context, name string, srv *http.Server) error {
 	return serveNamed(ctx, ServeDir, name, srv)
 }
 
-// ListenNamed returns the listener of ServeNamed for name in the directory dir,
-// which is ServeDir in a task: the socket NAME.sock with the mode 0666, in place
-// of a stale socket. The socket is ready when it returns, for a program that
-// must say so before it goes on. The caller serves it and closes it.
+// ListenNamed returns a listener on the socket NAME.sock with the mode 0666 in
+// the directory dir, in place of a stale socket. The socket is ready when it
+// returns, for a program that must say so before it goes on. The caller serves
+// it and closes it. It takes no delivery: for a served name, see ListenServed.
 func ListenNamed(dir, name string) (net.Listener, error) {
 	path, err := namedSocket(dir, name)
 	if err != nil {
 		return nil, err
 	}
-	return listenUnix(path, 0o666)
+	return listenUnix("unix", path, 0o666)
+}
+
+// ListenServed is ListenNamed for the server srv of name, with the listener of
+// ServeNamed: it takes deliveries of connect/v1 when ConnectEnv says so, and
+// then sets srv to serve them. The caller serves srv on the listener, and calls
+// end after it closed srv.
+func ListenServed(dir, name string, srv *http.Server) (ln net.Listener, end func(), err error) {
+	path, err := namedSocket(dir, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	return listenServed(path, name, 0o666, srv)
 }
 
 // namedSocket is the path of the socket of name in dir.
@@ -117,13 +147,15 @@ func CheckSocketFlag(fs *flag.FlagSet, name, socket string) error {
 	return nil
 }
 
-// ServeAt serves srv with ServeUnix on socket, or with ServeNamed under name
-// when socket is empty.
+// ServeAt serves srv as the server of name: on socket, with the mode 0600, as
+// ServeUnix does, or with ServeNamed under name when socket is empty. When
+// ConnectEnv says so, the socket takes deliveries of connect/v1, and srv serves
+// their connections.
 func ServeAt(ctx context.Context, socket, name string, srv *http.Server) error {
 	if socket == "" {
 		return ServeNamed(ctx, name, srv)
 	}
-	return ServeUnix(ctx, socket, srv)
+	return serveName(ctx, socket, name, 0o600, true, srv)
 }
 
 // serveNamed is ServeNamed in the directory dir.
@@ -132,16 +164,24 @@ func serveNamed(ctx context.Context, dir, name string, srv *http.Server) error {
 	if err != nil {
 		return err
 	}
-	return serveUnix(ctx, path, 0o666, false, srv, nil)
+	return serveName(ctx, path, name, 0o666, false, srv)
 }
 
-// serveUnix is ServeUnixWith with the mode of the socket as a parameter, and
-// with ready to say whether it sends READY=1.
-func serveUnix(ctx context.Context, path string, mode os.FileMode, ready bool, srv *http.Server, wrap func(net.Listener) net.Listener) error {
-	ln, err := listenUnix(path, mode)
+// serveName serves srv as the server of name at path, in the way that
+// ConnectEnv says.
+func serveName(ctx context.Context, path, name string, mode os.FileMode, ready bool, srv *http.Server) error {
+	ln, end, err := listenServed(path, name, mode, srv)
 	if err != nil {
 		return err
 	}
+	// After the stop of srv, so that the last calls send their spans.
+	defer end()
+	return serveOn(ctx, ln, ready, srv, nil)
+}
+
+// serveOn serves srv on ln as ServeUnixWith does, with ready to say whether it
+// sends READY=1.
+func serveOn(ctx context.Context, ln net.Listener, ready bool, srv *http.Server, wrap func(net.Listener) net.Listener) error {
 	if ready {
 		if err := notifyReady(); err != nil {
 			ln.Close()
@@ -178,10 +218,11 @@ func serveUnix(ctx context.Context, path string, mode os.FileMode, ready bool, s
 	return nil
 }
 
-// listenUnix listens on a unix socket at path with the mode mode. A stale socket
+// listenUnix listens on a unix socket of the network network at path with the
+// mode mode. A stale socket
 // file at path is replaced. Any other file at path is an error, and listenUnix
 // leaves it alone.
-func listenUnix(path string, mode os.FileMode) (net.Listener, error) {
+func listenUnix(network, path string, mode os.FileMode) (net.Listener, error) {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().Type() != os.ModeSocket {
 			return nil, fmt.Errorf("%s exists and is not a socket", path)
@@ -192,7 +233,7 @@ func listenUnix(path string, mode os.FileMode) (net.Listener, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	ln, err := net.Listen("unix", path)
+	ln, err := net.Listen(network, path)
 	if err != nil {
 		return nil, err
 	}

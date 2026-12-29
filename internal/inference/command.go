@@ -7,18 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
-
-// headTimeout bounds the time to read the head of a request, as the Linker
-// bounds it on a realm socket. A body and an answer have no bound of time
-// here, because a stream can last long.
-const headTimeout = 10 * time.Second
 
 // Command is the command of one provider's service: the flags that every
 // inference service has, and what is the provider's own.
@@ -100,13 +93,7 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 // SIGINT, and returns nil after a stop. It logs the line that the service serves, with
 // the service name svc and attrs.
 func Serve(ctx context.Context, log *slog.Logger, s *Service, svc, socket string, attrs ...any) error {
-	srv := &http.Server{
-		Handler: service.Handler(s.Services()...),
-		// "OPTIONS *" must reach the rules, as on a realm socket: Go answers it
-		// with 200 before the handler sees it.
-		DisableGeneralOptionsHandler: true,
-		ReadHeaderTimeout:            headTimeout,
-	}
+	srv := service.NewServer(service.Handler(s.Services()...))
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log.Info("the inference service serves", append([]any{slog.String("service", svc)}, attrs...)...)

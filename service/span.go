@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -44,9 +45,9 @@ const (
 const ConnectionLinkAttr = "sealab.connection"
 
 // SpanSender sends the span of a call that the Linker does not see, so that the
-// service states it. Nothing in this module asks for such a span: the Linker
-// routes each request and records it, and Handler sends a span only for a
-// request that holds a spannedCall, which only the tests of this package set.
+// service states it. Handler sends one for a request that holds a spannedCall,
+// which a server of connect/v1 sets for each call. The Linker records each
+// request that it forwards, so no other server sends one.
 // One span goes at a time, apart from the call, which does not wait. A span
 // that cannot wait or cannot be sent is lost, and a line of the log says so.
 type SpanSender struct {
@@ -59,6 +60,10 @@ type SpanSender struct {
 	// ctx ends the tries when Close has waited its bound.
 	ctx    context.Context
 	cancel context.CancelFunc
+	// url is the endpoint for spans, and unheld logs once that the realm holds
+	// no telemetry service.
+	url    string
+	unheld sync.Once
 }
 
 // NewSpanSender returns a sender through the realm socket at socket, or
@@ -67,22 +72,83 @@ func NewSpanSender(socket string, log *slog.Logger) *SpanSender {
 	if socket == "" {
 		socket = RealmSocket
 	}
+	return newSender(spanURL, &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}, log)
+}
+
+// newConnectSender returns a sender of a server of connect/v1: it asks the
+// realm socket for a connection to /telemetry/write, and keeps it for the spans
+// that follow.
+func newConnectSender(socket string, log *slog.Logger) *SpanSender {
+	return newSender("http://sealab/Traces", &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return ask(ctx, socket, "/telemetry/write")
+		},
+	}, log)
+}
+
+func newSender(url string, transport *http.Transport, log *slog.Logger) *SpanSender {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &SpanSender{
-		log: log,
-		client: &http.Client{Timeout: spanTimeout, Transport: &http.Transport{
-			DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-			},
-		}},
-		queue: make(chan []byte, spanQueue),
-		stop:  make(chan struct{}), done: make(chan struct{}),
+		log:    log,
+		client: &http.Client{Timeout: spanTimeout, Transport: transport},
+		queue:  make(chan []byte, spanQueue),
+		stop:   make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancel: cancel,
+		url: url,
 	}
 	go s.run()
 	return s
 }
+
+// upgrade is the protocol that an ask of connect/v1 names.
+const upgrade = "sealab-connect/1"
+
+// ask asks the Linker on the realm socket for a connection to name,
+// docs/reference/connect.md, "The ask", and returns it. A refusal is an *Error.
+func ask(ctx context.Context, socket, name string) (net.Conn, error) {
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return nil, err
+	}
+	// The dial's context can outlive the request, so the answer has a bound of
+	// its own.
+	c.SetDeadline(time.Now().Add(spanTimeout))
+	br := bufio.NewReader(c)
+	resp, err := func() (*http.Response, error) {
+		if _, err := fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: sealab\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", name, upgrade); err != nil {
+			return nil, err
+		}
+		return http.ReadResponse(br, nil)
+	}()
+	if err == nil && (resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Upgrade") != upgrade) {
+		e := &Error{}
+		if json.NewDecoder(io.LimitReader(resp.Body, 2*maxMessage)).Decode(e) != nil || e.Code == "" {
+			err = fmt.Errorf("the ask for %s is answered %d, with no switch", name, resp.StatusCode)
+		} else {
+			err = e
+		}
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	c.SetDeadline(time.Time{})
+	return &switched{Conn: c, r: br}, nil
+}
+
+// switched is a connection after the switch: what came with the head of the
+// answer is read first.
+type switched struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *switched) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // Reaches reports whether the realm of the sender holds the telemetry service
 // for writing: the realm socket answers for the name, and not with not_found.
@@ -109,6 +175,7 @@ func (s *SpanSender) Close() {
 		s.cancel()
 		<-s.done
 	}
+	s.client.CloseIdleConnections()
 }
 
 func (s *SpanSender) send(body []byte) {
@@ -163,6 +230,13 @@ func (s *SpanSender) post(body []byte) {
 			case <-s.ctx.Done():
 			}
 		}
+		var refused *Error
+		if errors.As(err, &refused) && refused.Code == NotFound {
+			s.unheld.Do(func() {
+				s.log.Warn("no span is sent: the realm holds no /telemetry/write", "error", err)
+			})
+			return
+		}
 		s.log.Warn("the span of a call was not sent", "error", err)
 		return
 	}
@@ -170,14 +244,15 @@ func (s *SpanSender) post(body []byte) {
 
 // try makes one export, and says with an error whether another try can pass.
 func (s *SpanSender) try(body []byte) (again bool, err error) {
-	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, spanURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {
 		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return !errors.Is(err, context.Canceled), err
+		var refused *Error
+		return !errors.Is(err, context.Canceled) && !(errors.As(err, &refused) && refused.Code == NotFound), err
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

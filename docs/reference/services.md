@@ -237,6 +237,18 @@ The module needs Go 1.27.
 The least program that serves a name is `Example` in `service/example_test.go`, and `service/servicetest` checks a service in the program's tests.
 The names of the two packages can change until the module has a first version.
 
+`service.NewServer` makes the server of a handler with the defaults of a service: the head of a request has 10 seconds, and `OPTIONS *` reaches the handler.
+`service.ServeAt` and `service.ServeNamed` serve it.
+
+With the variable `SEALAB_CONNECT` set to `1`, the socket of `ServeAt`, `ServeNamed` and `ListenServed` takes the deliveries of the protocol `sealab.olix0r.net/connect/v1`, and no forwarded request.
+No Linker of this version speaks that protocol, so leave the variable unset.
+Unset or empty, the socket serves as this document says, and any other value ends the start with an error.
+The inference services, the services of git, items and telemetry, and the inbox of a front read the variable.
+On a delivered connection the server speaks HTTP/2 by prior knowledge and HTTP/1.1, and the path names the endpoint alone, such as `POST /File`, with `GET /` for the description.
+`service.Scope` gives the caller that the Linker states of the connection, whatever a header says, and `service.ConnectionOf` gives the rest of what the Linker states.
+The server sends a span for each call to the `/telemetry/write` of its realm, and no span for a service whose `Unrecorded` is set.
+A program with no realm, such as a unit of the host, sends none.
+
 `service.Handler` gives a `GET` of `/<service>` the description.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
 A path below any other endpoint gets `not_found`, as does one with an empty part, `.` or `..` after the endpoint.

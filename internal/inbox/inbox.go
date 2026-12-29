@@ -224,19 +224,23 @@ type Config struct {
 
 // Serve serves the inbox of the task when the directory of the served names is
 // there: the name, as service.ServeNamed serves one, and the local address
-// inbox.sock in Dir. Both are ready when it returns. end closes both, with each
+// inbox.sock in Dir. The name takes deliveries of connect/v1 when
+// service.ConnectEnv says so. Both are ready when it returns. end closes both, with each
 // call that is open, and says on Stderr how many messages were not read.
 func Serve(c Config) (end func(), err error) {
 	serveDir := cmp.Or(c.ServeDir, service.ServeDir)
 	if info, err := os.Stat(serveDir); err != nil || !info.IsDir() {
 		return func() {}, nil
 	}
-	named, err := service.ListenNamed(serveDir, c.Name)
+	b := &inbox{stderr: c.Stderr, prefix: c.Prefix, arrived: make(chan struct{})}
+	namedServer := service.NewServer(b.handler(c.Name))
+	named, endNamed, err := service.ListenServed(serveDir, c.Name, namedServer)
 	if err != nil {
 		return nil, fmt.Errorf("cannot serve the inbox: %w", err)
 	}
 	if err := MakeDir(c.Dir); err != nil {
 		named.Close()
+		endNamed()
 		return nil, err
 	}
 	// The directory is closed to others, so the mode of this socket opens
@@ -244,12 +248,12 @@ func Serve(c Config) (end func(), err error) {
 	local, err := service.ListenNamed(c.Dir, "inbox")
 	if err != nil {
 		named.Close()
+		endNamed()
 		return nil, fmt.Errorf("cannot serve the local address of the inbox: %w", err)
 	}
-	b := &inbox{stderr: c.Stderr, prefix: c.Prefix, arrived: make(chan struct{})}
 	servers := map[net.Listener]*http.Server{
-		named: {Handler: b.handler(c.Name)},
-		local: {Handler: http.HandlerFunc(b.take), DisableGeneralOptionsHandler: true},
+		named: namedServer,
+		local: service.NewServer(http.HandlerFunc(b.take)),
 	}
 	for ln, srv := range servers {
 		go srv.Serve(ln)
@@ -265,6 +269,7 @@ func Serve(c Config) (end func(), err error) {
 			srv.Close()
 		}
 		b.answers.Wait()
+		endNamed()
 		if unread > 0 {
 			fmt.Fprintf(c.Stderr, "%s: the inbox ends with messages that were not read: %d\n", c.Prefix, unread)
 		}

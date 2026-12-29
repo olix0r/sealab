@@ -207,9 +207,9 @@ func TestEachCallWithAConnectionSendsASpan(t *testing.T) {
 	want := []string{}
 	for _, c := range []string{"Ask answer=typed", "Cut answer=stream error", "Fail answer=stream error", "Flow answer=stream"} {
 		name, rest, _ := strings.Cut(c, " ")
-		want = append(want, "main.model/"+name+" "+trace+" "+connection+" "+trace+" "+connection+" "+ConnectionLinkAttr+" "+rest)
+		want = append(want, name+" "+trace+" "+connection+" "+trace+" "+connection+" "+ConnectionLinkAttr+" "+rest)
 	}
-	want = append(want, "main.model/Ask "+clientTrace+" "+client+" "+trace+" "+connection+" "+ConnectionLinkAttr+" answer=typed")
+	want = append(want, "Ask "+clientTrace+" "+client+" "+trace+" "+connection+" "+ConnectionLinkAttr+" answer=typed")
 	slices.Sort(want)
 	if got := sentSpans(t, stub.got()); !slices.Equal(got, want) {
 		t.Errorf("the spans are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -334,7 +334,7 @@ func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 			n, _ := io.Copy(io.Discard, resp.Body)
 			states = strings.Replace(states, " -", " "+strconv.FormatInt(n, 10), 1)
 		}
-		want = append(want, "model/"+c.path+" "+states)
+		want = append(want, c.path+" "+states)
 	}
 	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
 	spans.Close()
@@ -408,7 +408,7 @@ func TestTheSpanOfAnUnansweredCallStatesNoAnswer(t *testing.T) {
 		fmt.Fprintf(conn, "POST /model/%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 2\r\n%s: /ab/cd\r\n\r\n{}", path, ScopeHeader)
 		io.Copy(io.Discard, conn)
 	}
-	want := []string{"model/Held - 2 0", "model/Sent 200 2 4"}
+	want := []string{"Held - 2 0", "Sent 200 2 4"}
 	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
 	spans.Close()
 	got := statedAnswers(t, stub.got())

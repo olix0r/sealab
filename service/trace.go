@@ -81,7 +81,8 @@ func withTrace(ctx context.Context, t TraceParent) context.Context {
 }
 
 // TraceOf returns the trace context of the call that ctx belongs to, and
-// false when the call brought no valid TraceHeader. Handler sets it for each
+// false when the call brought no valid TraceHeader. A server of connect/v1
+// gives a call that brought none the trace of CONNECT. Handler sets it for each
 // endpoint that Typed makes. A trace id is no authority, so no rule may read
 // it: it names a line in a log, and nothing else.
 func TraceOf(ctx context.Context) (TraceParent, bool) {
