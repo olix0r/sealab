@@ -137,8 +137,8 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 
 	var out []string
 	for i, v := range text.Volumes {
-		if !slices.Contains(live.Volumes, v) && !c.holds(here, volumeService) {
-			out = append(out, fmt.Sprintf("%s: %s, to make the volume %s", at1("volumes", i), find.Path(volumeService), v))
+		if !slices.Contains(live.Volumes, v) && !c.holds(here, find.Volume) {
+			out = append(out, fmt.Sprintf("%s: %s, to make the volume %s", at1("volumes", i), volumeService, v))
 		}
 	}
 	for _, realm := range sortedNames(text.Realms) {
@@ -179,7 +179,7 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 				out = append(out, fmt.Sprintf("%s: the volume %s", at1(below(place, "volumes"), i), source))
 			}
 		}
-		if c.holds(here, taskService) {
+		if c.holds(here, find.Task) {
 			continue
 		}
 		now, exists := live.Realms[realm]
@@ -195,7 +195,7 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 			default:
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s: %s, to %s the daemon", below(below(place, "daemons"), name), find.Path(taskService), to))
+			out = append(out, fmt.Sprintf("%s: %s, to %s the daemon", below(below(place, "daemons"), name), taskService, to))
 		}
 	}
 	return out

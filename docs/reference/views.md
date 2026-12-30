@@ -119,7 +119,7 @@ It shows no content that a realm did not send: whether a realm sends prompts and
 It shows no count of a model call whose server runs in a realm that holds no `/telemetry/write`, because that server sends no span.
 When no other call counts, the view of the usage says `no model calls in this window`, also when such calls were made.
 It shows no count of a model call that the inference service does not count, such as a call that was cut or refused.
-It reads the service at `/telemetry/read`, or else `sealab.telemetry.read`, and no other service of its protocol.
+It reads the service at `/telemetry/read`, and no other service of its protocol.
 Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line: the view of a task, the view of a realm, and for `/` the view of the root, which is a view of a realm too.
 On the line of a daemon they open the view of one task of the daemon (see `docs/reference/tasks.md`, "A daemon").
 On the line `removed`, and on each line that has no spans, they open nothing, and the line of status says that the line has no spans.

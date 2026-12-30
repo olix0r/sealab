@@ -4,8 +4,8 @@
 // the tree of the spans of one task, of one realm or of the host.
 //
 // It reads the Linker's socket: the lists of the realms and of the tasks,
-// and Usage and Follow of the telemetry service's read service. It finds each
-// by its path, and else by today's name (internal/find). It changes nothing, and keeps nothing between two
+// and Usage and Follow of the telemetry service's read service. It calls each
+// at its path (internal/find). It changes nothing, and keeps nothing between two
 // runs.
 package top
 
@@ -26,7 +26,6 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
-	system "tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -34,7 +33,7 @@ import (
 // client reads a Linker's socket.
 type client struct {
 	socket string
-	// cache is the decisions of system, when the context carries none.
+	// cache is the decisions of serves, when the context carries none.
 	cache find.Cache
 }
 
@@ -108,23 +107,20 @@ func (c *client) call(ctx context.Context, method, path string, body, out any) e
 	return nil
 }
 
-// system returns the name by which the view calls s: see find.Cache.Find.
-func (c *client) system(ctx context.Context, s find.Service) (string, error) {
-	return find.From(ctx, &c.cache).Find(s, func(url string) ([]byte, error) {
+// serves reports whether the path of s describes its protocol: see
+// find.Cache.Serves.
+func (c *client) serves(ctx context.Context, s find.Service) (bool, error) {
+	return find.From(ctx, &c.cache).Serves(s, func(url string) ([]byte, error) {
 		var d json.RawMessage
 		err := c.call(ctx, "GET", url, nil, &d)
 		return d, err
 	}, func(err error) bool { return isCode(err, "not_found") })
 }
 
-// sys calls an endpoint of the service of the system s, and decodes the answer
-// of a 200.
+// sys calls an endpoint of the service of the system s at its path, and decodes
+// the answer of a 200.
 func (c *client) sys(ctx context.Context, s find.Service, endpoint string, body, out any) error {
-	name, err := c.system(ctx, s)
-	if err != nil {
-		return err
-	}
-	return c.call(ctx, "POST", find.URL(name, endpoint), body, out)
+	return c.call(ctx, "POST", find.URL(s.Path, endpoint), body, out)
 }
 
 // realm is a realm of the Linker's list.
@@ -209,9 +205,6 @@ type snapshot struct {
 	// reader is the name of the read service, or empty when the socket has
 	// none that answers.
 	reader string
-	// sought is the form of the read service's name that a message gives when
-	// reader is empty.
-	sought string
 	// noUsage says why the snapshot has no usage, or is empty when it has.
 	noUsage string
 	// self is the id of the caller's task at a task's socket, or empty on
@@ -258,19 +251,15 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 			Task string `json:"task"`
 		} `json:"realm"`
 		Services []struct {
-			Service  string          `json:"service"`
-			Protocol string          `json:"protocol"`
-			Error    json.RawMessage `json:"error"`
+			Service  string `json:"service"`
+			Protocol string `json:"protocol"`
 		} `json:"services"`
 	}
-	// A read service that does not answer costs the view its usage alone.
-	reader, readErr := c.system(ctx, find.TelemetryRead)
-	s.sought = system.TelemetryReadName
-	switch {
-	case readErr != nil:
-		s.sought = find.TelemetryRead.Path
-	case reader == find.TelemetryRead.Path:
-		s.reader = reader
+	// A read service that does not answer costs the view its usage alone. No
+	// other path leads to it: a server can state the protocol too, and the
+	// protocol grants nothing.
+	if serves, _ := c.serves(ctx, find.TelemetryRead); serves {
+		s.reader = find.TelemetryRead.Path
 	}
 	// The listing says where the caller is, and lists the services for the
 	// view of a service. No path says either.
@@ -280,21 +269,15 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	if listing.Realm != nil {
 		s.self = listing.Realm.Task
 	}
-	// The read service is the one by the system's name, if it answers and
-	// states the protocol. No other name leads to it: a server can state
-	// the protocol too, and the protocol grants nothing.
 	for _, svc := range listing.Services {
 		s.services = append(s.services, listedService{svc.Service, svc.Protocol})
-		if reader == system.TelemetryReadName && find.URL(svc.Service) == find.URL(reader) && svc.Protocol == readapi.Protocol && len(svc.Error) == 0 {
-			s.reader = svc.Service
-		}
 	}
 	return s, nil
 }
 
 // noReader says that no read service answers at the socket that where names.
 func (s *snapshot) noReader(where string) string {
-	return "no service " + s.sought + " of the protocol " + readapi.Protocol + " answers at " + where
+	return "no service " + find.TelemetryRead.Path + " of the protocol " + readapi.Protocol + " answers at " + where
 }
 
 // read reads one snapshot. A socket with no read service gives a snapshot

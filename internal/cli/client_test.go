@@ -102,22 +102,8 @@ func unixListen(t *testing.T, h http.Handler) string {
 func standIn(t *testing.T, h http.Handler) *connecttest.Linker {
 	t.Helper()
 	l := connecttest.New(t)
-	l.Realm(todays(h))
+	l.Realm(h)
 	return l
-}
-
-// todays is h as today's Linker: it answers GET of a path of the system with
-// not_found, so that a stand-in sees the calls alone.
-func todays(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, "/sys/") || strings.HasPrefix(r.URL.Path, "/telemetry/")) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			io.WriteString(w, `{"code":"not_found","message":"not found"}`)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
 }
 
 func echoDescription() string {

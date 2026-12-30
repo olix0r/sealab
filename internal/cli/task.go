@@ -395,21 +395,14 @@ func (c *client) run(in any, input io.Reader) error {
 		return err
 	}
 	line = append(line, '\n')
-	tasks, err := c.system(taskService)
-	if err != nil {
-		if c.ctx.Err() != nil {
-			return runInterrupted()
-		}
-		return err
-	}
-	run, err := connectclient.From(c.ctx, sock).Run(c.ctx, find.URL(tasks, "Run"), line)
+	run, err := connectclient.From(c.ctx, sock).Run(c.ctx, find.URL(taskService, "Run"), line)
 	var refused *connectclient.Refusal
 	switch {
 	case err != nil && c.ctx.Err() != nil:
 		return runInterrupted()
 	case errors.As(err, &refused):
 		_, body := service.EncodeError(refused.Err)
-		return c.lacking(tasks, errorOf(body))
+		return c.lacking(errorOf(body))
 	case err != nil:
 		return unreachable(sock, err)
 	}
@@ -434,10 +427,10 @@ func runInterrupted() error {
 }
 
 // lacking is e, or for a not_found the refusal of a realm that does not hold
-// the task service tasks.
-func (c *client) lacking(tasks string, e error) error {
+// the task service.
+func (c *client) lacking(e error) error {
 	if isCode(e, "not_found") {
-		if lack := c.lacks(tasks); lack != nil {
+		if lack := c.lacks(taskService); lack != nil {
 			return lack
 		}
 	}
@@ -455,7 +448,7 @@ func (c *client) cutRun(id string, cause error) error {
 		_, err := c.call(taskService, "Show", map[string]string{"task": id}, &t)
 		switch {
 		case err == nil && t.ended():
-			return failf("unavailable", "%v; %s/Show says: %s; \"sealab task output %s\" reads what it printed", cause, c.named(taskService), t.line(), id)
+			return failf("unavailable", "%v; %s/Show says: %s; \"sealab task output %s\" reads what it printed", cause, taskService, t.line(), id)
 		case c.ctx.Err() != nil || time.Now().After(deadline) || err != nil && !isCode(err, "unavailable") && !isUnreached(err):
 			return cause
 		}
@@ -756,10 +749,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 		}
 		in, _ := json.Marshal(ask)
 		src := &bodySource{r: bytes.NewReader(in), length: int64(len(in)), what: "the task"}
-		tasks, err := c.system(taskService)
-		if err == nil {
-			err = callStream(c.ctx, sock, find.URL(tasks, "Output"), src, cw, head)
-		}
+		err := callStream(c.ctx, sock, find.URL(taskService, "Output"), src, cw, head)
 		var answered *apiError
 		var failed *cliError
 		switch {
@@ -776,7 +766,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 			}
 			return &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("interrupted; the output of task %s is cut", taskIn(body))}
 		case !follow && isCode(err, "not_found"):
-			if lack := c.lacks(tasks); lack != nil {
+			if lack := c.lacks(taskService); lack != nil {
 				return lack
 			}
 			return c.noTask(err, body)
@@ -970,11 +960,7 @@ func (c *client) lastLineOf(id string) (string, error) {
 		return "", err
 	}
 	body, _ := json.Marshal(map[string]any{"task": id, "stream": "stderr", "lines": logLines})
-	tasks, err := c.system(taskService)
-	if err != nil {
-		return "", err
-	}
-	log, err := doContext(c.ctx, 0, sock, http.MethodPost, find.URL(tasks, "Output"), body)
+	log, err := doContext(c.ctx, 0, sock, http.MethodPost, find.URL(taskService, "Output"), body)
 	if err != nil {
 		return "", err
 	}

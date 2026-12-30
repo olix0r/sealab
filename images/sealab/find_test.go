@@ -1,12 +1,10 @@
 package sealab
 
 import (
-	"io"
 	"net/http"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 )
@@ -29,60 +27,29 @@ func behind(t *testing.T, h http.HandlerFunc) *linker {
 	})
 }
 
-// call and stream reach a service of the system by its path when the path
-// describes the protocol, and by today's name otherwise, from today's name or
-// from the path. They look for each path once.
-func TestThePythonClientFindsAServiceOfTheSystemByItsPathFirst(t *testing.T) {
+// call and stream take a name or a path and call it as it is, with no
+// description read first: the Linker reads today's name as the path.
+func TestThePythonClientCallsAServiceAsItIsNamed(t *testing.T) {
 	const program = `
 import json, sealab
-for name in ("sealab.task", "/sys/task", "sealab.realm", "sealab.volume", "sealab.telemetry.write", "sealab.telemetry.read"):
-    sealab.call(name, "List", {})
+for name in ("/sys/task", "sealab.task", "/telemetry/read"):
     sealab.call(name, "List", {})
     # The stand-in answers no stream: the request is what the test holds.
     try:
         list(sealab.stream(name, "Follow", {}))
     except sealab.Error:
         pass
-sealab.call("/model/anthropic", "Messages", {})
 print(json.dumps({"ok": True}))
 `
-	for _, l := range findtest.Layouts {
-		t.Run(l.Says, func(t *testing.T) {
-			s := &findtest.Stand{Layout: l.Layout}
-			l := behind(t, s.ServeHTTP)
-			run(t, nil, l.socket, program)
-			looked := 0
-			asks, _ := l.paths()
-			for _, a := range asks {
-				if a == "GET /sys/service" {
-					looked++
-				}
-			}
-			if looked != 5 {
-				t.Errorf("asks %q, want one of /sys/service for each of the 5 services", asks)
-			}
-			for _, v := range []struct{ name, path string }{
-				{"sealab.task", "/sys/task"},
-				{"sealab.realm", "/sys/realm"},
-				{"sealab.volume", "/sys/volume"},
-				{"sealab.telemetry.write", "/telemetry/write"},
-				{"sealab.telemetry.read", "/telemetry/read"},
-			} {
-				calls := 2
-				if v.path == "/sys/task" {
-					calls = 4
-				}
-				if s.Count("GET "+v.path) != 1 || s.Count("POST "+s.Target(v.name)+"/List") != calls {
-					t.Errorf("saw %v, want one GET %s and %d calls of %s", s.Seen(), v.path, calls, s.Target(v.name))
-				}
-				if s.Count("POST "+s.Target(v.name)+"/Follow") != calls/2 {
-					t.Errorf("saw %v, want %d streams of %s", s.Seen(), calls/2, s.Target(v.name))
-				}
-			}
-			if s.Count("POST /model/anthropic/Messages") != 1 {
-				t.Errorf("saw %v", s.Seen())
-			}
-		})
+	s := &findtest.Stand{Layout: findtest.Paths}
+	l := behind(t, s.ServeHTTP)
+	run(t, nil, l.socket, program)
+	var want []string
+	for _, name := range []string{"/sys/task", "/sealab.task", "/telemetry/read"} {
+		want = append(want, "POST "+name+"/List", "POST "+name+"/Follow")
+	}
+	if !slices.Equal(s.Seen(), want) {
+		t.Errorf("saw %v, want %v", s.Seen(), want)
 	}
 }
 
@@ -114,67 +81,5 @@ func TestServeAnswersNotFoundBelowAnEndpointThatTakesNoRest(t *testing.T) {
 		if status, _, body := s.do(t, method, "/Cluster/a", `{}`); status != 404 {
 			t.Errorf("%s below Cluster: %d %s, want 404", method, status, body)
 		}
-	}
-}
-
-// A read of the description of the path that gives an error other than
-// not_found is the error of the call, which then does not go to today's name.
-func TestThePythonClientRaisesAnErrorOfTheReadOfAPath(t *testing.T) {
-	s := &findtest.Stand{Layout: findtest.Names}
-	l := behind(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/sys/task" {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			io.WriteString(w, `{"code":"unavailable","message":"down"}`)
-			return
-		}
-		s.ServeHTTP(w, r)
-	})
-	got := run(t, nil, l.socket, `
-import json, sealab
-try:
-    sealab.call("sealab.task", "List", {})
-    print(json.dumps({"code": None}))
-except sealab.Error as e:
-    print(json.dumps({"code": e.code}))
-`)
-	if got["code"] != "unavailable" || len(s.Seen()) != 0 {
-		t.Errorf("got %v and saw %v, want unavailable and no call", got, s.Seen())
-	}
-}
-
-// A lookup of one service does not wait for the lookup of another that hangs.
-func TestThePythonClientFindsAServiceWhileAnotherLookupHangs(t *testing.T) {
-	asked, released := make(chan struct{}), make(chan struct{})
-	var waited atomic.Bool
-	s := &findtest.Stand{Layout: findtest.Paths}
-	l := behind(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/sys/task":
-			close(asked)
-			select {
-			case <-released:
-			case <-time.After(5 * time.Second):
-				waited.Store(true)
-			}
-		case "/probe/Asked":
-			<-asked
-		case "/sys/realm/List":
-			close(released)
-		}
-		s.ServeHTTP(w, r)
-	})
-	got := run(t, nil, l.socket, `
-import json, threading, sealab
-t = threading.Thread(target=sealab.call, args=("sealab.task", "List", {}))
-t.start()
-# A name of no service of the system is called with no lookup. Its answer comes
-# when the lookup of the task service is under way.
-sealab.call("probe", "Asked", {})
-sealab.call("sealab.realm", "List", {})
-t.join()
-print(json.dumps({"ok": True}))
-`)
-	if got["ok"] != true || waited.Load() {
-		t.Errorf("got %v: the lookup of the realm service waited for that of the task service; saw %v", got, s.Seen())
 	}
 }

@@ -429,48 +429,6 @@ func TestConnectedNamesAsksTheServiceOfTheSystem(t *testing.T) {
 	}
 }
 
-// The module reads the protocol of a service of the system from
-// /sys/service, and from the service itself in a realm that holds no
-// /sys/service.
-func TestAConnectedCallFindsAServiceOfTheSystemByItsDescription(t *testing.T) {
-	const described = `{"service":"/sys/task","protocol":"sealab.olix0r.net/task/v1","endpoints":[]}`
-	for name, held := range map[string]bool{"with /sys/service": true, "without": false} {
-		t.Run(name, func(t *testing.T) {
-			l := startLinker(t, &linker{
-				refuse: func(path string) (int, string) {
-					if path == "/sys/service" && !held {
-						return 404, `{"code":"not_found","message":"no such name"}`
-					}
-					return 0, ""
-				},
-				handler: func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/Describe" || r.URL.Path == "/" {
-						io.WriteString(w, described)
-						return
-					}
-					io.WriteString(w, "{}")
-				},
-			})
-			connected(t, l, `
-sealab.call("sealab.task", "List", {})
-sealab.call("sealab.task", "List", {})
-print(json.dumps({}))
-`)
-			_, calls := l.paths()
-			want := []string{"1 /sys/service POST /Describe", "2 /sys/task POST /List", "2 /sys/task POST /List"}
-			if !held {
-				want = []string{"2 /sys/task GET /", "2 /sys/task POST /List", "2 /sys/task POST /List"}
-			}
-			if !slices.Equal(calls, want) {
-				t.Errorf("calls %q, want %q", calls, want)
-			}
-			if _, seen, _ := l.state(); held && seen[0].in != `{"service": "/sys/task"}` {
-				t.Errorf("Describe got %s", seen[0].in)
-			}
-		})
-	}
-}
-
 // record is what follows the type of a CONNECT.
 type record struct {
 	trace                            string
@@ -1090,29 +1048,6 @@ func TestAnAskWithNoAnswerIsUnavailable(t *testing.T) {
 		got := connected(t, l, fmt.Sprintf(attempt, `call("a", "B", {})`), env...)
 		if got["code"] != "unavailable" || got["status"] != nil {
 			t.Errorf("%s: got %v", what, got)
-		}
-	}
-}
-
-// Only not_found of /sys/service sends the lookup to the service itself, and
-// only not_found of both sends the call to today's name.
-func TestAConnectedLookupOfAServiceOfTheSystemHasThreeEnds(t *testing.T) {
-	for _, c := range []struct {
-		what   string
-		refuse map[string]int
-		code   any
-		asks   []string
-	}{
-		{"/sys/service fails", map[string]int{"/sys/service": 503}, "unavailable", []string{"GET /sys/service"}},
-		{"neither is held", map[string]int{"/sys/service": 404, "/sys/task": 404}, nil, []string{"GET /sys/service", "GET /sys/task", "GET /sealab.task"}},
-	} {
-		l := startLinker(t, &linker{refuse: func(path string) (int, string) {
-			code := map[int]string{404: "not_found", 503: "unavailable"}[c.refuse[path]]
-			return c.refuse[path], fmt.Sprintf(`{"code":%q,"message":"m"}`, code)
-		}})
-		got := connected(t, l, fmt.Sprintf(attempt, `call("sealab.task", "List", {})`))
-		if asks, _ := l.paths(); got["code"] != c.code || !slices.Equal(asks, c.asks) {
-			t.Errorf("%s: got %v and the asks %q", c.what, got, asks)
 		}
 	}
 }

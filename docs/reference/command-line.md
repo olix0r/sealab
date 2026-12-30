@@ -116,7 +116,7 @@ A path that leads to a name that the root binds is called as that name.
 A call with `--realm` of `/sys/realm`, `/sys/task` or `/sys/volume` is refused: each answers about its caller.
 Call `/sys/realm`, `/sys/task` and `/sys/volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
 
-The programs of sealab call a service of the system by its path, such as `/sys/task`, when the description of the path gives the protocol of the service, and by its name of before, such as `sealab.task`, when it gives another protocol or `not_found` (`docs/realm-contract.md`, "Requests").
+The programs of sealab call a service of the system by its path alone, such as `/sys/task` (`docs/realm-contract.md`, "Requests").
 `service describe` of a path that is a set prints each entry directly below it, with its protocol, or `a set`.
 
 An endpoint without schemas carries another format, which its description names.

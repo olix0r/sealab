@@ -69,8 +69,7 @@ bin/sealab task run --realm try agent -- claude 'List what this realm holds.'
 The base image holds it where Debian's `python3` finds it, so `import sealab` works in a task.
 `sealab.call(NAME, ENDPOINT, BODY)` asks for `NAME`, sends `POST /ENDPOINT` on that connection with `json.dumps(BODY)` as the body, and gives the decoded answer of a status 200.
 `NAME` is a name, or a path such as `/model/anthropic`.
-For a service of the system, by its name such as `sealab.task` or by its path such as `/sys/task`, `call` and `stream` use the form that the module finds (see `docs/reference/command-line.md`, "A call of an endpoint").
-The module finds it at the first such call of a process, for each socket.
+`call` and `stream` ask for `NAME` as it is, and a service of the system is at its path, such as `/sys/task`.
 `sealab.names()` gives the answer of `/sys/service/List`, the whole object: `realm`, `services`, `images`, `networks`, `devices`, `tethers`, `volumes` and `cut`.
 It needs a realm that holds `/sys/service`.
 The answer has `cut`, which is `true`, only when the list in `services` is not whole: the list holds at most 256 entries.
@@ -865,9 +864,9 @@ The proxy's line is then what tells a person the truth.
 
 The proxy also serves OTLP over HTTP, beside the kinds and not as one of them.
 The proxy reads the description of `/telemetry/write`, and takes that path when it states the protocol `opentelemetry.io/otlp/v1`.
-On another protocol or on `not_found`, it takes the realm's name `sealab.telemetry.write` from `/sys/service/List`.
+It looks for the service at no other name.
 In a realm where that service answers and states the protocol, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
-A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/Traces`, `/Metrics` or `/Logs` on a connection to `/NAME`, where `NAME` is `telemetry/write` or `sealab.telemetry.write`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
+A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/Traces`, `/Metrics` or `/Logs` on a connection to `/telemetry/write`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
 The answer passes as it is.
 Every other request gets 404 from the proxy, and does not reach the realm.
 No variable names the service, and `--require` does not know it: no command needs telemetry to start.

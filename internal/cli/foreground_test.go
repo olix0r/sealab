@@ -75,7 +75,7 @@ func TestTaskRunSendsStandardInputToTheTask(t *testing.T) {
 func runAnswer(t *testing.T, write func(out io.Writer)) (int, string, string) {
 	t.Helper()
 	l := standIn(t, http.NotFoundHandler())
-	l.Frames("/sealab.task/Run", "t0000001", func(_ string, in io.Reader, out io.Writer) {
+	l.Frames("/sys/task/Run", "t0000001", func(_ string, in io.Reader, out io.Writer) {
 		inputOf(in)
 		write(out)
 	})
@@ -271,8 +271,8 @@ func pathOf(t *testing.T, args ...string) string {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"id":"t0000001"}`)
 	}))
-	l.Frames("/sealab.task/Run", "t0000001", func(_ string, _ io.Reader, w io.Writer) {
-		path = "/sealab.task/Run"
+	l.Frames("/sys/task/Run", "t0000001", func(_ string, _ io.Reader, w io.Writer) {
+		path = "/sys/task/Run"
 		service.WriteFrame(w, service.FrameStatus, []byte(`{"id":"t0000001","state":"exited","exit_status":0}`))
 	})
 	var out, errb syncBuffer
@@ -282,10 +282,10 @@ func pathOf(t *testing.T, args ...string) string {
 
 // An attached task calls Run, and a detached task calls Spawn.
 func TestTaskRunCallsRunAndDetachCallsSpawn(t *testing.T) {
-	if got := pathOf(t, "task", "run", "--realm", "daftpunk", "runs"); got != "/sealab.task/Run" {
-		t.Errorf("task run called %q, want /sealab.task/Run", got)
+	if got := pathOf(t, "task", "run", "--realm", "daftpunk", "runs"); got != "/sys/task/Run" {
+		t.Errorf("task run called %q, want /sys/task/Run", got)
 	}
-	if got := pathOf(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"); got != "/sealab.task/Spawn" {
-		t.Errorf("task run --detach called %q, want /sealab.task/Spawn", got)
+	if got := pathOf(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"); got != "/sys/task/Spawn" {
+		t.Errorf("task run --detach called %q, want /sys/task/Spawn", got)
 	}
 }

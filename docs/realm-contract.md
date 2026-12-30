@@ -1540,8 +1540,7 @@ The answer of `/sys/service/List` explains the realm in one call. It is a JSON o
   The entry of a path that leads to a server of a daemon or a task has the member `server`, `true`: a task serves it ("A realm's services").
   The system's services state `sealab.olix0r.net/realm/v1` (`/sys/realm`), `sealab.olix0r.net/service/v1` (`/sys/service`), `sealab.olix0r.net/task/v1` (`/sys/task`), `sealab.olix0r.net/version/v1` (`/sys/version`) and `sealab.olix0r.net/volume/v1` (`/sys/volume`), and the root holds them at those paths always ("The system's paths").
   `docs/reference/agents.md`, "The proxy", says how `sealab-proxy` finds a model's service.
-  The commands of `sealab` call a service of the system at its path when the description of the path gives the service's protocol, and by its earlier name, such as `sealab.task`, when it gives another protocol or `not_found`.
-  Any other error of that read is the error of the call.
+  The commands of `sealab` call a service of the system at its path alone.
   An entry with an `error` has no protocol.
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
 - `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none. On the host's socket, the networks of the root ("The words of the root").

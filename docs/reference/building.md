@@ -16,7 +16,7 @@ The packages for another module to import are `service` and `service/servicetest
 - `internal/cron`: the cron expression of a daemon.
 - `internal/host`: what the programs of sealab know of the host: the names and the places of its units and programs, and the dial of the socket of a task.
   `install` below it holds the steps of `sealab host install`.
-- `internal/find`: finds a service of the system for a client. `findtest` below it is a stand-in for the Linker.
+- `internal/find`: names the services of the system for a client, and says whether a path serves one. `findtest` below it is a stand-in for the Linker.
 - `internal/connectclient`: the Go client of `connect/v1`. `connecttest` below it is a stand-in for the Linker.
 - `internal/inference`: what the inference services share. A package below it holds what is of one provider.
 - `internal/gitservice`: the git service and git's helper.

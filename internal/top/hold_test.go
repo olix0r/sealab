@@ -57,7 +57,7 @@ func holdScreenBeforeSides(t *testing.T, show func(string) (int, string), width,
 	done := make(chan struct{})
 	// The read of the sides starts with Show of the caller's own realm.
 	h.before = func(_, path string, body []byte) {
-		if path == "/sealab.realm/Show" && string(body) == "{}" {
+		if path == "/sys/realm/Show" && string(body) == "{}" {
 			<-done
 		}
 	}

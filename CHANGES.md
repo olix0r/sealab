@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: a client finds a system service by its path alone
+
+### New
+
+`sealab`, `sealab top`, the views, the proxy of a task and the module `sealab` for Python find a system service by its path alone.
+A name such as `sealab.task` that you write yourself goes to the Linker as you write it, and the Linker reads it as the path.
+A client of this version does not work with a Linker older than v0.1.0-rc.1.
+
+### Do
+
+Nothing.
+A client in an image of an earlier version works with this Linker.
+
 ## 2026-12-30: the Linker owns the realm `sys`, telemetry is a unit of the system, and a unit of the host serves no name
 
 ### New

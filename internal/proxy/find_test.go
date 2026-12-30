@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -9,16 +10,16 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 )
 
-// The proxy takes a model from the set /model. It takes the intake of telemetry by its path, and else by today's
-// name. With the paths it reads no GET /.
-func TestTheProxyFindsItsServicesByTheirPathsFirst(t *testing.T) {
+// The proxy takes a model from the set /model, and the intake of telemetry at
+// its path alone. With the paths it reads no GET /.
+func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 	for _, c := range []struct {
 		says                   string
 		layout                 findtest.Layout
 		model, telemetry, fail string
 	}{
 		{says: "paths", layout: findtest.Paths, model: "/model/anthropic", telemetry: "/telemetry/write"},
-		{says: "another protocol", layout: findtest.Other, telemetry: "/sealab.telemetry.write", fail: "this realm's name /model/anthropic is held by a service of another protocol (the protocol example.com/other/v1), and the kind anthropic speaks anthropic.com/messages/v1: " +
+		{says: "another protocol", layout: findtest.Other, fail: "this realm's name /model/anthropic is held by a service of another protocol (the protocol example.com/other/v1), and the kind anthropic speaks anthropic.com/messages/v1: " +
 			"the maker of this realm binds a service of the protocol anthropic.com/messages/v1 under another name of the set, with sealab realm bind REALM --bind /model/OTHER=SOURCE, and sets SEALAB_PROXY_ANTHROPIC_SERVICE to OTHER"},
 	} {
 		t.Run(c.says, func(t *testing.T) {
@@ -59,6 +60,16 @@ func TestTheProxyFindsItsServicesByTheirPathsFirst(t *testing.T) {
 				t.Errorf("saw %v, want no GET /", s.Seen())
 			}
 		})
+	}
+}
+
+// A socket that serves the intake by today's name alone gives no address of
+// OTLP, and the proxy asks for no list to find one.
+func TestTheProxyTakesNoIntakeFromTheList(t *testing.T) {
+	s := &findtest.Stand{Layout: findtest.Names}
+	h, err := holds(context.Background(), standIn(t, s), ReadTimeout)
+	if err != nil || h.Telemetry != "" || s.Count("GET /telemetry/write") != 1 {
+		t.Errorf("Telemetry = %q, %v, want none; saw %v", h.Telemetry, err, s.Seen())
 	}
 }
 

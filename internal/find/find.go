@@ -1,6 +1,6 @@
-// Package find finds a service of the system for a client of a realm's
-// socket: by its path, when the path describes the protocol that the client
-// speaks, and by today's name otherwise.
+// Package find names the services of the system for a client of a realm's
+// socket, which calls each at its path, and says whether a path of the realm
+// describes the protocol that the client speaks.
 package find
 
 import (
@@ -20,7 +20,7 @@ import (
 // protocol that a client of it speaks.
 type Service struct{ Path, Name, Protocol string }
 
-// The services of the system that a client looks up. Each has a name of today.
+// The services of the system that a client calls. Each has a name of today.
 var (
 	Realm          = Service{"/sys/realm", linker.RealmService, linker.RealmProtocol}
 	Task           = Service{"/sys/task", linker.TaskService, linker.TaskProtocol}
@@ -50,17 +50,6 @@ func (s Service) Is(name string) bool {
 	return URL(name) == s.Path || URL(name) == URL(s.Name)
 }
 
-// Today returns today's name of the service of the system at the path name, or
-// that name is with "/" first, and name itself when it is neither.
-func Today(name string) string {
-	for _, s := range System {
-		if s.Path == name || URL(s.Name) == name {
-			return s.Name
-		}
-	}
-	return name
-}
-
 // URL is the path of a request for name, which is a name or a path, and for
 // the parts below it.
 func URL(name string, below ...string) string {
@@ -73,12 +62,12 @@ type Cache struct {
 	decisions map[string]*decision
 }
 
-// decision is the name found for one service, or "" before there is one. Its
-// lock is held while Find asks, so the lookup of one service waits for no
-// lookup of another.
+// decision is whether the path of one service describes it, or nil before
+// that is known. Its lock is held while Serves asks, so the question of one
+// service waits for no question of another.
 type decision struct {
-	mu   sync.Mutex
-	name string
+	mu     sync.Mutex
+	serves *bool
 }
 
 // of returns the decision for the service at path.
@@ -94,20 +83,18 @@ func (c *Cache) of(path string) *decision {
 	return c.decisions[path]
 }
 
-// Find returns the name by which to call s: its path when get of the path
-// gives a description with the protocol of s, and else today's name. A
-// caller that finds today's name by a search does so when Find returns it.
-// get reads the description at a path of the realm, and notFound says that its error has
-// the code not_found. Any other error is Find's own, and is no decision: the
-// next call asks again.
-func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound func(error) bool) (string, error) {
+// Serves reports whether get of the path of s gives a description with the
+// protocol of s. get reads the description at a path of the realm, and
+// notFound says that its error has the code not_found. Any other error is
+// Serves' own, and is no decision: the next call asks again.
+func (c *Cache) Serves(s Service, get func(url string) ([]byte, error), notFound func(error) bool) (bool, error) {
 	found := c.of(s.Path)
 	found.mu.Lock()
 	defer found.mu.Unlock()
-	if found.name != "" {
-		return found.name, nil
+	if found.serves != nil {
+		return *found.serves, nil
 	}
-	name := s.Name
+	var serves bool
 	answer, err := get(s.Path)
 	switch {
 	case err == nil:
@@ -115,16 +102,14 @@ func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound f
 			Protocol string `json:"protocol"`
 		}
 		if err := json.Unmarshal(answer, &d); err != nil {
-			return "", fmt.Errorf("the answer for %s is no description: %w", s.Path, err)
+			return false, fmt.Errorf("the answer for %s is no description: %w", s.Path, err)
 		}
-		if d.Protocol == s.Protocol {
-			name = s.Path
-		}
+		serves = d.Protocol == s.Protocol
 	case !notFound(err):
-		return "", err
+		return false, err
 	}
-	found.name = name
-	return name, nil
+	found.serves = &serves
+	return serves, nil
 }
 
 type key struct{}

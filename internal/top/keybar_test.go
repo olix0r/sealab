@@ -103,7 +103,7 @@ func TestTheAnswerToAKeyTakesTheLineAndGoesAtTheNextKeyOrClick(t *testing.T) {
 	rune_(sim, 't')
 	wantTaken(t, sim, why)
 	key(sim, tcell.KeyDown, 0)
-	wantTaken(t, sim, "read failed: /sealab.realm/List answers 503 unavailable: the Runner does not answer")
+	wantTaken(t, sim, "read failed: /sys/realm/List answers 503 unavailable: the Runner does not answer")
 	h.mu.Lock()
 	h.failList = false
 	h.mu.Unlock()

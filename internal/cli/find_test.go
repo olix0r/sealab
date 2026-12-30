@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient/connecttest"
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 )
 
@@ -21,62 +22,43 @@ func findListen(t *testing.T, h http.Handler) string {
 	return l.Socket
 }
 
-// A verb of realm, task or volume calls its service by its path when the path
-// describes the protocol, and by today's name otherwise. It asks GET of the
-// path once, and with a path it reads no GET /.
-func TestAVerbFindsItsServiceByItsPathFirst(t *testing.T) {
+// A verb of realm, task or volume calls its service by its path, also at a
+// socket that serves today's name alone, and asks for no description first.
+func TestAVerbCallsItsServiceByItsPathAlone(t *testing.T) {
 	for _, l := range findtest.Layouts {
 		for _, c := range []struct {
-			name, path, endpoint string
-			args                 []string
+			path string
+			args []string
 		}{
-			{"sealab.volume", "/sys/volume", "List", []string{"volume", "list", "--json"}},
-			{"sealab.task", "/sys/task", "List", []string{"task", "list", "--json"}},
-			{"sealab.realm", "/sys/realm", "List", []string{"realm", "list", "--json"}},
+			{"/sys/volume", []string{"volume", "list", "--json"}},
+			{"/sys/task", []string{"task", "list", "--json"}},
+			{"/sys/realm", []string{"realm", "list", "--json"}},
 		} {
-			t.Run(l.Says+" "+c.name, func(t *testing.T) {
+			t.Run(l.Says+" "+c.path, func(t *testing.T) {
 				s := &findtest.Stand{Layout: l.Layout, Refuse: l.Layout == findtest.Paths}
 				code, _, errb := runAt(findListen(t, s), c.args...)
-				if code != 0 {
-					t.Fatalf("exit %d: %s; saw %v", code, errb, s.Seen())
-				}
-				want := "POST " + s.Target(c.name) + "/" + c.endpoint
-				if s.Count(want) != 1 || s.Count("GET "+c.path) != 1 || s.Count("GET /") != 0 {
-					t.Errorf("saw %v, want one GET %s, one %s and no GET /", s.Seen(), c.path, want)
+				if want := []string{"POST " + c.path + "/List"}; code != 0 || !slices.Equal(s.Seen(), want) {
+					t.Errorf("exit %d: %s; saw %v, want %v", code, errb, s.Seen(), want)
 				}
 			})
 		}
 	}
 }
 
-// A command that calls a service twice asks GET of the path once.
-func TestACommandDecidesOnceForAService(t *testing.T) {
-	answers := map[string]string{}
-	for _, service := range []string{"/sys/task", "/sealab.task"} {
-		answers[service+"/Show"] = `{"id":"abcd1234","state":"running"}`
-		answers[service+"/Wait"] = `{"id":"abcd1234","state":"exited","exit_code":0}`
-	}
-	s := &findtest.Stand{Layout: findtest.Paths, Answers: answers}
-	code, _, errb := runAt(findListen(t, s), "task", "wait", "abcd1234")
-	if code != 0 || s.Count("GET /sys/task") != 1 {
-		t.Errorf("exit %d %s: saw %v", code, errb, s.Seen())
-	}
-}
-
-// The command line finds the read service by its path, and else in GET / as
-// today.
-func TestTheReadServiceIsFoundByItsPathFirst(t *testing.T) {
+// The command line finds the read service at its path, when the path describes
+// its protocol, and nowhere else.
+func TestTheReadServiceIsFoundAtItsPathAlone(t *testing.T) {
 	for _, l := range findtest.Layouts {
 		t.Run(l.Says, func(t *testing.T) {
-			s := &findtest.Stand{Layout: l.Layout, Refuse: l.Layout == findtest.Paths}
+			s := &findtest.Stand{Layout: l.Layout}
 			c := &client{ctx: context.Background(), getenv: at(findListen(t, s))}
 			got, err := readerOf(c)
-			want := strings.TrimPrefix(s.Target("sealab.telemetry.read"), "/")
+			want := ""
 			if l.Layout == findtest.Paths {
 				want = "/telemetry/read"
 			}
-			if err != nil || got != want {
-				t.Errorf("readerOf = %q, %v, want %q; saw %v", got, err, want, s.Seen())
+			if got != want || (err == nil) != (want != "") || s.Count("GET /") != 0 {
+				t.Errorf("readerOf = %q, %v, want %q and no GET /; saw %v", got, err, want, s.Seen())
 			}
 		})
 	}
@@ -132,12 +114,12 @@ func TestRunAndOutputCallTheTaskServiceByItsPath(t *testing.T) {
 }
 
 // A service that the caller reaches by its path is held, and a command line
-// that shows a call of it names no realm, as for today's name.
+// that shows a call of it names no realm.
 func TestAServiceAtItsPathIsASystemService(t *testing.T) {
 	s := &findtest.Stand{Layout: findtest.Paths}
 	c := &client{ctx: context.Background(), getenv: at(findListen(t, s))}
-	if !c.holds(&rootInfo{}, volumeService) || c.named(volumeService) != "/sys/volume" {
-		t.Errorf("holds and named; saw %v", s.Seen())
+	if !c.holds(&rootInfo{}, find.Volume) {
+		t.Errorf("holds; saw %v", s.Seen())
 	}
 	var b strings.Builder
 	if err := renderEndpoint(&b, "/sys/task", &endpoint{Name: "List"}, "helper", 80); err != nil || strings.Contains(b.String(), "--realm") {
@@ -185,8 +167,8 @@ func TestApplyLacksNoServiceThatItHoldsAtItsPath(t *testing.T) {
 	}
 }
 
-// A view that the command line opens after a call of its own takes the
-// command line's decision: the command asks GET of the path once.
+// A view that the command line opens after a call of its own calls the same
+// path, and asks for no description of it.
 func TestAViewSharesTheDecisionOfItsCommand(t *testing.T) {
 	for _, c := range []struct {
 		path string
@@ -198,8 +180,8 @@ func TestAViewSharesTheDecisionOfItsCommand(t *testing.T) {
 		s := &findtest.Stand{Layout: findtest.Paths}
 		_, _, errb := runAt(findListen(t, s), c.args...)
 		// The command line calls Show, and the view calls List.
-		if s.Count("POST "+c.path+"/Show") == 0 || s.Count("POST "+c.path+"/List") == 0 || s.Count("GET "+c.path) != 1 {
-			t.Errorf("%v: %s: saw %v, want one GET %s", c.args, errb, s.Seen(), c.path)
+		if s.Count("POST "+c.path+"/Show") == 0 || s.Count("POST "+c.path+"/List") == 0 || s.Count("GET "+c.path) != 0 {
+			t.Errorf("%v: %s: saw %v, want no GET %s", c.args, errb, s.Seen(), c.path)
 		}
 	}
 }

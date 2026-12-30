@@ -3,10 +3,8 @@
 call(NAME, ENDPOINT, BODY) makes one call and gives the decoded answer.
 stream(NAME, ENDPOINT, BODY) makes one call whose answer is NDJSON and gives
 each line as a decoded object, as it comes.
-A service of the system is found by its path, such as /sys/task, when the path
-describes its protocol, and by its name, such as sealab.task, otherwise: NAME
-can be either. Any other NAME is a name or a path that the module calls as it
-is.
+NAME is a name or a path of the realm, which the module calls as it is: a
+service of the system is at its path, such as /sys/task.
 names() gives what List of /sys/service gives: realm, services, images, networks,
 devices, tethers, volumes and cut.
 span(NAME) is a span of the task's trace, sent at its end.
@@ -80,21 +78,9 @@ _caller = contextvars.ContextVar("sealab_caller", default=None)
 # What follows the endpoint in the path of the call that serve answers, or None.
 _rest = contextvars.ContextVar("sealab_rest", default=None)
 
-# The services of the system that the module looks up: the path, today's name
-# and the protocol of each.
-_SYSTEM = (
-    ("/sys/realm", "sealab.realm", "sealab.olix0r.net/realm/v1"),
-    ("/sys/task", "sealab.task", "sealab.olix0r.net/task/v1"),
-    ("/sys/volume", "sealab.volume", "sealab.olix0r.net/volume/v1"),
-    ("/telemetry/write", "sealab.telemetry.write", "opentelemetry.io/otlp/v1"),
-    ("/telemetry/read", "sealab.telemetry.read", "sealab.olix0r.net/telemetry/v1"),
-)
-
-# The name found for each service of the system, by its socket and its path.
-_found = {}
-# A lock for each socket and path, held while the module asks, so the lookup of
-# one service waits for no lookup of another.
-_asking = {}
+# The names that the Linker reads as a path of the system
+# (docs/realm-contract.md, "The system's paths"): serve takes none of them.
+_SYSTEM_NAMES = ("sealab.realm", "sealab.task", "sealab.volume", "sealab.telemetry.write", "sealab.telemetry.read")
 
 # The codes of docs/realm-contract.md, "Errors", with their statuses. A client
 # reads any other code as internal.
@@ -324,47 +310,9 @@ def _error(status, answer):
     return Error("internal", answer.decode("utf-8", errors="replace"), status)
 
 
-def _find(name):
-    """The name by which to call NAME.
-
-    For a service of the system, by today's name or by its path, it is the
-    path when the description at the path has the protocol, and today's name
-    when it has another protocol or the path gives not_found. The module asks
-    once in a process for each socket. Any other error is raised.
-    """
-    for path, today, protocol in _SYSTEM:
-        if name == path or name == today:
-            break
-    else:
-        return name
-    key = (_socket(), path)
-    # setdefault is atomic, so two threads get the same lock.
-    with _asking.setdefault(key, threading.Lock()):
-        if key not in _found:
-            try:
-                d = _describe(path)
-            except Error as e:
-                if e.code != "not_found":
-                    raise
-                d = None
-            _found[key] = path if isinstance(d, dict) and d.get("protocol") == protocol else today
-        return _found[key]
-
-
-def _describe(path):
-    """The description of the service of the system at path. /sys/service gives
-    it, and the service itself in a realm that does not hold /sys/service."""
-    try:
-        return call("/sys/service", "Describe", {"service": path})
-    except Error as e:
-        if e.code != "not_found":
-            raise
-    return _request("GET", path, "/")
-
-
 def _route(name, endpoint):
     """(target, path) of a call of NAME's ENDPOINT, as _request takes them."""
-    return "/" + _find(name).lstrip("/"), "/%s" % endpoint
+    return "/" + name.lstrip("/"), "/%s" % endpoint
 
 
 def call(name, endpoint, body):
@@ -950,7 +898,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         not isinstance(name, str)
         or len(name.encode("utf-8")) > _MAX_SERVE_NAME
         or not (len(name) <= _MAX_LABEL and _LABEL.fullmatch(name) or _SERVICE_NAME.fullmatch(name))
-        or any(name == today for _, today, _ in _SYSTEM)
+        or name in _SYSTEM_NAMES
     ):
         raise ValueError(
             "%r is not a name that a daemon or a task serves: it is a label, which is a lower-case letter, "

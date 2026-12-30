@@ -311,7 +311,7 @@ func TestEnterOnAServiceOfARealmOpensTheViewOfTheService(t *testing.T) {
 // "/": the calls from every realm.
 func TestTheViewOfANameOfTheRootReadsThePathSlash(t *testing.T) {
 	h := serviceHost()
-	h.describe = map[string]string{h.read: `{"service":"` + h.read + `","endpoints":[{"name":"Trace"},{"name":"Follow"}]}`}
+	h.describe = map[string]string{h.read: `{"service":"` + h.read + `","protocol":"` + readapi.Protocol + `","endpoints":[{"name":"Trace"},{"name":"Follow"}]}`}
 	h.byPath = map[string][]string{"/": {
 		speakerLine("system", leadPath, hostCall(callSpan(traceA, sid(1), "claude", "Trace", 200, 10, 20, 0, 40), h.read)),
 		speakerLine("system", "/rrrr0001/rrrr0002/tttt0003", hostCall(callSpan(traceB, sid(2), h.read, "Follow", 200, 10, 20, 60000, 40), h.read)),

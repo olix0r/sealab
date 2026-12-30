@@ -1,5 +1,5 @@
-// Package findtest is a stand-in Linker for the tests of the clients that find
-// a service of the system by its path. It states the paths, the names and the
+// Package findtest is a stand-in Linker for the tests of the clients that call
+// a service of the system at its path. It states the paths, the names and the
 // protocols itself, so that a test does not take them from the code that it
 // tests.
 package findtest
@@ -73,17 +73,6 @@ func (s *Stand) Count(line string) int {
 		}
 	}
 	return n
-}
-
-// Target returns the name by which a client of this layout calls the service
-// with today's name.
-func (s *Stand) Target(name string) string {
-	for _, v := range system {
-		if v.name == name && s.Layout == Paths {
-			return v.path
-		}
-	}
-	return "/" + name
 }
 
 func description(service, protocol string) map[string]any {
