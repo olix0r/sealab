@@ -870,7 +870,7 @@ type Config struct {
 	Environ []string
 	// Stdin, Stdout and Stderr are the task's own, so that the command
 	// reads and writes them with no copy between. Stderr is also the
-	// proxy's. A nil Stdin is /dev/null.
+	// proxy's. Each one that is nil is /dev/null.
 	Stdin, Stdout, Stderr *os.File
 	// Signals are the signals that the proxy passes on to the command (see
 	// Signals).
@@ -1020,9 +1020,17 @@ func Run(ctx context.Context, c Config) (int, error) {
 		}
 	}
 	env := pointAtCerts(c.Environ, cmp.Or(c.caFile, runner.CAPath))
-	cmd := &exec.Cmd{Path: c.Path, Args: c.Args, Env: env, Stdout: c.Stdout, Stderr: c.Stderr}
+	// A nil *os.File in an io.Writer of exec.Cmd is not nil: the command
+	// would start with that descriptor closed, and fail at its first write.
+	cmd := &exec.Cmd{Path: c.Path, Args: c.Args, Env: env}
 	if c.Stdin != nil {
 		cmd.Stdin = c.Stdin
+	}
+	if c.Stdout != nil {
+		cmd.Stdout = c.Stdout
+	}
+	if c.Stderr != nil {
+		cmd.Stderr = c.Stderr
 	}
 	if c.beforeStart != nil {
 		c.beforeStart()
