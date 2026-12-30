@@ -115,8 +115,10 @@ For both, the kernel of the tether's namespace still ends each connection of the
   The cost is the changed refusal of a UDP datagram for every task, also one that never runs under gVisor.
 - **How does a refused UDP datagram show?**
   An ICMP error from the table, or a drop with a fact alone.
+  Proposed: an ICMP error, administratively prohibited, with the fact, so that a connected socket learns of the refusal.
 - **Does the row for the three capabilities of the container go?**
   Only a trial with a task that holds them can say.
+  Proposed: the row stays in this step, and the build adds that trial as a test.
 - **One tether's namespace for a realm?**
   In this RFC each task has its own tether's namespace and its own four processes, as today.
   The layout also permits one tether's namespace for all tasks of a realm, with one pair for each task, which the layout of today does not: tasks that join one namespace share its loopback and its ports.

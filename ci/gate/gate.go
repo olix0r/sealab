@@ -41,6 +41,9 @@ const recent = 7 * 24 * time.Hour
 // config is what the flags give, and the socket of the realm.
 type config struct {
 	Name, State, Work, Realm, Image, Remote, Socket string
+	// Fetch is the realm of the fetch of the crates, and Crates the volume
+	// that holds them.
+	Fetch, Crates string
 }
 
 // entry is a commit in the queue. The first one runs.
@@ -87,7 +90,8 @@ type gate struct {
 	cfg    config
 	logger *slog.Logger
 	git    *mirror
-	tasks  *taskClient
+	// tasks runs the suites, and fetches the fetches of the crates.
+	tasks, fetches *taskClient
 
 	// wake holds one value when the queue may have a new entry.
 	wake chan struct{}
@@ -101,7 +105,8 @@ type gate struct {
 
 // newGate reads the state of the directory cfg.State.
 func newGate(cfg config, logger *slog.Logger) (*gate, error) {
-	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[string]*call{}, tasks: newTaskClient(cfg)}
+	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[string]*call{},
+		tasks: newTaskClient(cfg, cfg.Realm), fetches: newTaskClient(cfg, cfg.Fetch)}
 	if err := os.MkdirAll(filepath.Join(cfg.State, "logs"), 0o700); err != nil {
 		return nil, err
 	}
@@ -294,10 +299,19 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 	dir := filepath.Join(g.cfg.Work, "run")
 	_, err := g.tasks.state(ctx, e.label())
 	if isCode(err, service.NotFound) {
+		// A fetch of an earlier start would write in the directory.
+		if err := g.fetches.end(ctx, e.fetchLabel()); err != nil {
+			return nil, nil, err
+		}
 		if err := g.prepare(ctx, e, dir); err != nil {
 			return nil, nil, err
 		}
-		err = g.tasks.spawn(ctx, e.label(), dir)
+		if err := g.fetchCrates(ctx, e, dir); err != nil {
+			return nil, nil, err
+		}
+		err = g.tasks.spawn(ctx, e.label(), filepath.Join(dir, srcDir),
+			map[string]string{"GOCACHE": filepath.Join(g.cfg.Work, "gocache"), "CARGO_HOME": g.cfg.Crates},
+			filepath.Join(dir, binaryFile), "suite", dir)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -323,19 +337,78 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 		return nil, nil, fmt.Errorf("its task %s: %s", taskState, tail(said))
 	}
 	g.saveLog(e.Commit, out)
-	data, err := readBounded(root, filepath.Join(run, reportFile), 32<<20)
-	if err != nil {
-		return nil, nil, err
-	}
 	rep := &report{}
-	if err := json.Unmarshal(data, rep); err != nil {
-		return nil, nil, fmt.Errorf("the report does not parse: %v", err)
+	if err := readJSON(root, filepath.Join(run, reportFile), rep); err != nil {
+		return nil, nil, err
 	}
 	if rep.Broken != "" {
 		return nil, nil, errors.New(rep.Broken)
 	}
 	res, err := g.judge(ctx, *e, rep)
 	return res, rep, err
+}
+
+func (e entry) fetchLabel() string { return e.label() + "-fetch" }
+
+// fetchCrates fetches the crates of the source in dir, in a task of the realm
+// of the fetches. While crates.io does not answer, it tries again after a
+// pause, so that the commit stays in the queue. A source with no crate needs
+// no task.
+func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
+	if !slices.ContainsFunc(programs, func(p program) bool {
+		_, ok := manifest(filepath.Join(dir, srcDir), p.dir)
+		return ok
+	}) {
+		return nil
+	}
+	label := e.fetchLabel()
+	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
+		if err := g.fetches.spawn(ctx, label, "/", map[string]string{"CARGO_HOME": g.cfg.Crates},
+			filepath.Join(dir, binaryFile), "fetch", dir); err != nil {
+			return err
+		}
+		state, err := g.fetches.wait(ctx, label)
+		if err != nil {
+			return err
+		}
+		if state != "exited" {
+			return fmt.Errorf("the task of the fetch %s: %s", state, tail(g.fetches.said(ctx, label)))
+		}
+		root, err := os.OpenRoot(g.cfg.Work)
+		if err != nil {
+			return err
+		}
+		var f fetched
+		err = readJSON(root, filepath.Join(filepath.Base(dir), fetchFile), &f)
+		root.Close()
+		if err := cmp.Or(err, g.fetches.remove(ctx, label)); err != nil {
+			return err
+		}
+		if f.Broken != "" {
+			return errors.New(f.Broken)
+		}
+		if f.Network == "" {
+			return nil
+		}
+		g.logger.Warn("the gate cannot fetch the crates", slog.String("commit", e.Commit), slog.String("error", f.Network))
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// readJSON reads the value of the file name of root.
+func readJSON(root *os.Root, name string, v any) error {
+	data, err := readBounded(root, name, 32<<20)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("the file %s does not parse: %v", filepath.Base(name), err)
+	}
+	return nil
 }
 
 // readBounded reads the file name of root. Of a file above limit bytes, it

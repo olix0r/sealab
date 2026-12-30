@@ -119,7 +119,7 @@ func parse(out []byte) *parsed {
 	return p
 }
 
-// said is what the test name and its subtests printed, without the lines that
+// said is all that the test name and its subtests printed, without the lines that
 // only frame them.
 func (p *pkgRun) said(name string) string {
 	var b strings.Builder
@@ -133,7 +133,7 @@ func (p *pkgRun) said(name string) string {
 			}
 		}
 	}
-	return tail(b.String())
+	return b.String()
 }
 
 func mapKeys[V any](m map[string]V) func(func(string) bool) {
@@ -201,6 +201,18 @@ func lateFault(out string) (string, bool) {
 func (p *pkgRun) ended() bool {
 	_, late := lateFault(p.own.String())
 	return !late && hasLine(p.own.String(), "PASS", "FAIL")
+}
+
+// text is the text of the failed test name: the end of what it said, or, when
+// the binary ended in it, from the line that says why.
+func (p *pkgRun) text(name string) string {
+	said := p.said(name)
+	if !p.ended() {
+		if text, ok := from(said, "panic: ", "fatal error: "); ok {
+			return text
+		}
+	}
+	return tail(said)
 }
 
 // outside is the fault of a failed package that no second try of a test can
@@ -279,6 +291,8 @@ type suite struct {
 	ctx      context.Context
 	dir, src string
 	rep      report
+	// env is added to the environment of each command that follows the builds.
+	env []string
 
 	mu  sync.Mutex
 	log *os.File
@@ -287,7 +301,7 @@ type suite struct {
 // command runs args in dir. An error says that args did not run.
 func (s *suite) command(dir string, env []string, args ...string) (done, error) {
 	cmd := exec.CommandContext(s.ctx, args[0], args[1:]...)
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
+	cmd.Dir, cmd.Env = dir, slices.Concat(os.Environ(), s.env, env)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	// A process that a test leaves behind must not hold the run.
@@ -435,6 +449,16 @@ func (s *suite) plan() ([]*job, error) {
 }
 
 func (s *suite) run() error {
+	// A directory with no file of the fetch has no crates that it missed.
+	var crates fetched
+	if data, err := os.ReadFile(filepath.Join(s.dir, fetchFile)); err == nil {
+		if err := json.Unmarshal(data, &crates); err != nil {
+			return fmt.Errorf("the file %s does not parse: %v", fetchFile, err)
+		}
+	}
+	if err := s.build(crates.Failed); err != nil {
+		return err
+	}
 	jobs, err := s.plan()
 	if err != nil || jobs == nil {
 		return err
@@ -546,7 +570,7 @@ func (s *suite) judge(j *job, skips, lost *strings.Builder) (again []testName, e
 				s.rep.Failed++
 				if top {
 					failedTests = append(failedTests, testName{name, t})
-					s.rep.Failures = append(s.rep.Failures, failure{testName: testName{name, t}, Text: pkg.said(t)})
+					s.rep.Failures = append(s.rep.Failures, failure{testName: testName{name, t}, Text: pkg.text(t)})
 				}
 			case "skip":
 				s.rep.NotRun++
@@ -674,7 +698,11 @@ func (s *suite) judgeTrees(d done) (again bool, err error) {
 		_, failedTest := from(out, "--- FAIL: "+treesTest)
 		_, late := lateFault(out)
 		again = failedTest && !race && !late && hasLine(out, "FAIL")
-		f := failure{testName: testName{"", treesTest}, Text: treesNote + tail(out)}
+		text := tail(out)
+		if said, ok := from(out, "panic: ", "fatal error: "); ok && (late || !hasLine(out, "PASS", "FAIL")) {
+			text = said
+		}
+		f := failure{testName: testName{"", treesTest}, Text: treesNote + text}
 		if !again {
 			f.Test = ""
 		}

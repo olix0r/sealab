@@ -27,7 +27,7 @@ type commitInput struct {
 type none struct{}
 
 type logOutput struct {
-	Log string `json:"log" jsonschema:"The output of gofmt, go vet and the tests, then each test that skipped with its reason."`
+	Log string `json:"log" jsonschema:"The output of the builds of sealab-tether and sealab-bridge, of gofmt, go vet and the tests, then each test that skipped with its reason."`
 }
 
 type running struct {
@@ -124,13 +124,14 @@ func (g *gate) services() []service.Service {
 		`"flaky":[{"package":"tangled.org/olix0r.net/sealab/internal/cli","test":"TestA","text":"a_test.go:5: no answer"}]}`
 	return []service.Service{{
 		Name: g.cfg.Name,
-		Description: "Runs the whole suite of sealab on a commit: gofmt, go vet and each test with -race. " +
+		Description: "Runs the whole suite of sealab on a commit: the builds of sealab-tether and sealab-bridge, gofmt, go vet and each test with -race. " +
 			"One run is under way at a time, first come, first served.",
 		Endpoints: []service.Endpoint{
 			{
 				Name: "Check",
 				Description: "Gives the result of a commit that is on a branch or a tag of the remote. It joins the run of the commit, or starts one, and holds the call until the result is there. " +
 					"A commit with a result gets it at once, unless again is true. A failed commit is an answer. The end of the call ends no run. " +
+					"While crates.io does not answer, the commit stays in the queue. A dependency from another registry fails the commit. " +
 					"A test that failed runs once more, alone, unless a panic or a timeout ended the test binary of its package. When each failed test passes then, main has each, and nothing else failed, the commit passes and flaky names them. " +
 					"invalid_argument: commit is not an id, or it names more than one commit. not_found: the remote has no such commit. unavailable: the gate could not tell, as when the run broke, and keeps no result.",
 				Examples: []service.Example{{Input: `{"commit":"3f9c2a1b"}`, Output: result}},

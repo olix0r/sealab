@@ -139,8 +139,10 @@ type standin struct {
 	hold chan struct{}
 	// end, when not empty, is the state in which each task ends, with no run.
 	end string
-	// order are the commits of the tasks, as they started.
+	// order are the commits of the runs, as they started.
 	order []string
+	// stopped are the tasks of each Stop.
+	stopped []string
 }
 
 type standinTask struct {
@@ -170,8 +172,10 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var all map[string]any
 		json.Unmarshal(body, &all)
 		s.spawns = append(s.spawns, all)
-		head, _ := exec.Command("git", "-C", in.Workdir, "rev-parse", "HEAD").Output()
-		s.order = append(s.order, strings.TrimSpace(string(head)))
+		if in.Args[1] == "suite" {
+			head, _ := exec.Command("git", "-C", in.Workdir, "rev-parse", "HEAD").Output()
+			s.order = append(s.order, strings.TrimSpace(string(head)))
+		}
 		t := &standinTask{state: "running", done: make(chan struct{})}
 		s.tasks[in.Label] = t
 		hold, end := s.hold, s.end
@@ -179,6 +183,12 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			defer close(t.done)
 			if hold != nil {
 				<-hold
+			}
+			s.mu.Lock()
+			stopped := t.state == "stopped"
+			s.mu.Unlock()
+			if stopped {
+				return
 			}
 			state := end
 			if state == "" {
@@ -206,6 +216,16 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		fmt.Fprintf(w, `{"id":"abcdefgh","state":%q}`, task.state)
+	case "/Stop":
+		if task == nil {
+			service.WriteError(w, service.Errorf(service.NotFound, "no task"))
+			return
+		}
+		s.mu.Lock()
+		s.stopped = append(s.stopped, in.Task)
+		task.state = "stopped"
+		s.mu.Unlock()
+		io.WriteString(w, `{"done":true}`)
 	case "/Remove":
 		s.mu.Lock()
 		delete(s.tasks, in.Task)
@@ -239,7 +259,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{repo: newRepo(t), linker: connecttest.New(t), tasks: &standin{tasks: map[string]*standinTask{}}}
 	h.linker.Serve("/sys/task", "h2c", h.tasks)
-	h.cfg = config{Name: "gate", State: t.TempDir(), Work: t.TempDir(), Realm: "suite", Image: "dev", Remote: h.repo.dir, Socket: h.linker.Socket}
+	h.cfg = config{Name: "gate", State: t.TempDir(), Work: t.TempDir(), Crates: t.TempDir(), Fetch: "fetch", Realm: "suite", Image: "dev", Remote: h.repo.dir, Socket: h.linker.Socket}
 	h.start(t)
 	return h
 }

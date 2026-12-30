@@ -2,8 +2,10 @@
 // results under one name. It is a tool of sealab's own development.
 // docs/reference/building.md, "The gate", says how to run it and call it.
 //
-// "gate suite DIR" is the program of the task of a run: it runs the suite on
-// the source in DIR/src, and writes the output and a report in DIR.
+// "gate fetch DIR" is the program of the first task of a run: it fetches the
+// crates of the source in DIR/src, and writes what it could not in DIR.
+// "gate suite DIR" is the program of the second: it builds the programs of the
+// source, runs the suite on it, and writes the output and a report in DIR.
 package main
 
 import (
@@ -29,9 +31,12 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	var err error
-	if len(args) == 2 && args[0] == "suite" {
-		err = writeReport(ctx, args[1])
-	} else {
+	switch {
+	case len(args) == 2 && args[0] == "suite":
+		err = writeJSON(args[1], reportFile, runSuite(ctx, args[1]))
+	case len(args) == 2 && args[0] == "fetch":
+		err = writeJSON(args[1], fetchFile, fetch(ctx, args[1]))
+	default:
 		err = serve(ctx, args, os.Stderr)
 	}
 	if err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -41,13 +46,12 @@ func run(args []string) int {
 	return 0
 }
 
-func writeReport(ctx context.Context, dir string) error {
-	rep := runSuite(ctx, dir)
-	data, err := json.Marshal(rep)
+func writeJSON(dir, name string, v any) error {
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	return replace(filepath.Join(dir, reportFile), data)
+	return replace(filepath.Join(dir, name), data)
 }
 
 func serve(ctx context.Context, args []string, stderr io.Writer) error {
@@ -58,6 +62,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.StringVar(&cfg.State, "state", "", "the gate's directory on the disk")
 	fs.StringVar(&cfg.Work, "work", "/vol/work", "the volume of the runs, at this path in the gate's realm and in that of the runs")
 	fs.StringVar(&cfg.Realm, "realm", "suite", "the realm of the runs, directly below the gate's")
+	fs.StringVar(&cfg.Fetch, "fetch", "fetch", "the realm of the fetch of the crates, directly below the gate's")
+	fs.StringVar(&cfg.Crates, "crates", "/vol/crates", "the volume of the crates, at this path in the realm of the fetch and in that of the runs")
 	fs.StringVar(&cfg.Image, "image", "dev", "the word of the image of the runs")
 	fs.StringVar(&cfg.Remote, "remote", "sealab::git", "the git remote of the commits")
 	if err := fs.Parse(args); err != nil {
@@ -68,8 +74,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		return errors.New("it needs --name and --state, and no argument")
 	case !service.ValidServedName(cfg.Name):
 		return fmt.Errorf("--name is %q, which is not a service name: %s", cfg.Name, service.ServedNameForm)
-	case !filepath.IsAbs(cfg.State) || !filepath.IsAbs(cfg.Work):
-		return errors.New("it needs an absolute --state and --work")
+	case !filepath.IsAbs(cfg.State) || !filepath.IsAbs(cfg.Work) || !filepath.IsAbs(cfg.Crates):
+		return errors.New("it needs an absolute --state, --work and --crates")
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	g, err := newGate(cfg, logger)
