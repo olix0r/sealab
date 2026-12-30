@@ -117,6 +117,13 @@ For both, the kernel of the tether's namespace still ends each connection of the
   An ICMP error from the table, or a drop with a fact alone.
 - **Does the row for the three capabilities of the container go?**
   Only a trial with a task that holds them can say.
+- **One tether's namespace for a realm?**
+  In this RFC each task has its own tether's namespace and its own four processes, as today.
+  The layout also permits one tether's namespace for all tasks of a realm, with one pair for each task, which the layout of today does not: tasks that join one namespace share its loopback and its ports.
+  A realm's tasks already run in one set of allowances, so the table would not differ between them.
+  It would cost answers to these: which task an `in` allowance leads to, how a fact names its task, who starts and ends processes that outlive a task, and whether two tasks of a realm reach each other.
+  A fault of the tether would then end the network of each task of the realm, and not of one.
+  Proposed: not in this RFC; the task's side is the same in both, so a later step can take it.
 - **A third form: no kernel stack on the task's side.**
   `runsc` has an experimental option that gives the sandbox's frames to a program over a unix socket.
   The gate would then need a TCP/IP stack of its own, which RFC 0002 chose not to have.
