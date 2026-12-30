@@ -9,7 +9,7 @@
 #   CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
 #   podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
 #
-# The build fetches Ubuntu's packages and llama.cpp's source. The compile step
+# The build fetches Debian's packages and llama.cpp's source. The compile step
 # has no network.
 #
 # The server starts with no GPU: "llama-server --version" needs none. With no
@@ -23,11 +23,17 @@
 # host, which cannot read it. The unit has no network, drops every capability
 # and forbids new privileges.
 
-# Ubuntu 26.04, by the digest of its index.
-ARG UBUNTU=docker.io/library/ubuntu:26.04@sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c
+# Debian 13, slim, by the digest of its index, as images/base/Containerfile.
+# Both stages stand on it: a program that is built against a newer glibc than
+# that of the run-time stage does not start there.
+ARG DEBIAN=docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
-FROM ${UBUNTU} AS build
-# nvcc 12.4 of Ubuntu's nvidia-cuda-toolkit accepts gcc 12 at the highest, so
+# Debian holds CUDA in non-free, and what CUDA depends on in contrib.
+FROM ${DEBIAN} AS cuda
+RUN sed -i 's/^Components: main$/Components: main contrib non-free/' /etc/apt/sources.list.d/debian.sources
+
+FROM cuda AS build
+# nvcc 12.4 of Debian's nvidia-cuda-toolkit accepts gcc 12 at the highest, so
 # the compilers are gcc-12 and g++-12, not the release's default.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -82,7 +88,7 @@ RUN --network=none set -eu; \
       libllama.so.1 libggml.so.1 libggml-base.so.1 libggml-cpu.so libggml-cuda.so \
       /opt/llama/
 
-FROM ${UBUNTU}
+FROM cuda
 # What the server loads and the base image lacks: the CUDA run-time, cuBLAS
 # (libcublas12 brings libcublaslt12) and OpenMP. The driver's own library,
 # libcuda.so.1, is not here: podman mounts the host's with the GPU.

@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the image of the llama service stands on Debian
+
+### New
+
+Changed: `images/svc-llama/Containerfile` stands on the Debian 13 of the other images, and not on Ubuntu 26.04.
+Its glibc is `2.41-12+deb13u6`, which has the fix of CVE-2026-136270; the pinned Ubuntu had none.
+The version of llama.cpp, the release 12.4 of CUDA and the entry point are the same.
+
+### Do
+
+Build `localhost/sealab-svc-llama:dev` again (`docs/reference/install.md`, "Install"), and start its unit or daemon again.
+The build argument for the base is now `DEBIAN`, in the place of `UBUNTU`.
+If an image of your own stands on this one and holds a program that you built on Ubuntu 26.04, check that the program starts: Debian 13 has an older glibc, 2.41.
+
 ## 2026-12-30: sealab-svc-llama names the flag that gives its server the socket
 
 ### New
