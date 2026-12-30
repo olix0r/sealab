@@ -94,7 +94,7 @@ for step in $STEPS; do case $step in
 8)  title "8. A process of ours that is made to misbehave reaches nothing outside its task's allowances."
     if [ -z "${TETHER_MISBEHAVE:-}" ]; then echo "Set TETHER_MISBEHAVE to a build with the feature \`misbehave\`."; continue; fi
     echo "Each process makes its attempts after its confinement. An attempt that is not killed fails, or it is one of three:"
-    echo "  - a connection of the gate ends in the island, at the gate's own listener;"
+    echo "  - a connection or a datagram of the gate ends in the tether's namespace, at its loopback: that namespace has a route to the task and no other;"
     echo "  - the opener reaches TCP on the ports of the set, and UDP, at any address: RFC 0002, \"The wall behind\";"
     echo "  - each process writes its last words to a pipe that sealab-tether reads, with a bound."
     for who in gate opener mover resolver; do

@@ -554,7 +554,7 @@ A rule is one line of sealab-tether's language, such as `out tls to api.example.
 `tether/README.md`, "Allowances", describes the language.
 An operator splits a tether when a part of it is lent alone.
 A task of the realm whose start names no network has the realm's tethers, and reaches what they lead to and nothing else.
-`sealab-tether` calls a rule an allowance, and the network that it makes an island.
+`sealab-tether` calls a rule an allowance.
 
 | The realm's tethers | The start names a network | The task has |
 |---|---|---|

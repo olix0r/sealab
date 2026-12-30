@@ -101,7 +101,7 @@ If a unit fails to start, check `journalctl --user -u sealab-linker`, `-u sealab
 
 A task gets a network from its realm's *tethers*: the network reaches only the destinations those tethers allow (`docs/reference/realms.md`, "A realm's tethers").
 `sealab-tether` creates that network.
-`sealab-tether` calls a tether rule an allowance and the network it creates an island.
+`sealab-tether` calls a tether rule an allowance.
 A task uses its realm's tethers when the realm has tethers and the task does not name a network when it starts.
 A host without `nft` or `ip` still gets task logs, but it cannot create tethers, so a task with tethers does not start there.
 That host can still run each task of a realm without tethers.
