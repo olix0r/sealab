@@ -7,12 +7,13 @@
 
 # sealab
 
-**S**ystemd **E**nvironments for **A**gents: a lab for running agents on Linux, each with the services, images, networks, devices, volumes and limits that you choose, and no others.
+**S**ystemd **E**nvironments for **A**gents: a lab for running agents on Linux, each with only the services, images, networks, devices, volumes, and limits that you choose.
 
-An environment is called a *realm*.
-A program that runs in one is a *task*, in a container with no network, or with one that you gave the realm.
-A realm can also hold [*tethers*](docs/reference/install.md#tethers), which give its tasks a network that reaches only what you name, such as TLS to `example.com` on port 443.
-A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
+Each environment is a *realm*.
+A program that runs in a realm is a *task*.
+Each task runs in a container that has no network access, or uses a network that you give the realm.
+A realm can also have [*tethers*](docs/reference/install.md#tethers), which give its tasks a network that reaches only what you specify, such as TLS to `example.com` on port 443.
+A task reaches its realm's services through one Unix socket, and sealab does not put credentials in the container.
 
 ```console
 $ sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
@@ -35,71 +36,91 @@ $ sealab realm remove reef
 realm reef removed
 ```
 
-The agent talks to its model, and to nothing else.
-Without `2>/dev/null`, a terminal also shows each step of the agent.
-`--bind /s/messages=/anthropic` lends the realm the service `/anthropic`.
-A daemon in another realm serves it and holds the API key, so the agent never sees it.
-By convention, a realm holds a model at `/s/NAME`, where NAME is `messages` for Claude Code, `responses` for Codex and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
-The *root* is the realm of the host itself, and the *operator* is the person who runs sealab there.
-The operator gave the root a short name for the image of the agents, the *word* `agent`, and `reef` takes the image by that word.
-[An agent with a model](docs/reference/install.md#an-agent-with-a-model) makes the service and the word that this example uses.
-The program after `--`, here `claude`, is the *harness*: the program that runs a model as an agent.
+The agent talks only to its model.
+Without `2>/dev/null`, your terminal also shows each step the agent takes.
+`--bind /s/messages=/anthropic` lends the `/anthropic` service to the realm.
+A daemon in another realm serves that service and keeps the API key, so the agent never sees the key.
+By convention, a realm has a model at `/s/NAME`, where NAME is `messages` for Claude Code, `responses` for Codex, and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
+The *root* is the host's own realm, and the *operator* is the person who runs sealab on the host.
+The operator gave the root a short name for the agent image, the *word* `agent`, and `reef` gets the image by that word.
+[An agent with a model](docs/reference/install.md#an-agent-with-a-model) shows how to create the service and word used in this example.
+The program after `--` (`claude` in this example) is the *harness*, which runs a model as an agent.
 
 ## Realms inside realms
 
-An agent whose realm holds the services `/sys/realm` and `/sys/task` can make realms of its own, and run tasks in them.
-It can lend only what it has: a realm below holds the same services, images, networks, devices and volumes, or fewer.
-Limits are shared: the limit of a realm binds everything in it and below it together.
+An agent whose realm has the `/sys/realm` and `/sys/task` services can create its own realms and run tasks in them.
+The agent can lend only what its realm has: a realm below has the same services, images, networks, devices, and volumes, or fewer.
+Limits are shared: a realm's limit applies to everything in that realm and every realm below it combined.
 
-So an agent can give a helper a read-only view of its files, half of its memory and no model, and needs nobody's permission to do it.
+As a result, an agent can give a helper a read-only view of its files, half of its memory, and no model.
+The agent does not need anyone's permission to do so.
 
 ## Why systemd
 
-systemd already starts programs, limits them and cleans up after them.
-sealab adds names and boundaries, and leaves the rest where it is.
+systemd already starts programs, limits them, and cleans up after them.
+sealab adds names and boundaries and leaves the rest where it is.
 
-- A realm is a slice, and a realm below it is a slice inside that slice.
-- A task is a transient unit below that slice, which runs a rootless podman container. Its standard error is its log, in a file of the host, and its standard output is kept as its result.
-- A service is a program in a realm that serves a name, such as a *daemon*: a standing order to run a task. You bind the name in a realm that needs it.
+- A realm is a systemd slice, and a realm below it is a slice inside that slice.
+- A task is a transient unit under that slice that runs a rootless podman container.
+  Its standard error goes to a log file on the host, and sealab keeps its standard output as its result.
+- A service is a program in a realm that serves a name.
+  For example, a service can be a *daemon* (a standing order to run a task).
+  You bind the service's name in a realm that needs it.
 
-Three units of sealab's own run outside every realm, and you install and update them together.
-The *Linker* decides who reaches what: it serves the socket of each task, and it has no network and cannot start a program itself.
-The *Runner* starts and stops the tasks, and no task can reach it.
-*Telemetry* keeps what the Linker and the tasks send it, and answers its readers.
+Three sealab units run outside every realm, and you install and update them together.
+The *Linker* decides who can reach what: it serves each task's socket, has no network access, and cannot start programs itself.
+The *Runner* starts and stops tasks, and tasks cannot reach it.
+*Telemetry* stores what the Linker and tasks send to it and answers readers.
 
 ## What sealab does not do
 
-- **It does not protect you from code on the host.** Everything that runs as your user is trusted. Untrusted code belongs in a task.
-  Do not rely on a tether yet to hold code that you do not trust: no person outside the project has reviewed the security of [sealab-tether](tether/README.md#experimental).
-- **It does not promise that nothing breaks out.** A task is a rootless container, and it shares the kernel of the host. Code that finds a fault in the kernel or in podman can leave its container, and then it can do what your user can, or more.
-- **It does not limit what a service does.** An agent with a service that can post to the internet can post to the internet.
-- **It does not divide a task.** Every process in a task can use the task's socket. To give a tool less, run it in a realm that holds less.
-- **It does not keep tasks over a reboot.** Realms and volumes come back, and tasks do not. A *daemon*, a standing order to run a task, starts a new task after a reboot.
-- **It does not choose a host for you.** Each host runs a sealab of its own. Over a [bridge](docs/reference/bridge.md), a task of one host can call the services that another host lends it, and that can include the right to run tasks there.
-- **It does not stop two tasks that work together from signalling.** They share one kernel, and [ways to pass a few bytes](docs/realm-contract.md#the-socket) remain, also between two realms with nothing in common.
+- **It does not protect you from code on the host.**
+  sealab trusts everything that runs as your user.
+  Run untrusted code in a task.
+  Do not rely on a tether yet to confine untrusted code, because no one outside the project has reviewed the security of [sealab-tether](tether/README.md#experimental).
+- **It does not promise that code cannot break out.**
+  A task runs in a rootless container that shares the host kernel.
+  Code that exploits a flaw in the kernel or podman can escape its container and do anything your user can do, or more.
+- **It does not limit what a service does.**
+  An agent with a service that can post to the internet can post to the internet.
+- **It does not divide a task.**
+  Every process in a task can use the task's socket.
+  To give a tool less access, run it in a realm that has less.
+- **It does not keep tasks across a reboot.**
+  Realms and volumes persist, but tasks do not.
+  A *daemon* (a standing order to run a task) starts a new task after a reboot.
+- **It does not choose a host for you.**
+  Each host runs its own instance of sealab.
+  Over a [bridge](docs/reference/bridge.md), a task on one host can call services that another host lends it.
+  Those services can include the right to run tasks on the other host.
+- **It does not stop two cooperating tasks from signaling each other.**
+  Tasks share a single kernel, so [ways to pass a few bytes](docs/realm-contract.md#the-socket) remain, even between two realms that have nothing in common.
 
 sealab is young, and its interfaces change without notice.
 
 ## What is included
 
-- **Models:** services for Anthropic, OpenAI, Antigravity, TypeSafe's Jev, Thinking Machines' Tinker and a local llama.cpp. A provider's credential stays on the host.
-- **Agents:** one image with the harnesses Claude Code, Codex and the Antigravity CLI, and an image with Go, git and jj for work on code.
-- **git:** a service through which a realm fetches, and pushes only the refs that you allow.
-- **Open items:** a service that holds what a session or an agent leaves open, until someone closes it.
-- **Telemetry:** a service that takes OpenTelemetry from tasks, and `sealab top`, which shows what each realm and task uses.
-- **A bridge:** a program in Rust that joins a realm of one host to a realm of another, by one key for each side. It uses no relay unless you name one.
+- **Models:** Services for Anthropic, OpenAI, Antigravity, TypeSafe's Jev, Thinking Machines' Tinker, and a local llama.cpp.
+  Each provider's credentials stay on the host.
+- **Agents:** An image with the Claude Code, Codex, and Antigravity CLI harnesses, and an image with Go, git, and jj for working on code.
+- **git:** A service that lets a realm fetch, while limiting pushes to the refs that you allow.
+- **Open items:** A service that tracks what a session or an agent leaves open until someone closes it.
+- **Telemetry:** A service that receives OpenTelemetry data from tasks, along with `sealab top` to show what each realm and task uses.
+- **A bridge:** A Rust program that joins a realm on one host to a realm on another, using one key per side.
+  It does not use a relay unless you specify one.
 
-You run only the ones that you want, and the core needs none of them.
+Run only what you want.
+The core does not need any of these.
 
 ## Try it
 
-[Install Sealab](site/install.md) installs a release, and the steps below build sealab from source.
-Take one of the two ways: `sealab host install` refuses the unit files that the steps below copy.
+To install a release, follow [Install Sealab](site/install.md); the steps below build sealab from source.
+Choose one method or the other: `sealab host install` rejects the unit files that the steps below copy.
 
-You need Linux 6.12 or later with systemd, git, rootless podman with Quadlet (the part of podman that makes units of systemd from files) and a range of sub-ids for your user, and the version of Go that `go.mod` names, or a later one.
-You also need Rust 1.87 or later with Cargo and a linker (`cc`), for `sealab-tether`, which writes the log of each task.
-The telemetry service holds SQLite, so its build needs a C compiler and the static C library.
-The builds need the network.
+You need Linux 6.12 or later with systemd, git, and rootless podman with Quadlet (the part of podman that generates systemd units from files) and a range of subordinate IDs (sub-ids) for your user.
+You also need the Go version listed in `go.mod` or later, as well as Rust 1.87 or later with Cargo and a linker (`cc`) to build `sealab-tether`, which writes each task's log.
+The telemetry service embeds SQLite, so building it requires a C compiler and the static C library.
+The builds require network access.
 
 ```sh
 git clone https://tangled.org/olix0r.net/sealab
@@ -129,22 +150,26 @@ bin/sealab task run --realm first base -- echo hello      # prints hello
 bin/sealab realm remove first
 ```
 
-Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-model), and then [an agent that works on your files](docs/reference/install.md#an-agent-that-works-on-your-files).
+Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-model), and then run [an agent that works on your files](docs/reference/install.md#an-agent-that-works-on-your-files).
 
 ## Read more
 
 - [How sealab works](site/how/README.md): the design, with sessions.
-- [The reference](docs/README.md): how to install, run and extend sealab.
-- [The changes](CHANGES.md): what an update asks of the operator, and what is new. `sealab skill changes` prints it, and `sealab skill upgrade` gives the steps of an upgrade.
-- [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.
-- [A bridge](docs/reference/bridge.md): how to join a realm of one host to a realm of another. Its program is in `bridge/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#the-bridge).
-- [sealab-tether](tether/README.md): the program that writes the log of each task and makes the network of a task with tethers. It is in `tether/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#sealab-tether).
-- [The demo](docs/reference/demo.md): a tour of services, realms, tasks and limits, with no key. It needs `sealab-tether` and the images of [An agent with a model](docs/reference/install.md#an-agent-with-a-model).
+- [The reference](docs/README.md): how to install, run, and extend sealab.
+- [The changes](CHANGES.md): what an update requires from the operator and what is new.
+  `sealab skill changes` prints these changes, and `sealab skill upgrade` gives the upgrade steps.
+- [The realm contract](docs/realm-contract.md): the exact rules for anyone writing a service or client.
+- [A bridge](docs/reference/bridge.md): how to join a realm on one host to a realm on another.
+  The bridge program is in `bridge/`, a Rust package that [builds separately from the Go code](docs/reference/building.md#the-bridge).
+- [sealab-tether](tether/README.md): the program that writes each task's log and sets up the network for a task with tethers.
+  It is in `tether/`, a Rust package that [builds separately from the Go code](docs/reference/building.md#sealab-tether).
+- [The demo](docs/reference/demo.md): a tour of services, realms, tasks, and limits that does not require a key.
+  It requires `sealab-tether` and the images from [An agent with a model](docs/reference/install.md#an-agent-with-a-model).
 
 ## Authorship and license
 
-Claude models wrote the code and the texts of this repository, and Codex models reviewed a part of it.
-Ver directed the work and made its decisions.
-The software is in the public domain, by the [Unlicense](UNLICENSE).
-`tether/examples/podman/seccomp.json` is derived from a file under the Apache License 2.0, as `tether/NOTICE` says.
-The modules that `go.mod` names, and what the images install, keep their own licenses.
+Claude models wrote the code and text in this repository, and Codex models reviewed part of it.
+Ver directed the work and made the decisions.
+The software is in the public domain under the [Unlicense](UNLICENSE).
+`tether/examples/podman/seccomp.json` is derived from a file under the Apache License 2.0, as described in `tether/NOTICE`.
+The modules listed in `go.mod` and what the images install keep their own licenses.
