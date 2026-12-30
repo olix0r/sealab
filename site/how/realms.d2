@@ -6,10 +6,10 @@ host: host {
   git: /git/sealab {class: far}
   reef: realm reef {
     class: box
-    model: /model/anthropic {class: held}
+    model: /infer/messages {class: held}
     helper: realm helper {
       class: box
-      model: /model/anthropic {class: held}
+      model: /infer/messages {class: held}
     }
   }
   reef.helper.model -> reef.model: bind {class: live}
