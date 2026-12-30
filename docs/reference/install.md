@@ -373,7 +373,7 @@ systemd.services."user@1000" = {
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
 `sealab top` shows the realms and the tasks, and it reads the tokens of model calls from the telemetry service.
-The service counts the tokens of a call to a server that the caller reaches by a bind (`docs/reference/telemetry.md`, "The Linker's spans").
+The service counts the tokens of a call to a server that the caller reaches by a bind, when the realm of that server holds `/telemetry/write` (`docs/reference/connect.md`, "Records").
 `services.sealab.telemetry.enable = false` leaves the service out, and `services.sealab.telemetry.image` names another build of its image.
 With the service left out, a realm that states `/telemetry/write` gets its binds only on a host that runs a telemetry service of its own: else the unit ends with an error, and with the refusal of that bind.
 On a host that runs a telemetry service that you installed by hand, turn the option off: the module's unit has the same name.
@@ -465,6 +465,7 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 ```
 
 A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent` and `ant`.
+On a host whose module runs the telemetry service, each fragment binds `/telemetry/write` in `svc` and in the realm of its service, so its server sends the span of each call.
 `sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").

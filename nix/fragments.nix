@@ -22,6 +22,10 @@ let
       throw "sealab.lib.fragments.${fragment}: ${realm} is no name of a realm: a lower-case letter and then lower-case letters, digits and `-`; give `realm` beside `name`"
     else
       value;
+  # A server sends the span of each call to the `/telemetry/write` that its own
+  # realm holds, so each realm of a server states the bind, and `svc` above it.
+  # A host with no telemetry service has nothing to bind.
+  spans = config: lib: lib.optional config.services.sealab.telemetry.enable "/telemetry/write";
   # Two uses with one realm would join their flags into one daemon: of the
   # git service, one that serves the last remote with the patterns of both.
   single = fragment: realm: config: lib: [
@@ -143,6 +147,7 @@ in
         inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
+          bind = spans config lib;
           images = [ "git" ];
           inherit (out.realm) tethers networks;
           directories = {
@@ -150,6 +155,7 @@ in
           }
           // lib.optionalAttrs keyed { "${name}.key" = secret; };
           realms.${realm} = {
+            bind = spans config lib;
             images = [ "git" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.state:state" ] ++ lib.optional keyed "${name}.key:key:ro";
@@ -214,10 +220,12 @@ in
         inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
+          bind = spans config lib;
           images = [ "ant" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
+            bind = spans config lib;
             images = [ "ant" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -280,10 +288,12 @@ in
         inherit (out.root) tethers networks;
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
+          bind = spans config lib;
           images = [ "oai" ];
           inherit (out.realm) tethers networks;
           directories."${name}.key" = secret;
           realms.${realm} = {
+            bind = spans config lib;
             images = [ "oai" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];
@@ -360,6 +370,7 @@ in
         ];
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
+          bind = spans config lib;
           images = [
             "antigravity"
             "agy-login"
@@ -368,6 +379,7 @@ in
           tethers = out.realm.tethers ++ outLogin.realm.tethers;
           directories."${name}.key" = secret;
           realms.${realm} = {
+            bind = spans config lib;
             images = [ "antigravity" ];
             inherit (out.realm) tethers networks;
             volumes = [ "${name}.key:key:ro" ];

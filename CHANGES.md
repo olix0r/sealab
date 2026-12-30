@@ -16,7 +16,7 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 Changed: a client asks the Linker for a name on `/run/sealab/sealab.sock`, and the Linker hands the connection to the server of the name (`docs/reference/connect.md`).
 The bytes of each call to a server pass no Linker, so a restart of the Linker ends no such connection; the Linker logs a line `connection` for each ask, and the server records each call, with its tokens, in a span of its own.
-A server of the host is in no realm and sends no span, so the views and `Usage` count no tokens of a model that a unit of the host serves.
+A server sends its spans to the `/telemetry/write` that its own realm holds, so the views and `Usage` count no tokens of a model that a unit of the host serves, or that a daemon serves in a realm without that bind.
 The telemetry service keeps the records of 65,536 connections, and a call on a connection whose record has gone counts for no caller.
 The server bounds its connections, the Linker bounds no calls into one served name, and a client asks again after a server of package `service` ends a connection on which no call runs for 2 minutes.
 The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and 32 reads of one path and 128 of all paths, with 64 more for the root, and refuses one more with `unavailable`.
@@ -30,7 +30,7 @@ A task that lists what its realm holds needs `/sys/service`, which a realm holds
 
 1. Install the Linker, the Runner, `sealab-tether` and the telemetry service of this version together, with `sealab host install`, and restart them; the command refuses while a task of `sealab task run` of an earlier version runs.
 2. Build again, against this version, each image that holds `sealab` or the module `sealab` for Python, and each server that sealab does not ship.
-3. Bind `/sys/service` in the realm `sealab` of the work environment, and in each realm whose tasks list what they hold, such as with `sealab service list`, `sealab realm show` or `sealab realm apply`: `sealab realm bind REALM --bind /sys/service`.
+3. Bind `/sys/service` in the realm `sealab` of the work environment, and in each realm whose tasks list what they hold, such as with `sealab service list`, `sealab realm show` or `sealab realm apply`: `sealab realm bind REALM --bind /sys/service`; and bind `/telemetry/write` in the same way in each realm whose daemon serves a model, after each realm above it.
 4. Stop each task and daemon, and start it again.
 5. Where a bridge joins two hosts, update both: put `--serve` in the place of `--listen`, and bind each service in the lending realm without the name of the peer in front: `--bind /cider=/system/cider`, where it was `--bind /apple/cider=/system/cider` for a peer that calls it `apple`.
 
