@@ -92,6 +92,30 @@ func TestTheRunnerGetsThePathOfSealabTether(t *testing.T) {
 	}
 }
 
+// The flag of runsc has no default: a Runner with none has no runtime for a
+// task under sandbox. It takes an absolute path that is one word of a shell.
+func TestTheRunnerTakesThePathOfRunsc(t *testing.T) {
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := func(more ...string) []string {
+		return append([]string{"--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether"}, more...)
+	}
+	for want, more := range map[string][]string{"": nil, "/usr/bin/runsc": {"--sealab-runsc", "/usr/bin/runsc"}} {
+		r, _, _, err := parseRunner(args(more...), io.Discard, io.Discard)
+		if err != nil || r.Runsc != want {
+			t.Errorf("%q: the Runner has runsc at %q, %v, want %q", more, r.Runsc, err, want)
+		}
+	}
+	for _, path := range []string{"runsc", "/usr/my bin/runsc", "/usr/bin/../bin/runsc"} {
+		_, _, _, err := parseRunner(args("--sealab-runsc", path), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--sealab-runsc") {
+			t.Errorf("--sealab-runsc %q: %v", path, err)
+		}
+	}
+}
+
 // The flag of the image sealab has no default, and takes the full name of an
 // image, which reaches podman.
 func TestTheRunnerTakesTheNameOfItsSealabImage(t *testing.T) {

@@ -65,3 +65,23 @@ func TestTheHelpsOfTheInstallNameEachUnitFile(t *testing.T) {
 		}
 	}
 }
+
+// The host of an install has the path of runsc that the PATH gives, as it is,
+// and none when the PATH holds no runsc.
+func TestTheHostOfAnInstallHasRunscOfThePath(t *testing.T) {
+	getenv := func(name string) (string, bool) {
+		return map[string]string{"HOME": "/home/me", "XDG_RUNTIME_DIR": "/run/user/1000"}[name], true
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	h, err := theHost(getenv, func(string) {})
+	if err != nil || h.Runsc != "" {
+		t.Fatalf("with no runsc the host has %q, %v", h.Runsc, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "runsc"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if h, err = theHost(getenv, func(string) {}); err != nil || h.Runsc != filepath.Join(dir, "runsc") {
+		t.Fatalf("with runsc on the PATH the host has %q, %v", h.Runsc, err)
+	}
+}
