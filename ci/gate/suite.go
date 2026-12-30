@@ -177,15 +177,19 @@ func hasLine(text string, lines ...string) bool {
 	return false
 }
 
+// ended says whether the test binary printed its last line.
+func (p *pkgRun) ended() bool { return hasLine(p.own.String(), "PASS", "FAIL") }
+
 // outside is the fault of a failed package that no second try of a test can
 // clear: a build that failed, a binary that ended before its last line, as at
-// a panic or a timeout, a race that no test has, or a failure that no test
-// has. broken says that the kernel ended the binary.
+// a panic or a timeout, a race that no failed test has, or a failure that no
+// test has. The report of a race can be in the output of a test that passed, as
+// of an example. broken says that the kernel ended the binary.
 func (p *parsed) outside(pkg *pkgRun, failedTests bool) (text string, broken bool) {
 	switch {
 	case pkg.failedBuild != "":
 		return tail(p.builds[pkg.failedBuild] + pkg.own.String()), false
-	case !hasLine(pkg.own.String(), "PASS", "FAIL"):
+	case !pkg.ended():
 		if hasLine(pkg.all.String(), "signal: killed") {
 			return "", true
 		}
@@ -197,6 +201,13 @@ func (p *parsed) outside(pkg *pkgRun, failedTests bool) (text string, broken boo
 	if text, ok := from(pkg.own.String(), "WARNING: DATA RACE"); ok {
 		return text, false
 	}
+	for _, name := range slices.Sorted(mapKeys(pkg.tests)) {
+		if run := pkg.tests[name]; run.result != "fail" {
+			if text, ok := from(run.out.String(), "WARNING: DATA RACE"); ok {
+				return text, false
+			}
+		}
+	}
 	if !failedTests {
 		return tail(pkg.own.String()), false
 	}
@@ -204,12 +215,27 @@ func (p *parsed) outside(pkg *pkgRun, failedTests bool) (text string, broken boo
 }
 
 // starved gives the line in which the go command says that it could not start
-// one of its programs for lack of processes or memory, or nil. Such a run
-// says nothing of the commit.
+// one of its programs for lack of processes, or nil.
 func starved(out string) error {
 	for line := range strings.Lines(out) {
 		if strings.Contains(line, "fork/exec ") && strings.Contains(line, ": resource temporarily unavailable") {
 			return errors.New(strings.TrimSpace(line))
+		}
+	}
+	return nil
+}
+
+// starved gives the error of a package whose build or whose test binary the go
+// command could not start. Such a run says nothing of the commit. A binary that
+// did not start has no test, so a test that prints such a line stays a failed
+// test.
+func (p *parsed) starved(pkg *pkgRun) error {
+	if err := starved(p.builds[pkg.failedBuild]); err != nil || len(pkg.tests) > 0 {
+		return err
+	}
+	for line := range strings.Lines(pkg.own.String()) {
+		if err := starved(line); err != nil && strings.HasPrefix(line, "fork/exec ") {
+			return err
 		}
 	}
 	return nil
@@ -320,6 +346,9 @@ func (s *suite) plan() ([]*job, error) {
 		p := list.pkgs[name]
 		if p == nil || p.end == "" {
 			return nil, fmt.Errorf("go test -list gives no end for %s: exit %d: %s", name, d.code, tail(string(d.stderr)))
+		}
+		if err := list.starved(p); err != nil {
+			return nil, fmt.Errorf("go test -list for %s: %w", name, err)
 		}
 		for line := range strings.Lines(p.own.String()) {
 			if line = strings.TrimSuffix(line, "\n"); listed.MatchString(line) {
@@ -470,10 +499,10 @@ func (s *suite) judge(j *job, skips, lost *strings.Builder) (again []testName, e
 		if pkg == nil || pkg.end == "" {
 			return nil, fmt.Errorf("shard %s has no end for %s: exit %d: %s", j.name, name, j.done.code, tail(string(j.done.stderr)))
 		}
-		if err := starved(p.builds[pkg.failedBuild]); err != nil {
+		if err := p.starved(pkg); err != nil {
 			return nil, fmt.Errorf("shard %s: %w", j.name, err)
 		}
-		failedTests := false
+		var failedTests []testName
 		for _, t := range slices.Sorted(mapKeys(pkg.tests)) {
 			run, top := pkg.tests[t], !strings.Contains(t, "/")
 			switch run.result {
@@ -482,8 +511,7 @@ func (s *suite) judge(j *job, skips, lost *strings.Builder) (again []testName, e
 			case "fail":
 				s.rep.Failed++
 				if top {
-					failedTests = true
-					again = append(again, testName{name, t})
+					failedTests = append(failedTests, testName{name, t})
 					s.rep.Failures = append(s.rep.Failures, failure{testName: testName{name, t}, Text: pkg.said(t)})
 				}
 			case "skip":
@@ -497,13 +525,18 @@ func (s *suite) judge(j *job, skips, lost *strings.Builder) (again []testName, e
 		fault := false
 		if pkg.end == "fail" {
 			anyFailed = true
-			text, broken := p.outside(pkg, failedTests)
+			text, broken := p.outside(pkg, len(failedTests) > 0)
 			if broken {
 				return nil, fmt.Errorf("shard %s has no end for %s: a signal ended its tests", j.name, name)
 			}
 			if fault = text != ""; fault {
 				s.rep.Failures = append(s.rep.Failures, failure{testName: testName{name, ""}, Text: text})
 			}
+		}
+		// A panic or a timeout ends the binary, and no test of the package
+		// gets a second try.
+		if pkg.ended() {
+			again = append(again, failedTests...)
 		}
 		for _, t := range j.want[name] {
 			if run := pkg.tests[t]; run != nil && run.result != "" {
@@ -549,9 +582,13 @@ func (s *suite) second(t testName) error {
 		return fmt.Errorf("the second try of %s %s has no end: %v", t.Package, t.Test, err)
 	}
 	s.logJob("again "+t.Package+" "+t.Test, d, true)
-	pkg := parse(d.out).pkgs[t.Package]
+	p := parse(d.out)
+	pkg := p.pkgs[t.Package]
 	if pkg == nil || pkg.end == "" {
 		return fmt.Errorf("the second try of %s %s has no end: exit %d", t.Package, t.Test, d.code)
+	}
+	if err := p.starved(pkg); err != nil {
+		return fmt.Errorf("the second try of %s %s: %w", t.Package, t.Test, err)
 	}
 	if run := pkg.tests[t.Test]; d.code == 0 && pkg.end == "pass" && run != nil && run.result == "pass" {
 		s.rep.Failures[s.index(t, false)].PassedAlone = true
@@ -574,6 +611,9 @@ func (s *suite) trees() (done, error) {
 	defer os.RemoveAll(tmp)
 	bin := filepath.Join(tmp, "trees.test")
 	d, err := s.command(s.src, nil, "go", "test", "-c", "-o", bin, "./"+treesPkg)
+	if err == nil && d.code != 0 {
+		err = starved(string(d.out) + string(d.stderr))
+	}
 	if err == nil && d.code == 0 {
 		if _, missing := os.Stat(bin); missing != nil {
 			// The package has no test file.

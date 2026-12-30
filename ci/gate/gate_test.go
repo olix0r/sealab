@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/json"
 	"fmt"
 	"go/format"
@@ -425,6 +426,152 @@ func TestNever(t *testing.T) {}
 		if f.Package == "example.test/m/d" && f.Test == "" && !strings.Contains(f.Text, "WARNING: DATA RACE") {
 			t.Errorf("the race: %q", f.Text)
 		}
+	}
+}
+
+// A panic ends the test binary, and no test of its package has a second try,
+// also one that would pass then.
+func TestAPanicHasNoSecondTry(t *testing.T) {
+	h := newHarness(t)
+	id := h.commit("change", map[string]string{"b/b_test.go": fmt.Sprintf(`package b
+
+import (
+	"os"
+	"testing"
+)
+
+func TestBoom(t *testing.T) {
+	if f, err := os.OpenFile(%q, os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+		f.Close()
+		panic("boom")
+	}
+}
+`, filepath.Join(h.marks, "boom"))})
+	res := h.check(t, id, false)
+	out, err := h.g.log(t.Context(), commitInput{Commit: id})
+	if res.Result != failed || len(res.Flaky) != 0 || err != nil || strings.Contains(out.Log, "== again") {
+		t.Errorf("the result: %+v, %v, the log:\n%s", res, err, out.Log)
+	}
+	for _, f := range res.Failures {
+		if f.NewFlaky {
+			t.Errorf("new_flaky of %s %s", f.Package, f.Test)
+		}
+	}
+	if flakes, _ := h.g.flakes(t.Context(), none{}); len(flakes.Flakes) != 0 {
+		t.Errorf("Flakes: %+v", flakes)
+	}
+}
+
+// main is the remote's main when the run starts: not when the caller asks, and
+// not when the run ends.
+func TestMainIsTheRemotesMainAtTheStartOfTheRun(t *testing.T) {
+	h := newHarness(t)
+	h.tasks.hold = make(chan struct{})
+	first := h.git("rev-parse", "main")
+	late := h.commit("change", map[string]string{"b/b_test.go": h.flaky("b", "TestLate")})
+	var all sync.WaitGroup
+	var res Result
+	all.Go(func() { h.check(t, first, false) })
+	await(t, "task", func() bool { return h.tasks.started() == 1 })
+	all.Go(func() { res = h.check(t, late, false) })
+	await(t, "queue", func() bool { l, _ := h.g.list(t.Context(), none{}); return len(l.Waiting) == 1 })
+	// main gets the test before the run of late starts.
+	h.git("merge", "-q", "--ff-only", "change")
+	h.tasks.hold <- struct{}{}
+	await(t, "second task", func() bool { return h.tasks.started() == 2 })
+	// main loses it again while that run is under way.
+	h.git("rm", "-q", "b/b_test.go")
+	h.git("commit", "-q", "-m", "drop")
+	if err := h.g.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.tasks.hold <- struct{}{}
+	all.Wait()
+	if res.Result != passed || !slices.Equal(names(res.Flaky), []string{"example.test/m/b TestLate"}) {
+		t.Errorf("the result: %+v", res)
+	}
+}
+
+// A short id of two commits says so.
+func TestAShortIDOfTwoCommits(t *testing.T) {
+	h := newHarness(t)
+	tree := h.git("rev-parse", "main^{tree}")
+	seen := map[string]string{}
+	var short string
+	var both []string
+	for i := 0; short == ""; i++ {
+		body := fmt.Sprintf("tree %s\nauthor t <t@example.test> 0 +0000\ncommitter t <t@example.test> 0 +0000\n\n%d\n", tree, i)
+		prefix := fmt.Sprintf("%x", sha1.Sum(fmt.Appendf(nil, "commit %d\x00%s", len(body), body)))[:4]
+		if other, ok := seen[prefix]; ok {
+			short, both = prefix, []string{other, body}
+		}
+		seen[prefix] = body
+	}
+	for i, body := range both {
+		cmd := exec.Command("git", "-C", h.dir, "hash-object", "-t", "commit", "-w", "--stdin")
+		cmd.Stdin = strings.NewReader(body)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.git("tag", fmt.Sprintf("twin%d", i), strings.TrimSpace(string(out)))
+	}
+	_, err := h.g.check(t.Context(), checkInput{Commit: short})
+	want := "the id " + short + " names more than one commit: give more of it"
+	if e, ok := err.(*service.Error); !ok || e.Code != service.InvalidArgument || e.Message != want {
+		t.Errorf("Check %s: %v", short, err)
+	}
+}
+
+// A result has a bound on its failures, and says how many it leaves out.
+func TestAResultHoldsFiftyFailures(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	res := &Result{Commit: "c", Result: failed, Flaky: []Failure{}}
+	for i := range maxFailures + 3 {
+		res.Failures = append(res.Failures, Failure{Package: "p", Test: fmt.Sprint("Test", i)})
+	}
+	h.g.finish(entry{Commit: "c"}, res, &report{}, nil)
+	got := h.g.st.Results[0].Failures
+	if len(got) != maxFailures+1 || got[maxFailures] != (Failure{Text: "3 more failures: Log has them"}) {
+		t.Errorf("%d failures, the last %+v", len(got), got[len(got)-1])
+	}
+}
+
+// The item names the tests that flaked in the last 7 days, the worst first.
+func TestTheItemHasTheWorstFirstAndTheLastSevenDays(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-recent - time.Hour)
+	g := &gate{st: state{Flakes: []*flake{
+		{testName: testName{"p", "TestOnce"}, At: []time.Time{now}},
+		{testName: testName{"p", "TestOld"}, At: []time.Time{old, old, old}},
+		{testName: testName{"p", "TestTwice"}, At: []time.Time{old, now, now}},
+	}}}
+	const want = "Flaky tests of the last 7 days, the worst first:\np TestTwice: 2\np TestOnce: 1"
+	if got := g.whatFlaked(); got != want {
+		t.Errorf("the item: %q", got)
+	}
+}
+
+// The gate closes its item when no test flaked.
+func TestTheGateClosesItsItemWhenNoTestFlaked(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	var mu sync.Mutex
+	var calls []string
+	h.linker.Discovery(`{"services":[{"service":"/items/ci","protocol":"`+itemservice.Protocol+`"}]}`, nil)
+	h.linker.Serve("/items/ci", "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.URL.Path+" "+string(body))
+		io.WriteString(w, `{}`)
+	}))
+	h.g.fileItem(t.Context())
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(calls, []string{`/Close {"key":"flaky-tests"}`}) {
+		t.Errorf("the calls: %q", calls)
 	}
 }
 

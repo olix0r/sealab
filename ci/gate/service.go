@@ -132,7 +132,7 @@ func (g *gate) services() []service.Service {
 				Description: "Gives the result of a commit that is on a branch or a tag of the remote. It joins the run of the commit, or starts one, and holds the call until the result is there. " +
 					"A commit with a result gets it at once, unless again is true. A failed commit is an answer. The end of the call ends no run. " +
 					"A test that failed runs once more, alone: when each passes and main has each, the commit passes and flaky names them. " +
-					"invalid_argument: commit is not an id. not_found: the remote has no such commit. unavailable: the gate could not tell, as when the run broke, and keeps no result.",
+					"invalid_argument: commit is not an id, or it names more than one commit. not_found: the remote has no such commit. unavailable: the gate could not tell, as when the run broke, and keeps no result.",
 				Examples: []service.Example{{Input: `{"commit":"3f9c2a1b"}`, Output: result}},
 				Call:     service.Typed(g.check),
 			},
@@ -144,7 +144,7 @@ func (g *gate) services() []service.Service {
 			},
 			{
 				Name:        "Log",
-				Description: "Gives the whole output of the last run of a commit. invalid_argument: commit is not an id. not_found: the gate keeps no output of one commit of that id. It keeps the outputs of the last 20 runs.",
+				Description: "Gives the output of the last run of a commit, whole up to 4 MiB: of a longer one, the middle is cut, and a line says how many bytes. invalid_argument: commit is not an id. not_found: the gate keeps no output of one commit of that id. It keeps the outputs of the last 20 runs.",
 				Examples:    []service.Example{{Input: `{"commit":"3f9c2a1b"}`, Output: `{"log":"== gofmt: exit 0, 1 s\n"}`}},
 				Call:        service.Typed(g.log),
 			},

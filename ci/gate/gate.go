@@ -177,6 +177,9 @@ func (g *gate) resolve(ctx context.Context, id string) (string, error) {
 	}
 	full, err := g.git.resolve(ctx, id)
 	if err != nil {
+		if n, err := g.git.commits(ctx, id); err == nil && n > 1 {
+			return "", service.Errorf(service.InvalidArgument, "the id %s names more than one commit: give more of it", id)
+		}
 		return "", service.Errorf(service.NotFound, "no commit %s on a branch or a tag of the remote", id)
 	}
 	return full, nil

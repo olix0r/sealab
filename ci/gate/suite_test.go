@@ -115,8 +115,9 @@ func TestAToolThatCannotStartIsABrokenRun(t *testing.T) {
 		`{"Action":"fail","Package":"p","FailedBuild":"p.test"}` + "\n"
 	var skips, lost strings.Builder
 	for name, j := range map[string]*job{
-		"rest": {name: "rest", pkgs: []string{"p"}, done: done{out: []byte(built), code: 1}},
-		"vet":  {name: "vet", done: done{stderr: []byte(said + "\n"), code: 1}},
+		"rest":  {name: "rest", pkgs: []string{"p"}, done: done{out: []byte(built), code: 1}},
+		"start": {name: "rest", pkgs: []string{"p"}, done: done{out: []byte(noStart), code: 1}},
+		"vet":   {name: "vet", done: done{stderr: []byte(said + "\n"), code: 1}},
 	} {
 		var err error
 		s := &suite{}
@@ -128,5 +129,172 @@ func TestAToolThatCannotStartIsABrokenRun(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "resource temporarily unavailable") {
 			t.Errorf("%s: %v, failures %+v", name, err, s.rep.Failures)
 		}
+	}
+}
+
+// noStart is what go test -json says of a test binary that it cannot start.
+const noStart = `{"Action":"output","Package":"p","Output":"fork/exec /tmp/go-build1/b001/p.test: resource temporarily unavailable\n"}
+{"Action":"output","Package":"p","Output":"FAIL\tp\t0.000s\n"}
+{"Action":"fail","Package":"p"}
+`
+
+// A test that prints what the go command says of a start stays a failed test.
+func TestATestThatSaysItCannotStartAProgramFails(t *testing.T) {
+	const out = `{"Action":"output","Package":"p","Test":"TestX","Output":"fork/exec /x: resource temporarily unavailable\n"}
+{"Action":"fail","Package":"p","Test":"TestX"}
+{"Action":"output","Package":"p","Output":"FAIL\n"}
+{"Action":"fail","Package":"p"}
+`
+	var skips, lost strings.Builder
+	s := &suite{}
+	again, err := s.judge(&job{name: "rest", pkgs: []string{"p"}, done: done{out: []byte(out), code: 1}}, &skips, &lost)
+	if err != nil || len(again) != 1 || len(s.rep.Failures) != 1 {
+		t.Errorf("%v, again %v, failures %+v", err, again, s.rep.Failures)
+	}
+}
+
+// standinGo puts first on PATH a go command that runs the script, and returns a
+// suite on a source with the package of the trees.
+func standinGo(t *testing.T, script string) *suite {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.MkdirAll(filepath.Join(dir, "internal", "top"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.Create(filepath.Join(dir, logFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	return &suite{ctx: t.Context(), dir: dir, src: dir, log: log}
+}
+
+// The build of the trees, the second try and the listing start programs too.
+func TestAGoCommandThatCannotStartIsABrokenRunAtEachStep(t *testing.T) {
+	const said = "p.test: /go/pkg/tool/link: fork/exec /go/pkg/tool/link: resource temporarily unavailable"
+	const built = `{"ImportPath":"p.test","Action":"build-output","Output":"` + said + `\n"}` + "\n" +
+		`{"Action":"fail","Package":"p","FailedBuild":"p.test"}` + "\n"
+	for name, c := range map[string]struct {
+		script string
+		step   func(*suite) error
+	}{
+		"trees": {"echo '" + said + "' >&2\nexit 1\n", func(s *suite) error {
+			_, err := s.trees()
+			return err
+		}},
+		"second":       {"cat <<'END'\n" + built + "END\nexit 1\n", func(s *suite) error { return s.second(testName{"p", "TestX"}) }},
+		"second start": {"cat <<'END'\n" + noStart + "END\nexit 1\n", func(s *suite) error { return s.second(testName{"p", "TestX"}) }},
+		"list": {"[ $1 = list ] && { echo p m; exit 0; }\ncat <<'END'\n" + noStart + "END\nexit 1\n", func(s *suite) error {
+			_, err := s.plan()
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := standinGo(t, c.script)
+			s.rep.Failures = []failure{{testName: testName{"p", "TestX"}}}
+			if err := c.step(s); err == nil || !strings.Contains(err.Error(), "resource temporarily unavailable") {
+				t.Errorf("%v", err)
+			}
+		})
+	}
+}
+
+// A race in an example, which passes, is a race outside a test.
+func TestARaceInAPassedTestFailsThePackage(t *testing.T) {
+	rep, _ := suiteOf(t, map[string]string{"a/a_test.go": `package a
+
+import (
+	"testing"
+	"time"
+)
+
+var v int
+
+func TestBad(t *testing.T) { t.Error("always") }
+
+func Example_race() {
+	go func() { v = 1 }()
+	v = 2
+	time.Sleep(10 * time.Millisecond)
+	// Output:
+}
+`})
+	i := slices.IndexFunc(rep.Failures, func(f failure) bool { return f.Test == "" })
+	if rep.Broken != "" || i < 0 || !strings.Contains(rep.Failures[i].Text, "WARNING: DATA RACE") {
+		t.Errorf("broken %q, failures %+v", rep.Broken, rep.Failures)
+	}
+}
+
+// A test of go test -list with no result fails a package that says it passed.
+func TestAListedTestWithNoResultFails(t *testing.T) {
+	rep, _ := suiteOf(t, map[string]string{"a/a_test.go": `package a
+
+import (
+	"flag"
+	"os"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if flag.Lookup("test.list").Value.String() == "" {
+		flag.Set("test.run", "TestK")
+	}
+	os.Exit(m.Run())
+}
+
+func TestK(t *testing.T) {}
+
+func TestL(t *testing.T) {}
+`})
+	if rep.Broken != "" || rep.NotRun != 1 || len(rep.Failures) != 1 || rep.Failures[0].Test != "TestL" || rep.Failures[0].Text != "it has no result" {
+		t.Errorf("broken %q, not run %d, failures %+v", rep.Broken, rep.NotRun, rep.Failures)
+	}
+}
+
+// The second try runs the failed test and no other, also not one whose name
+// starts with its name.
+func TestTheSecondTryRunsTheTestAlone(t *testing.T) {
+	_, log := suiteOf(t, map[string]string{"a/a_test.go": `package a
+
+import "testing"
+
+func TestA(t *testing.T) { t.Error("always") }
+
+func TestAB(t *testing.T) {}
+`})
+	_, again, ok := strings.Cut(log, "== again example.test/m/a TestA: ")
+	again, _, _ = strings.Cut(again, "\n== ")
+	if !ok || !strings.Contains(again, "=== RUN   TestA\n") || strings.Contains(again, "TestAB") {
+		t.Errorf("the second try:\n%s", again)
+	}
+}
+
+// The test of the trees has a second try too.
+func TestTheTreesPassOnTheirSecondTry(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "mark")
+	rep, _ := suiteOf(t, map[string]string{"internal/top/a_test.go": `package top
+
+import (
+	"os"
+	"testing"
+)
+
+func TestHeldByAgreesWithExplainOnRandomTrees(t *testing.T) {
+	if os.Getenv("SEALAB_PROP_CASES") != "60" {
+		return
+	}
+	if f, err := os.OpenFile("` + mark + `", os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+		f.Close()
+		t.Error("the first time")
+	}
+}
+`})
+	if rep.Broken != "" || len(rep.Failures) != 1 || !rep.Failures[0].PassedAlone {
+		t.Errorf("broken %q, failures %+v", rep.Broken, rep.Failures)
 	}
 }

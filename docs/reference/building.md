@@ -182,7 +182,7 @@ It serves one name with four endpoints. Run `sealab service describe` on the nam
 |---|---|
 | `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result |
 | `List` | Returns the current run, the waiting commits in order, and the latest results |
-| `Log` | Returns the whole output of the last run of a commit, followed by each skipped test and its reason |
+| `Log` | Returns the output of the last run of a commit, with the middle removed if it exceeds 4 MiB, followed by each skipped test and its reason |
 | `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
 
 ```
@@ -209,9 +209,9 @@ A commit passes if `gofmt` and `go vet` report nothing, every test listed by `go
 A failed test runs once more on its own.
 If it then passes, and the remote's `main` at the start of the run has a test with the same package and name, the test is flaky: the commit passes, and `flaky` lists the test.
 A test that `main` does not have is new. It fails the commit, with `new_flaky` set to true and the output of its first try.
-Faults outside a test get no second try: a failed build, a panic or timeout that ends a test binary, and a race that no test reports.
+Faults outside a test get no second try: a failed build, a panic or timeout that ends a test binary, and a race that no failed test reports.
 The `passed`, `failed`, and `not_run` counts come from the first try, so a flaky test is counted in `failed`.
-A result contains at most 50 failures.
+A result contains at most 50 failures, followed by one entry with no package and no test whose text says how many more there are.
 
 A failed commit is a valid result.
 `Check` returns an error if the gate could not determine a result, and no result is kept.
@@ -229,7 +229,7 @@ A run is not affected if the list does not respond.
 ### Setup
 
 The `ci` realm owns the volumes, `ci/gate` contains the daemon, and `ci/gate/suite` contains the runs.
-Only the gate has `/git`, so a test cannot push.
+`ci` has `/git` only so it can give it to `ci/gate`. `ci/gate/suite` does not have it, so a test cannot push.
 It needs `/sys/realm` as well as `/sys/task` to run a task in `suite`, and `/sys/service` to find an item list.
 The `work` volume has the same path, `/vol/work`, in both of the gate's realms.
 

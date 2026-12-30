@@ -56,6 +56,25 @@ func (m *mirror) resolve(ctx context.Context, rev string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+// commits gives the number of commits whose ids start with prefix.
+func (m *mirror) commits(ctx context.Context, prefix string) (int, error) {
+	out, err := git(ctx, "-C", m.dir, "rev-parse", "--disambiguate="+prefix)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for id := range strings.Lines(out) {
+		kind, err := git(ctx, "-C", m.dir, "cat-file", "-t", strings.TrimSpace(id))
+		if err != nil {
+			return 0, err
+		}
+		if strings.TrimSpace(kind) == "commit" {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // export makes dir a clone at the commit, with no remote.
 func (m *mirror) export(ctx context.Context, commit, dir string) error {
 	for _, args := range [][]string{
