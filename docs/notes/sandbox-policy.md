@@ -1,4 +1,4 @@
-# Two execution policies for tasks: `host` and `sandbox`
+# The sandbox: tasks under gVisor
 
 This note is a design.
 Nothing of it is built.
@@ -12,31 +12,49 @@ Under `sandbox`, each system call of a task goes to gVisor's kernel, a program o
 
 ## The rule
 
-- sealab ships two policies with a fixed relation: `host`, the runtime of today, and `sandbox`, gVisor's `runsc`.
-- The root has `host`, and `host` is the default.
-- A realm with `host` gives a realm below `host` or `sandbox`.
-  A realm with `sandbox` gives `sandbox` alone.
-- A task in a realm with `host` runs under either.
-  A task in a realm with `sandbox` runs under `sandbox`.
-- An install with no `runsc` rejects the policy `sandbox`.
-  No start falls back to `host`.
-- sealab owns each flag of `runsc`.
-  No operator and no agent sets one.
+- A realm and a task have the member `sandbox`, true or absent.
+  `realm new`, `realm bind` and `task run` take `--sandbox`.
+  The way a task runs today is the default, and it does not have a name.
+- `sandbox` of a realm binds each task in the realm and below it, as a limit does.
+  A realm below a realm under `sandbox` is under `sandbox`, whatever its own member says.
+- A task of a realm that is not under `sandbox` runs under `sandbox` when its start says so.
+- A daemon does not have the member: its tasks follow its realm.
+- A `Bind` that changes `sandbox` follows the rule of any other change: it is refused while a task runs or starts in the realm or below it (`docs/realm-contract.md`, "A change of a realm").
+- The runtime under `sandbox` is gVisor's `runsc`.
+  sealab owns each flag of it, and no operator and no agent sets one.
+- sealab has these two ways to run a task, and an operator cannot add one, so the contract states what each does.
 
 The precedent is the mode of a volume: read-only in the realm above is read-only below (`docs/realm-contract.md`, "A realm's volumes").
-An operator cannot add a policy, so the contract can state what each one does.
+
+## A host with no `runsc`
+
+- The Runner has the path of `runsc` as it has the path of `sealab-tether`, and it tells the Linker whether it has one.
+- On a host with none, `New` and `Bind` refuse `sandbox` with `unavailable`, and so do `Run` and `Spawn`, as a tether is refused on a host with no `sealab-tether`.
+  The message says what the operator installs.
+- Before each start under `sandbox`, the host checks that it can run `runsc`.
+  A start that cannot fails with a reason.
+- No start falls back to the default.
+
+## What a task learns
+
+- `sealab realm show` says that a realm is under `sandbox`.
+- The realm in the answer of `/sys/service/List`, and `Show` and `List` of `/sys/realm`, have the member `sandbox`.
+- The guide of an agent, `sealab skill`, names what differs under `sandbox`.
 
 ## What `sandbox` does not do
 
-A realm that needs one of these takes `host`.
+A realm that needs one of these does not take `sandbox`.
 
-- A file lock does not cross between two tasks on one volume, and not between a `sandbox` task and a `host` task.
+- A file lock does not cross between two tasks on one volume, and not between a task under `sandbox` and one that is not.
   The wall of gVisor is around each task, not around the realm.
   A database that two such tasks share, such as SQLite, is not safe.
 - `/dev/kvm` does not open.
 - A task receives a descriptor over a unix socket, and cannot send one: the send gets `EINVAL`.
 - A task with a tether uses the network stack of the host's kernel, in the namespace of the tether.
   A tether's network does not work with gVisor's own network stack.
+  A task with no tether and no network uses gVisor's own.
+  So `sandbox` is one thing with one name, and the contract says plainly that a realm with a tether has the host's network stack.
+  A tether that works with gVisor's network stack would end the difference, and is work on `sealab-tether`.
 - A task reads the kernel release `4.19.0-gvisor`, and not the release of the host.
 
 A record lock on `/dev/null` is refused under `sandbox`, so that signal between two realms closes (`open.md`, "The kernel that tasks share").
@@ -46,7 +64,7 @@ A record lock on `/dev/null` is refused under `sandbox`, so that signal between 
 These numbers are of one host: rootless podman 5.7.0, crun 1.21, `runsc` release-20261226.0, 4 processors for each run.
 Most measures ran once, while other work ran on the host.
 
-| Measure | `host` | `sandbox` |
+| Measure | Default | `sandbox` |
 | --- | --- | --- |
 | Start of a task | 0.11 s | 0.14 s |
 | Idle memory of a task's unit | 18 MiB | 28 MiB |
@@ -64,14 +82,14 @@ Work that computes costs almost nothing more.
 Work that is dense in system calls or in calls of services costs 4 to 9 times more for each call.
 A call of a model takes seconds, so an agent does not notice it.
 
-## What the build changes
+## What the build changes in a start
 
 A copy of the Runner's start ran tasks under `runsc`, with `sealab-tether` in the monitor's seat and the socket of a live task.
 The output, the log, the exit status, `sealab realm show`, a call of `/sys/service/List` and a model call through `/s/messages` worked.
 The seccomp profile, the dropped capabilities and the read-only root are accepted.
-The start needs these changes:
+A start under `sandbox` differs in these points:
 
-- `--runtime runsc`, with the flag `ignore-cgroups`.
+- `--runtime` with the path of `runsc`, and the flag `ignore-cgroups`.
   `runsc` then does not make a cgroup, and its processes stay in the unit of the task, so the limits of the realm bind them.
   No cgroup of the task alone exists, so the memory and the processor time of a task count the sandbox too.
 - The flag `host-uds=open`, or the task cannot connect to its socket.
@@ -83,39 +101,10 @@ The start needs these changes:
 ## Not tried
 
 - A GPU, or any CDI device.
-  Proposed: a `sandbox` start that names a device is refused until one is tried.
+  Proposed: a start under `sandbox` that names a device is refused until one is tried.
 - A task that serves a name, and a daemon, through the Linker.
 - A task with a network word, in place of a tether.
 - An attached task with input.
 - The error codes that the contract states for a refused system call ("The socket").
 - A part of a volume, which the Runner mounts by a descriptor.
 - A second host, a second version of `runsc`, and aarch64.
-
-## Open
-
-**1. What are the names?**
-Recommended: one word, `sandbox`.
-A realm and a task have the member `sandbox`, and `realm new`, `realm bind` and `task run` take `--sandbox`.
-The default does not have a name.
-The trade-off: `host` already means the machine in every document, and "policy" is a new noun; one word avoids both.
-A third, stricter policy would then need a value for the member, and a list of two names is ready for it today.
-
-**2. Where is `sandbox` rejected on an install with no `runsc`?**
-Recommended: at both places.
-`New` and `Bind` refuse `sandbox`, so the caller learns it when it makes the realm.
-A start under `sandbox` also fails with a reason, because `runsc` can go after the realm is made.
-The trade-off: the Linker does not see the host's files, so the Runner must look and the Linker must ask it; that is one more question between the two.
-A reject at the start alone does not need that question, and an agent then makes a realm that never runs a task.
-
-**3. Does a task learn its policy?**
-Recommended: yes.
-`sealab realm show` and the list of `/sys/service` say that the realm is under `sandbox`, and the guide of an agent names what differs.
-The trade-off: one more line in the view that an agent reads first.
-Without it, an agent meets `EINVAL`, or a lock that holds nothing, and cannot learn why.
-
-**4. Is a third, stricter policy wanted?**
-Recommended: no.
-One policy `sandbox` uses gVisor's own network stack for a task with no tether and no network, and the host's for a task with one.
-The trade-off: the strength of `sandbox` then depends on what the realm holds, and the contract must say so.
-A third name would state it in the model, for one flag of difference.
-A tether that works with gVisor's network stack would end the difference, and is work on `sealab-tether`, not a policy.
