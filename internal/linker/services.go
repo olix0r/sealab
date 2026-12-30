@@ -155,7 +155,7 @@ type newInput struct {
 	// defaultProcesses, runner.MinProcesses, maxMemoryMax and maxCPUMax as numbers.
 	// TestTheServicesGiveTheirNumbers keeps them equal.
 	MemoryMax    uint64            `json:"memory_max,omitempty" jsonschema:"A memory limit in bytes for every task in the realm and below it, together, with no swap. At most 1 PiB (1125899906842624 bytes). When absent: 2 GiB (2147483648 bytes) for a realm directly below the root, and no limit of its own for a realm below another."`
-	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"A limit on the processes and threads of every task in the realm and below it, together. At least 64. When absent or 0: 512 for a realm directly below the root, and no limit of its own for a realm below another."`
+	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"A limit on the processes and threads of every task in the realm and below it, together. At least 64. When absent or 0: 512 for a realm directly below the root, and no limit of its own for a realm below another. Under sandbox, a limit below 128 is refused."`
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"A bound on CPU in thousandths of one core (1000 is one core) for every task in the realm and below it, together, and for the container of each task that is not under sandbox. At least 10, a hundredth of one core, and at most 1000000, 1000 cores. A value above the host's count of cores is taken. No realm gets a default: when absent or 0, the realm has no bound of its own. The least bound of the realm and the realms above it binds."`
 	LiveMax      uint64            `json:"live_max,omitempty" jsonschema:"A bound on the live realms and tasks in the realm and below it: each realm below, each daemon, each task that is starting or running, each start in flight, and what a removal or a stop holds until it lands. The realm itself does not count. A New, a NewDaemon, a Run or a Spawn that would pass it is unavailable. No realm gets a default: when absent or 0, the realm has no bound of its own. The least bound of the realm and the realms above it binds, and the host's cap on live realms and tasks stays."`
 	Images       map[string]string `json:"images,omitempty" jsonschema:"The images of the realm: an object from each word to its source, such as {\"agent\":\"agent\"}. A word is a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. A task of the realm gives the word to Run or Spawn, which take no full name. A source is a word held by the realm's immediate parent, whether the host or a task makes the realm. The parent of a realm directly below the root is the root, which holds the words that a Bind with no realm gives it. At most 64 images. When absent, the realm holds none."`
@@ -164,7 +164,7 @@ type newInput struct {
 	Tethers      map[string]string `json:"tethers,omitempty" jsonschema:"The tethers of the realm: an object from each path of the realm to a path of the realm above, such as {\"/llm\":\"/providers/anthropic\"}. A path is a \"/\" and parts joined by \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\". A bind gives each path above that is its source or below it, with the left side in place of the source, so a prefix takes each tether below it. A prefix also gives what is added below it later. Of two left sides at or above one path, the longer one alone takes it. A source is a path of the realm above, and for a realm directly below the root a path of the root, which holds the text of each tether. A realm takes and lends a tether whole. At most 64 rules, counted after the prefixes are read: a rule that two tethers of the realm hold counts twice. A task of the realm whose start gives no network has the realm's tethers: it reaches what they lead to, and nothing else. A task whose start gives a network has that network, and not the tethers. When absent, the realm holds none."`
 	Volumes      []string          `json:"volumes,omitempty" jsonschema:"The volumes of the realm, each SOURCE:NAME, SOURCE:NAME:ro or SOURCE:NAME:rw, such as [\"team.src:src\"]. Each task of the realm has each volume at /vol/NAME, read-only if the source is read-only or the mode is :ro, and read-write otherwise. SOURCE is a volume of the realm's source, or a volume that the realm's source owns, which a task of the source or its maker made with /sys/volume. SOURCE/PATH gives the directory PATH of that volume alone: PATH is elements of letters, digits, . _ or -, joined by /, none of them \".\" or \"..\". A realm that holds a part lends it as it holds it, or lends SOURCE/PATH of it. A realm holds at most 7 parts, and a volume that it holds whole is no part. NAME has the form of a part of the realm's name."`
 	Env          map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the realm, by name: a name has letters, digits and underscores, and does not start with a digit. At most 64 variables, of at most 32768 bytes in their names and values. Other processes of the host user can read the values, so no value may be a secret. A TRACEPARENT that is a valid trace context puts the realm's tasks in that trace: a task has the trace and flags of it, with the span of the task's life as parent; another value passes as written."`
-	Sandbox      bool              `json:"sandbox,omitempty" jsonschema:"true puts the realm under sandbox: each task in the realm and below it runs under gVisor's runsc, and does not call the host's kernel directly. A realm below a realm under sandbox is under it, whatever its own member says. Under sandbox a file lock does not cross between two tasks, a start that names a device is refused, a task cannot send a descriptor over a unix socket, and a task with a tether uses the network stack of the host's kernel. On a host with no runsc, true is unavailable. When absent or false, the realm has no member of its own."`
+	Sandbox      bool              `json:"sandbox,omitempty" jsonschema:"true puts the realm under sandbox: each task in the realm and below it runs under gVisor's runsc, and does not call the host's kernel directly. A realm below a realm under sandbox is under it, whatever its own member says. Under sandbox a file lock does not cross between two tasks, a limit on processes below 128 is refused, because the threads of gVisor count in it, a start that names a device is refused, a task cannot send a descriptor over a unix socket, and a task with a tether uses the network stack of the host's kernel. On a host with no runsc, true is unavailable. When absent or false, the realm has no member of its own."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory of each task of the realm that gives no workdir, such as /vol/src/ws: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. No one makes it: a Run or a Spawn gets invalid_argument when it is no directory in a volume, and the task fails at its start when it is missing on the image's root. When absent, such a task starts in its image's own working directory."`
 }
 
@@ -260,7 +260,7 @@ type runInput struct {
 	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of the task, by name. A name has letters, digits and underscores, and does not start with a digit. At most 64 variables, of at most 32768 bytes in their names and values. Other processes of the host user can read the values, so no value may be a secret. A TRACEPARENT that is a valid trace context puts the task in that trace: the task gets its trace and flags, with the span of the task's life as parent; another value passes as written."`
 	Network string            `json:"network,omitempty" jsonschema:"The network of the task: a word of the realm's networks, as Show lists them, such as inet. At most one. The task is starting until the host has a default route. When absent, the task has its realm's tethers, and in a realm with no tether it has no network."`
 	Devices []string          `json:"devices,omitempty" jsonschema:"The devices of the task: words of the realm's devices, as Show lists them, such as gpu, each once. The root of a task with a device other than /dev/kvm is not read-only. When absent, the task has no device."`
-	Sandbox bool              `json:"sandbox,omitempty" jsonschema:"true runs the task under sandbox, as a task of a realm under sandbox runs: under gVisor's runsc. A task of a realm under sandbox runs under it, whatever this member says. With sandbox, a device is refused. On a host with no runsc, true is unavailable. When absent or false, the task follows its realm."`
+	Sandbox bool              `json:"sandbox,omitempty" jsonschema:"true runs the task under sandbox, as a task of a realm under sandbox runs: under gVisor's runsc. A task of a realm under sandbox runs under it, whatever this member says. With sandbox, a device is refused, and so is a limit on processes below 128 that binds the task. On a host with no runsc, true is unavailable. When absent or false, the task follows its realm."`
 	// The working directory is no mount: the task reaches only what its
 	// image and its realm's volumes hold, wherever it starts.
 	Workdir string   `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts, in place of its realm's: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. When absent, the realm's, or the image's own when the realm has none. No part of its path is a link in the image, or the start gets invalid_argument."`
@@ -818,6 +818,14 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 			return realmOutput{}, err
 		}
 	}
+	l.mu.Lock()
+	if in.Sandbox || underSandbox(parent) {
+		err = checkSandboxLimit(parent, processes)
+	}
+	l.mu.Unlock()
+	if err != nil {
+		return realmOutput{}, err
+	}
 	above := l.wordSource(parent)
 	src := above
 	if parent == nil {
@@ -903,7 +911,8 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 		slog.Uint64("memory_max", memory),
 		slog.Uint64("processes_max", processes),
 		slog.Uint64("cpu_max", in.CPUMax),
-		slog.Uint64("live_max", in.LiveMax))
+		slog.Uint64("live_max", in.LiveMax),
+		sandboxAttr(in.Sandbox))
 	return l.describeMade(ctx, caller, callerRealm, c)
 }
 
@@ -1537,10 +1546,17 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 		// From launch on, a Bind that changes sandbox of a realm on the path
 		// is refused, so this read holds for the start.
 		sandbox := in.Sandbox || underSandbox(holder)
+		var limit error
+		if sandbox {
+			limit = checkSandboxLimit(holder, 0)
+		}
 		l.mu.Unlock()
 		if sandbox {
 			if err := l.checkSandbox(ctx); err != nil {
 				return err
+			}
+			if limit != nil {
+				return limit
 			}
 		}
 		// From launch on, a Bind that takes the image, the network or a device

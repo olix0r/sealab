@@ -2,6 +2,7 @@ package linker
 
 import (
 	"context"
+	"log/slog"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
 )
@@ -34,4 +35,24 @@ func (l *Linker) checkSandbox(ctx context.Context) error {
 		return runner.ErrNoRunsc
 	}
 	return nil
+}
+
+// checkSandboxLimit refuses a limit on processes below the least of a start
+// under sandbox: processes, a realm's own or 0, or the least of above and the
+// realms above it. The caller holds mu.
+func checkSandboxLimit(above *child, processes uint64) error {
+	least := leastOf(above, func(r *record) uint64 { return r.ProcessesMax })
+	if least == 0 || processes != 0 && processes < least {
+		least = processes
+	}
+	return runner.CheckSandboxProcesses(least)
+}
+
+// sandboxAttr is the attribute sandbox of a line of the log about a realm that
+// has the member, and no attribute for one that does not.
+func sandboxAttr(sandbox bool) slog.Attr {
+	if !sandbox {
+		return slog.Attr{}
+	}
+	return slog.Bool("sandbox", true)
 }

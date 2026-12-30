@@ -99,6 +99,12 @@ The unit of such a task is the unit of "A task", with these differences:
 - The image `sealab` comes to `/run/sealab-bin` by a bind, read-only. podman gives an image mount to the runtime as a mount of the type `overlay`, and `runsc` does not make it.
   So the unit's shell mounts the image with `podman image mount`, gives the run a bind of that mount, and takes the mount away when podman has returned.
   The image is the one that the Runner found at its start, so a task that starts after an install of a new sealab has the files of the new image.
+- A part of a volume comes by a bind too.
+  `runsc` cannot bind the descriptor that the script of parts gives podman.
+  So the unit's shell binds each descriptor to a directory below `sandbox.d/ID`, beside the seccomp profile in the output directory, and gives podman that directory.
+  No task writes `sandbox.d`.
+- The unit unmounts the image and the parts in `ExecStopPost`, after the processes of the task end, because systemd can kill the shell before it does.
+  When the Runner starts, it removes the directory in `sandbox.d` of each task that has no unit.
 - Before the start, the Runner asks the host whether `runsc` is a regular file that the Runner can run, as it asks for `sealab-tether`.
   When it is not, the Runner logs the path, and the task fails at its start with status 5 and one line in its log that names the path.
   A task for which podman does not mount the image `sealab` fails at its start with status 5 too, and its log holds what podman said and then one line of sealab that says so.

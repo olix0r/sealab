@@ -1,6 +1,7 @@
 package linker
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -261,7 +262,7 @@ func TestAHostWithNoRunscRefusesSandbox(t *testing.T) {
 			refused := func(what string, a answer) {
 				t.Helper()
 				wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
-				if m := messageOf(a); !strings.Contains(m, "this host has no runsc") || !strings.Contains(m, `"The sandbox" in docs/reference/install.md`) {
+				if m := messageOf(a); !strings.Contains(m, "without the path of runsc") || !strings.Contains(m, `"The sandbox" in docs/reference/install.md`) {
 					t.Errorf("%s: the refusal says %q", what, m)
 				}
 			}
@@ -274,7 +275,7 @@ func TestAHostWithNoRunscRefusesSandbox(t *testing.T) {
 			}
 			for caller, object := range map[string]string{task: `{"image":"img","sandbox":true}`, under: `{"image":"img"}`} {
 				status, code, message := sendAsk(t, socketOf(f.dir, caller), askHead("/sys/task/Run")+object+"\n").refusal(t)
-				if status != http.StatusServiceUnavailable || code != service.Unavailable || !strings.Contains(message, "this host has no runsc") {
+				if status != http.StatusServiceUnavailable || code != service.Unavailable || !strings.Contains(message, "without the path of runsc") {
 					t.Errorf("Run %s answers %d %s %q", object, status, code, message)
 				}
 			}
@@ -349,6 +350,68 @@ func TestShowGivesSandboxGivenForTheOwnMemberOfARealmDirectlyBelow(t *testing.T)
 		got := callOK(t, c.from, realmSvc+"/Show", `{"realm":"`+c.realm+`"}`)
 		if own, _ := got["sandbox_given"].(bool); own != c.want || got["sandbox"] != true {
 			t.Errorf("Show of %s: sandbox %v, sandbox_given %v, want %t", c.realm, got["sandbox"], got["sandbox_given"], c.want)
+		}
+	}
+}
+
+// A realm under sandbox has a limit on processes of at least
+// runner.MinSandboxProcesses: New, Bind and a start under sandbox refuse less,
+// by the realm's own limit or by that of a realm above. A realm that is not
+// under sandbox takes less, and so does a start in it that is not under it.
+func TestARealmUnderSandboxRefusesAProcessLimitBelowTheFloor(t *testing.T) {
+	f := sandboxFixture(t, true)
+	root := rootCaller(f.l)
+	low, floor := runner.MinSandboxProcesses-1, runner.MinSandboxProcesses
+	refused := func(what string, a answer) {
+		t.Helper()
+		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+		if m := messageOf(a); !strings.Contains(m, fmt.Sprint(floor)) || !strings.Contains(m, "sandbox") {
+			t.Errorf("%s: the refusal says %q", what, m)
+		}
+	}
+	post := func(call, body string) answer { return mustCall(t, root, "POST", call, body) }
+	refused("New", post(realmSvc+"/New", fmt.Sprintf(`{"name":"toolow","sandbox":true,"processes_max":%d}`, low)))
+	newNamed(t, root, fmt.Sprintf(`{"name":"s","sandbox":true,"processes_max":%d}`, floor))
+	newNamed(t, root, `{"name":"s/none"}`)
+	refused("New below a realm under sandbox", post(realmSvc+"/New", fmt.Sprintf(`{"name":"s/a","processes_max":%d}`, low)))
+	refused("Bind of the limit", post(realmSvc+"/Bind", fmt.Sprintf(`{"realm":"s/none","processes_max":%d}`, low)))
+	newNamed(t, root, fmt.Sprintf(`{"name":"plain","processes_max":%d,"bind":%s}`, low, spawning))
+	refused("Bind of sandbox", post(realmSvc+"/Bind", `{"realm":"plain","sandbox":true}`))
+	refused("New below a low limit", post(realmSvc+"/New", `{"name":"plain/a","sandbox":true}`))
+	refused("Spawn", post(taskSvc+"/Spawn", `{"realm":"plain","image":"img","sandbox":true}`))
+	if spawnedUnder(t, f, root, `{"realm":"plain","image":"img"}`) {
+		t.Error("a Spawn with no sandbox starts under it")
+	}
+	// A Bind of another member passes, and one that lifts the limit and sets
+	// sandbox.
+	newNamed(t, root, fmt.Sprintf(`{"name":"other","processes_max":%d}`, low))
+	callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"other","sandbox":true,"processes_max":%d}`, floor))
+	if got := sandboxStarts(f); len(got) != 0 {
+		t.Errorf("the Runner got the starts under sandbox %+v", got)
+	}
+}
+
+// The lines "realm made" and "realm restored" of a realm with sandbox say
+// sandbox, and those of a realm without the member do not.
+func TestTheLogLinesOfARealmSaySandbox(t *testing.T) {
+	fr := newFakeRunner()
+	fr.version = runnerAnswers(runner.VersionOutput{Sandbox: true}, nil)
+	var log lockedBuffer
+	l1, _ := newTestLinker(t, fr, logTo(&log))
+	root := rootCaller(l1)
+	under := newNamed(t, root, `{"name":"s","sandbox":true}`)
+	plain := newNamed(t, root, `{"name":"plain"}`)
+	if err := l1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	relink(t, fr, l1, logTo(&log))
+	for _, msg := range []string{"realm made", "realm restored"} {
+		got := map[any]any{}
+		for _, line := range logLines(t, &log, msg) {
+			got[line["realm"]] = line["sandbox"]
+		}
+		if len(got) != 2 || got[under] != true || got[plain] != nil {
+			t.Errorf("the lines %q give sandbox %v for %s and %s", msg, got, under, plain)
 		}
 	}
 }

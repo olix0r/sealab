@@ -36,7 +36,8 @@ const realmOptions = `  --env KEY=VALUE                   an environment variabl
                                     descriptor over a socket. A change of it
                                     waits for the tasks, and an exact bind
                                     without it clears it. A host with no runsc
-                                    refuses it
+                                    refuses it, and so does a limit on
+                                    processes below 128
   --memory SIZE                     a memory limit for all tasks in the realm
                                     together (512M, 2G)
   --processes N                     a limit on processes and threads for all
@@ -504,7 +505,8 @@ Options:
                     holds with nothing that serves it reaches the task
   --sandbox         run the task under gVisor's runsc, as each task of a realm
                     under sandbox runs; not with --device. A host with no runsc
-                    refuses it
+                    refuses it, and so does a realm whose limit on processes
+                    is below 128
   --json            with --detach, print {"id":"..."}; not without it
 ` + helpOption
 

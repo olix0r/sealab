@@ -328,7 +328,7 @@ Your user runs all of sealab, and all tasks share one kernel, but a task under `
 - **Tasks share the kernel.**
   Code that exploits a bug in the kernel or podman can escape its container and gain your user's privileges, or more.
   Containers are lighter than virtual machines, and a task can run a virtual machine if its realm grants access to the device.
-  A task under `sandbox` runs under gVisor's `runsc` and does not call the host's kernel directly, but sealab does not promise that its code cannot break out (`docs/reference/realms.md`, "A realm under `sandbox`").
+  A task under `sandbox` runs under gVisor's `runsc` and does not call the host's kernel directly, but sealab does not promise that its code cannot break out (`docs/reference/realms.md`, "A realm under sandbox").
   <!-- the owner's reason, which no document holds yet -->
 - **Services are not limited in what they do.**
   The Linker (the program serving each task's socket) decides by the path when a task connects to a service, and it hands the connection to that service's server without reading the calls on it.

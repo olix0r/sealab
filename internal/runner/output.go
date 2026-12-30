@@ -528,6 +528,8 @@ func (r *Runner) sweepOutputLocked(units []Unit) (int, error) {
 	// flight under mu, so no realm is starting.
 	byID := allRealmsIn(r.names, units, service.RootPath())
 	n, tethersErr := o.sweepTethers(byID)
+	removed, sandboxErr := sweepSandbox(r.sandboxDir(""), byID)
+	n, tethersErr = n+removed, errors.Join(tethersErr, sandboxErr)
 	if o.dir == "" {
 		return n, tethersErr
 	}
@@ -579,6 +581,41 @@ func (o *outputs) sweepTethers(byID map[string]*realm) (int, error) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(o.tethers, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+// sweepSandbox removes the directory of the mounts of each task that byID does
+// not hold, below dir, and returns the number of directories that it removed.
+// Do not remove with os.RemoveAll: a part that is bound in the directory has
+// the files of a volume, and os.Remove takes a directory only when it is
+// empty.
+func sweepSandbox(dir string, byID map[string]*realm) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if dir == "" || errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	n := 0
+	for _, e := range entries {
+		if !service.ValidID(e.Name()) || byID[e.Name()] != nil {
+			continue
+		}
+		own := filepath.Join(dir, e.Name())
+		in, err := os.ReadDir(own)
+		errs = append(errs, err)
+		for _, f := range in {
+			// A directory that stays fails the removal of own.
+			os.Remove(filepath.Join(own, f.Name()))
+		}
+		if err := os.Remove(own); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 			continue
 		}

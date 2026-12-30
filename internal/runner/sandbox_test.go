@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -67,7 +68,7 @@ func TestAStartUnderSandboxGivesPodmanRunscAndItsFlags(t *testing.T) {
 			if e.Code != "" {
 				t.Fatalf("Start answered %+v", e)
 			}
-			head := []string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", c.script, "sh", c.runtime, "", "/opt/sealab-tether", "/usr/bin/podman", "0", "--rm"}
+			head := []string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", c.script, "sh", c.runtime, "", r.sandboxDir("cd34"), "/opt/sealab-tether", "/usr/bin/podman", "0", "--rm"}
 			i := slices.Index(argv, "/usr/bin/podman")
 			if i < 0 || len(argv) < i+len(head) || !slices.Equal(argv[i:i+len(head)], head) {
 				t.Fatalf("command\n got %q\nwant from podman on %q", argv, head)
@@ -152,7 +153,7 @@ func TestARunnerWithNoRunscRefusesAStartUnderSandbox(t *testing.T) {
 	w := call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", `{"id":"cd34","image":"no image","sandbox":true}`, nil)
 	var e service.Error
 	json.Unmarshal(w.Body.Bytes(), &e)
-	if e.Code != service.Unavailable || !strings.Contains(e.Message, "this host has no runsc") || !strings.Contains(e.Message, "docs/reference/install.md") {
+	if e.Code != service.Unavailable || !strings.Contains(e.Message, "without the path of runsc") || !strings.Contains(e.Message, "docs/reference/install.md") {
 		t.Errorf("Start answered %d %s, want unavailable that names runsc and the install", w.Code, w.Body)
 	}
 	if len(f.order) != 0 || asked != 0 || len(f.imageAsks) != 0 {
@@ -224,7 +225,7 @@ func TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt(t *testing.T) {
 		"": "--conmon=/opt/sealab-tether " + runtime + " run --rm a b\n",
 	} {
 		podman, calls := fakePodman(t, true)
-		cmd := exec.Command("/bin/sh", "-c", sandboxScript, "sh", runtime, image, "/opt/sealab-tether", podman, "0", "--rm", "a b")
+		cmd := exec.Command("/bin/sh", "-c", sandboxScript, "sh", runtime, image, t.TempDir(), "/opt/sealab-tether", podman, "0", "--rm", "a b")
 		err := cmd.Run()
 		got, _ := os.ReadFile(calls)
 		if x, _ := err.(*exec.ExitError); x == nil || x.ExitCode() != 7 || string(got) != want {
@@ -238,7 +239,7 @@ func TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt(t *testing.T) {
 // nothing.
 func TestTheScriptOfTheSandboxRunsNoTaskWithoutTheImage(t *testing.T) {
 	podman, calls := fakePodman(t, false)
-	cmd := exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", "/opt/sealab-tether", podman, "0", "--rm")
+	cmd := exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", t.TempDir(), "/opt/sealab-tether", podman, "0", "--rm")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err := cmd.Run()
@@ -291,7 +292,7 @@ func TestAStartUnderSandboxGivesTheScriptThePartsOfItsVolumes(t *testing.T) {
 	}
 	head := []string{
 		"/usr/bin/podman", "unshare", "/bin/sh", "-c", sandboxScript, "sh",
-		"--runtime=" + testRunsc + " --runtime-flag=ignore-cgroups --runtime-flag=host-uds=open", "", "/opt/sealab-tether", "/usr/bin/podman", "1",
+		"--runtime=" + testRunsc + " --runtime-flag=ignore-cgroups --runtime-flag=host-uds=open", "", r.sandboxDir("cd34"), "/opt/sealab-tether", "/usr/bin/podman", "1",
 		src + "/a", "dst=/vol/ro,nosuid,nodev,ro",
 		"--rm",
 	}
@@ -301,21 +302,27 @@ func TestAStartUnderSandboxGivesTheScriptThePartsOfItsVolumes(t *testing.T) {
 	}
 }
 
-// The script of the sandbox opens each part as partsScript does, and gives
-// the run the bind of the image and then the mount of the part. A part that
-// is no directory ends it with the status of that refusal, before any call of
-// podman. TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt gives the
-// script no part.
+// The script of the sandbox opens each part as partsScript does, binds the
+// descriptor to a directory of its own, without which runsc cannot bind the
+// part, and gives the run that directory beside the bind of the image. It
+// unmounts both after the run. A part that is no directory ends it with the
+// status of that refusal, before any call of podman.
+// TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt gives the script
+// no part.
 func TestTheScriptOfTheSandboxMountsAPartBesideTheImage(t *testing.T) {
 	part, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	podman, calls := fakePodman(t, true)
-	err = exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", "/opt/sealab-tether", podman, "1", part, "dst=/vol/a,ro", "--rm", "a b").Run()
+	own := t.TempDir()
+	fakeMounts(t, calls)
+	err = exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", own, "/opt/sealab-tether", podman, "1", part, "dst=/vol/a,ro", "--rm", "a b").Run()
 	got, _ := os.ReadFile(calls)
-	want := regexp.MustCompile(`^image mount -- 0123abcd
---conmon=/opt/sealab-tether --runtime=/usr/bin/runsc run --mount=type=bind,src=/graph/merged,dst=/run/sealab-bin,ro --mount=type=bind,src=/proc/[0-9]+/fd/3,dst=/vol/a,ro --rm a b
+	want := regexp.MustCompile(`^mount --no-canonicalize --bind /proc/[0-9]+/fd/3 ` + own + `/3
+image mount -- 0123abcd
+--conmon=/opt/sealab-tether --runtime=/usr/bin/runsc run --mount=type=bind,src=/graph/merged,dst=/run/sealab-bin,ro --mount=type=bind,src=` + own + `/3,dst=/vol/a,ro --rm a b
+umount -l ` + own + `/3
 image unmount -- 0123abcd
 $`)
 	if x, _ := err.(*exec.ExitError); x == nil || x.ExitCode() != 7 || !want.Match(got) {
@@ -323,7 +330,7 @@ $`)
 	}
 
 	podman, calls = fakePodman(t, true)
-	err = exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", "/opt/sealab-tether", podman, "1", filepath.Join(part, "none"), "dst=/vol/a", "--rm").Run()
+	err = exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", t.TempDir(), "/opt/sealab-tether", podman, "1", filepath.Join(part, "none"), "dst=/vol/a", "--rm").Run()
 	got, _ = os.ReadFile(calls)
 	if x, _ := err.(*exec.ExitError); x == nil || x.ExitCode() != partRefusedStatus || len(got) != 0 {
 		t.Errorf("with a part that is not there the script ended %v and podman got %q, want status %d and no call", err, got, partRefusedStatus)
@@ -342,7 +349,7 @@ func TestTheScriptOfTheSandboxOfAListeningTaskGivesPodmanTheSocket(t *testing.T)
 	os.WriteFile(podman, []byte("#!/bin/sh\ncase \"$1 $2\" in 'image mount') echo /graph/merged; exit 0 ;; 'image unmount') exit 0 ;; esac\n{ cat <&9; echo /; readlink /proc/self/fd/0; echo \"$*\"; } >"+seen+"\n"), 0o755)
 	stdin := filepath.Join(dir, "stdin")
 	os.WriteFile(stdin, []byte("listener"), 0o600)
-	runWith(t, []string{"/bin/sh", "-c", sandboxListenScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", "/conmon", podman, "0", "--rm"}, stdin, nil)
+	runWith(t, []string{"/bin/sh", "-c", sandboxListenScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", t.TempDir(), "/conmon", podman, "0", "--rm"}, stdin, nil)
 	got, _ := os.ReadFile(seen)
 	if want := "listener/\n/dev/null\n--conmon=/conmon --runtime=/usr/bin/runsc run --mount=type=bind,src=/graph/merged,dst=/run/sealab-bin,ro --rm\n"; string(got) != want {
 		t.Errorf("podman sees %q, want %q", got, want)
@@ -377,5 +384,150 @@ func TestAStartUnderSandboxDoesNotStartWithoutAnAnswerAboutRunsc(t *testing.T) {
 				t.Errorf("units were made: %v", f.order)
 			}
 		})
+	}
+}
+
+// fakeMounts puts a mount and a umount on PATH that write their arguments to
+// calls, beside those of fakePodman, and do nothing else.
+func fakeMounts(t *testing.T, calls string) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"mount", "umount"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho "+name+" \"$@\" >>"+calls+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// A part that the script cannot bind to its directory ends the script with the
+// status of the refusal and one line that names the task's path, and podman
+// gets no run. TestTheScriptOfTheSandboxMountsAPartBesideTheImage has a mount
+// that succeeds.
+func TestTheScriptOfTheSandboxRunsNoTaskWithAPartThatItCannotBind(t *testing.T) {
+	podman, calls := fakePodman(t, true)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "mount"), []byte("#!/bin/sh\necho /host/path >&2\nexit 32\n"), 0o755)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	part, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", t.TempDir(), "/opt/sealab-tether", podman, "1", part, "dst=/vol/a,ro", "--rm")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	got, _ := os.ReadFile(calls)
+	x, _ := err.(*exec.ExitError)
+	if x == nil || x.ExitCode() != sandboxRefusedStatus || len(got) != 0 || stderr.String() != "sealab: the part of the volume at /vol/a cannot be bound, so no task starts under sandbox\n" {
+		t.Errorf("the script ended %v, podman got %q, and it said %q", err, got, stderr.String())
+	}
+}
+
+// The unit of a task under sandbox releases the script's mounts after its
+// processes end, also when systemd kills the script before its trap. The
+// release unmounts what a killed script left, and a second release does
+// nothing, so that podman's count of mounts of the image falls once. A task
+// that is not under sandbox has no release.
+func TestTheUnitOfATaskUnderSandboxReleasesItsMountsAfterItsEnd(t *testing.T) {
+	m := newMounted(t)
+	m.r.Runsc, m.r.SealabTether = testRunsc, "/opt/sealab-tether"
+	m.run(t, `,"args":["true"]`)
+	if cmd := m.f.started["sealab-realm-ef00.service"]; len(cmd.After) != 0 {
+		t.Errorf("a task without sandbox has the release %q", cmd.After)
+	}
+	m.run(t, `,"args":["true"],"sandbox":true`)
+	after := m.f.started["sealab-realm-ef01.service"].After
+	i := slices.Index(after, "unshare")
+	if i < 1 || after[i-1] != "/usr/bin/podman" || len(after) != i+8 {
+		t.Fatalf("the release %q is not a script in podman unshare", after)
+	}
+	podman, calls := fakePodman(t, true)
+	fakeMounts(t, calls)
+	own := filepath.Join(t.TempDir(), "own")
+	if err := os.MkdirAll(filepath.Join(own, "3"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(own, "image"), nil, 0o600)
+	// after[i+1:] is /bin/sh -c SCRIPT sh DIR PODMAN IMAGE.
+	argv := slices.Clone(after[i+1:])
+	argv[4], argv[5], argv[6] = own, podman, "0123abcd"
+	for range 2 {
+		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("the release ended %v: %s", err, out)
+		}
+	}
+	got, _ := os.ReadFile(calls)
+	if want := "umount -l " + own + "/3\nimage unmount -- 0123abcd\n"; string(got) != want {
+		t.Errorf("the release called\n%s\nwant\n%s", got, want)
+	}
+	if _, err := os.Stat(own); err == nil {
+		t.Error("the directory of the task stays")
+	}
+}
+
+// The command After of a service is its second ExecStopPost, after Stop, and
+// its failure does not fail the unit. Without a Stop it is the only one.
+func TestTheServiceOfACommandRunsAfterInExecStopPost(t *testing.T) {
+	stop, after := []string{"/bin/stop"}, []string{"/bin/after"}
+	for _, c := range []struct {
+		cmd  Command
+		want [][]string
+	}{
+		{Command{Argv: []string{"/bin/run"}, Stop: stop, After: after}, [][]string{stop, after}},
+		{Command{Argv: []string{"/bin/run"}, After: after}, [][]string{after}},
+	} {
+		var got [][]string
+		for _, p := range serviceProps("a.slice", "d", c.cmd) {
+			if p.Name != "ExecStopPostEx" {
+				continue
+			}
+			for _, x := range p.Value.Value().([]execCommand) {
+				if !slices.Contains(x.Flags, "ignore-failure") || !slices.Contains(x.Flags, "no-env-expand") {
+					t.Errorf("%q has the flags %q", x.Argv, x.Flags)
+				}
+				got = append(got, x.Argv)
+			}
+		}
+		if !slices.EqualFunc(got, c.want, slices.Equal[[]string]) {
+			t.Errorf("ExecStopPost runs %q, want %q", got, c.want)
+		}
+	}
+}
+
+// The sweep removes the directory of the mounts of a task with no unit, and
+// keeps that of a task with one. It removes no file below a directory of a
+// mount: a mount that stays keeps the files of its volume.
+func TestTheSweepRemovesTheDirectoryOfTheMountsOfNoTask(t *testing.T) {
+	r, _ := sandboxRunner(t)
+	for _, f := range []string{"gone/image", "gone/3/", "live/image", "full/3/file"} {
+		p := filepath.Join(r.sandboxDir(""), f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(f, "/") {
+			os.WriteFile(p, nil, 0o600)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	live, _ := service.RootPath().Child("live")
+	r.sweepOutputLocked([]Unit{{Name: r.names.stem(live) + serviceSuffix, Active: "active"}})
+	for f, want := range map[string]bool{"gone": false, "live/image": true, "full/3/file": true} {
+		if _, err := os.Stat(filepath.Join(r.sandboxDir(""), f)); (err == nil) != want {
+			t.Errorf("%s is there: %v, want %v", f, err == nil, want)
+		}
+	}
+}
+
+// A start under sandbox with a limit on processes below the floor is refused
+// and makes no unit. The floor itself passes, and so does no limit.
+func TestAStartUnderSandboxRefusesAProcessLimitBelowTheFloor(t *testing.T) {
+	for limit, want := range map[uint64]string{MinSandboxProcesses - 1: service.InvalidArgument, MinSandboxProcesses: "", 0: ""} {
+		r, f := sandboxRunner(t)
+		e, _ := startUnder(t, r, f, fmt.Sprintf(`,"sandbox":true,"processes_max":%d`, limit))
+		if e.Code != want || want != "" && (!strings.Contains(e.Message, "128") || len(f.order) != 0) {
+			t.Errorf("with processes_max %d Start answered %+v and made %v", limit, e, f.order)
+		}
 	}
 }

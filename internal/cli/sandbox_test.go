@@ -77,7 +77,7 @@ func TestSandboxIsRefusedOnAHostWithNoRunsc(t *testing.T) {
 		{"task", "run", "--detach", "--realm", "plain", "--sandbox", "runs"},
 	} {
 		code, out, errb := h.sealab(args...)
-		if code == 0 || !strings.Contains(errb, "unavailable: this host has no runsc") || !strings.Contains(errb, "docs/reference/install.md") {
+		if code == 0 || !strings.Contains(errb, "unavailable: the Runner was started without the path of runsc") || !strings.Contains(errb, "docs/reference/install.md") {
 			t.Errorf("%q: exit %d, %s%s", args, code, out, errb)
 		}
 	}

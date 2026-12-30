@@ -170,8 +170,9 @@ type record struct {
 	// Runner does not get it.
 	LiveMax uint64 `json:"live_max,omitempty"`
 	// Sandbox is a realm's own member sandbox, as its maker gave it at New and
-	// at each Bind. Each reader asks underSandbox, which reads the realms
-	// above too. A task has none: it runs as its start said. A record of an
+	// at each Bind. A reader that asks whether a realm is under sandbox calls
+	// underSandbox, which reads the realms above too; setGiven alone gives the
+	// member itself. A task has none: it runs as its start said. A record of an
 	// earlier Linker has none, and an earlier Linker drops it when it writes
 	// the record.
 	Sandbox bool `json:"sandbox,omitempty"`
@@ -1042,7 +1043,8 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		slog.Uint64("memory_max", r.MemoryMax),
 		slog.Uint64("processes_max", r.ProcessesMax),
 		slog.Uint64("cpu_max", r.CPUMax),
-		slog.Uint64("live_max", r.LiveMax))
+		slog.Uint64("live_max", r.LiveMax),
+		sandboxAttr(r.Sandbox))
 	return c, "", nil
 }
 

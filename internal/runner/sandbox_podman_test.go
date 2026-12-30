@@ -86,7 +86,7 @@ func TestATaskUnderSandboxConnectsToItsSocket(t *testing.T) {
 		}
 	}()
 	const script = `use IO::Socket::UNIX; my $s = IO::Socket::UNIX->new(Peer => "/run/sealab/sealab.sock") or die "connect: $!\n"; print scalar <$s>;`
-	e.start(t, StartInput{ID: id, Image: testImage, Sandbox: true, ProcessesMax: MinProcesses, Args: []string{"perl", "-e", script}})
+	e.start(t, StartInput{ID: id, Image: testImage, Sandbox: true, ProcessesMax: MinSandboxProcesses, Args: []string{"perl", "-e", script}})
 	ev, _ := e.waitEnd(t, cursor, id)
 	out := string(e.outputOf(t, id))
 	if ev.ExitCode == nil || *ev.ExitCode != 0 || out != "from the host\n" {

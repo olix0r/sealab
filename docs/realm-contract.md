@@ -714,7 +714,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - If the kernel cannot reclaim enough memory to keep a realm within its limit, it may kill a process in the realm or below it.
 - A realm directly below the root that names no `memory_max` gets 2 GiB, and one that names no `processes_max` gets 512 processes and threads.
   A realm below another realm, which every realm that a task makes is, and also a realm `PARENT/NAME` that the host makes, gets no limit of its own unless its maker names one: the limit of the realm above binds it.
-- `processes_max` is at least 64, and 0 is as if it were absent.
+- `processes_max` is at least 64, and 0 is as if it were absent. Under `sandbox` it is at least 128 ("A realm under `sandbox`").
 - `New` and `Bind` also take `cpu_max`, a bound on CPU in thousandths of one core: 1000 is one core.
   It binds every task in the realm and below it together.
   No realm gets a default, at any level: a realm that names none has no bound of its own, and a task in a realm with no bound anywhere above it has no bound on CPU.
@@ -749,6 +749,13 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   In a realm under `sandbox` each task runs under it, whatever the start says.
   `NewDaemon` takes no such member: the tasks of a daemon follow its realm.
 - sealab chooses each flag of `runsc`. No operator and no caller sets one, and no call names another runtime.
+- gVisor's own threads count in the limit on processes of the realm, with the processes and threads of the task.
+  A task with too few ends at its start, with no line of sealab.
+  On a host of 16 processors with `runsc` release-20261226.0, a task that runs `true` fails at a limit of 72 and starts at 80.
+  The count is believed to grow with the processors of the host, and no flag of sealab bounds it.
+  So the limit that binds a start under `sandbox`, the least nonzero `processes_max` of its realm and of each realm above it, is at least 128.
+  `New`, a `Bind` that changes `sandbox` or `processes_max`, `Run`, `Spawn` and each start of a daemon's task get `invalid_argument` for less under `sandbox`, with a message that names 128.
+  128 is no promise that a task starts: the threads of every task in the realm count together, and a host with many more processors can need more for each task.
 - A `Bind` that changes `sandbox` waits for the tasks, as a change that is no addition does ("A change of a realm"): it is refused while a task runs or starts in the realm or below it.
   A `Bind` without `exact` leaves the member when the call does not name it, sets it with `true` and takes it away with `false`. With `exact`, a call that does not name it takes it away.
   A `Bind` with no `realm` takes no `sandbox`.
@@ -757,12 +764,13 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   It is not what the maker gave: a realm below a realm under `sandbox` has it with no member of its own.
   `sandbox_given` says the member of a realm directly below the caller's ("What the maker gave").
 - On a host whose Runner has no path of `runsc`, `New` and `Bind` with `sandbox` true get `unavailable`, and so do `Run` and `Spawn` with it, and each `Run` and `Spawn` in a realm under `sandbox`.
-  The message says that the host has no `runsc`, and names `docs/reference/install.md`, "The sandbox".
+  The message says that the Runner was started without the path of `runsc`, and names `docs/reference/install.md`, "The sandbox".
   A Runner that does not answer counts as one with no path.
   A realm under `sandbox` that a record restores on such a host stays under it, and each start in it is refused in this way, also the start of a daemon's task.
   No start under `sandbox` runs with another runtime.
 - When the Runner has a path and the host cannot run `runsc` there, a start under `sandbox` fails as a task, with status 5 and one line in its log that names the path.
   A start for which podman does not mount the image `sealab` fails as a task with status 5 too, and its log holds what podman said and then one line of sealab that says so.
+  A start that cannot bind a part of a volume fails as a task with status 5, and one line in its log names `/vol/NAME`.
 
 A realm that needs one of these does not take `sandbox`:
 

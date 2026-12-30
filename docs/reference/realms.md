@@ -802,6 +802,9 @@ Without it, `--sandbox` is refused with `unavailable`.
 
 Under `sandbox`:
 
+- The limit on processes that binds a start is at least 128, because gVisor's threads count in it.
+  `--sandbox` with a lower limit is refused with `invalid_argument`.
+  A task that needs many threads, or a host with many processors, needs a higher limit (`--processes`).
 - A file lock does not cross between two tasks on one volume, and not between a task under `sandbox` and one that is not.
   A database that two such tasks share, such as SQLite, is not safe.
 - A task has no device: a start that names one is refused, and `/dev/kvm` does not open.

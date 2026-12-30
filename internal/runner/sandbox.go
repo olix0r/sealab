@@ -21,7 +21,7 @@ import (
 
 // ErrNoRunsc refuses sandbox on a host whose Runner has no path of runsc. The
 // Linker answers New, Bind, Run and Spawn with it too.
-var ErrNoRunsc = service.Errorf(service.Unavailable, `this host has no runsc, so nothing runs under sandbox: install runsc and run "sealab host install" again; see "The sandbox" in docs/reference/install.md`)
+var ErrNoRunsc = service.Errorf(service.Unavailable, `the Runner was started without the path of runsc, so nothing runs under sandbox: install runsc, and have the install give the Runner its path; see "The sandbox" in docs/reference/install.md`)
 
 // runscRE is the form of a path of runsc. The path is in one word of
 // sandboxScript with the flags of the runtime, which the shell splits at each
@@ -48,6 +48,9 @@ func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 	// No device is tried under runsc, and /dev/kvm does not open there.
 	if len(in.Devices) > 0 {
 		return "", service.Errorf(service.InvalidArgument, "a task under sandbox has no device: start it in a realm that is not under sandbox, or without the device")
+	}
+	if err := CheckSandboxProcesses(in.ProcessesMax); err != nil {
+		return "", err
 	}
 	options := []string{
 		"--runtime=" + r.Runsc,
@@ -85,10 +88,76 @@ func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 // sealab. It is the status of the task's unit, and so of the task.
 const sandboxRefusedStatus = 5
 
-// sandboxScript is seatPartsScript for a task under sandbox. Its first two
-// arguments are the answer of sandboxRuntime and the id of the image sealab,
-// which is empty for a Runner that mounts none. The script puts the options of
-// the runtime before the word run.
+// MinSandboxProcesses is the least limit on processes and threads that sealab
+// takes for a start under sandbox. gVisor's own threads count in the limit, and
+// with too few the task ends at its start with no line of sealab. The floor is
+// above what a task that runs "true" needs on a host of 16 processors.
+const MinSandboxProcesses = 128
+
+// CheckSandboxProcesses refuses a limit n on processes and threads below
+// MinSandboxProcesses, for a start under sandbox. Zero is no limit.
+func CheckSandboxProcesses(n uint64) error {
+	if n != 0 && n < MinSandboxProcesses {
+		return service.Errorf(service.InvalidArgument, "the limit on processes is %d, and the least value under sandbox is %d, because gVisor's threads count in it", n, MinSandboxProcesses)
+	}
+	return nil
+}
+
+// sandboxDirName is the name of the directory, beside the seccomp profile,
+// that holds for each task under sandbox the directory of the mounts of its
+// script, named by the task's id. No task writes it. Its name is no task's id,
+// so no sweep of the output takes it for a file of a task.
+const sandboxDirName = "sandbox.d"
+
+// sandboxDir is the directory of the mounts of the task id, or for an empty id
+// the directory of them all, or "" for a Runner with no directory for the
+// seccomp profile.
+func (r *Runner) sandboxDir(id string) string {
+	if r.Output == "" && r.Realms == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(r.seccompPath()), sandboxDirName, id)
+}
+
+// releaseFunction is the shell function release, which undoes the mounts of a
+// script of the sandbox: the parts that it bound in the directory $own, and
+// the mount of the image $image, which the file $own/image marks. It removes
+// no file below a part, because it removes directories only when they are
+// empty. A second call does nothing: the call that removes the mark unmounts
+// the image, and podman counts each mount of an image.
+const releaseFunction = `release() {
+	for d in "$own"/[0-9]; do
+		[ ! -d "$d" ] || { umount -l "$d" 2>/dev/null; rmdir "$d"; }
+	done
+	! rm "$own/image" 2>/dev/null || "$podman" image unmount -- "$image" >/dev/null
+	[ ! -d "$own" ] || rmdir "$own"
+}
+`
+
+// sandboxReleaseScript is the script that the unit of a task under sandbox
+// runs after its processes end, in "podman unshare /bin/sh -c". Its arguments
+// are the directory of the task's mounts, podman's path and the id of the
+// image sealab. systemd can kill the script of the start before its trap, and
+// this one then releases what that left.
+const sandboxReleaseScript = "own=$1; podman=$2; image=$3\n" + releaseFunction + "release\n"
+
+// releaseCommand is the command of the unit of the task id that runs
+// sandboxReleaseScript.
+func (r *Runner) releaseCommand(id string) []string {
+	return r.journaled([]string{r.Podman, "unshare", "/bin/sh", "-c", sandboxReleaseScript, "sh", r.sandboxDir(id), r.Podman, r.sealabID})
+}
+
+// sandboxScript is seatPartsScript for a task under sandbox. Its first three
+// arguments are the answer of sandboxRuntime, the id of the image sealab,
+// which is empty for a Runner that mounts none, and the directory of the
+// task's mounts. The script puts the options of the runtime before the word
+// run.
+//
+// runsc's file server cannot bind the source /proc/PID/fd/N, which
+// seatPartsScript gives podman. So the script binds each descriptor to a
+// directory of its own and gives podman that directory. mount gets
+// --no-canonicalize: without it, mount reads the link of the descriptor and
+// binds the path, which a swap for a link can change after the check.
 //
 // runsc makes no mount of the type overlay, which is what podman gives it for
 // --mount=type=image, so the script mounts the image itself and gives the run
@@ -98,25 +167,29 @@ const sandboxRefusedStatus = 5
 // bind a directory of the host that holds a copy of the files: an install of a
 // new sealab leaves the copy as it is.
 //
-// The trap takes the mount away when podman has returned: the sandbox holds
-// its own bind by then, and podman counts each mount of an image, so a mount
-// that stays would hold the image of an older sealab on the host. A mount that
-// the script did not see succeed stays, as in imageScript.
+// The trap releases the mounts when podman has returned: the sandbox holds its
+// own binds by then, and a mount that stays would hold the image of an older
+// sealab on the host. The unit runs sandboxReleaseScript too, because systemd
+// can kill this script before the trap. A mount that the script did not see
+// succeed stays, as in imageScript.
 var sandboxScript = underSandbox(seatPartsScript)
 
 // sandboxListenScript is sandboxScript for a task that listens.
 var sandboxListenScript = underSandbox(seatListenPartsScript)
 
 func underSandbox(script string) string {
+	const descriptor = `set -- "$@" "--mount=type=bind,src=/proc/$$/fd/$fd,$2"`
 	const run = `"$podman" --conmon="$conmon" run`
-	return "runtime=$1; image=$2; shift 2\n" + strings.Replace(script, run, strings.ReplaceAll(`if [ -n "$image" ]; then
-	bin=
-	trap '[ -z "$bin" ] || "$podman" image unmount -- "$image" >/dev/null' EXIT
-	trap 'exit 1' HUP INT PIPE TERM
+	refuse := strings.NewReplacer("@STATUS@", strconv.Itoa(sandboxRefusedStatus))
+	script = strings.Replace(script, descriptor, refuse.Replace(`mkdir -p "$own/$fd" 2>/dev/null && mount --no-canonicalize --bind "/proc/$$/fd/$fd" "$own/$fd" 2>/dev/null || { echo "sealab: the part of the volume at $at cannot be bound, so no task starts under sandbox" >&2; exit @STATUS@; }
+	set -- "$@" "--mount=type=bind,src=$own/$fd,$2"`), 1)
+	script = strings.Replace(script, run, refuse.Replace(`if [ -n "$image" ]; then
 	bin=$("$podman" image mount -- "$image") || { echo "sealab: podman did not mount the image sealab, so no task starts under sandbox" >&2; exit @STATUS@; }
+	mkdir -p "$own" && true >"$own/image" || { "$podman" image unmount -- "$image" >/dev/null; echo "sealab: the script cannot mark its mount of the image sealab, so no task starts under sandbox" >&2; exit @STATUS@; }
 	set -- "--mount=type=bind,src=$bin,dst=`+sealabMount+`,ro" "$@"
 fi
-"$podman" --conmon="$conmon" $runtime run`, "@STATUS@", strconv.Itoa(sandboxRefusedStatus)), 1)
+"$podman" --conmon="$conmon" $runtime run`), 1)
+	return "runtime=$1; image=$2; own=$3; shift 3\n" + releaseFunction + "trap release EXIT\ntrap 'exit 1' HUP INT PIPE TERM\n" + script
 }
 
 // noRunscScript is the command of the unit of a task under sandbox on a host

@@ -22,6 +22,7 @@ The tasks of a realm with `--sandbox`, and of each realm below it, run under gVi
 The way a task runs without `sandbox` does not change.
 Under `sandbox`, a file lock does not cross between two tasks, `/dev/kvm` does not open, a start that names a device is refused, a task cannot send a descriptor over a socket, and a task with a tether uses the network stack of the host's kernel.
 On a host with no `runsc`, sealab refuses `sandbox` with `unavailable`.
+The threads of gVisor count in the process limit of a realm, so sealab refuses a process limit below 128 for a realm or a start under `sandbox`, with `invalid_argument`.
 
 ### Do
 

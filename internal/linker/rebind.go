@@ -739,6 +739,13 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	); err != nil {
 		return change{}, err
 	}
+	// A Bind that leaves both members passes: a start in the realm refuses a
+	// limit that is too low for it.
+	if (rec.Sandbox != x.rec.Sandbox || rec.ProcessesMax != x.rec.ProcessesMax) && (rec.Sandbox || underSandbox(x.parent)) {
+		if err := checkSandboxLimit(x.parent, rec.ProcessesMax); err != nil {
+			return change{}, err
+		}
+	}
 	for _, v := range rec.Volumes {
 		if slices.Contains(x.rec.Owned, v.Name) {
 			return change{}, service.Errorf(service.AlreadyExists, "the realm owns a volume %s already", v.Name)
