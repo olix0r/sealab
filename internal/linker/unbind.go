@@ -200,7 +200,7 @@ func errMissing(who string, lack []string) error {
 // realm from the caller's own realm, or the root for the host. It takes all
 // that the call names or nothing. It asks the Runner nothing.
 func (l *Linker) unbind(ctx context.Context, caller *child, callerRealm *Realm, in bindInput) (realmOutput, error) {
-	if len(in.Bind) > 0 || len(in.Images) > 0 || len(in.Networks) > 0 || len(in.Devices) > 0 || len(in.Tethers) > 0 || len(in.Volumes) > 0 || len(in.Env) > 0 || in.Workdir != "" || in.MemoryMax > 0 || in.ProcessesMax > 0 || in.CPUMax > 0 || in.LiveMax > 0 || in.Exact {
+	if len(in.Bind) > 0 || len(in.Images) > 0 || len(in.Networks) > 0 || len(in.Devices) > 0 || len(in.Tethers) > 0 || len(in.Volumes) > 0 || len(in.Env) > 0 || in.Workdir != "" || in.MemoryMax > 0 || in.ProcessesMax > 0 || in.CPUMax > 0 || in.LiveMax > 0 || in.Sandbox != nil || in.Exact {
 		return realmOutput{}, service.Errorf(service.InvalidArgument, "unbind stands alone in its call: give it with realm and no other member")
 	}
 	if in.Realm == "" {

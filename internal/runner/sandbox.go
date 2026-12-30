@@ -19,8 +19,9 @@ import (
 // answer to sandboxScript alone, so a start under sandbox has runsc or does
 // not run: no path gives it podman's default runtime.
 
-// errNoRunsc refuses sandbox on a host whose Runner has no path of runsc.
-var errNoRunsc = service.Errorf(service.Unavailable, `this host has no runsc, so no task starts under sandbox: see "The sandbox" in docs/reference/install.md`)
+// ErrNoRunsc refuses sandbox on a host whose Runner has no path of runsc. The
+// Linker answers New, Bind, Run and Spawn with it too.
+var ErrNoRunsc = service.Errorf(service.Unavailable, `this host has no runsc, so nothing runs under sandbox: install runsc and run "sealab host install" again; see "The sandbox" in docs/reference/install.md`)
 
 // runscRE is the form of a path of runsc. The path is in one word of
 // sandboxScript with the flags of the runtime, which the shell splits at each
@@ -42,7 +43,7 @@ func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 		return "", nil
 	}
 	if r.Runsc == "" {
-		return "", errNoRunsc
+		return "", ErrNoRunsc
 	}
 	// No device is tried under runsc, and /dev/kvm does not open there.
 	if len(in.Devices) > 0 {

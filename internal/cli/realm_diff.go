@@ -136,6 +136,7 @@ func realmDifferences(t, l statedRealm) []difference {
 	out = append(out, compare("processes_max", one(t.ProcessesMax), one(l.ProcessesMax))...)
 	out = append(out, compare("cpu_max", one(t.CPUMax), one(l.CPUMax))...)
 	out = append(out, compare("live_max", one(t.LiveMax), one(l.LiveMax))...)
+	out = append(out, compare("sandbox", one(t.Sandbox), one(l.Sandbox))...)
 	for _, name := range union(t.Daemons, l.Daemons) {
 		td, inText := t.Daemons[name]
 		ld, inLive := l.Daemons[name]

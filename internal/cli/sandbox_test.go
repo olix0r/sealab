@@ -1,0 +1,164 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+)
+
+// lastSandbox says whether the last start of the Runner is under sandbox.
+func (h *testHost) lastSandbox() bool {
+	return h.runner.starts[len(h.runner.starts)-1].Sandbox
+}
+
+// realm new and realm bind send sandbox with --sandbox, realm show says that
+// the realm is under it, also for a realm below and from a task in it, and a
+// task of the realm starts under it. An exact bind without --sandbox clears it.
+func TestSandboxMapsToTheMemberAndShowSaysIt(t *testing.T) {
+	h := newTestHost(t)
+	out := h.must(t, "realm", "new", "team", "--sandbox", "--bind", "/sys/service", "--bind", "/sealab.realm", "--image", "runs", "--json")
+	if !strings.Contains(out, `"sandbox":true`) {
+		t.Errorf("realm new --sandbox answers %s", out)
+	}
+	const line = `sandbox the tasks run under gVisor's runsc`
+	wantLines(t, "realm show team", h.must(t, "realm", "show", "team"), line)
+	h.must(t, "realm", "new", "team/below", "--image", "runs")
+	wantLines(t, "realm show team/below", h.must(t, "realm", "show", "team/below"), line)
+	if out := h.must(t, "realm", "list", "--json"); strings.Count(out, `"sandbox":true`) != 2 {
+		t.Errorf("realm list --json says %s, want sandbox of two realms", out)
+	}
+	id := h.task(t, "team")
+	if !h.lastSandbox() {
+		t.Error("a task of the realm starts without sandbox")
+	}
+	code, out, errb := h.in(id, "realm", "show")
+	if code != 0 {
+		t.Fatalf("realm show in the task: exit %d, %s", code, errb)
+	}
+	wantLines(t, "realm show in the task", out, line)
+	if code, out, errb = h.in(id, "realm", "show", "--json"); code != 0 || !strings.Contains(out, `"sandbox":true`) {
+		t.Errorf("realm show --json in the task: exit %d, %s%s", code, out, errb)
+	}
+	h.must(t, "task", "stop", id)
+
+	h.must(t, "realm", "new", "plain", "--image", "runs")
+	if out := h.must(t, "realm", "show", "plain"); strings.Contains(out, "sandbox") {
+		t.Errorf("realm show of a realm that is not under sandbox says %s", out)
+	}
+	wantLines(t, "realm bind --sandbox", h.must(t, "realm", "bind", "plain", "--sandbox"), line)
+	if out := h.must(t, "realm", "bind", "plain", "--exact", "--image", "runs"); strings.Contains(out, "sandbox") {
+		t.Errorf("an exact bind without --sandbox leaves %s", out)
+	}
+}
+
+// task run --sandbox starts that one task under sandbox in a realm that is
+// not under it, and the next task without it.
+func TestTaskRunSandboxStartsThatTaskUnderSandbox(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "plain", "--image", "runs")
+	h.task(t, "plain", "--sandbox")
+	if !h.lastSandbox() {
+		t.Error("task run --sandbox starts without sandbox")
+	}
+	h.task(t, "plain")
+	if h.lastSandbox() {
+		t.Error("task run without --sandbox starts under it")
+	}
+}
+
+// On a host whose Runner has no runsc, --sandbox is refused, with the place
+// of the install.
+func TestSandboxIsRefusedOnAHostWithNoRunsc(t *testing.T) {
+	h := newTestHost(t)
+	h.runner.noRunsc = true
+	h.must(t, "realm", "new", "plain", "--image", "runs")
+	for _, args := range [][]string{
+		{"realm", "new", "s", "--sandbox"},
+		{"realm", "bind", "plain", "--sandbox"},
+		{"task", "run", "--detach", "--realm", "plain", "--sandbox", "runs"},
+	} {
+		code, out, errb := h.sealab(args...)
+		if code == 0 || !strings.Contains(errb, "unavailable: this host has no runsc") || !strings.Contains(errb, "docs/reference/install.md") {
+			t.Errorf("%q: exit %d, %s%s", args, code, out, errb)
+		}
+	}
+}
+
+// The text form has the member sandbox: apply makes the realm with it,
+// --print writes it, --check reports it, and a text that leaves it out clears
+// it.
+func TestApplyStatesSandboxAsAMember(t *testing.T) {
+	t.Parallel()
+	h, id := emptyBlog(t)
+	w := front(t, h, id, "")
+	text := func(members string) string {
+		return `{` + protocolOf + `,"realms":{"search":{` + members + `}}}`
+	}
+	const line = `sandbox the tasks run under gVisor's runsc`
+	w.wantApply(t, "the first apply", text(`"sandbox":true`), 0, "realm search: made\n")
+	wantLines(t, "realm show", h.must(t, "realm", "show", "blog/search"), line)
+	socket := readOnly(t, h, id, nil)
+	if code, out, errb := applyAt(socket, "", "--print"); code != 0 || !strings.Contains(out, `"sandbox": true`) {
+		t.Errorf("--print: exit %d, stderr %q, stdout %s", code, errb, out)
+	}
+	const want = "sandbox search: not stated: text -, realm true\n"
+	if code, out, errb := applyAt(socket, text(``), "--check", "-"); code != 3 || out != want {
+		t.Errorf("--check: exit %d, stderr %q, stdout %q", code, errb, out)
+	}
+	w.wantApply(t, "a text without it", text(``), 0, "realm search: changed\n")
+	if out := h.must(t, "realm", "show", "blog/search"); strings.Contains(out, "sandbox") {
+		t.Errorf("after a text without it, realm show says %s", out)
+	}
+	for _, bad := range []string{`"sandbox":"yes"`, `"sandbox":1`} {
+		if code, _, errb := applyAt(socket, text(bad), "--check", "-"); code == 0 || !strings.Contains(errb, "sandbox") {
+			t.Errorf("--check of %s: exit %d, stderr %q", bad, code, errb)
+		}
+	}
+}
+
+// In a realm that is under sandbox, each realm below is under it, whatever
+// the text says: --print writes no member for them, a text without the member
+// has no difference, and apply changes nothing for it.
+func TestApplyInARealmUnderSandboxStatesNoMemberBelow(t *testing.T) {
+	t.Parallel()
+	h, id := emptyBlog(t)
+	w := front(t, h, id, "")
+	text := `{` + protocolOf + `,"realms":{"search":{}}}`
+	w.wantApply(t, "the first apply", text, 0, "realm search: made\n")
+	h.must(t, "task", "stop", id)
+	h.must(t, "realm", "bind", "blog", "--sandbox")
+	id = h.task(t, "blog")
+	wantLines(t, "realm show", h.must(t, "realm", "show", "blog/search"), `sandbox the tasks run under gVisor's runsc`)
+	socket := readOnly(t, h, id, nil)
+	if code, out, errb := applyAt(socket, "", "--print"); code != 0 || strings.Contains(out, "sandbox") {
+		t.Errorf("--print: exit %d, stderr %q, stdout %s", code, errb, out)
+	}
+	for _, text := range []string{text, `{` + protocolOf + `,"realms":{"search":{"sandbox":true}}}`} {
+		if code, out, errb := applyAt(socket, text, "--check", "-"); code != 0 || out != "" {
+			t.Errorf("--check of %s: exit %d, stderr %q, stdout %q", text, code, errb, out)
+		}
+	}
+}
+
+// The topic task of the guide names what differs for a task under sandbox,
+// and the line of realm show that says so, which printRealm writes. The core
+// has no room for it: TestTheGuideKeepsItsSizes.
+func TestTheGuideSaysWhatDiffersUnderSandbox(t *testing.T) {
+	topic, _ := guideTopic("task")
+	topic = strings.Join(strings.Fields(topic), " ")
+	for _, s := range []string{
+		"the line sandbox",
+		"a file lock does not cross between two tasks",
+		"/dev/kvm and each device are absent",
+		"cannot send a descriptor",
+		"4.19.0-gvisor",
+		"with a tether the network stack is the host's",
+	} {
+		if !strings.Contains(topic, s) {
+			t.Errorf("the topic task of the guide does not say %q", s)
+		}
+	}
+	var b strings.Builder
+	if err := printRealm(&b, &realmOut{Name: "a", Sandbox: true}, false, nil); err != nil || !strings.Contains(b.String(), "\nsandbox the tasks run under gVisor's runsc\n") {
+		t.Errorf("realm show prints %q, %v", b.String(), err)
+	}
+}

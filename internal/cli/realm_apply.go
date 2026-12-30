@@ -123,6 +123,9 @@ func (t *realmText) settle(live *realmText, held []string) error {
 		if err != nil {
 			return err
 		}
+		if live.under {
+			r.Sandbox = false
+		}
 		t.Realms[realm] = r
 	}
 	return nil

@@ -90,8 +90,13 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		return l.showOwn(ctx, caller, callerRealm, true)
 	}
 	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Tethers) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
-		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && in.LiveMax == 0 && !in.Exact {
-		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, network, device, tether, volume, variable, working directory or limit, and no exact")
+		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && in.LiveMax == 0 && in.Sandbox == nil && !in.Exact {
+		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, network, device, tether, volume, variable, working directory, limit or sandbox, and no exact")
+	}
+	if in.Sandbox != nil && *in.Sandbox {
+		if err := l.checkSandbox(ctx); err != nil {
+			return realmOutput{}, err
+		}
 	}
 	if err := in.Bind.checkCount(0); err != nil {
 		return realmOutput{}, err
@@ -223,7 +228,7 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	}{
 		{"images", x != nil && len(in.Images) > 0}, {"networks", x != nil && len(in.Networks) > 0}, {"devices", x != nil && len(in.Devices) > 0}, {"tethers", x != nil && len(in.Tethers) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
 		{"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
-		{"cpu_max", in.CPUMax > 0}, {"live_max", in.LiveMax > 0},
+		{"cpu_max", in.CPUMax > 0}, {"live_max", in.LiveMax > 0}, {"sandbox", in.Sandbox != nil},
 	} {
 		if m.set {
 			return service.Errorf(service.InvalidArgument, "a Bind with no realm takes only %s, and the call gives %s", takes, m.name)
@@ -631,7 +636,7 @@ func (l *Linker) commitBind(x *child, ch change) error {
 	// Readers of the record's other fields hold no lock: change only the
 	// fields that a Bind changes.
 	x.rec.Services, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Devices, x.rec.Tethers, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Devices, ch.rec.Tethers, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
-	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax, x.rec.LiveMax = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax, ch.rec.LiveMax
+	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax, x.rec.LiveMax, x.rec.Sandbox = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax, ch.rec.LiveMax, ch.rec.Sandbox
 	for c, h := range ch.held {
 		c.held.p.Store(h)
 	}
@@ -665,6 +670,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		rec.Own = l.keptOwn(x)
 		rec.Services, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), vols, maps.Clone(in.Env), in.Workdir
 		rec.MemoryMax, rec.ProcessesMax, rec.CPUMax, rec.LiveMax = in.MemoryMax, in.ProcessesMax, in.CPUMax, in.LiveMax
+		rec.Sandbox = in.Sandbox != nil && *in.Sandbox
 		if rec.Services == nil {
 			rec.Services = boundNames{}
 		}
@@ -699,6 +705,9 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 		if in.LiveMax > 0 {
 			rec.LiveMax = in.LiveMax
+		}
+		if in.Sandbox != nil {
+			rec.Sandbox = *in.Sandbox
 		}
 	}
 	if len(inward) > 0 {
@@ -995,7 +1004,8 @@ func addsOnly(old, next record) bool {
 	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) &&
 		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
 		maps.Equal(old.Env, next.Env) && old.Workdir == next.Workdir &&
-		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax
+		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax &&
+		old.Sandbox == next.Sandbox
 }
 
 // subsetOf reports whether every entry of a is in b.

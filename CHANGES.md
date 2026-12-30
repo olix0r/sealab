@@ -10,6 +10,28 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: a realm or a task under `sandbox` runs under gVisor's `runsc`
+
+### New
+
+`sealab realm new`, `sealab realm bind` and `sealab task run` take `--sandbox`.
+The tasks of a realm with `--sandbox`, and of each realm below it, run under gVisor's `runsc`, so they do not call the host's kernel directly.
+`sealab task run --sandbox` runs one task in this way in a realm that is not under `sandbox`.
+`sealab realm apply` takes the member `sandbox`, and `sealab realm show` says that a realm is under `sandbox`.
+The way a task runs without `sandbox` does not change.
+Under `sandbox`, a file lock does not cross between two tasks, `/dev/kvm` does not open, a start that names a device is refused, a task cannot send a descriptor over a socket, and a task with a tether uses the network stack of the host's kernel.
+On a host with no `runsc`, sealab refuses `sandbox` with `unavailable`.
+
+### Do
+
+Install `runsc`, run `sealab host install` again, and then give `--sandbox`.
+`docs/reference/install.md` says what to install.
+
+### Going back
+
+Before the step back, remove each realm that has `sandbox`, with `sealab realm remove`.
+A Linker of an earlier version does not read the member, and it runs the tasks of such a realm directly on the host's kernel.
+
 ## v0.1.0-rc.5, 2026-12-30
 
 ## 2026-12-30: the steps from the install page of v0.1.0-rc.3 or v0.1.0-rc.4

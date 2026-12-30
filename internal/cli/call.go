@@ -75,6 +75,7 @@ type selfInfo struct {
 	CPUMax       uint64   `json:"cpu_max"`
 	LiveMax      uint64   `json:"live_max"`
 	Owned        []string `json:"owned"`
+	Sandbox      bool     `json:"sandbox"`
 }
 
 func (r *rootInfo) names() []string {

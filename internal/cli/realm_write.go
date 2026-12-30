@@ -33,6 +33,8 @@ type applier struct {
 	done []difference
 	// gone are the daemons that apply removed and has not made again.
 	gone []string
+	// under says that the realm of the text is under sandbox: see realmText.
+	under bool
 }
 
 // report writes on standard error what concerns the thing of d.
@@ -269,7 +271,7 @@ func (a *applier) changeRealm(name string, r statedRealm, live members, held rea
 		if ok, err := a.call(d, realmService, "Show", map[string]string{"realm": name}, &now); !ok {
 			return false, false, err
 		}
-		live = stated(&now).members
+		live = stated(&now, a.under).members
 		want = lendable(text, held, live.Bind)
 		in.members = want
 		if found = memberDifferences(want, live); len(found) == 0 {
@@ -581,7 +583,7 @@ func (c *client) applyText(file string, text *realmText, replace bool) error {
 	if missing := c.lacked(held, here, text, live, daemons, replace); len(missing) > 0 {
 		return failf("not_found", "apply changed nothing, because the realm lacks what the text needs: %s", strings.Join(missing, "; "))
 	}
-	a := &applier{c: c, replace: replace, done: []difference{}}
+	a := &applier{c: c, replace: replace, done: []difference{}, under: live.under}
 	if err := a.writeText(held, text, live); err != nil {
 		return err
 	}

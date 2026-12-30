@@ -28,6 +28,15 @@ const realmOptions = `  --env KEY=VALUE                   an environment variabl
                                     realm
   --workdir PATH                    where a task of the realm starts when it
                                     gives no --workdir
+  --sandbox                         each task in the realm and below it runs
+                                    under gVisor's runsc, and does not call the
+                                    host's kernel directly. A file lock then
+                                    does not cross between two tasks, no task
+                                    has a device, and no task sends a
+                                    descriptor over a socket. A change of it
+                                    waits for the tasks, and an exact bind
+                                    without it clears it. A host with no runsc
+                                    refuses it
   --memory SIZE                     a memory limit for all tasks in the realm
                                     together (512M, 2G)
   --processes N                     a limit on processes and threads for all
@@ -233,7 +242,8 @@ The guide to work in a realm: sealab skill
 	realmShowHelp = `Show realms.
 
 It prints each name that the realm holds, its protocol, and where it leads among
-the caller's own names. It also prints the realm's limits, memory, processor
+the caller's own names. It also prints the realm's limits, the line sandbox
+when the realm is under sandbox by itself or by a realm above, memory, processor
 time, the volumes that it owns, its working directory, images, networks,
 devices, volumes and environment, its tethers and the realms below it. It counts
 its own tasks, and lists each daemon and the tasks that have not ended. For a
@@ -491,6 +501,9 @@ Options:
   --local           keep the names of --serve local: one serves ./NAME, and
                     the realm gets no bind of it; a name that the realm still
                     holds with nothing that serves it reaches the task
+  --sandbox         run the task under gVisor's runsc, as each task of a realm
+                    under sandbox runs; not with --device. A host with no runsc
+                    refuses it
   --json            with --detach, print {"id":"..."}; not without it
 ` + helpOption
 
@@ -997,6 +1010,10 @@ The Runner's unit names sealab-tether in the directory through which you ran
 sealab, when the program there is the one beside this binary, and else beside
 this binary. The command refuses a path below /nix/store, which a garbage
 collection removes: add sealab to a Nix profile first.
+
+The Runner's unit names runsc, the runtime of gVisor, when the PATH of this
+command holds one. The command says whether it wrote that option. Without it,
+sealab refuses --sandbox: install runsc, and run this command again.
 
 The command writes sealab-runner.container, sealab-linker.container and
 sealab-telemetry.container in the directory of Quadlet,

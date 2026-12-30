@@ -22,7 +22,7 @@ func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []st
 		return nil, nil, nil, nil, err
 	}
 	bind, unserved := inwardNames(&own)
-	t := &realmText{Protocol: linker.RealmProtocol, Volumes: slices.Sorted(slices.Values(own.Owned)), Bind: bind, Realms: map[string]statedRealm{}}
+	t := &realmText{Protocol: linker.RealmProtocol, Volumes: slices.Sorted(slices.Values(own.Owned)), Bind: bind, Realms: map[string]statedRealm{}, under: own.Sandbox}
 	var list struct {
 		Realms []realmEntry `json:"realms"`
 	}
@@ -38,7 +38,7 @@ func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []st
 		if _, err := c.call(realmService, "Show", map[string]string{"realm": e.Name}, &out); err != nil {
 			return nil, nil, nil, nil, err
 		}
-		t.Realms[e.Name] = stated(&out)
+		t.Realms[e.Name] = stated(&out, t.under)
 		daemons[e.Name] = map[string]daemonOut{}
 		for _, d := range out.Daemons {
 			daemons[e.Name][d.Name] = d
@@ -71,12 +71,13 @@ func inwardNames(own *realmOut) (map[string]string, []string) {
 }
 
 // stated writes the answer of Show about a realm directly below the caller's
-// as the members of a text.
-func stated(r *realmOut) statedRealm {
+// as the members of a text. under says that the caller's realm is under
+// sandbox: Show then says sandbox of each realm below, and the text none.
+func stated(r *realmOut, under bool) statedRealm {
 	out := statedRealm{
 		members: members{
 			Bind: map[string]string{}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{}, Tethers: map[string]string{},
-			Env: r.Env, Workdir: r.Workdir, MemoryMax: r.MemoryMax, ProcessesMax: r.ProcessesMax, CPUMax: r.CPUMax, LiveMax: r.LiveMax,
+			Env: r.Env, Workdir: r.Workdir, MemoryMax: r.MemoryMax, ProcessesMax: r.ProcessesMax, CPUMax: r.CPUMax, LiveMax: r.LiveMax, Sandbox: r.Sandbox && !under,
 		},
 		Daemons: map[string]daemonMembers{},
 	}

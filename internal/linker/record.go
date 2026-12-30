@@ -169,6 +169,12 @@ type record struct {
 	// same in form. The Linker reads it at each start (checkLiveLocked). The
 	// Runner does not get it.
 	LiveMax uint64 `json:"live_max,omitempty"`
+	// Sandbox is a realm's own member sandbox, as its maker gave it at New and
+	// at each Bind. Each reader asks underSandbox, which reads the realms
+	// above too. A task has none: it runs as its start said. A record of an
+	// earlier Linker has none, and an earlier Linker drops it when it writes
+	// the record.
+	Sandbox bool `json:"sandbox,omitempty"`
 	// Owned are the names of the volumes that a realm owns, sorted. The
 	// Runner holds the volumes, and a restore asks it nothing of them. A
 	// change puts a new slice in place, under Linker.mu, after the record

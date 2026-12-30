@@ -32,6 +32,12 @@ type realmText struct {
 	// Bind are the realm's inward names, each with its path.
 	Bind   map[string]string      `json:"bind,omitempty"`
 	Realms map[string]statedRealm `json:"realms,omitempty"`
+
+	// under says that the realm of a text that liveInside read is under
+	// sandbox. Each realm below it is then under sandbox, whatever its own
+	// member says, so no text states the member there: stated leaves it out,
+	// and settle takes it out of a text that is compared with this one.
+	under bool
 }
 
 // statedRealm is a realm directly below the realm of a text.
