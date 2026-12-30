@@ -76,6 +76,7 @@ type realmOut struct {
 	CPUMax       uint64            `json:"cpu_max,omitempty"`
 	LiveMax      uint64            `json:"live_max,omitempty"`
 	Sandbox      bool              `json:"sandbox,omitempty"`
+	SandboxGiven bool              `json:"sandbox_given,omitempty"`
 	Daemons      []daemonOut       `json:"daemons,omitempty"`
 	Tasks        []taskOut         `json:"tasks,omitempty"`
 	Realms       []realmEntry      `json:"realms,omitempty"`

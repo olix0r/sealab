@@ -210,6 +210,7 @@ type realmOutput struct {
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"The realm's bound on CPU in thousandths of one core, as its maker gave it. Absent when it has none of its own. In an answer about the caller's realm: the bound that binds the caller."`
 	LiveMax      uint64            `json:"live_max,omitempty" jsonschema:"The realm's bound on live realms and tasks, as its maker gave it. Absent when it has none of its own. In an answer about the caller's realm: the bound that binds the caller."`
 	Sandbox      bool              `json:"sandbox,omitempty" jsonschema:"true when the realm is under sandbox, by its own member or by that of a realm above: each task in it runs under gVisor's runsc. Absent otherwise."`
+	SandboxGiven bool              `json:"sandbox_given,omitempty" jsonschema:"Of a realm directly below the caller's, true when the realm has the member sandbox of its own: what its maker gave. Absent otherwise."`
 	Daemons      []daemonOutput    `json:"daemons,omitempty" jsonschema:"The daemons in the realm, in the form of /sys/task/ListDaemons. The tasks that they started are in tasks, each below its daemon. A daemon in a realm below is not here. Absent when it has none, and in an answer about the caller's realm."`
 	Tasks        []taskOutput      `json:"tasks,omitempty" jsonschema:"The tasks in the realm, that run and that ended, as a tree in the form of /sys/task/List. A task in a realm below is not here. Absent when it has none, and in an answer about the caller's realm. Absent from an answer of New or Bind that cannot read the tasks."`
 	Realms       []realmEntry      `json:"realms,omitempty" jsonschema:"The realms below the realm, at any depth, sorted by name, in the form of List. Absent when there are none, and in an answer about the caller's realm."`
@@ -1026,6 +1027,7 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 // setGiven sets the member given of each entry of out from r, the record of
 // the realm that out is about.
 func setGiven(out *realmOutput, r record) {
+	out.SandboxGiven = r.Sandbox
 	// The record binds no served name and no inward name in Services.
 	for i, e := range out.Services {
 		out.Services[i].Given = written(r.Services[strings.TrimPrefix(e.Name, "/")])

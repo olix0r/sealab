@@ -115,28 +115,50 @@ func TestApplyStatesSandboxAsAMember(t *testing.T) {
 	}
 }
 
-// In a realm that is under sandbox, each realm below is under it, whatever
-// the text says: --print writes no member for them, a text without the member
-// has no difference, and apply changes nothing for it.
-func TestApplyInARealmUnderSandboxStatesNoMemberBelow(t *testing.T) {
+// In a realm that is under sandbox, apply compares the member of a text with
+// the own member of a realm below, not with what the realm is under: --check
+// reports a difference in sandbox alone, a Bind removes it, and --print writes
+// the own member. The nearest test, TestApplyStatesSandboxAsAMember, has no
+// realm above that is under sandbox.
+func TestApplyInARealmUnderSandboxComparesTheOwnMember(t *testing.T) {
 	t.Parallel()
 	h, id := emptyBlog(t)
 	w := front(t, h, id, "")
-	text := `{` + protocolOf + `,"realms":{"search":{}}}`
-	w.wantApply(t, "the first apply", text, 0, "realm search: made\n")
+	text := func(members string) string {
+		return `{` + protocolOf + `,"realms":{"search":{` + members + `}}}`
+	}
+	w.wantApply(t, "the first apply", text(``), 0, "realm search: made\n")
 	h.must(t, "task", "stop", id)
 	h.must(t, "realm", "bind", "blog", "--sandbox")
 	id = h.task(t, "blog")
-	wantLines(t, "realm show", h.must(t, "realm", "show", "blog/search"), `sandbox the tasks run under gVisor's runsc`)
+	w = front(t, h, id, "")
 	socket := readOnly(t, h, id, nil)
-	if code, out, errb := applyAt(socket, "", "--print"); code != 0 || strings.Contains(out, "sandbox") {
-		t.Errorf("--print: exit %d, stderr %q, stdout %s", code, errb, out)
-	}
-	for _, text := range []string{text, `{` + protocolOf + `,"realms":{"search":{"sandbox":true}}}`} {
-		if code, out, errb := applyAt(socket, text, "--check", "-"); code != 0 || out != "" {
-			t.Errorf("--check of %s: exit %d, stderr %q, stdout %q", text, code, errb, out)
+	check := func(members, want string) {
+		t.Helper()
+		status := differsStatus
+		if want == "" {
+			status = 0
+		}
+		if code, out, errb := applyAt(socket, text(members), "--check", "-"); code != status || out != want {
+			t.Errorf("--check of {%s}: exit %d, stderr %q, stdout %q, want %q", members, code, errb, out, want)
 		}
 	}
+	printed := func(want bool) {
+		t.Helper()
+		if code, out, errb := applyAt(socket, "", "--print"); code != 0 || strings.Contains(out, `"sandbox": true`) != want {
+			t.Errorf("--print: exit %d, stderr %q, stdout %s, want the member: %t", code, errb, out, want)
+		}
+	}
+	check(``, "")
+	printed(false)
+	check(`"sandbox":true`, "sandbox search: missing: text true, realm -\n")
+	w.wantApply(t, "a text with the member", text(`"sandbox":true`), 0, "realm search: changed\n")
+	check(`"sandbox":true`, "")
+	printed(true)
+	check(``, "sandbox search: not stated: text -, realm true\n")
+	w.wantApply(t, "a text without the member", text(``), 0, "realm search: changed\n")
+	check(``, "")
+	printed(false)
 }
 
 // The topic task of the guide names what differs for a task under sandbox,

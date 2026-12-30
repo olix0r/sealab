@@ -33,8 +33,6 @@ type applier struct {
 	done []difference
 	// gone are the daemons that apply removed and has not made again.
 	gone []string
-	// under says that the realm of the text is under sandbox: see realmText.
-	under bool
 }
 
 // report writes on standard error what concerns the thing of d.
@@ -185,7 +183,7 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 			continue
 		}
 		now, exists := live.Realms[realm]
-		bind := exists && len(memberDifferences(lendable(r.members, held, now.Bind), now.members, live.under)) > 0
+		bind := exists && len(memberDifferences(lendable(r.members, held, now.Bind), now.members)) > 0
 		for _, name := range sortedNames(r.Daemons) {
 			l, ok := now.Daemons[name]
 			var to string
@@ -235,8 +233,8 @@ func waits(text map[string]string, held reach, live map[string]string) (string, 
 
 // memberDifferences returns the differences of the members of a stated realm,
 // and of no daemon.
-func memberDifferences(t, l members, under bool) []difference {
-	return realmDifferences(statedRealm{members: t}, statedRealm{members: l}, under)
+func memberDifferences(t, l members) []difference {
+	return realmDifferences(statedRealm{members: t}, statedRealm{members: l})
 }
 
 // goes reports whether the realm has a member that the text omits.
@@ -258,7 +256,7 @@ type bindBody struct {
 func (a *applier) changeRealm(name string, r statedRealm, live members, held reach) (ok, took bool, err error) {
 	text := r.members
 	want := lendable(text, held, live.Bind)
-	found := memberDifferences(want, live, a.under)
+	found := memberDifferences(want, live)
 	if len(found) == 0 {
 		return true, false, nil
 	}
@@ -271,10 +269,10 @@ func (a *applier) changeRealm(name string, r statedRealm, live members, held rea
 		if ok, err := a.call(d, realmService, "Show", map[string]string{"realm": name}, &now); !ok {
 			return false, false, err
 		}
-		live = stated(&now, a.under).members
+		live = stated(&now).members
 		want = lendable(text, held, live.Bind)
 		in.members = want
-		if found = memberDifferences(want, live, a.under); len(found) == 0 {
+		if found = memberDifferences(want, live); len(found) == 0 {
 			return true, false, nil
 		}
 		if in.Exact = goes(found); in.Exact {
@@ -583,7 +581,7 @@ func (c *client) applyText(file string, text *realmText, replace bool) error {
 	if missing := c.lacked(held, here, text, live, daemons, replace); len(missing) > 0 {
 		return failf("not_found", "apply changed nothing, because the realm lacks what the text needs: %s", strings.Join(missing, "; "))
 	}
-	a := &applier{c: c, replace: replace, done: []difference{}, under: live.under}
+	a := &applier{c: c, replace: replace, done: []difference{}}
 	if err := a.writeText(held, text, live); err != nil {
 		return err
 	}

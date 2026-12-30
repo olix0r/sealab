@@ -36,7 +36,7 @@ func eachMember[T any](t *testing.T, f func(t *testing.T, one T)) {
 
 func TestEveryMemberOfARealmMakesADifference(t *testing.T) {
 	eachMember(t, func(t *testing.T, m members) {
-		if len(realmDifferences(statedRealm{members: m}, statedRealm{}, false)) == 0 {
+		if len(realmDifferences(statedRealm{members: m}, statedRealm{})) == 0 {
 			t.Errorf("realmDifferences finds none for %+v", m)
 		}
 	})

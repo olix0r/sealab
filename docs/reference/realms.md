@@ -794,7 +794,9 @@ A daemon takes no `--sandbox`: its tasks follow its realm.
 `realm bind --sandbox` puts a realm under `sandbox`, and `realm bind --exact` without `--sandbox` takes the realm's own member away.
 A change of it is refused while a task runs or starts in the realm or below it.
 A text of `realm apply` has the member `sandbox`, and `--print` writes it.
-In a realm that is itself under `sandbox`, `--print` writes the member for no realm below, and `--check` reports no difference of it; `apply` gives the member of the text to each realm that it makes or changes.
+The member of a text is the realm's own member, also in a realm that is itself under `sandbox`.
+There `--print` writes it for a realm below that has its own, `--check` reports a difference of it, and `apply` changes a realm that differs in it alone.
+`sealab realm show NAME --json` of a realm directly below your own gives `sandbox_given` when the realm has its own member.
 
 The host needs `runsc` (`docs/reference/install.md`, "The sandbox").
 Without it, `--sandbox` is refused with `unavailable`.

@@ -754,6 +754,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - The realm's record holds the member, and a restore keeps it.
 - `Show` and `List` of `/sys/realm`, and the member `realm` of `/sys/service/List`, give `sandbox`, which is `true` for a realm that is under `sandbox` by its own member or by that of a realm above, and absent for each other.
   It is not what the maker gave: a realm below a realm under `sandbox` has it with no member of its own.
+  `sandbox_given` says the member of a realm directly below the caller's ("What the maker gave").
 - On a host whose Runner has no path of `runsc`, `New` and `Bind` with `sandbox` true get `unavailable`, and so do `Run` and `Spawn` with it, and each `Run` and `Spawn` in a realm under `sandbox`.
   The message says that the host has no `runsc`, and names `docs/reference/install.md`, "The sandbox".
   A Runner that does not answer counts as one with no path.
@@ -833,7 +834,10 @@ These have no `given`:
 - each entry of a realm more than one level below the caller's realm: what its maker gave can say what no other member of `Show` or `List` says to this caller, because two words of the realm between can lead to one source, and `mode` is the mode in effect.
   A task of the realm between reads them in its own `Show`.
 
-`List` and `/sys/service/List` give no `given`.
+`Show` of such a realm also gives `sandbox_given`, which is `true` when the realm has the member `sandbox` of its own, and absent otherwise.
+`sandbox` of the same answer is `true` also for a realm that a realm above puts under `sandbox` ("A realm under `sandbox`").
+
+`List` and `/sys/service/List` give no `given` and no `sandbox_given`.
 `given` grants nothing.
 
 ## A change of a realm

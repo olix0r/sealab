@@ -18,6 +18,7 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 The tasks of a realm with `--sandbox`, and of each realm below it, run under gVisor's `runsc`, so they do not call the host's kernel directly.
 `sealab task run --sandbox` runs one task in this way in a realm that is not under `sandbox`.
 `sealab realm apply` takes the member `sandbox`, and `sealab realm show` says that a realm is under `sandbox`.
+`sealab realm show NAME --json` of a realm directly below your own gives `sandbox_given` when the realm has the member of its own.
 The way a task runs without `sandbox` does not change.
 Under `sandbox`, a file lock does not cross between two tasks, `/dev/kvm` does not open, a start that names a device is refused, a task cannot send a descriptor over a socket, and a task with a tether uses the network stack of the host's kernel.
 On a host with no `runsc`, sealab refuses `sandbox` with `unavailable`.

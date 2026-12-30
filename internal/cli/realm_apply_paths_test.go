@@ -24,7 +24,7 @@ func bindsIn(t *testing.T, h *testHost, id, realm string) map[string]string {
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatal(err)
 	}
-	return stated(&r, false).Bind
+	return stated(&r).Bind
 }
 
 // A path of the system's in a text is sent and compared as the text gives it,

@@ -321,3 +321,30 @@ func TestADaemonWithADeviceUnderSandboxWaitsAfterEachStart(t *testing.T) {
 		t.Errorf("the Runner got the starts under sandbox %+v, want one with the device", starts)
 	}
 }
+
+// Show of a realm directly below the caller's gives sandbox_given for the
+// realm's own member alone, and Show of a realm further below gives none. The
+// nearest test, TestShowGivesNoGivenForARealmTwoLevelsDown, reads no member.
+func TestShowGivesSandboxGivenForTheOwnMemberOfARealmDirectlyBelow(t *testing.T) {
+	f := sandboxFixture(t, true)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"s","sandbox":true,"bind":`+spawning+`}`)
+	newNamed(t, root, `{"name":"s/own","sandbox":true}`)
+	newNamed(t, root, `{"name":"s/plain"}`)
+	task := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"s","image":"img"}`)))
+	for _, c := range []struct {
+		from  caller
+		realm string
+		want  bool
+	}{
+		{root, "s", true},
+		{root, "s/own", false},
+		{task, "own", true},
+		{task, "plain", false},
+	} {
+		got := callOK(t, c.from, realmSvc+"/Show", `{"realm":"`+c.realm+`"}`)
+		if own, _ := got["sandbox_given"].(bool); own != c.want || got["sandbox"] != true {
+			t.Errorf("Show of %s: sandbox %v, sandbox_given %v, want %t", c.realm, got["sandbox"], got["sandbox_given"], c.want)
+		}
+	}
+}
