@@ -1,57 +1,62 @@
 # The git service
 
-The git service is bound to one remote, such as the remote of sealab's own repository.
-It runs as a daemon in a realm of its own below `svc` (see "Setup").
-A task has no key, and no network by default, so a realm reaches the remote through the service, under the name `git`.
+The git service is bound to one remote, such as the remote for sealab's own repository.
+It runs as a daemon in its own realm below `svc` (see "Setup").
+A task has no key and has no network by default, so a realm reaches the remote through the service under the name `git`.
 The program is `sealab-svc-git`, the entry point of the image `localhost/sealab-svc-git:dev`.
-It keeps a bare copy of the remote in its directory on the disk, and runs real git for each call.
-Its description states the protocol `sealab.olix0r.net/git/v1`, the constant `gitservice.Protocol` in `internal/gitservice`, and it has three endpoints:
+The service keeps a bare copy of the remote in its directory on disk and runs real git for each call.
+Its description states the protocol `sealab.olix0r.net/git/v1` (the constant `gitservice.Protocol` in `internal/gitservice`), and the service has three endpoints:
 
-- `Refs` fetches from the remote into the copy, and answers the remote's branches, its tags and the branch of its `HEAD`.
-  It lists the remote with `git ls-remote --symref`, and fetches only when the copy lacks an id of the list.
-  A remote whose ids are not of SHA-1 is an error of `Refs` that says so.
-- `Fetch` answers a git bundle of the objects that the caller asks for, less what the commits that the caller holds reach, as a stream of any length.
-  The body is text: a line `want ID REF` for each object, where `REF` is the name of a branch or a tag, and a line `have ID` for each commit that the caller holds.
-- `Push` takes a line `OLD NEW REF` for each ref, a blank line, and a git bundle of what the remote lacks.
-  `OLD` is the id that the caller expects at the remote, and 40 zeros for a ref that must not exist.
-  The service refuses the whole push when one ref is outside its configuration, and the message names the ref and the patterns.
-  It refuses it too when the body passes its bound, when a `NEW` is no head of the bundle, when the copy lacks a prerequisite of the bundle, when `git index-pack --strict` refuses the bundle's pack, and when bytes follow the pack.
-  Else it pushes each ref to the remote with a lease on `OLD`: a ref lands only when the remote holds `OLD`, and then it may move in any way.
-  The answer says for each ref that it landed, or why it did not.
+- `Refs` fetches from the remote into the copy and returns the remote's branches, its tags, and its `HEAD` branch.
+  It lists the remote with `git ls-remote --symref` and fetches only when the copy is missing an ID from that list.
+  If the remote does not use SHA-1 IDs, `Refs` returns an error saying so.
+- `Fetch` returns a stream of any length containing a git bundle of the objects that the caller requests, excluding objects reachable from commits that the caller has.
+  The request body is text: a `want ID REF` line for each object (where `REF` is a branch or tag name) and a `have ID` line for each commit that the caller has.
+- `Push` takes an `OLD NEW REF` line for each ref, a blank line, and a git bundle of what the remote lacks.
+  `OLD` is the ID that the caller expects at the remote, or 40 zeros for a ref that must not exist.
+  The service refuses the entire push if any ref is outside its configuration, and the error message names the ref and the patterns.
+  The service also refuses the entire push if the body exceeds its limit, if a `NEW` ID is not a head of the bundle, if the copy lacks a bundle prerequisite, if `git index-pack --strict` refuses the bundle's pack, or if bytes follow the pack.
+  Otherwise, the service pushes each ref to the remote with a lease on `OLD`: a ref lands only when the remote has `OLD`, and then it can move in any way.
+  The response reports for each ref whether it landed or why it did not.
 
-A bundle is git's bundle of version 2, as `gitformat-bundle(5)` defines it.
-The service and the helper write each bundle themselves: their own code writes the header, and `git pack-objects` the pack, because `git bundle create` refuses a head that is an id and not a ref, and refuses a bundle that holds no object.
-A push that moves a ref back to a commit that the remote holds sends such a bundle.
-Each `have` that is a commit of the sender is a prerequisite of the bundle, and `git bundle unbundle` refuses a bundle whose prerequisites the receiver lacks, and a bundle that is cut short.
-An object id is of SHA-1, 40 hexadecimal digits in lower case: the hash of the copy and of a bundle of version 2.
-The service and the helper refuse a longer id.
+A bundle uses git's version 2 bundle format, as defined in `gitformat-bundle(5)`.
+The service and the helper build each bundle themselves: their own code writes the header, and `git pack-objects` writes the pack.
+They do not use `git bundle create` because it refuses a head given as an ID rather than a ref and refuses a bundle with no objects.
+A push that moves a ref back to a commit that the remote has sends a bundle with no objects.
+Each `have` that is a commit the sender has becomes a prerequisite of the bundle.
+`git bundle unbundle` refuses a truncated bundle and any bundle whose prerequisites the receiver lacks.
+An object ID is a SHA-1 hash of 40 lowercase hexadecimal digits, which is the hash used by the copy and by version 2 bundles.
+The service and the helper refuse longer IDs.
 
-The service takes the pack of a push into a quarantine, as `git receive-pack` takes a push (see `git-receive-pack(1)`, "Quarantine environment").
-The quarantine is a directory `quarantine-*` in the copy's `objects`.
-git writes the pack there by `GIT_OBJECT_DIRECTORY`, and reads the copy's objects by `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
-`git index-pack --fix-thin --strict` takes the pack, and refuses an object that `git fsck` refuses and an object that names one that neither the pack nor the copy holds.
-The push to the remote reads the quarantine and the copy.
-It sends the refs that the call names and nothing else: `git push --no-follow-tags`, whatever the copy's settings say.
-The rest of the body goes to a file in the quarantine before `git index-pack` reads it, because from a regular file `git index-pack` refuses bytes after the pack, and from a pipe it does not look past the pack's end.
-The quarantine goes when the call ends, whether a ref landed or not, and the service removes any that is left at its start.
-A removal that fails at the end of a call is a line of the record (see "The record"), and one that fails at the start stops the service.
-Nothing of a push enters the copy: the next `Refs` fetches from the remote what landed.
+The service receives the pack of a push into a quarantine directory, as `git receive-pack` does (see `git-receive-pack(1)`, "Quarantine environment").
+The quarantine is a `quarantine-*` directory inside the copy's `objects` directory.
+git writes the pack there using `GIT_OBJECT_DIRECTORY` and reads the copy's objects using `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
+`git index-pack --fix-thin --strict` processes the pack, refusing any object that `git fsck` refuses and any object that references an object neither the pack nor the copy contains.
+The push to the remote reads from both the quarantine and the copy.
+It runs `git push --no-follow-tags` to send only the refs named by the call, regardless of the copy's settings.
+The service writes the rest of the body to a file in the quarantine before `git index-pack` reads it.
+This is because, when reading from a regular file, `git index-pack` refuses bytes after the pack; when reading from a pipe, it does not look past the end of the pack.
+The service deletes the quarantine when the call ends, whether or not any ref landed, and removes any leftover quarantine directories when it starts.
+If removing a quarantine fails at the end of a call, the service writes a line to the record (see "The record"); if removing one fails at startup, the service stops.
+Nothing from a push enters the copy; the next `Refs` call fetches what landed from the remote.
 
-Two calls at once keep the copy whole.
-The service fetches into the copy under one lock; a push writes its pack in its own quarantine; and it pushes to the remote by its URL, which writes no ref of the copy.
+Concurrent calls keep the copy intact.
+The service fetches into the copy under a single lock; each push writes its pack into its own quarantine and pushes to the remote by its URL, which does not write any ref in the copy.
 
 ## The helper
 
-git runs the program `git-remote-NAME` for a remote whose URL is `NAME::REST`.
-The binary `sealab` is that program under the name `git-remote-sealab`, a link beside `sealab` in the base image and in the images built on it.
-For the URL `sealab::git`, it calls the realm's name `git` on the realm socket that the command line finds (see `docs/reference/command-line.md`, "What a command prints"): `list` by `Refs`, `fetch` by `Fetch` and `git bundle unbundle /dev/stdin`, because git 2.39 reads no bundle from `-`, and `push` by a bundle of what the remote lacks and `Push`.
-For the URL `sealab::git/NAME`, it calls the path `/git/NAME` of the realm, and a `/` first, as in `sealab::/git/NAME`, changes nothing.
-It checks the whole answer of `Refs` before it prints its first line to git: each id is one of SHA-1, each name is of a branch or a tag that `git check-ref-format` takes, no name comes twice, and `HEAD` names a branch of the list.
-After a fetch, it checks that the repository holds each object that git asked for and all that the object reaches, as git checks a fetch: `git rev-list --objects --stdin --not --all --quiet`.
-The old value of a ref is the lease that git gives, as jj gives with each push, or else the value of the last `list`.
-git itself refuses a push that is no fast forward without `+`, and a lease that differs from the list, before it calls the helper; the service's own lease stops a ref that moved at the remote since the list.
-In this example, `/vol/src/sealab` is a directory in a writable volume of the task, and `dev/` is a prefix of refs that the service allows (see "Setup"): the caller puts in its own.
-A task of the image for the work, in a realm that holds `git`:
+git runs the program `git-remote-NAME` for a remote with the URL `NAME::REST`.
+The `sealab` binary provides that program under the name `git-remote-sealab`, a link beside `sealab` in the base image and in images built on it.
+For the URL `sealab::git`, the helper calls the realm's name `git` on the realm socket that the command line finds (see `docs/reference/command-line.md`, "What a command prints").
+It handles `list` with `Refs`, `fetch` with `Fetch` and `git bundle unbundle /dev/stdin` (because git 2.39 does not read a bundle from `-`), and `push` with a bundle of what the remote lacks and `Push`.
+For the URL `sealab::git/NAME`, the helper calls the path `/git/NAME` in the realm; a leading `/`, as in `sealab::/git/NAME`, changes nothing.
+The helper checks the entire `Refs` response before printing its first line to git: every ID must be a SHA-1 hash, every ref name must be a branch or tag that `git check-ref-format` accepts, no ref name may appear twice, and `HEAD` must name a branch in the list.
+After a fetch, the helper runs `git rev-list --objects --stdin --not --all --quiet` to verify that the repository contains every object git requested and every object reachable from them, matching how git checks a fetch.
+The old value of a ref is the lease that git provides (as jj provides with each push), or the value from the last `list` if git does not provide a lease.
+Before calling the helper, git itself refuses a non-fast-forward push without `+` and refuses a lease that differs from the list.
+The service's own lease stops a ref that moved at the remote since the list.
+In this example, `/vol/src/sealab` is a directory in one of the task's writable volumes, and `dev/` is a ref prefix that the service allows (see "Setup"); the caller supplies its own values.
+From a task running the work image in a realm that has `git`:
 
 ```
 git clone sealab::git /vol/src/sealab
@@ -62,19 +67,20 @@ jj git fetch
 jj git push --bookmark dev/change
 ```
 
-jj runs git for a fetch and a push, and so reaches the remote through the helper, also from a workspace that `jj workspace add` made.
-A task of a realm that holds no name `git` gets `this realm holds no name git, which the remote sealab::git calls`, and the line says what the maker binds.
+jj runs git to fetch and push, so it reaches the remote through the helper, including from a workspace that `jj workspace add` created.
+A task in a realm that does not have the name `git` receives `this realm holds no name git, which the remote sealab::git calls`, and the line says what the maker binds.
 
 ## Setup
 
-In the examples, `src@localhost:sealab.git` is a remote on the host itself, `sealab` the name of its daemon and of the daemon's realm, `src` a volume that the host offers, `top` a realm, and `dev/` a prefix of refs: the operator replaces each by its own.
-`bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
-The setup needs the image `localhost/sealab-svc-git:dev`, which `docs/reference/install.md`, "The other services", builds.
+In these examples, `src@localhost:sealab.git` is a remote on the host itself, `sealab` is the name of the daemon and its realm, `src` is a volume that the host offers, `top` is a realm, and `dev/` is a ref prefix.
+Replace each with your own values.
+`bin/sealab` is the binary built in `docs/reference/install.md`, "Install".
+This setup requires the image `localhost/sealab-svc-git:dev`, built in `docs/reference/install.md`, "The other services".
 
 The daemon `sealab`, in the realm `svc/git/sealab`, serves the name `git`.
-The root has that name at the path `/git/sealab`, and a realm takes it as `/git`, which the helper calls for `sealab::git`.
-First place the key and the remote's host key in `~/.config/sealab/secrets/git-sealab` (see "The key of SSH").
-Then, on the host:
+The root has that name at the path `/git/sealab`, and a realm receives it as `/git`, which the helper calls for `sealab::git`.
+First, place the key and the remote's host key in `~/.config/sealab/secrets/git-sealab` (see "The key of SSH").
+Then run these commands on the host:
 
 ```
 mkdir -p -m 0700 ~/.local/state/sealab/git-sealab
@@ -94,57 +100,57 @@ bin/sealab realm new top --bind /git=/git/sealab --volume src:src --workdir /vol
   --image work
 ```
 
-- When the realm `svc` or `svc/git` is there, give it the word and the tether with `realm bind` in place of `realm new`, such as `bin/sealab realm bind svc --image git --tether /net/git`.
-- The realm `svc/git` owns the two volumes and lends them to `svc/git/sealab`, because no task of a realm has a volume that the realm owns.
-- The realm `svc/git/sealab` holds the key, so give it no other name and no other task.
-- The tether reaches port 22 of the host and nothing else.
-  The task finds the host under `host.sealab.internal`, so `--address` gives SSH that name, and the remote stays as it is written.
-- For a remote on another host, give the tether that host, as `out tcp to example.org:22`, and give no `--address`.
-- A host that makes no tether gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
-- A second remote has its own realm below `svc/git`, its own directories, and volumes of other names.
-- An install with Nix states the service with the fragment `git` (`docs/reference/install.md`, "A fragment"), which puts the daemon in the realm `svc/git` and gives the root the path `/git`.
-  Do not add this setup beside that fragment: the root cannot hold both `/git` and `/git/sealab`, and a second remote is a second use of the fragment.
+- If the realm `svc` or `svc/git` already exists, use `realm bind` instead of `realm new` to give it the word and the tether, such as `bin/sealab realm bind svc --image git --tether /net/git`.
+- The realm `svc/git` owns the two volumes and lends them to `svc/git/sealab`, because tasks in a realm do not receive volumes that the realm owns.
+- The realm `svc/git/sealab` has the key, so do not give it any other name or run any other task in it.
+- The tether reaches only port 22 on the host.
+  The task finds the host at `host.sealab.internal`, so `--address` passes that name to SSH while the remote stays as written.
+- For a remote on another host, point the tether at that host, such as `out tcp to example.org:22`, and omit `--address`.
+- On a host that does not create tethers, give the realm a network instead of a tether (`docs/reference/realms.md`, "Networks of the host").
+- A second remote has its own realm below `svc/git`, its own directories, and volumes with different names.
+- A Nix installation configures the service with the `git` fragment (`docs/reference/install.md`, "A fragment"), which places the daemon in the realm `svc/git` and gives the root the path `/git`.
+  Do not use this setup alongside that fragment: the root cannot have both `/git` and `/git/sealab`, and a second remote is a second use of the fragment.
 
 ### The volumes and the flags
 
-The program's flags follow `--` of `daemon new`.
-The daemon's task serves the name of `--serve`, and `--name` states the same name.
-The program needs `--name`, `--state` and `--remote`.
+The program's flags follow `--` in `daemon new`.
+The daemon's task serves the name given to `--serve`, and `--name` specifies the same name.
+The program requires `--name`, `--state`, and `--remote`.
 
-- `--state` gives the service its directory, here the volume `state`, which holds the copy, `copy.git`.
-  The copy is a cache: a service whose directory is empty fetches the remote's history at the first `Refs`.
-  The service makes the copy only where `copy.git` is absent or empty, of SHA-1, and records the remote in the copy's setting `sealab.remote`.
-  At its start it refuses any other `copy.git`: a copy of another remote, one that names no remote, a repository that is not bare or is of another hash, and a directory that is no repository.
-  The message names the directory; the operator moves it away or removes it, and the service makes a new copy at its next start.
-  Two services do not share a state.
-- `--remote URL` names the remote, as git takes it, such as `src@localhost:sealab.git`.
-- `--key` names the key of SSH, here in the volume `key`, which also holds the remote's host key (see "The key of SSH").
-  A remote that needs no key needs no volume `key` and no `--key`.
-  For a remote that is a bare repository at a path of the host, make a volume of that directory too, lend it to the daemon's realm, and give its path in the task, `/vol/NAME`, as `--remote`.
-- `--address ADDRESS` is the DNS name or the IP address that SSH dials in the place of the host of `--remote`, for a task that reaches that host under another name.
-  The port is that of the remote, and `known_hosts` holds the host key under the host of the remote.
-  The service refuses it at its start without `--key`, with a remote that is not over SSH, and when the address or the remote's host is no DNS name and no IP address.
-- `--allow PATTERN` may repeat.
-  A pattern is a ref's full name, such as `refs/heads/main`, or a name with one `*`, which matches any run of characters, `/` among them, as in the pattern of a refspec of git.
+- `--state` specifies the service's directory (here, the volume `state`), which contains the copy `copy.git`.
+  The copy is a cache: if the directory is empty, the service fetches the remote's history on the first `Refs` call.
+  The service creates the copy as a SHA-1 repository only when `copy.git` is absent or empty, and records the remote in the copy's `sealab.remote` setting.
+  At startup, the service refuses any other `copy.git`: a copy for another remote, a copy that does not name a remote, a repository that is not bare or uses another hash, or a directory that is not a repository.
+  The error message names the directory; move or remove the directory, and the service creates a new copy the next time it starts.
+  Two services do not share a state directory.
+- `--remote URL` specifies the remote in the format git accepts, such as `src@localhost:sealab.git`.
+- `--key` specifies the SSH key, stored here in the volume `key`, which also contains the remote's host key (see "The key of SSH").
+  A remote that does not need a key does not need the `key` volume or `--key`.
+  For a remote that is a bare repository at a host path, create a volume for that directory as well, lend it to the daemon's realm, and pass its path in the task (`/vol/NAME`) to `--remote`.
+- `--address ADDRESS` specifies the DNS name or IP address that SSH connects to instead of the host in `--remote`, for a task that reaches that host under another name.
+  SSH uses the remote's port, and `known_hosts` stores the host key under the remote's host.
+  The service refuses this flag at startup if `--key` is not set, if the remote does not use SSH, or if either the address or the remote's host is neither a DNS name nor an IP address.
+- `--allow PATTERN` can be repeated.
+  A pattern is a full ref name, such as `refs/heads/main`, or a name with a single `*` that matches any sequence of characters (including `/`), as in a git refspec pattern.
   Each pattern starts with `refs/`.
-  Without a pattern, the service pushes no ref.
-  To let it drive `main` of a repository, give `--allow refs/heads/main`.
-- `--max-push BYTES` is the most bytes of a push that the service reads, 67108864 (64 MiB) by default.
-  A push of more is refused, and the message names the bound.
-- `--timeout DURATION` ends a call, also one whose body still moves, 10m by default.
-  A push that ended so may have landed, and the next `Refs` says whether it did.
-- `--max-calls N` is the most calls that run at once, 8 by default.
-  One more answers `unavailable`, before the service reads its body.
-- The daemon holds the configuration.
-  No call and no task of a realm that takes the service changes it, and every realm that holds the service may push the same refs.
-  To change a flag, remove the daemon with `bin/sealab daemon remove --realm svc/git/sealab sealab`, and make it again.
+  Without any pattern, the service does not push any refs.
+  To let the service update `main` in a repository, pass `--allow refs/heads/main`.
+- `--max-push BYTES` sets the maximum number of bytes the service reads for a push, with a default of 67108864 (64 MiB).
+  The service refuses any larger push, and the error message names the limit.
+- `--timeout DURATION` ends a call after the given duration, even while its body is still transferring, with a default of 10m.
+  A push that ends this way may have landed, and the next `Refs` call shows whether it did.
+- `--max-calls N` sets the maximum number of concurrent calls, with a default of 8.
+  Any additional call returns `unavailable` before the service reads its body.
+- The daemon stores the configuration.
+  No call or task in a realm using the service can change it, and every realm that has the service can push the same refs.
+  To change a flag, remove the daemon with `bin/sealab daemon remove --realm svc/git/sealab sealab` and create it again.
 
 ## The key of SSH
 
-The key is a private key of SSH that the remote accepts, in the file `key` of the secret's directory, of mode 0600 or 0400.
-The remote's host key is in the file `known_hosts` of the same directory, in the form of SSH's own `known_hosts`.
-The service refuses to start without both, and with a key of another mode.
-A private key of SSH has several lines, and the command that places the key of a model reads one, so the operator places both files with a copy:
+The key is an SSH private key that the remote accepts, stored in the `key` file of the secret directory with mode 0600 or 0400.
+The remote's host key goes in the `known_hosts` file in the same directory, in SSH's `known_hosts` format.
+The service refuses to start if either file is missing or if the key has any other mode.
+An SSH private key has multiple lines, whereas the command that stores a model key reads only one line, so place both files by copying them:
 
 ```
 install -d -m 0700 ~/.config/sealab/secrets/git-sealab
@@ -152,48 +158,49 @@ install -m 0600 DEPLOY_KEY ~/.config/sealab/secrets/git-sealab/key
 ssh-keygen -F localhost > ~/.config/sealab/secrets/git-sealab/known_hosts
 ```
 
-`ssh-keygen -F localhost` copies the lines of `localhost` (for a remote with a port, `ssh-keygen -F '[localhost]:PORT'`) from the operator's own `~/.ssh/known_hosts`, so the host key is one that the operator has already checked.
-git runs SSH with that key and that file alone: `ssh -F /dev/null -i KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=FILE -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30`.
-With `--address`, the command also has `-o HostName=ADDRESS -o HostKeyAlias=NAME`, where `NAME` is the host of the remote, or `[HOST]:PORT` for a port other than 22 (see `ssh_config(5)`).
-SSH reads no config, asks nothing, gives up a connection after 30 seconds, and refuses a host whose key is not in the file.
-The key is never in the environment, the argument list or a unit file, and the service never reads it: SSH does.
+`ssh-keygen -F localhost` copies the lines for `localhost` (or `ssh-keygen -F '[localhost]:PORT'` for a remote with a port) from your `~/.ssh/known_hosts`, so the host key is one you have already checked.
+git runs SSH using only that key and that file: `ssh -F /dev/null -i KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=FILE -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30`.
+With `--address`, the command also includes `-o HostName=ADDRESS -o HostKeyAlias=NAME`, where `NAME` is the remote's host, or `[HOST]:PORT` for a port other than 22 (see `ssh_config(5)`).
+SSH does not read any configuration file, never prompts, gives up on a connection after 30 seconds, and refuses any host whose key is not in the file.
+The key never appears in the environment, the argument list, or a unit file, and the service never reads it; SSH does.
 
 ## The record
 
-The service writes one line for each call, at its end, to the standard error of its task.
-`bin/sealab task list --realm svc/git/sealab` names the daemon's task, and `bin/sealab task output --realm svc/git/sealab TASK` prints the last lines.
-The line `call` holds the endpoint, the realm path of the caller, the result and the time it took.
-The result is `ok`, `failed` or `refused`.
-For `Push`, `ok` says that the service tried the push to the remote, also when no ref landed.
-The line of `Refs` holds the count of the remote's refs; the line of `Fetch` the counts of wants and haves and the bytes of the bundle; and the line of `Push` each ref, with `landed` or the reason that it did not land.
-A call that `--max-calls` refuses holds `result=refused`, and does not hold the time that it took.
-A push that passes `--max-push` or `--timeout` before the push to the remote holds the bound in `error`.
-When `--timeout` ends the push to the remote, the reason of each ref that git did not report holds the bound.
-A call that failed holds `error`, the end of what git wrote.
-When git refuses the pack of a push, the caller sees git's text too, and the reason of a ref that did not land is git's own summary.
-The service's line at its start, `the git service serves`, names the remote, the address when there is one, the patterns and the three bounds.
-The service uses the caller's scope for the record, and for nothing else.
+The service writes one line to its task's standard error when each call ends.
+`bin/sealab task list --realm svc/git/sealab` shows the daemon's task, and `bin/sealab task output --realm svc/git/sealab TASK` prints the last lines.
+The `call` line includes the endpoint, the caller's realm path, the result, and the duration.
+The result is `ok`, `failed`, or `refused`.
+For `Push`, `ok` means the service attempted the push to the remote, even when no ref landed.
+The `Refs` line includes the remote's ref count, and the `Fetch` line includes the want count, the have count, and the bundle size in bytes.
+The `Push` line includes each ref with `landed` or the reason it did not land.
+When `--max-calls` refuses a call, the line includes `result=refused` and omits the duration.
+A push that exceeds `--max-push` or `--timeout` before pushing to the remote records the limit in `error`.
+When `--timeout` ends the push to the remote, the reason for each ref that git did not report includes the limit.
+A failed call includes `error`, containing the end of what git wrote.
+When git refuses a push's pack, the caller also sees git's output, and the reason for a ref that did not land is git's own summary.
+The service's startup line, `the git service serves`, names the remote, the address when one is set, the patterns, and the three limits.
+The service uses the caller's scope only for the record.
 
 ## When the remote is down
 
-`Refs` answers `unavailable`, so a clone, a fetch and a push in a task fail at their first step, and git prints the message.
-`Push` answers each ref with the reason `the remote cannot be reached, or refused the push; the service's record says why`, and the record says what git wrote.
-`Fetch` reads the copy alone, and serves while the remote is down.
-A git client calls `Refs` first, so `git fetch` fails all the same.
+`Refs` returns `unavailable`, so cloning, fetching, and pushing in a task fail at their first step, and git prints the message.
+`Push` returns the reason `the remote cannot be reached, or refused the push; the service's record says why` for each ref, and the record logs what git wrote.
+`Fetch` reads only the copy and continues serving while the remote is down.
+Because a git client calls `Refs` first, `git fetch` still fails.
 The service itself keeps serving, and its next call reaches the remote again.
 
 ## What the service does not do
 
-- It deletes no ref.
-- It keeps nothing for a realm: no directory, no clone, no ref and no list of realms.
+- It does not delete refs.
+- It does not keep anything for a realm: no directory, no clone, no ref, and no list of realms.
   A volume gives a realm its directory (see `docs/reference/volumes.md`, "Volumes").
-- It limits no realm: every realm that holds the service may push the same refs, and may fetch any object of the copy by its id.
-- It does not bound the size of the copy over time: it runs no gc in the copy, so the copy grows with each fetch from the remote.
-  At most `--max-calls` quarantines exist at once, each of about `--max-push` bytes; `--fix-thin` can add to a pack the bases of its deltas.
-- It does not bound a child of git that outlives a call.
-  When a call ends before its git, the service sends git `SIGTERM`, and 10 seconds later `SIGKILL`; then it stops its wait for the pipes that a child of git, such as `ssh`, holds.
-  It signals no child of git.
-- It does not bound the size of an answer of `Fetch`, which `--timeout` alone ends.
-- It makes the copy of SHA-1, so a remote of SHA-256 fails.
-- With a network in place of a tether, it can reach every host that the network reaches.
-  That it connects to its remote alone is then a rule of its code and not a wall, as for the inference service (see `docs/reference/inference.md`, "The network").
+- It does not limit any realm: every realm that has the service can push the same refs and fetch any object in the copy by its ID.
+- It does not limit the size of the copy over time: it never runs garbage collection (gc) in the copy, so the copy grows with each fetch from the remote.
+  At most `--max-calls` quarantines exist at once, each using about `--max-push` bytes; `--fix-thin` can add the bases of a pack's deltas to the pack.
+- It does not limit child processes of git that outlive a call.
+  When a call ends before its git process finishes, the service sends git `SIGTERM` and, 10 seconds later, `SIGKILL`, after which it stops waiting on pipes kept open by git's child processes, such as `ssh`.
+  The service does not signal git's child processes.
+- It does not limit the size of a `Fetch` response; only `--timeout` ends it.
+- It creates the copy using SHA-1, so a SHA-256 remote fails.
+- When configured with a network instead of a tether, the service can reach every host that the network reaches.
+  In that case, connecting only to its remote is a rule in its code rather than a boundary, as with the inference service (see `docs/reference/inference.md`, "The network").
