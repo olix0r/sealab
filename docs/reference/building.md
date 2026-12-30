@@ -45,6 +45,7 @@ The packages for external modules to import are `service` and `service/servicete
   The public site serves copies of both files.
 - `brand/`: the mark and its generator (`brand/README.md`).
 - `demo/`: the demos (`docs/reference/demo.md`) and `demo/provider`, a stand-in for a provider.
+- `ci/gate`: the gate program, which runs the whole test suite on a commit (see "The gate").
 - `release/`: the `release/build` and `release/check` commands and their Go programs (`docs/reference/releasing.md`).
 - `gomod/`: populates a Go module proxy for a realm (`docs/reference/agents.md`, "Go modules for a realm").
 - `units/`: Quadlet unit files for the Runner, the Linker, and the telemetry service, plus volume examples.
@@ -170,6 +171,148 @@ Without Nix, you can verify this by copying the directory to a new path `DIR` th
 cp -r tether DIR
 cd DIR
 cargo test --release --locked
+```
+
+## The gate
+
+`ci/gate` is a service that runs the whole test suite on a commit. It is a tool for developing sealab itself.
+It serves one name with four endpoints. Run `sealab service describe` on the name to see what each endpoint does.
+
+| Endpoint | What it does |
+|---|---|
+| `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result |
+| `List` | Returns the current run, the waiting commits in order, and the latest results |
+| `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, with the middle removed if it exceeds 4 MiB, followed by each skipped test and its reason |
+| `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
+
+```
+sealab service call /ci/gate/Check commit=3f9c2a1b
+sealab service call /ci/gate/List
+sealab service call /ci/gate/Log commit=3f9c2a1b
+sealab service call /ci/gate/Flakes
+```
+
+A commit must be on a branch or a tag of the remote.
+The gate runs one commit at a time, in the order requested. Callers that request the same commit share its run.
+Ending a call does not stop the run.
+If the gate cannot fetch at the start of a run, it uses the commit and `main` from its own copy of the repository. If the copy lacks either one, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
+
+### What a run does
+
+A run is two tasks with the `dev` image, each in a realm directly under the gate's realm: a fetch in `fetch`, then the suite in `suite`.
+A commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml` needs no fetch.
+
+The fetch runs `cargo fetch --locked` for those two manifests, and keeps the crates in the `crates` volume.
+When the crates of the two `Cargo.lock` are there already, `cargo fetch --offline` passes, and the fetch uses no network.
+The fetch runs no code of the commit.
+A `.cargo/config.toml` can name programs that cargo runs, and cargo reads it from the directory in which it starts and from those above, not from that of a manifest.
+The fetch starts cargo at the root, outside the tree of the commit.
+When the registry does not answer, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
+The registry does not answer when cargo's error is about crates.io and is one of curl, such as a host that does not resolve, or an HTTP status 429 or 5xx.
+Each other error of the fetch is the commit's fault, such as a lock file that names a crate that does not exist, or a dependency from another registry, which the tether does not reach.
+
+The suite first builds `sealab-tether` and `sealab-bridge` of the commit, each with `cargo build --release --locked --offline` in its directory.
+It gives each later command the path of each program that it built: `SEALAB_TEST_TETHER` and `SEALAB_TETHER_BIN` for `sealab-tether`, and `SEALAB_TEST_BRIDGE` and `SEALAB_BRIDGE_BIN` for `sealab-bridge`.
+A build or a fetch that fails fails the commit: `failures` has an entry with no package, the program as its test, and the error of cargo.
+The Go tests still run, and those that need that program skip.
+
+Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -race -count=1 -v -timeout 25m` on every package, all in parallel.
+`internal/linker`, `internal/cli`, and `internal/top` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
+It also runs `TestHeldByAgreesWithExplainOnRandomTrees` without `-race` and with `SEALAB_PROP_CASES=60`.
+The run's realm has no services, network, podman, or systemd.
+A test that requires any of these skips and is counted in `not_run`.
+
+A commit passes if `gofmt` and `go vet` report nothing, every test listed by `go test -list` has a result, and no test fails.
+A failed test runs once more on its own, unless its package's test binary ended before printing its last line, for example after a panic or a timeout.
+If it then passes, and the remote's `main` at the start of the run has a test with the same package and name, the test is flaky: the commit passes, and `flaky` lists the test.
+A test that `main` does not have is new. It fails the commit, with `new_flaky` set to true and the output of its first try.
+Faults outside a test get no second try: a `go.mod` that does not parse, a failed build of a package or of a program, a panic or timeout that ends a test binary, and a race that no failed test reports.
+The `passed`, `failed`, and `not_run` counts come from the first try with `-race`, so a test that flakes there is counted in `failed`.
+The 60-case run of `TestHeldByAgreesWithExplainOnRandomTrees` is not included in any count, and its failure appears in `failures` or `flaky`.
+For a panic, a fatal error or a timeout, the text of a failure begins at the line that says so.
+A result contains at most 50 failures, followed by one entry with no package and no test whose text says how many more there are.
+
+A failed commit is a valid result.
+`Check` returns an error if the gate could not determine a result, and no result is kept.
+This happens if a task of the run was stopped, a signal ended a shard, or the go command could not start its own programs, for example at the process limit.
+It also happens if a signal killed cargo or the compiler, or cargo had no memory, process or disk left.
+A test that cannot start a program for the same reason fails like any other test, so give the runs' realm enough processes.
+
+The gate keeps the results for the last 200 commits and the output of the last 20 runs. It removes the middle of any output larger than 4 MiB.
+The Go build cache persists in the `work` volume, where Go trims it, and the modules come from the `dev` image.
+A commit that needs another module requires a new image.
+
+The build directory of cargo, `target` in the `work` volume, stays between runs.
+A build that finds more than 4 GiB there removes the directory first.
+On 6 CPUs, the two programs took 63 s to build from nothing, and 8 s with the crates and the last build there.
+The build directory then held 580 MiB.
+The `crates` volume has no bound: it held 690 MiB for one version of each `Cargo.lock`, and it grows with each new version of a crate.
+To empty it, remove its files while no run is under way: the next run fetches what it needs.
+
+If the gate's realm has a name with the protocol `sealab.olix0r.net/items/v1` (`docs/reference/services.md`, "A list of open items"), the gate files the item `flaky-tests` for `sealab` after each run that has a result.
+The item lists the tests that flaked in the last 7 days, worst first, and the gate closes it when there are none.
+A run is not affected if the list does not respond.
+
+### Setup
+
+The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `sealab/ci/gate/fetch` contains the fetches, and `sealab/ci/gate/suite` contains the runs.
+`sealab/ci` has `/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
+The tether `/net/crates` goes down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have it.
+The suite reads the `crates` volume and cannot write it.
+A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
+The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch` and `suite`, and `/sys/service` to find an item list.
+The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so has the `crates` volume, `/vol/crates`.
+
+The realm `sealab` has the word `dev`, the name `/git` and the tether `/net/crates` (see "The work environment").
+On the host, run these commands to serve `/ci/gate` in `sealab`:
+
+```
+sealab realm new sealab/ci --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
+  --tether /net/crates --memory 20G --processes 2048
+sealab volume new state --realm sealab/ci
+sealab volume new work --realm sealab/ci
+sealab volume new crates --realm sealab/ci
+sealab realm new sealab/ci/gate --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
+  --tether /net/crates --volume state:state --volume work:work --volume crates:crates
+sealab realm new sealab/ci/gate/fetch --image dev --tether /net/crates --volume work:work --volume crates:crates
+sealab realm new sealab/ci/gate/suite --image dev --volume work:work --volume crates:crates:ro \
+  --cpus 6 --memory 16G --processes 1536
+sealab task run --realm sealab/ci/gate dev -- sh -c \
+  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+sealab daemon new gate --realm sealab/ci/gate --serve gate dev -- /vol/state/gate --name gate --state /vol/state
+sealab realm bind sealab --bind /ci/gate=./ci/gate/gate
+```
+
+- If `sealab` has the git service at a different path, give it to `sealab/ci` with an option such as `--bind /git=/git/sealab`.
+- To file the item, give `sealab/ci` and `sealab/ci/gate` an item list, for example with `--bind /items/atrt`.
+- To give a realm below `sealab` access to the gate, run `sealab realm bind sealab/REALM --bind /ci`, which includes every name under `/ci`.
+
+A gate with no `fetch` realm needs the realm, the `crates` volume and the tether.
+Wait until `List` shows no run, and run these commands:
+
+```
+sealab daemon stop --realm sealab/ci/gate gate
+sealab realm bind sealab/ci --tether /net/crates
+sealab volume new crates --realm sealab/ci
+sealab realm bind sealab/ci/gate --tether /net/crates --volume crates:crates
+sealab realm new sealab/ci/gate/fetch --image dev --tether /net/crates --volume work:work --volume crates:crates
+sealab realm bind sealab/ci/gate/suite --volume crates:crates:ro
+sealab task run --realm sealab/ci/gate dev -- sh -c \
+  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+sealab daemon start --realm sealab/ci/gate gate
+```
+
+The program requires `--name`, the name it serves, and `--state`, its state directory.
+`--work` is the runs' volume, `/vol/work` by default.
+`--realm` is the runs' realm (`suite` by default), `--fetch` is the fetches' realm (`fetch` by default), `--crates` is the volume of the crates (`/vol/crates` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::git` by default).
+
+The state directory contains the queue, the results, and the flakes.
+When the gate restarts, it reloads its queue and rejoins the task that was running.
+To deploy a new build of the gate, stop the daemon, run the build command again, and start the daemon:
+
+```
+sealab daemon stop --realm sealab/ci/gate gate
+sealab daemon start --realm sealab/ci/gate gate
 ```
 
 ## A version

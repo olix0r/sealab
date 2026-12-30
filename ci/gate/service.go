@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
+)
+
+// lastResults is the most results that List gives.
+const lastResults = 20
+
+type checkInput struct {
+	Commit string `json:"commit" jsonschema:"The id of a commit, full or short."`
+	Again  bool   `json:"again,omitempty" jsonschema:"Runs a commit that has a result once more."`
+}
+
+type commitInput struct {
+	Commit string `json:"commit" jsonschema:"The id of a commit, full or short."`
+}
+
+type none struct{}
+
+type logOutput struct {
+	Log string `json:"log" jsonschema:"The output of the builds of sealab-tether and sealab-bridge, of gofmt, go vet and the tests, then each test that skipped with its reason."`
+}
+
+type running struct {
+	Commit  string    `json:"commit" jsonschema:"The full id of the commit."`
+	Started time.Time `json:"started,omitzero" jsonschema:"The start of the run."`
+}
+
+type summary struct {
+	Commit  string `json:"commit" jsonschema:"The full id of the commit."`
+	Result  string `json:"result" jsonschema:"passed or failed."`
+	Passed  int    `json:"passed" jsonschema:"The tests that passed."`
+	Failed  int    `json:"failed" jsonschema:"The tests that failed."`
+	NotRun  int    `json:"not_run" jsonschema:"The tests that did not run."`
+	Seconds int    `json:"seconds" jsonschema:"The time of the run, in seconds."`
+}
+
+type listOutput struct {
+	Running *running  `json:"running,omitempty" jsonschema:"The run that is under way."`
+	Waiting []string  `json:"waiting" jsonschema:"The commits that wait, in the order in which they run."`
+	Results []summary `json:"results" jsonschema:"The last results, the newest first."`
+}
+
+type flakeInfo struct {
+	Package  string    `json:"package" jsonschema:"The import path of the package."`
+	Test     string    `json:"test" jsonschema:"The test."`
+	Flaked   int       `json:"flaked" jsonschema:"The runs in which it failed and then passed."`
+	Runs     int       `json:"runs" jsonschema:"The runs that had a result of the test, from the first flake on."`
+	Last     time.Time `json:"last" jsonschema:"The last time that it flaked."`
+	Commits  []string  `json:"commits" jsonschema:"The last commits on which it flaked."`
+	Said     string    `json:"said" jsonschema:"What it said when it last failed."`
+	NewFlaky bool      `json:"new_flaky,omitempty" jsonschema:"true when main lacked it at its last flake, so that the commit failed."`
+}
+
+type flakesOutput struct {
+	Flakes []flakeInfo `json:"flakes" jsonschema:"The flaky tests, the last one that flaked first."`
+}
+
+func (g *gate) list(context.Context, none) (listOutput, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := listOutput{Waiting: []string{}, Results: []summary{}}
+	for i, e := range g.st.Queue {
+		if i == 0 {
+			out.Running = &running{e.Commit, e.Started}
+			continue
+		}
+		out.Waiting = append(out.Waiting, e.Commit)
+	}
+	for _, r := range slices.Backward(g.st.Results) {
+		if len(out.Results) == lastResults {
+			break
+		}
+		out.Results = append(out.Results, summary{r.Commit, r.Result, r.Passed, r.Failed, r.NotRun, r.Seconds})
+	}
+	return out, nil
+}
+
+func (g *gate) log(ctx context.Context, in commitInput) (out logOutput, err error) {
+	if !commitID.MatchString(in.Commit) {
+		return out, service.Errorf(service.InvalidArgument, "commit is not an id: 4 to 40 of 0-9 and a-f")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var full []string
+	for _, c := range g.st.Logs {
+		if strings.HasPrefix(c, in.Commit) {
+			full = append(full, c)
+		}
+	}
+	if len(full) != 1 {
+		return out, service.Errorf(service.NotFound, "the gate keeps %d outputs of a commit %s", len(full), in.Commit)
+	}
+	data, err := os.ReadFile(g.logPath(full[0]))
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, service.Errorf(service.NotFound, "the output is gone")
+	}
+	return logOutput{string(data)}, err
+}
+
+func (g *gate) flakes(context.Context, none) (flakesOutput, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := flakesOutput{Flakes: []flakeInfo{}}
+	for _, k := range g.st.Flakes {
+		out.Flakes = append(out.Flakes, flakeInfo{k.Package, k.Test, k.Flaked, k.Runs, k.Last, slices.Clone(k.Commits), k.Said, k.NewFlaky})
+	}
+	return out, nil
+}
+
+// services returns the service, for service.Handler.
+func (g *gate) services() []service.Service {
+	const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345"
+	const result = `{"commit":"` + commit + `","result":"passed","passed":4596,"failed":1,"not_run":135,"seconds":738,"failures":[],` +
+		`"flaky":[{"package":"tangled.org/olix0r.net/sealab/internal/cli","test":"TestA","text":"a_test.go:5: no answer"}]}`
+	return []service.Service{{
+		Name: g.cfg.Name,
+		Description: "Runs the whole suite of sealab on a commit: the builds of sealab-tether and sealab-bridge, gofmt, go vet and each test with -race. " +
+			"One run is under way at a time, first come, first served.",
+		Endpoints: []service.Endpoint{
+			{
+				Name: "Check",
+				Description: "Gives the result of a commit that is on a branch or a tag of the remote. It joins the run of the commit, or starts one, and holds the call until the result is there. " +
+					"A commit with a result gets it at once, unless again is true. A failed commit is an answer. The end of the call ends no run. " +
+					"While crates.io does not answer, the commit stays in the queue. A dependency from another registry fails the commit. " +
+					"A test that failed runs once more, alone, unless a panic or a timeout ended the test binary of its package. When each failed test passes then, main has each, and nothing else failed, the commit passes and flaky names them. " +
+					"invalid_argument: commit is not an id, or it names more than one commit. not_found: the remote has no such commit. unavailable: the gate could not tell, as when the run broke, and keeps no result.",
+				Examples: []service.Example{{Input: `{"commit":"3f9c2a1b"}`, Output: result}},
+				Call:     service.Typed(g.check),
+			},
+			{
+				Name:        "List",
+				Description: "Gives the run that is under way, the commits that wait, in order, and the last results.",
+				Examples:    []service.Example{{Input: `{}`, Output: `{"running":{"commit":"` + commit + `","started":"2026-12-30T10:00:00Z"},"waiting":[],"results":[]}`}},
+				Call:        service.Typed(g.list),
+			},
+			{
+				Name:        "Log",
+				Description: "Gives the output of the last run of a commit, whole up to 4 MiB: of a longer one, the middle is cut, and a line says how many bytes. invalid_argument: commit is not an id. not_found: the gate keeps no output of one commit of that id. It keeps the outputs of the last 20 runs.",
+				Examples:    []service.Example{{Input: `{"commit":"3f9c2a1b"}`, Output: `{"log":"== gofmt: exit 0, 1 s\n"}`}},
+				Call:        service.Typed(g.log),
+			},
+			{
+				Name:        "Flakes",
+				Description: "Gives each test that failed and then passed: how often, in how many runs, when it last did, on which commits, and what it said. The texts are of the tests of the commits.",
+				Examples: []service.Example{{Input: `{}`, Output: `{"flakes":[{"package":"tangled.org/olix0r.net/sealab/internal/cli","test":"TestA","flaked":2,"runs":9,` +
+					`"last":"2026-12-30T10:12:00Z","commits":["` + commit + `"],"said":"a_test.go:5: no answer"}]}`}},
+				Call: service.Typed(g.flakes),
+			},
+		},
+	}}
+}

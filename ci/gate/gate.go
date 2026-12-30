@@ -1,0 +1,645 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
+)
+
+// What the gate keeps has these bounds.
+const (
+	maxResults = 200
+	maxLogs    = 20
+	// maxLog is the most bytes of one output. JSON can double it, and a
+	// client reads at most 16 MiB of an answer.
+	maxLog      = 4 << 20
+	maxFailures = 50
+	maxFlakes   = 500
+	// maxCommits is the most commits that a flaky test keeps.
+	maxCommits = 20
+)
+
+// recent is how long a flake counts for the item.
+const recent = 7 * 24 * time.Hour
+
+// config is what the flags give, and the socket of the realm.
+type config struct {
+	Name, State, Work, Realm, Image, Remote, Socket string
+	// Fetch is the realm of the fetch of the crates, and Crates the volume
+	// that holds them.
+	Fetch, Crates string
+}
+
+// entry is a commit in the queue. The first one runs.
+type entry struct {
+	Commit string `json:"commit"`
+	// ID names the task of the run, and Main is main at its start. Both and
+	// Started are empty until the run starts.
+	ID      string    `json:"id,omitempty"`
+	Main    string    `json:"main,omitempty"`
+	Started time.Time `json:"started,omitzero"`
+}
+
+// flake is what the gate keeps of one flaky test.
+type flake struct {
+	testName
+	Flaked int       `json:"flaked"`
+	Runs   int       `json:"runs"`
+	Last   time.Time `json:"last"`
+	// At holds the times of the flakes that are recent.
+	At       []time.Time `json:"at"`
+	Commits  []string    `json:"commits"`
+	Said     string      `json:"said"`
+	NewFlaky bool        `json:"new_flaky,omitempty"`
+}
+
+// state is what the file state.json holds.
+type state struct {
+	Queue []entry `json:"queue"`
+	// Results and Logs have the oldest first.
+	Results []Result `json:"results"`
+	Flakes  []*flake `json:"flakes"`
+	// Logs are the commits whose output is kept.
+	Logs []string `json:"logs"`
+}
+
+// call is a run that callers wait for.
+type call struct {
+	done chan struct{}
+	res  Result
+	err  error
+}
+
+type gate struct {
+	cfg    config
+	logger *slog.Logger
+	git    *mirror
+	// tasks runs the suites, and fetches the fetches of the crates.
+	tasks, fetches *taskClient
+
+	// wake holds one value when the queue may have a new entry.
+	wake chan struct{}
+
+	// mu guards st and calls, and holds each write of the state beside the
+	// others.
+	mu    sync.Mutex
+	st    state
+	calls map[string]*call
+}
+
+// newGate reads the state of the directory cfg.State.
+func newGate(cfg config, logger *slog.Logger) (*gate, error) {
+	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[string]*call{},
+		tasks: newTaskClient(cfg, cfg.Realm), fetches: newTaskClient(cfg, cfg.Fetch)}
+	if err := os.MkdirAll(filepath.Join(cfg.State, "logs"), 0o700); err != nil {
+		return nil, err
+	}
+	var err error
+	if g.git, err = newMirror(filepath.Join(cfg.State, "repo.git"), cfg.Remote); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(g.stateFile())
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(data, &g.st); err != nil {
+			return nil, fmt.Errorf("the file %s does not parse: %v", g.stateFile(), err)
+		}
+	}
+	for _, e := range g.st.Queue {
+		g.calls[e.Commit] = &call{done: make(chan struct{})}
+	}
+	return g, nil
+}
+
+func (g *gate) stateFile() string { return filepath.Join(g.cfg.State, "state.json") }
+
+// save writes the state. The caller holds g.mu.
+func (g *gate) save() error {
+	data, err := json.Marshal(g.st)
+	if err != nil {
+		return err
+	}
+	return replace(g.stateFile(), data)
+}
+
+// replace puts data in place of the file at path, so that a reader and a
+// crash find one file whole.
+func replace(path string, data []byte) error {
+	next := path + ".new"
+	f, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := cmp.Or(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(next, path)
+}
+
+func (g *gate) result(commit string) (Result, bool) {
+	i := slices.IndexFunc(g.st.Results, func(r Result) bool { return r.Commit == commit })
+	if i < 0 {
+		return Result{}, false
+	}
+	return g.st.Results[i], true
+}
+
+var commitID = regexp.MustCompile(`^[0-9a-f]{4,40}$`)
+
+// resolve gives the full id of the commit that id names. It asks the remote
+// only when the copy does not hold the commit.
+func (g *gate) resolve(ctx context.Context, id string) (string, error) {
+	if !commitID.MatchString(id) {
+		return "", service.Errorf(service.InvalidArgument, "commit is not an id: 4 to 40 of 0-9 and a-f")
+	}
+	if full, err := g.git.resolve(ctx, id); err == nil {
+		return full, nil
+	}
+	if err := g.git.fetch(ctx); err != nil {
+		return "", service.Errorf(service.Unavailable, "the gate cannot fetch: %v", err)
+	}
+	full, err := g.git.resolve(ctx, id)
+	if err != nil {
+		if n, err := g.git.commits(ctx, id); err == nil && n > 1 {
+			return "", service.Errorf(service.InvalidArgument, "the id %s names more than one commit: give more of it", id)
+		}
+		return "", service.Errorf(service.NotFound, "no commit %s on a branch or a tag of the remote", id)
+	}
+	return full, nil
+}
+
+// check gives the result of the commit, from the state or from a run.
+func (g *gate) check(ctx context.Context, in checkInput) (Result, error) {
+	full := in.Commit
+	g.mu.Lock()
+	r, ok := g.result(full)
+	g.mu.Unlock()
+	if ok && !in.Again {
+		return r, nil
+	}
+	full, err := g.resolve(ctx, in.Commit)
+	if err != nil {
+		return Result{}, err
+	}
+	c, r, err := g.join(full, in.Again)
+	if c == nil {
+		return r, err
+	}
+	select {
+	case <-c.done:
+		return c.res, c.err
+	case <-ctx.Done():
+	case <-service.Stopping(ctx):
+	}
+	return Result{}, service.Errorf(service.Unavailable, "the call ends before the run of %s, which goes on", full)
+}
+
+// join returns the run of the commit, which it puts in the queue when it is
+// not there, or no run and the result that there is.
+func (g *gate) join(commit string, again bool) (*call, Result, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if r, ok := g.result(commit); ok && !again {
+		return nil, r, nil
+	}
+	if c := g.calls[commit]; c != nil {
+		return c, Result{}, nil
+	}
+	g.st.Queue = append(g.st.Queue, entry{Commit: commit})
+	if err := g.save(); err != nil {
+		g.st.Queue = g.st.Queue[:len(g.st.Queue)-1]
+		return nil, Result{}, service.Errorf(service.Unavailable, "the gate cannot write its state: %v", err)
+	}
+	c := &call{done: make(chan struct{})}
+	g.calls[commit] = c
+	select {
+	case g.wake <- struct{}{}:
+	default:
+	}
+	return c, Result{}, nil
+}
+
+// work runs the queue, one commit at a time, until ctx ends. The end of ctx
+// ends no task: a new start joins it.
+func (g *gate) work(ctx context.Context) {
+	for ctx.Err() == nil {
+		g.mu.Lock()
+		var e entry
+		if len(g.st.Queue) > 0 {
+			e = g.st.Queue[0]
+		}
+		g.mu.Unlock()
+		if e.Commit == "" {
+			select {
+			case <-g.wake:
+			case <-ctx.Done():
+			}
+			continue
+		}
+		res, rep, err := g.runOne(ctx, &e)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			g.logger.Error("the run broke", slog.String("commit", e.Commit), slog.Any("error", err))
+			err = service.Errorf(service.Unavailable, "the run of %s broke: %v", e.Commit, err)
+		}
+		g.finish(e, res, rep, err)
+		if err := g.tasks.remove(ctx, e.label()); err != nil {
+			g.logger.Warn("the task stays", slog.String("task", e.label()), slog.Any("error", err))
+		}
+		if err == nil {
+			g.fileItem(ctx)
+		}
+	}
+}
+
+func (e entry) label() string { return "gate-" + e.ID }
+
+// setHead writes e, the first entry of the queue.
+func (g *gate) setHead(e entry) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.st.Queue[0] = e
+	return g.save()
+}
+
+// runOne runs the suite on the commit of e, the first of the queue, and
+// judges what it said. An error says that the gate could not tell.
+func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
+	if e.ID == "" {
+		e.ID, e.Started = strings.ToLower(rand.Text()[:8]), time.Now().UTC()
+		if err := g.setHead(*e); err != nil {
+			return nil, nil, err
+		}
+	}
+	dir := filepath.Join(g.cfg.Work, "run")
+	_, err := g.tasks.state(ctx, e.label())
+	if isCode(err, service.NotFound) {
+		// A fetch of an earlier start would write in the directory.
+		if err := g.fetches.end(ctx, e.fetchLabel()); err != nil {
+			return nil, nil, err
+		}
+		if err := g.prepare(ctx, e, dir); err != nil {
+			return nil, nil, err
+		}
+		if err := g.fetchCrates(ctx, e, dir); err != nil {
+			return nil, nil, err
+		}
+		err = g.tasks.spawn(ctx, e.label(), filepath.Join(dir, srcDir),
+			map[string]string{"GOCACHE": filepath.Join(g.cfg.Work, "gocache"), "CARGO_HOME": g.cfg.Crates},
+			filepath.Join(dir, binaryFile), "suite", dir)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	taskState, err := g.tasks.wait(ctx, e.label())
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// A test of the commit can write the volume of the runs, so the gate
+	// follows no link out of it. It opens the volume and not the directory of
+	// the run: a pipe in place of that directory would hold the open.
+	root, err := os.OpenRoot(g.cfg.Work)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	run := filepath.Base(dir)
+	out, _ := readBounded(root, filepath.Join(run, logFile), maxLog)
+	if taskState != "exited" {
+		said := g.tasks.said(ctx, e.label())
+		g.saveLog(e.Commit, append(out, "== the task "+taskState+"\n"+said...))
+		return nil, nil, fmt.Errorf("its task %s: %s", taskState, tail(said))
+	}
+	g.saveLog(e.Commit, out)
+	rep := &report{}
+	if err := readJSON(root, filepath.Join(run, reportFile), rep); err != nil {
+		return nil, nil, err
+	}
+	if rep.Broken != "" {
+		return nil, nil, errors.New(rep.Broken)
+	}
+	res, err := g.judge(ctx, *e, rep)
+	return res, rep, err
+}
+
+func (e entry) fetchLabel() string { return e.label() + "-fetch" }
+
+// fetchCrates fetches the crates of the source in dir, in a task of the realm
+// of the fetches. While crates.io does not answer, it tries again after a
+// pause, so that the commit stays in the queue. A source with no crate needs
+// no task.
+func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
+	if !slices.ContainsFunc(programs, func(p program) bool {
+		_, ok := manifest(filepath.Join(dir, srcDir), p.dir)
+		return ok
+	}) {
+		return nil
+	}
+	label := e.fetchLabel()
+	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
+		if err := g.fetches.spawn(ctx, label, "/", map[string]string{"CARGO_HOME": g.cfg.Crates},
+			filepath.Join(dir, binaryFile), "fetch", dir); err != nil {
+			return err
+		}
+		state, err := g.fetches.wait(ctx, label)
+		if err != nil {
+			return err
+		}
+		if state != "exited" {
+			return fmt.Errorf("the task of the fetch %s: %s", state, tail(g.fetches.said(ctx, label)))
+		}
+		root, err := os.OpenRoot(g.cfg.Work)
+		if err != nil {
+			return err
+		}
+		var f fetched
+		err = readJSON(root, filepath.Join(filepath.Base(dir), fetchFile), &f)
+		root.Close()
+		if err := cmp.Or(err, g.fetches.remove(ctx, label)); err != nil {
+			return err
+		}
+		if f.Broken != "" {
+			return errors.New(f.Broken)
+		}
+		if f.Network == "" {
+			return nil
+		}
+		g.logger.Warn("the gate cannot fetch the crates", slog.String("commit", e.Commit), slog.String("error", f.Network))
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// readJSON reads the value of the file name of root.
+func readJSON(root *os.Root, name string, v any) error {
+	data, err := readBounded(root, name, 32<<20)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("the file %s does not parse: %v", filepath.Base(name), err)
+	}
+	return nil
+}
+
+// readBounded reads the file name of root. Of a file above limit bytes, it
+// reads the start and the end.
+func readBounded(root *os.Root, name string, limit int64) ([]byte, error) {
+	// The open of a pipe would else wait for a writer.
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", name)
+	}
+	if info.Size() <= limit {
+		return io.ReadAll(io.LimitReader(f, limit))
+	}
+	if filepath.Base(name) != logFile {
+		return nil, fmt.Errorf("%s has more than %d bytes", name, limit)
+	}
+	head, end := make([]byte, limit/4), make([]byte, limit-limit/4)
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return nil, err
+	}
+	if _, err := f.ReadAt(end, info.Size()-int64(len(end))); err != nil {
+		return nil, err
+	}
+	return slices.Concat(head, []byte(cutNote(info.Size()-limit)), end), nil
+}
+
+func cutNote(n int64) string { return fmt.Sprintf("\n… %d bytes cut …\n", n) }
+
+// prepare puts the source of the commit and the program of the suite in dir.
+func (g *gate) prepare(ctx context.Context, e *entry, dir string) error {
+	if err := removeAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := g.update(ctx, e.Commit); err != nil {
+		return err
+	}
+	main, err := g.git.resolve(ctx, "refs/heads/main")
+	if err != nil {
+		return errors.New("the remote has no branch main")
+	}
+	e.Main = main
+	if err := g.setHead(*e); err != nil {
+		return err
+	}
+	if err := g.git.export(ctx, e.Commit, filepath.Join(dir, srcDir)); err != nil {
+		return err
+	}
+	return copyProgram(filepath.Join(dir, binaryFile))
+}
+
+// update fetches the remote for a run of commit. While the remote does not
+// answer, it goes on when the copy holds the commit and main, and else tries
+// again after a pause, so that the commit stays in the queue. An error says
+// that ctx ended.
+func (g *gate) update(ctx context.Context, commit string) error {
+	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
+		err := g.git.fetch(ctx)
+		if err == nil {
+			return nil
+		}
+		g.logger.Warn("the gate cannot fetch", slog.String("commit", commit), slog.Any("error", err))
+		_, noCommit := g.git.resolve(ctx, commit)
+		_, noMain := g.git.resolve(ctx, "refs/heads/main")
+		if noCommit == nil && noMain == nil {
+			return nil
+		}
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// removeAll removes dir, also with the directories that a test left with no
+// right to write.
+func removeAll(dir string) error {
+	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
+}
+
+func copyProgram(to string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(self)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o700)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return cmp.Or(err, out.Close())
+}
+
+// judge makes the result of a run from its report. A test that passed on the
+// second try passes the commit only when main has it.
+func (g *gate) judge(ctx context.Context, e entry, rep *report) (*Result, error) {
+	var alone []testName
+	for _, f := range rep.Failures {
+		if f.PassedAlone {
+			alone = append(alone, f.testName)
+		}
+	}
+	inMain, err := g.git.tests(ctx, e.Main, alone)
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{Commit: e.Commit, Result: passed, Passed: rep.Passed, Failed: rep.Failed, NotRun: rep.NotRun,
+		Seconds: int(time.Since(e.Started).Seconds()), Failures: []Failure{}, Flaky: []Failure{}}
+	for _, f := range rep.Failures {
+		x := Failure{Package: f.Package, Test: f.Test, Text: f.Text}
+		if f.PassedAlone && inMain[f.testName] {
+			res.Flaky = append(res.Flaky, x)
+			continue
+		}
+		x.NewFlaky = f.PassedAlone
+		res.Failures = append(res.Failures, x)
+		res.Result = failed
+	}
+	return res, nil
+}
+
+// finish takes e out of the queue, keeps what its run gave, and answers its
+// callers. A run with an error gives no result.
+func (g *gate) finish(e entry, res *Result, rep *report, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.st.Queue = slices.DeleteFunc(g.st.Queue, func(q entry) bool { return q.Commit == e.Commit })
+	var kept Result
+	if err == nil {
+		g.recordFlakes(*res, rep.Ran)
+		if n := len(res.Failures) - maxFailures; n > 0 {
+			res.Failures = append(res.Failures[:maxFailures], Failure{Text: fmt.Sprintf("%d more failures: Log has them", n)})
+		}
+		g.st.Results = slices.DeleteFunc(g.st.Results, func(r Result) bool { return r.Commit == res.Commit })
+		g.st.Results = append(g.st.Results, *res)
+		g.st.Results = g.st.Results[max(len(g.st.Results)-maxResults, 0):]
+		kept = *res
+	}
+	if serr := g.save(); serr != nil {
+		g.logger.Error("the gate cannot write its state", slog.Any("error", serr))
+	}
+	if c := g.calls[e.Commit]; c != nil {
+		c.res, c.err = kept, err
+		delete(g.calls, e.Commit)
+		close(c.done)
+	}
+}
+
+// recordFlakes records each test of res that failed and then passed, and
+// counts the run for each test that the gate knows as flaky. The caller holds
+// g.mu.
+func (g *gate) recordFlakes(res Result, ran []testName) {
+	now := time.Now().UTC()
+	flaked := map[testName]bool{}
+	for i, f := range slices.Concat(res.Flaky, res.Failures) {
+		name := testName{f.Package, f.Test}
+		if i >= len(res.Flaky) && !f.NewFlaky || flaked[name] {
+			continue
+		}
+		flaked[name] = true
+		at := slices.IndexFunc(g.st.Flakes, func(k *flake) bool { return k.testName == name })
+		if at < 0 {
+			at = len(g.st.Flakes)
+			g.st.Flakes = append(g.st.Flakes, &flake{testName: name})
+		}
+		k := g.st.Flakes[at]
+		k.Flaked++
+		k.Last, k.Said, k.NewFlaky = now, f.Text, f.NewFlaky
+		k.At = append(slices.DeleteFunc(k.At, func(t time.Time) bool { return now.Sub(t) > recent }), now)
+		if !slices.Contains(k.Commits, res.Commit) {
+			k.Commits = append(k.Commits, res.Commit)
+			k.Commits = k.Commits[max(len(k.Commits)-maxCommits, 0):]
+		}
+	}
+	had := map[testName]bool{}
+	for _, name := range ran {
+		had[name] = true
+	}
+	for _, k := range g.st.Flakes {
+		if had[k.testName] || flaked[k.testName] {
+			k.Runs++
+		}
+	}
+	slices.SortStableFunc(g.st.Flakes, func(a, b *flake) int { return b.Last.Compare(a.Last) })
+	g.st.Flakes = g.st.Flakes[:min(len(g.st.Flakes), maxFlakes)]
+}
+
+func (g *gate) logPath(commit string) string {
+	return filepath.Join(g.cfg.State, "logs", commit+".log")
+}
+
+// saveLog keeps out as the output of the last run of the commit, and drops the
+// outputs of the oldest runs.
+func (g *gate) saveLog(commit string, out []byte) {
+	if len(out) > maxLog {
+		out = slices.Concat(out[:maxLog/4], []byte(cutNote(int64(len(out)-maxLog))), out[len(out)-maxLog*3/4:])
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	err := replace(g.logPath(commit), out)
+	if err == nil {
+		g.st.Logs = append(slices.DeleteFunc(g.st.Logs, func(c string) bool { return c == commit }), commit)
+		for len(g.st.Logs) > maxLogs {
+			os.Remove(g.logPath(g.st.Logs[0]))
+			g.st.Logs = g.st.Logs[1:]
+		}
+		err = g.save()
+	}
+	if err != nil {
+		g.logger.Error("the gate cannot keep an output", slog.String("commit", commit), slog.Any("error", err))
+	}
+}
