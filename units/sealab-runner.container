@@ -12,7 +12,9 @@ Network=none
 # names the program of its own install instead.
 Exec=runner --socket %t/sealab/runner/runner.sock --realms %t/sealab/realms --output %S/sealab/output --cgroup /run/cgroup --sealab-tether %h/.cargo/bin/sealab-tether
 Volume=%t/sealab/runner:%t/sealab/runner
-Volume=%t/sealab/realms:%t/sealab/realms:ro
+# Read-write: the Runner binds the socket task.sock of an attached task in its
+# realm directory; with a read-only mount, each attached start fails.
+Volume=%t/sealab/realms:%t/sealab/realms
 Volume=%S/sealab/output:%S/sealab/output
 Volume=%t/bus:%t/bus
 # The counts of the kernel for the units of this user manager: the memory and
