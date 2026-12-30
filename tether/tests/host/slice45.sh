@@ -549,13 +549,14 @@ WHY="the facts: $(facts echo '"ev"')"
 check "udp out: the 3 datagrams are one flow, and the fact of its open names the allowance" \
     sh -c "[ \"\$(grep -c '\"ev\":\"open\"' '$WORK/echo.facts')\" -eq 1 ] && grep -q '\"ev\":\"open\",\"dir\":\"out\",\"proto\":\"udp\".*\"port\":$PORT.*\"allowance\":\"out udp to host:$PORT\"' '$WORK/echo.facts'"
 
-# A port that no allowance names: the island rejects it at once. The task
-# reads the rejection as `ConnectionRefusedError` or, on a host whose kernel
-# reports it at the send, as `PermissionError`.
+# A port that no allowance names: the table answers with an ICMP error,
+# administratively prohibited. The send succeeds, and the socket, which has
+# a fixed peer, reads the error at its next call: "no route to host", which
+# Python gives as a plain `OSError`.
 island other "out udp to host:$PORT" one host.sealab.internal "$PORT2" other-port
 WHY="the probe gave \"$(gave other)\"; the echo heard $(heard other-port)"
 check "udp out: a datagram to a port that no allowance names is refused at once, and does not arrive" \
-    sh -c "grep -Eq '^one fails (ConnectionRefusedError|PermissionError) after [01]\\.' '$WORK/other.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c 'other-port\$')\" -eq 0 ]"
+    sh -c "grep -Eq '^one fails OSError after 0\\.' '$WORK/other.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c 'other-port\$')\" -eq 0 ]"
 
 # An address of the host, under an allowance that names the address and not
 # `host`. The island lets the port pass, and the opener refuses.
@@ -586,7 +587,7 @@ check "udp out: with \`out tls to public:443\` beside it, the task gets the answ
 island quic 'out tls to public:443' one 1.1.1.1 443 quic
 WHY="the probe gave \"$(gave quic)\""
 check "udp out: with \`out tls to public:443\` alone, a datagram to port 443 is refused at once" \
-    grep -Eq '^one fails (ConnectionRefusedError|PermissionError) after [01]\.' "$WORK/quic.out"
+    grep -Eq '^one fails OSError after 0\.' "$WORK/quic.out"
 
 # --- 4. One port of the task is one port of the host.
 island pair "out udp to host:$PORT; out udp to host:$PORT2" pair "$PORT" "$PORT2"

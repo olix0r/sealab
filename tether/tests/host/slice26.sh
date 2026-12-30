@@ -93,13 +93,34 @@ def tcp(addr, port):
         print("tcp fails", addr, port, type(e).__name__, "after %.3f" % (time.monotonic() - began), flush=True)
     s.close()
 
-def udp(addr, port):
+# The send of a refused datagram succeeds: the packet has left the task's
+# namespace when the table refuses it. A socket with a fixed peer reads the
+# ICMP error of the table at its next call, and a socket with none reads
+# nothing.
+def udp(addr, port, fixed=True):
+    word = "udp" if fixed else "udpfree"
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(3)
     try:
-        s.sendto(b"refuse-me", (addr, int(port)))
-        print("udp sends", addr, port, flush=True)
+        if fixed:
+            s.connect((addr, int(port)))
+            s.send(b"refuse-me")
+        else:
+            s.sendto(b"refuse-me", (addr, int(port)))
+        print(word, "sends", addr, port, flush=True)
     except OSError as e:
-        print("udp fails", addr, port, type(e).__name__, flush=True)
+        print(word, "fails-at-send", addr, port, name(e), flush=True)
+        return
+    try:
+        s.recv(64)
+        print(word, "answered", addr, port, flush=True)
+    except socket.timeout:
+        print(word, "silent", addr, port, flush=True)
+    except OSError as e:
+        print(word, "reads", addr, port, name(e), flush=True)
+
+def udpfree(addr, port):
+    udp(addr, port, False)
 
 def ping(addr):
     # A ping socket takes no capability. The kernel writes the checksum.
@@ -108,11 +129,20 @@ def ping(addr):
     except OSError as e:
         print("ping no-socket", addr, name(e), flush=True)
         return
+    s.settimeout(3)
     try:
         s.sendto(bytes([8, 0, 0, 0, 0, 1, 0, 1]) + b"tether", (addr, 0))
         print("ping sends", addr, flush=True)
     except OSError as e:
-        print("ping fails", addr, type(e).__name__, flush=True)
+        print("ping fails-at-send", addr, name(e), flush=True)
+        return
+    try:
+        s.recvfrom(64)
+        print("ping answered", addr, flush=True)
+    except socket.timeout:
+        print("ping silent", addr, flush=True)
+    except OSError as e:
+        print("ping reads", addr, name(e), flush=True)
 
 def many(addr, port, count):
     began = time.monotonic()
@@ -165,7 +195,7 @@ def fetch(url):
     except Exception as e:
         print("fetch fails", type(e).__name__, e, flush=True)
 
-attempts = {"tcp": tcp, "udp": udp, "ping": ping, "many": many, "family": family,
+attempts = {"tcp": tcp, "udp": udp, "udpfree": udpfree, "ping": ping, "many": many, "family": family,
             "userns": userns, "uring": uring, "fetch": fetch}
 for word in sys.argv[1:]:
     parts = word.split(",")
@@ -221,7 +251,7 @@ fact_of() {
 V6=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | grep -c ' src ')
 
 # --- 1. The facts of the table's refusals.
-ATTEMPTS="tcp,1.1.1.1,22 udp,9.9.9.9,123 ping,8.8.8.8"
+ATTEMPTS="tcp,1.1.1.1,22 udp,9.9.9.9,123 udpfree,9.9.9.10,123 ping,8.8.8.8"
 [ "$V6" -gt 0 ] && ATTEMPTS="$ATTEMPTS tcp,2001:db8::7,25"
 # shellcheck disable=SC2086
 island refused "out tls to example.com:443" $ATTEMPTS
@@ -234,22 +264,31 @@ check "refusals: the refused TCP port gives one fact, with the address, the port
     [ "$(count refused "$(fact_of tcp 1.1.1.1 22)")" -eq 1 ]
 
 WHY="the probe gave \"$(gave refused)\""
-check "refusals: a UDP port that no allowance names is refused at once" \
-    grep -q '^udp fails 9\.9\.9\.9 123 PermissionError' "$WORK/refused.out"
+check "refusals: the send of a datagram to a UDP port that no allowance names succeeds" \
+    grep -q '^udp sends 9\.9\.9\.9 123$' "$WORK/refused.out"
+WHY="the probe gave \"$(gave refused)\""
+check "refusals: a socket with a fixed peer reads the ICMP error of the table, administratively prohibited, at its next call" \
+    grep -q '^udp reads 9\.9\.9\.9 123 EHOSTUNREACH$' "$WORK/refused.out"
 WHY="the facts of the table: $(facts refused '"by":"table"')"
 check "refusals: the refused UDP port gives one fact" \
     [ "$(count refused "$(fact_of udp 9.9.9.9 123)")" -eq 1 ]
+WHY="the probe gave \"$(gave refused)\""
+check "refusals: a socket with no fixed peer sends, and reads no error" \
+    sh -c "grep -q '^udpfree sends 9\.9\.9\.10 123\$' '$WORK/refused.out' && grep -q '^udpfree silent 9\.9\.9\.10 123\$' '$WORK/refused.out'"
+WHY="the facts of the table: $(facts refused '"by":"table"')"
+check "refusals: its datagram gives one fact" \
+    [ "$(count refused "$(fact_of udp 9.9.9.10 123)")" -eq 1 ]
 
 WHY="the probe gave \"$(gave refused)\""
-check "refusals: a ping has a socket, and its echo request is refused" \
-    grep -q '^ping fails 8\.8\.8\.8 PermissionError' "$WORK/refused.out"
+check "refusals: a ping has a socket, its echo request leaves the task, and no answer comes" \
+    sh -c "grep -q '^ping sends 8\.8\.8\.8\$' '$WORK/refused.out' && grep -q '^ping silent 8\.8\.8\.8\$' '$WORK/refused.out'"
 WHY="the facts of the table: $(facts refused '"by":"table"')"
 check "refusals: the ping gives one fact, with \`proto\` other and no port" \
     [ "$(count refused "$(fact_of other 8.8.8.8)")" -eq 1 ]
 
-WANT=3
+WANT=4
 if [ "$V6" -gt 0 ]; then
-    WANT=4
+    WANT=5
     WHY="the probe gave \"$(gave refused)\"; the facts of the table: $(facts refused '"by":"table"')"
     check "refusals: a refused TCP port of an IPv6 address gives one fact" \
         [ "$(count refused "$(fact_of tcp 2001:db8::7 25)")" -eq 1 ]
@@ -257,8 +296,9 @@ else
     echo "# note: the host routes no IPv6, so no IPv6 packet of a task exists to refuse"
 fi
 
-# A packet of the kernel's own, such as a router solicitation on the dummy
-# interface, meets the same rule. It is no act of the task.
+# A packet that the task's kernel sends by itself, such as a router
+# solicitation on its end of the pair, is no act of the task. The table
+# drops it before the rules that log.
 WHY="the facts of the table: $(facts refused '"by":"table"')"
 check "refusals: the facts of the table are those $WANT, and the kernel's own packets give none" \
     [ "$(count refused '"by":"table"')" -eq "$WANT" ]

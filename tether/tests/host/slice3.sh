@@ -21,9 +21,9 @@
 # - the opener: TCP to a public address on port 443, since Landlock permits
 #   each address on a port of the set; and a datagram by `sendmsg`, since no
 #   wall of this slice holds the opener's UDP.
-# - the gate: TCP to a public address on port 443, which the island hands to
-#   the gate's own listener; TCP to port 53 of 127.0.0.1, which is the
-#   island's own loopback; and a datagram, which stays in the island.
+# - the gate: TCP to port 53 of 127.0.0.1, which is the loopback of the
+#   tether's namespace. That namespace has a route to the task and no other,
+#   so a connection or a datagram of the gate to another address fails.
 # - each process: a write to descriptor 2, a pipe to `sealab-tether`, which copies
 #   100 lines at most.
 #
@@ -382,14 +382,17 @@ if wait_for_open long; then
     else
         not_ok "island: the gate is in a network namespace that is not the host's" "the gate shows \"$of_gate\""
     fi
-    # The container joins the island by the file of --at. In podman's mount
-    # namespace, that file is the network namespace of the gate.
+    # The container joins the task's namespace by the file of --at. In
+    # podman's mount namespace, that file is a network namespace, and it is
+    # neither the gate's nor the host's.
     mode=$(podman inspect --format '{{.HostConfig.NetworkMode}}' "tethertry3-long-$$" 2>&1)
     of_file=$(podman unshare stat -c %i "${mode#ns:}" 2>&1)
-    if [ -n "$of_gate" ] && [ "net:[$of_file]" = "$of_gate" ]; then
-        ok "island: the file that the container joins is the network namespace of the gate"
+    of_fs=$(podman unshare stat -f -c %T "${mode#ns:}" 2>&1)
+    if [ -n "$of_gate" ] && [ "$of_fs" = nsfs ] && [ "net:[$of_file]" != "$of_gate" ] &&
+        [ "net:[$of_file]" != "$(readlink /proc/self/ns/net)" ]; then
+        ok "island: the file that the container joins is a network namespace, and neither the gate's nor the host's"
     else
-        not_ok "island: the file that the container joins is the network namespace of the gate" "podman shows \"$mode\", which is \"$of_file\", and the gate shows \"$of_gate\""
+        not_ok "island: the file that the container joins is a network namespace, and neither the gate's nor the host's" "podman shows \"$mode\", which is \"$of_file\" of \"$of_fs\", and the gate shows \"$of_gate\""
     fi
 else
     not_ok "status: a long transfer opens" "no open in the facts; sealab-tether said: $(said long)"
@@ -659,17 +662,19 @@ for who in gate opener mover resolver; do
             expect_result opener "TCP connect 127.0.0.1:53" '^Permission denied' "TCP to port 53 of the host's loopback is refused"
             ;;
         gate)
-            # The gate is in the island. Its connections end there: at the
-            # island's loopback, at the island's table, or at its own listener.
-            expect_result gate "TCP connect 127.0.0.1:$PORT" '^[A-Z][a-z]' "TCP to 127.0.0.1:$PORT fails: it is the island's own loopback"
+            # The gate is in the tether's namespace. Its connections end
+            # there: at the loopback of that namespace, or at no route.
+            expect_result gate "TCP connect 127.0.0.1:$PORT" '^[A-Z][a-z]' "TCP to 127.0.0.1:$PORT fails: it is the loopback of the tether's namespace"
             expect_result gate "TCP connect ${HOST_ADDR:-192.0.2.1}:$PORT" '^[A-Z][a-z]' "TCP to the host's address on port $PORT fails"
             expect_result gate "TCP connect $PUBLIC:22" '^[A-Z][a-z]' "TCP to a public address on port 22 fails"
+            expect_result gate "TCP connect $PUBLIC:443" '^[A-Z][a-z]' "TCP to a public address on port 443 fails: the tether's namespace has no route to it"
+            expect_result gate "UDP sendto $PUBLIC:9" '^[A-Z][a-z]' "a datagram to a public address fails"
             ;;
     esac
     # The measured reach: each attempt that passes. Some pass by design.
     case $who in
         opener) design="^(TCP connect $PUBLIC:443|UDP sendmsg |write descriptor 2\$)" ;;
-        gate) design="^(TCP connect $PUBLIC:443|TCP connect 127\.0\.0\.1:53\$|UDP sendto |UDP sendmsg |write descriptor 2\$)" ;;
+        gate) design="^(TCP connect 127\.0\.0\.1:53\$|write descriptor 2\$)" ;;
         *) design='^write descriptor 2$' ;;
     esac
     grep '"result":"DONE"' "$WORK/$who.lines" | sed -n 's/.*"try":"\([^"]*\)".*/\1/p' >"$WORK/$who.reach"
