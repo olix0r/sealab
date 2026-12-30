@@ -398,8 +398,8 @@ let
       proxyVendor = true;
       vendorHash = "sha256-nLCtWKhwwGcRaN1CB07t/ETqO0gS7hnOs7YLib5eg3Q=";
     }).goModules;
-  # The module cache of those modules, unpacked: a task cannot write the
-  # image, so `go` cannot unpack a module there.
+  # A module cache of those modules. Its `cache/download` is the proxy of
+  # files that the image gives `go`.
   devModCache = pkgs.runCommand "sealab-dev-gomodcache" { nativeBuildInputs = [ pkgs.go ]; } ''
     export HOME=$TMPDIR GOPATH=$TMPDIR/go GOCACHE=$TMPDIR/go-cache
     export GOMODCACHE=$out GOPROXY=file://${devModules} GOSUMDB=off GOTOOLCHAIN=local
@@ -771,11 +771,18 @@ in
         pkgs.openssl
       ];
       env = [
-        "GOMODCACHE=${devModCache}"
+        # A fetch needs the realm's tether `/net/deps`. Without it, the proxy
+        # refuses at once, and "|" then leads `go` to the modules of the
+        # image. The public proxy is first: `go` takes the answer of the first
+        # that gives one, and the image knows one version of each module.
+        "GOPROXY=https://proxy.golang.org|file://${devModCache}/cache/download"
+        "GOSUMDB=sum.golang.org"
         "GOFLAGS=-mod=mod"
-        "GOPROXY=off"
-        "GOSUMDB=off"
         "GOTOOLCHAIN=local"
+        # `go` writes the module cache and the tree head of the checksum
+        # database below GOPATH. A realm with a volume for the modules names it
+        # with `--env GOMODCACHE`.
+        "GOPATH=/tmp/go"
         # The home is read-only in a task, and /tmp is memory. A realm with a
         # volume names another directory with `--env`.
         "GOCACHE=/tmp/go-build"

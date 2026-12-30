@@ -243,6 +243,7 @@ func runExampleOf(t *testing.T, file, heading string, before ...[]string) (*test
 	exit := 0
 	h.runner.plan["localhost/sealab-base:dev"] = memPlan{exit: &exit}
 	h.runner.plan["localhost/sealab-work:dev"] = memPlan{exit: &exit}
+	h.runner.plan["localhost/sealab-dev:dev"] = memPlan{exit: &exit}
 	for _, args := range before {
 		h.must(t, args...)
 	}
@@ -313,28 +314,25 @@ func TestTheFirstTetherOfTheInstallRuns(t *testing.T) {
 	}
 }
 
-// The example of a tether for Go's modules runs, and a task of its realm has
-// the two rules, the variables that lead go to the proxy and to the checksum
-// database, and a module cache in a volume that it writes. No program of the
-// task runs, so what go reaches and writes is not checked here.
+// The example of the tether for Go modules and Rust crates runs, and a task of
+// its realm has the four rules and a module cache in a volume that it writes.
+// The variables that lead go to the registries are the image's
+// (nix/dev-image-test.nix). No program of the task runs, so what go reaches and
+// writes is not checked here.
 func TestTheExampleOfATetherForGoModulesRuns(t *testing.T) {
 	h, _ := runExampleOf(t, "agents.md", "## Go modules for a realm",
-		[]string{"realm", "bind", "--image", "work=localhost/sealab-work:dev"},
+		[]string{"realm", "bind", "--image", "dev=localhost/sealab-dev:dev"},
 		[]string{"volume", "new", "main.src"})
-	h.must(t, "task", "run", "--realm", "dev", "work", "--", "go", "build", "./...")
+	h.must(t, "task", "run", "--realm", "dev", "dev", "--", "go", "build", "./...")
 	starts := h.runner.starts
 	if len(starts) != 1 {
 		t.Fatalf("the starts are %+v", starts)
 	}
 	got := starts[0]
-	want := []string{"out tls to proxy.golang.org:443", "out tls to sum.golang.org:443"}
-	if !slices.Equal(got.Tethers, want) || got.Network != "" {
+	want := []string{"out tls to index.crates.io:443", "out tls to proxy.golang.org:443",
+		"out tls to static.crates.io:443", "out tls to sum.golang.org:443"}
+	if have := slices.Sorted(slices.Values(got.Tethers)); !slices.Equal(have, want) || got.Network != "" {
 		t.Errorf("the task has the tethers %q and the network %q", got.Tethers, got.Network)
-	}
-	for name, value := range map[string]string{"GOPROXY": "https://proxy.golang.org", "GOSUMDB": "sum.golang.org", "GOTOOLCHAIN": "local", "GOPATH": "/tmp/go"} {
-		if got.Env[name] != value {
-			t.Errorf("%s is %q, want %q", name, got.Env[name], value)
-		}
 	}
 	cache := got.Env["GOMODCACHE"]
 	if !slices.ContainsFunc(got.Volumes, func(v runner.Volume) bool { return v.Path == cache && v.Mode != "ro" }) {

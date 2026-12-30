@@ -45,9 +45,8 @@ The change is the text after this file.
   Some tests skip in a realm, because they need systemd and podman.
   Say which packages your change touches that such tests cover.
   When the change's text names an image word in which its checks run, run them in a task of that image: they take the place of the checks of Go in these rules.
-- You cannot fetch a Go module from the network.
-  When your realm has the volume `gomod`, it holds the modules that the operator filled, and `go get MODULE@VERSION` adds one of them.
-  For a module or a version that the volume lacks, `go` names a file that is not there below `/vol/gomod`: say which module and version you need, and stop.
+- When your realm holds the tether `/net/deps`, `go get MODULE@VERSION` fetches a Go module from the public proxy.
+  Without the tether, a fetch fails, with a refused connection or with `module lookup disabled by GOPROXY=off`: ask for the tether, say which module and version you need, and stop.
 - End your work as `AGENTS.md` says: `jj describe` with a message, the author set with `jj metaedit`, and then `jj new`.
   Run `jj st` last.
   Read `jj log -n 15` first, and write your message in the form of those: a subject that names the part and says what is now so.

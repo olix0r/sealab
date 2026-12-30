@@ -29,9 +29,9 @@ A driver runs in a realm that holds:
 
 - the services `/git`, `/s/messages`, `/sys/realm`, `/sys/service` and `/sys/task`, and, when the team is to send telemetry, `/telemetry/write`;
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
-  The realm of a track has the one image `dev` in their place, and no volume `gomod`;
+  The realm of a track has the one image `dev` in their place;
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
-- the volume `gomod`, read-only, which holds the Go modules that the operator filled, and the four variables that lead `go` to it (`docs/reference/agents.md`, "Go modules for a realm").
+- the tether `/net/deps`, with which `go` and Cargo fetch from the public registries, and the variable `GOMODCACHE=/vol/src/gomodcache`, which keeps the Go modules (`docs/reference/agents.md`, "Go modules for a realm").
 
 `localhost/sealab-agent:dev` holds neither jj nor git, and a team cannot work with it: `sealab realm show` of the realm above says where its word `agent` leads.
 
@@ -44,21 +44,23 @@ From the host, in the checkout, this makes the realm of a track below the realm 
     nix run .#work-env -- TRACK
 
 That realm has the one image `dev`, which takes the place of the words `agent`, `work` and `base`.
-It has no volume `gomod` and none of its four variables: `go` reads the modules of the image.
+It holds the tether `/net/deps` and the variable `GOMODCACHE`.
 
 The bound of eight cores holds the track, its driver and every realm of its team to eight cores together, so the tests of one team leave the rest of the host free.
-A realm without the volume and the four variables builds from the image's own modules, and gets no new one.
+A realm without the tether builds from what its image and its volumes hold; with the images `agent` and `work`, leave out `GOMODCACHE` when its directory does not hold the modules.
 
 An agent in a realm that holds those services, images and volumes makes the driver's realm below itself, and lends its own volumes, with a directory of its records that it makes first:
 
     mkdir -p /vol/trace/track
     sealab realm new track --bind /git --bind /s/messages --bind /sys/realm --bind /sys/service --bind /sys/task \
       --image agent --image work --image base \
-      --volume src:src --volume trace/track:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
-      --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \
+      --volume src:src --volume trace/track:trace --env GOCACHE=/vol/src/gocache \
+      --tether /net/deps --env GOMODCACHE=/vol/src/gomodcache \
+      --env GOPROXY=https://proxy.golang.org --env GOSUMDB=sum.golang.org --env GOPATH=/tmp/go \
       --workdir /vol/src
 
 The driver then shares the agent's `/vol/src`.
+The images `agent` and `work` set `GOPROXY=off`, and `GOMODCACHE` hides the modules that they hold, so a realm with these images and that `GOMODCACHE` needs the tether and the variables `GOPROXY`, `GOSUMDB` and `GOPATH` (`docs/reference/agents.md`, "Go modules for a realm").
 
 The Go cache is a directory of the source volume, so it has the volume's life: the first build of a track fills it, in about 10 seconds, and it goes when the volume goes.
 No cache is shared between two tracks.

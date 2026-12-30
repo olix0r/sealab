@@ -10,6 +10,44 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: one tether, `/net/deps`, fetches Go modules and Rust crates
+
+### New
+
+A task whose realm holds the tether `/net/deps` fetches Go modules and Rust crates from their public registries.
+`go` checks each new module against Go's checksum database.
+The image `localhost/sealab-dev:dev` sets `GOSUMDB=sum.golang.org`, `GOPATH=/tmp/go` and `GOPROXY=https://proxy.golang.org|file://DIR`, where DIR holds the modules of the image.
+It no longer sets `GOMODCACHE`: the module cache is `/tmp/go/pkg/mod`, in the memory of the task.
+Without the tether, a fetch fails, and a build needs no network when the image holds its modules and `go.sum` lists them.
+The work environment of a track holds `/net/deps` in place of `/net/crates`, and sets `GOMODCACHE=/vol/src/gomodcache`.
+
+### Do
+
+On the host, give the root the tether, and give it to the realm `sealab`:
+
+```
+sealab realm bind --tether /net/deps='out tls to proxy.golang.org:443; out tls to sum.golang.org:443; out tls to index.crates.io:443; out tls to static.crates.io:443'
+sealab realm bind sealab --tether /net/deps
+```
+
+For each track, run `nix run .#work-env -- TRACK` in the checkout, when no task runs in the track and the realms of its last team are removed.
+For a gate that runs, give its three realms the tether:
+
+```
+sealab realm bind sealab/ci --tether /net/deps
+sealab realm bind sealab/ci/gate --tether /net/deps
+sealab realm bind sealab/ci/gate/fetch --tether /net/deps
+```
+
+### Stop using
+
+The volume `gomod`, `gomod/fill.sh` and the tether `/net/crates`.
+Remove the volume and the tether when no realm uses them.
+
+### Going back
+
+Keep the tether `/net/crates` while you can go back: the work environment of an older checkout uses it.
+
 ## 2026-12-30: the gate builds sealab-tether and sealab-bridge of the commit under test
 
 ### New
