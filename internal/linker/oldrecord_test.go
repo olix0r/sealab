@@ -48,6 +48,11 @@ func TestARestoreIgnoresTheAttributesOfAnOldRecord(t *testing.T) {
 			if got := nameList(out); contains(got, oldName) {
 				t.Errorf("Show gives the names %v, want no %s", got, oldName)
 			}
+			// The restart starts a task of srv at a time of its own, and a
+			// change of env is refused while a task runs or starts.
+			if out := callOK(t, root, taskSvc+"/StopDaemon", `{"daemon":"srv","realm":"a/b"}`); out["done"] != true {
+				t.Fatalf("StopDaemon: %v", out)
+			}
 			callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","env":{"A":"b"}}`)
 			rec := readRecordMap(t, f.l, f.b)
 			if got, ok := rec["attrs"]; ok {
