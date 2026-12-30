@@ -90,6 +90,7 @@ Otherwise, the task starts in its realm's working directory if the realm's maker
 
 `sealab host install` sets up sealab for the user who runs it, using files already on the host: the binary, `sealab-tether` beside the binary, and the image archives for its version.
 `sealab host install --help` describes the files it owns and what it refuses.
+It writes `--sealab-runsc PATH` into the Runner's unit when the `PATH` holds `runsc`, and prints whether it did: without that option, `--sandbox` of `realm new`, `realm bind` and `task run` is refused (`docs/reference/install.md`, "The sandbox").
 With `--dry-run`, `sealab host install` runs the install checks and prints each step without making changes.
 Before the first change, `sealab host install` names each of your `sealab-svc-*.container` files in the Quadlet directory: a host unit serves no name, so the names that such a unit serves no longer answer, and `sealab host install` leaves the file unchanged.
 Running `sealab host install` from another version updates or downgrades the installation, and restores the old units if the new version does not respond.

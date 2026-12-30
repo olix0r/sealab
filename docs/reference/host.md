@@ -82,6 +82,28 @@ The task's log then records `sealab: the call ended; the task is stopped`, unles
 The task ends as `exited` or `failed`, not `stopped`.
 If the task is still running 10 seconds after that SIGTERM, `sealab-tether` sends it SIGKILL.
 
+## A task under sandbox
+
+A task under `sandbox` runs under `runsc`, the runtime of gVisor (`docs/realm-contract.md`, "A realm under `sandbox`").
+The Runner takes the option `--sealab-runsc PATH`, the absolute path of `runsc` on the host, as it takes `--sealab-tether`.
+`sealab host install` writes the option into the Runner's unit when the `PATH` holds `runsc`.
+`Version` of the Runner says `sandbox`, which is true when the Runner has a path.
+A Runner with no path refuses each start under `sandbox` with `unavailable`, and no start under `sandbox` runs with another runtime.
+The unit of such a task is the unit of "A task", with these differences:
+
+- The unit's line runs podman in `podman unshare /bin/sh`, with `--runtime PATH` and the flags of `runsc`.
+  `ignore-cgroups`: `runsc` makes no cgroup, and its processes stay in the unit of the task, where the limits of the realm bind them and a stop or a kill of the unit ends them.
+  `host-uds=open`: the task connects to its socket, which a process of the host holds.
+  `host-uds=all` in its place for a task that serves a name, so that the host connects to the socket that the task binds, and for an attached task.
+  `network=host` for a task with tethers: the task uses the network stack of the host's kernel in the namespace of its tethers.
+- The image `sealab` comes to `/run/sealab-bin` by a bind, read-only. podman gives an image mount to the runtime as a mount of the type `overlay`, and `runsc` does not make it.
+  So the unit's shell mounts the image with `podman image mount`, gives the run a bind of that mount, and takes the mount away when podman has returned.
+  The image is the one that the Runner found at its start, so a task that starts after an install of a new sealab has the files of the new image.
+- Before the start, the Runner asks the host whether `runsc` is a regular file that the Runner can run, as it asks for `sealab-tether`.
+  When it is not, the Runner logs the path, and the task fails at its start with status 5 and one line in its log that names the path.
+  A task for which podman does not mount the image `sealab` fails in the same way.
+- A start under `sandbox` that names a device is refused.
+
 ## A task that an earlier Runner started
 
 The Runner creates, reads, and follows only one form of task, described in "A task".

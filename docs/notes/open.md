@@ -110,6 +110,32 @@ This note holds the points of the design that are not settled, each as a questio
   Is there a wall that costs normal programs nothing?
 - **`flock` on a volume that two realms hold for reading alone** can probably signal in the same way. Nobody tried it.
 
+## A realm under sandbox
+
+`docs/realm-contract.md`, "A realm under `sandbox`", holds the rule.
+Nobody tried these points.
+
+- **A device.** A GPU, or any CDI device, is not tried under `runsc`.
+  A start under `sandbox` that names a device is refused with `invalid_argument` until one is tried.
+- **A task that serves a name, and a daemon, through the Linker.**
+  The start gives `runsc` the flag `host-uds=all` for a task that serves.
+- **An attached task.** Its input is not tried.
+  Its start has `host-uds=all` too.
+  Is `host-uds=open` enough, since the socket that the host makes is `sealab-tether`'s and not the task's?
+- **A socket that a task binds in a volume.** Does a task with `host-uds=open` make one that a second task connects to?
+- **A named network of podman**, in place of a tether.
+- **The error codes of a refused system call** that the contract states in "The socket".
+  The contract says nothing of them for a task under `sandbox`.
+- **A part of a volume**, which the Runner mounts by a descriptor.
+- **The programs at `/run/sealab-bin`.** The unit of the task mounts the image, binds it, and unmounts it after `podman run` returns.
+  Does the sandbox keep the bind for the life of the task, and does `podman run` with `runsc` work in `podman unshare`?
+- **What a task's usage counts.** The memory of a task under `sandbox` counts the sandbox too.
+  Does `memory.stat` of the unit count the memory file of gVisor as `anon`, as `file_mapped`, or as neither?
+- **A stop.** Does the end of the unit end each process of the sandbox?
+- **A tether with gVisor's own network stack.** A task with a tether has the network stack of the host's kernel.
+  The other way is work on `sealab-tether`.
+- **A second host, a second version of `runsc`, and aarch64.**
+
 ## A bound on CPU
 
 - **A weight, so that the mainline of work goes first.** Proposed: a weight on the realm's slice, beside the quota.

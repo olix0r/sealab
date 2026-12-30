@@ -611,7 +611,7 @@ Each line gives the kind, place, and name, followed by `missing` (present only i
 `-` stands for a value that one side omits.
 A line for a variable names its key and omits its value.
 The kinds `volume`, `inward`, `realm`, and `daemon` represent whole objects.
-The remaining kinds represent members of a realm or daemon: `bind`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `args`, `devices`, `serve`, `local`, and `cron`.
+The remaining kinds represent members of a realm or daemon: `bind`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `live_max`, `sandbox`, `args`, `devices`, `serve`, `local`, and `cron`.
 A realm or daemon present on only one side appears as a single line.
 Lines appear in a fixed order: volumes, inward names, and realms, with each realm listing its members and then its daemons, each group sorted by name.
 A mount without an explicit mode defaults to `rw`, a schedule is compared with a single space between its fields, and the order of `devices` and `serve` does not matter.
@@ -758,6 +758,44 @@ Go 1.25 and later, the JVM since JDK 10, and Rust's standard library read their 
 sealab does not pin CPU cores: pinning cores partitions the host permanently and requires the `cpuset` controller, which a host may not grant to the user.
 System units do not belong to any realm, so no realm limit applies to them.
 `realm bind` accepts the same limits and updates each one given; it cannot clear a limit, though `--exact` restores the defaults of `realm new`.
+
+## A realm under sandbox
+
+`realm new` and `realm bind` take `--sandbox`:
+
+```
+bin/sealab realm new scratch --sandbox --image base
+bin/sealab task run --realm scratch base -- uname -r
+```
+
+Each task in a realm with `--sandbox`, and in each realm below it, runs under `runsc`, the runtime of gVisor.
+Each system call of the task goes to gVisor's kernel, a program of the host, and the task does not call the host's kernel directly.
+A realm below cannot leave `sandbox`: its own `--sandbox` changes nothing while a realm above has it.
+`sealab task run --sandbox` runs one task in this way in a realm that is not under `sandbox` (`docs/reference/tasks.md`, "Realms and tasks").
+The way a task runs without `--sandbox` has no name, and it is the default.
+A daemon takes no `--sandbox`: its tasks follow its realm.
+
+`sealab realm show` prints the line `sandbox` for a realm that is under it, by itself or by a realm above, and `--json` gives the member `sandbox`.
+`realm bind --sandbox` puts a realm under `sandbox`, and `realm bind --exact` without `--sandbox` takes the realm's own member away.
+A change of it is refused while a task runs or starts in the realm or below it.
+A text of `realm apply` has the member `sandbox`, and `--print` writes it.
+In a realm that is itself under `sandbox`, `--print` writes the member for no realm below, and `apply` ignores it there: each such realm is under `sandbox` whatever its text says.
+
+The host needs `runsc` (`docs/reference/install.md`, "The sandbox").
+Without it, `--sandbox` is refused with `unavailable`.
+
+Under `sandbox`:
+
+- A file lock does not cross between two tasks on one volume, and not between a task under `sandbox` and one that is not.
+  A database that two such tasks share, such as SQLite, is not safe.
+- A task has no device: a start that names one is refused, and `/dev/kvm` does not open.
+- A task receives a descriptor over a unix socket, and cannot send one.
+- A task with a tether uses the network stack of the host's kernel, in the namespace of its tethers.
+  A task with no tether uses gVisor's own network stack.
+- A task reads the kernel release `4.19.0-gvisor`.
+- Work that is dense in system calls is slower, and a task's memory and processor time count the processes of the sandbox too.
+
+`docs/realm-contract.md`, "A realm under `sandbox`", states the rule.
 The Linker applies a changed `--memory`, `--processes`, or `--cpus` limit to the realm's slice, and any task that starts after the change gets the new limit.
 The Linker enforces a changed `--live` limit at the next start.
 A task cannot have a limit of its own: its realm's limits apply to it, so run a task that needs a tighter limit in a realm with that limit.

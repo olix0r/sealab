@@ -60,7 +60,9 @@ func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 	if in.Serve || in.Listen {
 		// A task that serves binds a socket in serveMount that the host
 		// connects to, and runsc gives the host a socket of the task only
-		// with "all". "all" holds "open".
+		// with "all". "all" holds "open". An attached task has "all" too:
+		// its socket, TaskSocket, is sealab-tether's and not the task's, and
+		// "open" is not tried for it.
 		options = append(options, "--runtime-flag=host-uds=all")
 	} else {
 		// The task connects to the socket of its realm directory, which a
