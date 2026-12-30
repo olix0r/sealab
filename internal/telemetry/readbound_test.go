@@ -348,6 +348,35 @@ func TestAReadWhoseBodyStallsOverHTTP1GivesItsPlaceBack(t *testing.T) {
 	}
 }
 
+// Over HTTP/1.1, a body of Follow that holds a valid object in its first 64 KiB,
+// and stalls after them, is refused within the bound of the body: a read that
+// stops at 64 KiB takes the call, and the first flush then reads the rest of
+// the body with no deadline.
+func TestAFollowWhoseBodyStallsAfter64KiBGivesItsPlaceBack(t *testing.T) {
+	f := newFixture(t, nil)
+	f.s.bodyTimeout = 500 * time.Millisecond
+	f.s.writeTimeout = 500 * time.Millisecond
+	dial := deliverReads(t, f, nil)
+	body := `{"once":true}` + strings.Repeat(" ", 70000-len(`{"once":true}`))
+	conn := dial("/ab/t1")
+	if _, err := io.WriteString(conn, "POST /Follow HTTP/1.1\r\nHost: sealab\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n"+body); err != nil {
+		t.Fatal(err)
+	}
+	if got := answered(t, conn); got != http.StatusBadRequest {
+		t.Fatalf("a Follow whose body is above 64 KiB gets %d, want 400", got)
+	}
+	held := func() int {
+		f.s.reads.mu.Lock()
+		defer f.s.reads.mu.Unlock()
+		return f.s.reads.all
+	}
+	for end := time.Now().Add(5 * time.Second); held() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("a Follow whose body stalls keeps its place")
+		}
+	}
+}
+
 // h2Frame is a frame of HTTP/2 (RFC 9113, 4.1).
 func h2Frame(kind, flags byte, stream uint32, payload []byte) []byte {
 	n := len(payload)

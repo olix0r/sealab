@@ -152,7 +152,7 @@ The reader takes `usage` and `model` at these places, and nothing else:
 
 The service states the count as facts of the call, and writes the same facts on the line `call` under their keys.
 The facts go in the span that the server sends for the call, and in no header and no trailer of the answer (see `docs/reference/connect.md`, "Records").
-A service of a host's unit has no realm and sends no span, so its facts are on the line `call` alone.
+A service of a host's unit has no realm, and a daemon can be in a realm that holds no `/telemetry/write`: neither sends a span, so its facts are on the line `call` alone.
 
 | Key | Value |
 | --- | --- |
@@ -549,6 +549,8 @@ bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/k
 bin/sealab realm bind --bind /jev=./jev/jev
 ```
 
+On a host with the telemetry service, add `--bind /telemetry/write` to the command `realm new`, so that `sealab top` shows the tokens of the calls.
+
 Every task of that realm reads the key, so the realm holds this daemon alone.
 A host that makes no tether gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
 Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
@@ -746,6 +748,8 @@ bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --na
   -- --model /vol/models/m.gguf --device CUDA0
 bin/sealab realm bind --bind /llama=./llama/llama
 ```
+
+On a host with the telemetry service, add `--bind /telemetry/write` to the command `realm new`, so that `sealab top` shows the tokens of the calls.
 
 To give Claude Code this model, bind the service at the path of its kind: `--bind /model/anthropic=/llama`.
 

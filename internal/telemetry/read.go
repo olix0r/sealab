@@ -167,7 +167,7 @@ func (s *Service) ReadServices() []service.Service {
 					"Below its resources an export that a path of the question sent is as its sender wrote it, but the service removes the attribute sealab.server.path from each span and record of an export of the speaker system. A span that a task sent can hold the attribute sealab.trace_by, which is the Linker's word only in an export whose resource has sealab.speaker as system. " +
 					"A line with the member gone alone, which is true, says that exports of the caller's path are no longer kept, at the place in the stream where they were; it says no count. A caller with no cursor, or with last, has no such line before its first export. " +
 					"An empty object says that the call lives. A line with the member error ends the answer: it is an error in the form of every service. " +
-					"invalid_argument, before the stream starts: the body is no such object, the path is no path, a signal is none of the three, the cursor is none of this service, last is none of 1 to 10000, or last comes with a cursor.",
+					"invalid_argument, before the stream starts: the body is above 65536 bytes or is no such object, the path is no path, a signal is none of the three, the cursor is none of this service, last is none of 1 to 10000, or last comes with a cursor.",
 				Call: service.Stream(http.HandlerFunc(s.follow)),
 			},
 		},
@@ -454,6 +454,12 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 	}
 	path, names, cursor, last, once, fresh, err := followOf(caller, r.Body)
 	if err != nil {
+		// Over HTTP/1.1, the answer to a body that is not read to its end
+		// closes the connection: net/http otherwise reads the rest of the body
+		// first, and a caller that stalls then takes the time of the answer.
+		if r.ProtoMajor == 1 {
+			w.Header().Set("Connection", "close")
+		}
 		refuse(err)
 		return
 	}
@@ -639,10 +645,19 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 
 // followOf reads the body of Follow. last is 0 when the body has none. once
 // says that the body asks for a whole answer. fresh says that it has no cursor.
+// followBodyMost bounds the body of a call of Follow.
+const followBodyMost = 64 << 10
+
 func followOf(caller service.RealmPath, body io.Reader) (path service.RealmPath, names []string, cursor int64, last int, once, fresh bool, err error) {
-	raw, err := io.ReadAll(io.LimitReader(body, 64<<10))
+	// One byte past the bound says that more of the body remains. A read that
+	// stops at the bound takes such a call, and the first flush of the answer
+	// then reads the rest of the body with no deadline.
+	raw, err := io.ReadAll(io.LimitReader(body, followBodyMost+1))
 	if err != nil {
 		return path, nil, 0, 0, false, false, service.Errorf(service.InvalidArgument, "the body cannot be read")
+	}
+	if len(raw) > followBodyMost {
+		return path, nil, 0, 0, false, false, service.Errorf(service.InvalidArgument, "the body is above %d bytes", followBodyMost)
 	}
 	var in followInput
 	if len(strings.TrimSpace(string(raw))) > 0 {
