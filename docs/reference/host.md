@@ -183,6 +183,6 @@ curl -s --unix-socket $XDG_RUNTIME_DIR/sealab/runner/runner.sock -H 'Sealab-Real
 Whatever can reach the Runner's socket, or the socket of the telemetry unit, can state any realm path.
 
 The Runner and the Linker each serve one socket for the whole host, and each connects to its socket before it starts.
-When a program takes the connection, or its queue is full, the start fails with "another program serves the socket", before it reads a record, asks the host or changes a file: a second Linker or Runner, as one that an operator starts by hand, takes no socket of the first.
-After any other error than a refusal or "no such file", as for a path that is too long, the start fails at the same point, and the message holds that error.
+When a program takes the connection, its queue is full, the socket is of another type, or the connect times out, the start fails with "another program serves the socket", before it reads a record, asks the host or changes a file: a second Linker or Runner, as one that an operator starts by hand, takes no socket of the first.
+After any other error, as for a path that is too long, the start fails at the same point, and the message holds that error; only a refusal and "no such file" let the start go on.
 A socket file that no program serves is replaced.

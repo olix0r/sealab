@@ -1242,9 +1242,11 @@ func TestTheLabelOfARunReachesTheTether(t *testing.T) {
 // A start that lasts longer than the still bound keeps its connection.
 func TestASlowStartKeepsTheConnectionOfRun(t *testing.T) {
 	f := newServeFixture(t)
+	// The limit holds for each connection to the Linker that restarts with it,
+	// so the calls that set the test up come first.
+	caller := startTask(t, rootCaller(f.l), spawning)
 	f.more = func(c *Config) { c.stillTimeout = 300 * time.Millisecond }
 	f.restart(t, nil)
-	caller := startTask(t, rootCaller(f.l), spawning)
 	starts, got := tether(t, f)
 	f.fr.mu.Lock()
 	start := f.fr.onStart
