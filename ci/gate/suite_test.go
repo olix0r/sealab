@@ -342,3 +342,16 @@ func TestHeldByAgreesWithExplainOnRandomTrees(t *testing.T) {
 		t.Errorf("broken %q, failures %+v", rep.Broken, rep.Failures)
 	}
 }
+
+// The test of the trees shares the processors with the shards, so it has their
+// time limit.
+func TestTheTreesHaveTheTimeLimitOfTheShards(t *testing.T) {
+	// The stand-in builds a test binary that prints its arguments.
+	s := standinGo(t, `printf '#!/bin/sh\necho "$@"\n' > "$4"
+chmod +x "$4"
+`)
+	d, err := s.trees()
+	if err != nil || !strings.Contains(string(d.out), "-test.timeout 25m ") {
+		t.Errorf("%v: %s", err, d.out)
+	}
+}

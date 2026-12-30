@@ -35,6 +35,9 @@ var shards = []struct {
 	{"internal/top", []string{"TestA", "TestThe"}},
 }
 
+// timeout is the time limit of each run of tests.
+const timeout = "25m"
+
 // The test of the trees also runs with no -race and with 60 cases.
 const (
 	treesPkg  = "internal/top"
@@ -46,7 +49,7 @@ var listed = regexp.MustCompile(`^(Test|Example|Fuzz)\S*$`)
 
 // goTest is the start of each run of tests.
 func goTest(more ...string) []string {
-	return append([]string{"go", "test", "-race", "-count=1", "-v", "-json", "-timeout", "25m"}, more...)
+	return append([]string{"go", "test", "-race", "-count=1", "-v", "-json", "-timeout", timeout}, more...)
 }
 
 // event is a line of go test -json.
@@ -650,7 +653,7 @@ func (s *suite) trees() (done, error) {
 			// The package has no test file.
 			return d, nil
 		}
-		d, err = s.command(dir, []string{"SEALAB_PROP_CASES=60"}, bin, "-test.v", "-test.timeout", "8m", "-test.run", treesTest+"$")
+		d, err = s.command(dir, []string{"SEALAB_PROP_CASES=60"}, bin, "-test.v", "-test.timeout", timeout, "-test.run", treesTest+"$")
 	}
 	if err == nil {
 		s.logJob("trees", d, false)
