@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the images stand on a Debian with the fix of CVE-2026-136270
+
+### New
+
+Changed: each Containerfile that names Debian by its digest now names the image of 2026-12-18, which holds glibc `2.41-12+deb13u6`.
+The digest before it held `2.41-12+deb13u4`, in which a local user can become root through a setuid program and the variable `OUTPUT_CHARSET` (CVE-2026-136270).
+A task gains no privilege through a setuid file, so the fault gives a task nothing.
+
+### Do
+
+Build the images again from this version, and start each daemon again that runs one of them.
+To see the version in an image, run `podman run --rm --entrypoint dpkg-query localhost/sealab-base:dev -W libc6`.
+Update glibc on the host too: `no-new-privileges` protects a task, and not the host's own users.
+
 ## 2026-12-29: a bind is written as paths, and a model is at /model/KIND
 
 ### New

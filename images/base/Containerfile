@@ -29,7 +29,7 @@
 # The image holds no credential and no setting of the host.
 
 # Debian 13, slim, by the digest of its index.
-FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS lower
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS lower
 # curl, jq and python3 for a task's shell; bash, sh and sleep are in Debian.
 # A task with a network or with tethers has the host's bundle of certificate
 # authorities, which sealab-proxy names in SSL_CERT_FILE and GIT_SSL_CAINFO.
