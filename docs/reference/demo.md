@@ -13,6 +13,8 @@ KEY_FILE=$HOME/.config/sealab/secrets/NAME/key sh demo/demo.sh
 
 - The installed Linker, Runner and telemetry (see `docs/reference/install.md`, "Install"), and the images `localhost/sealab-svc-anthropic:dev`, `localhost/sealab-base:dev` and `localhost/sealab-agent:dev`.
   The root holds the last two under the words `base` and `agent` (see `docs/reference/install.md`, "The words of the images"), and the demo refuses to start when it does not.
+  `sealab host install` does not load these three images, and does not give the root these two words.
+  `docs/reference/install.md`, "Install" and "An agent with a model", build the images in a checkout and give the words.
 - `jq`, `curl`, `podman`, `systemctl`, `journalctl` and `timeout`, and `go` to build the stand-in for the provider.
 - `HOME` must be a path of letters, digits and `. _ / -`, because a volume is made of a secret below it.
 - `XDG_RUNTIME_DIR` must be `/run/user/UID`, where the installed units keep their sockets.

@@ -3,7 +3,7 @@
 A realm is a closed set of resources for work.
 It combines services, images, networks, devices, volumes, limits and tethers.
 A maker lends services, images, networks, devices and volumes by name, and a tether by its path or a prefix of it, and a realm below gets only what the realm above holds, or, for a volume, owns.
-The *maker* of a realm is the host, or each task of the realm above that holds `/sys/realm` (see `docs/reference/tasks.md`, "Realms and tasks").
+The *maker* of a realm is the host, and each task of a realm above it that holds `/sys/realm` (see `docs/reference/tasks.md`, "Realms and tasks").
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
 `docs/realm-contract.md`, the opening and "Lending by name", give the rules.
 
@@ -39,7 +39,10 @@ Only a set takes a longer bind below it.
 A right side can go on below a server: `--bind /cider=/peers/apple/cider` gives `/cider` the paths of the server of `/peers/apple` below `cider` (see `docs/reference/services.md`, "A name that the root binds").
 A realm's own bind is not above or below another bind of the realm: a call that would give such a pair gets `already_exists`.
 `realm bind` sets binds in a realm that the caller made: it binds a left side that the realm holds to the new right side, and adds one that it does not hold.
-A task that runs in a realm reaches a new service at its next call.
+An inward bind is different: without `--exact`, `realm bind` only adds it, and answers `already_exists` when the realm holds its path, also for the same right side.
+A task that runs in a realm reaches a new service at its next ask.
+An *ask* is a client's request to the Linker for a connection to a path.
+A client can use one connection for later calls, and they then reach the same server.
 `realm bind` with no realm named acts on the caller's own realm, and takes only `--bind /PATH=./REALM/.../NAME2` and `--exact` (see `docs/realm-contract.md`, "A change of a realm").
 `realm bind OUTER --bind /PATH=./REALM/.../NAME2` gives the realm `OUTER` such a bind, with the path read in `OUTER`, and with no task in `OUTER`.
 When the maker of `OUTER` bound `/PATH` to a local path, the new path is read from the maker.
@@ -106,7 +109,7 @@ Neither ever gives a name of the root that the caller does not hold under that n
 `docs/realm-contract.md`, "What the maker gave", says which entries have none.
 
 What a left side is bound to changes only at `realm bind`, which binds it to a new right side while no task runs in the realm or in a realm below it, or at any time when the path ends where it did (see "A change of a realm").
-What a name of the root leads to is decided at each call: the server that its bind reaches then.
+What a name of the root leads to is decided at each ask: the server that its bind reaches then.
 
 ## The words of the root
 
@@ -187,8 +190,8 @@ A maker gives them with `--device WORD[=SOURCE]`, at `realm new` and at `realm b
 
 ```
 bin/sealab realm bind --device gpu=nvidia.com/gpu=0
-bin/sealab realm new dev --image base --device gpu
-bin/sealab task run --realm dev --device gpu base -- ls /dev
+bin/sealab realm new gpu-dev --image base --device gpu
+bin/sealab task run --realm gpu-dev --device gpu base -- ls /dev
 ```
 
 For the root, the source is a CDI name, `VENDOR/CLASS=NAME`, which needs a CDI specification of the device on the host (`nvidia-ctk cdi generate`), or the path `/dev/kvm`.
@@ -236,7 +239,7 @@ sealab realm bind --tether /net/cloudflared='
 ```
 
 The root keeps the text in one form, with `; ` between two rules, so other white space is no change.
-Another order of the rules is a change, and so is an added rule: each waits for the tasks, as a changed text does.
+Another order of the rules is a change, and so is an added rule: each is refused while a task runs in a realm that holds the tether, as a changed text is.
 A realm lends and takes a tether whole, so split a tether when a part of it is lent alone.
 Each realm below takes tethers by the paths of the realm above, whole or by a prefix, and can rename them:
 
@@ -288,13 +291,13 @@ This example runs on a host with `sealab-tether` and the base image of `docs/ref
 ```
 bin/sealab realm bind --image base=localhost/sealab-base:dev
 bin/sealab realm bind --tether /providers/example='out tcp to example.com:80'
-bin/sealab realm new models --image base --tether /providers
-bin/sealab realm new models/web --image base --tether /web=/providers/example
-bin/sealab task run --detach --realm models/web --label reach base -- sh -c 'for n in example.com example.org; do curl -s -o /dev/null --max-time 15 http://$n/ && echo "$n reached" || echo "$n not reached"; done'
-bin/sealab task wait --output --realm models/web reach
-bin/sealab task output --tether --realm models/web reach
-bin/sealab task show --realm models/web reach
-bin/sealab realm remove models
+bin/sealab realm new lab --image base --tether /providers
+bin/sealab realm new lab/web --image base --tether /web=/providers/example
+bin/sealab task run --detach --realm lab/web --label reach base -- sh -c 'for n in example.com example.org; do curl -s -o /dev/null --max-time 15 http://$n/ && echo "$n reached" || echo "$n not reached"; done'
+bin/sealab task wait --output --realm lab/web reach
+bin/sealab task output --tether --realm lab/web reach
+bin/sealab task show --realm lab/web reach
+bin/sealab realm remove lab
 ```
 
 The task says `example.com reached` and `example.org not reached`.
@@ -347,8 +350,8 @@ A maker gives them with `--network WORD[=SOURCE]`, at `realm new` and at `realm 
 
 ```
 bin/sealab realm bind --network inet=pasta:--map-guest-addr,none
-bin/sealab realm new dev --image base --network inet
-bin/sealab task run --realm dev --network inet base -- python3 -c 'import socket; print(socket.gethostbyname("example.com"))'
+bin/sealab realm new net-dev --image base --network inet
+bin/sealab task run --realm net-dev --network inet base -- python3 -c 'import socket; print(socket.gethostbyname("example.com"))'
 ```
 
 `--network WORD` is short for `--network WORD=WORD`: the source is a word of the realm above, or of the root.
@@ -386,8 +389,10 @@ A task with a network or with tethers has the host's certificate authorities, un
 A realm has an environment: variables that each task of the realm has.
 A maker gives them at `realm new`, with `--env KEY=VALUE` as often as needed, which calls `/sys/realm/New` with the member `env`:
 
+Make the volume `main.gocache` on the host first, with `sealab volume new main.gocache`, unless the host offers it.
+
 ```
-bin/sealab realm new dev --volume main.gocache:gocache --env GOCACHE=/vol/gocache \
+bin/sealab realm new go-dev --volume main.gocache:gocache --env GOCACHE=/vol/gocache \
     --image work
 ```
 
@@ -402,8 +407,10 @@ Whoever runs a task in a realm trusts the realm's maker: a variable such as `LD_
 The realm's record holds it, so it is there after a restart and a reboot, and `sealab realm show NAME` prints it in a table of its own, with the columns `VARIABLE` and `VALUE`.
 `/sys/service/List` does not give it: a task reads its own environment.
 A value is not a secret: other processes of the host user can read it, and the realm's record holds it.
-sealab sets one variable in a task, `TRACEPARENT`: the trace of the ask or the call that started the task (`docs/realm-contract.md`, "What the Linker does").
+sealab sets `TRACEPARENT` in a task: the trace of the ask or the call that started the task (`docs/realm-contract.md`, "What the Linker does").
 A maker that gives a trace context in that variable chooses the trace of each task of the realm.
+With the Runner's flag `--sealab-image`, sealab also sets `PATH` and `PYTHONPATH`: each starts with a directory of sealab, before the value of the task, the realm or the image (`docs/reference/images.md`, "The mount and the variables").
+With that flag, a task with a network or with tethers also gets `SSL_CERT_FILE` and `GIT_SSL_CAINFO`, unless the image, the realm or the task sets them (`docs/reference/images.md`, "The certificates of the host").
 `sealab` and the module `sealab` for Python send the `TRACEPARENT` of their environment on each ask, so the calls of a traced program are in its trace.
 `sealab task show` prints the id of the trace in the line `trace`.
 `git-remote-sealab`, `sealab-proxy`, `sealab top` and `sealab view` send it too, on each connection that they ask for.
@@ -414,9 +421,13 @@ podman sets `container` and `HOSTNAME`, and a variable of the realm's, as one of
 A realm may have a working directory, in which a task of the realm starts when it gives none.
 A maker gives it at `realm new`, with `--workdir PATH`, which calls `/sys/realm/New` with the member `workdir`:
 
+Make the volume `main.src` on the host first, with `sealab volume new main.src`, unless the host offers it.
+The last command makes the directory `ws` in the volume.
+
 ```
-bin/sealab realm new dev --volume main.src:src --workdir /vol/src/ws \
+bin/sealab realm new src-dev --volume main.src:src --workdir /vol/src/ws \
     --image base
+bin/sealab task run --realm src-dev --workdir /vol/src base -- mkdir -p ws
 ```
 
 A task of the realm starts in it when it gives no `--workdir`, also a task that a task of the realm runs without `--realm`.
@@ -444,8 +455,10 @@ A working directory is no wall: a task can change to any directory that it can r
 `realm bind` changes a realm in place, with the options of `realm new`:
 
 ```
+bin/sealab realm new work-a --bind /sys/task --image base
 bin/sealab realm bind work-a --cpus 12
 bin/sealab realm bind work-a --exact --bind /sys/task --image base --cpus 12
+bin/sealab realm remove work-a
 ```
 
 Each option sets what it names, and the rest stays.
@@ -457,12 +470,12 @@ An inward bind stays while its path leads to a name that its last realm serves o
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 `realm unbind` takes one thing away, and states nothing else (see "One thing taken away").
 A realm below follows what a name leads to now, because a record holds the source's name and a restart resolves it again.
-A call that only adds binds, images, networks, devices and tethers that the realm does not hold is taken at any time, and a call that changes nothing is no error.
+A call that only adds binds, images, networks, devices and tethers that the realm does not hold is taken at any time, and a call that changes nothing is no error, but for an inward bind that the realm holds: without `--exact`, it gets `already_exists`.
 A bind above or below another bind of the realm is an exception: it changes where a path leads.
-It waits as any other change does, while a task runs in the realm, or in a realm below that reaches the path.
+It is refused while a task runs in the realm, or in a realm below that reaches the path.
 A call that gives a bind another source by which its path ends at the same server, or the same set, of the same realm is taken at any time too.
 `realm bind team --bind /git=/git/team` moves `/git` from `/git.team` so, when both names of the root lead to one daemon.
-Such a call waits when a realm above holds a longer bind below the old source or the new one, because that bind leads some paths elsewhere.
+Such a call is refused while a task runs when a realm above holds a longer bind below the old source or the new one, because that bind leads some paths elsewhere.
 A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
 So is a call that gives a path of a tether another source with the same text.
 A change of `--live` is taken at any time too.
@@ -473,7 +486,8 @@ The message names that realm.
 
 ## One thing taken away
 
-`realm unbind` takes away what its options name, and nothing else:
+`realm unbind` takes away what its options name, and nothing else.
+The names in these commands are examples: give names that the realm or the root holds.
 
 ```
 bin/sealab realm unbind svc --tether /llm
@@ -488,7 +502,11 @@ With several NAMEs, each realm is a call of its own, as for `realm bind`.
 
 A call takes all that it names or nothing, and it refuses a key that the realm does not hold.
 It is refused while something uses what it takes: a word that a daemon or a running task names, a tether that a running task has, and a bind while something runs that reaches it.
-With no NAME, a name waits for no task.
+`unbind` also refuses a served name, which goes with its daemon or its task: remove the daemon, or stop the task.
+With a NAME, it also refuses an inward bind whose path still leads to a served name or to a realm.
+To take such a bind away, run `realm unbind` with no NAME in a task of that realm that holds `/sys/realm`.
+With no NAME, the removal of a name is taken while tasks run.
+A removal acts on the next ask: a connection that is open stays until one end closes it.
 A realm below that would lose what it holds refuses it, and the message says what to unbind there first; but a name of the root goes also while a realm holds it.
 No unbind reaches a held realm, daemon or task: to take away what it holds, retire it first (see `docs/reference/tasks.md`, "A reboot").
 So a removal goes from the deepest realm up, and on the host the root is last.
@@ -511,6 +529,7 @@ The host has no text for its root, so the command there is a misuse.
 From above, run it in a task of the realm:
 
 ```
+bin/sealab realm new blog --bind /sys/service --bind /sys/realm --bind /sys/task --image base
 bin/sealab task run --realm blog base -- sealab realm apply --print > blog.json
 bin/sealab task run -i --realm blog base -- sealab realm apply --check - < blog.json
 bin/sealab task run -i --realm blog base -- sealab realm apply - < blog.json
@@ -595,7 +614,7 @@ Each entry has `kind` and `status`, and, where they apply, `name`, `realm`, `dae
 The exit status of `--check` is 0 when the text and the realm agree, 3 when anything differs, 2 for a misuse of the command line, and 1 on an error.
 
 `--check` judges no source of a tether, because it calls no `Bind`.
-The text of a tether where a path belongs, such as `tls to x`, is a difference and no refusal.
+The text of a tether where a path belongs, such as `out tls to api.example.com:443`, is a difference and no refusal.
 An apply of that text names it as a tether that the realm does not hold, and writes nothing.
 An apply acts in the realm of a task, so no `Bind` of it gives the root a text, and the Runner checks none.
 

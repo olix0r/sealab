@@ -54,6 +54,8 @@ It holds three harnesses, Claude Code, the Codex CLI and the Antigravity CLI `ag
 Its stage `lower`, the image without the binary, is `localhost/sealab-work-lower:dev`.
 The image of an agent that works on sealab is `images/agent` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-agent:dev` (see `docs/reference/install.md`, "Install").
 
+`images/tinker/Containerfile` builds `localhost/sealab-tinker:dev`, an image of a task with the Tinker SDK, on the stage `lower` of the base image (see `docs/reference/inference.md`, "The Tinker service").
+
 A try on a host, with a realm that holds `/model/anthropic`:
 
 ```
@@ -69,8 +71,9 @@ The base image holds it where Debian's `python3` finds it, so `import sealab` wo
 `NAME` is a name, or a path such as `/model/anthropic`.
 For a service of the system, by its name such as `sealab.task` or by its path such as `/sys/task`, `call` and `stream` use the form that the module finds (see `docs/reference/command-line.md`, "A call of an endpoint").
 The module finds it at the first such call of a process, for each socket.
-`sealab.names()` gives the answer of `/sys/service/List`, the whole object: `realm`, `services`, `images`, `networks`, `devices`, `tethers` and `volumes`.
+`sealab.names()` gives the answer of `/sys/service/List`, the whole object: `realm`, `services`, `images`, `networks`, `devices`, `tethers`, `volumes` and `cut`.
 It needs a realm that holds `/sys/service`.
+The answer has `cut`, which is `true`, only when the list in `services` is not whole: the list holds at most 256 entries.
 The module keeps one idle connection for each name, and the next call of the name uses it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
 It does not take the host's socket below `XDG_RUNTIME_DIR`, as the command line does.
@@ -80,6 +83,7 @@ A code that the six codes of "Errors" do not hold becomes `internal`, with the m
 An answer in a service's own form, such as an error of the Anthropic service, has the code `internal`, the whole answer as the message and the HTTP status.
 A status 200 answer that is not JSON has the code `internal` and the status 200.
 A socket that does not take a connection has the code `unavailable`, the status `None` and the message `cannot reach the socket SOCKET: REASON`.
+An ask that gets no answer that the module can read has the code `unavailable`, the status `None` and the message `no answer to the ask of PATH: REASON`, where PATH is the path that the module asks for, such as `/inbox` for the name `inbox`.
 A call that breaks after the connection stands has the code `internal`, the status `None` and the message `the call of PATH broke: REASON`, where PATH is the path of the request, such as `/a/B`.
 `sealab.stream(NAME, ENDPOINT, BODY)` is the call for an endpoint whose answer is NDJSON, as `/telemetry/read/Follow` gives.
 It is a generator that gives each line as a decoded object, as the line arrives:
@@ -299,7 +303,7 @@ Start an agent with an inbox, and send it a text from a task of the realm:
 
 ```
 bin/sealab task run --detach --realm agents --serve inbox --env SEALAB_INBOX_IDLE=600 agent -- claude 'TASK'
-sealab service call inbox/Send text='TEXT'
+bin/sealab task run --realm agents agent -- sealab service call inbox/Send text='TEXT'
 ```
 
 The front serves the inbox when the task has the directory `/run/sealab/serve`, `ServeDir` in `service`, and the local address is not there yet.
@@ -761,7 +765,11 @@ A kind whose client sends no warm-up has none.
    Another error, or an answer that is no JSON, is a failed read.
    It waits at most 7 seconds for each answer: the Linker's own bound for `List` and for `Describe` of a set, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
    The Linker answers each after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
-   A stop, TERM, INT or QUIT, that arrives while it reads, or after the read and before the start, ends the proxy at once, with 128 and the signal's number, and the command does not start.
+   The proxy watches for a stop, TERM, INT or QUIT, during its first reads: `/model`, the list of the realm and the telemetry service.
+   A stop that arrives during them ends the proxy at once, with 128 and the signal's number, and the command does not start.
+   Other reads come after them: the description of a path that a variable names, that of the path of each kind in a realm that does not hold `/sys/service`, and the list for the line of an error.
+   A stop that arrives during such a read waits for it, for at most 7 seconds, and each further read adds its own wait.
+   The command does not start after a stop.
    The proxy drops every other signal that arrives before the start: the command reads its files at its start.
 2. It chooses the realm's name of each kind: the value of the variable `SEALAB_PROXY_KIND_SERVICE`, with the kind's name in capitals, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, or the default name when the variable is not set or is empty.
    The value of the variable is a name, or a path of the realm with its `/`, such as `/llm/claude`.

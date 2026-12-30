@@ -6,7 +6,8 @@ A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
 A realm holds services, images, networks, devices, volumes, tethers, an environment, a working directory and limits, and has no process of its own.
 A task is a program that runs in a realm, in a container with a read-only root.
-It writes in `/tmp` and in the realm's volumes, holds the realm's services under the same paths, and has no device unless its start names it.
+It writes in `/tmp`, `/var/tmp`, `/dev/shm` and the realm's volumes that are not read-only, holds the realm's services under the same paths, and has no device unless its start names it.
+A task that serves a name also writes in `/run/sealab/serve`, and a task that runs as root also writes in `/run` and `/dev`.
 Its network is that of the realm's tethers, and it has none when the realm holds none (`docs/reference/realms.md`, "A realm's tethers").
 A start that names a network of the realm has that network instead (`docs/reference/realms.md`, "Networks of the host").
 The root of a task with a device other than `/dev/kvm` is not read-only (see `docs/reference/realms.md`, "A realm's devices").
@@ -195,7 +196,12 @@ An interrupt during the start of `task run --detach` lets the start answer for u
 When its standard output closes, `task run` ends with 141 at its next write, and the task ends with the call.
 `--for` ends the wait with 1 and `deadline_exceeded` when its time has passed and the task has not ended, and does not stop the task either.
 A closed standard output gives 141.
-A task's own status can also be 1, 2, 130 or 141; a script that must tell them apart reads `--json`.
+A task's own status can also be 1, 2, 130 or 141.
+A script that must tell them apart reads the state of the task in the JSON of `task wait` or `task show`.
+`task run` takes `--json` only with `--detach`, and `task wait` does not take it with `--output`.
+`task run` and `task wait --output` print the line of the end on standard error for a task that did not end as `exited`.
+When that line says `exit N`, `N` is the task's own status.
+A line with no `exit N` is that of a task with no status, and the command then gives 1.
 
 A task inside a realm that holds `/sys/task` runs a task as a tool in the same way, with no `--realm`:
 
@@ -211,7 +217,9 @@ The outer task writes the inner task's hello on standard output and the line of 
 `--serve NAME` of `task run` makes a task a server while it runs, and may be given more than once.
 
 ```
+bin/sealab realm new team --image base
 bin/sealab task run --detach --realm team --serve inbox base -- python3 -m app.inbox
+bin/sealab realm remove team
 ```
 
 - `NAME` has the form of a `NAME` of `daemon new`, a label or the earlier form ("A daemon").
@@ -235,14 +243,16 @@ A daemon is a standing order to run a task: it starts a task, and when that task
 It is the way to keep a program running across its own end, a restart of the Linker and a reboot.
 
 ```
+bin/sealab realm new team --image base
 bin/sealab daemon new live --realm team base -- python3 -m app.live
 bin/sealab daemon list --realm team
 bin/sealab daemon show live --realm team
 bin/sealab daemon stop live --realm team
 bin/sealab daemon start live --realm team
-bin/sealab daemon start refresh --realm team --now
 bin/sealab daemon remove live --realm team
 bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m app.refresh
+bin/sealab daemon stop refresh --realm team
+bin/sealab daemon start refresh --realm team --now
 bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- python3 -m app.inbox
 ```
 

@@ -2,6 +2,11 @@
 
 The program that this RFC names `rasta` has the name `sealab-tether` now.
 
+Status: this is the statement of the problem.
+`sealab-tether` is built to answer it, and RFC 0002 describes it.
+"Setting" and "Problem" describe the time before `sealab-tether`.
+Line 9 of "Done" is open: R11 states no factor, and no test compares its loads with `pasta`.
+
 This RFC states a problem, and what an answer must hold.
 It chooses no mechanism.
 "Prior art" and "Assessment" say whether existing programs suffice.
@@ -152,7 +157,7 @@ The wording follows each tool's own documents, and no rule here was run.
 
 - **What exists covers parts.** `pasta` with nftables gives R1, R4 and R12 by address. A proxy gives R5 for HTTPS, at the cost of R12. Nothing gives R2 and R3 in a form that a supervisor can lend, and nothing gives R9.
 - **The gap is not a network stack.** Two trials show that the kernel of the task's own namespace ends every TCP connection and every UDP datagram of the task and hands it, with its destination, to one process. The namespace has no interface to the outside. A user-mode TCP/IP stack, in any language, parses packets for nothing.
-- **What must be written is small.** A process in the task's namespace accepts what the kernel hands it. A process on the host decides each opening by the allowances and opens it, and a third moves the bytes. None parses a packet of the task's traffic. The estimate of a stack in Rust was 5,000 to 8,000 lines; this is less, and the part that faces a task's bytes is a reader of one TLS ClientHello and of DNS questions.
+- **What must be written is small.** A process in the task's namespace accepts what the kernel hands it. A process on the host decides each opening by the allowances and opens it, and a third moves the bytes. None parses a packet of the task's traffic. The estimate of a stack in Rust was 5,000 to 8,000 lines. The part that faces a task's bytes is a reader of one TLS ClientHello and of DNS questions.
 - **Memory safety is then cheap, and matters less than place.** The process that reads a task's first bytes holds no socket of the host. The process that opens sockets of the host reads requests of a few fields, and no traffic. The process that moves the bytes can open nothing.
 - **Speed decides nothing.** Every option moves more than 1 Gbit/s, and a chain of two joined processes measured 3.9 to 4.7 GiB/s.
 - **R9 rests on a process that reads no traffic.** The task cannot leave its namespace, and the kernel holds that. The process that opens sockets of the host reads no traffic, and seccomp and Landlock confine it. A wall by address behind it, held by the kernel, needs one step by root.

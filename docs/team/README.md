@@ -27,7 +27,7 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 
 A driver runs in a realm that holds:
 
-- the services `git`, `/model/anthropic`, `/sys/realm`, `/sys/service` and `/sys/task`;
+- the services `/git`, `/model/anthropic`, `/sys/realm`, `/sys/service` and `/sys/task`, and, when the team is to send telemetry, `/telemetry/write`;
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
   The realm of a track has the one image `dev` in their place, and no volume `gomod`;
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
@@ -47,7 +47,6 @@ That realm has the one image `dev`, which takes the place of the words `agent`, 
 It has no volume `gomod` and none of its four variables: `go` reads the modules of the image.
 
 The bound of eight cores holds the track, its driver and every realm of its team to eight cores together, so the tests of one team leave the rest of the host free.
-The realm `sealab` holds the volume of modules under the name `gomod`, and the realm `gomod-fill` is its one writer.
 A realm without the volume and the four variables builds from the image's own modules, and gets no new one.
 
 An agent in a realm that holds those services, images and volumes makes the driver's realm below itself, and lends its own volumes, with a directory of its records that it makes first:

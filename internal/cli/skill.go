@@ -277,8 +277,10 @@ It ends when its work ends.
 `+"`--env SEALAB_INBOX_IDLE=SECONDS`"+` (0 to 3600) before `+"`agent`"+` makes it wait that long for a message each time.
 `+"`sealab realm show`"+` lists its inbox with the protocol `+"`%[10]s`"+`.
 Send with `+"`sealab service call NAME/Send text=TEXT`"+`, and name in TEXT the inbox for an answer.
-From the host, send from a task of the realm.
+From the host, or from a realm above, send from a task of the realm:
 
+- Start in REALM, below yours: `+"`sealab task run --realm REALM --detach --serve inbox --env SEALAB_INBOX_IDLE=600 agent -- claude 'its task'`"+`
+- Send: `+"`sealab task run --realm REALM agent -- sealab service call inbox/Send text=TEXT`"+`
 - Start a Codex agent, and go on: `+"`sealab task run --detach --label helper agent -- codex 'its task'`"+`
 - Start an agy agent, and go on: `+"`sealab task run --detach --label helper agent -- agy 'the task of the agent'`"+`
 

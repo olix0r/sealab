@@ -2,6 +2,11 @@
 
 The program that this RFC names `rasta` has the name `sealab-tether` now.
 
+Status: `sealab-tether` is built, and this RFC describes its design.
+`docs/reference.md` says what the program does.
+"The order of building" is the plan from before the build, and "Size" gives the estimate beside what was built.
+The points under "Open questions" are open.
+
 This RFC gives the mechanism for RFC 0001.
 RFC 0003 gives the language of allowances.
 "Tried" marks what a trial on one host showed: Linux 7.0, rootless podman 5.7, crun 1.21, nftables.
@@ -43,14 +48,17 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 - The gate's `CAP_NET_ADMIN` is in podman's user namespace. The gate holds no descriptor of another namespace and its seccomp filter refuses `setns`, so it acts on its own island alone.
 - rasta does not see the container. What the container must be for these walls to hold stands in "What the container must be".
 - Each task has its own island and its own processes (R10). They run as one uid today, so each one's seccomp filter refuses the calls that signal or trace another process.
-- Each process starts with an empty environment and with no descriptor of the caller: its standard error is a pipe that `rasta` copies, line by line and with a bound.
+- Each process starts with an empty environment, and the gate alone gets `PATH`.
+  No process holds a descriptor of the caller but the file of the facts and the claimed sockets, which the opener holds.
+  The standard error of each process is a pipe that `rasta` copies, line by line and with a bound.
 - `rasta` runs as a plain user of the host, never as the host's root: the walls above rest on podman's user namespace.
 - A task's limit of open descriptors is set below rasta's own. The kernel counts descriptors in flight for each uid, so a task that holds many in flight could otherwise stop the passing of sockets between the processes. Tasks of one user add up. A task that fills its limit also stops the start of a new container of that user, because the runtime passes a descriptor under the new container's limit; rootless podman has this with any network. Only a uid for each task closes both.
 - Every process is Rust. The parsers of a ClientHello, of a DNS question, of a DNS answer and of a packet header hold no `unsafe` (R8).
 
 ## The start
 
-1. `rasta` parses the allowances. A text that fails, or a set that is not within the set that a supervisor names, ends the start.
+1. `rasta` parses the allowances. A text that fails ends the start.
+   `sealab-tether up` does not compare two sets: a supervisor that lends a narrower set runs `sealab-tether within` first.
 2. It binds each port of the host that an `in` allowance claims, for both families, with no `SO_REUSEPORT`. A port in use ends the start, so two tasks never share a claim. The opener sets the option on a claimed UDP socket after the bind, so that the flows of the port share it. A port below the host's `ip_unprivileged_port_start` needs a step by root, and `rasta` gives none.
 3. It makes the island, a new network namespace in podman's user namespace: `lo`, a dummy interface, a default route for each family that the host routes, and one table of nftables.
 4. The table hands over what the task sends outward. It leaves traffic to the island's own addresses alone. Its last chain drops and counts each packet that would leave by another interface than `lo`.
@@ -83,8 +91,9 @@ Under an allowance by name, the true peer may be another address of that name.
 | any other refusal, and a far host that is down | `connect` succeeds, then a reset |
 
 A task has at most 4,096 openings at one time, and fewer where the host's limit of descriptors is lower.
-Half of them are for the peers of `in` allowances, so that peers cannot take the places of the task's own connections.
-A further connection is reset.
+Peers of `in` allowances hold at most half of them, so that peers cannot take all the places of the task's own connections.
+The task may hold all of them.
+At the bound, a further connection of the task replaces its UDP flow that rests longest, and is reset when there is none.
 No process of rasta waits on another without a bound: a full queue drops a refusal or an answer, and never stops a reader.
 
 ## Names
@@ -124,19 +133,20 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 - A peer on the host itself shows as the stand-in address of the host, with its own port. `from host` admits it; a prefix admits no address that the host holds. For UDP, `from host` holds for a datagram that arrived by the loopback interface alone: a machine on the link can forge an address of the host as its source.
 - Two peers on the host with one source port would show as one peer. The second is refused while the first lives.
 - For UDP, the check of the interface holds the host's addresses from the start of the run. A peer at an address that the host got later is refused, and reaches the task by the loopback address.
-- Inbound openings have half of the task's bound, and take no place of an outward one. Without that, peers could fill the bound and stop the task's own connections.
+- Inbound openings have at most half of the task's bound, and never replace an outward one. Without that, peers could fill the bound and stop the task's own connections.
 - The task listens on the address of each family that it serves. A family with no route of the host does not answer a peer of that family.
 - `in` and `out` are separate. A peer that an `in` allowance admits gets answers; the task opens nothing to it without an `out` allowance.
 
 ## A supervisor
 
 rasta makes an island and holds its walls.
-It starts no container and knows no container runtime: that is the work of the supervisor, such as sealab.
-`rasta up` is the whole of the interface.
+`rasta up` starts no container and knows no container runtime: that is the work of the supervisor, such as sealab.
+For a supervisor that starts the container itself, `rasta up` is the whole of the interface.
+The program can also take the place of `conmon`, and then it starts the runtime: see `docs/reference.md`, "What the seat does". sealab uses it so.
 The host tests have a script of their own, `tests/host/run.sh`, that starts podman.
 
 ```
-podman unshare rasta up --allow 'out tls to api.example.com:443' --facts FILE --at PATH
+podman unshare sealab-tether up --allow 'out tls to api.example.com:443' --facts FILE --at PATH
 podman run --network=ns:PATH --dns=10.255.255.1 … IMAGE
 ```
 
@@ -178,20 +188,23 @@ rasta cannot see the container, so the supervisor holds these, and a test of the
 | has `10.255.255.1` as its nameserver, and no search domain of the host | the gate answers there, and the domains name the host's network |
 | has a hosts file that is not a copy of the host's | the copy tells the names and addresses of the host's network. The opener refuses those addresses, whatever the file says |
 
-The name `host.rasta.internal` for the stand-in address of the host is the supervisor's to give, in the container's hosts file.
+The name `host.sealab.internal` for the stand-in address of the host is the supervisor's to give, in the container's hosts file.
+The older name `host.rasta.internal` still works.
 
 ### For sealab
 
-- **One unit for the island, beside the task's unit.** It has `Type=notify` and `NotifyAccess=all`, since `rasta up` is a child of `podman unshare`, and stands in the realm's slice, so its CPU and memory count against the realm. The task's unit starts after it and is bound to it: systemd ends each one with the other, and sealab watches nothing.
-- **sealab holds most of the table today.** It drops each capability, permits no gain of one, gives a seccomp profile that refuses `keyctl`, and joins podman's user namespace. It must add the nameserver, the search domain, the hosts file, the limit of open descriptors, and the namespaces of processes and IPC in words. What it mounts, such as the socket of a realm, is its own way out of a task, and stands under its own rules.
-- **The root states the allowances.** A realm passes them on by name, and a task runs in the sum of its realm's allowances. No caller gives a path.
+- **One unit for a task.** `sealab-tether` takes the place of `conmon` in the unit of the task, and starts `sealab-tether up` as its child.
+  The network is in that unit, so its CPU and memory count against the realm.
+- **sealab holds the table.** It drops each capability, permits no gain of one, gives a seccomp profile that refuses `keyctl`, and joins podman's user namespace.
+  It also states the nameserver, the search domain, the hosts file, the limit of open descriptors, and the namespaces of processes and IPC. What it mounts, such as the socket of a realm, is its own way out of a task, and stands under its own rules.
+- **The root states the allowances.** A realm passes them on by name, and a task whose start names no network runs in the sum of its realm's allowances. No caller gives a path.
 - **No opening is a call of sealab.** A restart of its services ends no connection.
 
 ### The other commands
 
-- `rasta check` reads an allowance and prints it in its one form, or says what is wrong.
-- `rasta within` compares two sets and exits 0 or 1, for a supervisor that lets one party narrow the set of another.
-- `rasta ranges` prints what `public` leaves out.
+- `sealab-tether check` reads an allowance and prints it in its one form, or says what is wrong.
+- `sealab-tether within` compares two sets and exits 0 or 1, for a supervisor that lets one party narrow the set of another.
+- `sealab-tether ranges` prints what `public` leaves out.
 
 ### What is tried
 
@@ -251,7 +264,8 @@ Kept, against a proxy: git over SSH, a program that ignores proxy variables, and
 
 ## Size
 
-About 5,000 lines of Rust, and as many of tests: an estimate.
+The estimate was about 5,000 lines of Rust, and as many of tests.
+The program as built is more than twice that.
 The host must hold `ip` and `nft`.
 `unsafe` stands in one module of system calls, and in no parser.
 

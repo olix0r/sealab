@@ -5,6 +5,7 @@ It is the program `sealab-bridge`, which runs as a daemon of a realm on each hos
 Each program holds a secret key and names the public key of the other: it admits and dials that key alone.
 It speaks `sealab.olix0r.net/connect/v1` (`docs/reference/connect.md`): on the borrowing host it is a server, and on the lending host it is a client of the Linker ("The protocol connect/v1").
 Both hosts need a version of `sealab-bridge` and of sealab that speaks it.
+No version up to v0.1.0-rc.4 speaks it.
 The host that lends decides what the other host reaches by the binds of the realm of its bridge, and by nothing else.
 
 The source is in `bridge/`, and `docs/reference/building.md`, "The bridge", says how to build it.
@@ -12,12 +13,15 @@ The source is in `bridge/`, and `docs/reference/building.md`, "The bridge", says
 ## Join two hosts
 
 The example joins the hosts `apple` and `us`.
+The name `us` also stands for the realm on `apple` that lends to the host `us`.
+In "Read each other's version", it also stands for a name that `apple` serves.
 `apple` lends its service `cider`, and a task of `us` calls `/peers/apple/cider/Press`.
 `apple` accepts on the UDP port 47842, and `us` dials it.
 Each host has a volume `bridge`, which holds the static binary `sealab-bridge` and gets the key file.
 The binary runs in the image `base`.
 
 `bridge/try.sh` runs these commands between two realms of one host, which stand for the two hosts, and prints `PASS`.
+It takes one argument, and the realm that runs it needs two tethers: the head of the script says more.
 It lends a directory of a volume that its realm holds, and makes no volume.
 
 ### The volume
@@ -123,7 +127,7 @@ sealab realm new press --bind /cider=/peers/apple/cider --image base
 
 ### The first call
 
-In a task that holds `/peers`:
+On the host `us`, or in a task of a realm that holds `/peers`:
 
 ```
 sealab service call /peers/apple/cider/Press '{"apples": 3}'
@@ -158,6 +162,8 @@ sealab daemon new bridge --realm us --serve us --local base -- \
 sealab realm bind --bind /peers/us=./us/us
 sealab realm bind us --bind /version=/sys/version
 ```
+
+In `./us/us`, the first `us` is the realm, and the second is the served name.
 
 On `us`, the bridge also connects to the socket of its own task, so `apple` can call what the realm `peers` holds:
 
@@ -215,8 +221,8 @@ The command line then works there: a task of `work` runs `sealab realm new` and 
 Whoever holds the key of the peer then runs programs on this host, within that realm.
 Give that realm the images, volumes and limits that the other host may use, and no more.
 
-A task that starts in `us` itself gets the tether of the bridge, and fails while the bridge holds the port.
-So the other host runs each task with `--realm`, in a realm that it makes below `us`.
+A task that starts in the realm `us` of `apple` itself gets the tether of the bridge, and fails while the bridge holds the port.
+So the other host runs each task with `--realm`, in a realm that it makes below the realm `us`.
 
 When the link drops, the connection of an attached `sealab task run` ends.
 The tether of the lending host then sends the task SIGTERM, and SIGKILL 10 seconds later (`docs/reference/connect.md`, "A task's connection").
@@ -234,6 +240,9 @@ sealab view realm us
 
 `reaches` names what the realm holds, which is the most that a program in it can lend.
 `serves` names what its daemons serve: on `us`, `./apple`, which opens as the set of what `apple` lends, and `held by` names the realms of `us` that have a path to it.
+The set on `us` needs `/sys/service` in the realm `us` of `apple`, which "Join two hosts" does not bind.
+"What `sealab service list` shows" has the command that binds it.
+Without the bind, the set does not open.
 
 `reaches` is a bound and not a record of use: the holder of the key may call all of it.
 A bridge with no `--connect` lends none of it.
@@ -310,7 +319,13 @@ On `apple`, `sealab daemon stop bridge --realm us` ends the link until `sealab d
 `sealab realm remove us` ends the lending, with the realm and its daemon.
 On `us`, the same commands for the daemon `apple` and the realm `peers` end the borrowing.
 While the link is down, a call of a path below `/peers/apple` answers `unavailable`, with the reason that the bridge of `us` gives.
-To lend less, remove the realm and make it again with fewer binds.
+To lend less, stop the daemon, take the bind away, and start the daemon again:
+
+```
+sealab daemon stop bridge --realm us
+sealab realm unbind us --bind /cider
+sealab daemon start bridge --realm us
+```
 
 ## The program
 

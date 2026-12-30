@@ -86,7 +86,8 @@ The start:
 9. It confines itself. It starts no program after step 6.
 
 The wait for the delivery in step 4 ends after 10 seconds, and the start then fails.
-No other step of the start has a bound of its own: the start timeout of the unit bounds them all.
+In step 5, `up` has a bound of its own on its processes: see "What `up` does".
+The tether sets no other bound on a step of the start: the start timeout of the unit bounds them all.
 A step from 3 to 8 that fails ends the start: the tether says why in one line on its standard error, writes `{"data": -1, "message": TEXT}` to the sync pipe, and exits 1.
 TEXT is what that line says after `sealab: `.
 When the runtime fails, TEXT ends with the last 4096 bytes at most that the runtime wrote on its standard error.
@@ -189,6 +190,9 @@ A supervisor starts it, gives `PATH` to a container as its network namespace, an
   With none, the island opens nothing.
   `--facts FILE` names the file of the facts: see "The facts".
   A FIFO with no reader is a failed start, and `sealab-tether up` waits for no reader.
+- It reads `/etc/resolv.conf` once, at its start. A later change of the file has no effect on the island.
+  The start fails with exit 3 when the file names no nameserver that a route of the host reaches, also for a set that needs no lookup.
+  An address with a scope, such as `fe80::1%eth0`, does not count.
 - `--at PATH` names the file of the island.
   The path is absolute, and its directory exists.
   The mount at `PATH` stands in the mount namespace of `sealab-tether up`, which is podman's own under `podman unshare`.
@@ -204,6 +208,7 @@ A supervisor starts it, gives `PATH` to a container as its network namespace, an
   So `PATH` itself has no name that ends in `.lock`: that is a refused command, with exit 2.
 - It claims the ports of the set, then makes `PATH` free, and then starts its four processes.
   A port in use ends the start before that, and what stands at `PATH` stays.
+  The four processes have 10 seconds to report that they are ready, or the start fails.
   A start that fails exits with 3 and a line on standard error, and leaves no island at `PATH`, no lock, no claimed port and no process.
   The last words of a process that fails stand before that line.
 - When each process is confined and the island is bound, it sends `READY=1` to the socket that `NOTIFY_SOCKET` names, when that is set, and then writes the line `ready` to standard output.
@@ -282,11 +287,20 @@ ready
 ```
 $ podman run --rm $ISLAND --entrypoint sh docker.io/curlimages/curl -c \
     "printf 'HTTP/1.0 200 OK\r\n\r\nhello from the container\n' | nc -l -p 8080" &
+```
+
+Wait until the container listens, and then call it.
+A call before that ends with a connection reset.
+
+```
 $ curl -sS http://127.0.0.1:8080/
 hello from the container
 ```
 
 `nc` also prints the request of `curl` on the terminal of the container.
+
+Both examples use the same `PATH`.
+End one `sealab-tether up` with Ctrl-C before you start the next one.
 
 ## The bounds of an island
 
@@ -294,7 +308,8 @@ hello from the container
 - A task has at most 4,096 openings at one time: connections out, connections in, and UDP flows. Each process raises its soft limit of open descriptors to the hard limit. A hard limit below 8,512 lowers the bound, and the opener says so at its start.
 - Peers hold at most half of that bound, over all `in` allowances: 2,048 connections and flows. The other half is for the task alone. The task may hold the whole bound, and each new peer is then refused.
 - At the bound, a new connection or flow of the task replaces the flow of the task that rests longest, and is refused when there is none. It never replaces a flow of a peer.
-- At the bound of peers, or at the whole bound, a new flow of a peer replaces the flow of a peer that rests longest, and is refused when there is none. It never replaces a flow of the task. A connection of a peer replaces nothing: it is reset. Each refusal is a fact with the `why` `full`. An idle connection of a peer has no limit of time, so admitted peers can keep other peers out.
+- At the bound of peers, or at the whole bound, a new flow of a peer replaces the flow of a peer that rests longest, and is refused when there is none. It never replaces a flow of the task. A connection of a peer replaces nothing: it is reset. Each of these refusals of a peer or of a flow is a fact with the `why` `full`.
+  A refused TCP connection of the task leaves no fact. An idle connection of a peer has no limit of time, so admitted peers can keep other peers out.
 - The host's user needs room for the threads of an island: see "The threads of each process".
 - The gate's listener holds 4,096 connections that wait for the gate's `accept`. The accepted socket passes to the opener with the gate's first record of the connection. The opener reads no byte of it, and closes it with a refusal. The gate keeps its own descriptor of the socket for the look at a ClientHello and for the alert of a refusal, and closes it at the opener's word.
 - Under `out tls`, the first bytes of a connection are a whole ClientHello with one server name or none, or the connection is refused with the `why` `no-hello`. A server name that is no name refuses it too, such as an address, or a name with a final dot: RFC 6066 permits none, and a server can take it for another name. A client removes the dot itself, as `curl` does.
@@ -372,10 +387,25 @@ The island holds IP traffic alone. A socket of another family passes beside it: 
 - A packet that the island's table refuses gives a `refuse` with `"by":"table"`: `{"t":…,"ev":"refuse","dir":"out","proto":"tcp","addr":"1.1.1.1","port":22,"why":"no-allowance","by":"table"}`. Its `proto` is `tcp`, `udp` or `other`. A fact with `other` has no `port`: a ping, another protocol, or a packet whose port stands behind its first 64 bytes. A packet of the kernel's own gives no fact.
 - The island gives a ping socket to a process of group 0, as podman's default does in a container's own network. The table refuses the echo request, so a ping fails with "operation not permitted" and leaves a fact.
 - The table logs 200 refused packets at once, and 100 more in each second. It rejects each packet over that, and counts none. For protocols other than TCP and UDP, a peer can use that number up: the kernel answers a datagram to a claimed port where no program listens, and the table takes the answer as such a packet. The task's rate of refusals below holds for what the table logs.
-- A `refuse` has a `why`. Beside those of a decision: `full` (the bound), `peer-address` (a peer whose address the island cannot take, or a UDP peer with source port 0, to which no answer can go), `no-socket` (no socket for the flow or for the peer), `no-flow` (a datagram at a port of the task's flows from a stranger), `peer-taken` (a UDP peer on the host with the source port of another whose flow lives), `late-address` (a UDP peer on the host with an address that the host got after the start of the run).
+- A `refuse` has a `why`. A decision of the opener gives one of these:
+
+  | `why` | What it means | What to change |
+  |---|---|---|
+  | `no-allowance` | no allowance permits this protocol, port and destination. A `refuse-name` has this `why` too | add an allowance. For `tcp` or `udp` to a name, the task looks up the name first, and dials an address of the answer |
+  | `not-public` | the address is not public, and `public` does not reach it | allow its prefix |
+  | `host-address` | the address is the host's, or stands for the host, and no allowance permits it | to reach the loopback of the host, allow `host` on that port, and dial `host.sealab.internal`. No allowance reaches another address of the host |
+  | `never-address` | a loopback, unspecified, multicast or broadcast address | nothing: no allowance reaches it |
+  | `no-hello` | only a `tls` allowance can permit this, and the gate got no ClientHello that it takes | send TLS with at most one valid server name, or use a `tcp` allowance |
+  | `no-name` | the ClientHello has no server name, and the `tls` allowance is to a name | send the server name, or allow a place |
+  | `no-address` | the server name matches, and the name has no usable address of the family that the task dialled: a public one that the host does not hold | for a private address, allow its prefix |
+  | `name-mismatch` | no `tls` allowance names the server name. The program gets a TLS alert | allow that name |
+  | `dns-port` | port 53 | nothing: no allowance opens it. Look up names with the resolver of the container |
+
+  Beside those of a decision: `full` (the bound), `peer-address` (a peer whose address the island cannot take, or a UDP peer with source port 0, to which no answer can go), `no-socket` (no socket for the flow or for the peer), `no-flow` (a datagram at a port of the task's flows from a stranger), `peer-taken` (a UDP peer on the host with the source port of another whose flow lives), `late-address` (a UDP peer on the host with an address that the host got after the start of the run).
 - A fact has `ev`: `open`, `close`, `refuse`, `resolve` (a lookup of type A or AAAA for a name that the set permits), `refuse-name` (a lookup that it refused) or `left-out` (a count of the facts of lookups or of UDP flows that a rate left out).
 - Refusals (`refuse` and `refuse-name`) have a rate for each direction, and lookups (`resolve`) have a rate of their own: each is 50 at once, then 10 each second. A `refuse` with `dir` `in` is a peer's. A `refuse` with `dir` `out` and each `refuse-name` are the task's. A peer that the set refuses takes nothing from the rate of the task's own refusals. A UDP peer that the set admits can: when the task answers a peer whose flow has ended, the answer is a new flow of the task, and its refusal has `dir` `out`. A fact `"ev":"refuse","dir":"in","why":"left-out","count":N` counts the refusals of that `dir` that the rate left out, and a fact `"ev":"left-out","of":"resolve","count":N` counts the lookups. A task makes a refusal or a lookup with one packet, and a peer makes a refusal with one packet. Neither count has a `proto`, and the count of lookups has no `dir`.
-- Three answers leave no fact and no count: a lookup of another type for a name that the set permits, a lookup above the bound of 256 that wait, and an outbound TCP connection above the bound of connections.
+- These leave no fact and no count: a lookup of another type for a name that the set permits, a lookup above the bound of 256 that wait, an outbound TCP connection above the bound of openings, a new UDP flow above the gate's 4,096 flows, and a new UDP flow that the opener's full queue drops.
+  A later datagram of a dropped flow can start it.
 - A count waits in the opener until the next fact, or until its end. A count is lost when the opener is killed or when the file takes no write. Lookups and refusals that are under way when the task ends can be in no count.
 - The `open` and the `close` of a UDP flow have a rate of their own for each `dir`: 100 at once, then 20 each second, for `in` and for `out`. A flow costs one datagram, and an outside peer sends that under any source. Peers take nothing from the rate of the task's own flows. A fact `"ev":"left-out","dir":"in","proto":"udp","count":N` counts the opens and closes of that `dir` that the rate left out, so an `open` may stand without its `close`, and a `close` without its `open`. The `open` and the `close` of a TCP connection have no rate: each costs a real connection.
 - Above the rate, the facts count the flows of a task and do not name them. Under a wide allowance, such as `out udp to public:1-65535`, a task empties the rate with cheap flows, and no fact then names the destination of its next flow. An allowance that names its destinations keeps the record whole: each flow that the facts count goes to one of the destinations that the set names.
@@ -395,8 +425,10 @@ The island holds IP traffic alone. A socket of another family passes beside it: 
 Each process confines itself after its setup and before it reads its first input:
 
 - no new privileges, no dump, and no capability but the gate's;
-- Landlock, ABI 6 or later: no file opens, no signal and no abstract unix socket leaves the process, and TCP connects to the stated ports alone;
-- a seccomp allow list. Each other call kills the process, and the kernel logs the kill: look for `type=SECCOMP` in the audit log, or for `audit:` in `dmesg`, with the number of the call.
+- Landlock, ABI 6 or later: no file opens, no signal and no abstract unix socket leaves the process, and TCP connects to the stated ports alone.
+  The gate is the exception for TCP: Landlock does not rule its network, which is the island;
+- a seccomp allow list. Each other call kills the process, except `clone3`, which fails with `ENOSYS` in a process that makes threads, so that glibc calls `clone`.
+  The kernel logs the kill: look for `type=SECCOMP` in the audit log, or for `audit:` in `dmesg`, with the number of the call.
 
 Each process starts with an empty environment. The gate alone gets `PATH`, for `ip` and `nft`.
 A process list shows one short row for each process of the tether, in the place of its arguments.

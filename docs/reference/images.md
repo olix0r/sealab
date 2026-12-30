@@ -1,6 +1,6 @@
 # A task of an image of your own
 
-With the Runner's flag `--sealab-image`, a task runs any Linux image for the processor of the host, unchanged.
+With the Runner's flag `--sealab-image`, a task runs any Linux image for the processor of the host, unchanged, except those that "What runs", "The user" and "The mount and the variables" name.
 The Runner mounts the image `sealab` into each task, read-only, and the proxy there starts the program of the task's image.
 The task's image needs no part of sealab.
 Without the flag, an image holds sealab itself, as `images/base` does.
@@ -8,6 +8,8 @@ Without the flag, an image holds sealab itself, as `images/base` does.
 ## Turn it on
 
 The flag takes the full name of the image `sealab` in the host's storage, which "Install" of `docs/reference/install.md` builds as `localhost/sealab:dev`.
+`sealab host install` writes this flag into the Runner's unit, with the image of the release by its digest.
+Skip this step on a host that it installed: the next `sealab host install` refuses a unit file that you changed.
 Add `--sealab-image localhost/sealab:dev` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`.
 Then start the Runner again:
 
@@ -35,13 +37,16 @@ An agent in a public image takes a Containerfile of your own, and no line of it 
 
 ```
 FROM docker.io/library/node:22-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git && npm install -g @anthropic-ai/claude-code && useradd --create-home agent
+RUN apt-get update && apt-get install -y --no-install-recommends git && npm install -g @anthropic-ai/claude-code && userdel --remove node && useradd --create-home --uid 1000 agent
 USER agent
 ```
 
 A harness that any other way puts on `PATH`, such as a Feature of a dev container, does the same.
 Claude Code ran in an image of `devcontainer build` with the Feature `claude-code`, and `agy` in `node:22-slim`.
 No one ran Codex in an image of this kind.
+
+The image `node` has a user `node` with uid 1000.
+The example removes that user, so `agent` has uid 1000, as the user of the base image does ("The user").
 
 ## What runs
 
@@ -123,6 +128,8 @@ A program with a list of its own, such as Node, Python's `certifi` or Java, does
 The Runner takes the file from the flag `--ca-file PATH`, by default `/etc/ssl/certs/ca-certificates.crt`.
 On a host whose bundle is at another path, add `--ca-file PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, and start the Runner again.
 `--ca-file=` turns all of this off.
+On a host of `sealab host install`, the next run of that command refuses the unit file that you changed.
+Remove the file before that run, and add the flag again after it.
 With the module of Nix, set `services.sealab.caFile` instead (`docs/reference/install.md`, "Install with Nix").
 With no file at the path, a task starts without it, and the Runner logs that once at its own start.
 Each start takes the file as it is then.

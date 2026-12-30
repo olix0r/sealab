@@ -69,6 +69,7 @@ A task of a realm that holds no name `git` gets `this realm holds no name git, w
 
 In the examples, `src@localhost:sealab.git` is a remote on the host itself, `sealab` the name of its daemon and of the daemon's realm, `src` a volume that the host offers, `top` a realm, and `dev/` a prefix of refs: the operator replaces each by its own.
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
+The setup needs the image `localhost/sealab-svc-git:dev`, which `docs/reference/install.md`, "The other services", builds.
 
 The daemon `sealab`, in the realm `svc/git/sealab`, serves the name `git`.
 The root has that name at the path `/git/sealab`, and a realm takes it as `/git`, which the helper calls for `sealab::git`.
@@ -108,6 +109,7 @@ bin/sealab realm new top --bind /git=/git/sealab --volume src:src --workdir /vol
 
 The program's flags follow `--` of `daemon new`.
 The daemon's task serves the name of `--serve`, and `--name` states the same name.
+The program needs `--name`, `--state` and `--remote`.
 
 - `--state` gives the service its directory, here the volume `state`, which holds the copy, `copy.git`.
   The copy is a cache: a service whose directory is empty fetches the remote's history at the first `Refs`.
@@ -115,6 +117,7 @@ The daemon's task serves the name of `--serve`, and `--name` states the same nam
   At its start it refuses any other `copy.git`: a copy of another remote, one that names no remote, a repository that is not bare or is of another hash, and a directory that is no repository.
   The message names the directory; the operator moves it away or removes it, and the service makes a new copy at its next start.
   Two services do not share a state.
+- `--remote URL` names the remote, as git takes it, such as `src@localhost:sealab.git`.
 - `--key` names the key of SSH, here in the volume `key`, which also holds the remote's host key (see "The key of SSH").
   A remote that needs no key needs no volume `key` and no `--key`.
   For a remote that is a bare repository at a path of the host, make a volume of that directory too, lend it to the daemon's realm, and give its path in the task, `/vol/NAME`, as `--remote`.
@@ -123,6 +126,7 @@ The daemon's task serves the name of `--serve`, and `--name` states the same nam
   The service refuses it at its start without `--key`, with a remote that is not over SSH, and when the address or the remote's host is no DNS name and no IP address.
 - `--allow PATTERN` may repeat.
   A pattern is a ref's full name, such as `refs/heads/main`, or a name with one `*`, which matches any run of characters, `/` among them, as in the pattern of a refspec of git.
+  Each pattern starts with `refs/`.
   Without a pattern, the service pushes no ref.
   To let it drive `main` of a repository, give `--allow refs/heads/main`.
 - `--max-push BYTES` is the most bytes of a push that the service reads, 67108864 (64 MiB) by default.
@@ -159,8 +163,12 @@ The key is never in the environment, the argument list or a unit file, and the s
 The service writes one line for each call, at its end, to the standard error of its task.
 `bin/sealab task list --realm svc/git/sealab` names the daemon's task, and `bin/sealab task output --realm svc/git/sealab TASK` prints the last lines.
 The line `call` holds the endpoint, the realm path of the caller, the result and the time it took.
+The result is `ok`, `failed` or `refused`.
+For `Push`, `ok` says that the service tried the push to the remote, also when no ref landed.
 The line of `Refs` holds the count of the remote's refs; the line of `Fetch` the counts of wants and haves and the bytes of the bundle; and the line of `Push` each ref, with `landed` or the reason that it did not land.
-A call that `--max-calls` refuses holds `result=refused`, and a push that passes `--max-push` or `--timeout` holds the bound in `error`.
+A call that `--max-calls` refuses holds `result=refused`, and does not hold the time that it took.
+A push that passes `--max-push` or `--timeout` before the push to the remote holds the bound in `error`.
+When `--timeout` ends the push to the remote, the reason of each ref that git did not report holds the bound.
 A call that failed holds `error`, the end of what git wrote.
 When git refuses the pack of a push, the caller sees git's text too, and the reason of a ref that did not land is git's own summary.
 The service's line at its start, `the git service serves`, names the remote, the address when there is one, the patterns and the three bounds.
@@ -169,7 +177,7 @@ The service uses the caller's scope for the record, and for nothing else.
 ## When the remote is down
 
 `Refs` answers `unavailable`, so a clone, a fetch and a push in a task fail at their first step, and git prints the message.
-`Push` answers each ref with the reason `the remote cannot be reached, or refused the push`, and the record says what git wrote.
+`Push` answers each ref with the reason `the remote cannot be reached, or refused the push; the service's record says why`, and the record says what git wrote.
 `Fetch` reads the copy alone, and serves while the remote is down.
 A git client calls `Refs` first, so `git fetch` fails all the same.
 The service itself keeps serving, and its next call reaches the remote again.

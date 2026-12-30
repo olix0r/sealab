@@ -5,7 +5,7 @@ Two commands make and check the files and the images of a release for `linux/amd
 ## The build image
 
 `images/release/Containerfile` holds the toolchains, and the modules and crates of the lock files.
-Fill in each value that is `FILL`; the build fails while one is left.
+Its `ARG` lines give the versions and the sums of the toolchains.
 Its build is the one step of a release build that needs a network:
 
 ```
@@ -16,7 +16,10 @@ podman build -t localhost/sealab-release:dev -f images/release/Containerfile .
 
 `release/build OUT` takes a clean checkout of git, which can be read-only, and an `OUT` that is empty or not there.
 
+podman does not make a missing directory for `-v`, so make `OUT` first, outside the checkout:
+
 ```
+OUT=$(mktemp -d)
 podman run --rm --network none -v "$PWD:/src:ro" -v "$OUT:/out" localhost/sealab-release:dev /src/release/build /out
 ```
 
@@ -45,22 +48,36 @@ No image holds a file of certificate authorities, so a service that calls a prov
 Each image has the labels `org.opencontainers.image.source`, `org.opencontainers.image.version` and `org.opencontainers.image.revision`.
 `podman load -i FILE` gives the name `localhost/NAME:VERSION`.
 
-The git service needs git and the client of SSH, so it has no image: an image of your own holds it, such as this one, which nobody has tried.
-
-```
-FROM docker.io/library/debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client
-COPY sealab-svc-git /usr/local/bin/sealab-svc-git
-ENTRYPOINT ["/usr/local/bin/sealab-svc-git"]
-```
+The git service needs git and the client of SSH, so a release has no image of it.
+`images/svc-git/Containerfile` builds one from a directory that holds the binary `sealab-svc-git`.
 
 ## Publish
 
 A tag `v*` that is pushed starts `.github/workflows/release.yml`.
 It builds, and compares the sum of `SHA256SUMS` with that in the tag's message.
+The message holds a line `SHA256SUMS: HEX`, where HEX is the SHA-256 of the file `SHA256SUMS` of a build of the tagged commit.
+The workflow fails without that line.
 It then pushes each image to `ghcr.io`, fails when the registry gives another digest than `images.txt`, attests the files, the images and the list of parts, and publishes the release last.
 Run a failed job again.
 A run by hand builds only.
+
+To make the tag, first commit the version (`docs/reference/building.md`, "A version").
+Then check out that commit, with no change, and build the image of "The build image".
+Make a tag before the build, because the build takes VERSION from it:
+
+```
+git tag v0.1.0
+```
+
+Run the commands of "Build".
+In the same shell, put the sum in the tag's message, and push the tag:
+
+```
+git tag -f -a v0.1.0 -m v0.1.0 -m "SHA256SUMS: $(sha256sum < "$OUT/SHA256SUMS" | cut -d' ' -f1)"
+git push REMOTE v0.1.0
+```
+
+Here `v0.1.0` stands for the version, and `REMOTE` for the remote of the repository on GitHub.
 
 A release relies on two settings of the repository:
 
@@ -77,7 +94,8 @@ gh attestation verify FILE --repo olix0r/sealab
 gh attestation verify oci://ghcr.io/olix0r/NAME:VERSION --repo olix0r/sealab
 ```
 
-`FILE` is a file of the release, and `NAME` that of an image.
+`FILE` is a file that `SHA256SUMS` lists, and `NAME` is that of an image.
+`SHA256SUMS` itself has no attestation.
 
 ## Look for vulnerabilities
 

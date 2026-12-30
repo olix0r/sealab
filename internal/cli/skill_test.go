@@ -396,7 +396,7 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 			most = 540
 		}
 		if topic == "agent" {
-			most = 530
+			most = 560
 		}
 		if topic == "team" {
 			most = 540
@@ -712,5 +712,20 @@ func TestTheCoreNamesTheViewTopicOnlyWithRex(t *testing.T) {
 	Run([]string{"skill"}, strings.NewReader(""), &out, &bytes.Buffer{}, lookup(map[string]string{"REX_BLOCK": testBlock, "PATH": t.TempDir()}))
 	if out.String() != without {
 		t.Errorf("the core with a block and no rex is %q", out.String())
+	}
+}
+
+// `--serve` needs `--realm`, so the inbox of an agent is a name of a realm
+// below its parent's, and the parent's own `service call` does not reach it.
+// The agent topic gives the parent a whole start and a whole send.
+func TestTheGuideShowsAParentHowToSendToItsAgent(t *testing.T) {
+	_, guide, _ := run("skill", "agent")
+	for _, s := range []string{
+		"`sealab task run --realm REALM --detach --serve inbox --env SEALAB_INBOX_IDLE=600 agent -- claude 'its task'`",
+		"`sealab task run --realm REALM agent -- sealab service call inbox/Send text=TEXT`",
+	} {
+		if !strings.Contains(guide, s) {
+			t.Errorf("the agent topic does not say %q", s)
+		}
 	}
 }

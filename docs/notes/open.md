@@ -20,7 +20,7 @@ This note holds the points of the design that are not settled, each as a questio
   No test measures them.
 - **A Rex server that does not answer.** A call of `rex` has 5 seconds.
   Nobody tried such a server on a host, or Rex's fall to the focused pane.
-- **A table for a pipe.** `sealab top` prints nothing without a terminal.
+- **A table for a pipe.** `sealab top` fails without a terminal.
   Does a script need a table of the tree as an option?
 - **A realm that holds `/sys/task` and no `/sys/realm`.** Each read of `sealab top` fails there, and the tree is empty.
   Does the view show the tasks with no realms?
@@ -40,7 +40,6 @@ This note holds the points of the design that are not settled, each as a questio
 - **A caller that detaches in the middle of a call,** as `disown` does.
 - **A caller that chooses its channels.** The call takes all of them.
   A member of the object that starts the task can name them.
-- **A second channel in** needs frames in the body.
 - **A cut follow of the log,** asked again, gives the end of the log again.
   Does a follow resume at a count of bytes of the log?
 
@@ -64,8 +63,8 @@ This note holds the points of the design that are not settled, each as a questio
   A question to the Runner states the true end, and costs a call for each task.
 - **A model call that is cut or refused** is in no row of `Usage`, because it states no facts.
 - **A client that closes at the end of the stream,** as Codex does.
-  The count comes after the last event.
-  Does the client's close lose it?
+  The inference service states the count only when it has read the end of the answer, so a close before that end loses the count.
+  Should the service read the rest of the answer after its client has gone?
 - **An export that a client sends twice.** The service keeps both, and `Usage` counts a span that comes twice as one call.
 - **The wait for the next receiver.** A call of a task waits for it, up to 5 seconds.
   A queue in memory ends the wait, and is one more thing that can lose.
@@ -133,16 +132,12 @@ This note holds the points of the design that are not settled, each as a questio
   Do those two sentences stay?
 - **A planner.** A fourth agent would write the change's text from an item of work.
   Its rules would be a fourth file of the project.
-- **The team's realm.** The operator makes it with one long command and one volume (`docs/team/README.md`, "The realm").
-  Can it be shorter?
 - **A reviewer of another harness.** This project's briefs name one harness.
 
 ## A bridge
 
 `docs/reference/bridge.md` describes a bridge.
 
-- **The first part of a path.** The lending host binds each service under the name that the bridge has on the other host.
-  Does the bridge cut that part instead?
 - **The interface of iroh.** `bridge/src/udp.rs` uses an interface that iroh calls unstable, so `bridge/Cargo.toml` names one exact version.
   Does iroh get a setting that stops its own IP transport from telling addresses and from probing?
 - **Two first starts at once on one key file** can give two keys, and the file holds the last one.
@@ -159,7 +154,7 @@ This note holds the points of the design that are not settled, each as a questio
   How narrow is the service, and is a fetch the network?
 - **A text for the root.** What a description drops stays on the host, and `nix/switch.sh` repeats the work of `sealab realm apply`.
   With a text for the root, the unit `sealab-apply` is one call, and a step back is exact.
-- **Which build runs.** The name of an image ends in `:dev` and holds no hash of its package.
+- **Which build runs.** The name of the image that each package `NAME-image` of the flake writes ends in `:dev` and holds no hash of its package.
 - **The two units.** The Linker and the Runner are containers.
   Do they run from the store as plain units with systemd's own walls?
 - **The wait for the network.** A unit of Quadlet waits for the network of the system (`docs/reference/install.md`, "What a switch does, and what it leaves").

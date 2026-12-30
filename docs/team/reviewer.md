@@ -75,8 +75,8 @@ The project tests its own software, and its core first.
 The core is five claims:
 
 - a task is closed, by the podman line that the Runner builds;
-- a task reaches only the names of its realm, and acts only on what is below it, but for its own answer;
-- a task's life works once through, which is its run, its end with a status, its output, its answer, a wait, a stop and a removal;
+- a task reaches only the names of its realm, and acts only on what is below it;
+- a task's life works once through, which is its run, its end with a status, its output, a wait, a stop and a removal;
 - a call gets through to a server, and a secret stays out of a task and out of each record;
 - a task can ask what it can do, and the answer is true.
 

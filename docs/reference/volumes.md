@@ -1,19 +1,22 @@
 # Volumes
 
 A volume is a directory on the host's disk that a realm has under a name, and that each task of the realm has at `/vol/NAME`.
+A realm that owns a volume does not have it under a name: no task of that realm has it (see "A volume that a realm owns").
 A volume is no service, and a volume name and a service name may be spelled alike.
 An act makes a volume, an act lends it, and an act ends it:
 
 - `sealab volume new NAME` makes it. With `--realm REALM`, the realm `REALM`, which the caller made, owns it (see "A volume that a realm owns"). Without `--realm`, on the host the host offers the volume, and in a realm the realm owns it. On the host, `--dir DIR` makes it of the directory `DIR` of the host (see "A volume of a directory of the host").
 - `sealab realm new --volume SOURCE:NAME[:ro]` lends it to a realm.
-- A task of the realm reaches it at `/vol/NAME`. Data goes into a volume and out of it by a task whose input or output is the caller's stream: `sealab task run -i --realm dev base -- sh -c 'cat > /vol/src/data' < data` writes the caller's standard input in the volume, and `sealab task run --realm dev base -- cat /vol/src/data > data` writes the volume's file to the caller's standard output.
+- A task of the realm that it is lent to reaches it at `/vol/NAME`. Data goes into a volume and out of it by a task whose input or output is the caller's stream: `sealab task run -i --realm dev base -- sh -c 'cat > /vol/src/data' < data` writes the caller's standard input in the volume, and `sealab task run --realm dev base -- cat /vol/src/data > data` writes the volume's file to the caller's standard output.
 - `sealab volume remove NAME` ends it, and so does the removal of its owner.
 
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
-The volumes `main.src` and `main.gocache` of the examples are the host's: "A volume of the root" and "A volume that the operator declares" make them.
+The volumes `main.src` and `main.gocache` of the examples are the host's.
+Make each on the host before the first example, with `sealab volume new NAME`, or with its unit ("A volume that the operator declares").
 `realm bind` takes the same options as `realm new`, and `docs/reference/realms.md`, "A change of a realm", says when it is refused.
 
-A maker lends volumes in one form, `--volume SOURCE:NAME[:ro]`, at `realm new`, which calls `/sys/realm/New` with the member `volumes`:
+A maker lends volumes with `--volume SOURCE[/PATH]:NAME[:ro]` at `realm new`, which calls `/sys/realm/New` with the member `volumes`.
+`/PATH` lends a part of the volume (see "A part of a volume"), and `:rw`, the default, can stand in place of `:ro`:
 
 ```
 bin/sealab realm new dev --bind /model/anthropic=/main.anthropic --bind /sys/realm \
@@ -33,6 +36,7 @@ A file that podman put into a volume belongs to another user, and the image's us
 A task that makes a realm gives it a volume that the task's realm holds, by its name, in the second form above, or a volume that the task's realm owns, in the third.
 
 `NAME` has the form of one part of a realm's name: a lower-case letter, then lower-case letters, digits or `-`, at most 63 bytes.
+The name that `volume new` takes has another form (see "A volume of the root"): `my-data` is right as a realm's `NAME` and refused by `volume new`, and `main.src` is the reverse.
 No two volumes of a realm have one name.
 A realm has at most 16 volumes, and a `New` that gives more is refused before any other check of its volumes.
 `realm bind --volume` sets a volume by its `NAME`: it replaces the volume of that name, or adds one.
@@ -88,19 +92,21 @@ The host makes and removes a volume that it offers with four commands, which cal
 A realm holds that service only when its maker bound it, with `/sys/realm`, and a task of a realm that lacks it gets `not_found`: for the volumes of a realm, see "A volume that a realm owns".
 
 ```
-bin/sealab volume new main.src
+bin/sealab volume new main.scratch
 bin/sealab volume list
-bin/sealab volume show main.src
-bin/sealab volume remove main.src
+bin/sealab volume show main.scratch
+bin/sealab volume remove main.scratch
 ```
 
 `volume new` makes a volume of podman with the label `sealab.volume`, whose value is the name.
 Its name in podman is `sealab-vol-`, then the name with each `.` written as `-`: `main.src` is `sealab-vol-main-src`, the name that `units/sealab-vol-main-src.volume` gives.
 The name is a service name of at most 48 bytes that does not start with `sealab` in any case.
+A service name is one or more parts joined by `.`, and each part is an ASCII letter, then ASCII letters, digits or `_`.
 `new` answers `already_exists` when the host offers the name.
 `volume list` gives each volume with its owner and the realms directly below the host that hold it.
 `volume show` gives each such realm with its name for the volume, its mode and its part.
 Both mark a held realm with `(held)`, and name none whose record does not parse or holds the intent to remove.
+A held realm is one that a restart or a check holds: the Linker does not serve it, and only the operator retires it (see `docs/reference/tasks.md`, "A reboot").
 `volume remove` refuses with `invalid_argument` while such a realm holds the volume, and the message names the realms: remove the realms first.
 A realm that holds a part of the volume holds the volume.
 It also removes a volume that an operator's unit or a person made: give the value of its label `sealab.volume`, such as `main.src`.
@@ -243,6 +249,7 @@ main.src      -      dev
 ## A volume that a realm owns
 
 A realm that holds `/sys/volume` and `/sys/realm` owns volumes that its tasks make.
+A realm needs neither service to own a volume that its maker makes for it with `--realm`.
 A task of the realm makes one with `sealab volume new NAME`: the realm that the task is in owns it, and no task of that realm has it.
 The maker of a realm that it made makes one for that realm with `sealab volume new NAME --realm REALM`.
 The realm lends it to a realm that it makes, as the source of `realm new --volume SOURCE:NAME`: each task of the realm below then has it at `/vol/NAME`, read-write or read-only with `:ro`.
@@ -256,12 +263,12 @@ So a task of a realm below loads an owned volume: one such realm can hold it for
 `/sys/volume` is bound only with `/sys/realm`, because without it a realm could lend nothing.
 
 ```
-bin/sealab volume new main.src
-bin/sealab realm new build --bind /sys/task --image base --volume main.src:src:ro
+bin/sealab volume new main.scratch
+bin/sealab realm new build --bind /sys/task --image base --volume main.scratch:src:ro
 bin/sealab volume new notes --realm build
 bin/sealab volume list
 bin/sealab realm remove build
-bin/sealab volume remove main.src
+bin/sealab volume remove main.scratch
 ```
 
 The name of a volume that a realm owns, the `NAME` of `sealab volume new NAME`, is a service name of at most 48 bytes that does not start with `sealab` in any case.

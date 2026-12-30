@@ -3,7 +3,8 @@
 sealab-tether gives a container a network that reaches only what you name.
 
 The network starts empty: no route, no DNS, no way to your machine.
-Each allowance adds one thing, such as "TLS to `example.com` on port 443", and sealab-tether records each connection that it opens or refuses.
+Each allowance adds one thing, such as "TLS to `example.com` on port 443", and sealab-tether records the connections that it opens and refuses.
+`docs/reference.md`, "The facts", says which of them leave no fact.
 An allowance is a firewall rule that can only permit, so the order of two does not matter, and one more never takes anything away.
 A program in the container needs no change and no proxy setting.
 
@@ -27,6 +28,8 @@ sealab-tether is a few days old.
 - Rootless podman. `podman unshare` starts sealab-tether for a plain user, and sealab-tether refuses to run as root of the host.
 - `ip` (iproute2) and `nft` (nftables) on your `PATH`. The build by Nix brings its own.
 - x86_64. For aarch64, see "Experimental".
+- A nameserver in `/etc/resolv.conf` that a route of the host reaches. An address with a scope, such as `fe80::1%eth0`, does not count.
+  `sealab-tether up` does not start without one, also for a set that needs no lookup.
 - Rust 1.87 or later with Cargo, or Nix, for the build. It has built with Rust 1.98 and 1.99 too.
 - `XDG_RUNTIME_DIR`, as rootless podman needs it.
 
@@ -53,6 +56,9 @@ The binary is then in `result/bin` of the directory where the command ran.
 `sealab-tether up` makes the network and holds it, and `podman run` joins it.
 These are the options of podman for that, for bash and from `tether/`.
 `examples/podman/README.md` gives the reason of each but `--add-host`, which names the host for the container.
+Set `ISLAND` in the terminal that runs `podman run`.
+That is the second terminal below.
+Stay in `tether/` there, because the path of the seccomp profile is relative.
 
 ```
 ISLAND="--network=ns:$XDG_RUNTIME_DIR/island --dns=10.255.255.1 --dns-search=. --hosts-file=none --add-host=host.sealab.internal:10.255.255.1

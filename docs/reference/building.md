@@ -3,11 +3,12 @@
 ## Layout
 
 The module is `tangled.org/olix0r.net/sealab`.
-Another module can import `service` and `service/servicetest` alone (see `docs/reference/services.md`, "A service in Go").
+The packages for another module to import are `service` and `service/servicetest` (see `docs/reference/services.md`, "A service in Go").
 
 - `cmd/sealab`: the binary `sealab`: the Runner, the Linker and the command line. Under other names it is git's helper (`docs/reference/git.md`, "The git service"), the proxy and the fronts of the harnesses (`docs/reference/agents.md`, "The proxy" and "The fronts").
 - `cmd/sealab-svc-NAME`: the binary of one service: `git`, `items` and `telemetry`, and an inference service for each other NAME (`docs/reference/inference.md`).
 - `changes.go` and `CHANGES.md`, at the top: what an operator must know at an update, which "sealab skill changes" prints, and "sealab skill upgrade" in part.
+- `units.go`, at the top: puts the unit files of the Linker and the Runner into the binary.
 - `internal/cli`: the command line, its help and the guide of an agent.
 - `internal/linker`: the Linker, with the daemons.
 - `internal/runner`: the Runner, which starts tasks as units of systemd.
@@ -25,6 +26,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/proxy`, `internal/inbox` and `internal/front`: the proxy of a task, its inbox and the fronts (`docs/reference/agents.md`).
 - `internal/telemetry`: the telemetry service, which needs cgo. `otlp` and `readapi` below it hold the names for a package that holds no store.
 - `internal/top`: `sealab top` and the views (`docs/reference/views.md`).
+- `internal/version`: says which build a binary is.
 - `internal/rex`: the calls of the program `rex`. `rextest` below it is a stand-in for `rex`.
 - `service`: what every service shares (`docs/reference/services.md`, "A service in Go"). `servicetest` below it checks a service.
 - `bridge/`: the program `sealab-bridge`, a Rust package that the Go commands do not see (see "The bridge").
@@ -165,6 +167,7 @@ A change that names a version has these steps:
 3. Run `go test .`, which names each file that differs, and the version that it needs.
 
 A tag of the same name makes the release, and an agent makes no tag.
+`docs/reference/releasing.md`, "Publish", says how to make the tag.
 
 ## A build with Nix
 
@@ -246,6 +249,10 @@ It is the check `switch` of the flake, and a build of the Nix daemon runs it in 
 `nix/attrs-test.nix` evaluates the module of NixOS with the option `attrs` on two realms, and wants the assertion that refuses it.
 It is the check `attrs-refused` of the flake, for `x86_64-linux` alone, and it needs no machine: `nix build .#checks.x86_64-linux.attrs-refused`.
 
+`nix/fragments-test.nix` evaluates the module of NixOS with the fragments `git`, `anthropic`, `openai` and `antigravity`.
+It checks the binds of `/telemetry/write` in the realm `svc` and in each realm below it, with the telemetry service and without it.
+It is the check `fragments` of the flake, for `x86_64-linux` alone, and it needs no machine: `nix build .#checks.x86_64-linux.fragments`.
+
 `nix/tether-test.nix` boots two machines, and holds what an `in` rule admits to a daemon when the peer is another machine.
 It needs KVM and runs in about a minute, as the check `tethers` of the flake: build `.#checks.x86_64-linux.tethers.driver` and run it as above.
 
@@ -318,7 +325,8 @@ The command does these, and each step leaves what is there:
 3. It makes the volume `src.TRACK`, which `sealab` owns.
 4. For a new realm, it makes the directory `TRACK` of the volume `trace`, through a realm `sealab/TRACK-setup` that it removes.
 5. It applies the text of `nix/work-env.json` to the realm `sealab`, with `sealab realm apply` and no `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").
-6. It clones `sealab::git` to `/vol/src/sealab` with `jj`, when the clone is not there.
+6. It clones `sealab::git` to `/vol/src/sealab` with git, when the clone is not there.
+   It runs `jj git init --colocate` in the clone, when the clone has no `.jj`.
 
 The realm has one image, `dev`, for every task: an agent of any harness, a plain command, Go and Rust.
 The word `dev` stands for the words `agent`, `work` and `base` of other realms.

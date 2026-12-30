@@ -2,6 +2,9 @@
 
 The program that this RFC names `rasta` has the name `sealab-tether` now.
 
+Status: `sealab-tether` is built to this language.
+It reads each form, and `sealab-tether within` compares two sets as "Union and within" says.
+
 This RFC gives the language in which a person, an agent or a supervisor says what a task's network may do.
 It is the interface of rasta.
 RFC 0002 gives the mechanism that enforces it.
@@ -73,7 +76,8 @@ To a name, the plain server name of the ClientHello must be that name, with or w
 A machine on the same LAN with a global IPv6 address is public.
 
 **`host`** is the host itself.
-After `to`, it is the host's loopback. The task reaches it at `10.255.255.1`, at `[fd00:7261::1]`, or by the name `host.rasta.internal`, and only a `host` allowance permits the lookup of that name.
+After `to`, it is the host's loopback. The task reaches it at `10.255.255.1`, at `[fd00:7261::1]`, or by the name `host.sealab.internal`, and only a `host` allowance permits the lookup of that name.
+The older name `host.rasta.internal` still works.
 After `from`, it is a peer that runs on the host.
 No other text reaches the host: a prefix and `public` never match an address that the host's kernel holds (R7).
 An address outside the host that a router forwards to the host is not the host's; the host's own firewall must close that.
@@ -107,7 +111,7 @@ A prefix and `host` permit none.
 - IPv6: `[::]/96`, `[100::]/64`, `[2001:db8::]/32`, `[fc00::]/7`, `[fe80::]/10`, `[fec0::]/10`, `[ff00::]/8`.
 - IPv6 that holds an IPv4 address: `[::ffff:0:0]/96`, `[::ffff:0:0:0]/96`, `[64:ff9b::]/96`, `[64:ff9b:1::]/48`, `[2001::]/32`, `[2002::]/16`.
 
-`rasta ranges` prints the list.
+`sealab-tether ranges` prints the list.
 A change of the list is a change of the language, and comes with a new version of `rasta`.
 
 ## Union and within
@@ -128,7 +132,7 @@ One allowance is within another when each of these holds:
 
 - The check is sound: when it says yes, B permits each opening and each lookup that A permits.
 - It is not complete: it says no to a range of ports that two allowances of B cover only together.
-- `rasta within` exits 0 for yes, 1 for no, and 2 for a text that it cannot read.
+- `sealab-tether within` exits 0 for yes, 1 for no, and 2 for a text that it cannot read.
 
 ## What the language does not say
 
@@ -145,18 +149,19 @@ One allowance is within another when each of these holds:
 
 ## Where the texts stand
 
-- **A command:** `rasta up --allow 'out tls to relay.example.net:443; in udp 4433 from public' --at PATH`. One option holds a set, and several options add up.
-- **JSON:** a set is one string, or an array of strings; each string is a set.
+- **A command:** `sealab-tether up --allow 'out tls to relay.example.net:443; in udp 4433 from public' --at PATH`. One option holds a set, and several options add up.
 - **A fact:** the member `allowance` holds the text of the allowance that permitted the opening.
 - **An error** names the place of the fault, and the text that works when `rasta` knows it:
 
 ```
-rasta: allowance 2: "out https to example.com": no protocol "https". Write: out tls to example.com:443
-rasta: allowance 1: "out tcp to localhost:5432": "localhost" is the task itself. For the host, write: out tcp to host:5432
-rasta: "out tcp to 192.0.2.7:22" is not within the lent set: "out tls to public:443"
+sealab-tether: allowance 2: "out https to example.com": no protocol "https". Write: out tls to example.com:443
+sealab-tether: allowance 1: "out tcp to localhost:5432": "localhost" is the task itself. For the host, write: out tcp to host:5432
+sealab-tether: "out tcp to 192.0.2.7:22" is not within the lent set: "out tls to public:443"
 ```
 
-- **A supervisor** gives a set a name, lends the name, and lends a narrower set of a name that it holds. "Outbound HTTPS" and "iroh behind its relay" are such names. The language holds no names of sets.
+- **A supervisor** gives a set a name, and lends the name.
+  `sealab-tether within` serves a supervisor that also lends a narrower set.
+  sealab lends a tether whole, and does not narrow it. "Outbound HTTPS" and "iroh behind its relay" are such names. The language holds no names of sets.
 
 ## A form that is not taken
 

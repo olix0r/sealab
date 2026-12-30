@@ -8,7 +8,8 @@
 </picture>
 
 The mark shows a realm: a heavy wall, a chamber, what lives in it, and one tether that leaves through one opening.
-The tether is the unix sockets that join a task to its realm.
+In this drawing, the tether stands for the Unix socket that joins a task to its realm.
+It is not a tether of a realm, which is a path with rules for a network.
 
 There are two drawings of it.
 The large mark is 48 cells wide, and it moves.
