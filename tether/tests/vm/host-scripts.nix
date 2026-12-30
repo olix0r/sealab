@@ -105,7 +105,11 @@ let
     virtualisation.memorySize = 4096;
     virtualisation.cores = 4;
     networking.firewall.enable = false;
-    networking.interfaces.eth1.ipv4.addresses = ip4;
+    # The test framework gives each node an address of 192.168.1.0/24 by the
+    # order of the node names, and a list here joins that one. `mkForce`
+    # leaves each machine the addresses of this file alone, so that no
+    # machine holds the address of the other.
+    networking.interfaces.eth1.ipv4.addresses = lib.mkForce ip4;
     networking.interfaces.eth1.ipv6.addresses = ip6;
     environment.systemPackages = [ pkgs.python3 ];
   };

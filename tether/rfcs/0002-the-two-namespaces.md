@@ -72,7 +72,7 @@ A task under gVisor uses gVisor's own network stack: that stack owns the task's 
 
 - A socket passes from the gate to the opener, and from the opener to the mover, and never back. No socket of the host enters the task's side: a task that holds a socket of the host reconnects it anywhere (RFC 0001, "Prior art").
 - Both namespaces belong to podman's user namespace, as a container's own network namespace does. A container's root with no capability then holds none over either (tried, for one namespace).
-- A capability of the container counts over the task's namespace, and over the tether's too, since both belong to one user namespace. The task is in the task's namespace alone, and holds no descriptor of the tether's. The table, the routes, the addresses and the settings of a network namespace change through a process in it alone, so none of them is in the container's reach.
+- A capability of the container counts over the task's namespace, and over the tether's too, since both belong to one user namespace. The task is in the task's namespace alone, and holds no descriptor of the tether's. The table of a network namespace changes through a netlink socket of that namespace alone, so it is not in the container's reach. The interfaces of the tether's namespace are in the reach of a container with `NET_ADMIN`, and their addresses and routes come and go with them.
 - One way leads from the task's namespace into the tether's: the kernel gives each end of a pair a number for the namespace of the other end, and rtnetlink makes, shows and removes an interface in a namespace that such a number names. A container with `NET_ADMIN` can so put an interface of its own into the tether's namespace (not tried). The table therefore acts on what arrives on each interface but `lo`, and not on the pair by its name: a packet from such an interface meets the same rules. The supervisor takes `NET_ADMIN` from the container, and `SYS_ADMIN`, which enters a namespace by a descriptor.
 - A network namespace in a user namespace of its own, below podman's, is a hole: the container's root owns that user namespace, and holds every capability over the network namespace, whatever capabilities the container has (tried).
 - The gate's `CAP_NET_ADMIN` is in podman's user namespace. After its start the gate holds no descriptor of another namespace, and its seccomp filter refuses `setns`, so it acts on the tether's namespace alone.
@@ -275,7 +275,7 @@ The table cannot tell a packet of a process from a packet of the task's kernel: 
 
 ## The wall behind
 
-- **The tether's namespace** is the wall around one task, and the kernel holds it. It has no interface but `lo` and its end of the pair, no default route, and no forwarding. A packet that would pass through meets the drop of the chain of the hook `forward`. A task with `NET_ADMIN` changes its own namespace, and the interfaces of the tether's: it does not change the table, the routes or the forwarding (not tried).
+- **The tether's namespace** is the wall around one task, and the kernel holds it. It has no interface but `lo` and its end of the pair, no default route, and no forwarding. A packet that would pass through meets the drop of the chain of the hook `forward`. A task with `NET_ADMIN` changes its own namespace, and the interfaces of the tether's, whose addresses and routes come and go with them: it does not change the table, and it opens no way out (not tried).
 - **A captured gate** asks the opener for openings, and gets what the allowances give. It holds `CAP_NET_ADMIN` over the tether's namespace, which has a route to the task and no other: it changes the table, and reaches the task alone. One thing is the gate's word alone: the server name of a ClientHello. A captured gate turns an allowance by name for `tls` into an allowance for every name at that name's addresses.
 - **A captured resolver** turns an allowance by name into an allowance for any public address on that port. The opener still refuses the host and every address that is not public. It can also carry data out in questions to the host's nameserver.
 - **A captured mover** holds connected sockets of this task's own openings, and can make or redirect none.
@@ -290,7 +290,7 @@ The table cannot tell a packet of a process from a packet of the task's kernel: 
 - HTTP/3 under `tls`; Encrypted Client Hello by DNS; a resolver that recurses from the root; `dig @SERVER`, which gets the host's nameserver's answer; DNS record types other than A and AAAA.
 - A name whose addresses are private, without an allowance for their prefix.
 - Multicast and broadcast.
-- A program's own TCP options, keep-alive, `TCP_INFO` and ECN end at the kernel of the tether's namespace. ICMP errors for UDP do not come back.
+- A program's own TCP options, keep-alive, `TCP_INFO` and ECN end at the kernel of the tether's namespace. An ICMP error of a far host for UDP does not come back; the table's own error for a refused datagram does.
 
 Kept, against a proxy: git over SSH, a program that ignores proxy variables, and UDP.
 

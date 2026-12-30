@@ -39,7 +39,7 @@ If `sealab-tether up` exits first, stop the container.
 | `--userns=host` | The container stays in podman's user namespace, which owns the two namespaces. Podman does not start a container on the path in another user namespace. |
 | `--pid=private` | The container's root has the same UID as sealab-tether's processes. In the same process namespace, the container's root could signal those processes. |
 | `--ipc=private` | Shared memory and message queues reach other processes in the same IPC namespace. |
-| `--cap-drop` | These capabilities let a container change its addresses and routes, write any source address, or enter a namespace. With `NET_ADMIN` a container also makes an interface in the tether's namespace. No capability of the task reaches the table, which drops a packet whose source is not the task's address. |
+| `--cap-drop` | These capabilities let a container change its addresses and routes, write any source address, or enter a namespace. It is believed, and not tried, that with `NET_ADMIN` a container can also make an interface in the tether's namespace. No capability of the task reaches the table, which drops a packet whose source is not the task's address. |
 | `--security-opt=no-new-privileges` | No program in the image gives back a capability. |
 | `--security-opt=seccomp` | The profile blocks the socket families and keyring that bypass the table. |
 | `--ulimit` | Open file descriptors in flight count per user. With more than a quarter of sealab-tether's limit, the container can stop sealab-tether from passing sockets. |

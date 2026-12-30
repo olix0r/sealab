@@ -297,8 +297,9 @@ Each requirement closes a way beside the two namespaces.
 - The container lacks `NET_ADMIN`, `NET_RAW`, and `SYS_ADMIN`, and cannot gain capabilities (`no-new-privileges`).
   A container with `NET_ADMIN` and `NET_RAW` changes its own addresses and routes and writes any source address.
   None of that reaches the table, and the table drops a packet whose source is not the task's address.
-  A container with `NET_ADMIN` also makes and removes an interface in the tether's namespace; see "The two namespaces".
-  It changes no table, route, address, or setting of that namespace.
+  It is believed, and not tried, that a container with `NET_ADMIN` can also make and remove an interface in the tether's namespace; see "The two namespaces".
+  The addresses and routes of such an interface come and go with it: when the container removes `eth0`, `task0` goes too, with its addresses and the routes to the task, and the container's own network ends.
+  The container does not change the table, and a packet from an interface that it makes meets the same rules.
 - The container must not receive any host socket, device, or directory other than what you explicitly grant, because each bypasses the table.
 - The container uses a seccomp profile that meets the requirements in "The seccomp profile of a container".
 - The container's open file descriptor limit is at most N, where N is one quarter of the hard limit of `sealab-tether up`.
@@ -475,7 +476,7 @@ Both namespaces belong to the user namespace of `sealab-tether up`, which is pod
 The table, `table inet tether`, is in the tether's namespace and has three chains.
 `refuse` and `pre` act on the packets that arrive on each interface but `lo`.
 The pair is the one such interface that `sealab-tether` makes.
-The chains name no interface: a container with `NET_ADMIN` can put an interface of its own into the tether's namespace through rtnetlink, by the number that the kernel gives the pair's far namespace, and a packet from that interface meets the same rules.
+The chains name no interface: it is believed, and not tried, that a container with `NET_ADMIN` can put an interface of its own into the tether's namespace through rtnetlink, by the number that the kernel gives the pair's far namespace, and a packet from that interface meets the same rules.
 
 - `refuse` (hook `prerouting`, priority -160) lets the neighbour messages of IPv6 pass.
   It drops and counts, with no fact, a packet whose source is not the task's address, and an ICMP error.

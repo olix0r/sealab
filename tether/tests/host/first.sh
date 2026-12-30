@@ -17,8 +17,8 @@
 #
 # The flows to the host and from the host run over both families on each
 # host: they need the loopback of the host alone. The flows to example.com
-# over IPv6 run where the host has a route to 2606:4700:4700::1111, and a
-# line says so where it has none.
+# and the refusals over IPv6 run where the host has a route to
+# 2606:4700:4700::1111, and a line says so where it has none.
 #
 # The script prints one line "ok N - WHAT" or "not ok N - WHAT" for each
 # flow, and exits 1 when one fails.
@@ -218,9 +218,12 @@ if six and routes6:
 udp("udp4", V4)
 udp("udp6", V6)
 refused_tcp("refused-tcp4", V4, "1.1.1.1")
-refused_tcp("refused-tcp6", V6, "2606:4700:4700::1111")
 refused_udp("refused-udp4", V4, "1.1.1.1")
-refused_udp("refused-udp6", V6, "2606:4700:4700::1111")
+# Without a route of the host, the task has no default route of IPv6, and
+# no packet comes to the table.
+if routes6:
+    refused_tcp("refused-tcp6", V6, "2606:4700:4700::1111")
+    refused_udp("refused-udp6", V6, "2606:4700:4700::1111")
 ping("ping")
 for serve in (tcp_in, udp_in):
     for family, addr in ((V4, "0.0.0.0"), (V6, "::")):
@@ -303,11 +306,15 @@ done
 
 # --- Refusals by the table.
 shows task refused-tcp4 "fails ConnectionRefusedError" "a TCP port that no allowance names is refused at once over IPv4"
-shows task refused-tcp6 "fails ConnectionRefusedError" "a TCP port that no allowance names is refused at once over IPv6"
 shows task refused-udp4-send "succeeds" "the send of a refused datagram succeeds over IPv4"
 shows task refused-udp4 "fails" "a connected socket reads the refusal of a datagram over IPv4"
-shows task refused-udp6-send "succeeds" "the send of a refused datagram succeeds over IPv6"
-shows task refused-udp6 "fails" "a connected socket reads the refusal of a datagram over IPv6"
+if [ -n "$ROUTES6" ]; then
+    shows task refused-tcp6 "fails ConnectionRefusedError" "a TCP port that no allowance names is refused at once over IPv6"
+    shows task refused-udp6-send "succeeds" "the send of a refused datagram succeeds over IPv6"
+    shows task refused-udp6 "fails" "a connected socket reads the refusal of a datagram over IPv6"
+else
+    echo "# the host routes no IPv6: no refusal over IPv6"
+fi
 echo "# the errors of the refused datagrams: $(line task refused-udp4); $(line task refused-udp6)"
 shows task ping-send "succeeds" "the send of an echo request succeeds"
 shows task ping "silent" "an echo request gets no answer"
