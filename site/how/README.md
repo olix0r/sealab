@@ -7,8 +7,8 @@ This boundary matters because an agent runs unreviewed code and may follow text 
 
 ![Host running realm reef. A task in reef calls /infer/messages, which a bind routes to the host's /anthropic service. Because reef has no tether, the task has no network access. The host also has /git/sealab, which reef cannot access.](overview.svg)
 
-The sessions below ran in order on one host after [the install guide](../install.md).
-That host's `agent` image also includes `curl` and `python3`.
+The sessions below ran in order on one host after [the install guide](../install.md), starting without a realm `reef` (`sealab realm remove reef` removes the one from the guide).
+That host has more than a new install: `curl` and `python3` in its `agent` image, `jq`, a local model at `/inkspren`, a git service at `/git/sealab`, a tether `/net/crates`, and a bridge.
 
 ## Realms and binds
 
@@ -45,17 +45,17 @@ On this host, `/anthropic` is itself a bind to a daemon (a standing order to run
 
 The path `/infer/messages` says what the agent needs: a service that speaks the Messages API.
 The bind says which service that is.
-Only the service `/anthropic` knows the provider and has its key, so you can bind the same path to [another service](#one-path-any-provider) and the task does not change.
-The image's proxy looks for the model at `/model/anthropic` unless a variable names another path, which `--env` does here.
+Only the service `/anthropic` knows the provider and has its key, so you can bind the same path to [another service](#one-path-another-provider) and the task does not change.
+`sealab-proxy`, which passes the harness's calls to the realm ([Credentials](#credentials)), looks for the model at `/model/anthropic` unless a variable names another path, which `--env` does here.
 
 **Each task uses its own Unix socket as its identity.**
-A task calls every service over its own Unix socket, and requests never carry credentials.
+A task calls every service over its own Unix socket, and sealab identifies the caller by that socket and not by a credential in the request.
 Because rootless containers share one host user, a shared socket cannot tell callers apart.
 <!-- docs/epochs/2026-11-19-autechre.md, "Attenuation"; docs/realm-contract.md, "The socket" -->
 
 ### Nested realms
 
-When you bind `/sys/realm` and `/sys/task` into a realm, its tasks can create child realms.
+Bind `/sys/realm` into a realm to let its tasks create child realms, and `/sys/task` to let them run tasks.
 A task can lend a child realm only what its own realm has, or less.
 
 ![Child realm helper inside reef. A bind maps /infer/messages in helper to /infer/messages in reef, which binds to /anthropic on the host. The host also has /git/sealab, which reef cannot access or lend to helper.](realms.svg)
@@ -85,6 +85,7 @@ task maqnwqhf failed, exit 137
 ```
 
 A task in `reef` creates `helper` and lends it the model.
+`helper` does not get the variables of `reef`, so a harness in `helper` needs the same `--env`.
 It cannot bind `/git/sealab` because `reef` does not have it.
 A nonexistent service returns the same `not_found` error.
 `helper` asks for 4 GiB, but `reef` is capped at 2 GiB, so the kernel OOM-kills the task in `helper` that allocates 3 GiB.
@@ -96,8 +97,8 @@ Each realm is a systemd slice (a cgroup) inside its parent's slice, so any limit
 
 ## Credentials
 
-An inference service stores the provider credential, so the agent calling the model never has it.
-It strips any header that could carry a credential, adds the credential from its key file, and forwards the call.
+A provider's inference service reads the provider's credential from a key file on the host, so the agent calling the model never has it.
+It strips any header that could carry a credential, adds the credential, and forwards the call.
 
 ![A task in reef has no API key and calls /infer/messages. A bind routes the call to /anthropic, which adds the key before calling api.anthropic.com. The same path can be bound to /inkspren, a local model, instead.](credentials.svg)
 
@@ -123,10 +124,11 @@ An agent can run any code in its container because its harness (the agent progra
 Podman also writes a container's environment to disk while the container exists.
 <!-- docs/epochs/2026-11-20-cornelius.md, "Decisions", "The agent's tools"; docs/epochs/2026-11-19-autechre.md, "Carried forward from the first version" -->
 
-### One path, any provider
+### One path, another provider
 
 The agent's realm names a path and not a provider.
-This host also runs `/inkspren`, a model on its own GPU, which speaks the same protocol.
+This host also runs `/inkspren`, a model on its own GPU.
+Its service speaks the same protocol and needs no key.
 
 ```console
 $ sealab realm bind reef --bind /infer/messages=/inkspren
@@ -149,10 +151,11 @@ name    inkspren
 
 One bind changes which service answers the agent.
 The task's image and variables are the same as before, and the local model answers.
-`sealab realm explain` follows a path through each bind to the daemon that serves it.
+`sealab realm explain` follows a path through each bind as far as the caller's own names go: here, on the host, to the daemon that serves it.
 
 **The bind chooses the provider.**
 A task calls a path, and whoever makes its realm chooses the service behind it: a provider's API with its key, a local model, or a model on another host ([Bridges](#bridges)).
+The service must speak the protocol that the harness speaks, and `sealab-proxy` checks that before the harness starts.
 <!-- docs/reference/agents.md, "The proxy"; docs/reference/inference.md -->
 
 ## Network confinement
@@ -191,7 +194,7 @@ $ sealab task output --tether --realm reef check | jq -c 'del(.t)'
 {"ev":"refuse","dir":"out","proto":"tcp","addr":"151.101.42.137","port":80,"why":"no-allowance","by":"table"}
 ```
 
-Without a tether, the task has only the loopback interface, `lo`.
+Without a tether or a network, the task has only the loopback interface, `lo`.
 With the tether bound, only the first request succeeds.
 The tether blocks the DNS lookup for `example.com` and the port 80 connection, logging each decision.
 
@@ -210,7 +213,7 @@ Instead, `sealab-tether` creates a network and does not terminate TLS: for a `tl
 A task keeps files in its realm's volumes, at `/vol/NAME`.
 It reaches a git repository through a git service, which is bound like any other service.
 
-![A task in reef has the volume work at /vol/work, and no key. It clones and pushes through /git. A bind routes each call to the service /git/sealab, which has the key of the remote. The service pushes refs/heads/dev/* to the remote and rejects any other ref.](code.svg)
+![A task in reef has the volume work at /vol/work and does not have a key. It clones and pushes through /git. A bind routes each call to the service /git/sealab, which has the key of the remote. The service pushes refs/heads/dev/* to the remote and rejects a push of any other ref.](code.svg)
 
 ```console
 $ sealab volume new work
@@ -262,7 +265,7 @@ Here, the host `gpu` has a GPU running a model, `inkspren`, and shares it with t
 ![Bridge between the hosts laptop and gpu. On laptop, a task calls /peers/gpu/inkspren, which goes to sealab-bridge. A link authenticated with one key per side connects to sealab-bridge in the realm peers/laptop on gpu, where /inkspren binds to inkspren.](bridges.svg)
 
 On `gpu`, the realm `peers/laptop` represents `laptop`, and `sealab-bridge` runs in it as a task.
-A call from `laptop` arrives in that realm with the part of its path below `/peers/gpu`, so the realm binds each shared service at that path.
+A call from `laptop` to `/peers/gpu/NAME` arrives in `peers/laptop` as `/NAME`, so `peers/laptop` binds each shared service at `/NAME`.
 
 ```console
 $ sealab realm show peers/laptop
@@ -332,7 +335,8 @@ Your user runs all of sealab, and all tasks share one kernel.
   Containers are lighter than virtual machines, and a task can run a virtual machine if its realm grants access to the device.
   <!-- the owner's reason, which no document holds yet -->
 - **Services are not limited in what they do.**
-  The Linker (the program serving each task's socket) decides by the path when a task connects to a service, and it does not read the calls on that connection.
+  The Linker (the program serving each task's socket) decides by the path when a task connects to a service, and it hands the connection to that service's server without reading the calls on it.
+  It reads the calls only of the `/sys` services, which it serves itself.
   A realm with an inference service can spend from its account without a budget limit.
 - **A task's processes share the same access.**
   Every process in a task can use its socket, regardless of container user.

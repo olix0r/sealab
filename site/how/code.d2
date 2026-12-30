@@ -14,4 +14,4 @@ svc: service /git/sealab {
 }
 remote: the remote {class: far}
 realm.git -> svc: bind {class: live}
-svc -> remote: dev/* only {class: quiet}
+svc -> remote: pushes dev/* only {class: quiet}
