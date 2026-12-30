@@ -18,6 +18,11 @@
 # contract takes from a container. The two count over the task's namespace
 # alone: the table is in the tether's.
 #
+# What the script does not check:
+# - an interface that the task puts into the tether's namespace through
+#   rtnetlink, by the number that the kernel gives the pair's far namespace.
+#   The image holds no program that writes such a message.
+#
 # What the script cannot check, and why:
 # - a host with `net.ipv4.conf.all.src_valid_mark` 1, when the host has 0.
 #   A new namespace takes the setting from the host, and only root of the

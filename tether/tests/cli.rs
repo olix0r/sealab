@@ -474,8 +474,8 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
         eprintln!("skip: this test may make an island");
         return;
     }
-    // Without a capability, the gate makes no island, after the claim and
-    // after the start of the four. The port is not one that this test held:
+    // Without a capability, `up` makes no namespace for the task, after the
+    // claim and after the start of three of the four. The port is not one that this test held:
     // a child that another test forks holds a closed listener for a moment.
     let first = 20_000 + std::process::id() as u16 % 10_000;
     let (port, out, path) = (first..first + 20)
@@ -488,7 +488,7 @@ fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
     let said = stderr(&out);
     assert_eq!(out.status.code(), Some(3), "{said}");
     assert!(
-        said.ends_with("sealab-tether: the gate ends before the start is whole\n"),
+        said.contains("sealab-tether: a process does not start: the task's network namespace: "),
         "{said}"
     );
     assert!(!path.exists() && !lock_of(&path).exists() && out.stdout.is_empty());
@@ -549,7 +549,8 @@ fn a_start_that_fails_ends_when_nobody_reads_standard_error() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("island");
     let (reader, full) = full_socket();
-    // The gate makes no island without a capability: it says so and ends.
+    // Without a capability, `up` makes no namespace for the task: it says so
+    // and ends.
     let up = Command::new(env!("CARGO_BIN_EXE_sealab-tether"))
         .args(["up", "--at", path.to_str().unwrap()])
         .stdout(Stdio::piped())
@@ -605,7 +606,7 @@ fn a_lock_file_that_nobody_holds_is_taken_and_goes_at_the_end() {
         std::fs::write(lock_of(path), "").unwrap();
     });
     let said = stderr(&out);
-    assert!(said.contains("the gate ends before"), "{said}");
+    assert!(said.contains("the task's network namespace: "), "{said}");
     assert!(!path.exists() && !lock_of(&path).exists());
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

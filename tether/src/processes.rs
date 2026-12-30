@@ -496,13 +496,9 @@ impl From<String> for Stop {
 
 /// Starts the four processes of sealab-tether, and waits until each has confined
 /// itself. After an error, some of them may run: `end_processes` ends them.
-/// `task` is the task's namespace, which the gate joins to its own.
-pub fn start(
-    plan: &Plan,
-    running: &mut Running,
-    claims: &Claims,
-    task: &OwnedFd,
-) -> Result<(), Stop> {
+/// It gives the task's namespace, which it makes for the gate: the gate joins
+/// it to its own, and the caller binds it to a file.
+pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<OwnedFd, Stop> {
     let text = std::fs::read_to_string("/etc/resolv.conf")
         .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
     let nameservers = resolver::nameservers(&text);
@@ -551,7 +547,7 @@ pub fn start(
 
     // This thread starts each process, and lives as long as each: a process
     // asks the kernel to kill it when the thread that made it ends.
-    let started = (|| -> io::Result<()> {
+    let started = (|| -> io::Result<OwnedFd> {
         running.watch(
             RESOLVER,
             process("resolver", &[], &[&resolver_end, &ready_writers[RESOLVER]])?,
@@ -568,15 +564,19 @@ pub fn start(
                 &opener_fds,
             )?,
         );
+        // No thread of this process stays in the task's namespace: the
+        // descriptor alone holds it.
+        let task = sys::new_net()
+            .map_err(|e| io::Error::new(e.kind(), format!("the task's network namespace: {e}")))?;
         running.watch(
             GATE,
             process(
                 "gate",
                 &[set.clone(), Families::of_host().text()],
-                &[&gate_end, &ready_writers[GATE], task],
+                &[&gate_end, &ready_writers[GATE], &task],
             )?,
         );
-        Ok(())
+        Ok(task)
     })();
     // The processes hold their ends now. This process keeps none, so the end
     // of a process is the end of its sockets.
@@ -591,7 +591,7 @@ pub fn start(
         facts,
         claimed,
     ));
-    started.map_err(|error| format!("a process does not start: {error}"))?;
+    let task = started.map_err(|error| format!("a process does not start: {error}"))?;
     for (who, mut reader) in ready_readers.into_iter().enumerate() {
         let events = running.events.clone();
         thread::spawn(move || {
@@ -626,7 +626,7 @@ pub fn start(
             }
         }
     }
-    Ok(())
+    Ok(task)
 }
 
 #[cfg(test)]

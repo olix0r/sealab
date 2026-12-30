@@ -312,11 +312,10 @@ fn supervise(up: &Up) -> Result<(), String> {
     // leaves no file.
     clear(&up.at)?;
     let mut made = false;
-    // The task's namespace. This process is in none of the two: it holds the
-    // task's as a descriptor until the file at `PATH` holds it, and the
-    // tether's lives with the gate.
-    let task = sys::new_net().map_err(|e| format!("the task's network namespace: {e}"))?;
-    let started = processes::start(&up.plan, &mut running, &claims, &task).and_then(|()| {
+    // This process is in none of the two namespaces. It holds the task's as
+    // a descriptor until the file at `PATH` holds it, and the tether's lives
+    // with the gate.
+    let started = processes::start(&up.plan, &mut running, &claims).and_then(|task| {
         bind(&task, &up.at, &mut made).map_err(|e| format!("{}: {e}", up.at.display()))?;
         announce(
             &running,
@@ -325,9 +324,8 @@ fn supervise(up: &Up) -> Result<(), String> {
         )?;
         Ok(())
     });
-    // The opener holds the claimed sockets now, and the file at `PATH`
-    // holds the task's namespace.
-    drop((claims, task));
+    // The opener holds the claimed sockets now.
+    drop(claims);
     let ended = match started {
         Ok(()) => hold(&mut running),
         Err(Stop::Signal) => Ok(()),
