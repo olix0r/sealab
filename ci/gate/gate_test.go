@@ -849,6 +849,47 @@ func TestANewStartRemovesTheLocksOfTheCopy(t *testing.T) {
 	}
 }
 
+// A lock file that a killed fetch leaves in the copy of a gate that runs keeps
+// no fetch from the remote, so main is not old.
+func TestAFetchRemovesTheLocksOfTheCopy(t *testing.T) {
+	h := newHarness(t)
+	if err := h.g.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.cfg.State, "repo.git", "refs/heads/main.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.commit("main", map[string]string{"b/b_test.go": h.flaky("b", "TestNew")})
+	id := h.commit("change", map[string]string{"x": "x"})
+	if res := h.check(t, id, false); res.Result != passed || !slices.Equal(names(res.Flaky), []string{"example.test/m/b TestNew"}) {
+		t.Errorf("the result: %+v", res)
+	}
+}
+
+// A fetch ends at its time limit, also when the remote helper of git hangs and
+// holds its standard error open.
+func TestAFetchThatHangsEnds(t *testing.T) {
+	h := newHarness(t)
+	id := h.git("rev-parse", "main")
+	if err := h.g.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.stop()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git-remote-hang"), []byte("#!/bin/sh\nexec sleep 40\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h.cfg.Remote = "hang::remote"
+	h.start(t)
+	h.g.git.limit = time.Second
+	began := time.Now()
+	res := h.check(t, id, false)
+	if took := time.Since(began); res.Result != passed || took > 30*time.Second {
+		t.Errorf("the result after %v: %+v", took, res)
+	}
+}
+
 // A go.mod that does not parse is the fault of its commit.
 func TestAGoModThatDoesNotParseFailsTheCommit(t *testing.T) {
 	h := newHarness(t)

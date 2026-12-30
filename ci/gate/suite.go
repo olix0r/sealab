@@ -202,9 +202,9 @@ func (p *pkgRun) ended() bool {
 
 // outside is the fault of a failed package that no second try of a test can
 // clear: a build that failed, a binary that ended before its last line, as at
-// a panic or a timeout, a panic or a fatal error after that line, a race that no failed test has, or a failure that no
-// test has. The report of a race can be in the output of a test that passed, as
-// of an example. broken says that the kernel ended the binary.
+// a panic or a timeout, a panic or a fatal error after that line, a race that
+// no failed test has, or a failure that no test has. The report of a race can
+// be in the output of a test that passed, as of an example. broken says that the kernel ended the binary.
 func (p *parsed) outside(pkg *pkgRun, failedTests bool) (text string, broken bool) {
 	late, isLate := lateFault(pkg.own.String())
 	switch {

@@ -15,26 +15,36 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // mirror is the gate's copy of the branches and the tags of the remote. The
 // gate alone reads the remote.
 type mirror struct {
 	dir, remote string
+	// limit is the most time of one fetch.
+	limit time.Duration
 	// mu holds the fetches one after another.
 	mu sync.Mutex
 }
 
-func newMirror(dir, remote string) (*mirror, error) {
-	// The gate alone writes its copy, so no git runs on it at the start, and a
-	// lock file there is what a killed git left.
+// unlock removes the lock files of the copy. The gate alone writes its copy, so
+// while no fetch of it runs, a lock file there is what a killed git left.
+func unlock(dir string) error {
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".lock") {
 			return os.Remove(path)
 		}
 		return err
 	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func newMirror(dir, remote string) (*mirror, error) {
+	if err := unlock(dir); err != nil {
 		return nil, err
 	}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
@@ -42,13 +52,15 @@ func newMirror(dir, remote string) (*mirror, error) {
 			return nil, err
 		}
 	}
-	return &mirror{dir: dir, remote: remote}, nil
+	return &mirror{dir: dir, remote: remote, limit: 5 * time.Minute}, nil
 }
 
 func git(ctx context.Context, args ...string) (string, error) {
 	var out, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
+	// A remote helper that outlives a killed git holds standard error open.
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, tail(stderr.String()))
 	}
@@ -58,7 +70,15 @@ func git(ctx context.Context, args ...string) (string, error) {
 func (m *mirror) fetch(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, err := git(ctx, "-C", m.dir, "fetch", "-q", "--prune", m.remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+	if err := unlock(m.dir); err != nil {
+		return err
+	}
+	// A fetch that hangs would hold mu, and so the run.
+	ctx, cancel := context.WithTimeout(ctx, m.limit)
+	defer cancel()
+	// No maintenance goes on in the background, where it would work on the copy
+	// beside the next fetch.
+	_, err := git(ctx, "-C", m.dir, "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false", "fetch", "-q", "--prune", m.remote, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	return err
 }
 
