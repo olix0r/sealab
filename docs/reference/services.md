@@ -251,6 +251,7 @@ A program with no realm, such as a unit of the host, sends no span.
 `Admit` of an `Endpoint` takes or refuses each call before anything reads the body, and a call that it refuses has a span too.
 `IOTimeout` of an `Endpoint` bounds the read of the body and the write of the answer of a call of a typed endpoint.
 An answer that `service.Handler` states itself, which is a description, the refusal of `Admit` or an error, has 30 seconds to reach its caller, or the endpoint's `IOTimeout`.
+A server of package `service` ends an HTTP/2 connection, with each of its calls, when its client takes no byte of a write for 30 seconds.
 A server of package `service` gives the connections of the root places of their own, as many as those of all other callers together have, so that no other caller shuts the root out.
 
 `service.Handler` gives a `GET` of `/<service>` the description.

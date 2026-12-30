@@ -15,15 +15,15 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 ### New
 
 Changed: a client asks the Linker for a name on `/run/sealab/sealab.sock`, and the Linker hands the connection to the server of the name (`docs/reference/connect.md`).
-The bytes of each call to a server pass no Linker, so a restart of the Linker ends no such connection.
-The Linker logs a line `connection` for each ask, and the server records each call, with its tokens, in a span of its own.
+The bytes of each call to a server pass no Linker, so a restart of the Linker ends no such connection; the Linker logs a line `connection` for each ask, and the server records each call, with its tokens, in a span of its own.
 A server of the host is in no realm and sends no span, so the views and `Usage` count no tokens of a model that a unit of the host serves.
 The telemetry service keeps the records of 65,536 connections, and a call on a connection whose record has gone counts for no caller.
-The server bounds its connections, and the Linker bounds no calls into one served name.
-A server of the package `service` ends a connection on which no call runs for 2 minutes, and a client then asks again.
-The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and 32 reads of one path and 128 of all paths, with 64 more for the root, whose connections to a server also have places of their own, and refuses one more with `unavailable`.
+The server bounds its connections, the Linker bounds no calls into one served name, and a client asks again after a server of package `service` ends a connection on which no call runs for 2 minutes.
+The telemetry service holds at most 8 exports of one path and 64 of all paths at once, and 32 reads of one path and 128 of all paths, with 64 more for the root, and refuses one more with `unavailable`.
+A server of package `service` also gives the connections of the root places of their own.
 A call of `Follow` counts until it ends; a body and an answer of a read have 30 seconds, and a write of `Follow` waits at most 1 minute for its reader, as `IOTimeout` of an `Endpoint` of package `service` lets a server bound its own typed calls.
 An answer that a server of package `service` states itself, which is a description, a refusal or an error, has 30 seconds to reach its caller, or the endpoint's `IOTimeout`.
+A server of package `service` ends an HTTP/2 connection, with each of its calls, when its client takes no byte of a write for 30 seconds.
 A task that lists what its realm holds needs `/sys/service`, which a realm holds only when its maker binds it, and the first task that `sealab host install` prints binds it: `sealab realm new first --bind /sys/service --image sealab`.
 
 ### Do

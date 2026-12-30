@@ -46,13 +46,20 @@ const headTimeout = 10 * time.Second
 // connection ended asks again.
 const idleTimeout = 2 * time.Minute
 
+// writeByteTimeout bounds the time for which a connection of HTTP/2 takes no
+// byte of a write. A deadline of a stream does not end such a write: the reset
+// of the stream waits behind it, and the handler waits for the reset.
+const writeByteTimeout = 30 * time.Second
+
 // NewServer returns a server of h with the defaults of a service: a bound on
 // the head of a request and on an idle connection, and no answer of net/http's own to "OPTIONS *", which
 // Go gives before h sees it, so that h's rules hold for it too. A body and an
-// answer have no bound of time, because a stream can last long. A program with
-// another need sets the member.
+// answer have no bound of time, because a stream can last long. But a
+// connection of HTTP/2 whose client takes no byte of a write for
+// writeByteTimeout ends, with each of its calls. A program with another need
+// sets the member.
 func NewServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: headTimeout, IdleTimeout: idleTimeout, DisableGeneralOptionsHandler: true}
+	return &http.Server{Handler: h, ReadHeaderTimeout: headTimeout, IdleTimeout: idleTimeout, DisableGeneralOptionsHandler: true, HTTP2: &http.HTTP2Config{WriteByteTimeout: writeByteTimeout}}
 }
 
 // ServeUnix serves srv on a unix socket at path until ctx ends, then shuts

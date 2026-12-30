@@ -5,6 +5,7 @@ package telemetry
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -26,17 +27,9 @@ const window = 32 << 10
 // HTTP/2.
 func serveReads(t *testing.T, f *fixture) func(caller string) *http.Client {
 	t.Helper()
-	_, socket := sockets(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		srv := service.NewServer(service.Handler(f.s.ReadServices()...))
-		srv.RegisterOnShutdown(f.s.EndFollows)
-		done <- service.ServeAt(ctx, socket, readName, srv)
-	}()
-	t.Cleanup(func() { cancel(); <-done })
+	dial := deliverReads(t, f, nil)
 	return func(caller string) *http.Client {
-		conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: caller, Name: readName})
+		conn := dial(caller)
 		protocols := new(http.Protocols)
 		protocols.SetUnencryptedHTTP2(true)
 		return &http.Client{Transport: &http.Transport{
@@ -44,6 +37,28 @@ func serveReads(t *testing.T, f *fixture) func(caller string) *http.Client {
 			HTTP2:       &http.HTTP2Config{MaxReceiveBufferPerStream: window, MaxReceiveBufferPerConnection: 16 << 20},
 			DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
 		}}
+	}
+}
+
+// deliverReads serves the read service of f on a socket of deliveries, with the
+// server of NewServer as mod leaves it, and returns a connection for each call of
+// the returned function.
+func deliverReads(t *testing.T, f *fixture, mod func(*http.Server)) func(caller string) net.Conn {
+	t.Helper()
+	_, socket := sockets(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	srv := service.NewServer(service.Handler(f.s.ReadServices()...))
+	srv.RegisterOnShutdown(f.s.EndFollows)
+	if mod != nil {
+		mod(srv)
+	}
+	go func() { done <- service.ServeAt(ctx, socket, readName, srv) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return func(caller string) net.Conn {
+		conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: caller, Name: readName})
+		t.Cleanup(func() { conn.Close() })
+		return conn
 	}
 }
 
@@ -269,4 +284,136 @@ func TestAFollowWhoseErrorNobodyReadsGivesItsPlaceBack(t *testing.T) {
 		}
 	}
 	freed(t, c, "the errors that nobody reads")
+}
+
+// stallHTTP1 writes, on conn, a call of HTTP/1.1 with one byte of the 20 that
+// its head states.
+func stallHTTP1(t *testing.T, conn net.Conn, path string) {
+	t.Helper()
+	if _, err := io.WriteString(conn, "POST /"+path+" HTTP/1.1\r\nHost: sealab\r\nContent-Type: application/json\r\nContent-Length: 20\r\n\r\n{"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// answered returns the status of the answer on conn, and fails the test when
+// none comes in time.
+func answered(t *testing.T, conn net.Conn) int {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer: %v", err)
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+// Over HTTP/1.1, where each call has its connection, a body that stalls gets an
+// answer and gives its place back, and so does the refusal of one more.
+func TestAReadWhoseBodyStallsOverHTTP1GivesItsPlaceBack(t *testing.T) {
+	f := newFixture(t, nil)
+	f.s.bodyTimeout = 500 * time.Millisecond
+	dial := deliverReads(t, f, nil)
+	var stalled []net.Conn
+	for range maxPathReads {
+		conn := dial("/ab/t1")
+		stallHTTP1(t, conn, "Usage")
+		stalled = append(stalled, conn)
+	}
+	held := func() int {
+		f.s.reads.mu.Lock()
+		defer f.s.reads.mu.Unlock()
+		return f.s.reads.all
+	}
+	for end := time.Now().Add(2 * time.Second); held() != maxPathReads; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the service holds %d stalled calls, want %d", held(), maxPathReads)
+		}
+	}
+	refused := dial("/ab/t1")
+	stallHTTP1(t, refused, "Usage")
+	if got := answered(t, refused); got != http.StatusServiceUnavailable {
+		t.Errorf("a read beside the stalled ones gets %d, want 503", got)
+	}
+	for _, conn := range stalled {
+		if got := answered(t, conn); got != http.StatusBadRequest {
+			t.Fatalf("a read whose body stalls gets %d, want 400", got)
+		}
+	}
+	for end := time.Now().Add(5 * time.Second); held() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d calls whose bodies stall keep their places", held())
+		}
+	}
+}
+
+// h2Frame is a frame of HTTP/2 (RFC 9113, 4.1).
+func h2Frame(kind, flags byte, stream uint32, payload []byte) []byte {
+	n := len(payload)
+	b := []byte{byte(n >> 16), byte(n >> 8), byte(n), kind, flags}
+	b = binary.BigEndian.AppendUint32(b, stream)
+	return append(b, payload...)
+}
+
+// unreading writes, on conn, n calls of the endpoint with the body {}, with
+// windows that no answer fills, and reads nothing of the connection: a client
+// that is stopped or suspended does the same.
+func unreading(t *testing.T, conn net.Conn, endpoint string, n int) {
+	t.Helper()
+	// The preface, SETTINGS_INITIAL_WINDOW_SIZE and the window of the
+	// connection, each of the largest size.
+	out := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+	out = append(out, h2Frame(4, 0, 0, []byte{0, 4, 0x7f, 0xff, 0xff, 0xff})...)
+	out = append(out, h2Frame(8, 0, 0, binary.BigEndian.AppendUint32(nil, 1<<31-1-65535))...)
+	// Each field is a literal that no table keeps (RFC 7541, 6.2.2).
+	var head []byte
+	for _, f := range [][2]string{{":method", "POST"}, {":scheme", "http"}, {":path", "/" + endpoint}, {":authority", "sealab"}} {
+		head = append(head, 0, byte(len(f[0])))
+		head = append(head, f[0]...)
+		head = append(head, byte(len(f[1])))
+		head = append(head, f[1]...)
+	}
+	for i := range n {
+		id := uint32(2*i + 1)
+		out = append(out, h2Frame(1, 0x4, id, head)...)
+		out = append(out, h2Frame(0, 0x1, id, []byte("{}"))...)
+	}
+	if _, err := conn.Write(out); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A client that takes no byte of its connection passes the deadline of each of
+// its streams, so the server ends the connection, and the calls give their
+// places back.
+func TestAFollowOnAConnectionThatNobodyReadsGivesItsPlaceBack(t *testing.T) {
+	f := newFixture(t, nil)
+	keeps(t, f)
+	f.s.writeTimeout = 500 * time.Millisecond
+	// The bound of NewServer, made short: a server with none has none here.
+	dial := deliverReads(t, f, func(srv *http.Server) {
+		if srv.HTTP2 != nil && srv.HTTP2.WriteByteTimeout > 0 {
+			srv.HTTP2.WriteByteTimeout = 500 * time.Millisecond
+		}
+	})
+	unreading(t, dial("/ab/t1"), "Follow", maxPathReads)
+	held := func() int {
+		f.s.reads.mu.Lock()
+		defer f.s.reads.mu.Unlock()
+		return f.s.reads.all
+	}
+	for end := time.Now().Add(2 * time.Second); held() != maxPathReads; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the service holds %d calls, want %d", held(), maxPathReads)
+		}
+	}
+	conn := dial("/ab/t1")
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	other := &http.Client{Transport: &http.Transport{
+		Protocols:   protocols,
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
+	}}
+	freed(t, other, "the calls of a connection that nobody reads")
 }

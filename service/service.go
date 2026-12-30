@@ -592,7 +592,7 @@ func Handler(services ...Service) http.Handler {
 	return &handler{serves: serves, serve: func(w http.ResponseWriter, r *http.Request) {
 		scope, err := scopeOf(r.Header.Values(ScopeHeader))
 		if err != nil {
-			writeErrorBy(w, err, answerTimeout)
+			refuseBy(w, err, answerTimeout)
 			return
 		}
 		path := r.URL.EscapedPath()
@@ -604,12 +604,13 @@ func Handler(services ...Service) http.Handler {
 		}
 		if body, ok := descriptions[path]; ok {
 			if r.Method != http.MethodGet {
-				writeErrorBy(w, Errorf(InvalidArgument, "a description is read with GET"), answerTimeout)
+				refuseBy(w, Errorf(InvalidArgument, "a description is read with GET"), answerTimeout)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 			rc := http.NewResponseController(w)
+			boundUnread(w, answerTimeout)
 			bounded(answerTimeout, rc.SetWriteDeadline, func() {
 				w.Write(body)
 				rc.Flush()
@@ -618,7 +619,7 @@ func Handler(services ...Service) http.Handler {
 		}
 		path, rest, ok := find(path)
 		if !ok {
-			writeErrorBy(w, Errorf(NotFound, "not found"), answerTimeout)
+			refuseBy(w, Errorf(NotFound, "not found"), answerTimeout)
 			return
 		}
 		if rest != "" {
@@ -626,7 +627,7 @@ func Handler(services ...Service) http.Handler {
 		}
 		stream, isStream := streams[path]
 		if r.Method != http.MethodPost {
-			writeErrorBy(w, Errorf(InvalidArgument, "a call is made with POST"), answerTimeout)
+			refuseBy(w, Errorf(InvalidArgument, "a call is made with POST"), answerTimeout)
 			return
 		}
 		facts := &Facts{}
@@ -634,7 +635,7 @@ func Handler(services ...Service) http.Handler {
 			if admit := admits[path]; admit != nil {
 				release, err := admit(withScope(r.Context(), scope))
 				if err != nil {
-					writeErrorBy(w, err, cmp.Or(timeouts[path], answerTimeout))
+					refuseBy(w, err, cmp.Or(timeouts[path], answerTimeout))
 					return
 				}
 				defer release()
@@ -675,6 +676,10 @@ func serveTyped(call func(context.Context, []byte) (any, error), timeout time.Du
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	})
 	if err != nil {
+		// Nothing reads the rest of the body. net/http tries to, on HTTP/1.1,
+		// before it writes the head of the answer, so a deadline that has
+		// passed stays on the read.
+		rc.SetReadDeadline(time.Unix(1, 0))
 		fail(Errorf(InvalidArgument, "the body cannot be read"))
 		return
 	}
@@ -730,6 +735,21 @@ func writeErrorBy(w http.ResponseWriter, err error, timeout time.Duration) {
 		WriteError(w, err)
 		rc.Flush()
 	})
+}
+
+// boundUnread bounds the read of a body that nothing has read, for an answer
+// with timeout to reach its caller. On HTTP/1.1, net/http reads the body before
+// it writes the head of an answer, and the deadline of the write does not end
+// that read. This one ends before it, so that the answer still goes. It stays
+// after the call, for net/http reads the body again as it closes it.
+func boundUnread(w http.ResponseWriter, timeout time.Duration) {
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout / 2))
+}
+
+// refuseBy is writeErrorBy for a call whose body nothing has read.
+func refuseBy(w http.ResponseWriter, err error, timeout time.Duration) {
+	boundUnread(w, timeout)
+	writeErrorBy(w, err, timeout)
 }
 
 // splitRest splits /<service>/<endpoint>/<rest>, and reports false for any
@@ -803,7 +823,7 @@ func (s *streamWriter) WriteHeader(status int) {
 		s.wrote, s.refused = true, true
 		s.answered.Store(true)
 		clear(s.w.Header())
-		writeErrorBy(s.w, Errorf(Internal, "the service failed"), answerTimeout)
+		refuseBy(s.w, Errorf(Internal, "the service failed"), answerTimeout)
 		return
 	case status >= 100 && status < 200:
 		return
