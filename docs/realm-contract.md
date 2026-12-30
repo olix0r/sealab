@@ -1180,7 +1180,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - The task's `sealab-tether` holds the connection, and its bytes pass no Linker and no Runner.
   So a restart of the Linker or of the Runner ends no such task.
 - The status of the task is the word of its `sealab-tether`: `state`, and `exit_code` when the command ran, and no other member.
-  It can come before `Show` and `Wait` hold the end.
+  It can come before `Show` and `List` hold the end, and until the Linker holds the end, a `Bind` of the realm is refused as for a task that runs.
+  A `Wait` that answers an end says that the Linker holds it.
   A client that wants the rest reads the task by its `Task-Id`.
 - The state of a task never gives an error frame: a task that failed ends in a status frame, as a task that exited does.
   No error code stands for a task that failed, because the codes say what a service did, and not what a task did.

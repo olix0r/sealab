@@ -51,6 +51,9 @@ type memRunner struct {
 	commit string
 	// hold, when set, keeps each Start waiting until it is closed.
 	hold chan struct{}
+	// lag is how long a held Wait keeps the events that it found, as a Runner
+	// whose event of an end comes after the tether's status.
+	lag time.Duration
 	// starts holds each start, in order.
 	starts []runner.StartInput
 	// limits holds each Limit, in order.
@@ -604,8 +607,11 @@ func (s *memRunner) Wait(ctx context.Context, scope service.RealmPath, cursor st
 				out.Events = append(out.Events, e.ev)
 			}
 		}
-		wake := s.changed
+		wake, lag := s.changed, s.lag
 		s.mu.Unlock()
+		if len(out.Events) > 0 && hold > 0 {
+			time.Sleep(lag)
+		}
 		if len(out.Events) > 0 || hold == 0 {
 			return out, nil
 		}

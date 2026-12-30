@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -261,31 +263,42 @@ func TestTaskRunSkipsAnAliveFrame(t *testing.T) {
 	}
 }
 
-// pathOf runs the command against a server that records the path of the
-// call and answers with a task id, and returns the path.
-func pathOf(t *testing.T, args ...string) string {
+// pathsOf runs the command against a server that records the path of each
+// call of the task service and answers with a task id, and returns the paths.
+func pathsOf(t *testing.T, args ...string) []string {
 	t.Helper()
-	var path string
+	var mu sync.Mutex
+	var paths []string
+	called := func(path string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.HasPrefix(path, "/sealab.task/") {
+			paths = append(paths, path)
+		}
+	}
 	l := standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path = r.URL.Path
+		called(r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"id":"t0000001"}`)
+		io.WriteString(w, `{"id":"t0000001","state":"exited"}`)
 	}))
 	l.Frames("/sealab.task/Run", "t0000001", func(_ string, _ io.Reader, w io.Writer) {
-		path = "/sealab.task/Run"
+		called("/sealab.task/Run")
 		service.WriteFrame(w, service.FrameStatus, []byte(`{"id":"t0000001","state":"exited","exit_status":0}`))
 	})
 	var out, errb syncBuffer
 	Run(args, strings.NewReader(""), &out, &errb, at(l.Socket))
-	return path
+	mu.Lock()
+	defer mu.Unlock()
+	return paths
 }
 
-// An attached task calls Run, and a detached task calls Spawn.
+// An attached task calls Run, and then Wait, whose answer says that the Linker
+// holds the end. A detached task calls Spawn.
 func TestTaskRunCallsRunAndDetachCallsSpawn(t *testing.T) {
-	if got := pathOf(t, "task", "run", "--realm", "daftpunk", "runs"); got != "/sealab.task/Run" {
-		t.Errorf("task run called %q, want /sealab.task/Run", got)
+	if got := pathsOf(t, "task", "run", "--realm", "daftpunk", "runs"); !slices.Equal(got, []string{"/sealab.task/Run", "/sealab.task/Wait"}) {
+		t.Errorf("task run called %q, want Run and then Wait", got)
 	}
-	if got := pathOf(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"); got != "/sealab.task/Spawn" {
+	if got := pathsOf(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"); !slices.Equal(got, []string{"/sealab.task/Spawn"}) {
 		t.Errorf("task run --detach called %q, want /sealab.task/Spawn", got)
 	}
 }

@@ -406,3 +406,25 @@ func TestDescribeOfAnEndpointWithoutSchemasNamesTheRealmOnlyWhereACallTakesIt(t 
 		t.Errorf("demo.Raw line lacks the realm:\n%s", out)
 	}
 }
+
+// A status of the format's own that says that the caller erred is an error of
+// the caller, and not a fault of sealab: the code is the one that the table of
+// docs/realm-contract.md, "Errors", gives the status. A status that the table
+// lacks stays "internal".
+func TestAStatusOfTheFormatThatBlamesTheCallerIsNotInternal(t *testing.T) {
+	own := `{"type":"error","error":{"type":"invalid_request_error","message":"text is empty"}}`
+	for status, code := range map[int]string{
+		400: "invalid_argument", 404: "not_found", 409: "already_exists", 429: "unavailable", 503: "unavailable",
+		402: "internal", 500: "internal", 529: "internal",
+	} {
+		r := rawRealm(t, func(w http.ResponseWriter) {
+			w.WriteHeader(status)
+			io.WriteString(w, own)
+		})
+		exit, out, errb := runAt(r.sock, "service", "call", "demo.Raw/Bytes")
+		want := fmt.Sprintf("sealab: %s: demo.Raw/Bytes answered status %d, and its answer is above\n", code, status)
+		if exit != 1 || out != own || errb != want {
+			t.Errorf("status %d: exit %d, stdout %q, stderr %q, want stderr %q", status, exit, out, errb, want)
+		}
+	}
+}

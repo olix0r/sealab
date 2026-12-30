@@ -154,6 +154,7 @@ When the ends do not land in time, it prints `task REF stopping`: the stop goes 
 When the task has ended and a task below it still runs, `task remove` records the removal and can fail with `unavailable`, and the removal goes on.
 
 `task run` runs a tool: it starts a task in one call, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
+After the status, it asks `Wait` for at most 10 seconds, so that the Linker holds the end when the command returns: a `realm bind` or a `realm remove` right after it finds no task that runs.
 With `-i`, or `--stdin`, it sends its standard input to the task, and gives no terminal.
 Without `-i`, it reads nothing from its standard input, and the task finds its input at its end at once.
 So a pasted block, a script in a pipe and a `while read` loop keep their next lines.

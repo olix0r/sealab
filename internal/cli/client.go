@@ -263,9 +263,28 @@ func callStream(ctx context.Context, socket, path string, src *bodySource, stdou
 		return fmt.Errorf("the answer of %s was cut after %d bytes: %w", path, n, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return failf("internal", "%s answered status %d, and its answer is above", strings.TrimPrefix(path, "/"), resp.StatusCode)
+		return failf(codeOfStatus(resp.StatusCode), "%s answered status %d, and its answer is above", strings.TrimPrefix(path, "/"), resp.StatusCode)
 	}
 	return nil
+}
+
+// codeOfStatus gives the code of an answer that is not in the shape of an
+// error: the one that the table of docs/realm-contract.md, "Errors", gives the
+// status, and "unavailable" for 429, which says that a later call can succeed.
+// So a status that blames the caller, as a 400 of a model server does, does
+// not read as a fault of sealab. Any other status is "internal".
+func codeOfStatus(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "invalid_argument"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusConflict:
+		return "already_exists"
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return "unavailable"
+	}
+	return "internal"
 }
 
 // holdsJSON reports whether src is one JSON value, and leaves src where it

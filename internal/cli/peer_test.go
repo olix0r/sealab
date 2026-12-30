@@ -283,3 +283,26 @@ func TestAHostReadsTheVersionOfAnotherThroughAServer(t *testing.T) {
 		t.Errorf("Get of the far host: exit %d\nstdout: %s\nstderr: %s", code, out, errb)
 	}
 }
+
+// A path below a peer that the peer does not give is the peer's to refuse. The
+// refusal names the name of the caller that leads to the peer, and no other
+// name of the caller's realm: those are not what the path lacks.
+func TestANameThatAPeerRefusesIsNotANameThatTheHostLacks(t *testing.T) {
+	near, _, _, _ := peered(t)
+	for _, args := range [][]string{
+		{"service", "call", "/peers/far/nothing/Get"},
+		{"service", "call", "/peers/far/nothing/deeper/Get"},
+	} {
+		code, out, errb := near.sealab(args...)
+		t.Logf("sealab %s: %s", quoteArgs(args), errb)
+		if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: not_found: ") {
+			t.Errorf("sealab %s: exit %d, stdout %q, stderr %q", quoteArgs(args), code, out, errb)
+		}
+		if strings.Contains(errb, "the host holds no service") || strings.Contains(errb, "/sys/") || strings.Contains(errb, "it holds") {
+			t.Errorf("sealab %s names what the host holds: %s", quoteArgs(args), errb)
+		}
+		if !strings.Contains(errb, "/peers/far") || !strings.Contains(errb, "refuses") {
+			t.Errorf("sealab %s does not say that the server of /peers/far refuses: %s", quoteArgs(args), errb)
+		}
+	}
+}
