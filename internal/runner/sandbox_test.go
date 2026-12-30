@@ -204,7 +204,7 @@ func fakePodman(t *testing.T, mount bool) (program, calls string) {
 	if !mount {
 		status = "125"
 	}
-	script := "#!/bin/sh\necho \"$*\" >>" + calls + "\ncase \"$1 $2\" in 'image mount') [ " + status + " = 0 ] && echo /graph/merged; exit " + status + " ;; esac\ncase \" $* \" in *' run '*) exit 7 ;; esac\n"
+	script := "#!/bin/sh\necho \"$*\" >>" + calls + "\ncase \"$1 $2\" in 'image mount') [ " + status + " = 0 ] && echo /graph/merged || echo 'Error: 0123abcd: image not known' >&2; exit " + status + " ;; esac\ncase \" $* \" in *' run '*) exit 7 ;; esac\n"
 	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestTheScriptOfTheSandboxRunsNoTaskWithoutTheImage(t *testing.T) {
 	err := cmd.Run()
 	got, _ := os.ReadFile(calls)
 	x, _ := err.(*exec.ExitError)
-	if x == nil || x.ExitCode() != sandboxRefusedStatus || string(got) != "image mount -- 0123abcd\n" || stderr.String() != "sealab: podman did not mount the image sealab, so no task starts under sandbox\n" {
+	if x == nil || x.ExitCode() != sandboxRefusedStatus || string(got) != "image mount -- 0123abcd\n" || stderr.String() != "Error: 0123abcd: image not known\nsealab: podman did not mount the image sealab, so no task starts under sandbox\n" {
 		t.Errorf("the script ended %v, podman got %q, and it said %q", err, got, stderr.String())
 	}
 }

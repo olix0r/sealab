@@ -102,7 +102,7 @@ func TestARealmUnderSandboxStartsEachTaskInItAndBelowItUnderSandbox(t *testing.T
 }
 
 // A Spawn or a Run with sandbox in a realm without it gives that one start
-// under sandbox, and the next start none.
+// under sandbox, and none to the next start or to a start of its task.
 func TestAStartWithSandboxInARealmWithoutItIsUnderSandboxAlone(t *testing.T) {
 	f := sandboxFixture(t, true)
 	root := rootCaller(f.l)
@@ -119,6 +119,10 @@ func TestAStartWithSandboxInARealmWithoutItIsUnderSandboxAlone(t *testing.T) {
 	}
 	if ranUnder(t, f, task, `{"image":"img","args":["cat"]}`) {
 		t.Error("the Run after one with sandbox starts under it")
+	}
+	under := spawnIn(t, root, `{"realm":"plain","image":"img","sandbox":true}`)
+	if spawnedUnder(t, f, socketCaller(socketOf(f.dir, under)), `{"image":"img"}`) {
+		t.Error("a start of a task under sandbox is under it with no member of its own")
 	}
 }
 

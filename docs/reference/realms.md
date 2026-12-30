@@ -758,7 +758,6 @@ Go 1.25 and later, the JVM since JDK 10, and Rust's standard library read their 
 sealab does not pin CPU cores: pinning cores partitions the host permanently and requires the `cpuset` controller, which a host may not grant to the user.
 System units do not belong to any realm, so no realm limit applies to them.
 `realm bind` accepts the same limits and updates each one given; it cannot clear a limit, though `--exact` restores the defaults of `realm new`.
-
 The Linker applies a changed `--memory`, `--processes`, or `--cpus` limit to the realm's slice, and any task that starts after the change gets the new limit.
 The Linker enforces a changed `--live` limit at the next start.
 A task cannot have a limit of its own: its realm's limits apply to it, so run a task that needs a tighter limit in a realm with that limit.

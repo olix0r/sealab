@@ -101,7 +101,7 @@ The unit of such a task is the unit of "A task", with these differences:
   The image is the one that the Runner found at its start, so a task that starts after an install of a new sealab has the files of the new image.
 - Before the start, the Runner asks the host whether `runsc` is a regular file that the Runner can run, as it asks for `sealab-tether`.
   When it is not, the Runner logs the path, and the task fails at its start with status 5 and one line in its log that names the path.
-  A task for which podman does not mount the image `sealab` fails in the same way.
+  A task for which podman does not mount the image `sealab` fails at its start with status 5 too, and its log holds what podman said and then one line of sealab that says so.
 - A start under `sandbox` that names a device is refused.
 
 ## A task that an earlier Runner started

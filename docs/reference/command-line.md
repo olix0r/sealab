@@ -73,7 +73,7 @@ realm daftpunk removed
 Here the agent ran its own task, `yvqc8zyk`, which `task list` shows below the agent task.
 What an agent does and prints depends on its model.
 Inside a realm, these commands act in the caller's realm without `--realm`.
-When run in a realm, `sealab realm show` prints the realm's name, the task's own ID, the limits that apply to it, its images, its networks, its devices, its tethers, its volumes, the volumes it owns, and each name the realm has.
+When run in a realm, `sealab realm show` prints the realm's name, the task's own ID, the limits that apply to it, the line `sandbox` when the realm is under `sandbox`, its images, its networks, its devices, its tethers, its volumes, the volumes it owns, and each name the realm has.
 For each name, `sealab realm show` prints its protocol, `-` when it does not state a protocol, or `does not answer` when its service does not respond.
 On the host, `sealab realm show` without a NAME prints the root: its image, network, and device words with their sources, its tethers, its names, and the volumes the host offers.
 A task starts in its own `--workdir`, when set.

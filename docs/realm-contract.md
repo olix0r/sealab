@@ -745,6 +745,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - Each task in a realm under `sandbox` runs under `runsc`, the runtime of gVisor. Each system call of the task goes to gVisor's kernel, a program of the host, and the task does not call the host's kernel directly.
   A task that is not under `sandbox` is a container on the host's kernel. That is the default, and it has no name.
 - `Run` and `Spawn` of `/sys/task` take `sandbox` too: the one task then runs under `sandbox`, in a realm that is not under it.
+  A task that this task starts is under `sandbox` only when its own start says so, so code that nobody trusts and that holds `/sys/task` needs a realm under `sandbox`.
   In a realm under `sandbox` each task runs under it, whatever the start says.
   `NewDaemon` takes no such member: the tasks of a daemon follow its realm.
 - sealab chooses each flag of `runsc`. No operator and no caller sets one, and no call names another runtime.
@@ -760,7 +761,8 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A Runner that does not answer counts as one with no path.
   A realm under `sandbox` that a record restores on such a host stays under it, and each start in it is refused in this way, also the start of a daemon's task.
   No start under `sandbox` runs with another runtime.
-- When the Runner has a path and the host cannot run `runsc` there, a start under `sandbox` fails as a task, with status 5 and one line in its log that names the path. So does one for which podman does not mount the image `sealab`.
+- When the Runner has a path and the host cannot run `runsc` there, a start under `sandbox` fails as a task, with status 5 and one line in its log that names the path.
+  A start for which podman does not mount the image `sealab` fails as a task with status 5 too, and its log holds what podman said and then one line of sealab that says so.
 
 A realm that needs one of these does not take `sandbox`:
 
@@ -1104,7 +1106,7 @@ A task is in one of five states.
 | `starting` | The task's container is being made. A task is starting from the moment that `Run` or `Spawn` accepts it. |
 | `running` | The container exists. |
 | `exited` | The task ended with status 0. |
-| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, and a `/dev/kvm` that is not there or that the account cannot open with status 4. |
+| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, a `/dev/kvm` that is not there or that the account cannot open with status 4, and a `runsc` that the host cannot run, or an image `sealab` that podman does not mount, for a task under `sandbox` with status 5. |
 | `stopped` | A stop ended the task while it was starting or running: a `Stop` of the task itself or of a task above it, or the removal of its realm. A task that the host lost, as at a reboot, is `stopped` too. |
 
 The states name nothing of the backend that runs a task.

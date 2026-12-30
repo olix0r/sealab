@@ -141,7 +141,9 @@ It writes `--sealab-runsc PATH` into the Runner's unit when the `PATH` holds `ru
 With the unit files of `units/`, add `--sealab-runsc PATH` to the line `Exec=` of `sealab-runner.container`, and start the Runner again.
 
 On a host whose Runner has no such option, `realm new`, `realm bind` and `task run` refuse `--sandbox` with `unavailable`, and the message names this section.
-A realm under `sandbox` stays when `runsc` goes from the host, and each start in it is refused in the same way until `runsc` is back.
+A realm under `sandbox` stays when `runsc` goes from the host.
+While the Runner's unit still names `runsc`, each start in such a realm fails as a task, with status 5 and one line in its log that names the path.
+When `sealab host install` has written the unit without the option, each start in it is refused with `unavailable`, until `runsc` is back and `sealab host install` has run again.
 
 ### An agent with a model
 

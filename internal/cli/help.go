@@ -254,8 +254,9 @@ or in a task at the task's own realm, and "nothing serves it now" for a name
 that no live daemon or task serves. Several realms print one after another.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
-name, the caller's task, its limits, its services and protocols, its images, its
-networks, its devices, its volumes, the volumes that it owns and its tethers.
+name, the caller's task, its limits, the line sandbox when it is under sandbox,
+its services and protocols, its images, its networks, its devices, its volumes,
+the volumes that it owns and its tethers.
 On the host: the root, with its words and their sources, its tethers, names and
 offered volumes.
 
