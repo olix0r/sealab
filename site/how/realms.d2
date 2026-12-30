@@ -1,0 +1,18 @@
+...@style
+direction: right
+host: host {
+  class: box
+  svc: /anthropic {class: held}
+  git: /git/sealab {class: far}
+  reef: realm reef {
+    class: box
+    model: /model/anthropic {class: held}
+    helper: realm helper {
+      class: box
+      model: /model/anthropic {class: held}
+    }
+  }
+  reef.helper.model -> reef.model: bind {class: live}
+  reef.model -> svc: bind {class: live}
+  reef -> git: not held {class: no}
+}

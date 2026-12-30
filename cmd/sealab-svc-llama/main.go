@@ -58,7 +58,8 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	svc := fs.String("name", "", "the name that it serves, a label or a service name, such as main.llama")
 	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task that serves the name, in "+service.ServeDir)
 	upstream := fs.String("upstream", "", "the unix socket of the llama.cpp server; the default is upstream.sock in the directory of --socket, or in the directory for temporary files without it")
-	server := fs.String("server", "", "the absolute path of the llama.cpp server, which the service runs as its child with the arguments after --, then --host and the upstream path; the service serves at once, so a call before the server listens gets 502; the service ends when the server ends")
+	server := fs.String("server", "", "the absolute path of the llama.cpp server, which the service runs as its child with the arguments after --, then --host, or the flag of --server-socket-flag, and the upstream path; the service serves at once, so a call before the server listens gets 502; the service ends when the server ends")
+	socketFlag := fs.String("server-socket-flag", "--host", "the flag before the upstream path in the command of --server, for a server of the same API that takes its socket by another flag")
 	maxCalls := fs.Int("max-calls", inference.DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")
 	maxCallsPerRealm := fs.Int("max-calls-per-realm", inference.DefaultMaxCallsPerRealm, "the most calls at once of one caller's realm path; a call above it gets 429")
 	if err := fs.Parse(args); err != nil {
@@ -74,6 +75,11 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	}
 	if *server != "" && !filepath.IsAbs(*server) {
 		return errors.New("it needs an absolute --server")
+	}
+	flagGiven := false
+	fs.Visit(func(f *flag.Flag) { flagGiven = flagGiven || f.Name == "server-socket-flag" })
+	if flagGiven && (*server == "" || *socketFlag == "") {
+		return errors.New("it needs --server and a value with --server-socket-flag")
 	}
 	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
 		return err
@@ -105,7 +111,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if *server == "" {
 		return inference.Serve(context.Background(), log, s, *svc, *socket, slog.String("upstream", *upstream))
 	}
-	return serveWithServer(log, s, *svc, *socket, *upstream, *server, fs.Args(), stdout, stderr)
+	return serveWithServer(log, s, *svc, *socket, *upstream, *server, *socketFlag, fs.Args(), stdout, stderr)
 }
 
 // serveWithServer runs the server as a child, and serves until a signal, an
@@ -113,7 +119,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 // server runs. A stop by signal returns nil; the end of the server by itself
 // returns an error that names its exit state, so that systemd restarts the
 // unit.
-func serveWithServer(log *slog.Logger, s *inference.Service, svc, socket, upstream, server string, args []string, stdout, stderr io.Writer) error {
+func serveWithServer(log *slog.Logger, s *inference.Service, svc, socket, upstream, server, socketFlag string, args []string, stdout, stderr io.Writer) error {
 	// A file of an earlier server at the path would make the new server's bind fail.
 	if err := os.Remove(upstream); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -122,7 +128,7 @@ func serveWithServer(log *slog.Logger, s *inference.Service, svc, socket, upstre
 	// service while the server runs.
 	sig, stopSig := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSig()
-	cmd := exec.Command(server, append(slices.Clone(args), "--host", upstream)...)
+	cmd := exec.Command(server, append(slices.Clone(args), socketFlag, upstream)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Start(); err != nil {
 		return err

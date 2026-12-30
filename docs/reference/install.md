@@ -266,7 +266,7 @@ The image of each service of a model but `llama` holds the static binary of the 
 On a host whose bundle of certificate authorities is at another path, copy that file to `bin/ca-certificates.crt`.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.
-Its build fetches Ubuntu's packages and llama.cpp's source at one commit, which a sum checks.
+Its build fetches Debian's packages, with CUDA from Debian's section `non-free`, and llama.cpp's source at one commit, which a sum checks.
 On one host with 16 cores, the first build took about 8 minutes.
 The first stage is about 7 GB, and the image is about 1 GB.
 The build compiles CUDA for one GPU architecture, `CUDA_ARCH`, which is 86 by default: for another GPU, give `--build-arg CUDA_ARCH=NUMBER`.

@@ -10,7 +10,7 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
-## 2026-12-29: each call goes on a connection of `connect/v1`, and the Linker relays none
+## 2026-12-30: each call goes on a connection of `connect/v1`, and the Linker relays none
 
 ### New
 
@@ -45,6 +45,43 @@ Until then, an earlier client gets `invalid_argument` for each request on `seala
 Install the earlier version of the Linker, the Runner, `sealab-tether` and the telemetry service, and restart them.
 Build again the images and the servers of that version, and stop and start each task and daemon.
 Take back both hosts that a bridge joins, with the flags and the binds of that version.
+
+## 2026-12-30: the image of the llama service stands on Debian
+
+### New
+
+Changed: `images/svc-llama/Containerfile` stands on the Debian 13 of the other images, and not on Ubuntu 26.04.
+Its glibc is `2.41-12+deb13u6`, which has the fix of CVE-2026-136270; the pinned Ubuntu had none.
+The version of llama.cpp, the release 12.4 of CUDA and the entry point are the same.
+
+### Do
+
+Build `localhost/sealab-svc-llama:dev` again (`docs/reference/install.md`, "Install"), and start its unit or daemon again.
+The build argument for the base is now `DEBIAN`, in the place of `UBUNTU`.
+If an image of your own stands on this one and holds a program that you built on Ubuntu 26.04, check that the program starts: Debian 13 has an older glibc, 2.41.
+
+## 2026-12-30: sealab-svc-llama names the flag that gives its server the socket
+
+### New
+
+Added: `sealab-svc-llama --server-socket-flag FLAG` names the flag that the service puts before the upstream path in the command of its server.
+The default is `--host`, so a unit without the option does not change.
+For a server of the same API that takes its socket by another flag, give that flag, as in `--server-socket-flag=--unix-socket`.
+The service refuses the option without `--server`, or with an empty value.
+
+## 2026-12-30: the images stand on a Debian with the fix of CVE-2026-136270
+
+### New
+
+Changed: each Containerfile that names Debian by its digest now names the image of 2026-12-18, which holds glibc `2.41-12+deb13u6`.
+The digest before it held `2.41-12+deb13u4`, in which a local user can become root through a setuid program and the variable `OUTPUT_CHARSET` (CVE-2026-136270).
+A task gains no privilege through a setuid file, so the fault gives a task nothing.
+
+### Do
+
+Build the images again from this version, and start each daemon again that runs one of them.
+To see the version in an image, run `podman run --rm --entrypoint dpkg-query localhost/sealab-base:dev -W libc6`.
+Update glibc on the host too: `no-new-privileges` protects a task, and not the host's own users.
 
 ## 2026-12-29: a bind is written as paths, and a model is at /model/KIND
 

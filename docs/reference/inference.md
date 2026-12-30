@@ -680,7 +680,7 @@ Its entry point gives `--server /opt/llama/llama-server`, so a unit gives no `--
 The mode without `--server` stays for a server that runs elsewhere on the host.
 A unit of this image cannot use it: the unit's Exec follows the entry point, so the service always runs the server of the image, and first removes the file at the upstream path.
 It shares the program of `internal/inference`: the relay, the bounds, the record and the removal of every credential of a call work as this chapter says.
-The command is `sealab-svc-llama --name SERVICE [--socket PATH] [--upstream PATH] [--server PROGRAM] [--max-calls 64] [--max-calls-per-realm 16] [-- ARG...]`.
+The command is `sealab-svc-llama --name SERVICE [--socket PATH] [--upstream PATH] [--server PROGRAM] [--server-socket-flag --host] [--max-calls 64] [--max-calls-per-realm 16] [-- ARG...]`.
 `--upstream` is an absolute path, and by default `upstream.sock` in the directory of `--socket`, or without `--socket` in the directory for temporary files.
 The service does not check the upstream at its start: a call with no server there gets 502.
 
@@ -688,6 +688,8 @@ With `--server PROGRAM`, an absolute path, the service runs the server:
 
 - It removes the file at the upstream path first, and starts no server when the removal fails for another reason than a missing file.
 - It starts `PROGRAM ARG... --host UPSTREAM`: the arguments after `--` unchanged, then the `--host` that the service adds, with the upstream path.
+  `--server-socket-flag FLAG` puts `FLAG` in the place of that `--host`, for a server of the same API that takes its socket by another flag.
+  The service refuses the option without `--server`, or with an empty value.
   The server inherits the service's environment, and shares its standard output and standard error.
   llama.cpp's server reads a `--host` that ends in `.sock` as a unix socket, so the upstream path must end in `.sock`.
 - It serves at once and does not wait for the server: a call that comes before the server listens gets 502.
