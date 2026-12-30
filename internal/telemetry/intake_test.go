@@ -126,3 +126,65 @@ func TestABodyThatStallsHasABoundOfTime(t *testing.T) {
 		}
 	}
 }
+
+// An answer of the intake that its caller gives no window ends within the bound,
+// of an export that is taken and of one that is refused: the head of its request
+// stays in memory until it does.
+func TestAnAnswerOfTheIntakeThatNobodyReadsEnds(t *testing.T) {
+	for name, contentType := range map[string]string{"taken": "application/json", "refused": "text/plain"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			f.s.bodyTimeout = 500 * time.Millisecond
+			c := serveIntake(t, f)("/ab/t1", false)
+			c.Transport.(*http.Transport).HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: 1}
+			c.Timeout = 10 * time.Second
+			resp, err := c.Post("http://sealab/Traces", contentType, strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			time.Sleep(time.Second)
+			if b, err := io.ReadAll(resp.Body); err == nil {
+				t.Errorf("the answer %q still waited for its reader", b)
+			}
+		})
+	}
+}
+
+// Over HTTP/1.1, a refusal of the intake reaches a caller whose body stalls.
+func TestARefusalOfTheIntakeReachesACallerWhoseBodyStallsOverHTTP1(t *testing.T) {
+	for name, c := range map[string]struct {
+		places, status int
+		head           string
+	}{
+		"no place":       {maxPathExports, http.StatusServiceUnavailable, ""},
+		"a content type": {0, http.StatusBadRequest, "Content-Type: text/plain\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			f.s.bodyTimeout = 500 * time.Millisecond
+			socket, _ := sockets(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				done <- service.ServeAt(ctx, socket, svcName, service.NewServer(service.Handler(f.s.Services()...)))
+			}()
+			t.Cleanup(func() { cancel(); <-done })
+			for range c.places {
+				leave, err := f.s.intake.enter("/ab/t1", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer leave()
+			}
+			conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/ab/t1", Name: svcName})
+			defer conn.Close()
+			if _, err := io.WriteString(conn, "POST /Traces HTTP/1.1\r\nHost: sealab\r\n"+c.head+"Content-Length: 20\r\n\r\n{"); err != nil {
+				t.Fatal(err)
+			}
+			if got := answered(t, conn); got != c.status {
+				t.Errorf("the refusal is %d, want %d", got, c.status)
+			}
+		})
+	}
+}

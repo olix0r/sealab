@@ -63,8 +63,9 @@ const (
 	maxSystemExports = 8
 )
 
-// bodyTimeout bounds the read of the body of an export. A caller that sends no byte
-// holds a place of its path until then.
+// bodyTimeout bounds the read of the body of an export, and the write of its
+// answer. A caller that sends no byte holds a place of its path until then. An
+// answer that its caller does not read holds the head of the request.
 const bodyTimeout = 30 * time.Second
 
 // writeTimeout bounds the wait of a write of Follow for its reader.
@@ -344,13 +345,33 @@ func (s *Service) take(sig signal) http.Handler {
 			rec.traceID, rec.parentSpanID = tp.TraceID, tp.SpanID
 		}
 		defer func() { s.line(r.Context(), rec, time.Since(began)) }()
+		rc := http.NewResponseController(w)
+		// Each answer has bodyTimeout from its own start, and not from that of
+		// the call, which can wait for the next receiver. The flush is within
+		// that bound: HTTP/2 holds a small answer until the handler returns, and
+		// no deadline ends that write.
+		answer := func(write func()) {
+			rc.SetWriteDeadline(time.Now().Add(s.bodyTimeout))
+			defer rc.SetWriteDeadline(time.Time{})
+			write()
+			rc.Flush()
+		}
 		fail := func(err error) {
 			var e *service.Error
 			if !errors.As(err, &e) {
 				e = &service.Error{Code: service.Internal, Message: err.Error()}
 			}
 			rec.status, rec.err = e.Status(), e.Message
-			service.WriteError(w, e)
+			answer(func() { service.WriteError(w, e) })
+		}
+		// refuse is fail for a call whose body nothing has read to its end. On
+		// HTTP/1.1, net/http reads the body before it writes the head of the
+		// answer, so that read has a bound that ends before the one of the
+		// write. It stays after the call, for net/http reads the body again as
+		// it closes it.
+		refuse := func(err error) {
+			rc.SetReadDeadline(time.Now().Add(s.bodyTimeout / 2))
+			fail(err)
 		}
 		speaker := speakerTask
 		if scope.IsRoot() {
@@ -365,21 +386,20 @@ func (s *Service) take(sig signal) http.Handler {
 		case len(stated) == 1 && stated[0] == service.SpeakerSystem:
 			speaker = speakerSystem
 		default:
-			fail(service.Errorf(service.InvalidArgument, "the header %s is not %s", service.SpeakerHeader, service.SpeakerSystem))
+			refuse(service.Errorf(service.InvalidArgument, "the header %s is not %s", service.SpeakerHeader, service.SpeakerSystem))
 			return
 		}
 		leave, err := s.intake.enter(scope.String(), speaker == speakerSystem)
 		if err != nil {
-			fail(err)
+			refuse(err)
 			return
 		}
 		defer leave()
-		rc := http.NewResponseController(w)
 		rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
 		body, asProtobuf, err := readExport(r)
 		rec.up = int64(len(body))
 		if err != nil {
-			fail(err)
+			refuse(err)
 			return
 		}
 		// The server watches the connection for its end while the call goes on.
@@ -409,13 +429,14 @@ func (s *Service) take(sig signal) http.Handler {
 		// The answer has the form of the export. An empty message of
 		// protobuf is no bytes: the Export*ServiceResponse with no
 		// partial_success.
+		out, contentType := "{}\n", "application/json"
 		if asProtobuf {
-			w.Header().Set("Content-Type", protobufType)
-			w.WriteHeader(http.StatusOK)
-			return
+			out, contentType = "", protobufType
 		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, "{}\n")
+		w.Header().Set("Content-Type", contentType)
+		// With its length, the flush sends the whole answer.
+		w.Header().Set("Content-Length", strconv.Itoa(len(out)))
+		answer(func() { io.WriteString(w, out) })
 	})
 }
 
