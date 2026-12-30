@@ -298,7 +298,7 @@ func TestACallReachesTheSocketOfAServingTask(t *testing.T) {
 	if calls[0].scope == calls[1].scope || !strings.Contains(calls[1].scope, below) {
 		t.Errorf("the server got the scopes %q and %q", calls[0].scope, calls[1].scope)
 	}
-	if served, key := f.l.servingTask(token(f.a, "foo")); served != task || key != (serveKey{f.a, "foo"}) {
+	if served, key := servingTask(f.l, token(f.a, "foo")); served != task || key != (serveKey{f.a, "foo"}) {
 		t.Errorf("the name leads to the task %s by %v", served, key)
 	}
 }
@@ -619,4 +619,15 @@ func TestAStopAndARemoveThatCannotKeepANameAreRefused(t *testing.T) {
 			f.restores(t, "a/c", "after "+verb+" of a task that served a name that a/c holds")
 		})
 	}
+}
+
+// servingTask returns the served name that the token leads to, and the task that
+// a delivery of it dials now, or "" when nothing serves it or its daemon has no
+// live task.
+func servingTask(l *Linker, token string) (task string, key serveKey) {
+	to, _ := l.leadToken(token)
+	if to == nil {
+		return "", serveKey{}
+	}
+	return to.task, to.key
 }

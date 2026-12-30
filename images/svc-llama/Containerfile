@@ -2,8 +2,8 @@
 # and sealab-svc-llama, which runs the server as its child (docs/reference/inference.md, "The
 # llama service").
 #
-# The image holds no model. The unit mounts the model's directory read-only
-# and passes llama.cpp's flags.
+# The image holds no model. A daemon has the model's directory as a volume
+# of its realm, read-only, and passes llama.cpp's flags.
 #
 # Build from the repository root, with the static binary in bin:
 #   CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
@@ -13,15 +13,11 @@
 # has no network.
 #
 # The server starts with no GPU: "llama-server --version" needs none. With no
-# GPU the server ignores --gpu-layers and computes on the CPU, so a unit with
+# GPU the server ignores --gpu-layers and computes on the CPU, so a daemon with
 # the GPU passes "--device CUDA0", and the server then ends at its start when
 # it finds no GPU.
 #
-# The image names no user, so the service runs as root of the container. In
-# rootless podman that root is the host user, which owns the socket's
-# directory, of mode 0700. Another user of the container is a sub-uid of the
-# host, which cannot read it. The unit has no network, drops every capability
-# and forbids new privileges.
+# The image names no user, so the service runs as root of the container.
 
 # Debian 13, slim, by the digest of its index, as images/base/Containerfile.
 # Both stages stand on it: a program that is built against a newer glibc than

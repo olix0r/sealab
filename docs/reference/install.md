@@ -9,7 +9,7 @@
 - `/usr/bin/podman`, `/usr/bin/systemd-cat`, `/usr/bin/mkdir` and `/bin/sh`, at those paths but for NixOS, and `ip` for a service or a task with a network.
   Each of the first two is the default of a flag of `sealab runner` (`--podman`, `--systemd-cat`).
   NixOS has the first three in `/run/current-system/sw/bin`, and needs `virtualisation.podman.enable = true`.
-  `sealab host install` and `sealab host unit` take that directory when `/usr/bin` holds no `podman` and it does, and the install then gives the Runner the two flags.
+  `sealab host install` takes that directory when `/usr/bin` holds no `podman` and it does, and the install then gives the Runner the two flags.
   The unit files of `units/`, which "Install" copies, name `/usr/bin/mkdir`, and the Runner's names neither flag, so on NixOS take the module or the profile ("Install with Nix").
 - Go 1.27, the version that `go.mod` names, or a later one, and `git` for the repository.
 - Without Nix, Rust 1.87 or later with Cargo and a linker (`cc`) for the build of `sealab-tether`, which writes the log of each task.
@@ -40,18 +40,29 @@ cp images/sealab/sealab.py images/sealab/sealab-agy-login bin/
 podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
 podman build --target lower -t localhost/sealab-base-lower:dev -f images/base/Containerfile bin
 podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
+CGO_ENABLED=1 go build -tags 'sqlite_omit_load_extension netgo osusergo' \
+    -ldflags '-linkmode external -extldflags -static' \
+    -o bin/sealab-svc-telemetry ./cmd/sealab-svc-telemetry
+podman build -t localhost/sealab-svc-telemetry:dev -f images/svc-telemetry/Containerfile bin
 cargo install --locked --path tether
 mkdir -p ~/.config/containers/systemd
-cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
+cp units/sealab-runner.container units/sealab-linker.container units/sealab-telemetry.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
-systemctl --user start sealab-runner sealab-linker
+systemctl --user start sealab-telemetry sealab-runner sealab-linker
 ```
+
+The three units are the units of the system: the Linker, the Runner and telemetry.
+Install them together, and update them together.
+Every other service is a daemon or a task in a realm.
+The build of telemetry needs a C compiler and the static C library of the host (`docs/reference/telemetry.md`, "The build").
+On a host with neither, leave out its two builds and its unit: the Linker then drops its spans and counts them in its log.
+To run no telemetry and get no such line, also take ` --telemetry %t/sealab/telemetry/telemetry.sock` out of the line `Exec` of the Linker's unit file, before the `daemon-reload`.
 
 `cargo install` puts `sealab-tether` at `~/.cargo/bin/sealab-tether`, where the unit of the Runner names it.
 Where your Cargo puts the program elsewhere, change the path after `--sealab-tether` in `~/.config/containers/systemd/sealab-runner.container` to the absolute path of the program before the `daemon-reload`.
 The first build fetches the crates that `tether/Cargo.lock` names.
 
-`systemctl start` returns when both programs are ready to serve, because both units have `Notify=true`.
+`systemctl start` returns when the three programs are ready to serve, because each unit has `Notify=true`.
 
 The directory `~/.config/containers/systemd` is Quadlet's directory for a user whose `XDG_CONFIG_HOME` is not set.
 
@@ -67,8 +78,8 @@ bin/sealab realm remove first
 
 The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 `realm new` with no `--memory` and no `--processes` gives a realm directly below the root 2 GiB and 512 processes (see `docs/reference/realms.md`, "Names, labels, limits and depth").
-No service of the host is installed yet, so the root holds the services `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version` and `/sys/volume` alone.
-The Linker's log then has lines `connection` with `status=404` and an empty `service` at a task's start, where the proxy of the task looks for `/sys/service`, a model and the telemetry service: that is no fault.
+No daemon serves a name yet, so the root holds the names of the system alone: those below `/sys`, and `/telemetry/read` and `/telemetry/write`.
+The Linker's log then has lines `connection` with `status=404` and an empty `service` at a task's start, where the proxy of the task looks for `/sys/service`, a model and telemetry: that is no fault.
 
 The commands of the documents are written as `bin/sealab` or as `sealab`: for the second form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
 
@@ -79,10 +90,10 @@ bin/sealab service list
 bin/sealab realm list
 ```
 
-The first command prints a table of the root's services, each with its protocol and its endpoints: `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, `/sys/volume`, and each service of the host.
+The first command prints a table of the root's services, each with its protocol and its endpoints: those below `/sys`, the two below `/telemetry`, and each name that the root binds.
 The second prints only the header `REALM  ID  HOLDS  RUNNING  ENDED` when the host has made no realm.
 `bin/sealab service describe /sys/task` lists the endpoints of one service, each with the first sentence of its description, and `bin/sealab service describe /sys/task/Spawn` shows how to call one endpoint: its input, its output and examples.
-When a unit does not start, `journalctl --user -u sealab-linker` or `journalctl --user -u sealab-runner` holds the cause.
+When a unit does not start, `journalctl --user -u sealab-linker`, `-u sealab-runner` or `-u sealab-telemetry` holds the cause.
 
 `docs/reference/host.md` says what sealab keeps on a host, where, and with what bounds.
 
@@ -119,7 +130,7 @@ On a host that makes no tether, such as one that lacks `nft`, `docs/reference/re
 
 ### An agent with a model
 
-An agent needs an inference service on the host and an image that holds its harness, the program that runs a model as an agent, such as Claude Code.
+An agent needs an inference service and an image that holds its harness, the program that runs a model as an agent, such as Claude Code.
 These commands stand on the core's, and the build of the agent image fetches the harnesses from the network.
 The build needs the sha256 of the Codex package, whichever harness you run.
 It is in the asset list of the release `rust-v0.172.0` of `openai/codex` on GitHub, for the asset `codex-package-x86_64-unknown-linux-musl.tar.zst`: put it in place of `SHA256` below (see "The images" for arm64).
@@ -142,17 +153,19 @@ install -d -m 700 ~/.config/sealab/secrets/anthropic
 ```
 
 ```
-bin/sealab host unit anthropic --image localhost/sealab-svc-anthropic:dev \
-  --secret ~/.config/sealab/secrets/anthropic --network \
-  > ~/.config/containers/systemd/sealab-svc-anthropic.container
-systemctl --user daemon-reload
-systemctl --user start sealab-svc-anthropic.service
+bin/sealab realm bind --image anthropic=localhost/sealab-svc-anthropic:dev --tether /net/anthropic='out tls to api.anthropic.com:443'
+bin/sealab volume new anthropic.key --dir ~/.config/sealab/secrets/anthropic
+bin/sealab realm new anthropic --image svc=anthropic --tether /net/anthropic --volume anthropic.key:key:ro --bind /telemetry/write
+bin/sealab daemon new anthropic --realm anthropic --serve anthropic svc -- --name anthropic --key /vol/key/key
+bin/sealab realm bind --bind /anthropic=./anthropic/anthropic
 
 bin/sealab realm bind --image agent=localhost/sealab-agent:dev
 bin/sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent
 bin/sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
+The first five commands start the service as a daemon in the realm `anthropic`, which holds the key and a tether to the provider, and give the root its name.
+On a host with no telemetry, leave out `--bind /telemetry/write`.
 `agent` is the realm's word for the image, and `claude` is the program that the task runs.
 
 The agent's steps come on standard error and its answer on standard output, so a terminal shows the start of the answer twice.
@@ -163,7 +176,7 @@ The two commands give the key's directory the mode 0700 and a new file the mode 
 The second command also replaces a key: `docs/reference/inference.md`, "The key file" says what a call meets meanwhile.
 The name of the service is your choice: where another document writes `main.anthropic`, write `anthropic` on this host.
 The name of the secret's directory need not be the name of the service.
-`docs/reference/services.md`, "A service of the host, from start to end" says what each command does, and how to remove the service.
+`docs/reference/inference.md`, "Install a service" says what each command does, and how to remove the service.
 
 ### An agent that works on your files
 
@@ -203,13 +216,11 @@ podman build -t localhost/sealab-svc-$s:dev -f images/svc-$s/Containerfile bin
 
 Set `s` to the service that you want, and run the commands once for each.
 
-The telemetry service builds in another way, with cgo and a static C library: `docs/reference/telemetry.md`, "The build" and "The image and the unit" give its commands.
-
 ### The images
 
 An image can stand on another, or hold the binary of another, so build in this order:
 
-1. `localhost/sealab:dev`, the image `sealab` of the two units: "Install".
+1. `localhost/sealab:dev`, the image `sealab` of the Linker and the Runner, and `localhost/sealab-svc-telemetry:dev`, that of telemetry: "Install".
 2. `localhost/sealab-base-lower:dev`, the stage `lower` of the base image, and then `localhost/sealab-base:dev`, the base image: "Install".
 3. `localhost/sealab-svc-NAME:dev`, the services: "An agent with a model" and "The other services".
 4. `localhost/sealab-agent:dev`, the agent image: "An agent with a model".
@@ -262,7 +273,7 @@ podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/seala
 Build each image again after the build that it stands on, and after each build of the base image, whose binary it holds.
 
 `localhost/sealab:dev` holds the static binary `sealab`, its links `sealab-proxy`, `git-remote-sealab`, `claude`, `codex`, `agy` and `sealab-claude-inbox`, the module `python/sealab.py` and the program `sealab-agy-login`.
-The image of each service of a model but `llama` holds the static binary of the service and the certificate authorities of the host that built it, for a daemon of a realm; the unit of a service of the host mounts the host's own over them.
+The image of each service of a model but `llama` holds the static binary of the service and the certificate authorities of the host that built it.
 On a host whose bundle of certificate authorities is at another path, copy that file to `bin/ca-certificates.crt`.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.
@@ -349,8 +360,8 @@ A switch of home-manager places files and does no work of its own.
 It puts the command `sealab` in your profile, and it places the Quadlet units of the Linker, the Runner and the telemetry service, and one unit of your user, `sealab-apply`, which does the work in this order:
 
 - It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. A load that fails ends the unit, and a Linker and a Runner that run stay as they are.
-- It starts the Linker and the Runner, or starts them again when their image or the text of a unit file is new. Nothing else starts the two: the module writes their unit files with no target that wants them, so that neither starts before its image is there.
-- It loads the image `localhost/sealab-svc-telemetry:dev` and starts the telemetry service, or starts it again when its image or its unit file is new. The unit file is the one that `sealab host unit` prints (`docs/reference/telemetry.md`, "The image and the unit"), without its target and with `mkdir` at the path of the host. This step is before the description, because the Linker makes a bind of `/telemetry/write` only while the host has the service. A failure of it does not stop the unit there: the unit goes on, and ends with an error after all else. A read service that does not answer in 30 tries, a second apart, is such a failure. On a host that never ran the service, a realm that states `/telemetry/write` then gets none of its binds, because the unit makes the binds of a realm in one call.
+- It loads the image `localhost/sealab-svc-telemetry:dev` and starts telemetry, or starts it again when its image or its unit file is new. The unit file is that of `units/`, without its target and with `mkdir` at the path of the host. A failure of this step does not stop the unit there: the unit goes on, and ends with an error after all else.
+- It starts the Linker and the Runner by the same rule. Nothing else starts the three: the module writes their unit files with no target that wants them, so that none starts before its image is there.
 - It gives the root the word `base`, and makes what the description states ("A description of the root").
 - At its end it says that the Linker which runs has the build of the command, by `/sys/version`, or it fails.
 
@@ -375,8 +386,8 @@ systemd.services."user@1000" = {
 `sealab top` shows the realms and the tasks, and it reads the tokens of model calls from the telemetry service.
 The service counts the tokens of a call to a server that the caller reaches by a bind, when the realm of that server holds `/telemetry/write` (`docs/reference/connect.md`, "Records").
 `services.sealab.telemetry.enable = false` leaves the service out, and `services.sealab.telemetry.image` names another build of its image.
-With the service left out, a realm that states `/telemetry/write` gets its binds only on a host that runs a telemetry service of its own: else the unit ends with an error, and with the refusal of that bind.
-On a host that runs a telemetry service that you installed by hand, turn the option off: the module's unit has the same name.
+With the service left out, the root holds no `/telemetry`, so a realm that states `/telemetry/write` is refused: the unit ends with an error, and with the refusal of that bind.
+Where you placed `sealab-telemetry.container` by hand, remove the file before the switch: the module's unit has the same name.
 A realm sends telemetry of its own with the service `/telemetry/write` in its `bind`, and the variables of the harness in its `env` (`docs/reference/telemetry.md`).
 
 With `services.sealab.sealabImage = true;`, the Runner has the flag `--sealab-image localhost/sealab:dev`, so a task runs any image (`docs/reference/images.md`).
@@ -518,7 +529,7 @@ On NixOS the account of sealab is that of the module, and "For an account of Nix
 
 A login ends within the hour, and the service never renews one.
 So the switch also makes the realm `svc/antigravity-login`, which holds the directory writable, with the daemon `renew`.
-The daemon starts a task at each second minute, which runs `sealab-agy-login --renew`, in the place of the unit and the timer of a host (`docs/reference/inference.md`, "The renewal").
+The daemon starts a task at each second minute, which runs `sealab-agy-login --renew` (`docs/reference/inference.md`, "The renewal").
 The task does nothing for a login that lasts more than 230 seconds, and it is the root of its container, which is the owner of the directory on the host.
 Until a login is there, each task says that there is none to renew; `sealab task list --realm svc/antigravity-login` names the tasks, and `sealab task output` shows the line of one.
 When the renewal keeps failing on a network that works, make a new login by the same command.
@@ -643,7 +654,7 @@ To update sealab, take the steps of `sealab skill upgrade`.
 An update is `nix flake update sealab` and a switch, and the new binary gives its steps before the switch: `sealab skill changes | nix run --inputs-from . sealab#sealab -- skill upgrade -`.
 A step back has its own steps: the topic gives them, and `sealab skill upgrade -` of the version that you leave, with the list of the older one, gives the Going back parts.
 
-Before a switch changes anything, it asks the new binary whether its Linker can start with the records and the services of the host, with `sealab linker --check` (`docs/reference/host.md`, "The records of the Linker").
+Before a switch changes anything, it asks the new binary whether its Linker can start with the records of the host, with `sealab linker --check` (`docs/reference/host.md`, "The records of the Linker").
 home-manager does so in `home.activation`, and a module of NixOS in `system.preSwitchChecks`, which runs as root and reads the state of the account.
 A nixpkgs with no `system.preSwitchChecks` has no check for the module of NixOS.
 At a refusal the switch ends with the line of the Linker, which gives the way out, before home-manager or NixOS changes anything.
@@ -676,10 +687,10 @@ The module cannot use it, because the host has no text for its root.
 
 - A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
 - The telemetry service starts again when its image or its unit file changed. Its store is on the disk, in the state directory, and stays.
-- A switch that turns `telemetry.enable` off stops the service that the module started, and its unit file goes. The store stays. This is the one thing that a switch stops. The root lists the two names of the service, which do not answer, until the next boot or until you remove their two directories (`docs/reference/telemetry.md`, "The image and the unit").
+- A switch that turns `telemetry.enable` off stops the service that the module started, and its unit file goes. The store stays. This is the one thing that a switch stops. The Linker starts again without the flag `--telemetry`, and the root then holds no `/telemetry`.
 - A step back to an older generation is such a switch: it gives the two units the image of that generation, which the store loads again when it was removed. It removes no realm that a newer description made.
 - The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with, unless the Linker replaces the task at its restart ("Update an install").
-- A new image takes the name of the old one, and the unit then removes the old one: after the Linker and the Runner started again, and once more after the description. It removes an image that a load of its own replaced and that has no name, and no other image.
+- A new image takes the name of the old one, and the unit then removes the old one: after telemetry, the Linker and the Runner started again. It removes an image that a load of its own replaced and that has no name, and no other image.
 - podman refuses an image that a container uses, such as the task of a daemon that started before the load. Then the image stays, the journal of the unit says so, and each later run of the unit tries again.
 - An old image that has a name when the unit looks is yours from then: the unit forgets it, also when the name goes later. A stated image whose name changes with each build is such an image.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
@@ -710,7 +721,7 @@ Before the switch, while sealab runs:
 With the module of NixOS and the account `sealab`, stop sealab as the account, and then switch:
 
 ```
-systemctl --user stop sealab-apply sealab-svc-sealab.telemetry.write sealab-linker sealab-runner
+systemctl --user stop sealab-apply sealab-telemetry sealab-linker sealab-runner
 systemctl --user stop sealab.slice
 ```
 
@@ -726,7 +737,7 @@ After the switch, the first of the two commands above fails as a whole and stops
 What is left is yours to remove by hand, as in "Stop and uninstall": the images and the volumes in podman, the secrets, and the directories `sealab` and `sealab-nix` of the state directory.
 Remove those two together: a realm without the mark of the module in `sealab-nix` ends a later `sealab-apply` with an error.
 
-Not tried: home-manager on a system that is not NixOS; a stop of the units by their names after the switch; another name in `services.sealab.user`; a boot in place of a restart of the user manager; an install that also runs a service from `sealab host unit`, whose unit file is yours and stays.
+Not tried: home-manager on a system that is not NixOS; a stop of the units by their names after the switch; another name in `services.sealab.user`; a boot in place of a restart of the user manager.
 
 ## Update an install
 
@@ -776,19 +787,16 @@ A stop of the Linker ends no realm and no task, but for a task that an earlier v
 Remove each realm first, while the Linker runs: `bin/sealab realm list` lists them, and `bin/sealab realm remove NAME` stops every task in a realm and in every realm below it, and removes them.
 
 ```
-systemctl --user stop sealab-svc-anthropic.service
-rm ~/.config/containers/systemd/sealab-svc-anthropic.container
-systemctl --user stop sealab-linker sealab-runner
-rm ~/.config/containers/systemd/sealab-runner.container ~/.config/containers/systemd/sealab-linker.container
+systemctl --user stop sealab-linker sealab-runner sealab-telemetry
+rm ~/.config/containers/systemd/sealab-runner.container ~/.config/containers/systemd/sealab-linker.container ~/.config/containers/systemd/sealab-telemetry.container
 systemctl --user daemon-reload
 cargo uninstall sealab-tether
 rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state
 ```
 
-The first two lines stop and remove one service of the host; do the same for each, with its own name.
 The units are the operator's, so sealab removes none of them, and none of the operator's volumes.
 A volume that a realm owns goes with `sealab realm remove` of its realm; after the uninstall, `podman volume ls --filter label=sealab.realm` lists the ones that are left, which `podman volume rm` removes.
-The secrets stay, and so do the images and the state of each service with `--state`, in `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/services/NAME`.
+The secrets stay, and so do the images and the store of telemetry, in `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/services/sealab.telemetry.write`.
 Remove by hand what no later install needs.
 
 A task that is still live is a unit named for its realm path, such as `sealab-realm-<id>-<id>.service`, in the slice `sealab-realm-<id>-<id>.slice`, and its container is `sealab-task-<id>`.

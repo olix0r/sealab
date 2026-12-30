@@ -22,7 +22,7 @@ const (
 // newTwoServerTest is newDaemonTest on a host with serviceB beside serviceA.
 func newTwoServerTest(t *testing.T) *daemonTest {
 	return newDaemonTest(t, func(c *Config) {
-		c.Services = hostOf(map[string]http.Handler{serviceA: answering(serviceA), serviceB: answering(serviceB)})
+		c.system = hostOf(map[string]http.Handler{serviceA: answering(serviceA), serviceB: answering(serviceB)})
 	})
 }
 

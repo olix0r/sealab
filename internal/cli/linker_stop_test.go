@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -25,25 +24,18 @@ func TestAFollowAndAWaitGoOnAfterAStopOfTheLinker(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	h := &testHost{runner: newMemRunner(), services: filepath.Join(dir, "s"), realms: filepath.Join(dir, "r"), root: filepath.Join(dir, "root.sock")}
-	for _, d := range []string{h.services, h.realms} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	h := &testHost{runner: newMemRunner(), realms: filepath.Join(dir, "r"), root: filepath.Join(dir, "root.sock")}
+	if err := os.MkdirAll(h.realms, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	// The Runner is behind a socket, as on a host, and outlives the Linker.
 	runnerSock := filepath.Join(dir, "runner.sock")
 	serveHTTP(t, runnerSock, h.runner.read())
 	log := slog.New(slog.DiscardHandler)
-	hostDir, err := host.OpenDir(h.services)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// start serves a Linker as the command linker does, and returns the
 	// function that stops it.
 	start := func() func() {
 		l, err := linker.New(linker.Config{
-			Services:  linker.HostDir(hostDir, log),
 			Read:      linker.Upstream(runnerSock),
 			Runner:    h.runner,
 			RealmDir:  h.realms,

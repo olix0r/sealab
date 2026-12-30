@@ -522,13 +522,13 @@ func passes(t *testing.T, socket string, got <-chan *delivery) {
 	t.Fatal("no ask got a place")
 }
 
-// A service of the host takes a delivery as a server does, with the whole path
+// A service of the system takes a delivery as a server does, with the whole path
 // of the caller and its name on the host.
 func TestAServiceOfTheHostTakesADelivery(t *testing.T) {
 	f := newServeFixture(t)
 	path := filepath.Join(shortDir(t), "d.sock")
 	got := serveDeliveries(t, listenPacket(t, path))
-	f.l.host.(*fakeHost).delivery(serviceA, path)
+	hostIn(f.l).delivery(serviceA, path)
 	root := rootCaller(f.l)
 	id := spawnIn(t, root, `{"realm":"a","image":"img"}`)
 	a := sendAsk(t, socketOf(f.dir, id), askHead("/"+serviceA+"/Messages"))
@@ -554,6 +554,12 @@ func (f *fakeHost) delivery(name, path string) {
 // handler of the name.
 func (f *fakeHost) Delivery(ctx context.Context, name string) (net.Conn, error) {
 	f.mu.Lock()
+	if len(f.faults) > 0 {
+		fault := f.faults[0]
+		f.faults = f.faults[1:]
+		f.mu.Unlock()
+		panic(fault)
+	}
 	path, h := f.sockets[name], f.s[name]
 	f.mu.Unlock()
 	switch {
@@ -697,7 +703,7 @@ func TestTheServiceServiceListsAndDescribes(t *testing.T) {
 	f.a = newNamed(t, root, `{"name":"c","bind":["/sys/service"]}`)
 	path := filepath.Join(shortDir(t), "d.sock")
 	got := serveDeliveries(t, listenPacket(t, path))
-	f.l.host.(*fakeHost).delivery(serviceA, path)
+	hostIn(f.l).delivery(serviceA, path)
 	served := make(chan string, 2)
 	go func() {
 		for d := range got {
@@ -752,14 +758,14 @@ func TestTheServiceServiceListsAndDescribes(t *testing.T) {
 // List holds its place until its client has read the answer: the realm builds no
 // more answers at once than its places, when nobody reads them.
 func TestAnUnreadListKeepsItsPlace(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.system = namesTable() })
 	l.describeTimeout = time.Second
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"c","bind":["/sys/service"]}`)
 	path := filepath.Join(shortDir(t), "d.sock")
 	ln := listenPacket(t, path)
 	t.Cleanup(func() { ln.Close() })
-	l.host.(*fakeHost).delivery(serviceA, path)
+	hostIn(l).delivery(serviceA, path)
 	go packetServer(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"service":%q,"description":%q,"endpoints":[]}`, serviceA, strings.Repeat("d", 200<<10))
 	}), nil)
@@ -950,7 +956,7 @@ func TestEachAskHasASpanOfTheConnection(t *testing.T) {
 	}
 	for key, want := range map[string]any{
 		"sealab.service":            "inbox",
-		"sealab.server.path":        "/" + f.a + "/" + f.b,
+		"sealab.server.path":        "/" + f.a + "/" + f.b + "/" + f.daemon + "/" + lastTaskOf(f.fr, f.daemon),
 		"sealab.connection.id":      fmt.Sprintf("%x", d.id),
 		"sealab.caller_label":       "far",
 		"http.response.status_code": "101",

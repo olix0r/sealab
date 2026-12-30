@@ -105,9 +105,8 @@ sealab_load() {
 # person gave it a name. podman refuses an image that a container uses,
 # such as the task of a daemon that started before the load. That is no
 # error: the image stays on the list, and a later run tries again. The
-# unit calls this after the Linker and the Runner started again, so that a
-# later call that fails does not keep the old images, and again after the
-# description, for the image of the telemetry service.
+# unit calls this after telemetry, the Linker and the Runner started again, so
+# that a later call that fails does not keep the old images.
 sealab_old_images() {
   local list ids id names reason status kept=()
   list=$(sealab_mark old-images)
@@ -209,20 +208,18 @@ sealab_build() {
   echo "sealab: the Linker that runs has the build $have" >&2
 }
 
-# sealab_host_service UNIT IMAGE FILE NAME: a service of the host runs IMAGE
-# from the unit file FILE, in the container UNIT of the unit UNIT.service,
-# and answers under NAME. Nothing else starts it, as for the two units
-# above. It starts when it does not run, and it restarts when its container
-# runs another image or when FILE has another content than at the last
-# restart. systemd reads a new file of Quadlet at a reload only, so a new
-# content reloads first. systemd counts the unit as started when its
-# container starts, so a program that ends at once is seen only by a call:
-# the function ends with an error when NAME does not answer.
-sealab_host_service() {
-  local unit=$1 image=$2 file=$3 name=$4 want runs key tries=0
+# sealab_telemetry IMAGE FILE: telemetry runs IMAGE from the unit file FILE.
+# Nothing else starts it, as for the two units above. It starts when it does
+# not run, and it restarts when its container runs another image or when FILE
+# has another content than at the last restart. systemd reads a new file of
+# Quadlet at a reload only, so a new content reloads first. The unit is started
+# when its program says that it is ready, so a program that ends at once fails
+# the call.
+sealab_telemetry() {
+  local unit=sealab-telemetry image=$1 file=$2 want runs key
   want=$("$sealabPodman" image inspect --format '{{.Id}}' "$image")
   key=$(sha256sum < "$file")
-  runs=$("$sealabPodman" container inspect --format '{{.Image}}' "$unit" 2>/dev/null || true)
+  runs=$("$sealabPodman" container inspect --format '{{.Image}}' "systemd-$unit" 2>/dev/null || true)
   "$sealabSystemctl" --user reset-failed "$unit.service" 2>/dev/null || true
   if [ "$(cat "$(sealab_mark "service-$unit")" 2>/dev/null)" = "$key" ] && { [ -z "$runs" ] || [ "$runs" = "$want" ]; }; then
     "$sealabSystemctl" --user start "$unit.service"
@@ -232,21 +229,13 @@ sealab_host_service() {
     "$sealabSystemctl" --user restart "$unit.service"
     sealab_note "service-$unit" "$key"
   fi
-  until "$sealab" service describe "$name" >/dev/null 2>&1; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 30 ]; then
-      echo "sealab: the service $name does not answer: journalctl --user -u $unit.service holds the cause" >&2
-      return 1
-    fi
-    sleep 1
-  done
 }
 
-# sealab_no_host_service UNIT [DIR]: the description states no such service.
+# sealab_no_unit UNIT [DIR]: the description states no unit UNIT of telemetry.
 # One that this module started stops, and with DIR, where `sealab_place`
 # put its unit file, the link goes. A unit of this name that an operator
 # placed has no mark here, and it stays as it is.
-sealab_no_host_service() {
+sealab_no_unit() {
   local unit=$1 dir=${2:-}
   [ -e "$(sealab_mark "service-$unit")" ] || return 0
   "$sealabSystemctl" --user stop "$unit.service" 2>/dev/null || true

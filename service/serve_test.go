@@ -188,7 +188,7 @@ func TestServeAtOnAPathSaysReadyAndHasMode0600(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "a.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- ServeAt(ctx, sock, "a", &http.Server{Handler: http.NotFoundHandler()}) }()
+	go func() { done <- ServeAt(ctx, sock, &http.Server{Handler: http.NotFoundHandler()}, "a") }()
 	defer func() {
 		cancel()
 		if err := <-done; err != nil {

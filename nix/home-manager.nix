@@ -114,12 +114,10 @@ in
     home.packages = [ cfg.package ];
 
     # Before "writeBoundary", after which the switch changes things. A check
-    # that only reads, so a dry run runs it too. An activation can lack
-    # XDG_RUNTIME_DIR, as that of home-manager as a module of NixOS does.
+    # that only reads, so a dry run runs it too.
     home.activation.sealabCheck = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
       ${cfg.package}/bin/sealab linker --check \
-        --state ${lib.escapeShellArg "${config.xdg.stateHome}/sealab/state"} \
-        --services "''${XDG_RUNTIME_DIR:-/run/user/$(${pkgs.coreutils}/bin/id -u)}/sealab/services"
+        --state ${lib.escapeShellArg "${config.xdg.stateHome}/sealab/state"}
     '';
 
     services.sealab.images.base =
@@ -128,13 +126,13 @@ in
 
     xdg.configFile."containers/systemd/sealab-linker.container".source = units.linker;
     xdg.configFile."containers/systemd/sealab-runner.container".source = units.runner;
-    xdg.configFile."containers/systemd/${units.telemetryUnit}.container" = lib.mkIf cfg.telemetry.enable {
+    xdg.configFile."containers/systemd/sealab-telemetry.container" = lib.mkIf cfg.telemetry.enable {
       source = units.telemetry;
     };
 
     systemd.user.services.sealab-apply = {
       Unit = {
-        Description = "sealab loads its images, starts its two units and makes the description of the root";
+        Description = "sealab loads its images, starts its units and makes the description of the root";
       };
       Service = {
         Type = "oneshot";

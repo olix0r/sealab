@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"regexp"
@@ -22,7 +23,7 @@ func lentBelowFixture(t *testing.T) *belowFixture {
 	f := newBelowFixture(t)
 	f.daemonIn(t, "peers", "pear", "pear")
 	callOK(t, f.root, taskSvc+"/StopDaemon", `{"realm":"peers","daemon":"pear"}`)
-	f.l.host.(*fakeHost).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hostIn(f.l).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method != http.MethodGet:
@@ -189,7 +190,7 @@ func TestTheLineAndTheSpanOfACallThroughALentSet(t *testing.T) {
 }
 
 // sealed returns c, which fails the test when an answer holds one of names, the
-// names of the services of the host, or a path at or below one of lefts, the
+// names of the services of the system, or a path at or below one of lefts, the
 // left sides of the realms above the caller's.
 func sealed(t *testing.T, c caller, realm string, names, lefts []string) caller {
 	forms := make([]string, 0, len(names)+len(lefts))
@@ -357,7 +358,7 @@ func (tree lentTree) check(t *testing.T, f *belowFixture, i int, hostNames []str
 
 // Random trees of binds below servers, each lent as a set through one to three
 // realms, answer below as they answer above. No answer to a realm names a
-// service of the host or a left side from above it.
+// service of the system or a left side from above it.
 //
 // All trees come from one seed. The parts run at the same time, each in a
 // fixture of its own: one after another, the trees take many minutes with the
@@ -379,7 +380,7 @@ func TestLentSetsOfBindsBelowServersAnswerAsAbove(t *testing.T) {
 			drainSpans(t, f)
 			// The service answers without its own name, so that the name in
 			// an answer is the Linker's.
-			f.l.host.(*fakeHost).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hostIn(f.l).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				below := strings.TrimPrefix(r.URL.Path, "/"+serviceA)
 				switch {
@@ -392,10 +393,7 @@ func TestLentSetsOfBindsBelowServersAnswerAsAbove(t *testing.T) {
 					io.WriteString(w, `{"code":"not_found","message":"the service has no such path"}`)
 				}
 			}))
-			hostNames, err := f.l.host.Names()
-			if err != nil {
-				t.Fatal(err)
-			}
+			hostNames := slices.Sorted(maps.Keys(hostIn(f.l).s))
 			for i := part; i < len(trees); i += parts {
 				// A failure ends the part, and its last line names the tree.
 				func() {
@@ -419,7 +417,7 @@ func TestExplainNamesARightSideThatLeadsToNothing(t *testing.T) {
 	f.side(t, "c/d", `"/t":"/s","/x":"/y",`)
 	for path, want := range map[string]string{
 		`{"realm":"c/d","path":"/t/none"}`:   "no bind holds /t/none",
-		`{"realm":"c/d","path":"/x/q"}`:      "a bind leads to nothing",
+		`{"realm":"c/d","path":"/x/q"}`:      "there is no daemon or realm at ./sys/telemetry/q",
 		`{"realm":"c","path":"/w"}`:          "there is no daemon or realm at ./peers/none",
 		`{"realm":"c/d","path":"/t/none/x"}`: "no bind holds /t/none/x",
 	} {

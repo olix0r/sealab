@@ -256,7 +256,7 @@ func TestInwardBindThatIsRecordedAnswersWithNoError(t *testing.T) {
 	f := newOwnFixture(t)
 	release := make(chan struct{})
 	entered := make(chan struct{}, 2*maxDescribing)
-	f.l.host.(*fakeHost).put("test.B", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hostIn(f.l).put("test.B", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			entered <- struct{}{}
 			<-release

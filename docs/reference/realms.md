@@ -28,7 +28,7 @@ bin/sealab realm show daftpunk
 ```
 
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
-`/main.anthropic` leads to a service of the host, and `/team.search` stands for any path that the maker holds.
+`/main.anthropic` is a name that the root binds to a daemon, and `/team.search` stands for any path that the maker holds.
 `--bind LEFT=RIGHT` binds the realm's path `LEFT` to the maker's path `RIGHT`, and `--bind PATH` binds `PATH` under itself.
 `RIGHT` is a path, such as `/model`, or a local path, such as `./svc/bsky`, which leads down by the names of realms to a name that a daemon or a task serves, or to a realm, which is a set.
 A local path reads no bind: `./c` does not lead through a bind of `c`, and gets `invalid_argument` with a message that names the bind, and the path to give in its place when there is one (see `docs/realm-contract.md`, "A realm's services").
@@ -62,7 +62,7 @@ A bind that leads to a set, such as `/telemetry`, has `-` as its `SOURCE`; `--js
 `realm show NAME` also prints `-` for the name of a server that did not answer.
 For a bind that goes on below a server, when the right side is a path that the caller can read, `PROTOCOL` says `no description of PATH` when the server gives neither a description nor a set there.
 `realm show NAME...` prints several realms one after another, with an empty line between them.
-For a path that leads to no service of the host, `SOURCE` says `daemon NAME`, `task ID`, a path or `nothing serves it now`, and the protocol is the one that the server states.
+For a path that leads to no service of the realm `sys`, `SOURCE` says `daemon NAME`, `task ID`, a path or `nothing serves it now`, and the protocol is the one that the server states.
 A local path, as `./REALM/.../NAME`, starts at the realm that the command shows: it is an inward bind of that realm.
 A path with a leading `/`, as `/REALM/.../NAME`, starts at the root: a realm above holds the name and lends it down.
 In a task, such a path starts at the task's own realm.
@@ -100,13 +100,13 @@ A description names a service by the path that the realm holds (`docs/realm-cont
 A task learns its own services with `sealab realm show`, which reads `/sys/service/List`: it needs `/sys/service`, and neither `/sys/realm` nor `/sys/task`.
 A realm that lacks `/sys/service` reaches its services all the same, and its tasks read no list of them.
 A maker learns the services of a realm that it made with `sealab realm show NAME`.
-Neither ever gives the name of a service of the host that the caller does not hold under that name.
+Neither ever gives a name of the root that the caller does not hold under that name.
 
 `sealab realm show NAME --json` of a realm directly below your own gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices`, `tethers` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
 `docs/realm-contract.md`, "What the maker gave", says which entries have none.
 
 What a left side is bound to changes only at `realm bind`, which binds it to a new right side while no task runs in the realm or in a realm below it, or at any time when the path ends where it did (see "A change of a realm").
-What a path of the host leads to is decided at each call: a server when the root binds the name, and else the service of the host's directory.
+What a name of the root leads to is decided at each call: the server that its bind reaches then.
 
 ## The words of the root
 
@@ -121,7 +121,7 @@ bin/sealab realm show
 
 `docs/reference/install.md`, "The words of the images", gives the root the images that it builds, and the examples of each document take those words.
 `realm show` with no realm named prints the root on the host: each word with its source, each path, its tethers, and the volumes that the host offers.
-A name that the root binds has the source `./REALM/.../NAME`, and a name of the host itself has `-`.
+A name that the root binds has the source `./REALM/.../NAME`, such as `./sys` for `/sys`.
 
 - The sources are those of "A realm's images", "Networks of the host" and "A realm's devices".
 - The root holds at most 64 words of images, and at most 16 of networks and 16 of devices.
@@ -728,7 +728,7 @@ The bound is a quota, so it holds also while the host is idle, and it needs that
 Go since 1.25, the JVM since JDK 10 and Rust's standard library read the quota of their cgroup.
 `nproc`, `make -j$(nproc)` and Python's count of cores do not, so a maker tells them by a variable such as `OMP_NUM_THREADS`.
 sealab pins no cores: a set of cores divides the host for good and needs the controller `cpuset`, which a host may not give the user.
-A service of the host is in no realm, and no bound of a realm holds it.
+A unit of the system is in no realm, and no bound of a realm holds it.
 `realm bind` takes the same limits, and sets each one that the call gives; it cannot clear one, but `--exact` gives the defaults of `realm new`.
 The Linker sets a changed `--memory`, `--processes` or `--cpus` on the realm's slice, and a task that starts after the change has it.
 It checks a changed `--live` at the next start.

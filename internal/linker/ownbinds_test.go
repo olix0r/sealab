@@ -258,6 +258,12 @@ func explain(t *testing.T, c caller, body string) (string, string) {
 	}
 	reason, _ := out["reason"].(string)
 	delete(out, "reason")
+	// The step and the realm of a server of fakeHost are of the tests alone.
+	if out["realm"] == "zztests" {
+		steps := out["steps"].([]any)
+		out["steps"] = steps[:len(steps)-1]
+		delete(out, "realm")
+	}
 	return jsonOf(out), reason
 }
 
@@ -363,17 +369,19 @@ func TestPoint12ExplainNamesATaskThatServes(t *testing.T) {
 	wantExplained(t, root, `{"realm":"r","path":"/mail"}`, `{"steps":[{"realm":"r","from":"/mail","to":"./mail","path":"./mail"}],"end":"server","realm":"r","task":"`+task+`","name":"mail"}`, "")
 }
 
-// Point 12: Explain answers for a service of the host as a call does: a bind
-// of one that is gone leads to nothing, and a service of the Linker's own is a
-// server.
-func TestPoint12ExplainReadsTheServicesOfTheHost(t *testing.T) {
+// Point 12: Explain answers for a name of the root as a call does: a bind of
+// one that is gone leads to nothing. It gives the step from the root to sys, and
+// a server of sys, which is no daemon and no task.
+func TestPoint12ExplainGoesIntoSys(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	d := newNamed(t, root, `{"name":"d","bind":["/sealab.realm"]}`)
-	// The host lost the service team.gone after d was bound to it.
+	// The root lost the name team.gone after d was bound to it.
 	f.restart(t, map[string]map[string]any{d: {"services": map[string]string{"/g": "/team.gone", "/sealab.realm": "/sealab.realm"}}})
 	root = rootCaller(f.l)
-	wantExplained(t, root, `{"realm":"d","path":"/g"}`, `{"steps":[{"realm":"d","from":"/g","to":"/team.gone","path":"/team.gone"}],"end":"unavailable"}`, "leads to nothing")
-	wantExplained(t, root, `{"realm":"d","path":"/sealab.realm/Show"}`, `{"steps":[{"realm":"d","from":"/sys/realm","to":"/sys/realm","path":"/sys/realm/Show"}],"end":"server","name":"sys/realm","rest":"Show"}`, "")
+	wantExplained(t, root, `{"realm":"d","path":"/g"}`, `{"steps":[{"realm":"d","from":"/g","to":"/team.gone","path":"/team.gone"}],"end":"unavailable"}`, "no daemon or realm")
+	wantExplained(t, root, `{"realm":"d","path":"/sealab.realm/Show"}`, `{"steps":[{"realm":"d","from":"/sys/realm","to":"/sys/realm","path":"/sys/realm/Show"},{"from":"/sys","to":"./sys","path":"./sys/realm/Show"}],"end":"server","realm":"sys","name":"realm","rest":"Show"}`, "")
+	wantExplained(t, root, `{"path":"/telemetry/write"}`, `{"steps":[{"from":"/telemetry","to":"./sys/telemetry","path":"./sys/telemetry/write"}],"end":"server","realm":"sys/telemetry","name":"write"}`, "")
+	wantExplained(t, root, `{"path":"./sys/task"}`, `{"steps":[],"end":"server","realm":"sys","name":"task"}`, "")
 	wantExplained(t, root, `{"path":"/team.gone"}`, `{"steps":[],"end":"not_found"}`, "no bind")
 }

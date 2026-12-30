@@ -48,7 +48,6 @@ func TestEachWayToAskForHelpPrintsItsText(t *testing.T) {
 		{[]string{"service", "call", "--help"}, serviceCallHelp},
 		{[]string{"host"}, nounHelp("host")},
 		{[]string{"host", "--help"}, nounHelp("host")},
-		{[]string{"host", "unit", "--help"}, hostUnitHelp},
 		{[]string{"host", "install", "--help"}, hostInstallHelp},
 		{[]string{"host", "uninstall", "--help"}, hostUninstallHelp},
 		{[]string{"help", "task", "run"}, taskRunHelp},

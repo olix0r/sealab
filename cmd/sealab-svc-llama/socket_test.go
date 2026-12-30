@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,11 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // TestMain lets a test run the command in a process of its own, as the
-// image's entry point does: SEALAB_TEST_MAIN holds the arguments as JSON.
+// image's entry point does: SEALAB_TEST_MAIN holds the arguments as
+// JSON, and SEALAB_TEST_SOCKET the socket to serve on.
 func TestMain(m *testing.M) {
 	// The service runs the stand-in for the server under another name, a link
 	// to this binary: the server inherits the service's environment, so only
@@ -32,6 +36,10 @@ func TestMain(m *testing.M) {
 		var argv []string
 		if err := json.Unmarshal([]byte(args), &argv); err != nil {
 			os.Exit(99)
+		}
+		// The directory of the served names is in a task alone.
+		inference.ServeNamed = func(ctx context.Context, name string, srv *http.Server) error {
+			return service.ServeAt(ctx, os.Getenv("SEALAB_TEST_SOCKET"), srv, name)
 		}
 		os.Exit(run(argv, os.Stdout, os.Stderr))
 	}
@@ -73,17 +81,18 @@ func startWithServer(t *testing.T, dir string, serverArgs ...string) (*exec.Cmd,
 	t.Helper()
 	server := linkServer(t, dir)
 	sock := filepath.Join(dir, "llama.sock")
-	argv := append([]string{"--name", "main.llama", "--socket", sock, "--server", server, "--"}, serverArgs...)
-	cmd, stderr := startService(t, argv)
+	argv := append([]string{"--name", "main.llama", "--server", server, "--"}, serverArgs...)
+	cmd, stderr := startService(t, dir, sock, argv)
 	return cmd, stderr, sock
 }
 
-// startService runs the command with argv in a process of its own.
-func startService(t *testing.T, argv []string) (*exec.Cmd, *strings.Builder) {
+// startService runs the command with argv in a process of its own, which serves
+// on sock, with dir as the directory for temporary files.
+func startService(t *testing.T, dir, sock string, argv []string) (*exec.Cmd, *strings.Builder) {
 	t.Helper()
 	data, _ := json.Marshal(argv)
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data))
+	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data), "SEALAB_TEST_SOCKET="+sock, "TMPDIR="+dir)
 	stderr := &strings.Builder{}
 	cmd.Stderr = stderr
 	// The server holds the pipe of stderr too, and outlives a killed service.
@@ -162,8 +171,8 @@ func TestTheServerGetsTheSocketByTheFlagThatTheServiceNames(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "llama.sock")
-	argv := []string{"--name", "main.llama", "--socket", sock, "--server", linkServer(t, dir), "--server-socket-flag", "--unix-socket", "--", "--model", "m.gguf"}
-	_, stderr := startService(t, argv)
+	argv := []string{"--name", "main.llama", "--server", linkServer(t, dir), "--server-socket-flag", "--unix-socket", "--", "--model", "m.gguf"}
+	_, stderr := startService(t, dir, sock, argv)
 	args, _ := askServer(t, sock, stderr)
 	want := []string{"--model", "m.gguf", "--unix-socket", filepath.Join(dir, "upstream.sock")}
 	if !slices.Equal(args, want) {
@@ -205,7 +214,7 @@ func TestTheServiceStopsTheServerAtSIGTERM(t *testing.T) {
 	}
 }
 
-func TestACallReachesTheServerOnUpstreamSockBesideTheSocket(t *testing.T) {
+func TestACallReachesTheServerOnUpstreamSockInTheDirectoryForTemporaryFiles(t *testing.T) {
 	dir, err := os.MkdirTemp("", "ll")
 	if err != nil {
 		t.Fatal(err)
@@ -227,9 +236,9 @@ func TestACallReachesTheServerOnUpstreamSockBesideTheSocket(t *testing.T) {
 	defer srv.Close()
 
 	sock := filepath.Join(dir, "llama.sock")
-	data, _ := json.Marshal([]string{"--name", "main.llama", "--socket", sock})
+	data, _ := json.Marshal([]string{"--name", "main.llama"})
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data))
+	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data), "SEALAB_TEST_SOCKET="+sock, "TMPDIR="+dir)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -305,8 +314,8 @@ func TestTheServiceStopsTheServerAfterAnErrorOfTheSocket(t *testing.T) {
 	// The upstream is in dir, which exists: the stand-in listens, and only the
 	// service's signal ends it.
 	upstream := filepath.Join(dir, "upstream.sock")
-	argv := []string{"--name", "main.llama", "--socket", sock, "--upstream", upstream, "--server", linkServer(t, dir)}
-	cmd, stderr := startService(t, argv)
+	argv := []string{"--name", "main.llama", "--upstream", upstream, "--server", linkServer(t, dir)}
+	cmd, stderr := startService(t, dir, sock, argv)
 	err = cmd.Wait()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != 1 {

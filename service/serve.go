@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net"
 	"net/http"
@@ -90,7 +89,7 @@ func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func
 const ServeDir = "/run/sealab/serve"
 
 // ServeNamed serves srv on the socket NAME.sock in ServeDir, as ServeAt serves
-// name on a path, with the same stop and the same Stopping, but with no READY=1,
+// names on a path, with the same stop and the same Stopping, but with no READY=1,
 // because a task is no unit of type notify and a maker's environment may hold
 // NOTIFY_SOCKET, and with mode 0666:
 // host.DialBelow, which dials the socket of a task that it does not trust,
@@ -123,7 +122,7 @@ func ListenServed(dir, name string, srv *http.Server) (ln net.Listener, end func
 	if err != nil {
 		return nil, nil, err
 	}
-	return listenServed(path, name, 0o666, srv)
+	return listenServed(path, 0o666, srv, name)
 }
 
 // namedSocket is the path of the socket of name in dir.
@@ -137,38 +136,13 @@ func namedSocket(dir, name string) (string, error) {
 // RealmSocket is the socket of a task's realm, in the task.
 const RealmSocket = "/run/sealab/sealab.sock"
 
-// CheckSocketFlag checks the flag --socket of a service's program after the
-// parse of fs. With the flag, the program is a service of the host, and the
-// path must be absolute: an empty one is a fault of a unit, and not a task that
-// serves. Without it, the program serves name as a task that serves the name,
-// its own or its daemon's. ServeAt then takes the flag's value.
-func CheckSocketFlag(fs *flag.FlagSet, name, socket string) error {
-	given := false
-	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "socket" })
-	if given {
-		if !filepath.IsAbs(socket) {
-			return errors.New("--socket needs an absolute path")
-		}
-		return nil
-	}
-	if !ValidServedName(name) {
-		return fmt.Errorf("--name is %q, which is not a service name: %s", name, ServedNameForm)
-	}
-	if _, err := os.Stat(ServeDir); err != nil {
-		return fmt.Errorf("without --socket it serves as a task that serves a name: %w", err)
-	}
-	return nil
-}
-
-// ServeAt serves srv as the server of name: on socket, with the mode 0600 and
-// the READY=1 of ServeUnix, or with ServeNamed under name when socket is empty.
-// The socket takes deliveries of connect/v1, and srv serves their
-// connections.
-func ServeAt(ctx context.Context, socket, name string, srv *http.Server) error {
-	if socket == "" {
-		return ServeNamed(ctx, name, srv)
-	}
-	return serveName(ctx, socket, name, 0o600, true, srv)
+// ServeAt serves srv as the server of names on socket, with the mode 0600 and
+// the READY=1 of ServeUnix, for a program that is no task. The socket takes
+// deliveries of connect/v1, and srv serves their connections: the name of
+// CONNECT is the first part of the path that the handler sees, or its first
+// parts for a name with a "/".
+func ServeAt(ctx context.Context, socket string, srv *http.Server, names ...string) error {
+	return serveNames(ctx, socket, 0o600, true, srv, names...)
 }
 
 // serveNamed is ServeNamed in the directory dir.
@@ -177,12 +151,12 @@ func serveNamed(ctx context.Context, dir, name string, srv *http.Server) error {
 	if err != nil {
 		return err
 	}
-	return serveName(ctx, path, name, 0o666, false, srv)
+	return serveNames(ctx, path, 0o666, false, srv, name)
 }
 
-// serveName serves srv as the server of name at path.
-func serveName(ctx context.Context, path, name string, mode os.FileMode, ready bool, srv *http.Server) error {
-	ln, end, err := listenServed(path, name, mode, srv)
+// serveNames serves srv as the server of names at path.
+func serveNames(ctx context.Context, path string, mode os.FileMode, ready bool, srv *http.Server, names ...string) error {
+	ln, end, err := listenServed(path, mode, srv, names...)
 	if err != nil {
 		return err
 	}

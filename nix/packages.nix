@@ -50,6 +50,7 @@ let
             ../units.go
             ../units/sealab-linker.container
             ../units/sealab-runner.container
+            ../units/sealab-telemetry.container
             ../cmd
             ../internal
             ../service
@@ -635,9 +636,8 @@ in
     # its task is the root of the container, which is the owner of the
     # directory of the login; the images of the agents run as a user that
     # cannot write there. It has no entry point: a daemon runs
-    # `sealab-agy-login --renew` at times of cron, in the place of the unit
-    # and the timer of a host (`docs/reference/inference.md`, "The
-    # renewal"), and a person runs `sealab-agy-login` once with podman.
+    # `sealab-agy-login --renew` at times of cron
+    # (`docs/reference/inference.md`, "The renewal"), and a person runs `sealab-agy-login` once with podman.
     # `agy` here holds the token that renews the login, so it fetches no
     # release of itself: this image and `sealab-agy-login` set the switch.
     agy-login-image = pkgs.dockerTools.streamLayeredImage {

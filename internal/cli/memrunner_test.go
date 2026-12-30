@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/printable"
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -837,18 +838,27 @@ func (s *memRunner) follow(w http.ResponseWriter, r *http.Request, scope service
 	}
 }
 
-// host is a real Linker with a stand-in Runner, a directory of the host's
-// services, and the host's socket, at which the command line runs as the
-// host does.
+// host is a real Linker with a stand-in Runner and the host's socket, at which
+// the command line runs as the host does.
 type testHost struct {
-	runner   *memRunner
-	services string
-	realms   string
-	root     string
+	runner *memRunner
+	realms string
+	root   string
+	// telemetry is the socket of the telemetry service that the Linker has, or "".
+	telemetry string
+	// servers counts the daemons of serveAt.
+	servers int
 }
 
 // newTestHost starts a testHost, whose root holds the image runs.
 func newTestHost(t *testing.T) *testHost {
+	t.Helper()
+	return startTestHost(t, false)
+}
+
+// startTestHost is newTestHost, and with telemetry the Linker has the socket of
+// a telemetry service.
+func startTestHost(t *testing.T, telemetry bool) *testHost {
 	t.Helper()
 	// A short directory: a socket's path is at most 107 bytes.
 	dir, err := os.MkdirTemp("", "dpx-cli")
@@ -856,20 +866,17 @@ func newTestHost(t *testing.T) *testHost {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	h := &testHost{runner: newMemRunner(), services: filepath.Join(dir, "s"), realms: filepath.Join(dir, "r"), root: filepath.Join(dir, "root.sock")}
-	h.runner.realms = h.realms
-	for _, d := range []string{h.services, h.realms} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	h := &testHost{runner: newMemRunner(), realms: filepath.Join(dir, "r"), root: filepath.Join(dir, "root.sock")}
+	if telemetry {
+		h.telemetry = filepath.Join(dir, "t.sock")
 	}
-	log := slog.New(slog.DiscardHandler)
-	hostDir, err := host.OpenDir(h.services)
-	if err != nil {
+	h.runner.realms = h.realms
+	if err := os.MkdirAll(h.realms, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	log := slog.New(slog.DiscardHandler)
 	l, err := linker.New(linker.Config{
-		Services:  linker.HostDir(hostDir, log),
+		Telemetry: h.telemetry,
 		Read:      h.runner.read(),
 		Runner:    h.runner,
 		SocketDir: filepath.Dir(h.root),
@@ -886,14 +893,40 @@ func newTestHost(t *testing.T) *testHost {
 	return h
 }
 
-// serve serves a service of the host called name, which states protocol and
-// answers each call with {"from":name}, and returns a function that stops it.
+// standIns is the realm of the servers of serveAt.
+const standIns = "zz"
+
+// serveAt serves h as the server of the name of the root called name, by a
+// daemon of the realm standIns, or as the telemetry service for one of its two
+// names, and returns a function that stops the server.
+func (h *testHost) serveAt(t *testing.T, name string, handler http.Handler) func() {
+	t.Helper()
+	if name == linker.TelemetryWritePath || name == linker.TelemetryReadPath {
+		return serveNames(t, h.telemetry, handler, name)
+	}
+	if h.servers++; h.servers == 1 {
+		h.must(t, "realm", "new", standIns, "--image", "runs")
+	}
+	out := h.must(t, "daemon", "new", fmt.Sprintf("d%d", h.servers), "--realm", standIns, "--serve", name, "runs", "--", "serve")
+	daemon := regexp.MustCompile(`id +([a-z0-9]{8})`).FindStringSubmatch(out)
+	if daemon == nil {
+		t.Fatalf("daemon new gives no id:\n%s", out)
+	}
+	// The Runner's Start comes after the Linker made the directory serve.
+	task := h.runner.started(t, daemon[1])
+	stop := serveFor(t, filepath.Join(h.realms, task, "serve", name+".sock"), handler)
+	h.must(t, "realm", "bind", "--bind", "/"+name+"=./"+standIns+"/"+name)
+	return stop
+}
+
+// serve is serveAt of a server that states protocol and answers each call with
+// {"from":name}.
 func (h *testHost) serve(t *testing.T, name, protocol string) func() {
 	t.Helper()
-	desc := `{"service":"` + name + `","protocol":"` + protocol + `","description":"A service of the host for the tests.","endpoints":[` +
+	desc := `{"service":"` + name + `","protocol":"` + protocol + `","description":"A service for the tests.","endpoints":[` +
 		`{"name":"Ask","description":"Answers where it is from.","inputSchema":{"type":"object","properties":{"text":{"type":"string","description":"The question."}},"required":["text"]},` +
 		`"outputSchema":{"type":"object"},"examples":[{"input":{"text":"hi"},"output":{"from":"` + name + `"}}]}]}`
-	return serveFor(t, filepath.Join(h.services, name, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.serveAt(t, name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && r.URL.Path != "/"+name {
 			service.WriteError(w, service.Errorf(service.NotFound, "no such path"))

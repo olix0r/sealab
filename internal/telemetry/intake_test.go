@@ -20,11 +20,11 @@ import (
 // for each caller. A client's calls share one connection of HTTP/2.
 func serveIntake(t *testing.T, f *fixture) func(caller string, speaker bool) *http.Client {
 	t.Helper()
-	socket, _ := sockets(t)
+	socket := socketIn(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- service.ServeAt(ctx, socket, svcName, service.NewServer(service.Handler(f.s.Services()...)))
+		done <- service.ServeAt(ctx, socket, service.NewServer(service.Handler(f.s.Services()...)), svcName)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return func(caller string, speaker bool) *http.Client {
@@ -165,11 +165,11 @@ func TestARefusalOfTheIntakeReachesACallerWhoseBodyStallsOverHTTP1(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, nil)
 			f.s.bodyTimeout = 500 * time.Millisecond
-			socket, _ := sockets(t)
+			socket := socketIn(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- service.ServeAt(ctx, socket, svcName, service.NewServer(service.Handler(f.s.Services()...)))
+				done <- service.ServeAt(ctx, socket, service.NewServer(service.Handler(f.s.Services()...)), svcName)
 			}()
 			t.Cleanup(func() { cancel(); <-done })
 			for range c.places {
@@ -230,11 +230,11 @@ func TestASenderWithOneExportAtATimeIsNeverRefused(t *testing.T) {
 func TestAnExportWhoseBodyStallsOverHTTP1HasOneBoundOfTime(t *testing.T) {
 	f := newFixture(t, nil)
 	f.s.bodyTimeout = 2 * time.Second
-	socket, _ := sockets(t)
+	socket := socketIn(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- service.ServeAt(ctx, socket, svcName, service.NewServer(service.Handler(f.s.Services()...)))
+		done <- service.ServeAt(ctx, socket, service.NewServer(service.Handler(f.s.Services()...)), svcName)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/ab/t1", Name: svcName})

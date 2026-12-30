@@ -34,7 +34,7 @@ CREATE UNIQUE INDEX span_trace ON span(trace_id, span_id, path)`); err != nil {
 	} else if !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "another build") {
 		t.Fatalf("the open fails with %q, want a message that names %s and says that another build made it", err, path)
 	}
-	if _, err := New(Config{Name: "a.telemetry", Dir: dir}); err == nil {
+	if _, err := New(Config{Dir: dir}); err == nil {
 		t.Fatal("the service starts on a store of another build")
 	}
 

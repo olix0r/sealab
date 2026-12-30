@@ -45,9 +45,9 @@ func (c intoCall) key() intoKey { return intoKey{c.trace, c.path, c.span} }
 // callsInto returns the calls into the name that the spans of a line of Follow
 // state: the spans of the speaker system whose attribute sealab.service is
 // name, or, when the view is at the path at = "/", whose attribute
-// sealab.host_service is name: a realm may hold a name of the host under
-// another name, and a span of a call into a server has no sealab.host_service
-// but for a name that the root binds. A sender writes the export, so the read takes any
+// sealab.host_service is name: a realm may hold a name of the root under
+// another name, and a span of a call into a server has sealab.host_service only
+// for a name that the root holds. A sender writes the export, so the read takes any
 // shape, and only the attributes named above are read.
 func callsInto(l followLine, at, name string) []intoCall {
 	if len(l.Export) == 0 {

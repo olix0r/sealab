@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -24,7 +23,7 @@ import (
 
 const (
 	// RealmService, TaskService and VolumeService are the system's own
-	// services, by the names that the Linker's own handler knows them by. The
+	// services, by the names of today that an old record can hold. The
 	// root holds them at RealmPath, TaskPath and VolumePath, and each name is
 	// read as that path: see systemPaths.
 	// RealmService and TaskService are each scoped to the realm
@@ -178,69 +177,12 @@ func noTask(ref string) error {
 	return service.Errorf(service.NotFound, "task %s not found", ref)
 }
 
-// HostServices is what the Linker asks of the host about its services. It
-// asks at each listing of the host's socket, at each Start that binds a name,
-// and at each call, and keeps no answer: a service that the operator starts,
-// stops or removes is seen at the next request.
-//
-// Only the listing of the host's socket, List of /sys/service and Names with no
-// id, and a
-// Bind of the root, which answers with that listing, read Names. Every other
-// request asks Has by name, so a listing that fails fails nothing else.
-//
-// The Linker serves a name of the host only when host.ValidName takes it,
-// whatever an implementation answers. The root holds
-// host.TelemetryWriteName and host.TelemetryReadName at TelemetryWritePath and
-// TelemetryReadPath, and no service of the host has the name of a set of the
-// system's: see systemSet.
-type HostServices interface {
-	// Names returns the name of each service of the host now, sorted, or
-	// an error when it cannot list them now. The host's socket answers the
-	// listing with unavailable and the error's text, which tells the
-	// operator what to do.
-	//
-	// Do not return a part of the names with no error: a listing that looks
-	// whole and lacks a service tells the caller that the host has no such
-	// service, and a call by name would still reach it.
-	Names() ([]string, error)
-	// Has reports whether the host has a service called name now.
-	Has(name string) bool
-	// Delivery connects to the SOCK_SEQPACKET socket of the service called
-	// name, for a delivery of sealab.olix0r.net/connect/v1.
-	Delivery(ctx context.Context, name string) (net.Conn, error)
-}
-
-// HostDir returns the host's services of d, the directory where each service
-// of the host serves on its socket. A listing that d refuses is an error, and
-// log says why too.
-func HostDir(d *host.Dir, log *slog.Logger) HostServices {
-	return &hostDir{d: d, log: cmp.Or(log, slog.New(slog.DiscardHandler))}
-}
-
-type hostDir struct {
-	d   *host.Dir
-	log *slog.Logger
-}
-
-func (h *hostDir) Names() ([]string, error) {
-	names, err := h.d.Names()
-	if err != nil {
-		h.log.Error("the host's services cannot be listed", slog.Any("error", err))
-		return nil, err
-	}
-	return names, nil
-}
-
-func (h *hostDir) Has(name string) bool { return h.d.Has(name) }
-
-func (h *hostDir) Delivery(ctx context.Context, name string) (net.Conn, error) {
-	return h.d.DialPacket(ctx, name)
-}
-
 // Config configures a Linker.
 type Config struct {
-	// Services are the host's services. Nil means none.
-	Services HostServices
+	// Telemetry is the socket of the unit of the telemetry service, an absolute
+	// path. When it is empty the host has none: the realm sys has no name of
+	// it, and the Linker sends no span.
+	Telemetry string
 	// Read serves runner.ReadService. The Linker calls it for the output
 	// of a task, which passes through as a stream. No realm reaches it.
 	Read   http.Handler
@@ -310,6 +252,9 @@ type Config struct {
 	// synced, when set, runs after each sync of a file or a directory in
 	// the state directory, with its path.
 	synced func(path string)
+	// system, when set, adds servers to the realm sys in New, before the
+	// restore. Tests set it.
+	system interface{ addTo(l *Linker) }
 	// clock, when set, replaces the system clock for the start and the end
 	// of a task, for the waits of a daemon and for the bound on calls, so
 	// that a test moves time.
@@ -319,10 +264,13 @@ type Config struct {
 // Linker owns the realms and the tasks. It serves the root realm through
 // Root, and each task on its own socket.
 type Linker struct {
-	// host is what the Linker asks of the host's services, at each request.
-	host HostServices
-	// spans sends the Linker's spans to the telemetry service
-	// of the host, when the host has one.
+	// system holds the realm sys, the realms below it and their servers, which
+	// makeSystem makes. rootBinds are the binds of systemBinds that the root
+	// holds. Neither changes after New.
+	system    []*child
+	rootBinds map[string]string
+	// spans sends the Linker's spans to the telemetry service, when the host
+	// has one.
 	spans  *spanSender
 	read   http.Handler
 	runner RunnerClient
@@ -352,9 +300,6 @@ type Linker struct {
 	// heldServers are the daemons and tasks that are held, by a restore or a
 	// later check, and have not ended: see holdWords. It is guarded by mu.
 	heldServers []heldServer
-	// hidden holds each name that the root binds and that noteHidden logged.
-	// It is guarded by mu.
-	hidden map[string]bool
 	// callTimeout bounds a read of the Runner and a start. stopTimeout
 	// bounds a stop and a removal.
 	callTimeout time.Duration
@@ -525,6 +470,8 @@ type child struct {
 	// closingBelow is the part of Linker.closing that is below this child,
 	// guarded by Linker.mu. A bound of a realm counts it.
 	closingBelow int
+	// system is set for a server of the realm sys alone.
+	system *systemServer
 	// run is a daemon's own state, which the Linker does not record. It is nil
 	// for a realm and a task.
 	run *daemonRun
@@ -740,7 +687,6 @@ func New(cfg Config) (*Linker, error) {
 		removing:  map[*child]bool{},
 		early:     map[string]earlyEnd{},
 		rootRec:   record{ID: rootRecordID},
-		hidden:    map[string]bool{},
 		watched:   make(chan struct{}),
 		restoring: true,
 
@@ -777,11 +723,16 @@ func New(cfg Config) (*Linker, error) {
 	if cfg.drawID != nil {
 		l.drawID = cfg.drawID
 	}
-	l.host = cfg.Services
-	if l.host == nil {
-		l.host = noHost{}
+	var telemetry func(context.Context, string) (net.Conn, error)
+	if cfg.Telemetry != "" {
+		if !filepath.IsAbs(cfg.Telemetry) {
+			return nil, fmt.Errorf("linker: the socket of the telemetry service %q is not an absolute path", cfg.Telemetry)
+		}
+		telemetry = func(ctx context.Context, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unixpacket", cfg.Telemetry)
+		}
 	}
-	l.spans = newSpanSender(l.host, l.log)
+	l.spans = newSpanSender(telemetry, l.log)
 	l.cascadeCtx, l.cancelCascade = context.WithCancel(context.Background())
 	root, err := l.realmOf(nil, RootRealm, service.RootPath(), nil)
 	if err != nil {
@@ -789,6 +740,10 @@ func New(cfg Config) (*Linker, error) {
 		return nil, fmt.Errorf("linker: %w", err)
 	}
 	l.root = root
+	l.makeSystem(telemetry)
+	if cfg.system != nil {
+		cfg.system.addTo(l)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l.stopWatch = cancel
 	if err := l.restore(); err != nil {
@@ -819,106 +774,14 @@ func above0[T int | time.Duration](n, otherwise T) T {
 	return otherwise
 }
 
-// noHost is a host with no service.
-type noHost struct{}
-
-func (noHost) Names() ([]string, error) { return nil, nil }
-func (noHost) Has(string) bool          { return false }
-func (noHost) Delivery(context.Context, string) (net.Conn, error) {
-	return nil, errors.New("there is no host")
-}
-
-// reservedName reports whether name starts with "sealab" in any case, as
-// host.ValidName refuses for a service of the host. No volume has such a name:
-// the Runner marks what is its own by that prefix. A path of a realm and a
-// served name have no such rule.
-func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(name), "sealab") }
-
-// realmTable is what the names of one realm reach: the system's services,
-// bound to the realm, and the host's services as they are now. A realm
-// reaches only the paths that it holds. It never reaches a service of the
-// Runner, which only the Linker calls.
+// realmTable is what the names of one realm reach at the Linker itself: its
+// services in the realm sys, bound to the realm. A realm reaches only the paths
+// that it holds. It never reaches a service of the Runner, which only the Linker
+// calls.
 type realmTable struct {
 	l *Linker
 	// own serves the calls of the system's services: see Realm.ownCall.
 	own http.Handler
-}
-
-// noteHidden logs that the host has a service of a name that the root binds,
-// when token is the token of such a name. The root's binding holds, so nothing
-// reaches the service. It logs once for each binding.
-func (l *Linker) noteHidden(token string) {
-	rest, ok := strings.CutPrefix(token, rootToken)
-	if !ok {
-		return
-	}
-	_, after, _ := strings.Cut(rest, "!")
-	_, name, ok := strings.Cut(after, "!")
-	if !ok {
-		return
-	}
-	l.mu.Lock()
-	noted := l.hidden[name]
-	l.mu.Unlock()
-	if noted || !l.hostHas(name) {
-		return
-	}
-	l.mu.Lock()
-	to, bound := l.rootRec.Own[name]
-	noted = l.hidden[name]
-	if bound {
-		l.hidden[name] = true
-	}
-	l.mu.Unlock()
-	if bound && !noted {
-		l.log.Warn("a service of the host has a name that the root binds, and nothing reaches it while the root binds the name", slog.String("service", name), slog.String("source", to))
-	}
-}
-
-func (t *realmTable) names() ([]string, error) {
-	names, err := t.l.hostKeys()
-	if err != nil {
-		return nil, err
-	}
-	names = append(names, t.l.root.held.load().names...)
-	slices.Sort(names)
-	return slices.Compact(names), nil
-}
-
-// hostKeys returns the key of each path that the root holds with no bind: of
-// each service of the host now, and of the services that the Linker serves
-// itself. It adds no name that the root binds, and takes none out: a service
-// of the host can have such a name.
-func (l *Linker) hostKeys() ([]string, error) {
-	listed, err := l.host.Names()
-	if err != nil {
-		return nil, fmt.Errorf("the host's services cannot be listed: %w", err)
-	}
-	keys := make([]string, 0, len(listed)+4)
-	for _, name := range listed {
-		if host.ValidName(name) && !systemSet(name) {
-			keys = append(keys, todayKey(name))
-		}
-	}
-	return append(keys, RealmPath, ServicePath, TaskPath, VersionPath, VolumePath), nil
-}
-
-// hostHas reports whether the host has a service of the name now. A set of
-// the system's is no service of the host.
-func (l *Linker) hostHas(name string) bool {
-	return !systemSet(name) && host.ValidName(name) && l.host.Has(name)
-}
-
-// lookup returns where name leads, or nil when nothing serves it now. name is the
-// name of a service of the host or of the system, as outside gives it.
-func (t *realmTable) lookup(name string) *destination {
-	switch {
-	case systemName(name):
-		return &destination{system: true, name: name, realm: service.RootPath()}
-	case !t.l.hostHas(name):
-		return nil
-	}
-	return &destination{name: name, realm: service.RootPath(), dial: func(ctx context.Context) (net.Conn, error) { return t.l.host.Delivery(ctx, name) }}
 }
 
 // Listener returns ln with the bound on connections and the stillness of
@@ -1252,18 +1115,13 @@ func kindOf(c *child) string {
 }
 
 // realmOf makes the Realm that serves the socket of c, at path, whose names are
-// held. self is nil for the root, the host's socket, which holds every name of
-// the host's table under its own name. held is nil for it too, and realmOf makes
-// the set, which restoreRoot and bindOwn fill with what the root holds.
-//
-// The tree of the root says that a server has the name of each set of the
-// system's. A bind of the root below such a set then takes its own path, and
-// no other path of the set from the Linker.
+// held. self is nil for the root, the host's socket. held is nil for it too, and
+// realmOf makes the set, which restoreRoot and bindOwn fill with what the root
+// holds.
 func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held *heldSet) (*Realm, error) {
 	if held == nil {
 		// The root alone has no held set yet.
 		held = newHeldSet(nil, heldWords{}).of(RootRealm, nil)
-		held.hostHas = func(name string) bool { return systemSet(name) || l.hostHas(name) }
 	}
 	t := &realmTable{l: l}
 	realm, err := newRealmHeld(name, path, t, held, self == nil, l.log)

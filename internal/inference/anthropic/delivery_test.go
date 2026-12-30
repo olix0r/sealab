@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
@@ -31,8 +32,13 @@ func delivered(t *testing.T, in *instance, caller string) *http.Client {
 	sock := filepath.Join(dir, "l.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	old := inference.ServeNamed
+	t.Cleanup(func() { inference.ServeNamed = old })
+	inference.ServeNamed = func(ctx context.Context, name string, srv *http.Server) error {
+		return service.ServeAt(ctx, sock, srv, name)
+	}
 	go func() {
-		done <- inference.Serve(ctx, slog.New(slog.DiscardHandler), in.svc, "main.anthropic", sock)
+		done <- inference.Serve(ctx, slog.New(slog.DiscardHandler), in.svc, "main.anthropic")
 	}()
 	t.Cleanup(func() {
 		cancel()

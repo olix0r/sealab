@@ -176,7 +176,7 @@ func (m *nm) kept(r *nmRealm) map[string]string {
 // nmEnd is where a call of a name goes.
 type nmEnd struct {
 	// class is none for a name that the realm does not hold, host for a
-	// service of the host, unavailable for a server that is not there, and
+	// service of the system, unavailable for a server that is not there, and
 	// server for a daemon that serves the name.
 	class  string
 	daemon *nmDaemon

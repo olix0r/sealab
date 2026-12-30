@@ -110,11 +110,43 @@ func TestAnInstallThatEndedBeforeTheReloadGoesOn(t *testing.T) {
 	}
 }
 
+// An update stops and removes the unit of the telemetry service of an earlier
+// version before it starts the new one, because both write one store. An update
+// that fails puts it back.
+func TestAnUpdateTakesTheOldUnitOfTelemetryAway(t *testing.T) {
+	const old = "sealab-svc-sealab.telemetry.write"
+	for _, fails := range []bool{false, true} {
+		f := installed(t)
+		os.Remove(f.unitPath(telemetryName))
+		text := "[Container]\nImage=localhost/sealab-svc-telemetry:dev\n"
+		text = firstLine + sum(text) + "\n" + text
+		put(t, f.unitPath(old), text, 0o644)
+		f.active[old+".service"], f.loaded[old+".service"] = true, true
+		f.active[telemetryService], f.loaded[telemetryService] = false, false
+		f.changes = nil
+		if fails {
+			f.fail["systemctl --user restart "+telemetryService] = errors.New("no start")
+			if err := f.install(Options{}); err == nil {
+				t.Fatal("the install did not fail")
+			}
+			if f.read(old) != text || !f.active[old+".service"] || f.read(telemetryName) != "" {
+				t.Errorf("the old unit is not back: %q", f.changes)
+			}
+			continue
+		}
+		f.must(Options{})
+		want := []string{"systemctl --user stop " + old + ".service", "systemctl --user daemon-reload", "systemctl --user restart " + telemetryService}
+		if !slices.Equal(f.changes, want) || f.read(old) != "" || f.read(telemetryName) == "" {
+			t.Errorf("the changes %q, want %q", f.changes, want)
+		}
+	}
+}
+
 // --no-telemetry takes the service away from an install that has it.
 func TestNoTelemetryTakesTheServiceAway(t *testing.T) {
 	f := installed(t)
 	f.must(Options{NoTelemetry: true})
-	want := []string{"systemctl --user stop " + telemetryService, "systemctl --user daemon-reload"}
+	want := []string{"systemctl --user stop " + telemetryService, "systemctl --user daemon-reload", "systemctl --user restart " + linkerService}
 	if !slices.Equal(f.changes, want) || f.read(telemetryName) != "" {
 		t.Fatalf("%q", f.changes)
 	}

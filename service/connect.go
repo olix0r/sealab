@@ -205,26 +205,32 @@ func unixStream(fd int) (net.Conn, error) {
 // client's connection whose delivery ended with SWITCHED.
 type deliveries struct {
 	ln *net.UnixListener
-	// name is the one name that the server serves.
-	name string
-	// serves says whether the server serves a rest below its name.
-	serves func(rest string) bool
+	// names holds the places of each name that the server serves, so that the
+	// callers of one name take none from another.
+	names map[string]*places
+	// serves says whether the server serves the path /NAME/REST.
+	serves func(path string) bool
 	log    *slog.Logger
 	conns  chan net.Conn
 	errs   chan error
 	done   chan struct{}
 	once   sync.Once
-	// live counts the connections of callers and their deliveries, roots those
-	// of the caller /, and speakers those of the Linker's own export.
-	live, roots, speakers atomic.Int64
 
 	mu      sync.Mutex
 	pending map[*net.UnixConn]bool
 	closed  bool
 }
 
-func newDeliveries(ln *net.UnixListener, name string, serves func(string) bool, log *slog.Logger) *deliveries {
-	l := &deliveries{ln: ln, name: name, serves: serves, log: log, conns: make(chan net.Conn), errs: make(chan error), done: make(chan struct{}), pending: map[*net.UnixConn]bool{}}
+// places counts the connections of one name. live counts those of callers and
+// their deliveries, roots those of the caller /, and speakers those of the
+// Linker's own export.
+type places struct{ live, roots, speakers atomic.Int64 }
+
+func newDeliveries(ln *net.UnixListener, names []string, serves func(string) bool, log *slog.Logger) *deliveries {
+	l := &deliveries{ln: ln, names: map[string]*places{}, serves: serves, log: log, conns: make(chan net.Conn), errs: make(chan error), done: make(chan struct{}), pending: map[*net.UnixConn]bool{}}
+	for _, name := range names {
+		l.names[name] = &places{}
+	}
 	go l.run()
 	return l
 }
@@ -294,7 +300,7 @@ func (l *deliveries) take(d *net.UnixConn) {
 
 	c, err := l.deliver(d)
 	if err != nil {
-		l.log.Warn("a delivery gave no connection", "name", l.name, "error", err)
+		l.log.Warn("a delivery gave no connection", "socket", l.ln.Addr().String(), "error", err)
 	}
 	if c == nil {
 		return
@@ -317,15 +323,19 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 	if err != nil {
 		return nil, err
 	}
-	places, bound := &l.live, maxConns
+	of, named := l.names[record.Name]
+	if !named {
+		of = &places{}
+	}
+	count, bound := &of.live, maxConns
 	switch {
 	case record.Speaker:
-		places, bound = &l.speakers, maxSpeakerConns
+		count, bound = &of.speakers, maxSpeakerConns
 	case record.Caller.IsRoot():
-		places = &l.roots
+		count = &of.roots
 	}
-	over := places.Add(1) > bound
-	release := sync.OnceFunc(func() { places.Add(-1) })
+	over := count.Add(1) > bound
+	release := sync.OnceFunc(func() { count.Add(-1) })
 	defer func() {
 		if c == nil {
 			release()
@@ -333,9 +343,9 @@ func (l *deliveries) deliver(d *net.UnixConn) (c *delivered, err error) {
 	}()
 	var refusal *Error
 	switch {
-	case record.Name != l.name:
+	case !named:
 		refusal = &Error{NotFound, fmt.Sprintf("the server has no name %q", record.Name)}
-	case record.Rest != "" && !l.serves(record.Rest):
+	case record.Rest != "" && !l.serves("/"+record.Name+record.Rest):
 		refusal = &Error{NotFound, "the server serves nothing at the rest of the ask"}
 	case over:
 		refusal = &Error{Unavailable, fmt.Sprintf("the server holds %d connections, the most that it takes", bound)}
@@ -396,11 +406,11 @@ func (c *delivered) Close() error {
 // connection whose request it did not read whole.
 func (c *delivered) CloseWrite() error { return c.Conn.(*net.UnixConn).CloseWrite() }
 
-// serveDelivered makes srv serve the connections of deliveries of name: HTTP/2
+// serveDelivered makes srv serve the connections of deliveries: HTTP/2
 // by prior knowledge and HTTP/1.1, where the path names the endpoint after the
 // rest of CONNECT, except for GET / of a handler of Handler, and the caller is
 // the one of CONNECT. With spans, each call sends one.
-func serveDelivered(srv *http.Server, name string, spans *spanSender) {
+func serveDelivered(srv *http.Server, spans *spanSender) {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
@@ -425,7 +435,7 @@ func serveDelivered(srv *http.Server, name string, spans *spanSender) {
 		}
 		ctx := r.Context()
 		if spans != nil {
-			ctx = context.WithValue(ctx, spannedCallKey{}, spannedCall{sender: spans, service: name, connection: c.Trace})
+			ctx = context.WithValue(ctx, spannedCallKey{}, spannedCall{sender: spans, service: c.Name, connection: c.Trace})
 		}
 		r = r.Clone(ctx)
 		// Handler, below, learns the caller, the speaker and the trace from
@@ -439,12 +449,12 @@ func serveDelivered(srv *http.Server, name string, spans *spanSender) {
 		if _, ok := ParseTraceParent(r.Header.Values(TraceHeader)); !ok {
 			r.Header.Set(TraceHeader, c.Trace.String())
 		}
-		prefix := "/" + name + c.Rest
+		prefix := "/" + c.Name + c.Rest
 		switch {
 		case describes && r.Method == http.MethodGet && r.URL.Path == "/":
 			// GET / asks for the description, which Handler gives at the
 			// name, whatever the rest names.
-			r.URL.Path, r.URL.RawPath = "/"+name, ""
+			r.URL.Path, r.URL.RawPath = "/"+c.Name, ""
 		case r.URL.Path == "/":
 			r.URL.Path, r.URL.RawPath = prefix, ""
 		case r.URL.RawPath != "":
@@ -457,17 +467,17 @@ func serveDelivered(srv *http.Server, name string, spans *spanSender) {
 }
 
 // listenServed returns the listener of deliveries at path for srv, the server
-// of name, and the function that ends what the listener started, which the
+// of names, and the function that ends what the listener started, which the
 // caller runs after the server has stopped. It sets srv to serve the
 // deliveries.
-func listenServed(path, name string, mode os.FileMode, srv *http.Server) (net.Listener, func(), error) {
+func listenServed(path string, mode os.FileMode, srv *http.Server, names ...string) (net.Listener, func(), error) {
 	ln, err := listenUnix("unixpacket", path, mode)
 	if err != nil {
 		return nil, nil, err
 	}
 	var spans *spanSender
 	end := func() {}
-	// A program with no realm, such as a unit of the host, sends no span.
+	// A program with no realm, such as the unit of the telemetry service, sends no span.
 	if _, err := os.Stat(realmSocket); err == nil {
 		spans = newSpanSender(realmSocket, slog.Default())
 		end = spans.Close
@@ -475,8 +485,8 @@ func listenServed(path, name string, mode os.FileMode, srv *http.Server) (net.Li
 	// A handler that is not of Handler judges each path itself.
 	serves := func(string) bool { return true }
 	if h, ok := srv.Handler.(*handler); ok {
-		serves = func(rest string) bool { return h.serves("/" + name + rest) }
+		serves = h.serves
 	}
-	serveDelivered(srv, name, spans)
-	return newDeliveries(ln.(*net.UnixListener), name, serves, slog.Default()), end, nil
+	serveDelivered(srv, spans)
+	return newDeliveries(ln.(*net.UnixListener), names, serves, slog.Default()), end, nil
 }

@@ -6,14 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The Linker sends the read service no span (a request that speaks as the
-// system is the Linker's): a host that has it and not the
-// intake gets no span, and a host that has both sends the spans to the intake
-// alone.
+// system is the Linker's): the spans go to the intake alone.
 func TestTheLinkerSendsNoSpanToTheReadService(t *testing.T) {
 	got := make(chan sent, 16)
 	fromLinker := make(chan string, 16)
@@ -24,22 +21,13 @@ func TestTheLinkerSendsNoSpanToTheReadService(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, "{}")
 	})
-	var table *fakeHost
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		table = c.Services.(*fakeHost)
-		table.put(host.TelemetryReadName, readStandIn)
+		c.system.(*fakeHost).put(TelemetryReadPath, readStandIn)
+		c.system.(*fakeHost).put(TelemetryWritePath, telemetryStandIn(got, http.StatusOK))
 	})
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`","/`+host.TelemetryReadName+`"]`)))
-	for range 3 {
-		mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
-		mustCall(t, task, "POST", "/"+host.TelemetryReadName+"/Traces", `{}`)
-	}
-	if n := len(l.spans.queue); n != 0 || l.spans.dropped.Load() != 0 {
-		t.Fatalf("with the read service alone, %d spans wait and %d are dropped, want none made", n, l.spans.dropped.Load())
-	}
-	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+serviceA+`","/`+TelemetryReadPath+`"]`)))
 	mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
-	mustCall(t, task, "POST", "/"+host.TelemetryReadName+"/Traces", `{}`)
+	mustCall(t, task, "POST", "/"+TelemetryReadPath+"/Traces", `{}`)
 	next(t, got)
 	time.Sleep(100 * time.Millisecond)
 	select {

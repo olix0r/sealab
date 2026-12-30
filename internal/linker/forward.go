@@ -57,7 +57,7 @@ func Upstream(socket string) http.Handler {
 }
 
 // UpstreamDial is Upstream with a connection of dial in place of a socket's
-// path, for a socket that must be opened with care: see host.Dir.Dial.
+// path, for a socket that must be opened with care: see host.DialPacketBelow.
 func UpstreamDial(dial func(context.Context) (net.Conn, error)) http.Handler {
 	return &upstream{dial: dial}
 }

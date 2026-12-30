@@ -313,14 +313,14 @@ func TestTheCountOfTheKeptBytesHoldsWhenExportsComeAtOnce(t *testing.T) {
 // attached.
 func TestTheCommandStopsWhileAReaderFollows(t *testing.T) {
 	dir := t.TempDir()
-	socket, readSocket := sockets(t)
+	socket := socketIn(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, io.Discard)
+		done <- serve(ctx, []string{"--socket", socket, "--state", dir}, io.Discard, io.Discard)
 	}()
-	client := servicetest.Client(t, readSocket, servicetest.Delivery{Caller: "/", Name: readName})
+	client := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/", Name: readName})
 	client.Timeout = 0
 	var resp *http.Response
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -514,12 +514,12 @@ func TestFollowSaysEachLossAtItsPlace(t *testing.T) {
 // for the reader ends, and the command stops in order.
 func TestTheCommandStopsWhileAReaderOfFollowDoesNotRead(t *testing.T) {
 	dir := t.TempDir()
-	socket, readSocket := sockets(t)
+	socket := socketIn(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, io.Discard)
+		done <- serve(ctx, []string{"--socket", socket, "--state", dir}, io.Discard, io.Discard)
 	}()
 	client := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/ab/t1", Name: svcName})
 	// The exports are more than the buffers of a socket hold.
@@ -543,7 +543,7 @@ func TestTheCommandStopsWhileAReaderOfFollowDoesNotRead(t *testing.T) {
 		}
 		sent++
 	}
-	conn := servicetest.Delivered(t, readSocket, servicetest.Delivery{Caller: "/", Name: readName})
+	conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/", Name: readName})
 	defer conn.Close()
 	body := `{"cursor":"0"}`
 	fmt.Fprintf(conn, "POST /Follow HTTP/1.1\r\nHost: sealab\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)

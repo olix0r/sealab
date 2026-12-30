@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // A record that holds a name of today and its path with one right side
@@ -160,7 +158,7 @@ func TestARecordWithANameOfTodayAndAServerAtItsSetHoldsBoth(t *testing.T) {
 	tel := newNamed(t, root, `{"name":"tel"}`)
 	f.daemonIn(t, "tel", "srv", "telemetry")
 	f.restart(t, map[string]map[string]any{
-		tel: {"services": map[string]string{host.TelemetryWriteName: host.TelemetryWriteName}},
+		tel: {"services": map[string]string{"sealab.telemetry.write": "sealab.telemetry.write"}},
 	})
 	in := f.taskIn(t, "tel")
 	reaches(t, in, "/sealab.telemetry.write/v1/traces", "{}")

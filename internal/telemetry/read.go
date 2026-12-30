@@ -73,14 +73,10 @@ type followInput struct {
 	Once    bool             `json:"once,omitempty"`
 }
 
-// ReadServices returns the read service, or none when the configuration
-// names none.
+// ReadServices returns the read service.
 func (s *Service) ReadServices() []service.Service {
-	if s.readName == "" {
-		return nil
-	}
 	out := service.Service{
-		Name:     s.readName,
+		Name:     otlp.ReadName,
 		Protocol: ReadProtocol,
 		Description: "Reads the telemetry that the tasks of the caller's realm and of the realms below it sent. " +
 			"A caller reads its own path and what is below it, and nothing else: each path in a question and in an answer is below the caller's own, so / is the caller. " +

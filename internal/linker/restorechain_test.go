@@ -82,7 +82,7 @@ func TestAPathThatASetOfTheRootDoesNotHoldIsNotFound(t *testing.T) {
 	reaches(t, task, "/s/x/y/Call", hostAnswer("test.B", "/Call"))
 }
 
-// A service of the host that takes the name of a set of the root is a server:
+// A service of the system that takes the name of a set of the root is a server:
 // it takes each path below it that the root does not bind.
 func TestAServiceOfTheHostTakesThePathsThatASetOfItsNameDoesNotHold(t *testing.T) {
 	f := newServeFixture(t)
@@ -93,9 +93,9 @@ func TestAServiceOfTheHostTakesThePathsThatASetOfItsNameDoesNotHold(t *testing.T
 	newNamed(t, root, `{"name":"r","bind":{"/s":"/lib"}}`)
 	task := f.taskIn(t, "r")
 	reaches(t, task, "/s/b/Call", "not_found")
-	f.l.host.(*fakeHost).put("lib", answering("lib"))
+	hostIn(f.l).put("lib", answering("lib"))
 	if a := mustCall(t, task, "POST", "/s/b/Call", `{}`); a.status != http.StatusOK {
-		t.Errorf("POST /s/b/Call answers %d %s, want the service of the host", a.status, a.body)
+		t.Errorf("POST /s/b/Call answers %d %s, want the service of the system", a.status, a.body)
 	}
 }
 

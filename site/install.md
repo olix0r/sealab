@@ -84,13 +84,13 @@ For NixOS without home-manager, see [For an account of NixOS](https://github.com
 | podman | Rootless, with Quadlet, at `/usr/bin/podman`, or on NixOS from `virtualisation.podman.enable = true`. Tested with 5.7 |
 | Sub-ids | A range for your user in `/etc/subuid` and `/etc/subgid` |
 | File system | ext4, XFS, Btrfs or tmpfs for `~/.local/state` |
-| Networking | `ip` and `nft`, for tasks with a network |
+| Networking | `ip` and `nft`, for tasks with a network or a tether, such as the model's service |
 | Nix | `nix-command` and `flakes`, for the two Nix installs |
 
 NixOS needs `virtualisation.podman.enable = true`.
 
 ## Run an agent
-Your API key stays with a service on the host.
+Your API key stays with a service, a daemon in a realm of its own.
 The agent reaches the model through that service, and never sees the key.
 
 ### Script or Nix profile
@@ -107,11 +107,14 @@ install -d -m 700 ~/.config/sealab/secrets/anthropic
 ```
 V=$(sealab version | sed -n 's/^version *//p')
 podman pull ghcr.io/olix0r/sealab-svc-anthropic:$V
-sealab host unit anthropic --image ghcr.io/olix0r/sealab-svc-anthropic:$V \
-  --secret ~/.config/sealab/secrets/anthropic --network \
-  > ~/.config/containers/systemd/sealab-svc-anthropic.container
-systemctl --user daemon-reload
-systemctl --user start sealab-svc-anthropic.service
+sealab realm bind --image anthropic=ghcr.io/olix0r/sealab-svc-anthropic:$V \
+  --tether /net/anthropic='out tls to api.anthropic.com:443'
+sealab volume new anthropic.key --dir ~/.config/sealab/secrets/anthropic
+sealab realm new anthropic --image svc=anthropic --tether /net/anthropic \
+  --volume anthropic.key:key:ro --bind /telemetry/write
+sealab daemon new anthropic --realm anthropic --serve anthropic svc \
+  -- --name anthropic --key /vol/key/key
+sealab realm bind --bind /anthropic=./anthropic/anthropic
 ```
 
 #### 3. Build an image with Claude Code
@@ -178,7 +181,7 @@ It needs no root, starts nothing, and does not change your shell's files.
 ## Upgrade
 The easy way is to ask an agent on your host: "Upgrade sealab, as `sealab skill upgrade` says."
 
-By hand, run the commands below, and stop at `sealab skill upgrade` to read what it prints: what the new version asks of you, how to restart services and daemons, and how to go back.
+By hand, run the commands below, and stop at `sealab skill upgrade` to read what it prints: what the new version asks of you, how to restart daemons, and how to go back.
 The upgrade can end a `sealab task run` that someone is waiting for. Other tasks keep running.
 
 ### Script
@@ -216,8 +219,6 @@ Your secrets, and podman's images and volumes, stay until you delete them.
 
 ### Script
 ```
-systemctl --user stop sealab-svc-anthropic.service      # if you ran an agent
-rm -f ~/.config/containers/systemd/sealab-svc-anthropic.container
 sealab host uninstall
 systemctl --user daemon-reload
 systemctl --user stop sealab.slice
@@ -229,8 +230,6 @@ rm -rf $XDG_RUNTIME_DIR/sealab
 
 ### Nix profile
 ```
-systemctl --user stop sealab-svc-anthropic.service      # if you ran an agent
-rm -f ~/.config/containers/systemd/sealab-svc-anthropic.container
 sealab host uninstall
 systemctl --user daemon-reload
 systemctl --user stop sealab.slice

@@ -15,7 +15,7 @@ The bytes of each call then pass no Linker.
 | server | Binds a `SOCK_SEQPACKET` socket, and takes one delivery for each client connection. |
 
 A server of a daemon or a task binds `/run/sealab/serve/NAME.sock` with mode 0666.
-A unit of the host binds its own socket, and takes the same messages.
+The telemetry unit serves its two names on one socket of its own, takes the same messages, and reads the name from each `CONNECT`.
 A server holds no connection to the Linker, so a restart of the Linker ends no connection that has switched to a server.
 A connection to a name below `/sys` ends with the Linker.
 A program that is no server of sealab, such as a model's engine, runs behind one that is.
@@ -244,8 +244,8 @@ The span runs from the ask to the answer, not to the end of the connection.
 | Attribute of the Linker's span | Value |
 |---|---|
 | `sealab.service` | The path by which the caller's realm holds the service, without the rest. |
-| `sealab.host_service` | The name of the host that it reached, when it reached one. |
-| `sealab.server.path` | The realm path of the server. |
+| `sealab.host_service` | The path by which the root holds what the ask reached, such as `sys/task` or `bot`, when the root holds it. |
+| `sealab.server.path` | The path of the task that serves, or of the realm of a server that is no task. |
 | `sealab.connection.id` | `id`, in 32 hex digits. |
 | `sealab.caller_label` | The label, when the ask has one. |
 | `http.response.status_code` | 101, or the status of the refusal. |
@@ -312,6 +312,5 @@ The client sends the HTTP/2 preface and `POST /Messages`, and the server answers
 
 ## Open
 
-- How a unit of the host, which has no realm, sends the span of a call.
 - How the record of a borrowed call gets from the lending host back to the borrowing host.
 - Which part bounds the connections of one calling realm into one server, now that the Linker sees no connection end.

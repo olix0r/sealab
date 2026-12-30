@@ -1,9 +1,8 @@
 // Command sealab-svc-llama runs the inference service for a llama.cpp server,
-// as a service of the host or as a task that serves: it serves one name on one unix socket, and
-// passes each call to POST /v1/messages or POST /v1/decide of the server on
-// another unix socket.
+// as a daemon of a realm: it serves one name, and passes each call to
+// POST /v1/messages or POST /v1/decide of the server on a unix socket.
 // With --server it runs the server as its child, and ends with it; without,
-// the server is the host's own. It holds no key.
+// another program of the task runs the server. It holds no key.
 // docs/reference/inference.md, "The llama service", says what it does.
 package main
 
@@ -24,7 +23,6 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
 	"tangled.org/olix0r.net/sealab/internal/inference/llama"
-	"tangled.org/olix0r.net/sealab/service"
 )
 
 const name = "sealab-svc-llama"
@@ -55,9 +53,8 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the name that it serves, a label or a service name, such as main.llama")
-	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task that serves the name, in "+service.ServeDir)
-	upstream := fs.String("upstream", "", "the unix socket of the llama.cpp server; the default is upstream.sock in the directory of --socket, or in the directory for temporary files without it")
+	svc := fs.String("name", "", "the name that it serves, such as llama")
+	upstream := fs.String("upstream", "", "the unix socket of the llama.cpp server; the default is upstream.sock in the directory for temporary files")
 	server := fs.String("server", "", "the absolute path of the llama.cpp server, which the service runs as its child with the arguments after --, then --host, or the flag of --server-socket-flag, and the upstream path; the service serves at once, so a call before the server listens gets 502; the service ends when the server ends")
 	socketFlag := fs.String("server-socket-flag", "--host", "the flag before the upstream path in the command of --server, for a server of the same API that takes its socket by another flag")
 	maxCalls := fs.Int("max-calls", inference.DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")
@@ -65,7 +62,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] [--upstream PATH] [--server PROGRAM] [OPTION]... [-- ARG...]\n\nOptions:\n", name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--upstream PATH] [--server PROGRAM] [OPTION]... [-- ARG...]\n\nOptions:\n", name)
 			fs.PrintDefaults()
 		}
 		return err
@@ -81,16 +78,9 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if flagGiven && (*server == "" || *socketFlag == "") {
 		return errors.New("it needs --server and a value with --server-socket-flag")
 	}
-	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
-		return err
-	}
 	if *upstream == "" {
-		dir := filepath.Dir(*socket)
-		if *socket == "" {
-			// No other task has this directory. The serve directory holds only the sockets of served names, which the Linker dials.
-			dir = os.TempDir()
-		}
-		*upstream = filepath.Join(dir, "upstream.sock")
+		// No other task has this directory. The serve directory holds only the sockets of served names, which the Linker dials.
+		*upstream = filepath.Join(os.TempDir(), "upstream.sock")
 	}
 	if !filepath.IsAbs(*upstream) {
 		return errors.New("it needs an absolute --upstream")
@@ -109,17 +99,16 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	}
 	defer s.Close()
 	if *server == "" {
-		return inference.Serve(context.Background(), log, s, *svc, *socket, slog.String("upstream", *upstream))
+		return inference.Serve(context.Background(), log, s, *svc, slog.String("upstream", *upstream))
 	}
-	return serveWithServer(log, s, *svc, *socket, *upstream, *server, *socketFlag, fs.Args(), stdout, stderr)
+	return serveWithServer(log, s, *svc, *upstream, *server, *socketFlag, fs.Args(), stdout, stderr)
 }
 
 // serveWithServer runs the server as a child, and serves until a signal, an
 // error of the socket, or the end of the server. No path returns while the
 // server runs. A stop by signal returns nil; the end of the server by itself
-// returns an error that names its exit state, so that systemd restarts the
-// unit.
-func serveWithServer(log *slog.Logger, s *inference.Service, svc, socket, upstream, server, socketFlag string, args []string, stdout, stderr io.Writer) error {
+// returns an error that names its exit state, so that the daemon starts again.
+func serveWithServer(log *slog.Logger, s *inference.Service, svc, upstream, server, socketFlag string, args []string, stdout, stderr io.Writer) error {
 	// A file of an earlier server at the path would make the new server's bind fail.
 	if err := os.Remove(upstream); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -153,7 +142,7 @@ func serveWithServer(log *slog.Logger, s *inference.Service, svc, socket, upstre
 		<-exited
 		end()
 	}()
-	err := inference.Serve(ctx, log, s, svc, socket, slog.String("upstream", upstream))
+	err := inference.Serve(ctx, log, s, svc, slog.String("upstream", upstream))
 	select {
 	case <-exited:
 	default:

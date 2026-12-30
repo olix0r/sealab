@@ -10,7 +10,7 @@ import (
 )
 
 // image is the image of the binary, which images/svc-telemetry/Containerfile
-// builds and the unit of the service runs (see package host).
+// builds and units/sealab-telemetry.container runs.
 const image = "localhost/sealab-svc-telemetry:dev"
 
 // TestTheImageHoldsTheOneBinary reads the image's configuration. It skips
@@ -44,7 +44,7 @@ func TestTheImageHoldsTheOneBinary(t *testing.T) {
 		t.Errorf("the entry point is %q and the command %q; the unit's Exec gives the flags alone", c.Config.Entrypoint, c.Config.Cmd)
 	}
 	if c.Config.User != "" {
-		t.Errorf("the user is %q; the service must run as the host user, which owns the directory of its store and of its sockets", c.Config.User)
+		t.Errorf("the user is %q; the service must run as the host user, which owns the directory of its store and of its socket", c.Config.User)
 	}
 	if len(c.RootFS.Layers) != 1 {
 		t.Errorf("the image has %d layers, want the one of the binary on scratch", len(c.RootFS.Layers))

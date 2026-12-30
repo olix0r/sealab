@@ -1,6 +1,6 @@
 // Package gitservice is the git service and its helper.
 //
-// The service is a service of the host that is bound to one remote. It keeps
+// The service is a daemon that is bound to one remote. It keeps
 // a bare copy of the remote, answers the remote's refs, gives a caller the
 // commits that it lacks as a git bundle, and pushes to the remote the refs
 // that its configuration allows. It runs real git for each of these, and it

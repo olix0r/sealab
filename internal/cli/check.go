@@ -10,8 +10,8 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/printable"
 )
 
-// runCheck runs "sealab linker --check". A place that no flag names is that of
-// units/sealab-linker.container: %S/sealab/state and %t/sealab/services.
+// runCheck runs "sealab linker --check". With no --state, the records are
+// those of units/sealab-linker.container: %S/sealab/state.
 //
 // A switch of Nix stops at an error of this command, so a check that cannot
 // run returns none.
@@ -30,13 +30,9 @@ func runCheck(f linkerFlags, stdout, stderr io.Writer, getenv Getenv) error {
 			state = filepath.Join(base, "sealab", "state")
 		}
 	}
-	services := f.services
-	if run := env("XDG_RUNTIME_DIR"); services == "" && run != "" {
-		services = filepath.Join(run, "sealab", "services")
-	}
-	err := fmt.Errorf("%w: HOME or XDG_RUNTIME_DIR is not set: set both, or give --state and --services", linker.ErrNoCheck)
-	if state != "" && services != "" {
-		err = linker.Check(linker.CheckConfig{StateDir: state, ServicesDir: services})
+	err := fmt.Errorf("%w: HOME is not set: set it, or give --state", linker.ErrNoCheck)
+	if state != "" {
+		err = linker.Check(linker.CheckConfig{StateDir: state})
 	}
 	switch {
 	case errors.Is(err, linker.ErrNoCheck):

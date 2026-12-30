@@ -29,7 +29,7 @@ func TestAnOwnBindDropsNoLastBindBelowAPathThatARealmBelowHolds(t *testing.T) {
 	}
 }
 
-// A service of the host is a server that no bind of the root holds, and the
+// A service of the system is a server that no bind of the root holds, and the
 // root takes no bind below it.
 func TestTheRootTakesNoBindBelowAServiceOfTheHost(t *testing.T) {
 	f := newServeFixture(t)
@@ -123,7 +123,7 @@ func TestABindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {
 func TestAnAddedBindMakesNoServerOfASetAboveAPathThatARealmBelowHolds(t *testing.T) {
 	for _, c := range []struct{ name, held, daemon, bind, above, path string }{
 		{"a local right side", "/m/x/s", "svc/x", `"/m/x":"./r/s"`, "/m/x", "/m/x/s/Call"},
-		{"a service of the host", "/m/a/b/t", "svc/a/b", `"/m/a":"/test.A"`, "/m/a", "/m/a/b/t/Call"},
+		{"a service of the system", "/m/a/b/t", "svc/a/b", `"/m/a":"/test.A"`, "/m/a", "/m/a/b/t/Call"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newServeFixture(t)
@@ -173,7 +173,7 @@ func TestTheHostReadsASetOfARealm(t *testing.T) {
 		}
 		leaks(t, "the answer for "+path, string(a.body))
 	}
-	// A name that leads to a service of the host, a path below a server and a
+	// A name that leads to a service of the system, a path below a server and a
 	// path that the realm lacks have no answer.
 	for _, path := range []string{"h/t", "set/s/Call", "set/none", "none", "m/a/Call"} {
 		wantCodeOf(t, mustCall(t, root, "GET", "/@"+id+":"+path, ""), http.StatusNotFound, "not_found")

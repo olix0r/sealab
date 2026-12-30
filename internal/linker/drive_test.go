@@ -159,7 +159,7 @@ type sut struct {
 }
 
 func (s *sut) config() Config {
-	return Config{Services: testTable(), Read: outputStandIn(), Runner: s.fr, RealmDir: s.dir, SocketDir: s.base, StateDir: s.state, noWatch: true}
+	return Config{system: testTable(), Read: outputStandIn(), Runner: s.fr, RealmDir: s.dir, SocketDir: s.base, StateDir: s.state, noWatch: true}
 }
 
 func newSut() (*sut, error) {
@@ -1073,7 +1073,7 @@ func (d *driver) lawResolvesThroughSource(views map[string]rview) error {
 }
 
 // reachesSource: each name that a task holds, and that leads to the stand-in
-// service of the host, reaches that service when the task calls it.
+// service of the system, reaches that service when the task calls it.
 func (d *driver) reachesSource() error {
 	for _, p := range d.callers() {
 		key, c := p.key, p.task

@@ -41,19 +41,14 @@ func greeter(name string) service.Service {
 }
 
 // The least program that serves a name. A task of a daemon runs it with
-// --name NAME. A unit that "sealab host unit" prints runs it with --name NAME
-// and --socket PATH, as a service of the host.
+// --name NAME.
 func Example() {
-	name := flag.String("name", "", "the service name")
-	socket := flag.String("socket", "", "the path of the socket, for a service of the host")
+	name := flag.String("name", "", "the name to serve")
 	flag.Parse()
-	if err := service.CheckSocketFlag(flag.CommandLine, *name, *socket); err != nil {
-		log.Fatal(err)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	srv := &http.Server{Handler: service.Handler(greeter(*name))}
-	if err := service.ServeAt(ctx, *socket, *name, srv); err != nil {
+	if err := service.ServeNamed(ctx, *name, srv); err != nil {
 		log.Fatal(err)
 	}
 }

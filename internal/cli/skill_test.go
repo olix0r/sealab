@@ -339,14 +339,14 @@ func TestSkillPrintsChanges(t *testing.T) {
 }
 
 // Each command that CHANGES.md gives between backticks is a command of the
-// command line, but for one with --attr, a flag that is gone: an entry on main
-// does not change, and "Going back" speaks of an older version.
+// command line, but for one with --attr and "sealab host unit", which are gone:
+// an entry on main does not change, and "Going back" speaks of an older version.
 func TestEachCommandOfChangesIsACommand(t *testing.T) {
 	_, text, _ := run("skill", "changes")
 	found := 0
 	for _, m := range regexp.MustCompile("`(sealab [^`]*)`").FindAllStringSubmatch(text, -1) {
 		found++
-		if !strings.Contains(m[1], " --attr ") {
+		if !strings.Contains(m[1], " --attr ") && !strings.HasPrefix(m[1], "sealab host unit") {
 			wantACommand(t, m[1])
 		}
 	}

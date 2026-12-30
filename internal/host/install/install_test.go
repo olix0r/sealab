@@ -13,8 +13,8 @@ import (
 const (
 	linkerService    = "sealab-linker.service"
 	runnerService    = "sealab-runner.service"
-	telemetryService = "sealab-svc-sealab.telemetry.write.service"
-	telemetryName    = "sealab-svc-sealab.telemetry.write"
+	telemetryService = "sealab-telemetry.service"
+	telemetryName    = "sealab-telemetry"
 )
 
 // A first install turns linger on, loads the images, tags that of sealab,
@@ -55,25 +55,25 @@ func TestAFirstInstallSetsTheHostUp(t *testing.T) {
 			t.Errorf("the first line of %s is %q", name, first)
 		}
 	}
-	// The rest of each unit is that of units/, and of "host unit".
+	// The rest of each unit is that of units/.
 	linker := f.read("sealab-linker")
 	_, rest, _ := strings.Cut(linker, "\n")
 	if rest != strings.Replace(f.h.LinkerUnit, "Image=localhost/sealab:dev", "Image=localhost/sealab@"+sealabDigest, 1) {
 		t.Errorf("the Linker's unit:\n%s", linker)
 	}
-	if telemetry := f.read(telemetryName); !strings.Contains(telemetry, "Image=localhost/sealab-svc-telemetry@"+telemetryDigest+"\n") ||
-		!strings.Contains(telemetry, "--read-name sealab.telemetry.read\n") || strings.Contains(telemetry, "host unit printed") {
-		t.Errorf("the unit of the telemetry service:\n%s", telemetry)
-	}
 }
 
-// --no-telemetry leaves the service and its image out.
+// --no-telemetry leaves the service and its image out, and the Linker gets no
+// socket of it.
 func TestNoTelemetryLeavesTheServiceOut(t *testing.T) {
 	f := newFake(t)
 	os.Remove(filepath.Join(filepath.Dir(f.h.Exe), "../share/sealab/v0.1.0/telemetry.oci.tar"))
 	f.must(Options{NoTelemetry: true})
 	if !f.active[linkerService] || f.read(telemetryName) != "" || f.active[telemetryService] || f.images["localhost/sealab-svc-telemetry@"+telemetryDigest] {
 		t.Fatalf("want the Linker and no telemetry service: %q", f.changes)
+	}
+	if linker := f.read("sealab-linker"); strings.Contains(linker, "--telemetry") {
+		t.Errorf("the Linker's unit names a socket that nothing serves:\n%s", linker)
 	}
 }
 

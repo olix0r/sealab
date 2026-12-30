@@ -13,7 +13,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/runner`: the Runner, which starts tasks as units of systemd.
 - `internal/paths`: the rule that resolves a path in a tree of realms.
 - `internal/cron`: the cron expression of a daemon.
-- `internal/host`: the services of the host: their names, their directory and their units.
+- `internal/host`: what the programs of sealab know of the host: the names and the places of its units and programs, and the dial of the socket of a task.
   `install` below it holds the steps of `sealab host install`.
 - `internal/find`: finds a service of the system for a client. `findtest` below it is a stand-in for the Linker.
 - `internal/connectclient`: the Go client of `connect/v1`. `connecttest` below it is a stand-in for the Linker.
@@ -35,7 +35,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `demo/`: the demos (`docs/reference/demo.md`), and `demo/provider`, a stand-in for a provider.
 - `release/`: the commands `release/build` and `release/check`, and their Go programs (`docs/reference/releasing.md`).
 - `gomod/`: fills a Go module proxy for a realm (`docs/reference/agents.md`, "Go modules for a realm").
-- `units/`: the Quadlet units of the Runner and the Linker, examples of a volume, and the units that renew the login of `agy`.
+- `units/`: the Quadlet units of the Runner, the Linker and the telemetry service, and examples of a volume.
 - `flake.nix`, `flake.lock`, `default.nix` and `nix/`: the packages, the modules and the test for Nix (see "A build with Nix").
 - `docs/`: the documents. `docs/README.md` lists them.
 
@@ -240,7 +240,7 @@ It starts no container.
 `nix/work-env-test.sh` runs the script of `work-env` with programs in place of `sealab` and `podman`, and holds its text of a track's realm (see "The work environment").
 It is the check `work-env` of the flake: `nix build .#checks.x86_64-linux.work-env`.
 
-`nix/switch-test.sh` tests the queue of `nix/switch.sh`, its tethers, and what it says of a refused realm and of the build of the Linker, with a program in place of `sealab`, and with no machine.
+`nix/switch-test.sh` tests the queue of `nix/switch.sh`, its tethers, and when it starts and stops telemetry, what it says of a refused realm and of the build of the Linker, with a program in place of `sealab`, and with no machine.
 It is the check `switch` of the flake, and a build of the Nix daemon runs it in a second: `nix build .#checks.x86_64-linux.switch`.
 
 `nix/attrs-test.nix` evaluates the module of NixOS with the option `attrs` on two realms, and wants the assertion that refuses it.

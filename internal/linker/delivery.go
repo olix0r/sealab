@@ -60,17 +60,28 @@ const (
 type destination struct {
 	system bool
 	// name is the name as the server serves it, and realm the path of the
-	// server's realm.
+	// server's realm. For a server of sys, the Linker too, name is the path
+	// below sys: one socket serves each name of a unit.
 	name  string
 	realm service.RealmPath
+	// host is, for a server of sys, the key of its path at the root, which is how
+	// the server names itself in its description and how the log names it. It is
+	// empty for any other server.
+	host string
 	// key and task are those of a server that is a daemon or a task: task is the
 	// task whose socket a delivery dials, or "" when a daemon has no live task.
 	key  serveKey
 	task string
+	// path is the path of that task, from which the server's own exports come,
+	// and for any other server the path of its realm.
+	path service.RealmPath
 	// dial opens a delivery. It is nil for the Linker itself, and for a daemon
 	// with no live task.
 	dial func(context.Context) (net.Conn, error)
 }
+
+// inSystem reports whether the server is in the realm sys.
+func (d *destination) inSystem() bool { return d.host != "" }
 
 // connectMsg is a CONNECT.
 type connectMsg struct {

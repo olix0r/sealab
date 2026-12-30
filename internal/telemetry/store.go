@@ -30,7 +30,7 @@ const storeFile = "telemetry.db"
 
 // storeDriver is SQLite with the one setting that a connection string cannot
 // carry: SQLite keeps what a sort needs in memory, and writes no temporary
-// file. A service of the host has a read-only root, and a directory for a
+// file. The unit of the service has a read-only root, and a directory for a
 // temporary file may not be there.
 const storeDriver = "sqlite3_sealab_telemetry"
 

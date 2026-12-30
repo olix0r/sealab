@@ -1,8 +1,8 @@
 //go:build cgo
 
-// Package telemetry is the telemetry service: a service of the host that
-// takes the telemetry of a realm's tasks, in the format OTLP as JSON or as
-// protobuf, states
+// Package telemetry is the telemetry service, a unit of the system beside the
+// Linker and the Runner. It takes the telemetry of a realm's tasks, in the
+// format OTLP as JSON or as protobuf, states
 // on each export where it came from, keeps it, and passes it on. A second
 // service of the same process, with its own name, answers a reader from what
 // the first one kept.
@@ -136,11 +136,6 @@ var signals = otlp.Signals
 
 // Config is the configuration of a Service.
 type Config struct {
-	// Name is the name of the service of the host.
-	Name string
-	// ReadName is the name of the read service, or empty for none. It is
-	// another name than Name: a realm's maker binds each one apart.
-	ReadName string
 	// Dir is the directory of the store. It exists, and the service alone
 	// writes in it.
 	Dir string
@@ -159,10 +154,9 @@ type Config struct {
 
 // Service is the telemetry service.
 type Service struct {
-	name, readName string
-	log            *slog.Logger
-	forward        *http.Client
-	store          *store
+	log     *slog.Logger
+	forward *http.Client
+	store   *store
 	// gate holds one place for each export that the service reads as a
 	// tree at one time; see stampsAtOnce.
 	gate chan struct{}
@@ -184,9 +178,6 @@ type Service struct {
 
 // New makes a Service, and opens its store.
 func New(cfg Config) (*Service, error) {
-	if !service.ValidServiceName(cfg.Name) {
-		return nil, fmt.Errorf("%q is no service name", cfg.Name)
-	}
 	if cfg.Dir == "" {
 		return nil, errors.New("it needs a directory to keep the exports in")
 	}
@@ -194,12 +185,6 @@ func New(cfg Config) (*Service, error) {
 		return nil, fmt.Errorf("the directory of the store: %w", err)
 	} else if !info.IsDir() {
 		return nil, fmt.Errorf("%s is no directory", cfg.Dir)
-	}
-	if cfg.ReadName != "" && !service.ValidServiceName(cfg.ReadName) {
-		return nil, fmt.Errorf("%q is no service name", cfg.ReadName)
-	}
-	if cfg.ReadName == cfg.Name {
-		return nil, errors.New("the read service needs another name than the service that takes the exports")
 	}
 	cfg.MaxBytes = cmp.Or(cfg.MaxBytes, DefaultMaxBytes)
 	if cfg.MaxBytes < 1 {
@@ -214,7 +199,7 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the store of the exports: %w", err)
 	}
-	s := &Service{name: cfg.Name, readName: cfg.ReadName, log: cfg.Log, store: st, gate: make(chan struct{}, stampsAtOnce), intake: newPlaces("exports", maxPathExports, maxExports, maxSystemExports), reads: newPlaces("reads", maxPathReads, maxReads, maxRootReads), bodyTimeout: bodyTimeout, writeTimeout: writeTimeout, stopping: make(chan struct{})}
+	s := &Service{log: cfg.Log, store: st, gate: make(chan struct{}, stampsAtOnce), intake: newPlaces("exports", maxPathExports, maxExports, maxSystemExports), reads: newPlaces("reads", maxPathReads, maxReads, maxRootReads), bodyTimeout: bodyTimeout, writeTimeout: writeTimeout, stopping: make(chan struct{})}
 	if socket := cfg.ForwardSocket; socket != "" {
 		s.forward = &http.Client{
 			Timeout: forwardTimeout,
@@ -246,7 +231,7 @@ func (s *Service) Close() error {
 // each signal.
 func (s *Service) Services() []service.Service {
 	out := service.Service{
-		Name:     s.name,
+		Name:     otlp.WriteName,
 		Protocol: Protocol,
 		// The span of a call of it would be a call of it.
 		Unrecorded: true,

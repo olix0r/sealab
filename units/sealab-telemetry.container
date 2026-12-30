@@ -1,0 +1,38 @@
+[Unit]
+Description=sealab telemetry: keeps the telemetry of the Linker and of the tasks, and answers its readers
+# The Linker sends its records from its start.
+Before=sealab-linker.service
+# No limit on the rate of starts. With systemd's limit, a service that fails
+# again and again ends failed, and only a person clears that; the growing delay
+# below bounds the rate instead.
+StartLimitIntervalSec=0
+
+[Container]
+Image=localhost/sealab-svc-telemetry:dev
+# A start comes back when the socket is there.
+Notify=true
+Network=none
+Exec=--socket %t/sealab/telemetry/telemetry.sock --state %S/sealab/services/sealab.telemetry.write
+# The directory of the socket. The Linker's unit mounts it too, and no task does.
+Volume=%t/sealab/telemetry:%t/sealab/telemetry
+# The store, on a disk. No task mounts it.
+Volume=%S/sealab/services/sealab.telemetry.write:%S/sealab/services/sealab.telemetry.write
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+# The host never pulls: an image that the host does not hold fails the start.
+Pull=never
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/telemetry
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %S/sealab/services
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %S/sealab/services/sealab.telemetry.write
+# A restart after every end that a stop of systemd's did not make, with a
+# delay that grows from 1 second to 60 seconds over 5 restarts.
+Restart=always
+RestartSec=1s
+RestartSteps=5
+RestartMaxDelaySec=60s
+
+[Install]
+WantedBy=default.target

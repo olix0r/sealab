@@ -457,12 +457,6 @@ func (b boundNames) targets() boundNames {
 	return out
 }
 
-// systemName reports whether name is one of the services that the Linker
-// serves itself.
-func systemName(name string) bool {
-	return name == RealmService || name == TaskService || name == VolumeService || name == VersionPath || name == ServicePath
-}
-
 // checkVolumeService refuses the binds bound of the realm id below up when
 // they lead to VolumeService and none leads to RealmService: a realm owns its
 // volumes, and lends them to the realms that it makes. It reads where the
@@ -479,12 +473,11 @@ func (l *Linker) checkVolumeService(bound map[string]paths.Bind, id string, up *
 
 // token is what a held name leads to when the realm id holds the name as an
 // inward name or as a name that its daemons or tasks serve. It is the Linker's own
-// word and no name of the host: the host has no service of this name, and the
-// token never leaves the Linker. realmTable.lookup resolves it at each call to
-// a server, or to nothing, which answers unavailable.
+// word, and the token never leaves the Linker. leadToken resolves it at each call
+// to a server, or to nothing, which answers unavailable.
 func token(id, name string) string { return "@" + id + ":" + name }
 
-// rootToken is the start of the token of each name that the root binds inward.
+// rootToken is the start of the token of each path that starts at the root.
 var rootToken = token(RootRealm, "")
 
 // isToken reports whether target is a token.
@@ -606,8 +599,8 @@ func holdsGiven(bound map[string]paths.Bind, key string) bool {
 
 // lentIn returns the bind of each entry of b, the binds of the maker. Each
 // given right side must be a path that the source, the source's held set,
-// holds. The source is nil when it is the root: the names of the host are not
-// checked here, as a service of the host comes and goes.
+// holds. The source is nil when it is the root: its names are not checked here,
+// as an operator takes one away and gives it again.
 func lentIn(source *held, b boundNames) (map[string]paths.Bind, error) {
 	out := make(map[string]paths.Bind, len(b))
 	for name, to := range b {

@@ -15,13 +15,14 @@ import (
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 const (
-	svcName  = "main.telemetry"
-	readName = "main.telemetry_read"
+	svcName  = otlp.WriteName
+	readName = otlp.ReadName
 )
 
 // fixture is a service that keeps in a new directory, with one handler for
@@ -36,7 +37,7 @@ type fixture struct {
 func newFixture(t *testing.T, mod func(*Config)) *fixture {
 	t.Helper()
 	f := &fixture{dir: t.TempDir(), log: &bytes.Buffer{}}
-	cfg := Config{Name: svcName, ReadName: readName, Dir: f.dir, Log: slog.New(slog.NewTextHandler(f.log, nil))}
+	cfg := Config{Dir: f.dir, Log: slog.New(slog.NewTextHandler(f.log, nil))}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -466,25 +467,18 @@ func TestRecordsAreCounted(t *testing.T) {
 	}
 }
 
-// The service refuses to start without a name or without a directory that
-// it can write.
+// The service refuses to start without a directory that it can write.
 func TestNewChecksItsConfiguration(t *testing.T) {
-	if _, err := New(Config{Name: "", Dir: t.TempDir()}); err == nil {
-		t.Error("New takes an empty name")
-	}
-	if _, err := New(Config{Name: svcName, Dir: ""}); err == nil {
+	if _, err := New(Config{Dir: ""}); err == nil {
 		t.Error("New takes no directory")
 	}
-	if _, err := New(Config{Name: svcName, Dir: filepath.Join(t.TempDir(), "absent")}); err == nil {
+	if _, err := New(Config{Dir: filepath.Join(t.TempDir(), "absent")}); err == nil {
 		t.Error("New takes a directory that does not exist")
 	}
-	if _, err := New(Config{Name: svcName, ReadName: svcName, Dir: t.TempDir()}); err == nil {
-		t.Error("New takes one name for both services")
-	}
-	if _, err := New(Config{Name: svcName, Dir: t.TempDir(), MaxBytes: -1}); err == nil {
+	if _, err := New(Config{Dir: t.TempDir(), MaxBytes: -1}); err == nil {
 		t.Error("New takes a bound below 1")
 	}
-	if _, err := New(Config{Name: svcName, Dir: t.TempDir(), MaxRowsBytes: -1}); err == nil {
+	if _, err := New(Config{Dir: t.TempDir(), MaxRowsBytes: -1}); err == nil {
 		t.Error("New takes a bound of the rows below 1")
 	}
 }

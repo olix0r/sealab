@@ -318,10 +318,11 @@ func (l *Linker) uniqueLocked(c *child) error {
 	return nil
 }
 
-// allLocked returns every realm and task that has entered or is starting. The
-// caller holds l.mu.
+// allLocked returns every realm and task that has entered or is starting, and
+// the realm sys with what is in it, which l.realms does not hold: it has no
+// record. The caller holds l.mu.
 func (l *Linker) allLocked() []*child {
-	return slices.AppendSeq(slices.Collect(maps.Values(l.realms)), maps.Keys(l.launching))
+	return slices.AppendSeq(slices.Concat(l.system, slices.Collect(maps.Values(l.realms))), maps.Keys(l.launching))
 }
 
 // An id names one thing. A lookup reads a name before an id, and a label
@@ -354,7 +355,8 @@ func (l *Linker) handleIsIDLocked(c *child) bool {
 		return false
 	}
 	for _, d := range l.allLocked() {
-		if d == c || d.id != handle || !scope.Contains(d.path) {
+		// The ids of sys are names, which no one gives as an id.
+		if d == c || d.id != handle || inSystem(d.path) || !scope.Contains(d.path) {
 			continue
 		}
 		if c.isSlice() && c.parent != nil && d.isTask() && d.inRealm() == c.parent {

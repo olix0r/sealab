@@ -398,19 +398,19 @@ ID is the realm's id and never its name.
 ## The view of a service
 
 `sealab view service NAME [--realm REALM]` has the form of `sealab view realm`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
-NAME is a name that the realm holds, a service of the host, or a name that the root binds.
+NAME is a name that the realm holds, or that the root holds.
 It is a path, with or without its first `/`.
 REALM is a name or an id, as `sealab realm show` takes it.
 A realm that does not exist is refused as `sealab realm show` refuses it, and a name that the realm or the host does not hold fails with `not_found`.
 Enter on a line of `reaches` in the view of a realm opens the same view.
-With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME, or into the name NAME that the root binds, from every realm, and from the host's socket (see `telemetry.md`, "The Linker's spans", for the calls that make no span).
+With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the name NAME of the root, from every realm, and from the host's socket (see `telemetry.md`, "The Linker's spans", for the calls that make no span).
 At a task's socket it needs `--realm`, and without it is a misuse.
 The upper part has the name, the protocol, the realm and the source, and the endpoints of the description or, for a name that answers with a set, the set.
-The source of a name that a daemon serves is `daemon NAME`, of a name that a task serves `task ID`, of an inward name `./REALM/.../NAME2`, and of a name from a realm above or from the root `/REALM/.../NAME2`; a name that leads to a service of the host has that service for its source.
+The source of a name that a daemon serves is `daemon NAME`, of a name that a task serves `task ID`, of an inward name `./REALM/.../NAME2`, and of a name from a realm above or from the root `/REALM/.../NAME2`; a name that leads to a name of the root has that name for its source.
 At the path `/`, the view shows no realm and no source.
-The endpoints are those of the description of the host's service that the name leads to; any other name that a daemon or a task serves or that leads inward has none, and shows `-`.
+The endpoints are those of the description of the name of the root that the name leads to; a name that a daemon or a task serves or that leads inward, and that leads to no name of the root, has none, and shows `-`.
 A name that answers with a set has the section `set` in place of the endpoints, and it opens as a set of the line `serves` does.
-The view reads the set by the name of the host that the name leads to, and else by a path of its own socket that leads to the server.
+The view reads the set by the name of the root that the name leads to, and else by a path of its own socket that leads to the server.
 Below it, the section `held by` has a line for each path of a realm that leads to the server, with the realm, `/` for the root, and the path.
 Enter on a line opens the view of that realm.
 At a task's socket, `/` is the task's own realm, which has no view there: Enter on it opens nothing, and the line of status says so.
@@ -426,14 +426,14 @@ They are the spans of the speaker `system` whose attribute `sealab.service` is t
 The status and the bytes of a call that a server states are the server's word: the status is what the server says that it answered.
 Of a call that the Linker states, the status is what the Linker saw.
 What the server's span does not state shows as `-`.
-At the path `/`, the view finds a call that a server states by the host's name of the service, as it finds one that the Linker states.
+At the path `/`, the view finds a call that a server states by the root's name of the service, as it finds one that the Linker states.
 For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
 The Linker makes no span of a call of `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
 Of a call that the Linker states, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
 The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
 A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.
 The view reads the lists and `Show` of the realm each 2 seconds.
-It reads the description once by a name of the host, and with each read of the holders by a path of its own socket.
+It reads the description once by a name of the root, and with each read of the holders by a path of its own socket.
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads no more.
 Enter on a call opens the trace at the call's span, and `o` the view of the task that called, when the lists hold it.
 `d` opens the view of the server's task, which is the server's side of the call: for a daemon, its task.

@@ -28,7 +28,7 @@ func messageOf(a answer) string {
 // A name that is bound again leads to its new source, and a realm below that
 // holds the name through it follows.
 func TestANameBoundAgainReachesItsNewSourceFromARealmBelow(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"a","bind":{"/anthropic.cheap":"/`+serviceA+`"}}`)
 	newNamed(t, root, `{"name":"a/b","bind":{"/anthropic":"/anthropic.cheap"}}`)
@@ -44,7 +44,7 @@ func TestANameBoundAgainReachesItsNewSourceFromARealmBelow(t *testing.T) {
 func TestAChangeIsRefusedWhileATaskRunsAndAnAddedNameIsNot(t *testing.T) {
 	for _, realm := range []string{"grow", "grow/low"} {
 		fr := newFakeRunner()
-		l, _ := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+		l, _ := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 		root := rootCaller(l)
 		newNamed(t, root, `{"name":"grow","cpu_max":1000}`)
 		newNamed(t, root, `{"name":"grow/low"}`)
@@ -113,7 +113,7 @@ func TestExactDropsWhatTheCallDoesNotNameAndKeepsTheRest(t *testing.T) {
 // nowhere, and the answer names that realm. Nothing changes.
 func TestAChangeThatLeavesARealmBelowWithNothingToReachIsRefused(t *testing.T) {
 	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l, _ := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"a","bind":{"/n":"/`+serviceA+`","/m":"/test.B"}}`)
 	newNamed(t, root, `{"name":"a/b","bind":["/n"]}`)
@@ -267,7 +267,7 @@ func holdLimit(fr *fakeRunner, cpu uint64) (entered chan struct{}, release func(
 // name is taken. The slice keeps the limits of the Bind that took.
 func TestABindThatChangesALimitHoldsTheLimitsOfTheRealmUntilItEnds(t *testing.T) {
 	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l, _ := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"dev","cpu_max":1000}`)
 	entered, release := holdLimit(fr, 2500)
@@ -427,7 +427,7 @@ func makeOfB(fr *fakeRunner, do func()) {
 // would take away a name of the new realm is refused, and the call names it.
 func TestABindThatWouldTakeANameFromARealmBeingMadeIsRefused(t *testing.T) {
 	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l, _ := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"a","bind":{"/n":"/`+serviceA+`","/m":"/test.B"}}`)
 	var a answer
@@ -448,7 +448,7 @@ func TestABindThatWouldTakeANameFromARealmBeingMadeIsRefused(t *testing.T) {
 // the realm above binds again.
 func TestARealmBeingMadeReachesTheNewSourceOfANameBoundAgain(t *testing.T) {
 	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"a","bind":{"/n":"/`+serviceA+`"}}`)
 	var a answer

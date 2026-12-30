@@ -74,7 +74,7 @@ func serveConnect(t *testing.T, h http.Handler, as ...string) (socket string, st
 	socket = filepath.Join(connectDir(t), name+".sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- service.ServeAt(ctx, socket, name, service.NewServer(h)) }()
+	go func() { done <- service.ServeAt(ctx, socket, service.NewServer(h), name) }()
 	var once sync.Once
 	var err error
 	stop = func() error {
@@ -423,7 +423,7 @@ func TestAnIdleConnectionOutlivesTheHeadTimeout(t *testing.T) {
 	srv.ReadHeaderTimeout = 100 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { done <- service.ServeAt(ctx, socket, "messages", srv) }()
+	go func() { done <- service.ServeAt(ctx, socket, srv, "messages") }()
 	t.Cleanup(func() { cancel(); <-done })
 	h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"}))
 	get(t, h2, "POST", "/Who", "{}")
@@ -445,7 +445,7 @@ func TestAnIdleConnectionEnds(t *testing.T) {
 	srv.IdleTimeout = 200 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { done <- service.ServeAt(ctx, socket, "messages", srv) }()
+	go func() { done <- service.ServeAt(ctx, socket, srv, "messages") }()
 	t.Cleanup(func() { cancel(); <-done })
 	for what, sent := range map[string]string{
 		"the preface alone":  "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00",
@@ -549,7 +549,7 @@ func TestADeliveredConnectionWithNoFirstRequestIsClosed(t *testing.T) {
 	srv.ReadHeaderTimeout = 200 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
-	go func() { done <- service.ServeAt(ctx, socket, "messages", srv) }()
+	go func() { done <- service.ServeAt(ctx, socket, srv, "messages") }()
 	t.Cleanup(func() { cancel(); <-done })
 	for _, sent := range []string{"", "POST /Who HTTP/1.1\r\n", "PRI * HTTP/2.0\r\n"} {
 		conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"})

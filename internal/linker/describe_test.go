@@ -91,7 +91,7 @@ func TestAnAnswerFetchesEachDescriptionOnce(t *testing.T) {
 		inner.ServeHTTP(w, r)
 	})
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services = hostOf(map[string]http.Handler{serviceA: counted})
+		c.system = hostOf(map[string]http.Handler{serviceA: counted})
 	})
 	services := strings.TrimSuffix(aliases(20, serviceA), "}") + `,"/` + RealmService + `":"/` + RealmService + `"}`
 	id := startTask(t, rootCaller(l), services)
@@ -146,7 +146,7 @@ func mustMarshal(t *testing.T, v any) []byte {
 }
 
 // The Linker sets the member service of a description to the realm's own name,
-// and sets nothing else. A service of the host that names itself in its prose,
+// and sets nothing else. A service of the system that names itself in its prose,
 // in a header or in a body tells a realm that holds it under another name its
 // name: the Linker passes all of these as the service wrote them.
 // docs/realm-contract.md, "What a realm can learn about names", says so, and
@@ -163,7 +163,7 @@ func TestTheLinkerHidesTheNameOfAServiceOfTheHostOnlyInWhatItWrites(t *testing.T
 		w.Header().Set("X-Served-By", name)
 		fmt.Fprintf(w, `{"by":%q}`, name)
 	})
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = hostOf(map[string]http.Handler{name: svc}) })
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.system = hostOf(map[string]http.Handler{name: svc}) })
 	id := startTask(t, rootCaller(l), `{"/anthropic":"/`+name+`","/`+RealmService+`":"/`+RealmService+`"}`)
 	child := socketCaller(socketOf(dir, id))
 
@@ -182,14 +182,14 @@ func TestTheLinkerHidesTheNameOfAServiceOfTheHostOnlyInWhatItWrites(t *testing.T
 	}
 }
 
-// A service of the host whose program does not answer: GET / gives an entry
+// A service of the system whose program does not answer: GET / gives an entry
 // that says so, under the name that the caller holds, and a call of its
 // description says the same.
 func TestADescriptionOfAServiceWhoseProgramDoesNotAnswerSaysSo(t *testing.T) {
 	h := testTable()
 	h.put("team.down", http.NotFoundHandler())
 	h.delivery("team.down", filepath.Join(t.TempDir(), "absent.sock"))
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = h })
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.system = h })
 	root := rootCaller(l)
 	want := "the program that serves team.down does not answer"
 	if got := entryError(t, readRoot(t, mustCall(t, root, "GET", "/", "")), "team.down"); got != want {

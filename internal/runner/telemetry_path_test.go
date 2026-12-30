@@ -20,7 +20,6 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/internal/telemetry"
@@ -46,21 +45,44 @@ const (
 	upstreamService = "SEALAB_TEST_UPSTREAM_SERVICE"
 )
 
+// The names of telemetry.
+const (
+	intake = otlp.WriteName
+	reader = otlp.ReadName
+)
+
+// relayName is the name that relay serves.
+const relayName = "relay"
+
 // relayedModel is the model that relay states of each call.
 const relayedModel = "relayed"
 
-// relay serves the service name of a directory of services by passing each
-// call on to the service at upstream of the Linker at socket. So this test's
-// Linker holds an inference service, and no key is in this test.
+// serveTelemetry serves both names of telemetry for svc at one socket, and
+// returns the socket.
+func serveTelemetry(t *testing.T, svc *telemetry.Service) (socket string) {
+	t.Helper()
+	socket = filepath.Join(shortDir(t), "telemetry.sock")
+	serve(t, "telemetry", func(ctx context.Context) error {
+		return service.ServeAt(ctx, socket, service.NewServer(service.Handler(append(svc.Services(), svc.ReadServices()...)...)), intake, reader)
+	}, socket)
+	return socket
+}
+
+// relay serves the name relayName of the root by passing each call on to the
+// service at upstream of the Linker at socket. So this test's Linker holds an
+// inference service, and no key is in this test.
 //
-// A server in a realm sends a span of each call with what the call cost, and the
-// relay is a service of the host, which has no realm. So it sends the span of
-// each call through the client of the root's socket itself, with one output token
-// of relayedModel.
-func relay(t *testing.T, services, name, socket, upstream string, root func() *client) {
+// The name is one of a daemon in the realm relayName, whose task runs args in
+// the image that the root's word names, and binds no socket. The relay binds it
+// from this process in the task's directory below realms.
+//
+// A server in a realm sends a span of each call with what the call cost, by its
+// task's socket, and so does the relay, with one output token of relayedModel.
+func relay(t *testing.T, root *client, realms, word, socket, upstream string, args ...string) {
 	t.Helper()
 	far := &http.Client{Transport: connectclient.New(socket, "")}
 	forward := connectclient.Forward(far.Transport)
+	var own *client
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			// The far realm names the service by its own path.
@@ -74,13 +96,13 @@ func relay(t *testing.T, services, name, socket, upstream string, root func() *c
 				service.WriteError(w, service.Errorf(service.Unavailable, "%v", err))
 				return
 			}
-			d["service"] = name
+			d["service"] = relayName
 			json.NewEncoder(w).Encode(d)
 			return
 		}
 		began := time.Now()
 		out := r.Clone(r.Context())
-		out.URL.Path, out.URL.RawPath = upstream+strings.TrimPrefix(r.URL.Path, "/"+name), ""
+		out.URL.Path, out.URL.RawPath = upstream+strings.TrimPrefix(r.URL.Path, "/"+relayName), ""
 		// The Linker there states its own caller and its own trace.
 		for _, h := range []string{service.ScopeHeader, service.TraceHeader, service.TraceStateHeader} {
 			out.Header.Del(h)
@@ -93,22 +115,43 @@ func relay(t *testing.T, services, name, socket, upstream string, root func() *c
 		}
 		span := fmt.Sprintf(`{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":%[1]q,"spanId":%[2]q,"parentSpanId":%[3]q,"name":"Messages","startTimeUnixNano":"%[4]d","endTimeUnixNano":"%[5]d","attributes":[{"key":"gen_ai.response.model","value":{"stringValue":%[6]q}},{"key":"gen_ai.usage.output_tokens","value":{"stringValue":"1"}}],"links":[{"traceId":%[1]q,"spanId":%[3]q,"attributes":[{"key":%[7]q,"value":{"boolValue":true}}]}]}]}]}]}`,
 			c.Trace.TraceID, service.NewSpanID(), c.Trace.SpanID, began.UnixNano(), time.Now().UnixNano(), relayedModel, service.ConnectionLinkAttr)
-		if status, answer := root().post(t, "the span of the relay", "/"+host.TelemetryWriteName+"/Traces", span); status != http.StatusOK {
+		if status, answer := own.post(t, "the span of the relay", "/"+intake+"/Traces", span); status != http.StatusOK {
 			t.Errorf("the span of the relay is answered %d %s", status, answer)
 		}
 	})
-	if err := os.Mkdir(filepath.Join(services, name), 0o700); err != nil {
+	root.call(t, "New of the relay's realm", "/sealab.realm/New", fmt.Sprintf(`{"name":%q,"images":{"run":%q},"bind":["/%s"]}`, relayName, word, intake), &struct{}{})
+	in, err := json.Marshal(map[string]any{"name": "relay", "realm": relayName, "image": "run", "args": args, "serve": []string{relayName}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	own := filepath.Join(services, name, host.SocketName)
-	serve(t, "the relay "+name, func(ctx context.Context) error {
-		return service.ServeAt(ctx, own, name, &http.Server{Handler: handler})
-	}, own)
+	var daemon struct{ Task string }
+	root.call(t, "NewDaemon of the relay", "/sealab.task/NewDaemon", string(in), &daemon)
+	for end := time.Now().Add(time.Minute); daemon.Task == ""; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the daemon of the relay has no task after a minute")
+		}
+		root.call(t, "Show of the relay", "/sealab.task/ShowDaemon", fmt.Sprintf(`{"daemon":"relay","realm":%q}`, relayName), &daemon)
+	}
+	root.waitState(t, "the task of the relay", daemon.Task, "running")
+	own = newClient(filepath.Join(realms, daemon.Task, "sealab.sock"))
+	served := filepath.Join(realms, daemon.Task, "serve", relayName+".sock")
+	serve(t, "the relay", func(ctx context.Context) error {
+		return service.ServeAt(ctx, served, &http.Server{Handler: handler}, relayName)
+	}, served)
+	// The Linker dials the socket of a task only with the mode 0666, and ServeAt
+	// gives it 0600 after it makes the socket.
+	for info, err := os.Stat(served); err != nil || info.Mode().Perm() != 0o600; info, err = os.Stat(served) {
+		time.Sleep(time.Millisecond)
+	}
+	if err := os.Chmod(served, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	root.call(t, "Bind of the relay", "/sealab.realm/Bind", fmt.Sprintf(`{"bind":{"/%[1]s":"./%[1]s/%[1]s"}}`, relayName), &struct{}{})
 }
 
 // A session of Claude Code in a task sends its telemetry to the address of
 // OTLP that the proxy serves, through the realm's socket and the Linker, to
-// the telemetry service, which the realm binds as host.TelemetryWriteName. The
+// the telemetry service, at the path that the realm binds. The
 // service keeps each export with the task's path. The Linker sends its own
 // spans there too, and the relay a span of each model call, whose facts Usage
 // sums for the task by the Linker's record of the connection. The root reads the model calls of the task's path with Usage
@@ -125,11 +168,6 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	if image == "" || upSocket == "" || upName == "" {
 		t.Skipf("the test needs a model: it needs %s, %s and %s", telemetryImage, upstreamSocket, upstreamService)
 	}
-	const (
-		inference = "anthropic"
-		intake    = host.TelemetryWriteName
-		reader    = "telemetry_read"
-	)
 	// The test host skips a test whose image is missing. Whoever set the
 	// three variables asked for this test, so a name that is no image of
 	// this host is a failure: a skip would hide a name with a typing error.
@@ -150,30 +188,14 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 		}
 	})
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	services := shortDir(t)
-	rootClient := sync.OnceValue(func() *client { return newClient(rootSocket) })
-	relay(t, services, inference, upSocket, upName, rootClient)
 	keep := t.TempDir()
-	svc, err := telemetry.New(telemetry.Config{Name: intake, ReadName: reader, Dir: keep, Log: log})
+	svc, err := telemetry.New(telemetry.Config{Dir: keep, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { svc.Close() })
-	for name, list := range map[string][]service.Service{intake: svc.Services(), reader: svc.ReadServices()} {
-		if err := os.Mkdir(filepath.Join(services, name), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		socket := filepath.Join(services, name, host.SocketName)
-		serve(t, "the service "+name, func(ctx context.Context) error {
-			return service.ServeAt(ctx, socket, name, service.NewServer(service.Handler(list...)))
-		}, socket)
-	}
-	dir, err := host.OpenDir(services)
-	if err != nil {
-		t.Fatal(err)
-	}
 	l, err := linker.New(linker.Config{
-		Services:  linker.HostDir(dir, log),
+		Telemetry: serveTelemetry(t, svc),
 		Read:      linker.Upstream(runnerSocket),
 		Runner:    linker.NewRunnerClient(runnerSocket, log),
 		RealmDir:  realms,
@@ -188,7 +210,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 		return service.ServeUnixWith(ctx, rootSocket, linker.NewServer(l.Root(), nil), l.Listener)
 	}, rootSocket)
 	t.Cleanup(func() { l.Close() })
-	root := rootClient()
+	root := newClient(rootSocket)
 
 	// The realm sends, and does not read: it holds the intake alone.
 	env := map[string]string{
@@ -205,7 +227,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	}
 	body, err := json.Marshal(map[string]any{
 		"name":   "path",
-		"bind":   map[string]string{"/model/" + inference: "/" + inference, "/" + intake: "/" + intake},
+		"bind":   map[string]string{"/model/anthropic": "/" + relayName, "/" + intake: "/" + intake},
 		"images": map[string]string{"agent": "agent"},
 		"env":    env,
 	})
@@ -216,6 +238,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 		ID string `json:"id"`
 	}
 	root.call(t, "Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"agent":%q}}`, image), &struct{}{})
+	relay(t, root, realms, "agent", upSocket, upName, "sleep", "infinity")
 	root.call(t, "New of the realm", "/sealab.realm/New", string(body), &made)
 	var task struct {
 		ID string `json:"id"`
@@ -253,7 +276,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 
 	// Follow gives the exports of the speaker task, each from the task's path,
 	// of three signals. An export of the speaker system, which is the
-	// Linker's, is at the task's path or at the root.
+	// Linker's, is at the task's path, at the root or at the relay's.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", "http://sealab/"+reader+"/Follow", strings.NewReader(`{}`))
@@ -288,7 +311,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 		if attr("sealab.speaker", "system") {
 			speaker = "system"
 		}
-		if line.Path != want && (speaker != "system" || line.Path != "/") {
+		if line.Path != want && speaker != "system" {
 			t.Errorf("Follow gives an export of the speaker %s of the path %s, want %s", speaker, line.Path, want)
 		}
 		if !attr("sealab.path", line.Path) {

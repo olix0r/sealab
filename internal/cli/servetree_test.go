@@ -161,7 +161,7 @@ func TestTheListOfARealmPrintsAnErrorOfAServerClean(t *testing.T) {
 }
 
 // With --realm, a path that a server's set lists and that the server then does
-// not have is said to be the server's, and no service of the host.
+// not have is said to be the server's.
 func TestDescribeWithRealmOfAnEntryThatTheServerDoesNotHave(t *testing.T) {
 	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -173,7 +173,7 @@ func TestDescribeWithRealmOfAnEntryThatTheServerDoesNotHave(t *testing.T) {
 		io.WriteString(w, `{"code":"not_found","message":"no gone here"}`)
 	})
 	code, _, errb := h.sealab("service", "describe", "/inbox/gone", "--realm", "team/kid")
-	if code != 1 || !strings.Contains(errb, "the daemon inbox") || !strings.Contains(errb, "no gone here") || strings.Contains(errb, "service of the host") {
+	if code != 1 || !strings.Contains(errb, "the daemon inbox") || !strings.Contains(errb, "no gone here") {
 		t.Errorf("describe: exit %d, %q", code, errb)
 	}
 }
@@ -364,32 +364,4 @@ func TestACallOfANameBelowAServerThatLacksItGivesTheServersAnswer(t *testing.T) 
 			t.Errorf("service %s --realm: exit %d, stderr %q", verb, code, errb)
 		}
 	}
-}
-
-// A task reads no path of a realm below. service list says that a name whose
-// server has nothing there does not answer. No caller can write a part with a
-// hyphen directly below a service of the host, so service list then says that it
-// did not read such a name.
-func TestATaskDoesNotReadARightSideBelowAServiceOfTheHostWithAHyphen(t *testing.T) {
-	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/inbox" {
-			io.WriteString(w, `{"service":"inbox","description":"d","endpoints":[{"name":"Go","description":"g"}]}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-		io.WriteString(w, `{"code":"not_found","message":"no such path"}`)
-	})
-	h.serve(t, "demo.Echo", "x.example/echo/v1")
-	h.must(t, "realm", "bind", "--bind", "/team=./team")
-	h.must(t, "realm", "new", "m", "--image", "runs", "--bind", "/sys/service", "--bind", "/sys/realm", "--bind", "/team", "--bind", "/demo.Echo")
-	task := h.task(t, "m")
-	if code, out, errb := h.in(task, "realm", "new", "c", "--bind", "/s/v=/demo.Echo/my-app", "--bind", "/s/s=/team/inbox/my-app", "--bind", "/s/n=/team/inbox/none"); code != 0 {
-		t.Fatalf("realm new: exit %d\n%s%s", code, out, errb)
-	}
-	code, out, errb := h.in(task, "service", "list", "--realm", "c")
-	if code != 0 {
-		t.Fatalf("service list: exit %d\n%s%s", code, out, errb)
-	}
-	wantLines(t, "service list", out, `/s/v +not read +-`, `/s/s +does not answer: .*no such path.*`, `/s/n +does not answer: .*`)
 }

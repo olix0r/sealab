@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The service of the host, from the design note of service paths. Today a realm of its own serves it under one
+// A service, from the design note of service paths. Today a realm of its own serves it under one
 // flat name; a part of a path holds no dot, so that name is bsky here.
 var today = world{
 	"":              {binds: "/bsky=./svc/bsky/read/bsky"},
@@ -66,13 +66,13 @@ var own = world{
 	"bot/asker": {binds: "/in=/inbox, /mine=./me", daemons: ""},
 }
 
-// A root with servers that are no daemon: the services of the host's directory
-// and of the Linker. The root binds one name to a served name below, and two
-// paths below /model.
+// A root that binds one name to a realm that serves the names of the system, one
+// to a served name below, and a path below /model.
 var host = world{
-	"":    {outside: true, binds: "/bsky.read=./svc/bsky.read, /model/a=./svc/a"},
+	"":    {binds: "/sys=./sys, /bsky.read=./svc/bsky.read, /model/a=./svc/a"},
+	"sys": {daemons: "task"},
 	"svc": {daemons: "bsky.read, a"},
-	"r":   {binds: "/task=/sealab.task, /read=/bsky.read, /gone=/model/z, /model"},
+	"r":   {binds: "/task=/sys/task, /read=/bsky.read, /gone=/model/z, /model"},
 	"r/s": {binds: "/task"},
 }
 
@@ -161,15 +161,16 @@ var cases = []struct {
 	{"point 5: a longer bind below a stopped daemon", shutStopped, "r", "/model/x", "unavailable"},
 	{"point 5: the daemon there is removed, and the longer bind answers again", shutNow.with("o", "", "e"), "r", "/model/x", "./o/e"},
 
-	{"root: a server that is no daemon serves a name", host, "r/s", "/task/Run", "outside sealab.task/Run"},
-	{"root: the root's own call of such a name", host, "", "/sealab.task", "outside sealab.task"},
+	{"root: a realm that the root binds whole serves a name", host, "r/s", "/task/Run", "./sys/task Run"},
+	{"root: the root's own call of such a name", host, "", "/sys/task", "./sys/task"},
+	{"root: a name that such a realm does not serve", host, "", "/sys/gone", "not_found"},
 	{"root: a name that the root binds to a served name below", host, "r", "/read", "./svc/bsky.read"},
 	{"root: a path that the root binds below is a set", host, "", "/model", "not_found"},
-	{"root: a path that the root's set does not hold is served outside", host, "r", "/gone", "outside model/z"},
-	{"a part with dots is one part", host, "", "/bsky", "outside bsky"},
+	{"root: a path that the root's set does not hold", host, "r", "/gone", "unavailable"},
+	{"a part with dots is one part", host, "", "/bsky", "not_found"},
 	{"point 5: a longer bind below a server inside a set", inSet, "r", "/m/d/x", "unavailable"},
 	{"point 5: the set's server answers", inSet, "r", "/m/d/y", "./o/d y"},
-	{"point 5: a longer bind below a server that is no daemon", host.with("r", "/g=/git, /g/x=/sealab.task", ""), "r", "/g/x", "unavailable"},
+	{"point 5: a longer bind below a server of a realm that the root binds whole", host.with("r", "/g=/bsky.read, /g/x=/sys/task", ""), "r", "/g/x", "unavailable"},
 
 	{"a project: atrt reaches a service of its set", project, "atrt", "/bsky/read", "./svc/bsky/read/read"},
 	{"a project: atrt/bot reaches the one path that it takes", project, "atrt/bot", "/bsky/account", "./svc/bsky/account/simhorse"},
@@ -198,7 +199,7 @@ func TestResolve(t *testing.T) {
 			if show(got) != c.want {
 				t.Errorf("Resolve(%q, %s) = %s (%s), want %s", c.realm, c.path, show(got), got.Reason, c.want)
 			}
-			if got.Kind != Server && got.Kind != Outside && got.Reason == "" {
+			if got.Kind != Server && got.Reason == "" {
 				t.Error("the answer gives no reason")
 			}
 		})
@@ -284,8 +285,8 @@ func TestParse(t *testing.T) {
 
 // A bind of ByLeft with no right side is no bind.
 func TestABindOfByLeftWithNoRightSideIsNoBind(t *testing.T) {
-	root := &Realm{Outside: true, ByLeft: map[string]Bind{"a": {Left: path(t, "/a")}}}
-	if got := Resolve(root, nil, path(t, "/a")); show(got) != "outside a" {
+	root := &Realm{ByLeft: map[string]Bind{"a": {Left: path(t, "/a")}}}
+	if got := Resolve(root, nil, path(t, "/a")); show(got) != "not_found" {
 		t.Errorf("Resolve = %s", show(got))
 	}
 }

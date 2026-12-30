@@ -22,15 +22,10 @@ import (
 
 func TestTheServiceNeedsItsFlags(t *testing.T) {
 	for args, want := range map[*[]string]string{
-		&[]string{"--name", "git.sealab"}:                                                     "--remote",
-		&[]string{"--name", "git.sealab", "--socket", "/s", "--state", "/d"}:                  "--remote",
-		&[]string{"--name", "git.sealab", "--socket", "s", "--state", "/d", "--remote", "/r"}: "--socket needs an absolute path",
-		&[]string{"--name", "git.sealab", "--state", "/d", "--remote", "/r"}:                  "without --socket",
-		&[]string{"--name", "git.sealab", "--socket", "/s", "--state", "d", "--remote", "/r"}: "absolute --state",
+		&[]string{"--name", "git.sealab"}:                                   "--remote",
+		&[]string{"--name", "git.sealab", "--state", "/d"}:                  "--remote",
+		&[]string{"--name", "git.sealab", "--state", "d", "--remote", "/r"}: "absolute --state",
 	} {
-		if _, err := os.Stat(service.ServeDir); err == nil && want == "without --socket" {
-			continue // This is a task that serves.
-		}
 		var stderr strings.Builder
 		if code := run(*args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), want) {
 			t.Errorf("%v: exit %d, stderr %q", args, code, stderr.String())
@@ -56,20 +51,20 @@ func TestTheServiceRefusesAKeyThatOthersCanRead(t *testing.T) {
 	os.Chmod(key, 0o644)
 	os.WriteFile(filepath.Join(dir, "known_hosts"), nil, 0o600)
 	var stderr strings.Builder
-	code := run([]string{"--name", "git.sealab", "--socket", filepath.Join(dir, "s.sock"), "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key}, io.Discard, &stderr)
+	code := run([]string{"--name", "git.sealab", "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "0644") || strings.Contains(stderr.String(), "not a key") {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 	os.Chmod(key, 0o700)
 	stderr.Reset()
-	code = run([]string{"--name", "git.sealab", "--socket", filepath.Join(dir, "s.sock"), "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key}, io.Discard, &stderr)
+	code = run([]string{"--name", "git.sealab", "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "0700") {
 		t.Fatalf("a key of mode 0700: exit %d, stderr %q", code, stderr.String())
 	}
 	os.Chmod(key, 0o600)
 	os.Remove(filepath.Join(dir, "known_hosts"))
 	stderr.Reset()
-	code = run([]string{"--name", "git.sealab", "--socket", filepath.Join(dir, "s.sock"), "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key}, io.Discard, &stderr)
+	code = run([]string{"--name", "git.sealab", "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "known_hosts") {
 		t.Fatalf("without known_hosts: exit %d, stderr %q", code, stderr.String())
 	}
@@ -78,7 +73,7 @@ func TestTheServiceRefusesAKeyThatOthersCanRead(t *testing.T) {
 func TestTheServiceTakesItsBounds(t *testing.T) {
 	for _, args := range [][]string{{"--max-push", "0"}, {"--max-calls", "0"}, {"--timeout", "0s"}} {
 		var stderr strings.Builder
-		code := run(append([]string{"--name", "git.sealab", "--socket", "/s", "--state", "/d", "--remote", "/r"}, args...), io.Discard, &stderr)
+		code := run(append([]string{"--name", "git.sealab", "--state", "/d", "--remote", "/r"}, args...), io.Discard, &stderr)
 		if code != 1 || !strings.Contains(stderr.String(), args[0]+" must be above 0") {
 			t.Errorf("%v: exit %d, stderr %q", args, code, stderr.String())
 		}
@@ -111,7 +106,7 @@ func TestACallWhoseBodyStopsEndsAfterTheTimeout(t *testing.T) {
 	socket := filepath.Join(sock, "s.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- service.ServeAt(ctx, socket, "git.test", server(s.Handler(), time.Second)) }()
+	go func() { done <- service.ServeAt(ctx, socket, server(s.Handler(), time.Second), "git.test") }()
 	defer func() { cancel(); <-done }()
 
 	pr, pw := io.Pipe()
@@ -136,8 +131,8 @@ func TestACallWhoseBodyStopsEndsAfterTheTimeout(t *testing.T) {
 	}
 }
 
-// TestTheStartLineNamesTheAddress serves as a service of the host, reads the
-// line of the start, and stops the service.
+// TestTheStartLineNamesTheAddress serves on a socket of its own, reads the line
+// of the start, and stops the service.
 func TestTheStartLineNamesTheAddress(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is missing")
@@ -155,9 +150,13 @@ func TestTheStartLineNamesTheAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer os.RemoveAll(sock)
+		defer func(old func(context.Context, string, *http.Server) error) { serveNamed = old }(serveNamed)
+		serveNamed = func(ctx context.Context, name string, srv *http.Server) error {
+			return service.ServeAt(ctx, filepath.Join(sock, "s.sock"), srv, name)
+		}
 		pr, pw := io.Pipe()
 		done := make(chan int, 1)
-		args := []string{"--name", "git.sealab", "--socket", filepath.Join(sock, "s.sock"), "--state", filepath.Join(dir, "state"), "--remote", "src@box:sealab.git", "--key", key}
+		args := []string{"--name", "git.sealab", "--state", filepath.Join(dir, "state"), "--remote", "src@box:sealab.git", "--key", key}
 		if address != "" {
 			args = append(args, "--address", address)
 		}
@@ -195,7 +194,7 @@ func TestTheServiceTakesItsAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code := run([]string{"--name", "git.sealab", "--socket", filepath.Join(dir, "s.sock"), "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key, "--address", "box"}, io.Discard, &stderr)
+	code := run([]string{"--name", "git.sealab", "--state", filepath.Join(dir, "state"), "--remote", "/r", "--key", key, "--address", "box"}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "--address") || !strings.Contains(stderr.String(), "not over SSH") {
 		t.Errorf("a remote at a path: exit %d, stderr %q", code, stderr.String())
 	}

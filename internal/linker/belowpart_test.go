@@ -1,7 +1,7 @@
 package linker
 
 // The tests of the form of the first part below a name. Below the name of a
-// server it is a part of a path. Below a service of the host or of the system it
+// server it is a part of a path. Below a service of the system or of the system it
 // is an endpoint name.
 
 import (
@@ -81,7 +81,7 @@ func TestAPartThatIsNoPartOfAPathDoesNotReachAServer(t *testing.T) {
 	}
 }
 
-// A part of any form below a service of the host reaches it, as below a server of a
+// A part of any form below a service of the system reaches it, as below a server of a
 // realm: the service says what it serves. An ask names no part below a service of
 // the system. Explain says the same.
 func TestAPartOfAnyFormBelowAServiceOfTheHostReachesIt(t *testing.T) {

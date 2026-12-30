@@ -9,7 +9,7 @@ A flag stands after the noun and the verb, before or after the arguments of the 
 
 ## From an empty host to a removed realm
 
-The host runs the Runner and the Linker, and serves one service of the host, `main.anthropic` (see `docs/reference/install.md`, "Install" and `docs/reference/services.md`, "A service of the host, from start to end").
+The host runs the Runner and the Linker, and the root binds `/main.anthropic` to a daemon that serves it (see `docs/reference/install.md`, "Install").
 The ids differ each time.
 The images are those that `install.md` builds, and the root holds their words (see `install.md`, "The words of the images").
 The lists are whole, as a pipe gets them; a narrower terminal cuts them (see "What a command prints").
@@ -104,8 +104,8 @@ When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member,
 It refuses a body or an answer above 16 MiB.
 With `--json`, `list`, `describe` and `call` print the socket's answer as it came, for `jq`.
 On the host, `--realm NAME` answers for a realm that the caller made: `service list --realm` lists the realm's names, `describe --realm` shows what a name leads to, and `call --realm` finds what the name leads to in that realm at the moment of the call, and calls that as the caller.
-A path that leads to a name that a daemon or a task serves, or that is bound inward, leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
-A name that leads to a name that the root binds is called as one that leads to a service of the host.
+A path can lead to no name of the root, such as one that leads to an inward name: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
+A path that leads to a name that the root binds is called as that name.
 A call with `--realm` of `/sys/realm`, `/sys/task` or `/sys/volume` is refused: each answers about its caller.
 Call `/sys/realm`, `/sys/task` and `/sys/volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
 
@@ -190,10 +190,10 @@ What each value is depends on the build:
   `task list` reads the last lines of the log of each row, for at most 64 rows, the rows that run first, and writes on standard error how many rows it left without a line and how many reads failed.
   `task list --follow` with `--json` is a misuse.
   `task list` and `realm show` draw each daemon as a row before its tasks, and `daemon list` gives the daemons alone, with the names that each serves in the column `SERVE`.
-  On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `task ID`, `./REALM/.../NAME` from that realm, `/REALM/.../NAME` from the root, or `nothing serves it now`, and the protocol that its server states, as for any name.
+  On the host, `realm show NAME` gives a name that leads to no service of the realm `sys` a `SOURCE` of `daemon NAME`, `task ID`, `./REALM/.../NAME` from that realm, `/REALM/.../NAME` from the root, or `nothing serves it now`, and the protocol that its server states, as for any name.
   `PROTOCOL` of `realm show` and `service list`, and the line `protocol PROTOCOL` of `service describe`, give the protocol that a description states for a name that a server serves, as for any other name.
   On the host, `service list --realm` and `service describe --realm` read the description of such a name.
-  On the host, `service list --realm` shows a name that is a set as `a set`, and `service describe --realm` lists a set and reads a server below it, but `describe` and `call` refuse a service of the host below a set that the realm holds from the realm above, and say to run the command in a task of the realm.
+  On the host, `service list --realm` shows a name that is a set as `a set`, and `service describe --realm` lists a set and reads a server below it, but `describe` and `call` refuse a service of the system below a set that the realm holds from the realm above, and say to run the command in a task of the realm.
   `service call --realm` refuses it, and says to run the command in a task of the realm.
   In a task, `service list --realm` shows such a name of a realm below as `not read` with its source, and `service describe --realm` refuses it.
 - On a terminal, `service list`, `realm list`, `daemon list`, `volume list` and the tables of `realm show` cut cells so that a line fits the width, which is `COLUMNS` or else what the terminal reports.
@@ -240,7 +240,6 @@ What each value is depends on the build:
     For a realm that goes with the removal of one above it, the counts of the element are 0.
   - `service list --realm NAME` prints `{"services":[...]}`, each entry as `/sys/service/List` of that realm would give it, under the realm's own path.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
-  - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
   - `host install --json` prints `{"dry_run":...,"steps":[...]}`, with each step as the text mode prints it.
     `host uninstall --json` prints these two members and `left`, what the command leaves.
 

@@ -40,15 +40,11 @@ type Realm struct {
 	name string
 	// path is the realm's path, from which a server learns its caller.
 	path sealabservice.RealmPath
-	// t is what the realm's names reach.
+	// t serves the Linker's own services to the realm.
 	t *realmTable
-	// all says that the realm holds every name of t under its own name, as
-	// the host's socket does. Otherwise it holds the names of bound and no
-	// other, whether t has their services now or not. The names that the root
-	// binds inward are in held too.
-	all bool
-	// held is the names that the realm holds, each with its bind, which
-	// leads to the name of t that it reaches.
+	// host says that the realm is the root on the host's socket.
+	host bool
+	// held is the names that the realm holds, each with its bind.
 	// A request cannot reach a handler for a name that is absent there, so a
 	// service that is not bound and a service that does not exist take the
 	// same code path. Bind adds names to it and binds held names to new
@@ -88,23 +84,18 @@ type Realm struct {
 }
 
 // newRealmHeld makes a realm over t with the names of held, which the realm
-// shares with every realm that holds the same set. With all, the realm holds
-// every name that t has at each request, under its own name, and held must have
-// no name.
-func newRealmHeld(name string, path sealabservice.RealmPath, t *realmTable, held *heldSet, all bool, log *slog.Logger) (*Realm, error) {
+// shares with every realm that holds the same set. host says that the realm is
+// the root on the host's socket.
+func newRealmHeld(name string, path sealabservice.RealmPath, t *realmTable, held *heldSet, host bool, log *slog.Logger) (*Realm, error) {
 	if path.IsZero() {
 		return nil, fmt.Errorf("realm %s: no realm path", name)
 	}
-	h := held.load()
-	if all && len(h.bound) > 0 {
-		return nil, fmt.Errorf("realm %s: a realm that holds every name has no list", name)
-	}
-	for named, b := range h.bound {
+	for named, b := range held.load().bound {
 		if !validKey(named) || len(b.Right.Parts()) == 0 {
 			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, strings.Join(b.Right.Parts(), "/"))
 		}
 	}
-	return &Realm{name: name, path: path, t: t, all: all, held: held, log: cmp.Or(log, slog.New(slog.DiscardHandler)), describeTimeout: describeTimeout, describing: make(chan struct{}, maxDescribing), clock: systemClock{}}, nil
+	return &Realm{name: name, path: path, t: t, host: host, held: held, log: cmp.Or(log, slog.New(slog.DiscardHandler)), describeTimeout: describeTimeout, describing: make(chan struct{}, maxDescribing), clock: systemClock{}}, nil
 }
 
 // heldSet is the names, volumes and images of one realm. Bind replaces the
@@ -121,9 +112,6 @@ type heldSet struct {
 	// realm of no Linker. Neither changes.
 	up *heldSet
 	id string
-	// hostHas reports whether the host has a service of the name. The root's set
-	// has it alone.
-	hostHas func(name string) bool
 }
 
 // held is one version of a heldSet. It never changes.
@@ -190,15 +178,10 @@ func (h *heldSet) has(name string) bool {
 }
 
 // holds returns the names that the realm holds now, sorted, and the version of
-// its held set that they are from. Only a realm that holds every name of its
-// table can fail to list them.
-func (m *Realm) holds() (names []string, h *held, err error) {
+// its held set that they are from.
+func (m *Realm) holds() (names []string, h *held) {
 	h = m.held.load()
-	if m.all {
-		names, err = m.t.names()
-		return names, h, err
-	}
-	return h.names, h, nil
+	return h.names, h
 }
 
 // found is what a path of a request leads to from the realm.
@@ -218,9 +201,8 @@ type found struct {
 	// path.
 	bound int
 	// to is the server, and nil when nothing serves it now. target is the
-	// token of the server, or its name when it is a service of the host or of
-	// the system, and host the name of the host that the path reaches, for the
-	// log.
+	// token of the server, and host the name of the root that the path reaches,
+	// for the log.
 	to     *destination
 	target string
 	host   string
@@ -251,8 +233,8 @@ func (m *Realm) find(parts []string) found {
 // findNames is find for a path whose parts each have the form of a name.
 //
 // Every call resolves its path anew. Do not keep the answer in a held set: a
-// service of the host moves into a realm and back while the realms that hold
-// its name, and their tasks, stay as they are.
+// server comes and goes while the realms that hold its name, and their tasks,
+// stay as they are.
 func (m *Realm) findNames(parts []string) (f found) {
 	miss := found{kind: paths.NotFound, used: min(1, len(parts))}
 	if len(parts) == 0 {
@@ -261,13 +243,11 @@ func (m *Realm) findNames(parts []string) (f found) {
 	miss.below = parts[1:]
 	l := m.t.l
 	r := m.held.tree().route(strings.Join(parts, "/"))
-	if len(r.steps) == 0 && !m.all {
+	if len(r.steps) == 0 {
 		return miss
 	}
-	if len(r.steps) > 0 {
-		bound := len(parts) - r.kept()
-		defer func() { f.bound = bound }()
-	}
+	bound := len(parts) - r.kept()
+	defer func() { f.bound = bound }()
 	if l.hiddenBelow(r) {
 		return found{kind: paths.Unavailable, used: miss.used, below: miss.below, message: goneServer}
 	}
@@ -275,12 +255,20 @@ func (m *Realm) findNames(parts []string) (f found) {
 		out := found{kind: paths.Server, target: r.target(), message: goneServer}
 		if r.sets[len(s.Realm)].id == RootRealm {
 			out.host = strings.Join(s.Bind.Left.Parts(), "/")
-			l.noteHidden(out.target)
 		}
 		to, at := l.leadToken(out.target)
 		if to == nil {
 			out.kind, out.used, out.below = at.kind, miss.used, miss.below
 			return out
+		}
+		if to.inSystem() {
+			// The root holds sys whole, so its name of a server there has the
+			// parts below the bind too.
+			out.host = to.host
+			// A bind names a whole service of sys: see belowSystem.
+			if len(at.rest) > r.kept() && systemPath(to.host) {
+				return found{kind: paths.Unavailable, used: miss.used, below: miss.below, message: goneServer}
+			}
 		}
 		// A right side can go on below its server, so the rest can hold parts
 		// that the caller did not write. The binds that name the caller's
@@ -289,53 +277,14 @@ func (m *Realm) findNames(parts []string) (f found) {
 		out.below = at.rest
 		return out
 	}
-	if r.answer.Kind != paths.Outside {
-		if r.answer.Kind != paths.NotFound {
-			miss.kind, miss.message = paths.Unavailable, goneServer
-		}
-		return miss
-	}
-	// The binds name no more parts than the server at the root has. A set of
-	// the system's is there whatever it holds, so a path of one named part
-	// that it does not hold is not found, as in any lent set.
-	name, n := outside(r.answer.Rest)
-	switch {
-	case n == 0 && r.named <= 1:
-		return miss
-	// A right side can go on below a service of the host, and not below a
-	// service of the system: a bind names a whole one. A path below a set of
-	// the root is no path below a service, though binds name all of it.
-	case n == 0 || n < r.named && (ofSystem(name) || r.answer.InSet()):
+	if r.answer.Kind != paths.NotFound {
 		miss.kind, miss.message = paths.Unavailable, goneServer
-		return miss
 	}
-	// The binds that name the caller's parts are used whole: see the local path
-	// above.
-	out := found{kind: paths.Server, target: name, host: strings.Join(r.answer.Rest[:n], "/"), used: len(parts) - min(r.kept(), len(r.answer.Rest)-n), message: gone}
-	out.below = r.answer.Rest[n:]
-	out.to = m.t.lookup(name)
-	// The root holds what the host has, and no other name.
-	if out.to == nil && m.all && len(r.steps) == 0 {
-		return miss
-	}
-	return out
+	return miss
 }
 
 // lister returns the view of the realm's paths for one answer.
 func (m *Realm) lister() lister { return lister{m: m, l: m.t.l, h: m.held} }
-
-// holdsName reports whether the realm, which holds every name of its table, holds
-// name now.
-//
-// A maker gives name, so a token is refused here: it is the Linker's own word,
-// and the root would hold it as it holds any name of its table.
-func (m *Realm) holdsName(name string) bool {
-	if isToken(name) {
-		return false
-	}
-	target, held := m.target(name)
-	return held && (isToken(target) || m.t.lookup(target) != nil)
-}
 
 // ServeHTTP answers a request on the realm's socket, which is an ask of
 // connect/v1 or gets a refusal.
@@ -444,7 +393,7 @@ func (m *Realm) serveCall(w http.ResponseWriter, r *http.Request, asked []string
 	case r.Method != http.MethodGet && r.Method != http.MethodPost:
 		// This refuses CONNECT in both its forms and OPTIONS *.
 		sealabservice.WriteError(rec, sealabservice.Errorf(sealabservice.InvalidArgument, "the method is not GET or POST"))
-	case f.kind == paths.NotFound || f.kind == paths.Server && !systemName(f.target):
+	case f.kind == paths.NotFound || f.kind == paths.Server && !f.to.system:
 		sealabservice.WriteError(rec, sealabservice.Errorf(sealabservice.NotFound, "the realm holds the service no more"))
 	case f.kind != paths.Server:
 		sealabservice.WriteError(rec, sealabservice.Errorf(sealabservice.Unavailable, "%s", f.message))
@@ -453,7 +402,7 @@ func (m *Realm) serveCall(w http.ResponseWriter, r *http.Request, asked []string
 	case endpoint == "":
 		sealabservice.WriteError(rec, sealabservice.Errorf(sealabservice.NotFound, "not found"))
 	default:
-		m.t.own.ServeHTTP(rec, m.ownCall(r, f.target, endpoint))
+		m.t.own.ServeHTTP(rec, m.ownCall(r, f.host, endpoint))
 	}
 	finished = true
 }
@@ -564,8 +513,7 @@ func (m *Realm) notFound(path string) string {
 
 // serveRead answers the host's Describe of the path of parts of the realm: the
 // entries of a set, or what a server answers at the path. A path that leads to
-// a service of the host has no answer: the host reads a service of the host by
-// its own name. Below a server, the host reads only what a set of the server
+// a service of sys has no answer: the host reads that by its own name. Below a server, the host reads only what a set of the server
 // holds: each other path there is an endpoint, which the host does not call.
 func (m *Realm) serveRead(w http.ResponseWriter, r *http.Request, parts []string) {
 	f := m.find(parts)
@@ -573,7 +521,7 @@ func (m *Realm) serveRead(w http.ResponseWriter, r *http.Request, parts []string
 		return
 	}
 	switch {
-	case f.kind == paths.NotFound || f.kind == paths.Server && (!isToken(f.target) || len(f.below) > 0 && !validKey(f.below[0])):
+	case f.kind == paths.NotFound || f.kind == paths.Server && (f.to.inSystem() || len(f.below) > 0 && !validKey(f.below[0])):
 		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.NotFound, "not found"))
 	case f.kind != paths.Server || f.to == nil:
 		sealabservice.WriteError(w, sealabservice.Errorf(sealabservice.Unavailable, "%s", f.message))

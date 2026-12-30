@@ -64,7 +64,7 @@ const (
 )
 
 // serviceRealm is the answer of Show for the realm team: a name that leads to
-// a service of the host, and a name that the daemon web serves.
+// a name of the root, and a name that the daemon web serves.
 func serviceRealm(id string) (int, string) {
 	return 200, `{"id":"` + id + `","name":"team","services":[
 	 {"name":"bsky.read","protocol":"bsky/v1","to":"bsky.read"},
@@ -225,7 +225,7 @@ func TestEnterOAndDOpenTheTraceTheCallerAndTheDaemon(t *testing.T) {
 	if got := s.Calls(); !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
 	}
-	// This name leads to a service of the host: no daemon serves it.
+	// This name leads to a name of the root: no daemon serves it.
 	rune_(sim, 'd')
 	wait(t, sim, "no daemon and no task of this realm serves bsky.read")
 	if n := len(s.Calls()); n != 3 {
@@ -307,9 +307,9 @@ func TestEnterOnAServiceOfARealmOpensTheViewOfTheService(t *testing.T) {
 	wait(t, sim, "reaches   3")
 }
 
-// With no realm, the view of a service of the host is the view at the path
+// With no realm, the view of a name of the root is the view at the path
 // "/": the calls from every realm.
-func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
+func TestTheViewOfANameOfTheRootReadsThePathSlash(t *testing.T) {
 	h := serviceHost()
 	h.describe = map[string]string{h.read: `{"service":"` + h.read + `","endpoints":[{"name":"Trace"},{"name":"Follow"}]}`}
 	h.byPath = map[string][]string{"/": {
@@ -408,9 +408,9 @@ func TestReadServiceGivesAFailedCallThatAServerStates(t *testing.T) {
 	}
 }
 
-// The rows of a service of the host hold the calls that servers state, with
+// The rows of a name of the root hold the calls that servers state, with
 // the status and the bytes that each states.
-func TestReadServiceOfTheHostGivesTheCallsThatServersState(t *testing.T) {
+func TestReadNameOfTheRootGivesTheCallsThatServersState(t *testing.T) {
 	h := serviceHost()
 	stated := served(leadPath, sid(20), 30000)
 	stated.Status, stated.BytesUp, stated.BytesDown = 200, ptr(0), ptr(7)

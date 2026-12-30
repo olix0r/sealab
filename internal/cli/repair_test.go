@@ -177,7 +177,7 @@ func TestServiceWithRealmOnTheHostReadsASet(t *testing.T) {
 	wantLines(t, "describe below a set", h.must(t, "service", "describe", "--realm", "d", "/set/inbox"), `.*A server of the tests\.`)
 	wantLines(t, "describe an endpoint below a set", h.must(t, "service", "describe", "--realm", "d", "/set/inbox/Say"), `.*Says it\.`)
 	code, out, errb := h.sealab("service", "call", "--realm", "d", "/set/inbox/Say", "{}")
-	if code == 0 || !strings.Contains(errb, "leads to no service of the host") {
+	if code == 0 || !strings.Contains(errb, "leads to no name of yours") {
 		t.Errorf("service call: exit %d, %q%q", code, out, errb)
 	}
 	code, out, errb = h.sealab("service", "describe", "--realm", "d", "/none")

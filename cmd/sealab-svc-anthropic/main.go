@@ -1,6 +1,5 @@
 // Command sealab-svc-anthropic runs the inference service for the
-// provider Anthropic, as a service of the host or as a task that serves: it serves one
-// name on one unix socket,
+// provider Anthropic, as a daemon of a realm: it serves one name,
 // and passes each call to the Messages API with the credential of one key
 // file. docs/reference/inference.md, "The inference service", says what it does.
 package main

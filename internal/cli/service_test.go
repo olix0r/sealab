@@ -204,13 +204,13 @@ func TestANameHeldFromAboveTheBaseIsNotRead(t *testing.T) {
 	} {
 		code, out, errb := h.in(b, args...)
 		if code != 2 {
-			t.Errorf("sealab %s: exit %d, stdout %q, stderr %q; want the refusal of a name that leads to no service of the host", quoteArgs(args), code, out, errb)
+			t.Errorf("sealab %s: exit %d, stdout %q, stderr %q; want the refusal of a name of no server", quoteArgs(args), code, out, errb)
 		}
 	}
 }
 
 // When the name goes from the realm between the two reads of Show,
-// service call --realm refuses it and calls no service of the host.
+// service call --realm refuses it and calls no server.
 func TestServiceCallRefusesANameGoneBetweenTheReads(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "foo", "x.example/foo/v1")

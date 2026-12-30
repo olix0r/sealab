@@ -281,7 +281,7 @@ func TestAMixedBindShowsAWaitingReaderOneSet(t *testing.T) {
 	var armed, held atomic.Int32
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		inner := answering(slow)
-		c.Services.(*fakeHost).put(slow, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.system.(*fakeHost).put(slow, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet && r.URL.EscapedPath() == "/"+slow && armed.Load() == 1 && held.Add(1) <= 2 {
 				entered <- struct{}{}
 				<-release

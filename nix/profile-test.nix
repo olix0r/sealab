@@ -1,7 +1,7 @@
 # A test that boots one machine of NixOS with no module of sealab: the
 # configuration turns podman on and states a user, and the user installs sealab
-# with a profile. No program of the host is at `/usr/bin`, and the units that
-# the commands write and print name those of the system's profile.
+# with a profile. No program of the host is at `/usr/bin`; the units that
+# the command writes name those of the system's profile.
 #
 # `nix build .#checks.x86_64-linux.profile` runs it, and needs KVM.
 { self, pkgs }:
@@ -47,7 +47,7 @@ pkgs.testers.runNixOSTest {
         )
 
     host.wait_for_unit("multi-user.target")
-    units = "sealab-runner sealab-linker sealab-svc-sealab.telemetry.write"
+    units = "sealab-runner sealab-linker sealab-telemetry"
     quadlet = "/home/alice/.config/containers/systemd"
 
     with subtest("a profile installs sealab"):
@@ -60,15 +60,6 @@ pkgs.testers.runNixOSTest {
     with subtest("a task runs"):
         host.succeed(user("sealab realm new first --bind /sys/service --image sealab"))
         host.succeed(user("sealab task run --realm first sealab -- service list"))
-
-    # The two directories are those that the ExecStartPre= programs make. The
-    # image is no service's, so the unit does not stay up.
-    with subtest("a unit of sealab host unit starts its programs"):
-        probe = f"{quadlet}/sealab-svc-probe.container"
-        host.succeed(user(f"sealab host unit probe --image localhost/sealab:installed --state > {probe}"))
-        host.succeed(user("systemctl --user daemon-reload && systemctl --user --no-block start sealab-svc-probe"))
-        host.wait_until_succeeds("test -d /run/user/1000/sealab/services/probe && test -d /home/alice/.local/state/sealab/services/probe", timeout=60)
-        host.succeed(user(f"systemctl --user stop sealab-svc-probe && rm {probe} && systemctl --user daemon-reload"))
 
     with subtest("a second install restarts nothing"):
         ids = user(f"systemctl --user show --property=InvocationID --value {units}")

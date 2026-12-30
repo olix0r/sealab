@@ -1,6 +1,6 @@
 # The image of the inference service for the provider OpenAI: the one
 # static binary sealab-svc-openai, and the certificate authorities. Its entry point is
-# the binary, so the unit's command is the binary's flags (docs/reference/inference.md, "The
+# the binary, so a daemon's command is the binary's flags (docs/reference/inference.md, "The
 # inference service").
 #
 # Build from the repository root, with the static binary in bin:
@@ -11,15 +11,12 @@
 # The certificate authorities are the building host's, at the path where Go reads
 # them. A daemon of a realm uses them as they were at the build. On a host whose
 # Runner has the flag --sealab-image and gives a bundle, it also uses the host's
-# bundle, which the proxy names in SSL_CERT_FILE. The unit that sealab host unit
-# prints with --network mounts the host's bundle over them, which follows the
-# host's updates.
+# bundle, which the proxy names in SSL_CERT_FILE.
 #
 # The image names no user, so the service runs as root of the container. In
 # rootless podman that root is the host user, which owns the key file, of
-# mode 0600, and the socket's directory, of mode 0700. Another user of the
-# container is a sub-uid of the host, which can read neither. The unit drops
-# every capability and forbids new privileges.
+# mode 0600. Another user of the container is a sub-uid of the host, which
+# cannot read it.
 FROM scratch
 COPY --chmod=0644 ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY sealab-svc-openai /sealab-svc-openai

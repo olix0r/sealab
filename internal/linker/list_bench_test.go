@@ -35,7 +35,7 @@ func benchmarkList(b *testing.B, above []string) {
 	if err := writeRootRecord(state, rootRecord); err != nil {
 		b.Fatal(err)
 	}
-	l, err := New(Config{Services: testTable(), Read: outputStandIn(), Runner: newFakeRunner(), RealmDir: temp(), SocketDir: temp(), StateDir: state, noWatch: true})
+	l, err := New(Config{system: testTable(), Read: outputStandIn(), Runner: newFakeRunner(), RealmDir: temp(), SocketDir: temp(), StateDir: state, noWatch: true})
 	if err != nil {
 		b.Fatal(err)
 	}

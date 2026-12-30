@@ -1,6 +1,5 @@
 // Command sealab-svc-jev runs the inference service for TypeSafe's Jev, as a
-// service of the host or as a task that serves: it serves one name on
-// one unix socket, and passes each call to the SystemOne API with the key in one key file.
+// daemon of a realm: it serves one name, and passes each call to the SystemOne API with the key in one key file.
 // docs/reference/inference.md, "The Jev service", says what it does.
 package main
 

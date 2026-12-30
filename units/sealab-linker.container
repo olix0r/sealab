@@ -7,7 +7,7 @@ Image=localhost/sealab:dev
 # program sends READY=1 to NOTIFY_SOCKET.
 Notify=true
 Network=none
-Exec=linker --socket %t/sealab/linker/linker.sock --realms %t/sealab/realms --state %S/sealab/state --services %t/sealab/services --runner %t/sealab/runner/runner.sock
+Exec=linker --socket %t/sealab/linker/linker.sock --realms %t/sealab/realms --state %S/sealab/state --telemetry %t/sealab/telemetry/telemetry.sock --runner %t/sealab/runner/runner.sock
 Volume=%t/sealab/runner:%t/sealab/runner
 Volume=%t/sealab/linker:%t/sealab/linker
 Volume=%t/sealab/realms:%t/sealab/realms
@@ -15,16 +15,14 @@ Volume=%t/sealab/realms:%t/sealab/realms
 # state directory, on a disk, so that a realm comes back after a reboot of the
 # host. No task mounts it.
 Volume=%S/sealab/state:%S/sealab/state
-# The directory of the host's services. Each service serves on the socket
-# <name>/service.sock in it, and the Linker finds it there when it needs it.
-# No task mounts it.
-Volume=%t/sealab/services:%t/sealab/services
+# The directory of the socket of the telemetry service. No task mounts it.
+Volume=%t/sealab/telemetry:%t/sealab/telemetry
 
 [Service]
 ExecStartPre=/usr/bin/mkdir -p %t/sealab/runner %t/sealab/linker
 ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/realms
 ExecStartPre=/usr/bin/mkdir -p -m 0700 %S/sealab/state
-ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/services
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/telemetry
 Restart=on-failure
 
 [Install]

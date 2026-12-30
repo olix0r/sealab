@@ -109,7 +109,7 @@ This does not hold for a volume of a directory of the host.
 
 ## A volume of a directory of the host
 
-A service of the host reads its key, its state or its models from directories of the host.
+A server can read its key, its state or its models from a directory of the host.
 The operator offers such a directory as a volume, and a realm takes it as any volume that the host offers, whole or a part, read-write or read-only:
 
 ```
@@ -205,8 +205,8 @@ An operator who removes a volume with `podman volume rm` removes it under a runn
 
 ## A volume that the operator declares
 
-The operator declares a volume as a named volume of podman, in a unit of systemd: a Quadlet `.volume` file in `~/.config/containers/systemd/`, as a service of the host is a `.container` file.
-sealab offers only a volume whose label `sealab.volume` gives it a name, and offers it under that name, which follows the rule of a service's name (see `docs/reference/services.md`, "The host's services").
+The operator declares a volume as a named volume of podman, in a unit of systemd: a Quadlet `.volume` file in `~/.config/containers/systemd/`.
+sealab offers only a volume whose label `sealab.volume` gives it a name, and offers it under that name, which follows the rule of "A volume of the root".
 The operator writes the file by hand; `units/sealab-vol-main-src.volume` and `units/sealab-vol-main-gocache.volume` are examples:
 
 ```

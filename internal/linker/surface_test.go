@@ -128,7 +128,7 @@ func TestBindAddsANameThatARunningTaskReachesAtItsNextCall(t *testing.T) {
 	}
 	// A Bind of a name to another source waits for the tasks, and a Bind of
 	// the same name to the same source changes nothing.
-	l.host.(*fakeHost).put("test.B", answering("test.B"))
+	hostIn(l).put("test.B", answering("test.B"))
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":{"/anthropic":"/test.B"}}`), 400, "invalid_argument")
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"/anthropic":"/`+serviceA+`"}}`)
 }

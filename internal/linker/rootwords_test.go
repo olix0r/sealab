@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -473,10 +473,13 @@ func TestAStartDoesNotRunTheOldSourceOfAWordThatChanged(t *testing.T) {
 	root := rootCaller(l)
 	giveRoot(t, root, `"images":{"img":"localhost/img"}`)
 	callOK(t, root, realmSvc+"/New", `{"name":"a","images":{"i":"img"}}`)
-	var once sync.Once
+	// The Bind reads the clock too, while the hook waits for its answer.
+	var began atomic.Bool
 	var bind answer
 	c.hook = func() {
-		once.Do(func() { bind = mustCall(t, root, "POST", realmSvc+"/Bind", `{"images":{"img":"localhost/new"}}`) })
+		if began.CompareAndSwap(false, true) {
+			bind = mustCall(t, root, "POST", realmSvc+"/Bind", `{"images":{"img":"localhost/new"}}`)
+		}
 	}
 	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"a","image":"i"}`)
 	if bind.status != http.StatusOK {

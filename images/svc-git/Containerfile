@@ -1,5 +1,5 @@
 # The image of the git service: the static binary sealab-svc-git, git, and
-# the client of SSH. Its entry point is the binary, so the unit's command is
+# the client of SSH. Its entry point is the binary, so a daemon's command is
 # the binary's flags (docs/reference/git.md, "The git service").
 #
 # Build from the repository root, with the static binary in bin:
@@ -11,9 +11,7 @@
 #
 # The image names no user, so the service runs as root of the container. In
 # rootless podman that root is the host user, which owns the service's
-# directory on the disk, the key of SSH, of mode 0600, and the socket's
-# directory, of mode 0700. The unit drops every capability and forbids new
-# privileges.
+# directory on the disk and the key of SSH, of mode 0600.
 
 # Debian 13, slim, by the digest of its index, as `images/base/Containerfile`.
 ARG BASE=docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979

@@ -8,15 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
 // rebindHost is a real Linker over a real Runner, as in
-// TestATaskLivesOnceThroughTheLinkerOverTheRunner, with two stand-ins of
-// services of the host. Each test of a change of a realm calls
+// TestATaskLivesOnceThroughTheLinkerOverTheRunner, with the two
+// stand-ins of newStandIns. Each test of a change of a realm calls
 // sealab.realm/Bind on the root's socket.
 type rebindHost struct {
 	root         *client
@@ -37,14 +36,10 @@ func newRebindHost(t *testing.T) *rebindHost {
 		}
 	})
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	services := shortDir(t)
-	h := &rebindHost{held: newStandIn(t, services, heldService), unheld: newStandIn(t, services, unheldService)}
-	dir, err := host.OpenDir(services)
-	if err != nil {
-		t.Fatal(err)
-	}
+	held, unheld, standIns := newStandIns(t)
+	h := &rebindHost{held: held, unheld: unheld}
 	l, err := linker.New(linker.Config{
-		Services:  linker.HostDir(dir, log),
+		Telemetry: standIns,
 		Read:      linker.Upstream(runnerSocket),
 		Runner:    linker.NewRunnerClient(runnerSocket, log),
 		RealmDir:  realms,

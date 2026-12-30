@@ -21,7 +21,7 @@ bin/sealab task wait --realm team-work probe
 bin/sealab realm remove team-work
 ```
 
-`bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds, and `/main.anthropic` leads to the inference service that `docs/reference/services.md`, "The host's services", adds.
+`bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds, and `/main.anthropic` leads to the inference service that `docs/reference/inference.md`, "Install a service", adds.
 "The words of the images" of `install.md` gives the root the words `agent` and `base`.
 The examples of "A task's end" use the realm `daftpunk` of `docs/reference/realms.md`, "A realm's services".
 

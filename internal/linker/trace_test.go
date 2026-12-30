@@ -86,7 +86,7 @@ func TestACallCarriesTheClientsTraceAndItsLineSaysIt(t *testing.T) {
 		"service":        sysTaskName,
 		"endpoint":       "List",
 		"status":         float64(http.StatusOK),
-		"host_service":   TaskService,
+		"host_service":   TaskPath,
 	} {
 		if line[name] != want {
 			t.Errorf("the line has %s %v, want %v: %v", name, line[name], want, line)
@@ -95,9 +95,9 @@ func TestACallCarriesTheClientsTraceAndItsLineSaysIt(t *testing.T) {
 	if d, ok := line["duration"].(float64); !ok || d <= 0 {
 		t.Errorf("the line has the duration %v, want a time above 0: %v", line["duration"], line)
 	}
-	// demo/demo.sh reads the status and the service of the host as one
+	// demo/demo.sh reads the status and the service of the system as one
 	// run of the line, so nothing stands between the two.
-	if run := `"status":200,"host_service":"` + TaskService + `"`; !strings.Contains(log.String(), run) {
+	if run := `"status":200,"host_service":"` + TaskPath + `"`; !strings.Contains(log.String(), run) {
 		t.Errorf("the line is %s, want the run %s", log.String(), run)
 	}
 }

@@ -27,13 +27,13 @@
 # which never reaches the provider.
 #
 # The demo makes only things that carry the name demo: the realm demo, with
-# everything in it and below it; the units sealab-svc-demo.main and
-# sealab-svc-demo.team, with their files in the user's Quadlet directory;
-# their directories below the host's services; and, with the stand-in, their
-# secrets. It refuses to start when one of them exists. A trap removes each
-# by its exact name, also after an interrupt. It restarts sealab-linker in
-# act 10, reloads systemd where it installs a unit, and changes nothing else
-# of the installed system.
+# everything in it and below it; the realms demo-main and demo-team, each with
+# one daemon; the names /demo-main and /demo-team, the image word demo-svc and
+# the tether /demo/provider of the root; the volumes demo.main and demo.team;
+# and, with the stand-in, their secrets. It refuses to start when one of them
+# exists. A trap removes each by its exact name, also after an interrupt. It
+# restarts sealab-linker in act 10, and changes nothing else of the installed
+# system.
 #
 # The script never prints a key and never puts a key into an argument or a
 # variable. To search for a key, it gives the key file to grep and prints a
@@ -55,25 +55,26 @@ PLACEHOLDER=sealab-placeholder-not-a-key
 RT=/run/user/$(id -u)
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}
 CG=/sys/fs/cgroup
-SERVICES=$RT/sealab/services
 REALMS=$RT/sealab/realms
 LSTATE=${XDG_STATE_HOME:-$HOME/.local/state}/sealab/state
 OUTDIR=${XDG_STATE_HOME:-$HOME/.local/state}/sealab/output
-UNITS=$CONF/containers/systemd
 SECRETS=$HOME/.config/sealab/secrets
 STANDIN_PORT=${STANDIN_PORT:-18090}
-STANDIN_ADDR=${STANDIN_ADDR:-$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
-UPSTREAM=http://host.containers.internal:$STANDIN_PORT
-# A path that a unit names takes only these characters: systemd splits a
-# value at white space and expands % and $.
-SAFE='A-Za-z0-9._/@+-'
+# The stand-in listens on the host's loopback. A task reaches it only through
+# a tether, under the name host.sealab.internal.
+STANDIN_ADDR=127.0.0.1
+UPSTREAM=http://host.sealab.internal:$STANDIN_PORT
+# A directory of a volume takes only these characters.
+SAFE='A-Za-z0-9._/-'
 
-# The demo's names. CTR_ is the container and the Quadlet file, UNIT_ the
-# unit of systemd.
+# The demo's names. SVC_ is a name of the root, and the realm of the daemon
+# that serves it: the daemon is main or team. VOL_ is the volume of its key,
+# and the secret that the stand-in's way makes.
 R=demo
-SVC_main=demo.main SVC_team=demo.team
-CTR_main=sealab-svc-demo.main CTR_team=sealab-svc-demo.team
-UNIT_main=$CTR_main.service UNIT_team=$CTR_team.service
+SVC_main=demo-main SVC_team=demo-team
+VOL_main=demo.main VOL_team=demo.team
+SVC_IMAGE=demo-svc
+TETHER=/demo/provider
 # The agent's task of a model call. Every model call of the demo goes through
 # the proxy of the image of the agents: a call by hand sends no header anthropic-version, and
 # the provider refuses it. The stand-in's script demo/provider/ping.json plays
@@ -107,8 +108,10 @@ STANDIN_PID=''
 MADE_REALM=no
 MADE_SECRETS=no
 MADE_SECRET_main=no MADE_SECRET_team=no
-MADE_UNIT_main=no MADE_UNIT_team=no
-STARTED_main=no STARTED_team=no
+MADE_WORDS=no
+MADE_VOL_main=no MADE_VOL_team=no
+MADE_SVC_main=no MADE_SVC_team=no
+MADE_NAME_main=no MADE_NAME_team=no
 
 # ---- output ------------------------------------------------------------------
 
@@ -206,14 +209,13 @@ pong() {
   PONG_ID=$(task_id "$R" "$2")
 }
 # pong_call   the Linker's line of a connection of the task PONG_ID, with
-# status 101, that the service of the host SVC_team took.
+# status 101, that the server of the root's name SVC_team took.
 pong_call() { jhas "$PONG_J" sealab-linker 'msg=connection' "realm=$PONG_ID " "service=model/anthropic status=101 " "host_service=$SVC_team"; }
 # pong_keys   the key and the check of each call of ping.json since PONG_R.
 pong_keys() { rec_since "$PONG_R" | jq -r 'select(.script == "ping.json") | "\(.auth.key) \(.auth.passed)"' | sort -u; }
 
 # ---- systemd, the kernel, the journal and the stand-in's record -------------------
 
-loaded() { systemctl --user show -p LoadState --value "$1" 2>/dev/null; }
 invocation() { systemctl --user show -p InvocationID --value "$1" 2>/dev/null; }
 slice_of() { echo "sealab-realm-$1.slice"; }
 cgroup_of() { systemctl --user show -p ControlGroup --value "$1"; }
@@ -231,13 +233,13 @@ rec_lines() { if [ -f "$T/record.jsonl" ]; then wc -l < "$T/record.jsonl" | tr -
 rec_since() { tail -n "+$(($1 + 1))" "$T/record.jsonl" 2>/dev/null; }
 standin_up() { [ "$(curl -s -o /dev/null -w '%{http_code}' "http://$STANDIN_ADDR:$STANDIN_PORT/")" = 404 ]; }
 
-# The state of the host, to compare at the end. The services, the secrets and
-# the Quadlet files show names, types and modes, and never a key.
-services_state() { find "$SERVICES" -printf '%P %y %m\n' 2>/dev/null | sort; }
-units_state() { find "$UNITS" -maxdepth 1 -type f -exec sha256sum {} + 2>/dev/null | sort; }
+# The state of the host, to compare at the end. The root shows its names, words
+# and tethers, and the secrets show names, types and modes, and never a key.
+root_state() { "$S" realm show --json 2>/dev/null | jq -cS '{services: [.services[]?.name], images, tethers}'; }
 secrets_state() { find "$SECRETS" -printf '%P %y %m\n' 2>/dev/null | sort; }
-our_units() { systemctl --user list-units --all --plain --no-legend 'sealab-svc-demo.*' 2>/dev/null; }
 our_realm() { "$S" realm show "$R" >/dev/null 2>&1; }
+# daemon_task NAME   the id of the task of the daemon NAME, main or team.
+daemon_task() { "$S" daemon show "$1" --realm "demo-$1" --json 2>/dev/null | jq -r '.task // empty'; }
 
 # ---- the keys ------------------------------------------------------------------
 # keycount KEYFILE COMMAND...   prints "N of M": the lines of the command's
@@ -326,18 +328,24 @@ nokey_streams() {
 
 # ---- the trap: remove what this run made, by exact name --------------------------
 
-remove_ours() {
-  [ "$MADE_REALM" = yes ] || return 0
+remove_realm() {
   ro_n=0
-  while our_realm; do
-    ro_out=$("$S" realm remove "$R" 2>&1) && return 0
+  while "$S" realm show "$1" >/dev/null 2>&1; do
+    ro_out=$("$S" realm remove "$1" 2>&1)
     ro_n=$((ro_n + 1))
     if [ "$ro_n" -ge 40 ]; then
-      echo "demo.sh: the realm $R stays: $ro_out. Remove it with: sealab realm remove $R" >&2
+      echo "demo.sh: the realm $1 stays: $ro_out. Remove it with: sealab realm remove $1" >&2
       RESTORE_FAILED=yes; return 1
     fi
     sleep 0.5
   done
+}
+remove_ours() { [ "$MADE_REALM" != yes ] || remove_realm "$R"; }
+# undo COMMAND...   runs a step of the removal, and says when it fails.
+undo() {
+  "$@" >/dev/null 2>&1 && return 0
+  echo "demo.sh: this failed, run it: $*" >&2
+  RESTORE_FAILED=yes
 }
 restore_host() {
   if [ "$RESTORED" = yes ]; then [ -n "$T" ] && rm -rf "$T"; return 0; fi
@@ -349,27 +357,18 @@ restore_host() {
   for rh_p in $BGS; do wait "$rh_p" 2>/dev/null; done
   BGS=''
   if [ -n "$STANDIN_PID" ]; then kill "$STANDIN_PID" 2>/dev/null; wait "$STANDIN_PID" 2>/dev/null; STANDIN_PID=''; fi
-  rh_reload=no
   for rh_i in main team; do
-    eval "rh_st=\$STARTED_$rh_i rh_mu=\$MADE_UNIT_$rh_i rh_u=\$UNIT_$rh_i rh_c=\$CTR_$rh_i rh_s=\$SVC_$rh_i"
-    if [ "$rh_st" = yes ] && [ "$(loaded "$rh_u")" != not-found ] && ! systemctl --user stop "$rh_u" 2>/dev/null; then
-      echo "demo.sh: systemctl --user stop $rh_u failed: stop it, and remove $UNITS/$rh_c.container." >&2
-      RESTORE_FAILED=yes
-    fi
-    if [ "$rh_mu" = yes ]; then rm -f "$UNITS/$rh_c.container"; rh_reload=yes; fi
-    # The unit made the directory, and the preflight saw none: it is this run's.
-    if [ "$rh_st" = yes ] && [ -d "$SERVICES/$rh_s" ] && [ ! -L "$SERVICES/$rh_s" ]; then
-      rm -f "$SERVICES/$rh_s/service.sock"
-      rmdir "$SERVICES/$rh_s" 2>/dev/null || { echo "demo.sh: $SERVICES/$rh_s holds a file that the demo did not make, and stays." >&2; RESTORE_FAILED=yes; }
-    fi
+    eval "rh_n=\$MADE_NAME_$rh_i rh_r=\$MADE_SVC_$rh_i rh_v=\$MADE_VOL_$rh_i rh_s=\$SVC_$rh_i rh_vn=\$VOL_$rh_i"
+    [ "$rh_n" = yes ] && undo "$S" realm unbind --bind "/$rh_s"
+    [ "$rh_r" = yes ] && remove_realm "$rh_s"
+    [ "$rh_v" = yes ] && undo "$S" volume remove "$rh_vn"
   done
-  if [ "$rh_reload" = yes ]; then
-    systemctl --user daemon-reload || { echo "demo.sh: systemctl --user daemon-reload failed: run it." >&2; RESTORE_FAILED=yes; }
-    systemctl --user reset-failed "$UNIT_main" 2>/dev/null
-    systemctl --user reset-failed "$UNIT_team" 2>/dev/null
+  if [ "$MADE_WORDS" = yes ]; then
+    undo "$S" realm unbind --image "$SVC_IMAGE"
+    undo "$S" realm unbind --tether "$TETHER"
   fi
   for rh_i in main team; do
-    eval "rh_m=\$MADE_SECRET_$rh_i rh_s=\$SVC_$rh_i"
+    eval "rh_m=\$MADE_SECRET_$rh_i rh_s=\$VOL_$rh_i"
     if [ "$rh_m" = yes ]; then
       rm -f "$SECRETS/$rh_s/key"
       rmdir "$SECRETS/$rh_s" 2>/dev/null || { echo "demo.sh: $SECRETS/$rh_s holds a file that the demo did not make, and stays." >&2; RESTORE_FAILED=yes; }
@@ -387,7 +386,7 @@ trap 'exit 129' HUP
 
 # ---- preflight: it changes nothing ------------------------------------------------
 
-for tool in jq curl podman systemctl journalctl timeout sha256sum; do
+for tool in jq curl podman systemctl journalctl timeout; do
   command -v "$tool" >/dev/null 2>&1 || { echo "demo.sh needs $tool on the PATH." >&2; exit 2; }
 done
 command -v "$S" >/dev/null 2>&1 || [ -x "$S" ] || { echo "demo.sh cannot find '$S'. Build it (CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab), or set SEALAB." >&2; exit 2; }
@@ -403,10 +402,10 @@ for word in "base=$BASE" "agent=$AGENT"; do
 done
 [ "${XDG_RUNTIME_DIR:-$RT}" = "$RT" ] || { echo "demo.sh needs XDG_RUNTIME_DIR to be $RT, where the installed units keep their sockets." >&2; exit 2; }
 case $SECRETS in
-  /*[!$SAFE]*|[!/]*) echo "HOME must be an absolute path of letters, digits and . _ / @ + -: a unit names the secrets below it." >&2; exit 2 ;;
+  /*[!$SAFE]*|[!/]*) echo "HOME must be an absolute path of letters, digits and . _ / -: a volume is made of a secret below it." >&2; exit 2 ;;
 esac
 if [ -n "$KEY_FILE" ]; then
-  # The way of a real key: both services name the secret of KEY_FILE, and
+  # The way of a real key: both daemons name the secret of KEY_FILE, and
   # call the provider. The script neither reads nor copies the key.
   WAY=key
   KIND=${KEY_KIND:-auto}
@@ -416,11 +415,11 @@ if [ -n "$KEY_FILE" ]; then
   esac
   case $KEY_FILE in
     "$SECRETS"/*/key) ;;
-    *) echo "KEY_FILE must be the file key of a secret, $SECRETS/<name>/key: a unit names the secret's directory, and the program reads the file key in it." >&2; exit 2 ;;
+    *) echo "KEY_FILE must be the file key of a secret, $SECRETS/<name>/key: a volume is made of the secret's directory, and the program reads the file key in it." >&2; exit 2 ;;
   esac
   KEYDIR=${KEY_FILE%/key}
   case ${KEYDIR#"$SECRETS"/} in
-    ''|*[!A-Za-z0-9_.]*|.*|*.|*..*) echo "KEY_FILE names a secret whose name is not the name of a service: parts of letters, digits and underscores, joined by dots." >&2; exit 2 ;;
+    ''|*[!A-Za-z0-9_.-]*|.|..) echo "KEY_FILE names a secret whose name holds other characters than letters, digits and . _ -." >&2; exit 2 ;;
     demo.main|demo.team) echo "KEY_FILE is in the secret ${KEYDIR#"$SECRETS"/}, which the demo makes with the stand-in. Place the key in a secret of another name." >&2; exit 2 ;;
   esac
   if [ -L "$KEY_FILE" ] || [ ! -f "$KEY_FILE" ]; then echo "KEY_FILE is not a regular file: the program refuses a link and anything that is not a file." >&2; exit 2; fi
@@ -431,7 +430,6 @@ if [ -n "$KEY_FILE" ]; then
 else
   WAY=standin
   [ -n "$KEY_KIND" ] && { echo "KEY_KIND needs KEY_FILE." >&2; exit 2; }
-  [ -n "$STANDIN_ADDR" ] || { echo "demo.sh cannot find the host's address. Set STANDIN_ADDR." >&2; exit 2; }
   command -v go >/dev/null 2>&1 || [ -x "$PROVIDER" ] || { echo "demo.sh needs go, or PROVIDER naming a built stand-in." >&2; exit 2; }
   standin_up && { echo "demo.sh: something answers on $STANDIN_ADDR:$STANDIN_PORT already. Set STANDIN_PORT." >&2; exit 2; }
   LIMIT=180
@@ -439,35 +437,28 @@ fi
 # A check that a real model can fail says so.
 MARK=''
 [ "$WAY" = key ] && MARK=' [depends on the model]'
-[ -d "$SERVICES" ] && [ ! -L "$SERVICES" ] || { echo "demo.sh: $SERVICES is not a directory: install the Linker's unit (docs/reference/install.md, \"Install\")." >&2; exit 2; }
-[ -d "$UNITS" ] && [ ! -L "$UNITS" ] || { echo "demo.sh: $UNITS, the user's Quadlet directory, is not a directory." >&2; exit 2; }
+ROOT=$("$S" realm show --json 2>/dev/null) || { echo "demo.sh: sealab realm show does not answer." >&2; exit 2; }
+printf '%s' "$ROOT" | jq -e --arg w "$SVC_IMAGE" 'any(.images[]?; .image == $w)' >/dev/null &&
+  { echo "demo.sh: the root holds the image $SVC_IMAGE, which the demo makes. Remove it with: sealab realm unbind --image $SVC_IMAGE" >&2; exit 2; }
+"$S" realm show 2>/dev/null | grep -q -F "$TETHER" &&
+  { echo "demo.sh: the root holds the tether $TETHER, which the demo makes. Remove it with: sealab realm unbind --tether $TETHER" >&2; exit 2; }
 for pf_i in main team; do
-  eval "pf_c=\$CTR_$pf_i pf_s=\$SVC_$pf_i"
-  if [ -e "$UNITS/$pf_c.container" ] || [ -L "$UNITS/$pf_c.container" ]; then
-    echo "$UNITS/$pf_c.container exists: the demo writes that file itself, and does not change one that it did not write." >&2; exit 2
-  fi
-  if [ "$(loaded "$pf_c.service")" != not-found ]; then
-    echo "systemd has a unit $pf_c.service: the demo starts a unit of that name, and does not change one that it did not write." >&2; exit 2
-  fi
-  if podman container exists "$pf_c" 2>/dev/null; then
-    echo "A container $pf_c exists: the demo's unit runs a container of that name." >&2; exit 2
-  fi
-  if [ -e "$SERVICES/$pf_s" ] || [ -L "$SERVICES/$pf_s" ]; then
-    echo "$SERVICES/$pf_s exists: the demo's service makes that directory." >&2; exit 2
-  fi
-  if [ -e "$SECRETS/$pf_s" ] || [ -L "$SECRETS/$pf_s" ]; then
-    echo "$SECRETS/$pf_s exists: the demo makes that secret itself, with a made-up key." >&2; exit 2
+  eval "pf_s=\$SVC_$pf_i pf_v=\$VOL_$pf_i"
+  printf '%s' "$ROOT" | jq -e --arg n "/$pf_s" 'any(.services[]?; .name == $n)' >/dev/null &&
+    { echo "demo.sh: the root holds the name /$pf_s, which the demo binds. Remove it with: sealab realm unbind --bind /$pf_s" >&2; exit 2; }
+  "$S" realm show "$pf_s" >/dev/null 2>&1 &&
+    { echo "demo.sh: a realm $pf_s exists: the demo makes it. Remove it with: sealab realm remove $pf_s" >&2; exit 2; }
+  "$S" volume show "$pf_v" >/dev/null 2>&1 &&
+    { echo "demo.sh: a volume $pf_v exists: the demo makes it. Remove it with: sealab volume remove $pf_v" >&2; exit 2; }
+  if [ -e "$SECRETS/$pf_v" ] || [ -L "$SECRETS/$pf_v" ]; then
+    echo "$SECRETS/$pf_v exists: the demo makes that secret itself, with a made-up key." >&2; exit 2
   fi
 done
-if [ -n "$(our_units)" ]; then
-  echo "systemd has a unit sealab-svc-demo.*: the demo makes only units of that name, and a run before it may have left one." >&2; exit 2
-fi
 if our_realm; then
   echo "A realm $R exists: the demo makes the realm $R and removes it at its end. Remove it first with: sealab realm remove $R" >&2; exit 2
 fi
 START_TIME=$(date +%s)
-SERVICES_BEFORE=$(services_state)
-UNITS_BEFORE=$(units_state)
+ROOT_BEFORE=$(root_state)
 SECRETS_BEFORE=$(secrets_state)
 STATE_CAPTURED=yes
 T=$(mktemp -d "${TMPDIR:-/tmp}/sealab-demo.XXXXXX") || exit 2
@@ -476,20 +467,20 @@ chmod 700 "$T"
 printf "${cBOLD}sealab: closed sets of capabilities for work to happen in${cOFF}\n"
 note "A realm is a closed set of names: it reaches exactly what its maker bound into it, and nothing else."
 note "A task is a program that runs in a realm, in a container with no network by default. The operator, a person or an agent, decides what each realm holds."
-note "The demo starts from a host that runs the Linker and the Runner, and nothing of the demo. It works in one realm, $R, and one command removes it at the end."
+note "The demo starts from a host that runs the Linker, the Runner and telemetry, and nothing of the demo. Its work runs in one realm, $R, and one command removes that realm at the end. Its two services run in realms of their own."
 if [ "$WAY" = standin ]; then
-  note "The program behind each service of the host is the inference service, sealab-svc-anthropic. It calls a stand-in for the provider, demo/provider, on this host: no real key and no real model take part."
+  note "The program of each of the demo's two daemons is the inference service, sealab-svc-anthropic. It calls a stand-in for the provider, demo/provider, on this host: no real key and no real model take part."
 else
-  note "KEY_FILE: the program behind each service of the host calls the provider with the credential of ${KEY_FILE%/key}, as KEY_KIND=$KIND. The script never reads the key. A check that depends on what the model does says so."
+  note "KEY_FILE: the program of each of the demo's two daemons calls the provider with the credential of ${KEY_FILE%/key}, as KEY_KIND=$KIND. The script never reads the key. A check that depends on what the model does says so."
 fi
 note "sealab here is $S. Each line that starts with ok, FAIL or skip is one check."
 pause
 
-# ---- 1. the host level is systemd's --------------------------------------------
+# ---- 1. a service is a daemon in a realm ---------------------------------------
 
-head_ "1. The host level is systemd's."
-note "A service of the host is a unit of systemd that the operator owns. sealab prints the unit and keeps nothing: systemd starts the program, supervises it and restarts it."
-note "The demo's two services, $SVC_main and $SVC_team, run the same program, each with a key of its own."
+head_ "1. A service is a daemon in a realm."
+note "A daemon is a standing order to run a task: sealab starts the program, and starts it again when it ends."
+note "A name of the root leads to the daemon that serves it. The demo's two names, /$SVC_main and /$SVC_team, run the same program, each with a key of its own, in a realm of its own."
 if [ "$WAY" = standin ]; then
   note "First the keys: two made-up keys, each in a secret of its own, a directory of mode 0700."
   if [ ! -d "$SECRETS" ]; then
@@ -497,17 +488,17 @@ if [ "$WAY" = standin ]; then
     MADE_SECRETS=yes
   fi
   for mk in main team; do
-    eval "mk_s=\$SVC_$mk"
+    eval "mk_s=\$VOL_$mk"
     mkdir -m 0700 "$SECRETS/$mk_s" || halt 2 "the demo cannot make the secret $mk_s"
     eval "MADE_SECRET_$mk=yes"
     (umask 077; printf 'sk-ant-api03-made-up-demo-%s-%s\n' "$mk" "$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')" > "$SECRETS/$mk_s/key") || halt 2 "the demo cannot write the made-up key of $mk_s"
   done
-  KEYDIR_main=$SECRETS/$SVC_main KEYDIR_team=$SECRETS/$SVC_team
+  KEYDIR_main=$SECRETS/$VOL_main KEYDIR_team=$SECRETS/$VOL_team
   KEY_main=$KEYDIR_main/key KEY_team=$KEYDIR_team/key
   KEYS="$KEY_main $KEY_team"
   cmd "ls -l $KEYDIR_main $KEYDIR_team   (each key is made up, and the demo never prints one)"
   ls -l "$KEYDIR_main" "$KEYDIR_team" | indent
-  note "The stand-in for the provider listens on the host. It knows both keys, and records each call that reaches it."
+  note "The stand-in for the provider listens on the host's loopback. It knows both keys, and records each call that reaches it."
   PROVIDER=${PROVIDER:-$T/provider}
   if [ ! -x "$PROVIDER" ]; then
     (cd "$REPO" && go build -o "$PROVIDER" ./demo/provider) || halt 2 "the stand-in does not build"
@@ -520,87 +511,75 @@ if [ "$WAY" = standin ]; then
   need 10 "the stand-in answers on $STANDIN_ADDR:$STANDIN_PORT" standin_up
   head -n 1 "$T/standin.log" | indent
   PROGARGS="--insecure-upstream $UPSTREAM"
+  RULE="out tcp to host:$STANDIN_PORT"
 else
   note "Both name the secret of KEY_FILE, ${KEY_FILE%/key}, which the demo neither reads nor copies."
   KEYDIR_main=$KEYDIR KEYDIR_team=$KEYDIR
   KEY_main=$KEY_FILE KEY_team=$KEY_FILE
   KEYS=$KEY_FILE
   PROGARGS="--kind $KIND"
+  RULE='out tls to api.anthropic.com:443'
 fi
 pause
 
-note "sealab host unit prints a unit from a few arguments: the name, the image, the secret's directory, the network, and the program's own arguments after --."
-UNITARGS_main="$SVC_main --image $PIMAGE --secret $KEYDIR_main --network -- $PROGARGS"
-UNITARGS_team="$SVC_team --image $PIMAGE --secret $KEYDIR_team --network -- $PROGARGS"
-cmd "sealab host unit $UNITARGS_main"
-# shellcheck disable=SC2086
-"$S" host unit $UNITARGS_main > "$T/unit.main" 2> "$T/unit.err" || halt 2 "sealab host unit refused the unit of $SVC_main: $(cat "$T/unit.err")"
-show "$T/unit.main"
-eq "systemd knows no unit $UNIT_main yet: to print a unit starts nothing" "$(loaded "$UNIT_main")" not-found
+note "The root states two things for the daemons: the image of the program, by the word $SVC_IMAGE, and the one way out, a tether with the rule '$RULE'."
+cmd "sealab realm bind --image $SVC_IMAGE=$PIMAGE --tether $TETHER='$RULE'"
+"$S" realm bind --image "$SVC_IMAGE=$PIMAGE" --tether "$TETHER=$RULE" || halt 2 "the root does not take the image and the tether of the demo"
+MADE_WORDS=yes
 pause
-note "The unit of $SVC_team is the same command with its own name and its own secret. The difference between the two units:"
-cmd "sealab host unit $UNITARGS_team"
-# shellcheck disable=SC2086
-"$S" host unit $UNITARGS_team > "$T/unit.team" 2> "$T/unit.err" || halt 2 "sealab host unit refused the unit of $SVC_team: $(cat "$T/unit.err")"
-cmd "diff <the unit of $SVC_main> <the unit of $SVC_team>"
-diff "$T/unit.main" "$T/unit.team" | indent
-pause
-
-note "The operator puts each unit where systemd reads units, and uses systemctl."
-for pi in main team; do
-  eval "pi_c=\$CTR_$pi pi_a=\$UNITARGS_$pi"
-  cmd "sealab host unit $pi_a > $UNITS/$pi_c.container"
-  (set -C; cat "$T/unit.$pi" > "$UNITS/$pi_c.container") 2>/dev/null || halt 2 "the demo cannot write $UNITS/$pi_c.container, or it exists now"
-  eval "MADE_UNIT_$pi=yes"
+note "Each daemon gets a volume of its key's directory, and a realm that holds the volume, the image and the tether, and /telemetry/write."
+for mk in main team; do
+  eval "mk_s=\$SVC_$mk mk_v=\$VOL_$mk mk_k=\$KEYDIR_$mk"
+  cmd "sealab volume new $mk_v --dir $mk_k"
+  "$S" volume new "$mk_v" --dir "$mk_k" || halt 2 "sealab volume new $mk_v failed"
+  eval "MADE_VOL_$mk=yes"
+  cmd "sealab realm new $mk_s --image svc=$SVC_IMAGE --tether /net/provider=$TETHER --volume $mk_v:key:ro --bind /telemetry/write"
+  "$S" realm new "$mk_s" --image "svc=$SVC_IMAGE" --tether "/net/provider=$TETHER" --volume "$mk_v:key:ro" --bind /telemetry/write || halt 2 "sealab realm new $mk_s failed"
+  eval "MADE_SVC_$mk=yes"
+  cmd "sealab daemon new $mk --realm $mk_s --serve $mk svc -- --name $mk --key /vol/key/key $PROGARGS"
+  # shellcheck disable=SC2086
+  "$S" daemon new "$mk" --realm "$mk_s" --serve "$mk" svc -- --name "$mk" --key /vol/key/key $PROGARGS || halt 2 "sealab daemon new $mk failed"
+  cmd "sealab realm bind --bind /$mk_s=./$mk_s/$mk"
+  "$S" realm bind --bind "/$mk_s=./$mk_s/$mk" || halt 2 "the root does not bind /$mk_s"
+  eval "MADE_NAME_$mk=yes"
 done
-cmd "systemctl --user daemon-reload"
-systemctl --user daemon-reload || halt 2 "systemctl --user daemon-reload failed"
-cmd "systemctl --user start $UNIT_main $UNIT_team"
-STARTED_main=yes STARTED_team=yes
-systemctl --user start "$UNIT_main" "$UNIT_team" || halt 2 "systemctl --user start failed: journalctl --user -u $UNIT_main says why"
-cmd "systemctl --user status $UNIT_main"
-systemctl --user status "$UNIT_main" --no-pager --lines=0 > "$T/status" 2>&1
-sed -n '1,/CGroup:/p' "$T/status" | cut -c1-200 | indent
-note "    … (cut: the processes)"
 pause
+daemon_runs() { [ "$("$S" daemon show "$1" --realm "demo-$1" --json 2>/dev/null | jq -r .state)" = running ]; }
 for ci in main team; do
-  eval "ci_u=\$UNIT_$ci ci_c=\$CTR_$ci ci_k=\$KEYDIR_$ci"
-  eq "systemd runs $ci_u, from the printed file" "$(systemctl --user is-active "$ci_u") $(systemctl --user show -p SourcePath --value "$ci_u")" "active $UNITS/$ci_c.container"
-  podman inspect "$ci_c" > "$T/inspect.$ci" 2>/dev/null
-  eq "its container mounts its secret read-only, and has a read-only root, no capability and no new privileges" \
-    "$(jq -r '.[0] | [([.Mounts[] | select(.Destination == "/run/sealab/secret") | "\(.Source) rw=\(.RW)"] | join(",")),
+  need 30 "the daemon $ci runs" daemon_runs "$ci"
+  cmd "sealab daemon show $ci --realm demo-$ci"
+  "$S" daemon show "$ci" --realm "demo-$ci" | indent
+  podman inspect "sealab-task-$(daemon_task "$ci")" > "$T/inspect.$ci" 2>/dev/null
+  eq "the container of the daemon $ci has its key read-only, and has a read-only root, no capability and no new privileges" \
+    "$(jq -r '.[0] | [([.Mounts[] | select(.Destination == "/vol/key") | "rw=\(.RW)"] | join(",")),
       "ro=\(.HostConfig.ReadonlyRootfs)", "caps=\(.EffectiveCaps // [] | length)", "nnp=\(any(.HostConfig.SecurityOpt[]?; . == "no-new-privileges"))"] | join(" ")' "$T/inspect.$ci" 2>/dev/null)" \
-    "$ci_k rw=false ro=true caps=0 nnp=true"
+    "rw=false ro=true caps=0 nnp=true"
 done
 pause
 
-# ---- 2. the Linker discovers a service by its socket -------------------------------
+# ---- 2. a name of the root leads to a daemon ----------------------------------------
 
-head_ "2. The Linker discovers a service by its socket."
-note "Nothing registers a service. Its program serves on a socket in the directory of the host's services, and the directory's name is the service's name."
+head_ "2. A name of the root leads to a daemon."
+note "The program serves on a socket that sealab gives its task. The root's bind of the name leads to that daemon."
 LINKER_INV=$(invocation sealab-linker)
-need 15 "the program of $SVC_main serves on its socket" test -S "$SERVICES/$SVC_main/service.sock"
-need 15 "the program of $SVC_team serves on its socket" test -S "$SERVICES/$SVC_team/service.sock"
-cmd "ls -l $SERVICES $SERVICES/*"
-ls -l "$SERVICES" "$SERVICES/$SVC_main" "$SERVICES/$SVC_team" | indent
-note "The Linker reads the directory when someone asks. sealab service list asks each service for its description, with the protocol that the service states."
+note "sealab service list asks each service for its description, with the protocol that the service states."
 proto() { "$S" service list --json 2>/dev/null | jq -r --arg s "$1" '[.services[] | select(.service == "/" + $s) | .protocol // .error.code // "none"] | join(" ")'; }
 listed() { [ "$(proto "$1")" = "$PROTOCOL" ]; }
 wait_for 15 listed "$SVC_main"
 wait_for 15 listed "$SVC_team"
 cmd "sealab service list"
 "$S" service list 2>&1 | indent
-eq "the host lists both services with the protocol that each states" "$(proto "$SVC_main") $(proto "$SVC_team")" "$PROTOCOL $PROTOCOL"
+eq "the host lists both names with the protocol that each states" "$(proto "$SVC_main") $(proto "$SVC_team")" "$PROTOCOL $PROTOCOL"
 pause
-note "The operator stops $SVC_main with systemctl. Its directory stays with no socket, and the listing shows that the service does not answer."
-cmd "systemctl --user stop $UNIT_main"
-systemctl --user stop "$UNIT_main" || bad "systemctl --user stop $UNIT_main"
+note "The operator stops the daemon of /$SVC_main. The root keeps the name, and the listing shows that the service does not answer."
+cmd "sealab daemon stop main --realm $SVC_main"
+"$S" daemon stop main --realm "$SVC_main" || bad "sealab daemon stop main"
 cmd "sealab service list"
 "$S" service list 2>&1 | cut -c1-160 | indent
 eq "the host lists $SVC_main as unavailable" "$(proto "$SVC_main")" unavailable
 pause
-cmd "systemctl --user start $UNIT_main"
-systemctl --user start "$UNIT_main" || bad "systemctl --user start $UNIT_main"
+cmd "sealab daemon start main --realm $SVC_main"
+"$S" daemon start main --realm "$SVC_main" || bad "sealab daemon start main"
 wait_for 15 listed "$SVC_main"
 cmd "sealab service list"
 "$S" service list 2>&1 | indent
@@ -611,7 +590,7 @@ pause
 # ---- 3. a realm with a name --------------------------------------------------------
 
 head_ "3. A realm named $R, which holds /model/anthropic."
-note "The operator makes the realm $R. It holds two names: /model/anthropic, which leads to the host's $SVC_team, and /sys/service, which says what the realm holds. It has no process: nothing runs in it until a task runs."
+note "The operator makes the realm $R. It holds two names: /model/anthropic, which leads to the root's /$SVC_team, and /sys/service, which says what the realm holds. It has no process: nothing runs in it until a task runs."
 note "Its limits bind all of its tasks together: 512 MiB of memory, and 256 processes and threads."
 cmd "sealab realm new $R --bind /model/anthropic=/$SVC_team --bind /sys/service --memory 512M --processes 256 --image base --image agent"
 sl new3 15 realm new "$R" --bind "/model/anthropic=/$SVC_team" --bind /sys/service --memory 512M --processes 256 --image base --image agent
@@ -795,8 +774,9 @@ eq "its only network interface is lo" "$(grep -v '/proc/' "$T/exec6" | tr -d ' '
 eq "every process in it runs as user 1000, not root, with no effective capability" \
   "$(awk '$1 ~ /Uid:$/ {print "uid=" $2} $1 ~ /CapEff:$/ {print "caps=" $2}' "$T/exec6" | sort -u | tr '\n' ' ')" "caps=0000000000000000 uid=1000 "
 if [ "$WAY" = standin ]; then
-  TARGET=http://$STANDIN_ADDR:$STANDIN_PORT/
-  check "the host reaches the stand-in at $TARGET (the control)" standin_up
+  # The name by which the daemons reach the stand-in.
+  TARGET=$UPSTREAM/
+  check "the host reaches the stand-in at http://$STANDIN_ADDR:$STANDIN_PORT/ (the control)" standin_up
 else
   TARGET=https://api.anthropic.com/
 fi
@@ -834,10 +814,10 @@ pong pong6 pong
 TP6=$PONG_ID J6P=$PONG_J R6=$PONG_R
 eq "the agent's task ends with status 0$MARK" "$(status_of pong6) $(end_of "$TP6")" "0 exited 0 self"
 pause
-note "Then a task asks for both services of the host by their own names, and a service of the Runner: it holds none of them."
+note "Then a task asks for both names of the root that lead to the daemons, and a service of the Runner: it holds none of them."
 note "The control is a name that exists nowhere. A wall must answer as the control does, byte for byte, so that a task learns nothing from it. The Linker answers the ask of each of these names by itself, and no server sees it."
 J6=$(jcur)
-WALL='for s in demo.main demo.team sealab.runner.Write no.such.Service; do r=$(curl -s -m 5 -w " %{http_code}" --unix-socket /run/sealab/sealab.sock -H "Connection: Upgrade" -H "Upgrade: sealab-connect/1" http://sealab/$s); printf "%s -> %s\n" $s "$(printf %s "$r" | tr -d "\n")"; done'
+WALL='for s in demo-main demo-team sealab.runner.Write no.such.Service; do r=$(curl -s -m 5 -w " %{http_code}" --unix-socket /run/sealab/sealab.sock -H "Connection: Upgrade" -H "Upgrade: sealab-connect/1" http://sealab/$s); printf "%s -> %s\n" $s "$(printf %s "$r" | tr -d "\n")"; done'
 cmd "sealab task run --realm $R --label wall base -- sh -c '$WALL'"
 sl wall6 60 task run --realm "$R" --label wall base -- sh -c "$WALL"
 show "$T/wall6.out"
@@ -853,15 +833,15 @@ cmd "sealab task run --realm $R base -- sealab service call $SVC_main/Messages '
 sl wallj 60 task run --realm "$R" base -- sealab service call --json "$SVC_main/Messages" "$BODY"
 eq "it exits 1 with not_found" "$(status_of wallj) $(code_of wallj)" "1 not_found"
 pause
-note "The operator's log, the Linker's, says which service of the host took each connection. No realm can read it."
+note "The operator's log, the Linker's, says which name of the root took each connection. No realm can read it."
 cmd "journalctl --user -u sealab-linker   (the connections of /model/anthropic)"
 { jlines "$J6P" sealab-linker 'msg=connection' "realm=$TP6 " 'service=model/anthropic '
   jlines "$J6" sealab-linker 'msg=connection' "realm=$T6 "; } > "$T/l6"
 show "$T/l6"
 check "the agent's connection: service=model/anthropic, status 101, host_service=$SVC_team" pong_call
-check "the task's asks: status 404, and no service of the host took one" eval 'jhas "$J6" sealab-linker "realm=$T6 " "status=404" && ! jhas "$J6" sealab-linker "realm=$T6 " host_service'
+check "the task's asks: status 404, and no name of the root took one" eval 'jhas "$J6" sealab-linker "realm=$T6 " "status=404" && ! jhas "$J6" sealab-linker "realm=$T6 " host_service'
 if [ "$WAY" = standin ]; then
-  note "What reached the stand-in for the provider. The task sent no credential; the program behind $SVC_team set its key, which the record names by its file."
+  note "What reached the stand-in for the provider. The task sent no credential; the daemon behind /$SVC_team set its key, which the record names by its file."
   cmd "the stand-in's record of the calls (the members that matter)"
   rec_since "$R6" | jq -c 'select(.script == "ping.json") | {uri, auth, "anthropic-version": .headers["anthropic-version"], "sealab-realm": .headers["sealab-realm"]}' > "$T/rec6"
   show "$T/rec6"
@@ -900,7 +880,7 @@ eq "the command exits 137, and the task failed with status 137" "$(status_of hog
 check "the kernel counted the kill on the slice of $R ($KILLS0 to $KILLS1)" test "$KILLS1" -gt "$KILLS0"
 pause
 
-note "What $R/helper cannot be given: a name that $R does not hold, such as the host's $SVC_main, or /sys/realm."
+note "What $R/helper cannot be given: a name that $R does not hold, such as the root's /$SVC_main, or /sys/realm."
 cmd "sealab realm new $R/more --bind /model/anthropic=/$SVC_main"
 "$S" realm new "$R/more" --bind "/model/anthropic=/$SVC_main" 2>&1 | indent
 sl new7b 15 realm new "$R/more" --bind "/model/anthropic=/$SVC_main" --json
@@ -953,7 +933,7 @@ note "The tasks of $R while the agent works:"
 cmd "sealab task list --realm $R"
 "$S" task list --realm "$R" | indent
 pause
-note "The operator looks into the agent's container. The harness holds a placeholder in place of a key; the key is in the program behind $SVC_team, and in no task."
+note "The operator looks into the agent's container. The harness holds a placeholder in place of a key; the key is in the daemon behind /$SVC_team, and in no task of $R."
 C8=sealab-task-$TAG
 cmd "podman exec $C8 sh -c 'tr \"\\0\" \"\\n\" < /proc/[0-9]*/environ | grep ^ANTHROPIC_API_KEY='"
 # The probe compares each value inside the container and gives back two
@@ -1008,12 +988,14 @@ pause
 # ---- 9. what the operator can change under a live realm -------------------------------------
 
 head_ "9. What the operator can change under a live realm."
-note "A realm holds a name. The operator decides which program serves behind it, and can change that while the realm lives."
+note "A realm holds a name. The operator decides which daemon serves behind it, and can change that while the realm lives."
 note "Ver accepted this tradeoff for now: \"agree on the authority tradeoff for now (we could rely on an opaque id but limited benefit now)\"."
-note "First the operator stops $SVC_team, and a task of $R calls /model/anthropic."
-"$S" realm show "$R" --json | jq -c .services > "$T/names9.before"
-cmd "systemctl --user stop $UNIT_team"
-systemctl --user stop "$UNIT_team" || bad "systemctl --user stop $UNIT_team"
+note "First the operator stops the daemon of /$SVC_team, and a task of $R calls /model/anthropic."
+# The names of the realm, without the source of each, which the root decides.
+names_of() { "$S" realm show "$R" --json | jq -c '[.services[] | {name, to, protocol}]'; }
+names_of > "$T/names9.before"
+cmd "sealab daemon stop team --realm $SVC_team"
+"$S" daemon stop team --realm "$SVC_team" || bad "sealab daemon stop team"
 J9=$(jcur)
 DOWN='sealab service list; sealab service call /model/anthropic/Messages "$1"; echo "status $?"; sealab service call --json /model/anthropic/Messages "$1"; echo'
 cmd "sealab task run --realm $R --label down base -- sh -c 'sealab service list; sealab service call /model/anthropic/Messages \"\$1\"' sh '$BODY'"
@@ -1023,33 +1005,21 @@ T9=$(task_id "$R" down)
 eq "the realm keeps /model/anthropic, and its call exits 1 with unavailable" "$(grep '^status ' "$T/down9.out") $(grep '^{"code"' "$T/down9.out" | jq -r .code 2>/dev/null)" "status 1 unavailable"
 check "the Linker logged the task's requests of /model/anthropic with status 503, and host_service=$SVC_team" jhas "$J9" sealab-linker "realm=$T9 " "service=model/anthropic status=503 " "host_service=$SVC_team"
 pause
-note "Now the operator puts the other key, $SVC_main's, behind the name $SVC_team: one more printed unit, in place of the old file."
-UNITARGS_swap="$SVC_team --image $PIMAGE --secret $KEYDIR_main --network -- $PROGARGS"
-cmd "sealab host unit $UNITARGS_swap > $UNITS/$CTR_team.container"
-# shellcheck disable=SC2086
-"$S" host unit $UNITARGS_swap > "$T/unit.swap" 2> "$T/unit.err" || halt 2 "sealab host unit refused the new unit of $SVC_team"
-cat "$T/unit.swap" > "$UNITS/$CTR_team.container" || halt 2 "the demo cannot write $UNITS/$CTR_team.container"
-cmd "diff <the old unit> <the new unit>"
-diff "$T/unit.team" "$T/unit.swap" | indent
-note "systemd reloads every unit, the units of the realm's tasks too. The tasks of $R, those that run and those that ended, must stay as they are."
-"$S" task list --realm "$R" --json | jq -c '[.tasks[] | {id, state, exit_code}]' > "$T/tasks9.before"
-cmd "systemctl --user daemon-reload"
-systemctl --user daemon-reload || halt 2 "systemctl --user daemon-reload failed"
-sleep 1
-"$S" task list --realm "$R" --json | jq -c '[.tasks[] | {id, state, exit_code}]' > "$T/tasks9.after"
-N9=$(jq length "$T/tasks9.before")
-eq "the reload left every task of $R as it was: the same id, state and status" \
-  "$(jq -n --slurpfile a "$T/tasks9.before" --slurpfile b "$T/tasks9.after" '[$a[0][] | select(. as $x | $b[0] | index([$x]))] | length') of $N9, $(jq length "$T/tasks9.after") listed" "$N9 of $N9, $N9 listed"
-cmd "systemctl --user start $UNIT_team"
-systemctl --user start "$UNIT_team" || halt 2 "systemctl --user start $UNIT_team failed"
-need 15 "the program of $SVC_team serves again" test -S "$SERVICES/$SVC_team/service.sock"
+note "Now the operator leads the root's name /$SVC_team to the daemon that holds the other key, that of /$SVC_main."
+cmd "sealab realm unbind --bind /$SVC_team"
+"$S" realm unbind --bind "/$SVC_team" || halt 2 "the root does not give up /$SVC_team"
+MADE_NAME_team=no
+cmd "sealab realm bind --bind /$SVC_team=./$SVC_main/main"
+"$S" realm bind --bind "/$SVC_team=./$SVC_main/main" || halt 2 "the root does not bind /$SVC_team"
+MADE_NAME_team=yes
+wait_for 15 listed "$SVC_team"
 note "The same realm's agent calls /model/anthropic again, through the proxy."
 pong swap9 swap
 eq "the agent's task ends with status 0$MARK" "$(status_of swap9) $(end_of "$PONG_ID")" "0 exited 0 self"
 check "the Linker's line of its connection: status 101, host_service=$SVC_team" pong_call
-standin_only "it reached the provider with $SVC_main's key, through the name $SVC_team" eq \
-  "it reached the provider with $SVC_main's key, through the name $SVC_team" "$(pong_keys)" "$KEY_main true"
-eq "with nothing bound anew: the realm's names are as before, byte for byte" "$("$S" realm show "$R" --json | jq -c .services)" "$(cat "$T/names9.before")"
+standin_only "it reached the provider with the key of /$SVC_main, through the name $SVC_team" eq \
+  "it reached the provider with the key of /$SVC_main, through the name $SVC_team" "$(pong_keys)" "$KEY_main true"
+eq "with no change of the realm $R: its names are as before, byte for byte" "$(names_of)" "$(cat "$T/names9.before")"
 pause
 
 # ---- 10. a restart of the Linker ----------------------------------------------------------
@@ -1086,8 +1056,8 @@ note "A new agent in the same realm calls /model/anthropic, through the proxy:"
 pong after10 after
 eq "after the restart, an agent runs in the realm, and its task ends with status 0$MARK" "$(status_of after10) $(end_of "$PONG_ID")" "0 exited 0 self"
 check "the new Linker's line of its connection: status 101, host_service=$SVC_team" pong_call
-standin_only "it reached the provider with $SVC_main's key, as after the change of act 9" eq \
-  "it reached the provider with $SVC_main's key, as after the change of act 9" "$(pong_keys)" "$KEY_main true"
+standin_only "it reached the provider with the key of /$SVC_main, as after the change of act 9" eq \
+  "it reached the provider with the key of /$SVC_main, as after the change of act 9" "$(pong_keys)" "$KEY_main true"
 pause
 
 # ---- 11. the end -----------------------------------------------------------------------
@@ -1113,27 +1083,24 @@ no_task_left() {
 wait_for 15 no_task_left
 check "no container, unit, record, directory or output of the demo's realms and tasks is left" no_task_left
 pause
-note "The operator removes the two services: stop each unit, remove its file, reload systemd, and remove its directory."
+note "The operator removes the two services: unbind each name of the root, and remove each realm, its volume, the image and the tether."
 if [ -n "$STANDIN_PID" ]; then kill "$STANDIN_PID" 2>/dev/null; wait "$STANDIN_PID" 2>/dev/null; STANDIN_PID=''; fi
+OURS="$(daemon_task main) $(daemon_task team)"
 for ei in main team; do
-  eval "ei_u=\$UNIT_$ei ei_c=\$CTR_$ei"
-  cmd "systemctl --user stop $ei_u"
-  systemctl --user stop "$ei_u" || bad "systemctl --user stop $ei_u"
-  eval "STARTED_$ei=done"
-  cmd "rm $UNITS/$ei_c.container"
-  rm "$UNITS/$ei_c.container" && eval "MADE_UNIT_$ei=no"
+  eval "ei_s=\$SVC_$ei ei_v=\$VOL_$ei"
+  cmd "sealab realm unbind --bind /$ei_s"
+  "$S" realm unbind --bind "/$ei_s" && eval "MADE_NAME_$ei=no" || bad "sealab realm unbind --bind /$ei_s"
+  cmd "sealab realm remove $ei_s"
+  remove_realm "$ei_s" && eval "MADE_SVC_$ei=no" || bad "sealab realm remove $ei_s"
+  cmd "sealab volume remove $ei_v"
+  "$S" volume remove "$ei_v" && eval "MADE_VOL_$ei=no" || bad "sealab volume remove $ei_v"
 done
-cmd "systemctl --user daemon-reload"
-systemctl --user daemon-reload || bad "systemctl --user daemon-reload"
-for ei in main team; do
-  eval "ei_s=\$SVC_$ei"
-  cmd "rmdir $SERVICES/$ei_s"
-  rmdir "$SERVICES/$ei_s" || bad "rmdir $SERVICES/$ei_s"
-done
+cmd "sealab realm unbind --image $SVC_IMAGE; sealab realm unbind --tether $TETHER"
+"$S" realm unbind --image "$SVC_IMAGE" && "$S" realm unbind --tether "$TETHER" && MADE_WORDS=no || bad "the root keeps the image or the tether of the demo"
 if [ "$WAY" = standin ]; then
   note "And the made-up keys."
   for ei in main team; do
-    eval "ei_s=\$SVC_$ei"
+    eval "ei_s=\$VOL_$ei"
     cmd "rm $SECRETS/$ei_s/key; rmdir $SECRETS/$ei_s"
     rm "$SECRETS/$ei_s/key" && rmdir "$SECRETS/$ei_s" && eval "MADE_SECRET_$ei=no"
   done
@@ -1144,18 +1111,13 @@ if [ "$WAY" = standin ]; then
 fi
 pause
 note "The host, as the demo found it:"
-cmd "systemctl --user list-units --all 'sealab-svc-demo.*'   (no output: no unit is loaded)"
-our_units | indent
 cmd "sealab service list"
 "$S" service list 2>&1 | indent
-eq "no unit sealab-svc-demo.* is loaded" "$(our_units | wc -l | tr -d ' ')" 0
 eq "the host lists neither $SVC_main nor $SVC_team" "$("$S" service list --json | jq -r --arg a "$SVC_main" --arg b "$SVC_team" '[.services[] | select(.service == "/" + $a or .service == "/" + $b)] | length')" 0
-eq "the directory of the host's services is as before (its names, types and modes)" "$(services_state)" "$SERVICES_BEFORE"
-eq "the user's Quadlet files are as before" "$(units_state)" "$UNITS_BEFORE"
+eq "the names, the images and the tethers of the root are as before" "$(root_state)" "$ROOT_BEFORE"
 eq "the secrets are as before (their names, types and modes)" "$(secrets_state)" "$SECRETS_BEFORE"
-no_service_container() { ! podman ps -a --format '{{.Names}}' | grep -q -x -F -e "$CTR_main" -e "$CTR_team"; }
-wait_for 15 no_service_container
-check "no container sealab-svc-demo.* is left" no_service_container
+wait_for 15 no_task_left
+check "no container, unit, record, directory or output of the demo's daemons is left" no_task_left
 if [ "$WAY" = standin ]; then check "the stand-in is gone: its address no longer answers" not standin_up; fi
 pause
 
@@ -1172,7 +1134,7 @@ note "- A reboot: the Linker keeps its records on the disk, and a realm comes ba
 note "- A wait across a restart: no task run or task wait was held while the Linker restarted."
 note "- Volumes: no realm of this demo holds one. demo/ectoslavia.sh shows them."
 note "- That a program speaks the protocol that it states: the Linker passes on the word of the operator's program, and checks nothing of it."
-note "- That a service of the host keeps its own name out of what it answers: the Linker replaces the member service alone."
+note "- That a server keeps its own name out of what it answers: the Linker replaces the member service alone."
 
 TOTAL=$((PASS + FAILED + SKIPPED))
 printf "\n${cEND}━━ End.${cOFF} %s checks: %s ok, %s FAIL, %s skip, in %s seconds.\n" "$TOTAL" "$PASS" "$FAILED" "$SKIPPED" "$(($(date +%s) - START_TIME))"

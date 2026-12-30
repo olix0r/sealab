@@ -72,10 +72,9 @@ type record struct {
 	Image string `json:"image,omitempty"`
 	// Services are a realm's names, each bound to a name of its source, as
 	// its maker wrote them at New and at each Bind. The record holds the
-	// source's name and not the host's service that it reaches: a restore
+	// source's name and not the server that it reaches: a restore
 	// checks that the source holds it, and each call resolves the chain
-	// through the sources, and looks a name of the host up, so a service
-	// that is removed and written again under its name is reached again.
+	// through the sources.
 	//
 	// A task has none: it holds the names of what it runs in.
 	Services boundNames `json:"services"`
@@ -852,13 +851,18 @@ func (l *Linker) restore() error {
 // record, or none when it has no record. A record that does not parse, or whose
 // names, words or tethers fail the checks of a Bind, is held: the root binds no
 // name and holds no word and no tether, the record stays, and the operator decides. An error of I/O fails the
-// start.
+// start. The root holds the binds that lead to sys in each case.
 func (l *Linker) restoreRoot() error {
 	r, bound, w, err := l.readRoot()
-	if err != nil || r == nil {
+	if err != nil {
 		return err
 	}
-	l.rootRec = *r
+	if r != nil {
+		l.rootRec = *r
+	} else {
+		bound = map[string]paths.Bind{}
+	}
+	l.bindSystem(bound)
 	l.root.held.store(bound, w)
 	return nil
 }
@@ -869,15 +873,6 @@ func (l *Linker) restoreRoot() error {
 func (l *Linker) readRoot() (*record, map[string]paths.Bind, heldWords, error) {
 	var none heldWords
 	fail := func(err error) (*record, map[string]paths.Bind, heldWords, error) { return nil, nil, none, err }
-	// A realm can hold such a name from the root, and would now reach the
-	// system's set of that name in its place.
-	if names, err := l.host.Names(); err == nil {
-		for _, name := range names {
-			if systemSet(name) {
-				return fail(fmt.Errorf("the host has a service %s, and this Linker holds /%s for the system: every record stays; give the service another name, and remove the directory %s from the directory of the host's services", name, name, name))
-			}
-		}
-	}
 	data, err := os.ReadFile(l.recordPath(rootRecordID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return fail(nil)

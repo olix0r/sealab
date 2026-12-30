@@ -49,7 +49,7 @@ func (f *serveFixture) realms(t *testing.T, names ...string) {
 	}
 }
 
-// hostAnswer is the body of the stand-in for the service of the host name, for
+// hostAnswer is the body of the stand-in for the service of the system name, for
 // a call of the path below it.
 func hostAnswer(name, below string) string {
 	return `{"service":"` + name + `","path":"/` + name + below + `"}`
@@ -208,7 +208,7 @@ func TestPoint3ABindLendsEverythingBelowIt(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "svc", "svc/bsky")
 	f.daemonIn(t, "svc/bsky", "read", "read")
-	// The example of the note: the service of the host, as a set and as one.
+	// The example of the note: the service of the system, as a set and as one.
 	newNamed(t, root, `{"name":"set","bind":{"/bsky":"./svc/bsky"}}`)
 	newNamed(t, root, `{"name":"one","bind":{"/bsky/read":"./svc/bsky/read"}}`)
 	set, one := f.taskIn(t, "set"), f.taskIn(t, "one")

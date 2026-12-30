@@ -18,7 +18,7 @@ import (
 type Command struct {
 	// Name is the name of the binary, such as sealab-svc-anthropic.
 	Name string
-	// Example is a service name for the help of --name, such as main.anthropic.
+	// Example is a name for the help of --name, such as anthropic.
 	Example string
 	// KeyHelp is the help of --key.
 	KeyHelp string
@@ -51,8 +51,7 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(c.Name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the name that it serves, a label or a service name, such as "+c.Example)
-	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task that serves the name, in "+service.ServeDir)
+	svc := fs.String("name", "", "the name that it serves, such as "+c.Example)
 	key := fs.String("key", "", c.KeyHelp)
 	insecureUpstream := fs.String("insecure-upstream", c.Origin, "INSECURE: send every call, with the credential of this service, to this origin instead of the provider's API, over plain http if the origin says so; the service logs a warning at its start")
 	maxCalls := fs.Int("max-calls", DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")
@@ -61,7 +60,7 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] --key FILE [OPTION]...\n\nOptions:\n", c.Name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE --key FILE [OPTION]...\n\nOptions:\n", c.Name)
 			fs.PrintDefaults()
 		}
 		return err
@@ -73,9 +72,6 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	if *svc == "" || *key == "" || fs.NArg() != 0 {
 		return errors.New("it needs --name and --key, and no argument")
 	}
-	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
-		return err
-	}
 	if *maxCalls < 1 || *maxCallsPerRealm < 1 {
 		return errors.New("it needs --max-calls and --max-calls-per-realm of at least 1")
 	}
@@ -85,17 +81,20 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer s.Close()
-	return Serve(context.Background(), log, s, *svc, *socket, attrs...)
+	return Serve(context.Background(), log, s, *svc, attrs...)
 }
 
-// Serve serves s on the unix socket at socket, or with an empty socket as the
-// server of the name svc in a daemon's task, until ctx ends, SIGTERM or
-// SIGINT, and returns nil after a stop. It logs the line that the service serves, with
-// the service name svc and attrs.
-func Serve(ctx context.Context, log *slog.Logger, s *Service, svc, socket string, attrs ...any) error {
+// ServeNamed is service.ServeNamed. A test sets another, because the directory
+// of the served names is in a task alone.
+var ServeNamed = service.ServeNamed
+
+// Serve serves s as the server of the name svc in a daemon's task, until ctx
+// ends, SIGTERM or SIGINT, and returns nil after a stop. It logs the line that
+// the service serves, with the name svc and attrs.
+func Serve(ctx context.Context, log *slog.Logger, s *Service, svc string, attrs ...any) error {
 	srv := service.NewServer(service.Handler(s.Services()...))
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log.Info("the inference service serves", append([]any{slog.String("service", svc)}, attrs...)...)
-	return service.ServeAt(ctx, socket, svc, srv)
+	return ServeNamed(ctx, svc, srv)
 }

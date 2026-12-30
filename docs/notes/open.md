@@ -10,7 +10,7 @@ This note holds the points of the design that are not settled, each as a questio
   Is that worth its code?
 - **The height of the views.** Each new view takes half of the newest one, and in a window of 50 rows the third view has about 6 rows.
   Do the views share the height, or does a later one open in a tab?
-- **An agent in a realm that asks for a view.** A service of the host could take a view's name and an id, and never a command.
+- **An agent in a realm that asks for a view.** A program outside any realm could take a view's name and an id, and never a command.
   Does an agent in a realm need to show a person something?
 - **A restart of Rex.** The panes come back without their programs.
   Rex has an escape sequence by which a program says how to start it again.
@@ -116,7 +116,7 @@ This note holds the points of the design that are not settled, each as a questio
   A weight shares the cores when others want them, and does nothing without contention.
 - **What `nproc` says.** It gives every core under a quota.
   Does sealab set a variable such as `OMP_NUM_THREADS` for a task of a bounded realm?
-- **A service of the host.** Its unit is in no realm.
+- **A unit of the system.** It is in no realm.
   Does it get a bound?
 
 ## A change of a realm

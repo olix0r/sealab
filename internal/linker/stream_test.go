@@ -28,12 +28,12 @@ import (
 // gets.
 func relayed(t *testing.T, h http.Handler, log *slog.Logger) http.Handler {
 	t.Helper()
-	l := &Linker{host: hostOf(nil), log: log, realms: map[string]*child{}, hidden: map[string]bool{}, cascadeCtx: context.Background()}
+	l := bareLinker(nil, log)
 	own := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = "/" + readService + strings.TrimPrefix(r.URL.Path, "/"+TaskService)
+		r.URL.Path = "/" + readService + strings.TrimPrefix(r.URL.Path, "/"+TaskPath)
 		h.ServeHTTP(w, r)
 	})
-	realm, err := newRealmHeld("demo", demoPath, &realmTable{l: l, own: own}, newHeldSet(map[string]paths.Bind{sysTaskName: lentBind(sysTaskName, TaskService)}, heldWords{}), false, log)
+	realm, err := newRealmHeld("demo", demoPath, &realmTable{l: l, own: own}, newHeldSet(map[string]paths.Bind{sysTaskName: lentBind(sysTaskName, TaskPath)}, heldWords{}).of("demo", l.root.held), false, log)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -431,7 +431,7 @@ The maker runs `sealab skill setup` as a task in the realm with `CLAUDE_CONFIG_D
 If the maker sets the variable on the agent task alone, the setup task needs its own `--env CLAUDE_CONFIG_DIR=DIR`.
 For a session in `/work`, Claude Code 2.1.330 writes `projects/-work/<session id>.jsonl` below its config directory.
 A record holds the prompt, the whole system prompt and each tool result, including any file content the tool returns.
-The inference service supplies its credential on the host, so the harness does not receive it.
+The inference service supplies its credential, so the harness does not receive it.
 Two Claude tasks with one config directory share `.claude.json` and the auto-memory directory, `projects/-work/memory/`.
 Each task of the realm has the same volume and can read the records there that its user has permission to read.
 
@@ -499,7 +499,7 @@ When the variable is set and not empty, the front keeps its value, makes the dir
 If it cannot make the directory, it says why on standard error and ends with status 1.
 The record of a session is `sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` below the directory, for Codex 0.172.0.
 A record holds the prompt, the whole system prompt, and each tool result.
-The inference service supplies its credential on the host, so the harness does not receive it.
+The inference service supplies its credential, so the harness does not receive it.
 While the task runs, a file under `shell_snapshots` holds its exported environment, including its task variables and the `SEALAB_KEY` placeholder.
 A normal end removes the snapshot, and a stop can leave it in the volume.
 By default, tasks that use the same `CODEX_HOME` share its databases.
@@ -910,8 +910,8 @@ The stand-in exits with 2 without `--listen`, `--script` and `--record`.
 The reader makes each file that `--key`, `--token` and `--auto` name first, and `--record` makes its file.
 
 `--listen` must be an address of the host that a container reaches, and not the loopback (see `docs/reference/inference.md`, "Install a service").
-An inference service points at it with `--insecure-upstream` after `--` of `sealab host unit`, as `docs/reference/inference.md`, "Install a service" shows: `--insecure-upstream http://host.containers.internal:18080`.
-`--key` names a file that holds a made-up API key, and `--token` a file that holds a made-up OAuth token: each is the file `key` of the secret that the service's unit mounts, and no real credential belongs there.
+An inference service points at it with its flag `--insecure-upstream`, which stands after `--` of `sealab daemon new` (see `docs/reference/inference.md`, "Install a service").
+`--key` names a file that holds a made-up API key, and `--token` a file that holds a made-up OAuth token: each is the file `key` of the volume that the service's realm holds, and no real credential belongs there.
 `--auto` names a file that holds a made-up credential whose prefix gives its kind, as for a service with `--kind auto`: `sk-ant-api` an API key, `sk-ant-oat` a token, and another prefix passes in no form.
 The stand-in holds its prefixes apart from the service's, so that a test does not pass by a shared mistake.
 `--script`, `--key`, `--token` and `--auto` can each be given more than once.

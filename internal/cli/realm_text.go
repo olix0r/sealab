@@ -376,10 +376,8 @@ func (t *realmText) check() error {
 		if strings.Contains(v, ":") {
 			return fmt.Errorf("%s: %q is a mount, and the top lists the names of the volumes that the realm owns", at1("volumes", i), v)
 		}
-		// host.ValidName passes two names of the system's, which are names
-		// of services of the host alone.
-		if !host.ValidName(v) || v == host.TelemetryWriteName || v == host.TelemetryReadName {
-			return fmt.Errorf("%s: %q is not the name of a volume: one or more parts joined by \".\", each an ASCII letter, then ASCII letters, digits or \"_\", at most %d bytes in all, and no start with sealab in any case", at1("volumes", i), v, host.MaxNameLength)
+		if !host.ValidVolumeName(v) {
+			return fmt.Errorf("%s: %q is not the name of a volume: one or more parts joined by \".\", each an ASCII letter, then ASCII letters, digits or \"_\", at most %d bytes in all, and no start with sealab in any case", at1("volumes", i), v, host.MaxVolumeName)
 		}
 	}
 	if err := once("volumes", t.Volumes); err != nil {

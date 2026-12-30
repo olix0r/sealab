@@ -12,7 +12,7 @@
 | Realms: their names, images, networks, devices, tethers, environment, changes, limits and their inside as a text | [reference/realms.md](reference/realms.md) |
 | Volumes | [reference/volumes.md](reference/volumes.md) |
 | Tasks: how they run, how they end, daemons, and a reboot | [reference/tasks.md](reference/tasks.md) |
-| The services of the host, and how to add one | [reference/services.md](reference/services.md) |
+| Services, and how to add one | [reference/services.md](reference/services.md) |
 | The inference services: Anthropic, OpenAI, Antigravity, Jev, Tinker and llama.cpp | [reference/inference.md](reference/inference.md) |
 | The git service | [reference/git.md](reference/git.md) |
 | The service of a list of open items | [reference/services.md](reference/services.md#a-list-of-open-items) |

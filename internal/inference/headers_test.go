@@ -1,6 +1,7 @@
 package inference_test
 
 import (
+	"context"
 	"flag"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/inference/jev"
 	"tangled.org/olix0r.net/sealab/internal/inference/openai"
 	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
+	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
@@ -66,10 +68,15 @@ func runCommand(t *testing.T, name, key, upstream string, p inference.Provider) 
 	c := inference.Command{Name: "sealab-svc-test", Flags: func(*flag.FlagSet) func() (inference.Provider, []any, error) {
 		return func() (inference.Provider, []any, error) { return p, nil, nil }
 	}}
+	old := inference.ServeNamed
+	t.Cleanup(func() { inference.ServeNamed = old })
+	inference.ServeNamed = func(ctx context.Context, name string, srv *http.Server) error {
+		return service.ServeAt(ctx, sock, srv, name)
+	}
 	stderr := &logBuffer{}
 	done := make(chan int, 1)
 	go func() {
-		done <- c.Run([]string{"--name", name, "--socket", sock, "--key", keyFile, "--insecure-upstream", upstream}, io.Discard, stderr)
+		done <- c.Run([]string{"--name", name, "--key", keyFile, "--insecure-upstream", upstream}, io.Discard, stderr)
 	}()
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 		if _, err := os.Stat(sock); err == nil {

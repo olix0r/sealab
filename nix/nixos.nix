@@ -48,10 +48,9 @@ in
           system.preSwitchChecks = lib.mkIf cfg.enable {
             sealab = ''
               if entry=$(${pkgs.getent}/bin/getent passwd ${lib.escapeShellArg cfg.user}); then
-                IFS=: read -r _ _ uid _ _ home _ <<<"$entry"
+                IFS=: read -r _ _ _ _ _ home _ <<<"$entry"
                 ${cfg.package}/bin/sealab linker --check \
-                  --state "$home/.local/state/sealab/state" \
-                  --services "/run/user/$uid/sealab/services"
+                  --state "$home/.local/state/sealab/state"
               fi
             '';
           };
@@ -103,7 +102,7 @@ in
     ];
 
     systemd.user.services.sealab-apply = {
-      description = "sealab loads its images, starts its two units and makes the description of the root";
+      description = "sealab loads its images, starts its units and makes the description of the root";
       unitConfig.ConditionUser = cfg.user;
       wantedBy = [ "default.target" ];
       serviceConfig = {

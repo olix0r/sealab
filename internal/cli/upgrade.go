@@ -56,7 +56,7 @@ A step back: with the older binary's list in FILE, do the Going back parts that 
 3. Run ` + "`sealab skill upgrade - < FILE`" + `, and do what a Do part asks for before the restart.
 4. Run ` + "`sealab host install --dry-run`" + `, then ` + "`sealab host install`" + `, with ` + "`--no-telemetry`" + ` when the install has no telemetry service. When it puts the old units back, run ` + "`sh install.sh --version OLD`" + ` too.
 5. Do "The daemons", below, and what is left of the Do parts.
-6. For each service that runs an image of a release, but for the telemetry service, which ` + "`sealab host install`" + ` updates, run ` + "`podman pull ghcr.io/olix0r/NAME:VERSION`" + `, with the VERSION that ` + "`sealab version`" + ` now prints, write its unit again with ` + "`sealab host unit`" + `, run ` + "`systemctl --user daemon-reload`" + `, and restart it.
+6. For each word of the root that leads to an image ` + "`ghcr.io/olix0r/NAME`" + ` of a release, as ` + "`sealab realm show`" + ` prints them, run ` + "`podman pull ghcr.io/olix0r/NAME:VERSION`" + `, with the VERSION that ` + "`sealab version`" + ` now prints. Stop each daemon that runs the word, run ` + "`sealab realm bind --image WORD=ghcr.io/olix0r/NAME:VERSION`" + `, and start the daemon again.
 
 A step back: first run the newer ` + "`sealab skill upgrade - < FILE`" + ` with the older list, and do its Going back parts, from the newest to the oldest. Then run ` + "`sh install.sh --version OLD`" + ` and ` + "`sealab host install`" + `, and step 6 with OLD: for ` + "`v0.1.0-rc.1`" + `, see Going back. Before you get a version with no ` + "`sealab host install`" + `, run ` + "`sealab host uninstall`" + `.
 
@@ -75,20 +75,19 @@ In the checkout.
 5. When the file that ` + "`command -v sealab`" + ` names is a copy, and no link to ` + "`bin/sealab`" + `, copy the new one there.
 6. When ` + "`git diff --stat OLD HEAD -- tether`" + ` prints a line, build ` + "`sealab-tether`" + ` again: ` + "`cargo install --locked --path tether`" + ` (` + "`docs/reference/install.md`" + `, "Install").
 7. Build again each image that you built, in the order of ` + "`install.md`" + `, "The images", with all its commands there or in a document that it names, ` + "`go build`" + ` and ` + "`cp`" + ` too, or it gets old files. ` + "`bin/sealab realm show`" + ` prints the images of the root's words, and ` + "`grep -h ^Image= ~/.config/containers/systemd/*.container`" + ` those of the units. An image that you pulled is not yours to build.
-8. Copy ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, with what you changed, such as a flag.
-9. For each service of the host, print its unit with ` + "`bin/sealab host unit`" + `, with the options that its file shows, to a new file, and compare the two. When they are the same, keep the file: a new image needs the restart alone. Else take the new one, with what you added, such as ` + "`MemoryMax=`" + `.
-10. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-runner sealab-linker`" + `, and restart each service of the host with a new image or unit. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
-11. Do "The daemons", below.
-12. Do the rest of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` change only as the Do parts say.
+8. Copy ` + "`units/sealab-telemetry.container`" + `, ` + "`units/sealab-runner.container`" + ` and ` + "`units/sealab-linker.container`" + ` to ` + "`~/.config/containers/systemd/`" + `, with what you changed, such as a flag or ` + "`MemoryMax=`" + `.
+9. Run ` + "`systemctl --user daemon-reload`" + `, then ` + "`systemctl --user restart sealab-telemetry sealab-runner sealab-linker`" + `. Compare ` + "`bin/sealab version`" + ` with ` + "`bin/sealab service call /sys/version/Get`" + `.
+10. Do "The daemons", below.
+11. Do the rest of the Do parts. ` + "`sealab realm list`" + ` and ` + "`sealab daemon list`" + ` change only as the Do parts say.
 
 ### A step back
 
 1. Before any build, with the older binary's list in FILE, run the newer ` + "`sealab skill upgrade - < FILE`" + ` (` + "`bin/sealab`" + ` if ` + "`sealab`" + ` is an older copy). Do its Going back parts, from the newest to the oldest. Without FILE, ` + "`git show OLD:CHANGES.md > FILE`" + ` writes it.
 2. Write down the checkout's commit, NEW, and run ` + "`git checkout OLD`" + `.
-3. Do steps 3 to 12 of "By hand", which differ here:
+3. Do steps 3 to 11 of "By hand", which differ here:
    - Step 4: run ` + "`bin/sealab linker --check`" + ` alone, not ` + "`skill upgrade -`" + `.
    - Step 6: run ` + "`git diff --stat OLD NEW -- tether`" + `.
-   - Step 12: do what is left of the Going back parts, not of the Do parts.
+   - Step 11: do what is left of the Going back parts, not of the Do parts.
 
 ## The daemons
 

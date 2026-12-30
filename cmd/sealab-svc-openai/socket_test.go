@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,16 +13,23 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // TestMain lets a test run the command in a process of its own, as the
-// image's entry point does: SEALAB_TEST_MAIN holds the arguments as JSON.
+// image's entry point does: SEALAB_TEST_MAIN holds the arguments as
+// JSON, and SEALAB_TEST_SOCKET the socket to serve on.
 func TestMain(m *testing.M) {
 	if args := os.Getenv("SEALAB_TEST_MAIN"); args != "" {
 		var argv []string
 		if err := json.Unmarshal([]byte(args), &argv); err != nil {
 			os.Exit(99)
+		}
+		// The directory of the served names is in a task alone.
+		inference.ServeNamed = func(ctx context.Context, name string, srv *http.Server) error {
+			return service.ServeAt(ctx, os.Getenv("SEALAB_TEST_SOCKET"), srv, name)
 		}
 		os.Exit(run(argv, os.Stdout, os.Stderr))
 	}
@@ -40,9 +49,9 @@ func TestOptionsStarReachesTheRulesOnTheRealSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(t.TempDir(), "inference.sock")
-	data, _ := json.Marshal([]string{"--name", "main.openai", "--socket", sock, "--key", key})
+	data, _ := json.Marshal([]string{"--name", "main.openai", "--key", key})
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data))
+	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data), "SEALAB_TEST_SOCKET="+sock)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {

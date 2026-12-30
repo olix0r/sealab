@@ -317,7 +317,7 @@ func (sv *serviceView) readsBy(s *sides) string {
 	return s.pathTo(server)
 }
 
-// hostName is the name of the service of the host that the facts lead to: on
+// hostName is the name of the root that the facts lead to: on
 // the host, the name itself when it is held.
 func (sv *serviceView) hostName(f serviceFacts) string {
 	if sv.realm == "" && f.held {

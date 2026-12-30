@@ -29,19 +29,14 @@ func TestTheCommandRefusesWhatItCannotServe(t *testing.T) {
 		args []string
 		want string
 	}{
-		"nothing":                       {nil, "it needs --name, --socket and --state"},
-		"an argument":                   {[]string{"--name", "a.b", "--socket", "/s", "--state", dir, "more"}, "no argument"},
-		"a relative socket":             {[]string{"--name", "a.b", "--socket", "s", "--state", dir}, "absolute --socket"},
-		"a relative state":              {[]string{"--name", "a.b", "--socket", "/s", "--state", "d"}, "absolute --state"},
-		"a relative forward":            {[]string{"--name", "a.b", "--socket", "/s", "--state", dir, "--forward-socket", "f"}, "absolute --forward-socket"},
-		"no bytes":                      {[]string{"--name", "a.b", "--socket", "/s", "--state", dir, "--max-bytes", "0"}, "at least 1"},
-		"no bytes of rows":              {[]string{"--name", "a.b", "--socket", "/s", "--state", dir, "--max-rows-bytes", "0"}, "--max-rows-bytes of at least 1"},
-		"an absent state":               {[]string{"--name", "a.b", "--socket", "/s", "--state", filepath.Join(dir, "absent")}, "the directory of the store"},
-		"a read name that is no name":   {[]string{"--name", "a.b", "--socket", "/x/a.b/s", "--state", dir, "--read-name", "a/b"}, `"a/b" is no service name`},
-		"a read name with a space":      {[]string{"--name", "a.b", "--socket", "/x/a.b/s", "--state", dir, "--read-name", "x y"}, `"x y" is no service name`},
-		"its own name as the read name": {[]string{"--name", "a.b", "--socket", "/x/a.b/s", "--state", dir, "--read-name", "a.b"}, "another name"},
-		"a read name whose socket is the first socket": {[]string{"--name", "a.b", "--socket", "/x/c.d/service.sock", "--state", dir, "--read-name", "c.d"}, "is in the directory of the read name"},
-		"a file where the read name's directory is":    {[]string{"--name", "a.b", "--socket", filepath.Join(dir, "a.b", "s"), "--state", dir, "--read-name", "a.file"}, "of the read service is absent"},
+		"nothing":            {nil, "it needs --socket and --state"},
+		"an argument":        {[]string{"--socket", "/s", "--state", dir, "more"}, "no argument"},
+		"a relative socket":  {[]string{"--socket", "s", "--state", dir}, "absolute --socket"},
+		"a relative state":   {[]string{"--socket", "/s", "--state", "d"}, "absolute --state"},
+		"a relative forward": {[]string{"--socket", "/s", "--state", dir, "--forward-socket", "f"}, "absolute --forward-socket"},
+		"no bytes":           {[]string{"--socket", "/s", "--state", dir, "--max-bytes", "0"}, "at least 1"},
+		"no bytes of rows":   {[]string{"--socket", "/s", "--state", dir, "--max-rows-bytes", "0"}, "--max-rows-bytes of at least 1"},
+		"an absent state":    {[]string{"--socket", "/s", "--state", filepath.Join(dir, "absent")}, "the directory of the store"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -59,44 +54,30 @@ func TestTheCommandRefusesWhatItCannotServe(t *testing.T) {
 	}
 }
 
-// The read service's socket has one place, and no flag names another.
-func TestTheCommandHasNoFlagReadSocket(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := Run([]string{"--name", "a.b", "--socket", "/s", "--state", t.TempDir(), "--read-name", "a.c", "--read-socket", "/r"}, &stdout, &stderr)
-	if code != 1 || !strings.Contains(stderr.String(), "flag provided but not defined: -read-socket") {
-		t.Errorf("status %d, stderr %q", code, stderr.String())
-	}
-}
-
-// sockets returns the path of the socket of the intake and of that of the
-// read service, each in the directory of its name, which it makes. The paths
-// are short: the path of a unix socket has a bound.
-func sockets(t *testing.T) (socket, readSocket string) {
+// socketIn returns the path of a socket in a new directory. The path is short:
+// the path of a unix socket has a bound.
+func socketIn(t *testing.T) string {
 	t.Helper()
-	services, err := os.MkdirTemp("", "tel")
+	dir, err := os.MkdirTemp("", "tel")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(services) })
-	for _, name := range []string{svcName, readName} {
-		if err := os.Mkdir(filepath.Join(services, name), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return filepath.Join(services, svcName, "service.sock"), filepath.Join(services, readName, "service.sock")
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return filepath.Join(dir, "service.sock")
 }
 
-// The command serves each service on its own socket, keeps an export that
-// the one takes, answers a reader on the other, and stops when its context
-// ends. A socket answers for its own name alone.
+// The command serves its two names on one socket: it keeps an export that comes
+// for the one, answers a reader who comes for the other, refuses a delivery of
+// any other name and a call of the one name on a connection of the other, and
+// stops when its context ends.
 func TestTheCommandServesAndStops(t *testing.T) {
 	dir := t.TempDir()
-	socket, readSocket := sockets(t)
+	socket := socketIn(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	var stderr bytes.Buffer
 	go func() {
-		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", dir}, io.Discard, &stderr)
+		done <- serve(ctx, []string{"--socket", socket, "--state", dir}, io.Discard, &stderr)
 	}()
 	post := func(c *http.Client, path, body string) *http.Response {
 		t.Helper()
@@ -108,7 +89,7 @@ func TestTheCommandServesAndStops(t *testing.T) {
 	}
 	// The intake reads the speaker of CONNECT; the read service ignores it.
 	intake := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/ab/cd", Name: svcName, Speaker: true})
-	reader := servicetest.Client(t, readSocket, servicetest.Delivery{Caller: "/ab", Name: readName})
+	reader := servicetest.Client(t, socket, servicetest.Delivery{Caller: "/ab", Name: readName})
 	resp := post(intake, "/Traces", tracesOf(callSpan(spanID(1), call{"m", noon, 1, 2, 3, 4})))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -121,17 +102,21 @@ func TestTheCommandServesAndStops(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"path":"/cd"`) || !strings.Contains(string(body), `"output_tokens":2`) {
-		t.Fatalf("Usage on the read socket: the answer is %d %s", resp.StatusCode, body)
+		t.Fatalf("Usage of the reader: the answer is %d %s", resp.StatusCode, body)
 	}
-	for what, c := range map[string]struct{ socket, name string }{
-		"the read service on the socket of the intake": {socket, readName},
-		"the intake on the socket of the read service": {readSocket, svcName},
-	} {
+	for _, name := range []string{"telemetry", "write", "sealab.telemetry.write"} {
 		_, server := servicetest.Pair(t)
-		reply := servicetest.Reply(t, servicetest.Send(t, c.socket, servicetest.Delivery{Caller: "/", Name: c.name}.Message(), server))
+		reply := servicetest.Reply(t, servicetest.Send(t, socket, servicetest.Delivery{Caller: "/", Name: name}.Message(), server))
 		// REFUSE, with the code not_found.
 		if !strings.HasPrefix(string(reply), "\x03\x00\x09not_found") {
-			t.Errorf("%s: the answer is %q, want REFUSE not_found", what, reply)
+			t.Errorf("%s: the answer is %q, want REFUSE not_found", name, reply)
+		}
+	}
+	for path, c := range map[string]*http.Client{"/Usage": intake, "/Traces": reader} {
+		resp := post(c, path, `{}`)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s of the other name: the answer is %d, want 404", path, resp.StatusCode)
 		}
 	}
 	intake.CloseIdleConnections()
@@ -147,79 +132,38 @@ func TestTheCommandServesAndStops(t *testing.T) {
 	}
 }
 
-// With a read name, the read service's socket is where the Linker finds the
-// service of that name: in the directory of the name, beside the directory of
-// the service's own socket, under the same file name. A unit of the host
-// mounts both directories and names no socket of the second.
-func TestTheReadSocketIsBesideTheServicesOwn(t *testing.T) {
-	socket, want := sockets(t)
-	services := filepath.Dir(filepath.Dir(socket))
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	var stderr bytes.Buffer
-	go func() {
-		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", t.TempDir()}, io.Discard, &stderr)
-	}()
-	c := servicetest.Client(t, want, servicetest.Delivery{Caller: "/", Name: readName})
-	resp, err := c.Post("http://sealab/Usage", "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatalf("no read service answers at %s: %v; the command wrote %s", want, err, stderr.String())
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("Usage at %s answers %d", want, resp.StatusCode)
-	}
-	c.CloseIdleConnections()
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("the command ends with %v", err)
-	}
-
-	// A directory that is absent is an error that names it: the unit lacks
-	// the second name.
-	err = serve(context.Background(), []string{"--name", svcName, "--socket", socket, "--read-name", "main.absent", "--state", t.TempDir()}, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), filepath.Join(services, "main.absent")) {
-		t.Fatalf("with no directory of the read name the command ends with %v, want an error that names the directory", err)
-	}
-}
-
-// A name has one program. A socket that another program serves is not taken
+// A socket that another program serves is not taken
 // from it: the command ends, and the other program serves on.
 func TestTheCommandTakesNoSocketThatAnotherProgramServes(t *testing.T) {
-	for _, which := range []string{"the intake", "the read service"} {
-		t.Run(which, func(t *testing.T) {
-			socket, readSocket := sockets(t)
-			taken := map[string]string{"the intake": socket, "the read service": readSocket}[which]
-			ln, err := net.Listen("unixpacket", taken)
+	taken := socketIn(t)
+	other, err := net.Listen("unixpacket", taken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		for {
+			c, err := other.Accept()
 			if err != nil {
-				t.Fatal(err)
+				return
 			}
-			defer ln.Close()
-			go func() {
-				for {
-					c, err := ln.Accept()
-					if err != nil {
-						return
-					}
-					io.WriteString(c, "the other program")
-					c.Close()
-				}
-			}()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			err = serve(ctx, []string{"--name", svcName, "--socket", socket, "--read-name", readName, "--state", t.TempDir()}, io.Discard, io.Discard)
-			if err == nil || !strings.Contains(err.Error(), taken) || !strings.Contains(err.Error(), "another program") {
-				t.Fatalf("the command ended with %v, want an error that names %s and another program", err, taken)
-			}
-			c, err := net.Dial("unixpacket", taken)
-			if err != nil {
-				t.Fatalf("the other program no longer serves its socket: %v", err)
-			}
-			defer c.Close()
-			if said, _ := io.ReadAll(c); string(said) != "the other program" {
-				t.Fatalf("the socket answers %q, want the other program", said)
-			}
-		})
+			io.WriteString(c, "the other program")
+			c.Close()
+		}
+	}()
+	bounded, cancelBounded := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelBounded()
+	err = serve(bounded, []string{"--socket", taken, "--state", t.TempDir()}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), taken) || !strings.Contains(err.Error(), "another program") {
+		t.Fatalf("the command ended with %v, want an error that names %s and another program", err, taken)
+	}
+	c, err := net.Dial("unixpacket", taken)
+	if err != nil {
+		t.Fatalf("the other program no longer serves its socket: %v", err)
+	}
+	defer c.Close()
+	if said, _ := io.ReadAll(c); string(said) != "the other program" {
+		t.Fatalf("the socket answers %q, want the other program", said)
 	}
 	// A socket that a program left behind is taken: nothing serves it.
 	dir := t.TempDir()
@@ -233,7 +177,7 @@ func TestTheCommandTakesNoSocketThatAnotherProgramServes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, []string{"--name", svcName, "--socket", socket, "--state", dir}, io.Discard, io.Discard)
+		done <- serve(ctx, []string{"--socket", socket, "--state", dir}, io.Discard, io.Discard)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if c, err := net.Dial("unixpacket", socket); err == nil {

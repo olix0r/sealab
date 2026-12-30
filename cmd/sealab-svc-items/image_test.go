@@ -39,7 +39,7 @@ func TestTheImageHoldsTheOneBinary(t *testing.T) {
 	}
 	c := got[0]
 	if !slices.Equal(c.Config.Entrypoint, []string{"/sealab-svc-items"}) || c.Config.Cmd != nil {
-		t.Errorf("the entry point is %q and the command %q; the unit's Exec gives the flags alone", c.Config.Entrypoint, c.Config.Cmd)
+		t.Errorf("the entry point is %q and the command %q; the command of the daemon gives the flags alone", c.Config.Entrypoint, c.Config.Cmd)
 	}
 	if c.Config.User != "" {
 		t.Errorf("the user is %q; the service must run as the root of the container, which owns its volume", c.Config.User)

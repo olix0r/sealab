@@ -335,13 +335,6 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	if x != nil && (len(in.Images) > 0 || len(in.Networks) > 0 || len(in.Devices) > 0 || len(in.Tethers) > 0) {
 		return nil, service.Errorf(service.InvalidArgument, "a removal with no realm takes only bind in a realm: images, networks, devices and tethers go from a realm that is named, or on the host from the root")
 	}
-	// The root holds the names of the host too. The answer lists them, so a
-	// removal that cannot list them is refused before it changes anything.
-	if x == nil {
-		if _, err := l.hostKeys(); err != nil {
-			return nil, service.Errorf(service.Unavailable, "%s", err.Error())
-		}
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
@@ -370,7 +363,13 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	if err != nil {
 		return nil, err
 	}
-	if x != nil {
+	if x == nil {
+		for _, key := range t.binds {
+			if _, ok := l.rootBinds[key]; ok {
+				return nil, service.Errorf(service.InvalidArgument, "the root holds /%s for the system, and no call takes it away", key)
+			}
+		}
+	} else {
 		starting := l.servedWith(x, true)
 		for _, key := range t.binds {
 			if _, ok := rec.Services[key]; ok {
@@ -413,6 +412,8 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	var up *heldSet
 	if x != nil {
 		up = set.up
+	} else {
+		l.bindSystem(bound)
 	}
 	note := &unboundOutput{}
 	if x == nil {

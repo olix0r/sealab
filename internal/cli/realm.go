@@ -819,7 +819,7 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 		down := map[string]string{}
 		if r, err := c.here(); err == nil {
 			for _, n := range out.Services {
-				// A name that leads to no service of the host was not tried.
+				// A name that leads to no name of the caller's was not tried.
 				if n.To == "" {
 					continue
 				}
@@ -831,11 +831,7 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 					// A path below a set or a server is in no list. A path
 					// that is wrongly spelled gives no description, and the
 					// cell names it.
-					own := ""
-					if r.Realm == nil {
-						own = "@" + out.ID + ":" + strings.TrimPrefix(n.Name, "/")
-					}
-					if d, err := c.describeRight(name, n.To, own); err != nil || d.Entries == nil && d.Endpoints == nil {
+					if d, err := c.describe(n.To); err != nil || d.Entries == nil && d.Endpoints == nil {
 						down[n.Name] = "no description of " + find.URL(n.To)
 					}
 				default:

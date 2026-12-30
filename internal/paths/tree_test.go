@@ -11,11 +11,7 @@ import (
 // "" for the root itself. The binds of a realm are a list with commas: "L=R"
 // lends R of the maker as L, "L" lends L under itself, and "own L=R" is a bind
 // that the realm made. A daemon is its name, with ":stopped" when it is stopped.
-// With outside, servers that are no daemon serve the realm's other given paths.
-type world map[string]struct {
-	binds, daemons string
-	outside        bool
-}
+type world map[string]struct{ binds, daemons string }
 
 // with returns a copy of w with the realm name set.
 func (w world) with(name, binds, daemons string) world {
@@ -84,7 +80,6 @@ func (w world) tree(t testing.TB) *Realm {
 			}
 			r = r.Realms[part]
 		}
-		r.Outside = w[name].outside
 		for _, b := range list(w[name].binds) {
 			r.Binds = append(r.Binds, bind(t, b))
 		}
@@ -97,16 +92,13 @@ func (w world) tree(t testing.TB) *Realm {
 }
 
 // show writes an answer as the tables give it: "unavailable", "not_found",
-// "outside" with the path after a space, or "./REALM/DAEMON" with the rest of
-// the path after a space.
+// or "./REALM/DAEMON" with the rest of the path after a space.
 func show(a Answer) string {
 	switch a.Kind {
 	case Unavailable:
 		return "unavailable"
 	case NotFound:
 		return "not_found"
-	case Outside:
-		return "outside " + strings.Join(a.Rest, "/")
 	}
 	s := "./" + strings.Join(append(slices.Clone(a.Realm), a.Daemon), "/")
 	if len(a.Rest) > 0 {

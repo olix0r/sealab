@@ -23,16 +23,8 @@ Each ask passes the Linker, so each connection has a record with no code and no 
 The Linker's record says who called and which server took the connection, and the server's span counts only by that record.
 So a server states how much and how often, and never who called.
 A server sends to the `/telemetry/write` of its own realm, so it needs that bind.
-A unit of the host has no realm, and sends no span.
 The Runner sends nothing.
 Work of a service outside a call makes no span.
-
-Two other shapes are tempting for the units of the host, and each costs more:
-
-- A socket for each service that sends.
-  Each service then needs a sender, each unit a mount, and the telemetry service a rule to find each directory.
-- A reader of the journal.
-  The form of a line then becomes a contract, and the reader can read every task's log.
 
 ## The count of a model call
 

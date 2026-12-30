@@ -121,7 +121,7 @@ func TestEachCallOnADeliveredConnectionSendsASpan(t *testing.T) {
 		socket := filepath.Join(connectDir(t), s.Name+".sock")
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error)
-		go func() { done <- service.ServeAt(ctx, socket, s.Name, service.NewServer(service.Handler(s))) }()
+		go func() { done <- service.ServeAt(ctx, socket, service.NewServer(service.Handler(s)), s.Name) }()
 		h2 := servicetest.H2Client(servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: s.Name}))
 		get(t, h2, "POST", "/Who", "{}")
 		get(t, h2, "GET", "/", "")

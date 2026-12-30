@@ -36,7 +36,8 @@ realm reef removed
 
 The agent talks to its model, and to nothing else.
 Without `2>/dev/null`, a terminal also shows each step of the agent.
-`--bind /model/anthropic=/anthropic` lends the realm the service `/anthropic`, which runs on the host and holds the API key, so the agent never sees it.
+`--bind /model/anthropic=/anthropic` lends the realm the service `/anthropic`.
+A daemon in another realm serves it and holds the API key, so the agent never sees it.
 By convention, a realm holds a model at `/model/KIND`, where KIND is `anthropic` for Claude Code, `openai` for Codex and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
 The *root* is the realm of the host itself, and the *operator* is the person who runs sealab there.
 The operator gave the root a short name for the image of the agents, the *word* `agent`, and `reef` takes the image by that word.
@@ -58,11 +59,12 @@ sealab adds names and boundaries, and leaves the rest where it is.
 
 - A realm is a slice, and a realm below it is a slice inside that slice.
 - A task is a transient unit below that slice, which runs a rootless podman container. Its standard error is its log, in a file of the host, and its standard output is kept as its result.
-- A service of the host is a unit that you install, start and stop yourself, but for the telemetry service, which `sealab host install` installs and starts. `sealab host unit` prints such a unit, and sealab finds the service by its socket. A program in a realm can also serve a name.
+- A service is a program in a realm that serves a name, such as a *daemon*: a standing order to run a task. You bind the name in a realm that needs it.
 
-Two units of sealab's own do the work.
+Three units of sealab's own run outside every realm, and you install and update them together.
 The *Linker* decides who reaches what: it serves the socket of each task, and it has no network and cannot start a program itself.
 The *Runner* starts and stops the tasks, and no task can reach it.
+*Telemetry* keeps what the Linker and the tasks send it, and answers its readers.
 
 ## What sealab does not do
 
@@ -91,6 +93,7 @@ You run only the ones that you want, and the core needs none of them.
 
 You need Linux 6.12 or later with systemd, git, rootless podman with Quadlet (the part of podman that makes units of systemd from files) and a range of sub-ids for your user, and the version of Go that `go.mod` names, or a later one.
 You also need Rust 1.87 or later with Cargo and a linker (`cc`), for `sealab-tether`, which writes the log of each task.
+The telemetry service holds SQLite, so its build needs a C compiler and the static C library.
 The builds need the network.
 
 ```sh
@@ -105,11 +108,15 @@ podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
 podman build -t localhost/sealab-base-lower:dev --target lower -f images/base/Containerfile bin
 podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
 cargo install --locked --path tether     # puts sealab-tether in ~/.cargo/bin
+CGO_ENABLED=1 go build -tags 'sqlite_omit_load_extension netgo osusergo' \
+    -ldflags '-linkmode external -extldflags -static' \
+    -o bin/sealab-svc-telemetry ./cmd/sealab-svc-telemetry
+podman build -t localhost/sealab-svc-telemetry:dev -f images/svc-telemetry/Containerfile bin
 
 mkdir -p ~/.config/containers/systemd
-cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
+cp units/sealab-runner.container units/sealab-linker.container units/sealab-telemetry.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
-systemctl --user start sealab-runner sealab-linker
+systemctl --user start sealab-telemetry sealab-runner sealab-linker
 
 bin/sealab realm bind --image base=localhost/sealab-base:dev
 bin/sealab realm new first --image base
@@ -126,7 +133,7 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 - [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.
 - [A bridge](docs/reference/bridge.md): how to join a realm of one host to a realm of another. Its program is in `bridge/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#the-bridge).
 - [sealab-tether](tether/README.md): the program that writes the log of each task and makes the network of a task with tethers. It is in `tether/`, a Rust package that [builds apart from the Go code](docs/reference/building.md#sealab-tether).
-- [The demo](docs/reference/demo.md): a tour of services, realms, tasks and limits, with no key. It needs the images of [An agent with a model](docs/reference/install.md#an-agent-with-a-model).
+- [The demo](docs/reference/demo.md): a tour of services, realms, tasks and limits, with no key. It needs `sealab-tether` and the images of [An agent with a model](docs/reference/install.md#an-agent-with-a-model).
 
 ## Authorship and license
 

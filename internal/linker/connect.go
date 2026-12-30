@@ -56,8 +56,7 @@ type connection struct {
 	// id of the connection.
 	msg connectMsg
 	// service is the path by which the realm holds what was asked, host the
-	// name of the host that it reaches, and server the realm path of the
-	// server.
+	// name of the root that it reaches, and server the path of the server.
 	service, host, server string
 }
 
@@ -155,14 +154,14 @@ func (m *Realm) resolve(c *connection, parts []string) (to *destination, rest st
 	if f.to.dial == nil && !f.to.system {
 		return nil, "", service.Errorf(service.Unavailable, "%s", goneServer)
 	}
-	c.server = f.to.realm.String()
+	c.server = f.to.path.String()
 	if len(f.below) > 0 {
 		rest = "/" + strings.Join(f.below, "/")
 	}
 	switch {
-	// The Linker serves no path below a name of the system's but the Run of
+	// The Linker serves no path below a name of its own but the Run of
 	// TaskService.
-	case f.to.system && rest != "" && (f.target != TaskService || rest != runRest):
+	case f.to.system && rest != "" && (f.host != TaskPath || rest != runRest):
 		return nil, "", service.Errorf(service.NotFound, "%s", m.notFound(asked))
 	case len(rest) > maxRest:
 		return nil, "", service.Errorf(service.InvalidArgument, "the rest of the name has at most %d bytes", maxRest)

@@ -10,6 +10,14 @@ package otlp
 // OTLP over HTTP, with the three signals as three endpoints.
 const Protocol = "opentelemetry.io/otlp/v1"
 
+// WriteName is the name in the realm sys of the service that takes the
+// exports, and ReadName of the one that answers a reader. The telemetry service
+// serves both on one socket, and the Linker names them in CONNECT.
+const (
+	WriteName = "telemetry/write"
+	ReadName  = "telemetry/read"
+)
+
 // TaskStartedEvent is the event name of the Linker's log record of a task's
 // start. The record holds the ids of the span of the task's life, which the
 // Linker sends at the task's end.

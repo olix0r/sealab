@@ -19,9 +19,9 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -30,11 +30,12 @@ import (
 // is the image's.
 const baseImage = "localhost/sealab-base:dev"
 
-// The names of the stand-ins of the host's services. The task's realm holds
-// heldService and not unheldService.
+// The names of the stand-ins, which are the two names of telemetry: a server
+// outside the realms serves these two alone. The task's realm holds heldService
+// and not unheldService.
 const (
-	heldService   = "standin"
-	unheldService = "other"
+	heldService   = otlp.WriteName
+	unheldService = otlp.ReadName
 )
 
 // script is what the task of the realm does. Each step keeps what it saw in a
@@ -87,7 +88,7 @@ type shownTask struct {
 // real container that calls back through its realm's socket. The Runner runs
 // as root of podman's user namespace, as the installed one does: see
 // NewTestHost. The test holds one life of a task, once through: the names of
-// its realm, a call of a service of the host and a refusal, a realm and a task
+// its realm, a call of a stand-in and a refusal, a realm and a task
 // that the task makes, its end, its output, a stop and the
 // removal of the realm. It does not hold what the container can reach beyond
 // the sockets that the task looks for: the tests of the podman line hold that.
@@ -104,15 +105,9 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		}
 	})
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	services := shortDir(t)
-	held := newStandIn(t, services, heldService)
-	unheld := newStandIn(t, services, unheldService)
-	dir, err := host.OpenDir(services)
-	if err != nil {
-		t.Fatal(err)
-	}
+	held, unheld, standIns := newStandIns(t)
 	l, err := linker.New(linker.Config{
-		Services:  linker.HostDir(dir, log),
+		Telemetry: standIns,
 		Read:      linker.Upstream(runnerSocket),
 		Runner:    linker.NewRunnerClient(runnerSocket, log),
 		RealmDir:  realms,
@@ -143,7 +138,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		"args":  []string{"sh", "-c", script},
 		"env": map[string]string{
 			"HELD": heldService, "UNHELD": unheldService,
-			"HELD_SOCKET": filepath.Join(services, heldService, host.SocketName),
+			"HELD_SOCKET": standIns,
 		},
 	})
 	if err != nil {
@@ -177,7 +172,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 
 	// b. What the task saw inside its container.
 	var names []string
-	if err := json.Unmarshal([]byte(saw.Names), &names); err != nil || !slices.Equal(names, []string{"/" + heldService, "/sys/realm", "/sys/service", "/sys/task"}) {
+	if err := json.Unmarshal([]byte(saw.Names), &names); err != nil || !slices.Equal(names, []string{"/sys/realm", "/sys/service", "/sys/task", "/" + heldService}) {
 		t.Errorf("b. realm show inside the task gives the names %s, and not exactly the realm's four", saw.Names)
 	}
 	if !strings.Contains(saw.Called, held.token) {
@@ -331,13 +326,13 @@ func serve(t *testing.T, what string, run func(context.Context) error, socket st
 	}
 }
 
-// standIn is a service of the host that takes deliveries on its socket in the
-// directory of the host's services. The server of deliveries gives it each
-// request with the path /NAME/ENDPOINT, or /NAME for a GET of "/", and with the
-// caller of CONNECT in Sealab-Realm. A GET of /NAME gets its description, and
-// it records nothing of that. Every other request, of any method and any
-// path, is recorded with its path and the values of its Sealab-Realm header,
-// and gets the stand-in's token as JSON.
+// standIn serves one name of the socket of telemetry. The server of deliveries
+// gives it each request with the path /NAME/ENDPOINT, or /NAME for a GET of "/",
+// and with the caller of CONNECT in Sealab-Realm. A GET of /NAME gets its
+// description, and it records nothing of that, nor of an export of the Linker's
+// own spans. Every other request, of any method and any path, is recorded with
+// its path and the values of its Sealab-Realm header, and gets the stand-in's
+// token as JSON.
 type standIn struct {
 	token string
 	mu    sync.Mutex
@@ -349,32 +344,42 @@ type standInCall struct {
 	realm []string
 }
 
-func newStandIn(t *testing.T, services, name string) *standIn {
+// newStandIns serves heldService and unheldService at one socket, as the unit
+// of telemetry does.
+func newStandIns(t *testing.T) (held, unheld *standIn, socket string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	held, unheld = newStandIn(t, mux, heldService), newStandIn(t, mux, unheldService)
+	socket = filepath.Join(shortDir(t), "telemetry.sock")
+	serve(t, "the stand-ins", func(ctx context.Context) error {
+		return service.ServeAt(ctx, socket, &http.Server{Handler: mux}, heldService, unheldService)
+	}, socket)
+	return held, unheld, socket
+}
+
+func newStandIn(t *testing.T, mux *http.ServeMux, name string) *standIn {
 	t.Helper()
 	raw := make([]byte, 8)
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)
 	}
 	s := &standIn{token: hex.EncodeToString(raw)}
-	description := fmt.Sprintf(`{"service":%q,"description":"A stand-in of a service of the host, for a test.","endpoints":[{"name":"Call","description":"Answers with a token. The body is any bytes, and the answer is JSON."}]}`, name)
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	description := fmt.Sprintf(`{"service":%q,"description":"A stand-in of a service, for a test.","endpoints":[{"name":"Call","description":"Answers with a token. The body is any bytes, and the answer is JSON."}]}`, name)
+	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && r.URL.Path == "/"+name {
 			io.WriteString(w, description)
 			return
 		}
-		s.mu.Lock()
-		s.calls = append(s.calls, standInCall{path: r.URL.Path, realm: r.Header.Values(service.ScopeHeader)})
-		s.mu.Unlock()
+		if r.Header.Get(service.SpeakerHeader) != service.SpeakerSystem {
+			s.mu.Lock()
+			s.calls = append(s.calls, standInCall{path: r.URL.Path, realm: r.Header.Values(service.ScopeHeader)})
+			s.mu.Unlock()
+		}
 		fmt.Fprintf(w, `{"token":%q}`, s.token)
-	})
-	if err := os.Mkdir(filepath.Join(services, name), 0o700); err != nil {
-		t.Fatal(err)
 	}
-	socket := filepath.Join(services, name, host.SocketName)
-	serve(t, "the stand-in "+name, func(ctx context.Context) error {
-		return service.ServeAt(ctx, socket, name, &http.Server{Handler: handler})
-	}, socket)
+	mux.HandleFunc("/"+name, handler)
+	mux.HandleFunc("/"+name+"/", handler)
 	return s
 }
 

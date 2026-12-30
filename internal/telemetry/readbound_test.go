@@ -45,7 +45,7 @@ func serveReads(t *testing.T, f *fixture) func(caller string) *http.Client {
 // the returned function.
 func deliverReads(t *testing.T, f *fixture, mod func(*http.Server)) func(caller string) net.Conn {
 	t.Helper()
-	_, socket := sockets(t)
+	socket := socketIn(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	srv := service.NewServer(service.Handler(f.s.ReadServices()...))
@@ -53,7 +53,7 @@ func deliverReads(t *testing.T, f *fixture, mod func(*http.Server)) func(caller 
 	if mod != nil {
 		mod(srv)
 	}
-	go func() { done <- service.ServeAt(ctx, socket, readName, srv) }()
+	go func() { done <- service.ServeAt(ctx, socket, srv, readName) }()
 	t.Cleanup(func() { cancel(); <-done })
 	return func(caller string) net.Conn {
 		conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: caller, Name: readName})

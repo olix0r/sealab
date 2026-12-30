@@ -77,7 +77,7 @@ func TestRealmBindBringsANameUpThroughTheRealmBetween(t *testing.T) {
 func TestRealmBindOnTheHostGivesTheRootAName(t *testing.T) {
 	h, _ := servedHost(t)
 	wantLines(t, "realm bind on the host", h.must(t, "realm", "bind", "--bind", "/bot=./team/inbox"),
-		`SERVICE +PROTOCOL +SOURCE`, `/bot +x.example/inbox/v1 +\./team/inbox`, `/sys/task +sealab.olix0r.net/task/v1 +-`)
+		`SERVICE +PROTOCOL +SOURCE`, `/bot +x.example/inbox/v1 +\./team/inbox`, `/sys +- +\./sys`)
 	h.must(t, "realm", "new", "x", "--bind", "/mail=/bot", "--image", "runs")
 	wantLines(t, "realm show", h.must(t, "realm", "show", "x"), `/mail +x.example/inbox/v1 +/team/inbox`)
 	for _, c := range []struct {
@@ -122,7 +122,7 @@ func TestRealmBindOnTheHostGivesTheRootWords(t *testing.T) {
 
 // On the host, realm show with no realm prints the root: its words with their
 // sources, its names, and the volumes that the host offers. A name that the root
-// binds has the source REALM/NAME, and a name of the host has none.
+// binds has the source ./REALM/NAME, and so has the set /sys.
 func TestRealmShowOnTheHostPrintsTheRoot(t *testing.T) {
 	h, _ := servedHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
@@ -130,7 +130,7 @@ func TestRealmShowOnTheHostPrintsTheRoot(t *testing.T) {
 	h.must(t, "realm", "bind", "--bind", "/bot=./team/inbox", "--network", "inet=pasta", "--device", "gpu=nvidia.com/gpu=0")
 	out := h.must(t, "realm", "show")
 	wantLines(t, "realm show on the host", out, `realm   the root`,
-		`SERVICE +PROTOCOL +SOURCE`, `/bot +x.example/inbox/v1 +\./team/inbox`, `/team.anthropic +anthropic.com/messages/v1 +-`,
+		`SERVICE +PROTOCOL +SOURCE`, `/bot +x.example/inbox/v1 +\./team/inbox`, `/team.anthropic +anthropic.com/messages/v1 +\./zz/team.anthropic`, `/sys +- +\./sys`,
 		`IMAGE +SOURCE`, `runs +localhost/runs:dev`, `NETWORK +SOURCE`, `inet +pasta`, `DEVICE +SOURCE`, `gpu +nvidia.com/gpu=0`, `VOLUME`, `team.src`)
 	wantAbsent(t, "realm show on the host", out, "limits", "PATH")
 	var shown realmOut

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/cli"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -36,13 +35,7 @@ func TestATaskResultIsItsStandardOutputAndItsLogItsStandardError(t *testing.T) {
 		}
 	})
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	services := shortDir(t)
-	dir, err := host.OpenDir(services)
-	if err != nil {
-		t.Fatal(err)
-	}
 	l, err := linker.New(linker.Config{
-		Services:  linker.HostDir(dir, log),
 		Read:      linker.Upstream(runnerSocket),
 		Runner:    linker.NewRunnerClient(runnerSocket, log),
 		RealmDir:  realms,

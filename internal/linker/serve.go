@@ -35,8 +35,16 @@ func (l *Linker) leadToken(token string) (*destination, lead) {
 	if at.kind != paths.Server {
 		return nil, at
 	}
-	to := &destination{name: at.served, realm: at.realm.realmPath(), key: serveKey{at.realm.id, at.served}, task: l.servingTaskLocked(at.daemon)}
-	if to.task != "" {
+	to := &destination{name: at.served, realm: at.realm.realmPath(), key: serveKey{at.realm.id, at.served}}
+	to.path = to.realm
+	if s := at.daemon.system; s != nil {
+		to.name = strings.Join(append(at.realm.path.Parts()[1:], at.served), "/")
+		to.host = l.systemKey(at.realm.fullName() + "/" + at.served)
+		if to.system = s.dial == nil; !to.system {
+			to.dial = func(ctx context.Context) (net.Conn, error) { return s.dial(ctx, to.name) }
+		}
+	} else if task := l.servingTaskLocked(at.daemon); task != nil {
+		to.task, to.path = task.id, task.path
 		to.dial = func(ctx context.Context) (net.Conn, error) {
 			return host.DialPacketBelow(ctx, l.dir, to.task, serveName, to.name+".sock")
 		}
@@ -97,32 +105,21 @@ func (l *Linker) servingLocked(x *child, name string) *child {
 	return daemon
 }
 
-// servingTaskLocked returns d's id when d is a task, and else the id of the
-// live task of the daemon d, or "" when d has none. Of the tasks that the
+// servingTaskLocked returns d when d is a task, and else the live task of the
+// daemon d, or nil when d has none. Of the tasks that the
 // daemon runs itself, and not of the tasks that those tasks run, it is the task
 // that the Linker accepted last, with the greater id on a tie: while an old task
 // stops and a new one starts, the answer does not move back and forth, and each
 // move would be one more fetch of the description. The caller holds l.mu.
-func (l *Linker) servingTaskLocked(d *child) string {
+func (l *Linker) servingTaskLocked(d *child) *child {
 	if d.isTask() {
-		return d.id
+		return d
 	}
 	live := slices.DeleteFunc(l.liveTasksLocked(d), func(c *child) bool { return c.parent != d })
 	if len(live) == 0 {
-		return ""
+		return nil
 	}
 	return slices.MaxFunc(live, func(a, b *child) int {
 		return cmp.Or(a.rec.StartedAt.Compare(b.rec.StartedAt), strings.Compare(a.id, b.id))
-	}).id
-}
-
-// servingTask returns the name that the token leads to,
-// and the task that a delivery of it dials now, or "" when nothing serves it or
-// its daemon has no live task.
-func (l *Linker) servingTask(token string) (task string, key serveKey) {
-	to, _ := l.leadToken(token)
-	if to == nil {
-		return "", serveKey{}
-	}
-	return to.task, to.key
+	})
 }

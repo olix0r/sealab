@@ -24,7 +24,6 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 	"tangled.org/olix0r.net/sealab/internal/top"
@@ -255,7 +254,7 @@ func waitScreen(t *testing.T, sim tcell.SimulationScreen, texts ...string) {
 	t.Fatalf("no line of the screen holds %q:\n%s", texts, strings.Join(screenLines(sim), "\n"))
 }
 
-// serveRead serves a stand-in of the read service on the host, as name: its
+// serveRead serves a stand-in of the read service at the name of the root called name: its
 // Usage gives 3 calls of the path "/", its Follow gives one span of "/" and
 // then holds, and it keeps the body of each call.
 func (h *testHost) serveRead(t *testing.T, name string) func() []string {
@@ -266,7 +265,7 @@ func (h *testHost) serveRead(t *testing.T, name string) func() []string {
 		return `{"name":"` + n + `","description":"A stand-in.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[{"input":{},"output":{}}]}`
 	}
 	desc := `{"service":"` + name + `","protocol":"` + readapi.Protocol + `","description":"A stand-in of the read service.","endpoints":[` + endpoint("Usage") + `,` + endpoint("Follow") + `]}`
-	serveFor(t, filepath.Join(h.services, name, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h.serveAt(t, name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, desc)
@@ -301,9 +300,9 @@ func (h *testHost) serveRead(t *testing.T, name string) func() []string {
 // calls of its own path, "/": the read service gives a task that path alone.
 // The view starts one Follow, of "/" with last 1, for its mark.
 func TestTopInATaskShowsTheTaskItself(t *testing.T) {
-	h := newTaskHost(t)
-	asked := h.serveRead(t, "sealab.telemetry.read")
-	h.must(t, "realm", "bind", "daftpunk", "--bind", "/sealab.realm", "--bind", "/sealab.telemetry.read")
+	h := startTestHost(t, true)
+	asked := h.serveRead(t, "telemetry/read")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "/sys/service", "--bind", "/sys/task", "--bind", "/sys/realm", "--bind", "/telemetry/read", "--image", "runs")
 	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"))
 	h.must(t, "realm", "new", "inner", "--realm", "daftpunk")
 	sim := tcell.NewSimulationScreen("")

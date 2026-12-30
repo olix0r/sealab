@@ -108,7 +108,7 @@ func TestARightSideGoesOnBelowAServer(t *testing.T) {
 	}
 }
 
-// Point 1 for a service of the host: its name takes each path below it too.
+// Point 1 for a service of the system: its name takes each path below it too.
 func TestARightSideGoesOnBelowAServiceOfTheHost(t *testing.T) {
 	f := newBelowFixture(t)
 	newNamed(t, f.root, `{"name":"h","bind":{"/x":"/test.A/v1"}}`)
@@ -127,7 +127,7 @@ func TestARightSideGoesOnBelowAServiceOfTheHost(t *testing.T) {
 func TestGetOfARightSideBelowAServiceOfTheHost(t *testing.T) {
 	f := newBelowFixture(t)
 	v1 := strings.Replace(description(serviceA), `,"description"`, `,"protocol":"x.example/v1api/v1","description"`, 1)
-	f.l.host.(*fakeHost).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hostIn(f.l).put(serviceA, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/"+serviceA+"/v1" {
 			w.WriteHeader(http.StatusNotFound)
@@ -277,7 +277,7 @@ func TestARightSideBelowAServiceOfTheSystemIsRefused(t *testing.T) {
 	f := newBelowFixture(t)
 	newNamed(t, f.root, `{"name":"c","bind":{"/t":"/sys/task","/sys/task":"/sys/task","/s":"/sys","/telemetry/write":"/telemetry/write"}}`)
 	f.refused(t, "/New", `{"name":"d","bind":{"/x":"/sys/task/Run"}}`, "invalid_argument", "a whole service of the system")
-	f.refused(t, "/New", `{"name":"d","bind":{"/x":"/sealab.task/Run"}}`, "invalid_argument", "a whole service of the system")
+	f.refused(t, "/New", `{"name":"d","bind":{"/x":"/sealab.task/Run"}}`, "not_found", "no such name")
 	for _, to := range []string{"/sys/realm/a", "/sys/volume/a", "/telemetry/write/a", "/telemetry/read/a"} {
 		f.refused(t, "/New", `{"name":"d","bind":{"/x":"`+to+`"}}`, "invalid_argument", "a whole service of the system")
 	}

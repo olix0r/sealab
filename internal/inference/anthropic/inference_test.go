@@ -78,7 +78,7 @@ func keyDir(t *testing.T) string {
 	return dir
 }
 
-// instance is a service of the host under test, on a unix socket, with its key file and
+// instance is a service under test, on a unix socket, with its key file and
 // its log.
 type instance struct {
 	svc    *inference.Service
@@ -736,7 +736,7 @@ func TestTheDescriptionNamesTheFormatAndHoldsNoKey(t *testing.T) {
 	if len(d.Endpoints) != 1 || d.Endpoints[0].Name != "Messages" || d.Endpoints[0].InputSchema != nil {
 		t.Fatalf("the endpoints are %+v", d.Endpoints)
 	}
-	// A service of the host states its protocol in its own description,
+	// A service states its protocol in its own description,
 	// and the Linker passes it into a listing.
 	if d.Protocol != Protocol {
 		t.Errorf("the description states the protocol %q, want %q", d.Protocol, Protocol)

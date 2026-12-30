@@ -243,15 +243,6 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 		return err
 	}
 	in.Bind = in.Bind.targets()
-	// The root holds the names of the host too. The answer lists them, so a
-	// Bind that cannot list them is refused before it changes anything.
-	var hosts []string
-	if x == nil {
-		var err error
-		if hosts, err = l.hostKeys(); err != nil {
-			return service.Errorf(service.Unavailable, "%s", err.Error())
-		}
-	}
 	var checked []string
 	if x == nil {
 		if in.Tethers, checked, err = l.checkNew(ctx, in.Tethers); err != nil {
@@ -278,8 +269,7 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 		l.log.Error("a Bind of the root cannot be recorded: the record of the root is held")
 		return errNotRecorded
 	}
-	others := append(hosts, starting...)
-	own, err := l.planOwn(x, rec, in, others)
+	own, err := l.planOwn(x, rec, in, starting)
 	if err != nil {
 		return err
 	}
@@ -304,7 +294,7 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 		return nil
 	}
 	if !maps.Equal(own, old.Own) {
-		if err := rec.Services.checkCount(ownedCount(own, others)); err != nil {
+		if err := rec.Services.checkCount(ownedCount(own, starting)); err != nil {
 			return err
 		}
 	}
@@ -315,6 +305,8 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	var up *heldSet
 	if x != nil {
 		up = set.up
+	} else {
+		l.bindSystem(bound)
 	}
 	if err := l.checkBelowLocked(id, up, bound, set.load().bound); err != nil {
 		return err
@@ -364,7 +356,6 @@ func (l *Linker) commitOwn(x *child, rec record, bound map[string]paths.Bind, be
 		x.rec.Own = rec.Own
 	} else {
 		l.rootRec, w = rec, heldWords{rec.Images, rec.Networks, rec.Devices, rec.Tethers}
-		maps.DeleteFunc(l.hidden, func(name string, _ bool) bool { _, ok := rec.Own[name]; return !ok })
 	}
 	set.store(bound, w, h.volumes...)
 	for c, h := range below {
@@ -376,14 +367,13 @@ func (l *Linker) commitOwn(x *child, rec record, bound map[string]paths.Bind, be
 // planOwn returns the inward names of the realm x, or of the root for a nil x,
 // after the Bind in of its own names, or the refusal. rec is the record of x, and
 // others are the names that x holds and that its maker did not bind: what its
-// daemons and tasks serve or are starting to serve, or for the root the names of the host.
+// daemons and tasks serve or are starting to serve. The root has none.
 //
 // With exact, a name that the call gives as x holds it stays, whether or not its
 // target is there now, and an inward name with the empty target stays:
 // it stands for a daemon of x, and no Bind gave it. A name that a realm
 // directly below holds does not go, as it would lead nowhere. A name of the
-// root goes all the same: the realm below holds a name of the host then, which
-// may have no service. The caller holds l.mu.
+// root goes all the same: an operator can give it again. The caller holds l.mu.
 func (l *Linker) planOwn(x *child, rec record, in bindInput, others []string) (map[string]string, error) {
 	own := map[string]string{}
 	for _, name := range boundNames(rec.Own).names() {
@@ -424,25 +414,18 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 	}
 	// A bind that a realm makes for itself meets no other bind of the realm: it
 	// hides nothing, and its removal uncovers nothing.
-	binds := slices.Concat(rec.Services.names(), slices.Sorted(maps.Keys(own)))
-	// Of the names of the host, the root takes each path but the name itself.
-	if x != nil {
-		binds = append(binds, others...)
-	}
+	binds := slices.Concat(rec.Services.names(), slices.Sorted(maps.Keys(own)), others)
 	for _, name := range give.names() {
-		// The root holds each path of the system's with no bind, and a bind
-		// that is one, is above one or is below one would take a service of
-		// the system's from every realm.
+		// A bind that is one of systemBinds, is above one or is below one would
+		// take a service of sys from every realm.
 		if key, meets := meetsSystem(name); meets && x == nil {
 			return service.Errorf(service.AlreadyExists, "the bind of /%s meets /%s, which the root holds for the system", name, key)
 		}
-		// A name of the root can be a name of the host too: see noteHidden.
-		_, had := rec.Own[name]
 		met, meets := meeting(binds, name)
 		if meets && met != name {
 			return errMeets(name, met)
 		}
-		if meets || !had && slices.Contains(others, name) {
+		if meets {
 			return service.Errorf(service.AlreadyExists, "%s holds the name %s", who, name)
 		}
 		binds = append(binds, name)

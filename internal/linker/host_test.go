@@ -2,7 +2,6 @@ package linker
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -59,36 +57,6 @@ func TestNoRealmReachesTheRunner(t *testing.T) {
 	}
 }
 
-// A host that lists a name of the system's, or a name that starts with
-// sealab in any case, serves none of them: the Linker takes the host's names
-// through host.ValidName, whatever the host says. So no host can give a
-// realm the Runner's Write, or a name that reads as one of the system's.
-func TestTheHostGivesNoNameOfTheSystem(t *testing.T) {
-	read, seen := runnerLike()
-	h := testTable()
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Read = read; c.Services = h })
-	names := []string{RealmService, TaskService, readService, writeService, "Sealab.runner.Write", "SEALAB.realm", "sealab.linker.Realm", "sealab.other", "sealab", "sealabx", "no..name"}
-	for _, name := range names {
-		h.put(name, read)
-	}
-	root := rootCaller(l)
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, rootShows) {
-		t.Fatalf("a host that lists the system's names gives the root %v", got)
-	}
-	child := socketCaller(socketOf(dir, startTask(t, root, spawning)))
-	for _, c := range []caller{root, child} {
-		for _, name := range []string{readService, writeService, "Sealab.runner.Write", "SEALAB.realm", "sealab.linker.Realm", "sealab.other", "sealabx"} {
-			wantCodeOf(t, mustCall(t, c, "POST", "/"+name+"/Stop", `{"id":"abcdefgh"}`), http.StatusNotFound, service.NotFound)
-		}
-	}
-	for _, name := range []string{readService, writeService, "Sealab.runner.Write", "sealabx"} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":["/`+name+`"]}`), http.StatusNotFound, service.NotFound)
-	}
-	if len(*seen) != 0 {
-		t.Fatalf("a request reached the Runner's socket through a name of the host: %v", *seen)
-	}
-}
-
 func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
@@ -97,7 +65,7 @@ func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
 	}
-	relink(t, fr, l1, func(c *Config) { c.Services = hostOf(nil) })
+	relink(t, fr, l1, func(c *Config) { c.system = hostOf(nil) })
 	for _, id := range []string{a, b} {
 		wantOpen(t, dir, id)
 		c := socketCaller(socketOf(dir, id))
@@ -110,7 +78,7 @@ func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 }
 
 // No realm is bound the Runner's Write. A record that names it anyway
-// restores, and the name leads to nothing: no service of the host has a name
+// restores, and the name leads to nothing: no service of the system has a name
 // that starts with sealab, and the Runner's services are in no table.
 func TestARecordThatNamesTheRunnersWriteRestoresAndTheNameLeadsToNothing(t *testing.T) {
 	fr := newFakeRunner()
@@ -138,7 +106,7 @@ func TestARecordThatNamesTheRunnersWriteRestoresAndTheNameLeadsToNothing(t *test
 	wantCodeOf(t, mustCall(t, socketCaller(socketOf(dir, tk)), "POST", "/"+writeService+"/Stop", `{"id":"abcdefgh"}`), http.StatusServiceUnavailable, service.Unavailable)
 }
 
-// A service of the host states its protocol in its own description, and the
+// A service of the system states its protocol in its own description, and the
 // listing carries it, and so does the listing of each of the system's
 // services. A description whose protocol is a string that is no reference, a
 // null or a number is refused, and its entry has an error and no protocol.
@@ -154,7 +122,7 @@ func TestTheListingCarriesTheProtocolThatAServiceOfTheHostStates(t *testing.T) {
 		"test.Null":   describing("test.Null", withProtocol("test.Null", `null`)),
 		"test.Number": describing("test.Number", withProtocol("test.Number", `1`)),
 	})
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = h })
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.system = h })
 	r := readRoot(t, mustCall(t, rootCaller(l), "GET", "/", ""))
 	var got string
 	if err := json.Unmarshal(r.entry(t, serviceA)["protocol"], &got); err != nil || got != proto {
@@ -206,122 +174,4 @@ func serveSocket(t *testing.T, path string, h http.Handler) func() {
 	}
 	t.Cleanup(stop)
 	return stop
-}
-
-// The Linker finds a service of the host in its directory at each request,
-// and keeps nothing of it: a service that appears is held by the host's
-// socket at once, one whose program stops answers unavailable to a realm
-// that holds its name, and one that returns answers that realm again.
-func TestAServiceOfTheDirectoryAppearsGoesAndReturnsWhileARealmLives(t *testing.T) {
-	services := filepath.Join(shortDir(t), "s")
-	if err := os.Mkdir(services, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	d, err := host.OpenDir(services)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = HostDir(d, nil) })
-	root := rootCaller(l)
-	const name = "team.anthropic"
-	sock := filepath.Join(services, name, host.SocketName)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"/anthropic":"/`+name+`"}}`), http.StatusNotFound, service.NotFound)
-
-	stop := serveSocket(t, sock, stating(name, "example.org/first/v1"))
-	id := startTask(t, root, `{"/anthropic":"/`+name+`"}`)
-	child := socketCaller(socketOf(dir, id))
-	if got := pathSeen(t, mustCall(t, child, "POST", "/anthropic/Call", `{}`)); got != "/"+name+"/Call" {
-		t.Fatalf("the service saw the path %s", got)
-	}
-	var protocol string
-	json.Unmarshal(readRoot(t, mustCall(t, child, "GET", "/", "")).entry(t, "anthropic")["protocol"], &protocol)
-	if protocol != "example.org/first/v1" {
-		t.Fatalf("the protocol is %q", protocol)
-	}
-
-	// The program stops; its directory stays.
-	stop()
-	wantCodeOf(t, mustCall(t, child, "POST", "/anthropic/Call", `{}`), http.StatusServiceUnavailable, service.Unavailable)
-	readRoot(t, mustCall(t, child, "GET", "/", "")).wantUnavailable(t, "anthropic")
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Contains(got, name) {
-		t.Fatalf("the root lists %v, and not the service whose program stopped", got)
-	}
-	// Its directory goes: the realm keeps the name, and the root holds no such name.
-	if err := os.Remove(filepath.Dir(sock)); err != nil {
-		t.Fatal(err)
-	}
-	wantCodeOf(t, mustCall(t, child, "POST", "/anthropic/Call", `{}`), http.StatusServiceUnavailable, service.Unavailable)
-	wantCodeOf(t, mustCall(t, root, "POST", "/"+name+"/Call", `{}`), http.StatusNotFound, service.NotFound)
-
-	// It returns, as another program with another protocol.
-	serveSocket(t, sock, stating(name, "example.org/second/v1"))
-	if got := pathSeen(t, mustCall(t, child, "POST", "/anthropic/Call", `{}`)); got != "/"+name+"/Call" {
-		t.Fatalf("after the return the service saw the path %s", got)
-	}
-	json.Unmarshal(readRoot(t, mustCall(t, child, "GET", "/", "")).entry(t, "anthropic")["protocol"], &protocol)
-	if protocol != "example.org/second/v1" {
-		t.Fatalf("after the return the protocol is %q", protocol)
-	}
-}
-
-// A directory of the host's services that holds more entries than a listing
-// reads gives no listing. The host's socket must say so, with an error that
-// tells the operator what to do, and not answer with a listing that looks
-// whole and lacks every service of the host. A call by name, GET /<service>
-// and the listing of a realm below the root read no listing, and still work.
-func TestAListingAboveTheBoundAnswersUnavailableAndACallByNameStillWorks(t *testing.T) {
-	services := filepath.Join(shortDir(t), "s")
-	if err := os.Mkdir(services, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	d, err := host.OpenDir(services)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const name = "team.anthropic"
-	serveSocket(t, filepath.Join(services, name, host.SocketName), stating(name, "example.org/first/v1"))
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = HostDir(d, nil) })
-	root := rootCaller(l)
-	id := startTask(t, root, `{"/anthropic":"/`+name+`"}`)
-	for i := range host.MaxEntries {
-		if err := os.WriteFile(filepath.Join(services, fmt.Sprintf("f%d", i)), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	for _, a := range []answer{
-		mustCall(t, root, "GET", "/", ""),
-		mustCall(t, root, "POST", realmSvc+"/Show", `{}`),
-	} {
-		wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
-		var e struct{ Message string }
-		json.Unmarshal(a.body, &e)
-		for _, want := range []string{"more than 64 entries", services, "remove", "a call by name still reaches its service"} {
-			if !strings.Contains(e.Message, want) {
-				t.Errorf("the message %q does not say %q", e.Message, want)
-			}
-		}
-	}
-
-	if got := pathSeen(t, mustCall(t, root, "POST", "/"+name+"/Call", `{}`)); got != "/"+name+"/Call" {
-		t.Fatalf("a call by name saw the path %s", got)
-	}
-	if a := mustCall(t, root, "GET", "/"+name, ""); a.status != http.StatusOK {
-		t.Fatalf("GET /%s answered %d %s", name, a.status, a.body)
-	}
-	startTask(t, root, `{"/anthropic":"/`+name+`"}`)
-	if got := callOK(t, root, realmSvc+"/Show", `{"realm":"`+realmOfTask(t, l, id)+`"}`)["services"].([]any); len(got) != 1 || got[0].(map[string]any)["to"] != name {
-		t.Fatalf("Show of the realm: %v", got)
-	}
-	child := socketCaller(socketOf(dir, id))
-	if got := readRoot(t, mustCall(t, child, "GET", "/", "")).names(); !slices.Equal(got, []string{"anthropic"}) {
-		t.Fatalf("the child lists %v", got)
-	}
-
-	if err := os.Remove(filepath.Join(services, "f0")); err != nil {
-		t.Fatal(err)
-	}
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Contains(got, name) {
-		t.Fatalf("at the bound the root lists %v", got)
-	}
 }

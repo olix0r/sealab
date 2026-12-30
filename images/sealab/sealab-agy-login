@@ -1,17 +1,19 @@
 #!/bin/sh
 # Makes and renews the login that sealab-svc-antigravity reads, the file
-# antigravity-oauth-token in the mount of the service's secret,
-# /run/sealab/secret. agy 1.5.32 writes a unified login, one whose member
-# unified is true, at antigravity-oauth-token-unified, and reads it only when an
-# empty file antigravity-oauth-token-unified-session is beside it. The secret
-# holds either kind at the one name antigravity-oauth-token. SEALAB_AGY_LOGIN_DIR names another directory, for a test.
+# antigravity-oauth-token in the directory of the login. The directory is
+# /run/sealab/secret, or the one that SEALAB_AGY_LOGIN_DIR names, as the daemon
+# of the renewal does (docs/reference/inference.md, "The renewal").
+# agy 1.5.32 writes a unified login, one whose member unified is true, at
+# antigravity-oauth-token-unified, and reads it only when an empty file
+# antigravity-oauth-token-unified-session is beside it. The directory holds
+# either kind at the one name antigravity-oauth-token.
 #
 #   sealab-agy-login           agy login --no-browser, on the caller's terminal
 #   sealab-agy-login --renew   renew a login that ends within 230 seconds
 #
 # agy writes below $HOME/.gemini and takes no other place, so the program runs
 # it with a private home, a new directory of mode 0700 that it removes at its
-# end, also after a signal. The secret's directory holds the login and nothing
+# end, also after a signal. The directory of the login holds the login and nothing
 # else: the program writes a login there only as a new file of mode 0600 in the
 # same directory and a rename, so that the service never reads a part.
 #

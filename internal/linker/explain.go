@@ -36,10 +36,10 @@ type explainStep struct {
 type explainOutput struct {
 	Steps  []explainStep `json:"steps" jsonschema:"Each bind that the path takes, from the realm of the path up. A local path takes none."`
 	End    string        `json:"end" jsonschema:"What the path leads to: server, set, not_found, unavailable, or above for a bind that leads above the caller."`
-	Realm  string        `json:"realm,omitempty" jsonschema:"The realm of the server, as the caller writes it. Absent for the caller's own realm, for a service of the host, and when end is not server."`
-	Daemon string        `json:"daemon,omitempty" jsonschema:"The daemon that serves, when the server is a daemon."`
+	Realm  string        `json:"realm,omitempty" jsonschema:"The realm of the server, as the caller writes it. Absent for the caller's own realm, and when end is not server."`
+	Daemon string        `json:"daemon,omitempty" jsonschema:"The daemon that serves, when the server is a daemon. A server of the realm sys is no daemon and no task."`
 	Task   string        `json:"task,omitempty" jsonschema:"The id of the task that serves, when the server is a task."`
-	Name   string        `json:"name,omitempty" jsonschema:"The name that the server serves, or for a service of the host its name."`
+	Name   string        `json:"name,omitempty" jsonschema:"The name that the server serves."`
 	Rest   string        `json:"rest,omitempty" jsonschema:"What follows the name in the path, which goes to the server."`
 	Reason string        `json:"reason,omitempty" jsonschema:"Why the path reaches no server, or why a call of it answers unavailable now."`
 }
@@ -121,17 +121,9 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	}
 	var h *heldSet
 	var r route
-	// served says that the root has the service that the path leaves the binds
-	// for, and named counts the parts of its path there.
-	served, named := false, 0
 	if !p.Local() {
 		h = l.heldSetOf(x)
 		r = h.tree().route(strings.Join(parts, "/"))
-		if r.answer.Kind == paths.Outside {
-			name, n := outside(r.answer.Rest)
-			named = n
-			served = n > 0 && l.root.t.lookup(name) != nil
-		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -196,15 +188,10 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 		}
 		return out, nil
 	}
-	outside := r.answer.Kind == paths.Outside
 	switch {
-	case served && named < len(r.answer.Rest) && todayKey(strings.Join(r.answer.Rest[:named], "/")) != strings.Join(r.answer.Rest[:named], "/") && r.named > named:
-		out.End, out.Reason = endUnavailable, "a bind leads to nothing"
-	case served:
-		out.End, out.Name, out.Rest = endServer, strings.Join(r.answer.Rest[:named], "/"), strings.Join(r.answer.Rest[named:], "/")
 	case l.listLocked(h, parts).set:
 		out.End = endSet
-	case r.answer.Kind == paths.Unavailable || outside && len(r.steps) > 0:
+	case r.answer.Kind == paths.Unavailable:
 		out.End, out.Reason = endUnavailable, "a bind leads to nothing"
 	default:
 		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
@@ -236,11 +223,6 @@ func (l *Linker) leadsNowhereLocked(r route) bool {
 		lead := l.leadStepLocked(way, s)
 		return lead.kind != paths.Server && !lead.set
 	}
-	if way.answer.Kind == paths.Outside {
-		if name, n := outside(way.answer.Rest); n > 0 && l.root.t.lookup(name) != nil {
-			return false
-		}
-	}
 	return !l.listLocked(h, strings.Split(key, "/")).set
 }
 
@@ -262,12 +244,15 @@ func (l *Linker) explainLead(out *explainOutput, b *child, at lead, to string) {
 		if at.realm != b {
 			out.Realm = at.realm.nameFrom(b)
 		}
-		if at.daemon.isTask() {
+		switch {
+		case at.daemon.system != nil:
+			return
+		case at.daemon.isTask():
 			out.Task = at.daemon.id
-		} else {
+		default:
 			out.Daemon = at.daemon.part
 		}
-		if l.servingTaskLocked(at.daemon) == "" {
+		if l.servingTaskLocked(at.daemon) == nil {
 			out.Reason = "the daemon has no task that runs"
 		}
 	case at.stopped:

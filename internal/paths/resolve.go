@@ -17,9 +17,6 @@ const (
 	Unavailable
 	// Server is the answer when a daemon serves the path.
 	Server
-	// Outside is the answer when the path leads to a server that is no daemon,
-	// if there is one: see Realm.Outside.
-	Outside
 )
 
 // Answer is what a path leads to.
@@ -27,8 +24,7 @@ type Answer struct {
 	Kind Kind
 	// Realm, Daemon and Rest are set when Kind is Server: the names of the
 	// server's realm from the root, the daemon, and the rest of the path for
-	// it. When Kind is Outside, Realm is the realm that has the server, and
-	// Rest is the whole path there.
+	// it.
 	Realm  []string
 	Daemon string
 	Rest   []string
@@ -38,14 +34,9 @@ type Answer struct {
 	// Reason says why there is no server. It is for a log: it may name what is
 	// above the realm that asked, which that realm does not see.
 	Reason string
-	// server is set when the path leads to a server: a daemon, serving or
-	// stopped, or a server that is no daemon.
+	// server is set when the path leads to a daemon, serving or stopped.
 	server bool
 }
-
-// InSet reports whether the path, of an Outside answer, is below a set of the
-// realm that the answer names, where no server serves it.
-func (a Answer) InSet() bool { return a.Kind == Outside && !a.server }
 
 // Step is one bind that the resolution took. Its slices, and those of an
 // Answer, share memory with the tree and with the realm that was asked, and
@@ -142,13 +133,6 @@ func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
 	for local := p.local; !local; {
 		b, ok := chain[at].longest(parts)
 		if !ok {
-			if r := chain[at]; r.Outside && !r.holds(parts) {
-				// A path in a set is no server. It is left to the reader only
-				// when the binds name all of it.
-				if inSet := r.inSet(parts); !inSet || len(parts) <= named {
-					return Answer{Kind: Outside, Realm: realm[:at:at], Rest: parts, server: !inSet}
-				}
-			}
 			// The lender has the named path as a set when it has a bind below
 			// it.
 			if named > 0 && !chain[at].holds(parts[:named]) {
@@ -213,12 +197,6 @@ func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
 		where = append(where, name)
 	}
 	return none("%q is a set, and no server", strings.Join(where, "/"))
-}
-
-// inSet reports whether parts are below a set of r: a bind is below their first
-// part, and no server that is no daemon has its name.
-func (r *Realm) inSet(parts []string) bool {
-	return len(parts) > 1 && r.holds(parts[:1]) && (r.Has == nil || !r.Has(parts[0]))
 }
 
 // holds reports whether a bind of r has a left side at parts or below them.

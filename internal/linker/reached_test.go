@@ -14,8 +14,7 @@ import (
 // answer of the version before under the version after: base decides from
 // this answer whether a task acts on realms.
 func TestReachedKeepsNoAnswerOfAVersionBefore(t *testing.T) {
-	root := newHeldSet(nil, heldWords{}).of(RootRealm, nil)
-	root.hostHas = func(string) bool { return false }
+	root := newHeldSet(map[string]paths.Bind{SystemRealm: ownBind(SystemRealm, SystemRealm)}, heldWords{}).of(RootRealm, nil)
 	with := map[string]paths.Bind{TaskPath: lentBind(TaskPath, TaskPath)}
 	h := newHeldSet(nil, heldWords{}).of("r", root)
 	var stop atomic.Bool

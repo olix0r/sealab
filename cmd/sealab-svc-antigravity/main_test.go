@@ -22,12 +22,8 @@ func TestTheInstanceRefusesToStartWithALoginFileThatOthersCanRead(t *testing.T) 
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
-	sock := filepath.Join(t.TempDir(), "inference.sock")
-	code := run([]string{"--name", "main.antigravity", "--socket", sock, "--key", p}, io.Discard, &stderr)
+	code := run([]string{"--name", "main.antigravity", "--key", p}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "0644") || strings.Contains(stderr.String(), token) {
 		t.Fatalf("exit %d, stderr %q; want 1 and a message that names the mode and not the token", code, stderr.String())
-	}
-	if _, err := os.Stat(sock); err == nil {
-		t.Fatal("the refused instance made its socket")
 	}
 }

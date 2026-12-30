@@ -39,7 +39,7 @@ func TestTheImageHoldsTheServiceGitAndSSH(t *testing.T) {
 	}
 	c := got[0].Config
 	if !slices.Equal(c.Entrypoint, []string{"/usr/local/bin/sealab-svc-git"}) || c.Cmd != nil {
-		t.Errorf("the entry point is %q and the command %q; the unit's Exec gives the flags alone", c.Entrypoint, c.Cmd)
+		t.Errorf("the entry point is %q and the command %q; the command of the daemon gives the flags alone", c.Entrypoint, c.Cmd)
 	}
 	if c.User != "" {
 		t.Errorf("the user is %q; the service must run as the host user, which owns its directory and the key", c.User)

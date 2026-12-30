@@ -28,7 +28,7 @@ func (h *Host) Uninstall(ctx context.Context, dry bool) ([]string, error) {
 			var want string
 			for line := range strings.Lines(changed.text) {
 				if ref, ok := strings.CutPrefix(strings.TrimSpace(line), "Image="); ok {
-					want, _ = h.unitText(unit, ref, h.tether())
+					want, _ = h.unitText(unit, ref, h.tether(), false)
 				}
 			}
 			bad("%s: %s. Keep what you want of it elsewhere, then remove the file. The difference to the file that \"sealab host install\" writes:\n%s", h.unitPath(unit), changed.why, diff(changed.text, want))
@@ -94,11 +94,11 @@ func (h *Host) left(tether string) []string {
 	return []string{
 		"the records of the realms and tasks in " + filepath.Join(state, "state"),
 		"what tasks printed in " + filepath.Join(state, "output"),
-		"the state of each service, such as the telemetry store, in " + filepath.Join(state, "services"),
+		"the telemetry store in " + filepath.Join(state, "services"),
 		"the volumes of realms in podman: podman volume ls --filter label=sealab.realm",
 		"the images in podman: podman images 'localhost/sealab*'",
 		"the keys in " + filepath.Join(h.ConfigHome, "sealab", "secrets"),
-		"each unit that this command did not write, such as that of a service of a model, in " + filepath.Dir(h.unitPath("x")),
+		"each unit that this command did not write, in " + filepath.Dir(h.unitPath("x")),
 		fmt.Sprintf("the programs %s and %s, and the files in %s", h.Exe, tether, filepath.Join(filepath.Dir(h.Exe), "..", "share", "sealab")),
 		"linger, which is on: loginctl disable-linger turns it off",
 	}

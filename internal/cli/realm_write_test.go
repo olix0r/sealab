@@ -131,9 +131,9 @@ func (w *writing) again(t *testing.T, text string, said ...string) {
 // its maker, and returns the host and the id of a task in it.
 func emptyBlog(t *testing.T) (*testHost, string) {
 	t.Helper()
-	h := newTestHost(t)
+	h := startTestHost(t, true)
 	h.serve(t, "team.posts", "example.org/posts/v1")
-	h.serve(t, "sealab.telemetry.write", "opentelemetry.io/otlp/v1")
+	h.serve(t, "telemetry/write", "opentelemetry.io/otlp/v1")
 	h.must(t, "realm", "bind", "--image", "base=localhost/base:dev")
 	blogRealm(t, h, "blog")
 	return h, h.task(t, "blog")

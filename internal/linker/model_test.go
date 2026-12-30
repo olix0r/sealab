@@ -198,7 +198,7 @@ func (m *model) sees(c *mTask, x *mTask) bool {
 }
 
 // lead is the name that r's name n leads to in the realm stop, which is above
-// r; for stop nil, the service of the host.
+// r; for stop nil, the service of the system.
 func (r *mRealm) lead(n string, stop *mRealm) string {
 	for cur := r; cur != stop; cur = cur.up {
 		n = cur.names[n]

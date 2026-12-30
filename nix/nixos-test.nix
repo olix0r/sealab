@@ -7,7 +7,7 @@
 #   the log of a task comes back from its file;
 # - a switch is refused, and starts nothing again, when the new Linker cannot
 #   start on the host;
-# - the telemetry service answers with a span of the Linker;
+# - telemetry, the third unit of the system, answers with a span of the Linker;
 # - a switch to a configuration with one more realm makes the realm and
 #   starts neither the Linker nor the Runner nor the telemetry service
 #   again;
@@ -69,8 +69,7 @@ let
     enable = true;
     images.bridge-image = packages.bridge-image;
     realms.first = {
-      # The first run of the unit makes this bind: the telemetry service
-      # starts before the description.
+      # The first run of the unit makes this bind.
       bind = [ "/telemetry/write" ];
       images = [ "base" ];
       daemons.tick = {
@@ -389,7 +388,7 @@ pkgs.testers.runNixOSTest {
             return machine.succeed(user("podman container inspect --format {{.Id}} systemd-sealab-runner systemd-sealab-linker")).split()
 
         def telemetry():
-            return machine.succeed(user("podman container inspect --format {{.Id}} sealab-svc-sealab.telemetry.write")).strip()
+            return machine.succeed(user("podman container inspect --format {{.Id}} systemd-sealab-telemetry")).strip()
 
         def ids():
             return machine.succeed(user("sealab realm show first --json | jq -r .id; sealab daemon show --realm first tick --json | jq -r .id")).split()
@@ -447,21 +446,25 @@ pkgs.testers.runNixOSTest {
                 switch("")
                 spelling(False)
 
-        # A service of the host with the name of a set of the system's is
-        # one thing that a start of the Linker refuses, and a task of a
-        # test can make it while the Linker runs.
+        # A record of the root that binds a path below /sys is one thing that
+        # a start of the Linker refuses. The Linker that runs reads no record
+        # again, and keeps the one that comes back.
         with subtest(f"{account}: a switch is refused when the new Linker cannot start"):
-            services = f"/run/user/{uid}/sealab/services"
+            record = machine.succeed(user("echo $HOME/.local/state/sealab/state/root-realm.json")).strip()
+            kept = machine.succeed(f"cat {record}")
+            other = json.loads(kept)
+            other.setdefault("own", {})["/sys/other"] = "first/x"
+            write = lambda text: machine.succeed(f"cat > {record} <<'EOF'\n{text}\nEOF")
             started = container()
-            machine.succeed(user(f"mkdir {services}/sys"))
+            write(json.dumps(other))
             status, out = machine.execute("/run/booted-system/specialisation/text/bin/switch-to-configuration test 2>&1")
             assert status != 0, out
             # The line is in the output of the switch, or in the journal of
             # home-manager's unit.
-            assert "the host has a service sys" in out + machine.succeed("journalctl -b --no-pager"), out
+            assert "the record of the root binds /sys/other" in out + machine.succeed("journalctl -b --no-pager"), out
             assert container() == started, "the Linker or the Runner started again"
             spelling(False)
-            machine.succeed(user(f"rmdir {services}/sys"))
+            write(kept)
 
         with subtest(f"{account}: one more realm starts no unit again"):
             started = container()
@@ -547,8 +550,8 @@ pkgs.testers.runNixOSTest {
             made()
             runs(first)
             assert ids() == before
-            # The unit starts neither of the two again at a boot.
-            for unit in ["sealab-runner", "sealab-linker"]:
+            # The unit starts none of the three again at a boot.
+            for unit in ["sealab-runner", "sealab-linker", "sealab-telemetry"]:
                 assert machine.succeed(user(f"journalctl --user --boot --unit {unit}.service --output cat | grep -c ^Started")).strip() == "1", unit
             assert "again" in machine.succeed(user("sealab task run --realm first base -- echo again"))
             # The store of the telemetry is on the disk: the oldest export

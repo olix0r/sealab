@@ -48,19 +48,19 @@ func wantRefusal(t *testing.T, what string, code int, out, errb string, wantCode
 
 func TestRealmVerbsOnTheHost(t *testing.T) {
 	h := newTestHost(t)
-	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	stopOther := h.serve(t, "team.other", "example.org/other/v1")
-
 	if out := h.must(t, "realm", "list"); out != realmHeader {
 		t.Errorf("realm list of none:\n%s", out)
 	}
+	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
+	stopOther := h.serve(t, "team.other", "example.org/other/v1")
+
 	out := h.must(t, "realm", "new", "daftpunk", "--bind", "/anthropic=/team.anthropic", "--bind", "/sealab.task", "--memory", "1G", "--image", "runs")
 	wantLines(t, "realm new", out,
 		`realm   daftpunk`, `id      [a-z0-9]{8}`, `limits  memory 1G, processes 512, cpus -, live -`,
-		`SERVICE +PROTOCOL +SOURCE`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`, `/sys/task +sealab\.olix0r\.net/task/v1 +/sys/task`)
+		`SERVICE +PROTOCOL +SOURCE`, `/anthropic +anthropic\.com/messages/v1 +/zz/team\.anthropic`, `/sys/task +sealab\.olix0r\.net/task/v1 +/sys/task`)
 	wantAbsent(t, "realm new", out, "run a task in it", "LEADS TO")
 	out = h.must(t, "realm", "new", "daftpunk/helper", "--bind", "/anthropic", "--processes", "128", "--image", "runs")
-	wantLines(t, "realm new below", out, `realm   daftpunk/helper`, `limits  memory -, processes 128, cpus -, live -`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
+	wantLines(t, "realm new below", out, `realm   daftpunk/helper`, `limits  memory -, processes 128, cpus -, live -`, `/anthropic +anthropic\.com/messages/v1 +/zz/team\.anthropic`)
 
 	out = h.must(t, "realm", "list")
 	wantLines(t, "realm list", out, `REALM +ID +HOLDS +RUNNING +ENDED`,
@@ -72,16 +72,16 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 	}
 
 	out = h.must(t, "realm", "bind", "daftpunk", "--bind", "/other=/team.other")
-	wantLines(t, "realm bind", out, `SERVICE +PROTOCOL +SOURCE`, `/other +example\.org/other/v1 +/team\.other`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
+	wantLines(t, "realm bind", out, `SERVICE +PROTOCOL +SOURCE`, `/other +example\.org/other/v1 +/zz/team\.other`, `/anthropic +anthropic\.com/messages/v1 +/zz/team\.anthropic`)
 
 	id := h.task(t, "daftpunk", "--label", "build")
 	out = h.must(t, "realm", "show", "daftpunk")
-	wantLines(t, "realm show", out, `realm   daftpunk`, `limits  memory 1G, processes 512, cpus -, live -`, `/other +example\.org/other/v1 +/team\.other`,
+	wantLines(t, "realm show", out, `realm   daftpunk`, `limits  memory 1G, processes 512, cpus -, live -`, `/other +example\.org/other/v1 +/zz/team\.other`,
 		`TASK +LABEL +IMAGE +STATE +STATUS`, id+` +build +runs +running +-`)
 	// A name whose service does not answer is marked.
 	stopOther()
 	out = h.must(t, "realm", "show", "--realm", "daftpunk")
-	wantLines(t, "realm show of a service that is down", out, `/other +does not answer +/team\.other`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
+	wantLines(t, "realm show of a service that is down", out, `/other +does not answer +/zz/team\.other`, `/anthropic +anthropic\.com/messages/v1 +/zz/team\.anthropic`)
 
 	h.runner.end(id, 0, "done\n")
 	h.must(t, "task", "wait", id)
@@ -90,9 +90,7 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 	if out != "realm daftpunk removed\n" {
 		t.Errorf("realm remove: %q", out)
 	}
-	if out := h.must(t, "realm", "list"); out != realmHeader {
-		t.Errorf("after the removal: %s", out)
-	}
+	wantAbsent(t, "after the removal", h.must(t, "realm", "list"), "daftpunk")
 }
 
 // A realm gets images at New and Bind, and Show lists each word with its full

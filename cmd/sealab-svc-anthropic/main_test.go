@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,16 +15,23 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // TestMain lets a test run the command in a process of its own, as the
-// image's entry point does: SEALAB_TEST_MAIN holds the arguments as JSON.
+// image's entry point does: SEALAB_TEST_MAIN holds the arguments as
+// JSON, and SEALAB_TEST_SOCKET the socket to serve on.
 func TestMain(m *testing.M) {
 	if args := os.Getenv("SEALAB_TEST_MAIN"); args != "" {
 		var argv []string
 		if err := json.Unmarshal([]byte(args), &argv); err != nil {
 			os.Exit(99)
+		}
+		// The directory of the served names is in a task alone.
+		inference.ServeNamed = func(ctx context.Context, name string, srv *http.Server) error {
+			return service.ServeAt(ctx, os.Getenv("SEALAB_TEST_SOCKET"), srv, name)
 		}
 		os.Exit(run(argv, os.Stdout, os.Stderr))
 	}
@@ -51,13 +59,9 @@ func TestTheInstanceRefusesToStartWithAKeyFileThatOthersCanRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
-	sock := filepath.Join(t.TempDir(), "inference.sock")
-	code := run([]string{"--name", "main.anthropic", "--socket", sock, "--key", p}, io.Discard, &stderr)
+	code := run([]string{"--name", "main.anthropic", "--key", p}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "0644") || strings.Contains(stderr.String(), key) {
 		t.Fatalf("exit %d, stderr %q; want 1 and a message that names the mode and not the key", code, stderr.String())
-	}
-	if _, err := os.Stat(sock); err == nil {
-		t.Fatal("the refused instance made its socket")
 	}
 }
 
@@ -75,13 +79,9 @@ func TestTheInstanceRefusesToStartWithAKeyInADirectoryThatOthersCanRead(t *testi
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
-	sock := filepath.Join(t.TempDir(), "inference.sock")
-	code := run([]string{"--name", "main.anthropic", "--socket", sock, "--key", p}, io.Discard, &stderr)
+	code := run([]string{"--name", "main.anthropic", "--key", p}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "directory") || !strings.Contains(stderr.String(), "0755") || strings.Contains(stderr.String(), key) {
 		t.Fatalf("exit %d, stderr %q; want 1 and a message that names the directory's mode and not the key", code, stderr.String())
-	}
-	if _, err := os.Stat(sock); err == nil {
-		t.Fatal("the refused instance made its socket")
 	}
 }
 
@@ -96,8 +96,7 @@ func TestTheInstanceNeedsItsFlags(t *testing.T) {
 func TestTheInstanceRefusesABoundBelowOne(t *testing.T) {
 	for _, flag := range []string{"--max-calls", "--max-calls-per-realm"} {
 		var stderr strings.Builder
-		sock := filepath.Join(t.TempDir(), "inference.sock")
-		code := run([]string{"--name", "main.anthropic", "--socket", sock, "--key", "/nonexistent", flag, "0"}, io.Discard, &stderr)
+		code := run([]string{"--name", "main.anthropic", "--key", "/nonexistent", flag, "0"}, io.Discard, &stderr)
 		if code == 0 || !strings.Contains(stderr.String(), flag) {
 			t.Fatalf("%s 0: exit %d, stderr %q", flag, code, stderr.String())
 		}
@@ -111,13 +110,9 @@ func TestTheInstanceRefusesAnotherKindAtItsStart(t *testing.T) {
 	}
 	for _, kind := range []string{"bearer", "Token", "", "oauth"} {
 		var stderr strings.Builder
-		sock := filepath.Join(t.TempDir(), "inference.sock")
-		code := run([]string{"--name", "main.anthropic", "--socket", sock, "--key", p, "--kind", kind}, io.Discard, &stderr)
+		code := run([]string{"--name", "main.anthropic", "--key", p, "--kind", kind}, io.Discard, &stderr)
 		if code == 0 || !strings.Contains(stderr.String(), "--kind") || !strings.Contains(stderr.String(), "auto") || !strings.Contains(stderr.String(), "key") || !strings.Contains(stderr.String(), "token") {
 			t.Errorf("--kind %q: exit %d, stderr %q", kind, code, stderr.String())
-		}
-		if _, err := os.Stat(sock); err == nil {
-			t.Errorf("--kind %q: the refused instance made its socket", kind)
 		}
 	}
 }
@@ -125,7 +120,7 @@ func TestTheInstanceRefusesAnotherKindAtItsStart(t *testing.T) {
 // TestTheInstanceNamesItsKindAtItsStart starts an instance in a process of its
 // own, reads its line at the start, and stops it.
 func TestTheInstanceNamesItsKindAtItsStart(t *testing.T) {
-	dir := t.TempDir()
+	sock := filepath.Join(t.TempDir(), "inference.sock")
 	p := filepath.Join(keyDir(t), "main.key")
 	if err := os.WriteFile(p, []byte("sk-test-not-a-key\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -139,10 +134,10 @@ func TestTheInstanceNamesItsKindAtItsStart(t *testing.T) {
 		{[]string{"--kind", "key"}, "kind=key"},
 		{[]string{"--kind", "token"}, "kind=token"},
 	} {
-		args := append([]string{"--name", "main.anthropic", "--socket", filepath.Join(dir, "inference.sock"), "--key", p}, c.args...)
+		args := append([]string{"--name", "main.anthropic", "--key", p}, c.args...)
 		data, _ := json.Marshal(args)
 		cmd := exec.Command(os.Args[0])
-		cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data))
+		cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data), "SEALAB_TEST_SOCKET="+sock)
 		errOut, err := cmd.StderrPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -171,7 +166,7 @@ func TestTheInstanceNamesItsKindAtItsStart(t *testing.T) {
 	}
 }
 
-// TestTheInstanceServesOnItsSocket runs the binary as the unit does, with
+// TestTheInstanceServesOnItsSocket runs the binary as a daemon does, with
 // the kind auto, and passes one call to a stand-in of the provider.
 func TestTheInstanceServesOnItsSocket(t *testing.T) {
 	const key = "sk-ant-api03-made-up-not-a-key"
@@ -189,9 +184,9 @@ func TestTheInstanceServesOnItsSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := filepath.Join(t.TempDir(), "inference.sock")
-	data, _ := json.Marshal([]string{"--name", "main.anthropic", "--socket", sock, "--key", p, "--insecure-upstream", standIn.URL})
+	data, _ := json.Marshal([]string{"--name", "main.anthropic", "--key", p, "--insecure-upstream", standIn.URL})
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data))
+	cmd.Env = append(os.Environ(), "SEALAB_TEST_MAIN="+string(data), "SEALAB_TEST_SOCKET="+sock)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {

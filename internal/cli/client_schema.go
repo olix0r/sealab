@@ -30,18 +30,17 @@ type description struct {
 	Entries []*description `json:"entries,omitzero"`
 	Set     bool           `json:"set,omitempty"`
 
-	// Source is where a name that leads to no service of the host leads, as
+	// Source is where a name that leads to no name of the caller's leads, as
 	// Show gives it, for a description that heldBy cannot read.
 	Source string `json:"-"`
 
 	// notRead says that heldBy gave no description: the name leads to no
-	// service of the host, or goes on below a service of the host where the
-	// caller can write no path (see unwritable). Source is empty for a name that the
-	// caller's base holds from above.
+	// name of the caller's. Source is empty for a name that the caller's base
+	// holds from above.
 	notRead bool `json:"-"`
 
 	// served says that the host read the description from the server that
-	// the name leads to, and the name leads to no service of the host. Source
+	// the name leads to, and the name leads to no name of the caller's. Source
 	// then says where it leads.
 	served bool `json:"-"`
 

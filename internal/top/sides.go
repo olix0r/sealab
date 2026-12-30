@@ -4,8 +4,7 @@ package top
 // Show of each realm holds, and where Explain takes each path of it.
 //
 // A server is where Explain ends: a path of realms from the caller's "/" to a
-// served name, or with "^" first a name that the caller holds from above, such
-// as a service of the host.
+// served name, or with "^" first a name that the caller holds from above.
 
 import (
 	"cmp"
@@ -299,13 +298,11 @@ func (s *sides) openSets(entries []ask, servers []string) {
 
 // explained is what Explain says of a path, as the view reads it.
 type explained struct {
-	End    string `json:"end"`
-	Realm  string `json:"realm"`
-	Daemon string `json:"daemon"`
-	Task   string `json:"task"`
-	Name   string `json:"name"`
-	Rest   string `json:"rest"`
-	Steps  []struct {
+	End   string `json:"end"`
+	Realm string `json:"realm"`
+	Name  string `json:"name"`
+	Rest  string `json:"rest"`
+	Steps []struct {
 		Path string `json:"path"`
 	} `json:"steps"`
 }
@@ -317,8 +314,6 @@ func (e explained) reach(p string, listed map[string]bool) reach {
 	switch {
 	case e.End == "set":
 		return reach{server: setReach}
-	case e.End == "server" && e.Daemon == "" && e.Task == "":
-		return reach{"^" + path.Join("/", e.Name), e.Rest}
 	case e.End == "server":
 		return reach{path.Join("/", e.Realm, e.Name), e.Rest}
 	case e.End != "above":

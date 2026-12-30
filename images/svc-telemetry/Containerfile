@@ -12,7 +12,7 @@
 #
 # The image names no user, so the service runs as root of the container. In
 # rootless podman that root is the host user, which owns the directory of the
-# store, of mode 0700, and the directories of the two sockets. The unit drops
+# store, of mode 0700, and the directory of the socket. The unit drops
 # every capability and forbids new privileges.
 #
 # The image holds no directory for a temporary file, and the unit's root is

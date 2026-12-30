@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"time"
-
-	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // ErrNoCheck is in the error of a Check that cannot run, which says nothing of
@@ -24,10 +22,8 @@ const (
 
 // CheckConfig says what Check reads.
 type CheckConfig struct {
-	// StateDir and ServicesDir are the Linker's StateDir and the directory
-	// of the host's services. Both are absolute paths, and either can be
-	// absent.
-	StateDir, ServicesDir string
+	// StateDir is the Linker's StateDir, an absolute path that can be absent.
+	StateDir string
 
 	// pause replaces checkPause when it is not zero, and listed is
 	// Linker.listed. Tests set them.
@@ -78,20 +74,7 @@ func Check(cfg CheckConfig) error {
 // command that makes a Linker, in their words.
 func checkOnce(cfg CheckConfig) error {
 	log := slog.New(slog.DiscardHandler)
-	l := &Linker{state: cfg.StateDir, log: log, host: noHost{}, listed: cfg.listed}
-	services, err := host.FindDir(cfg.ServicesDir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		// The unit of the Linker makes it before a start.
-	case err != nil:
-		return err
-	default:
-		// restoreRoot takes a listing that fails for no service.
-		if _, err := services.Names(); errors.Is(err, fs.ErrPermission) {
-			return err
-		}
-		l.host = HostDir(services, log)
-	}
+	l := &Linker{state: cfg.StateDir, log: log, listed: cfg.listed}
 	if err := absState(cfg.StateDir); err != nil {
 		return fmt.Errorf("linker: %w", err)
 	}

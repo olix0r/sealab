@@ -17,8 +17,7 @@ import (
 // from its own daemons and tasks is the bind /NAME=./NAME, and an inward bind
 // is /KEY=./REALM/.../NAME, each a bind of the realm's own. A local path reads
 // no bind. The root's inward
-// binds are its binds, and the services of the host and of the Linker are its
-// servers that are no daemon and no task.
+// binds and those of systemBinds are its binds.
 
 // parsePath reads s, or gives no path for what is none.
 func parsePath(s string) paths.Path {
@@ -84,13 +83,13 @@ func (h *heldSet) tree() upTree {
 		}
 	}
 	t.binds = versions[len(versions)-1].bound
-	t.root = &paths.Realm{Outside: true}
+	t.root = &paths.Realm{}
 	at := t.root
 	for i, v := range versions {
 		id := t.sets[i].id
 		switch {
 		case id == RootRealm:
-			at.ByLeft, at.Has = v.bound, t.sets[i].hostHas
+			at.ByLeft = v.bound
 			continue
 		case i == 0:
 			// A realm of no Linker: its names are those of its table.
@@ -140,7 +139,6 @@ func (t upTree) path(name string) paths.Path {
 	if p := t.binds[name].Left; len(p.Parts()) > 0 {
 		return p
 	}
-	// The root holds names that no bind of its own takes.
 	return parsePath("/" + name)
 }
 
@@ -265,8 +263,7 @@ func (r route) local() (paths.Step, bool) {
 }
 
 // target returns what the path of the route reaches: the token of a local path
-// from the realm that it starts at, or the name of the table of the server at
-// the root, with what follows it. It is empty for a path that reaches neither.
+// from the realm that it starts at. It is empty for any other path.
 func (r route) target() string {
 	if s, ok := r.local(); ok {
 		parts := s.Path.Parts()
@@ -280,21 +277,10 @@ func (r route) target() string {
 		if spelled := len(s.Bind.Right.Parts()); spelled != named {
 			count += "," + strconv.Itoa(spelled)
 		}
-		switch {
-		case id == RootRealm:
-			// noteHidden reads the left side of the root's bind.
-			out += "!" + count + "!" + strings.Join(s.Bind.Left.Parts(), "/")
-		case count != strconv.Itoa(len(parts)):
+		if count != strconv.Itoa(len(parts)) {
 			out += "!" + count
 		}
 		return out
-	}
-	// The binds name no more parts than a service of the system has: see
-	// findNames.
-	if r.answer.Kind == paths.Outside {
-		if name, n := outside(r.answer.Rest); n > 0 && (r.named <= n || !ofSystem(name)) {
-			return strings.Join(append([]string{name}, r.answer.Rest[n:]...), "/")
-		}
 	}
 	return ""
 }
@@ -311,7 +297,7 @@ func splitToken(t string) (id string, parts []string, spelled, named int, ok boo
 	parts = strings.Split(path, "/")
 	named = len(parts)
 	spelled = named
-	if count, _, _ = strings.Cut(count, "!"); count != "" {
+	if count != "" {
 		of, right, differ := strings.Cut(count, ",")
 		named, _ = strconv.Atoi(of)
 		spelled = named

@@ -113,13 +113,13 @@ func theHost(getenv Getenv, step func(string)) (*install.Host, error) {
 		Root: installRoot, Run: installRun,
 		Linker: hostLinker{filepath.Join(runtime, hostSocketTail)},
 		Check: func() error {
-			err := linker.Check(linker.CheckConfig{StateDir: filepath.Join(state, "sealab", "state"), ServicesDir: filepath.Join(runtime, "sealab", "services")})
+			err := linker.Check(linker.CheckConfig{StateDir: filepath.Join(state, "sealab", "state")})
 			if errors.Is(err, linker.ErrNoCheck) {
 				return nil
 			}
 			return err
 		},
-		RunnerUnit: sealab.RunnerUnit, LinkerUnit: sealab.LinkerUnit,
+		RunnerUnit: sealab.RunnerUnit, LinkerUnit: sealab.LinkerUnit, TelemetryUnit: sealab.TelemetryUnit,
 		Step: step, Wait: installWait, Pause: installPause,
 	}, nil
 }

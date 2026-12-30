@@ -186,7 +186,7 @@ func (l *Linker) offered(ctx context.Context) ([]volumeEntry, map[string]string,
 	}
 	var out []volumeEntry
 	for _, name := range names {
-		if host.ValidName(name) && !reservedName(name) {
+		if host.ValidVolumeName(name) {
 			out = append(out, volumeEntry{Source: name})
 		}
 	}
@@ -265,7 +265,7 @@ type volumeListOutput struct {
 // the host for a nil self.
 func (l *Linker) volumeService(self *child) service.Service {
 	return service.Service{
-		Name:        VolumeService,
+		Name:        VolumePath,
 		Protocol:    VolumeProtocol,
 		Description: "Makes, lists, shows and removes volumes. A volume is a store of files with a name, and it outlasts the tasks that use it. On the host, the volumes are the ones that the host offers, and with realm, the ones that a realm owns: a realm directly below the host takes a volume that the host offers, by its name, as the source of one of its volumes. In a realm, the volumes are the ones that the realm owns: a task of the realm makes one, and the realm owns it. The maker of a realm makes a volume that the realm owns too, with realm. No task of the realm has it. The realm lends it to a realm that it makes, as the source of one of that realm's volumes, and each task of that realm then has it at /vol/NAME. With SOURCE/PATH the realm lends the directory PATH of the volume alone. A volume goes with its owner, and a restart keeps it. The first task that mounts a fresh volume owns its files. The host can make a volume of a directory of its own, for itself or for a realm to own: its files belong to whom the host says, and its removal, or the removal of its owner, leaves them. A realm holds this service, by any path, only with /sys/realm.",
 		Endpoints: []service.Endpoint{
@@ -541,8 +541,8 @@ func (l *Linker) setOwnedLocked(x *child, owned []string) error {
 
 func (l *Linker) newVolume(ctx context.Context, caller *child, in volumeNewInput) (volumeOutput, error) {
 	name := in.Name
-	if !host.ValidName(name) || reservedName(name) {
-		return volumeOutput{}, service.Errorf(service.InvalidArgument, "%q is not the name of a volume: one or more parts joined by \".\", each an ASCII letter, then ASCII letters, digits or \"_\", at most %d bytes in all, and no start with sealab in any case", name, host.MaxNameLength)
+	if !host.ValidVolumeName(name) {
+		return volumeOutput{}, service.Errorf(service.InvalidArgument, "%q is not the name of a volume: one or more parts joined by \".\", each an ASCII letter, then ASCII letters, digits or \"_\", at most %d bytes in all, and no start with sealab in any case", name, host.MaxVolumeName)
 	}
 	// A caller that chose a directory in a realm would reach each file of the
 	// host's user. The Runner refuses it too, by the scope.

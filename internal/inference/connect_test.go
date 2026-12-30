@@ -4,13 +4,24 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
+
+// serveOn makes Serve serve on socket until the end of the test.
+func serveOn(t *testing.T, socket string) {
+	old := ServeNamed
+	t.Cleanup(func() { ServeNamed = old })
+	ServeNamed = func(ctx context.Context, name string, srv *http.Server) error {
+		return service.ServeAt(ctx, socket, srv, name)
+	}
+}
 
 // Serve takes deliveries of connect/v1.
 func TestServeTakesDeliveries(t *testing.T) {
@@ -27,7 +38,8 @@ func TestServeTakesDeliveries(t *testing.T) {
 	socket := filepath.Join(dir, "s.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, slog.New(slog.DiscardHandler), s, "main.test", socket) }()
+	serveOn(t, socket)
+	go func() { done <- Serve(ctx, slog.New(slog.DiscardHandler), s, "main.test") }()
 	defer func() {
 		cancel()
 		if err := <-done; err != nil {

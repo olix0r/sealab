@@ -11,13 +11,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
-	"net/http"
-	"os"
 	ossignal "os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -56,9 +55,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(CommandName, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	name := fs.String("name", "", "the name of the service of the host that takes the exports; the Linker sends its spans to the name sealab.telemetry.write alone")
-	socket := fs.String("socket", "", "the unix socket of that service, in a directory that no task mounts")
-	readName := fs.String("read-name", "", "the name of the service of the host that answers a reader, such as sealab.telemetry.read; its socket is where the Linker finds that name: in the directory of that name beside the directory of --socket, under the file name of --socket; without it, the program serves no reader")
+	socket := fs.String("socket", "", "the unix socket on which the program serves "+otlp.WriteName+" and "+otlp.ReadName+" to the Linker, which names it with --telemetry; no task mounts its directory")
 	dir := fs.String("state", "", "the directory of the store, the database "+storeFile+" and the files that SQLite keeps beside it; it exists, and the group and others have no access to it")
 	forward := fs.String("forward-socket", "", "the unix socket of the next receiver of OTLP over HTTP, such as a standard collector; each kept export goes to it too")
 	maxBytes := fs.Int64("max-bytes", DefaultMaxBytes, "the most bytes of exports to keep; above it the oldest exports go, and the rows that the service read out of them stay")
@@ -66,13 +63,13 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --state DIR [OPTION]...\n\nOptions:\n", CommandName)
+			fmt.Fprintf(stdout, "usage: %s --socket PATH --state DIR [OPTION]...\n\nOptions:\n", CommandName)
 			fs.PrintDefaults()
 		}
 		return err
 	}
-	if *name == "" || *socket == "" || *dir == "" || fs.NArg() != 0 {
-		return errors.New("it needs --name, --socket and --state, and no argument")
+	if *socket == "" || *dir == "" || fs.NArg() != 0 {
+		return errors.New("it needs --socket and --state, and no argument")
 	}
 	if !filepath.IsAbs(*socket) || !filepath.IsAbs(*dir) {
 		return errors.New("it needs an absolute --socket and an absolute --state")
@@ -80,80 +77,33 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *forward != "" && !filepath.IsAbs(*forward) {
 		return errors.New("it needs an absolute --forward-socket")
 	}
-	// The read name becomes a part of a path below, so it is checked first:
-	// an error about that path would name a directory that the name made up.
-	if *readName != "" && !service.ValidServiceName(*readName) {
-		return fmt.Errorf("%q is no service name", *readName)
-	}
-	if *readName != "" && *readName == *name {
-		return errors.New("the read service needs another name than the service that takes the exports")
-	}
-	var readSocket string
-	if *readName != "" {
-		// The Linker finds a service at one file name in the directory of
-		// its name, and the directories of all names are in one directory.
-		readSocket = filepath.Join(filepath.Dir(filepath.Dir(*socket)), *readName, filepath.Base(*socket))
-	}
-	if readSocket == filepath.Clean(*socket) {
-		return errors.New("--socket is in the directory of the read name: each name has a directory of its own")
-	}
 	if *maxBytes < 1 {
 		return errors.New("it needs --max-bytes of at least 1")
 	}
 	if *maxRows < 1 {
 		return errors.New("it needs --max-rows-bytes of at least 1")
 	}
-	if readSocket != "" {
-		// A socket in a directory that is absent would fail at its bind, with
-		// an error of the system that names no cause.
-		if st, err := os.Stat(filepath.Dir(readSocket)); err != nil || !st.IsDir() {
-			return fmt.Errorf("the directory %s of the read service is absent: its unit makes and mounts it with --also %s", filepath.Dir(readSocket), *readName)
-		}
-	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	s, err := New(Config{Name: *name, ReadName: *readName, Dir: *dir, MaxBytes: *maxBytes, MaxRowsBytes: *maxRows, ForwardSocket: *forward, Log: log})
+	s, err := New(Config{Dir: *dir, MaxBytes: *maxBytes, MaxRowsBytes: *maxRows, ForwardSocket: *forward, Log: log})
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	server := func(services []service.Service) *http.Server {
-		srv := service.NewServer(service.Handler(services...))
-		// A shutdown waits for each call, and a follow ends only when its
-		// caller goes or the service says so.
-		srv.RegisterOnShutdown(s.EndFollows)
-		return srv
-	}
+	srv := service.NewServer(service.Handler(append(s.Services(), s.ReadServices()...)...))
+	// A shutdown waits for each call, and a follow ends only when its caller
+	// goes or the service says so.
+	srv.RegisterOnShutdown(s.EndFollows)
 	// service.ServeAt removes a socket that is in its place, which is right
 	// for one that this program left behind and wrong for one that another
 	// program serves: that program would run on with no socket, and this one
-	// would answer under its name. So this start takes no socket that
-	// answers.
-	//
-	// The check holds at this start alone, and it does not make a name the
-	// name of one program. Nothing checks the other program's start, and a
-	// listener removes its socket's path when it closes, so a stop of
-	// either program removes what is at the path then, the other's socket
-	// too. The operator keeps the second name apart from every other unit:
-	// a unit has one name of its own, and nothing else does that for the
-	// second.
-	for _, path := range []string{*socket, readSocket} {
-		if path != "" && served(path) {
-			return fmt.Errorf("the socket %s is served by another program: a name has one program, so stop the other one, or give this service another name", path)
-		}
+	// would answer in its place. So this start takes no socket that answers.
+	// The check holds at this start alone: nothing checks the other program's
+	// start.
+	if served(*socket) {
+		return fmt.Errorf("the socket %s is served by another program: stop that program, or name another socket", *socket)
 	}
 	ctx, stop := ossignal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	log.Info("the telemetry service serves", slog.String("service", *name), slog.String("read_service", *readName), slog.String("state", *dir), slog.Bool("forward", *forward != ""))
-	if readSocket == "" {
-		return service.ServeAt(ctx, *socket, *name, server(s.Services()))
-	}
-	// Each service has its socket, and one that cannot serve ends both.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan error, 2)
-	go func() { done <- service.ServeAt(ctx, *socket, *name, server(s.Services())) }()
-	go func() { done <- service.ServeAt(ctx, readSocket, *readName, server(s.ReadServices())) }()
-	err = <-done
-	cancel()
-	return errors.Join(err, <-done)
+	log.Info("the telemetry service serves", slog.String("socket", *socket), slog.String("state", *dir), slog.Bool("forward", *forward != ""))
+	return service.ServeAt(ctx, *socket, srv, otlp.WriteName, otlp.ReadName)
 }

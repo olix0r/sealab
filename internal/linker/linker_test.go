@@ -22,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -682,7 +681,7 @@ const (
 )
 
 // rootHolds is what the root realm holds in these tests, as a bind names it:
-// the system's five services and the one service of the host's table.
+// the system's five services and the one service of the system's table.
 var rootHolds = []string{RealmService, ServicePath, TaskService, VersionPath, VolumeService, serviceA}
 
 // rootShows is rootHolds as GET / of the root lists it, in order.
@@ -708,52 +707,109 @@ func answeringWith(name, desc string) http.Handler {
 	})
 }
 
-// fakeHost is a host whose services a test sets while the Linker serves.
+// fakeHost is servers like those of the realm sys, which a test sets while the
+// Linker serves. The root holds the name of each, as it holds /telemetry, and
+// the names below telemetry/ are those of the unit of the telemetry service.
 type fakeHost struct {
 	mu sync.Mutex
 	s  map[string]http.Handler
-	// telemetry counts the lookups of host.TelemetryWriteName.
-	telemetry int
-	// sockets holds the socket of each service that takes a delivery.
+	// sockets holds the socket of each server that delivery set.
 	sockets map[string]string
+	// faults are the values with which the next deliveries panic.
+	faults []any
+	l      *Linker
+	// made are the children of sys of the last change, and own the binds of the
+	// root that the Linker has with no fakeHost.
+	made []*child
+	own  map[string]string
 }
 
-func hostOf(s map[string]http.Handler) *fakeHost { return &fakeHost{s: maps.Clone(s)} }
+func hostOf(s map[string]http.Handler) *fakeHost {
+	s = maps.Clone(s)
+	if s == nil {
+		s = map[string]http.Handler{}
+	}
+	return &fakeHost{s: s}
+}
 
-// set replaces the host's services, as an operator who starts and stops
-// units does.
+// hosts holds the fakeHost of each Linker of the tests.
+var hosts sync.Map
+
+func hostIn(l *Linker) *fakeHost {
+	h, _ := hosts.Load(l)
+	return h.(*fakeHost)
+}
+
+func (f *fakeHost) addTo(l *Linker) {
+	hosts.Store(l, f)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.l, f.made, f.own = l, nil, l.rootBinds
+	f.change()
+	if f.s[TelemetryWritePath] != nil {
+		l.spans.dial = f.Delivery
+	}
+}
+
+// change puts the names of f in sys and in the root. The caller holds f.mu.
+func (f *fakeHost) change() {
+	l := f.l
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.system = slices.DeleteFunc(slices.Clone(l.system), func(c *child) bool { return slices.Contains(f.made, c) })
+	kept := len(l.system)
+	bound := maps.Clone(l.root.held.load().bound)
+	for left := range l.rootBinds {
+		delete(bound, left)
+	}
+	l.rootBinds = maps.Clone(f.own)
+	var names, telemetry []string
+	for _, name := range slices.Sorted(maps.Keys(f.s)) {
+		if f.s[name] == nil {
+			continue
+		}
+		if half, ok := strings.CutPrefix(name, "telemetry/"); ok {
+			telemetry = append(telemetry, half)
+			l.rootBinds["telemetry"] = systemBinds["telemetry"]
+			continue
+		}
+		names = append(names, name)
+		l.rootBinds[name] = "zztests/" + name
+	}
+	sys := l.system[0]
+	// The servers of the tests are beside those of sys, so that no listing of sys
+	// has them.
+	beside := l.systemChild(nil, "zztests", nil)
+	beside.path = sys.path
+	l.systemChild(beside, "tests", &systemServer{dial: f.Delivery}, names...)
+	if len(telemetry) > 0 {
+		l.systemChild(l.systemChild(sys, "telemetry", nil), "unit", &systemServer{dial: f.Delivery}, telemetry...)
+	}
+	f.made = slices.Clone(l.system[kept:])
+	l.bindSystem(bound)
+	l.root.held.store(bound, l.root.held.load().heldWords)
+}
+
+// set replaces the servers.
 func (f *fakeHost) set(s map[string]http.Handler) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.s = maps.Clone(s)
+	f.change()
 }
 
 func (f *fakeHost) put(name string, h http.Handler) {
+	name = todayKey(name)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	had := f.s[name] != nil
 	f.s[name] = h
-}
-
-func (f *fakeHost) Names() ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Sorted(maps.Keys(f.s)), nil
-}
-
-func (f *fakeHost) Has(name string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if name == host.TelemetryWriteName {
-		f.telemetry++
+	if had != (h != nil) {
+		f.change()
 	}
-	return f.s[name] != nil
-}
-
-// telemetryLookups returns the count of the lookups of host.TelemetryWriteName.
-func (f *fakeHost) telemetryLookups() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.telemetry
 }
 
 func testTable() *fakeHost {
@@ -794,7 +850,7 @@ func newLinkerAt(t *testing.T, fr *fakeRunner, dir, state string, mod func(*Conf
 		}
 	}
 	cfg := Config{
-		Services:  testTable(),
+		system:    testTable(),
 		Read:      outputStandIn(),
 		Runner:    fr,
 		RealmDir:  dir,
@@ -1219,11 +1275,11 @@ func TestATaskBindsOnlyWhatItHolds(t *testing.T) {
 	if a := mustCall(t, child, "POST", "/"+serviceA+"/Call", `{}`); a.status != http.StatusOK {
 		t.Fatalf("the task's task's held name answered %d %s", a.status, a.body)
 	}
-	// The host holds every service of the host, and the task does not.
+	// The host holds every service of the system, and the task does not.
 	fr.mu.Lock()
 	n := len(fr.makes)
 	fr.mu.Unlock()
-	l.host.(*fakeHost).put("test.B", answering("test.B"))
+	hostIn(l).put("test.B", answering("test.B"))
 	notHeld := mustCall(t, parent, "POST", realmSvc+"/New", `{"name":"x","bind":["/test.B"]}`)
 	missing := mustCall(t, parent, "POST", realmSvc+"/New", `{"name":"x","bind":["/no.such.Service"]}`)
 	wantCodeOf(t, notHeld, http.StatusNotFound, service.NotFound)
@@ -1719,7 +1775,7 @@ func TestATaskLogsItsCallsUnderItsID(t *testing.T) {
 func TestNewRefusesABadConfiguration(t *testing.T) {
 	dir := shortDir(t)
 	good := func() Config {
-		return Config{Services: testTable(), Read: outputStandIn(), Runner: newFakeRunner(), RealmDir: dir, SocketDir: shortDir(t), StateDir: filepath.Join(shortDir(t), "state")}
+		return Config{system: testTable(), Read: outputStandIn(), Runner: newFakeRunner(), RealmDir: dir, SocketDir: shortDir(t), StateDir: filepath.Join(shortDir(t), "state")}
 	}
 	for _, c := range []struct {
 		name string
@@ -1731,6 +1787,7 @@ func TestNewRefusesABadConfiguration(t *testing.T) {
 		{"an absent realm directory", func(c *Config) { c.RealmDir = filepath.Join(dir, "absent") }},
 		{"no state directory", func(c *Config) { c.StateDir = "" }},
 		{"no socket directory", func(c *Config) { c.SocketDir = "" }},
+		{"a relative socket of telemetry", func(c *Config) { c.Telemetry = "telemetry.sock" }},
 		{"a relative state directory", func(c *Config) { c.StateDir = "state" }},
 		{"the state directory is the realm directory", func(c *Config) { c.StateDir = dir }},
 		{"the state directory is in the realm directory", func(c *Config) { c.StateDir = filepath.Join(dir, "state") }},
@@ -1962,7 +2019,7 @@ func scopeSeen(t *testing.T, c caller) []string {
 // rebuilds each path from the records, parents first.
 func TestEachTaskStatesItsPathAndARestartRebuildsIt(t *testing.T) {
 	fr := newFakeRunner()
-	echo := func(c *Config) { c.Services.(*fakeHost).put(serviceA, echoScope()) }
+	echo := func(c *Config) { c.system.(*fakeHost).put(serviceA, echoScope()) }
 	l1, dir := newTestLinker(t, fr, echo)
 	holds := `["/` + RealmService + `","/` + TaskService + `","/` + serviceA + `"]`
 	a := startTask(t, rootCaller(l1), holds)

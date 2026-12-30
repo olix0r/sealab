@@ -91,7 +91,7 @@ type host struct {
 	// byPath holds the lines that a Follow of a path gives first, and then
 	// the call lives until the caller ends it.
 	byPath map[string][]string
-	// describe holds the description that GET gives for a service of the host,
+	// describe holds the description that GET gives for a name of the root,
 	// by the service's name.
 	describe map[string]string
 	// output, when set, answers Output of a task. It runs without mu.

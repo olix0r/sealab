@@ -12,11 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// traceRig is a Linker whose log the test reads, with a service of the host
+// traceRig is a Linker whose log the test reads, with a service of the system
 // that gives the headers of each call to seen, and a realm dev that holds
 // that service and starts tasks.
 type traceRig struct {
@@ -79,9 +78,9 @@ func (g *traceRig) mod(c *Config) {
 		g.more(c)
 	}
 	c.Log = slog.New(slog.NewJSONHandler(g.log, nil))
-	c.Services.(*fakeHost).put(seesService, seeing(g.seen, `{}`))
+	c.system.(*fakeHost).put(seesService, seeing(g.seen, `{}`))
 	if g.got != nil {
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandInLogs(g.got, g.logs, http.StatusOK))
+		c.system.(*fakeHost).put(TelemetryWritePath, telemetryStandInLogs(g.got, g.logs, http.StatusOK))
 	}
 }
 

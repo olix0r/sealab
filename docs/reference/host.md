@@ -125,7 +125,7 @@ It serves each task as soon as it rebuilds it, and until the rebuild is whole, e
 `docs/reference/tasks.md`, "A task's end", says which commands ask again.
 
 `sealab linker --check` says whether the Linker of that binary can start with the records of this host, so that an operator asks a new binary before the restart.
-It reads the state directory and the directory of the host's services, at the places of `units/sealab-linker.container` or at those that `--state` and `--services` name.
+It reads the state directory, at the place of `units/sealab-linker.container` or at the one that `--state` names.
 It runs the code of the start that reads (`Check` in `internal/linker/check.go`): it writes nothing, makes no directory, opens no socket, and asks neither the Linker that runs nor the Runner.
 The Linker that runs writes meanwhile, so a refusal counts when three reads, half a second apart, give it.
 At a refusal the command prints the line of the Linker, with the way out, and its status is 1.
@@ -168,4 +168,4 @@ No realm reaches the Runner's services, the host's socket included: only the ope
 curl -s --unix-socket $XDG_RUNTIME_DIR/sealab/runner/runner.sock -H 'Sealab-Realm: /' -d '{}' http://sealab/sealab.runner.Read/List
 ```
 
-Whatever can reach the Runner's socket, or the socket of a service of the host, can state any realm path.
+Whatever can reach the Runner's socket, or the socket of the telemetry unit, can state any realm path.

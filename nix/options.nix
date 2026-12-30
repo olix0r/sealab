@@ -155,11 +155,11 @@ in
       type = types.bool;
       default = true;
       description = ''
-        Whether the host runs the telemetry service, as a third unit beside
+        Whether the host runs telemetry, the third unit of the system beside
         the Linker and the Runner. It takes the Linker's span of each
         connection and the servers' spans of their calls, and `sealab top`
-        reads the tokens of the model calls from it. A daemon cannot be this
-        service, because its two names are the system's.
+        reads the tokens of the model calls from it. Without it, the root
+        holds no `/telemetry`.
       '';
     };
 

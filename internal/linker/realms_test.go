@@ -64,7 +64,7 @@ func TestNewMakesARealmWithNoTaskAndNoSocket(t *testing.T) {
 
 func TestATaskHoldsEveryNameOfItsRealmUnderTheSameName(t *testing.T) {
 	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	h := newNamed(t, root, madeNames)
 	id := spawnIn(t, root, `{"realm":"team-work","image":"img","args":["x"],"label":"t1"}`)
@@ -269,7 +269,7 @@ func TestARealmReachesNothingThatItsSourceDoesNotHold(t *testing.T) {
 // search for tasks with no record ends it.
 func TestARestartRestoresARealmAndItsTasks(t *testing.T) {
 	fr := newFakeRunner()
-	l1, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l1, dir := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	root1 := rootCaller(l1)
 	h := newNamed(t, root1, madeNames)
 	newNamed(t, root1, `{"name":"team-work/below","bind":["/anthropic"]}`)
@@ -281,7 +281,7 @@ func TestARestartRestoresARealmAndItsTasks(t *testing.T) {
 	}
 
 	var log lockedBuffer
-	l2 := relink(t, fr, l1, func(c *Config) { c.Services = namesTable(); logTo(&log)(c) })
+	l2 := relink(t, fr, l1, func(c *Config) { c.system = namesTable(); logTo(&log)(c) })
 	root := rootCaller(l2)
 	l2.cascade.Wait()
 	if got := fr.stopped(); len(got) != 0 {
@@ -357,7 +357,7 @@ func TestARecordAndTheRunnerThatDisagreeOnTheKindGo(t *testing.T) {
 func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
-		c.Services = hostOf(map[string]http.Handler{
+		c.system = hostOf(map[string]http.Handler{
 			"team.anthropic": stating("team.anthropic", "anthropic.com/messages/v1"),
 			"team.search":    answering("team.search"),
 		})

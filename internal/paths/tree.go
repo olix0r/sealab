@@ -14,17 +14,6 @@ type Realm struct {
 	Daemons []Daemon
 	// Realms are the realms directly below, by name.
 	Realms map[string]*Realm
-	// Outside says that servers that are no daemon serve given paths of the
-	// realm: each path that no bind takes and that no bind is below. The tree
-	// does not list those servers, so whoever reads the answer looks for one.
-	// The root of a host has them: its services' directory, and the services
-	// that are built in.
-	//
-	// A first part that a bind is below names a set, unless Has says that a
-	// server has that name. No server serves a path in a set. Has may be nil,
-	// for a realm where no server has a name.
-	Outside bool
-	Has     func(name string) bool
 }
 
 // Bind maps the given path Left of a realm, with everything below it, to the

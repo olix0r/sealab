@@ -58,7 +58,7 @@ func twoLevels(t *testing.T, l *Linker, dir string) (a, b string) {
 func TestTheRenameHopsUpToAServiceOfTheHost(t *testing.T) {
 	var log lockedBuffer
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services = namesTable()
+		c.system = namesTable()
 		logTo(&log)(c)
 	})
 	_, b := twoLevels(t, l, dir)
@@ -90,7 +90,7 @@ func TestTheRenameHopsUpToAServiceOfTheHost(t *testing.T) {
 		}
 		if line["service"] != "anthropic" {
 			if _, ok := line["host_service"]; ok {
-				t.Fatalf("the line of a call of a name that the task does not hold names a service of the host: %v", line)
+				t.Fatalf("the line of a call of a name that the task does not hold names a service of the system: %v", line)
 			}
 		}
 	}
@@ -125,7 +125,7 @@ func TestNewAndBindRefuseNamesThatAreNeitherAListNorAnObject(t *testing.T) {
 // system's binds to any service: no right comes from the spelling of a path.
 func TestTheSystemsNamesBindUnderAnyName(t *testing.T) {
 	fr := newFakeRunner()
-	l, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"grow"}`)
 	for i, bind := range []string{
@@ -210,11 +210,11 @@ func writeRaw(t *testing.T, l *Linker, id, data string) {
 }
 
 // A restart restores every name exactly: a task two levels down reaches the
-// service of the host through both realms, and a service that was removed and
+// service of the system through both realms, and a service that was removed and
 // written again under the same name is reached again.
 func TestARestartRestoresEveryNameExactly(t *testing.T) {
 	fr := newFakeRunner()
-	l1, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l1, dir := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	a, b := twoLevels(t, l1, dir)
 	rb := realmOfTask(t, l1, b)
 	data, err := os.ReadFile(recordFile(l1, rb))
@@ -229,7 +229,7 @@ func TestARestartRestoresEveryNameExactly(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := hostOf(nil)
-	relink(t, fr, l1, func(c *Config) { c.Services = h })
+	relink(t, fr, l1, func(c *Config) { c.system = h })
 	for _, id := range []string{a, b} {
 		wantOpen(t, dir, id)
 	}
@@ -250,14 +250,14 @@ func TestARestartRestoresEveryNameExactly(t *testing.T) {
 // restore, so a record cannot widen what a chain of names reaches.
 func TestARestoreRefusesANameBoundToOneThatItsSourceDoesNotHold(t *testing.T) {
 	fr := newFakeRunner()
-	l1, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l1, dir := newTestLinker(t, fr, func(c *Config) { c.system = namesTable() })
 	a, b := twoLevels(t, l1, dir)
 	rb := realmOfTask(t, l1, b)
 	writeRaw(t, l1, rb, `{"id":"`+rb+`","parent":"`+a+`","name":"b","no_run":true,"services":{"/anthropic":"/`+serviceA+`"}}`)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)
 	}
-	l2 := relink(t, fr, l1, func(c *Config) { c.Services = namesTable() })
+	l2 := relink(t, fr, l1, func(c *Config) { c.system = namesTable() })
 	l2.cascade.Wait()
 	wantOpen(t, dir, a)
 	wantClosed(t, dir, b)
@@ -271,7 +271,7 @@ func TestADescriptionNamesTheNameThatTheTaskAskedFor(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		h := namesTable()
 		h.put("test.Liar", describing("test.Liar", description("liar")))
-		c.Services = h
+		c.system = h
 	})
 	id := startTask(t, rootCaller(l), `{"/anthropic":"/`+serviceA+`","/liar":"/test.Liar"}`)
 	c := socketCaller(socketOf(dir, id))
@@ -284,7 +284,7 @@ func TestADescriptionNamesTheNameThatTheTaskAskedFor(t *testing.T) {
 		t.Fatalf("the entry of anthropic is %v", entry)
 	}
 	if strings.Contains(string(must(json.Marshal(r))), serviceA) {
-		t.Fatalf("GET / names the service of the host: %s", must(json.Marshal(r)))
+		t.Fatalf("GET / names the service of the system: %s", must(json.Marshal(r)))
 	}
 	one := mustCall(t, c, "GET", "/anthropic", "")
 	var oneJSON, entryJSON any
@@ -300,7 +300,7 @@ func TestADescriptionNamesTheNameThatTheTaskAskedFor(t *testing.T) {
 }
 
 func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	a, b := twoLevels(t, l, dir)
 	ca := socketCaller(socketOf(dir, a))
@@ -338,7 +338,7 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 		t.Fatalf("the host about a: %v, want %v", got, want)
 	}
 	if got, want := names(callOK(t, root, realmSvc+"/Show", `{}`)), []any{
-		obj("name", sysRealm, "protocol", RealmProtocol), obj("name", sysService, "protocol", ServiceProtocol), obj("name", sysTask, "protocol", TaskProtocol), obj("name", sysVersion, "protocol", VersionProtocol), obj("name", sysVolume, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
+		obj("name", "sys", "source", "sys"), obj("name", serviceA, "protocol", proto, "source", "zztests/"+serviceA), obj("name", "test.B", "source", "zztests/test.B"),
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the host about itself: %v, want %v", got, want)
 	}

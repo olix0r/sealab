@@ -49,11 +49,7 @@ func (m *Realm) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer m.freeAnswered(r.Context(), &fetches)
-	names, held, err := m.holds()
-	if err != nil {
-		service.WriteError(w, service.Errorf(service.Unavailable, "%s", err.Error()))
-		return
-	}
+	names, held := m.holds()
 	names, cut := m.lister().serverPaths(names)
 	entries := make([]json.RawMessage, len(names))
 	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names, m.targets(names), nil) {
@@ -69,6 +65,7 @@ func (m *Realm) list(w http.ResponseWriter, r *http.Request) {
 	}
 	var volumes []volumeEntry
 	if m.volumes != nil {
+		var err error
 		if volumes, err = m.volumes(ctx); err != nil {
 			service.WriteError(w, service.Errorf(service.Unavailable, "the host's volumes cannot be listed now"))
 			return
@@ -200,12 +197,12 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 		}
 		f := byTarget[targets[i]]
 		if f == nil {
-			out[i] = described{entry: m.unavailable(logCtx, name, gone, false), failure: gone}
+			out[i] = described{entry: m.unavailable(logCtx, name, goneServer, true), failure: goneServer}
 			continue
 		}
 		out[i] = m.await(ctx, logCtx, name, targets[i], f)
 		if out[i].failure != "" && m.namedBelow(name) {
-			out[i] = described{entry: m.unavailable(logCtx, name, noDescription, isToken(targets[i])), failure: noDescription, refused: out[i].refused}
+			out[i] = described{entry: m.unavailable(logCtx, name, noDescription, true), failure: noDescription, refused: out[i].refused}
 		}
 	}
 	return out
@@ -233,19 +230,19 @@ func (m *Realm) namedBelow(name string) bool {
 // the error of a server that no task serves.
 const noServer = "@"
 
-// target returns the name of the table that the held name reaches, and false
-// when the realm does not hold name. A token is its own target: only the
-// Linker asks for one, for a description that it reads for the host.
+// target returns the token that the held name reaches, and false when the
+// realm does not hold name. A token is its own target: only the Linker asks for
+// one, for a description that it reads for the host.
 //
 // Every call resolves its name anew. Do not keep the target in a held set: a
-// service of the host moves into a realm and back while the realms that hold
-// its name, and their tasks, stay as they are.
+// Bind of a realm above leads the name elsewhere while the realms that hold it,
+// and their tasks, stay as they are.
 func (m *Realm) target(name string) (string, bool) {
 	if isToken(name) {
 		return name, true
 	}
 	r := m.held.tree().route(name)
-	if !m.all && len(r.steps) == 0 {
+	if len(r.steps) == 0 {
 		return "", false
 	}
 	m.t.l.mu.Lock()
@@ -300,7 +297,7 @@ func (m *Realm) protocols(parent context.Context, names, shown []string) ([]stri
 			show = shown[i]
 		}
 		target, ok := m.target(name)
-		if ok && isToken(target) {
+		if ok {
 			protocol, fetch, e := m.keptOf(target)
 			if e != nil {
 				begun[target] = e
@@ -345,7 +342,9 @@ const retryDescription = 30 * time.Second
 // keptOf answers for the token of a server what protocols says of it. It
 // returns the protocol that the realm keeps, with fetch false, when the daemon's
 // live task is the task of that protocol and the token still leads to the same
-// name of it. It returns fetch false and no
+// name of it. For a server of sys it returns fetch true and no e: a unit starts
+// again with no word to the Linker, so no protocol of it is kept. It returns fetch
+// false and no
 // protocol when a fetch is under way, or when a fetch of the task failed less
 // than retryDescription ago. Otherwise it records a fetch under way and
 // returns it as e, for keep, and fetch true.
@@ -353,7 +352,13 @@ const retryDescription = 30 * time.Second
 // Do not fetch on each Show: a server that is starting or hangs holds each
 // Show of its realm for describeTimeout.
 func (m *Realm) keptOf(token string) (protocol string, fetch bool, e *kept) {
-	task, key := m.t.l.servingTask(token)
+	to, _ := m.t.l.leadToken(token)
+	if to == nil {
+		to = &destination{}
+	} else if to.inSystem() {
+		return "", true, nil
+	}
+	task, key := to.task, to.key
 	m.keptMu.Lock()
 	defer m.keptMu.Unlock()
 	if m.kept == nil {
@@ -432,7 +437,9 @@ type fetch struct {
 // entry when ctx ends first. A result that is also ready wins over the
 // timeout.
 func (m *Realm) await(ctx, logCtx context.Context, name, target string, f *fetch) described {
-	server := isToken(target)
+	// A server of sys is no daemon and no task.
+	to, _ := m.t.l.leadToken(target)
+	server := to == nil || !to.inSystem()
 	select {
 	case <-f.done:
 	case <-ctx.Done():
@@ -449,17 +456,11 @@ func (m *Realm) await(ctx, logCtx context.Context, name, target string, f *fetch
 	if f.got.failure != "" {
 		return described{entry: m.unavailable(logCtx, name, f.got.failure, server), failure: f.got.failure, refused: f.got}
 	}
-	// A server names its served name, which is not the token that the
-	// realm holds. A token that the Linker asked for is never the name of
-	// the entry. A description of a path below a service of the host does not
-	// name that service, as one of a server does not.
-	own, as := target, name
+	// A token that the Linker asked for is never the name of the entry. A
+	// description of a path below a service of sys does not name that service,
+	// as one of another server does not.
+	own, as := f.got.served, name
 	below := server || f.got.asked > 1
-	if below {
-		own = f.got.served
-	}
-	// No task serves a path below a service of the host.
-	server = below && !f.got.ofHost
 	if isToken(name) {
 		as = own
 	}
@@ -502,62 +503,48 @@ type fetched struct {
 	// down says that no program serves the service's socket. The entry of
 	// each name then says so under that name.
 	down bool
-	// served is the name that a server serves, for a fetch from a server, and
-	// the name of a service of the host for a fetch below it.
+	// served is the name that the server serves, or for a server of sys the key
+	// of its path at the root, which is how it names itself.
 	served string
 	// asked counts the parts of the path that the server was asked: its
 	// name and each part below it.
 	asked int
-	// ofHost says that the path is below a service of the host.
-	ofHost bool
 	// status and header are those of an answer whose status is not 200, and
 	// body is then its body.
 	status int
 	header http.Header
 }
 
-// fetchDescription asks the service target of the table for its description,
-// by the service's own name, or for a server the path below of it. The caller
+// fetchDescription asks the server of the token target for its description, or
+// for that of the path below of it. The caller
 // checks the body for each name that reaches target, with checkDescription or
 // checkSet.
 func (m *Realm) fetchDescription(ctx context.Context, target string, below ...string) (f fetched) {
-	var to *destination
-	if isToken(target) {
-		// The Linker asks for a token, whichever realm this is.
-		m.t.l.noteHidden(target)
-		var at lead
-		to, at = m.t.l.leadToken(target)
-		// The parts of a right side below the server.
-		if len(below) == 0 {
-			below = at.rest
-		}
-	} else {
-		// The target of a service of the host that a right side goes on below
-		// holds the path below it. The version service's table name has a
-		// "/" of its own.
-		if name, rest, ok := strings.Cut(target, "/"); ok && len(below) == 0 && !ofSystem(target) {
-			target, below = name, strings.Split(rest, "/")
-		}
-		to = m.t.lookup(target)
-	}
-	switch {
-	case to == nil && !isToken(target):
-		return fetched{failure: gone}
-	case to == nil || !to.system && to.dial == nil:
+	to, at := m.t.l.leadToken(target)
+	if to == nil || !to.system && to.dial == nil {
 		return fetched{failure: goneServer}
 	}
+	if len(below) == 0 {
+		// The parts of a right side below the server. Nothing is below a
+		// service of sys: see belowSystem.
+		if below = at.rest; len(below) > 0 && systemPath(to.host) {
+			return fetched{failure: goneServer}
+		}
+	}
+	served := to.name
+	if to.inSystem() {
+		served = to.host
+	}
+	defer func() { f.served, f.asked = served, 1+len(below) }()
 	// A delivery names the server and what is below it, and its connection is
 	// asked "/".
-	h, path := m.t.own, "/"+target
+	h, path := m.t.own, "/"+served
 	if !to.system {
 		rest := ""
 		if len(below) > 0 {
 			rest = "/" + strings.Join(below, "/")
 		}
 		h, path = m.delivered(to, rest), "/"
-		if isToken(target) || len(below) > 0 {
-			defer func() { f.served, f.asked, f.ofHost = to.name, 1+len(below), !isToken(target) }()
-		}
 	}
 	rec := &capture{header: http.Header{}}
 	defer func() {
@@ -566,12 +553,7 @@ func (m *Realm) fetchDescription(ctx context.Context, target string, below ...st
 		// recovers it, and an unrecovered panic would end the Linker.
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				// The log line carries the served name for a server, and never the token.
-				attrs := []any{slog.String("realm", m.name), slog.String("host_service", target), slog.Any("panic", v)}
-				if isToken(target) {
-					attrs = []any{slog.String("realm", m.name), slog.String("served", to.name), slog.Any("panic", v)}
-				}
-				m.log.Error("a description panicked", attrs...)
+				m.log.Error("a description panicked", slog.String("realm", m.name), slog.String("served", served), slog.Any("panic", v))
 			}
 			f = fetched{failure: "the service's description cannot be read"}
 			if rec.tooLarge {
@@ -601,10 +583,6 @@ var tooLarge = fmt.Sprintf("the service's description is larger than %d bytes", 
 
 // goneServer is the message for a served or an inward name that no live daemon and no live task serves.
 const goneServer = "no task serves this name now"
-
-// gone is the message for a name that the realm holds and that no service of
-// the host has now. The realm keeps the name: the service may come back.
-const gone = "the host has no service of this name now"
 
 // unavailable returns the entry of a service whose description cannot be
 // read, and logs why. message is the Linker's own text, and never the
@@ -678,14 +656,14 @@ type (
 // A server can be the socket of another realm, such as that of another host,
 // whose service and server speak of its own side. The check reads neither
 // from a description below, that of a server or of a path below a service of
-// the host: the caller of checkDescription states both.
+// sys: the caller of checkDescription states both.
 //
 // The entry sits in the realm's answer beside the entries of other services,
 // so a service must not be able to speak for another or for the Linker. The
 // check therefore refuses a body that a client could read two ways: one that
 // is not exactly one JSON object, that repeats a member name in any object, or
 // that has a member the contract does not list, or one in another case. The
-// service member of a service of the host must equal own byte for byte: a
+// service member of a service of sys must equal own byte for byte: a
 // service names itself, and only the Linker knows the name that a realm gives
 // it. An endpoint has exactly one of
 // two sets of members: name, description, inputSchema, outputSchema and

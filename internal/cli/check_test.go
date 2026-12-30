@@ -18,19 +18,16 @@ func checkAt(env map[string]string, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-// hostDirs makes the state directory and the directory of the services at the
-// places of the units, below the homes that env gives.
-func hostDirs(t *testing.T) (env map[string]string, state, services string) {
+// hostDirs makes the state directory at the place of the unit, below the home
+// that env gives.
+func hostDirs(t *testing.T) (env map[string]string, state string) {
 	t.Helper()
-	home, run := t.TempDir(), t.TempDir()
+	home := t.TempDir()
 	state = filepath.Join(home, ".local", "state", "sealab", "state")
-	services = filepath.Join(run, "sealab", "services")
-	for _, d := range []string{state, services} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	return map[string]string{"HOME": home, "XDG_RUNTIME_DIR": run}, state, services
+	return map[string]string{"HOME": home}, state
 }
 
 func writeRecordFile(t *testing.T, state, name, data string) {
@@ -42,10 +39,10 @@ func writeRecordFile(t *testing.T, state, name, data string) {
 
 const rootAtVersion = `{"id":"root-realm","own":{"/sys/version":"./svc/x"}}`
 
-// The command reads the places of the units with no flag, and its status says
+// The command reads the place of the unit with no flag, and its status says
 // whether a switch may go on.
-func TestLinkerCheckReadsThePlacesOfTheUnits(t *testing.T) {
-	env, state, _ := hostDirs(t)
+func TestLinkerCheckReadsThePlaceOfTheUnit(t *testing.T) {
+	env, state := hostDirs(t)
 	code, out, errb := checkAt(env)
 	if code != 0 || errb != "" || !strings.Contains(out, "can start") {
 		t.Fatalf("no record: exit %d, %q, %q", code, out, errb)
@@ -55,7 +52,7 @@ func TestLinkerCheckReadsThePlacesOfTheUnits(t *testing.T) {
 	if code != 1 || out != "" || strings.Count(errb, "\n") != 1 || !strings.HasPrefix(errb, "sealab: linker: the record of the root binds /sys/version") || !strings.Contains(errb, "sealab realm unbind --bind /sys/version") {
 		t.Errorf("a refusal: exit %d, %q, %q", code, out, errb)
 	}
-	// XDG_STATE_HOME moves the state, and each flag names its own place.
+	// XDG_STATE_HOME moves the state, and --state names its place.
 	env["XDG_STATE_HOME"] = t.TempDir()
 	if code, _, errb := checkAt(env); code != 0 {
 		t.Errorf("another XDG_STATE_HOME: exit %d, %q", code, errb)
@@ -63,19 +60,12 @@ func TestLinkerCheckReadsThePlacesOfTheUnits(t *testing.T) {
 	if code, _, errb := checkAt(env, "--state", state); code != 1 {
 		t.Errorf("--state: exit %d, %q", code, errb)
 	}
-	services := t.TempDir()
-	if err := os.Mkdir(filepath.Join(services, "sys"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if code, _, errb := checkAt(env, "--services", services); code != 1 {
-		t.Errorf("--services: exit %d, %q", code, errb)
-	}
 }
 
 // A start refuses a state directory that is not an absolute path, so the
 // check refuses it too.
 func TestLinkerCheckRefusesARelativeStateDirectory(t *testing.T) {
-	env, _, _ := hostDirs(t)
+	env, _ := hostDirs(t)
 	code, out, errb := checkAt(env, "--state", "state")
 	if code != 1 || out != "" || errb != "sealab: linker: the state directory \"state\" is not an absolute path\n" {
 		t.Errorf("exit %d, %q, %q", code, out, errb)
@@ -91,7 +81,7 @@ func TestLinkerCheckSaysWhenItCannotRun(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")
 	}
-	env, state, _ := hostDirs(t)
+	env, state := hostDirs(t)
 	if err := os.Chmod(state, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -117,27 +107,19 @@ func TestLinkerCheckShowsNoValue(t *testing.T) {
 		"fghijklm.json": `{"id":"fghijklm","args":["` + mark + `"` + mark,
 	}
 	root := func(own string) string { return `{"id":"root-realm","own":{` + own + `},` + members + `}` }
-	for name, make := range map[string]func(state, services string){
-		"no refusal":           func(state, _ string) { writeRecordFile(t, state, "root-realm.json", root(``)) },
-		"a path of the system": func(state, _ string) { writeRecordFile(t, state, "root-realm.json", root(`"/sys/version":"./svc/x"`)) },
-		"a root record with a wrong form": func(state, _ string) {
+	for name, make := range map[string]func(state string){
+		"no refusal":           func(state string) { writeRecordFile(t, state, "root-realm.json", root(``)) },
+		"a path of the system": func(state string) { writeRecordFile(t, state, "root-realm.json", root(`"/sys/version":"./svc/x"`)) },
+		"a root record with a wrong form": func(state string) {
 			writeRecordFile(t, state, "root-realm.json", `{"id":"root-realm","images":"`+mark+`","env":{"T":123454321}}`)
 		},
-		"a service of a set": func(state, services string) {
-			writeRecordFile(t, state, "root-realm.json", root(``))
-			os.Mkdir(filepath.Join(services, "sys"), 0o700)
-		},
-		"a record that cannot be read": func(state, _ string) { os.Mkdir(filepath.Join(state, "ghijklmn.json"), 0o700) },
-		"a file in place of the services": func(_, services string) {
-			os.Remove(services)
-			os.WriteFile(services, []byte(mark), 0o600)
-		},
+		"a record that cannot be read": func(state string) { os.Mkdir(filepath.Join(state, "ghijklmn.json"), 0o700) },
 	} {
-		env, state, services := hostDirs(t)
+		env, state := hostDirs(t)
 		for file, data := range records {
 			writeRecordFile(t, state, file, data)
 		}
-		make(state, services)
+		make(state)
 		code, out, errb := checkAt(env)
 		if all := out + errb; strings.Contains(all, mark) || strings.Contains(all, "123454321") {
 			t.Errorf("%s: a value is in the output: %s", name, all)
@@ -160,7 +142,7 @@ func TestLinkerCheckThatCannotRunPrintsNoControlCharacter(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")
 	}
-	env, _, _ := hostDirs(t)
+	env, _ := hostDirs(t)
 	state := filepath.Join(t.TempDir(), "a\x1b[2J\nb")
 	if err := os.Mkdir(state, 0); err != nil {
 		t.Fatal(err)
@@ -172,9 +154,9 @@ func TestLinkerCheckThatCannotRunPrintsNoControlCharacter(t *testing.T) {
 	}
 }
 
-// The places that the command reads with no flag are those that the Linker's
-// unit names: a check of another place says nothing of the unit's Linker.
-func TestLinkerCheckReadsTheDirectoriesThatTheUnitNames(t *testing.T) {
+// The place that the command reads with no flag is that of the Linker's unit: a
+// check of another place says nothing of the unit's Linker.
+func TestLinkerCheckReadsTheDirectoryThatTheUnitNames(t *testing.T) {
 	_, argv, _ := strings.Cut(sealab.LinkerUnit, "\nExec=linker ")
 	argv, _, _ = strings.Cut(argv, "\n")
 	home, run := t.TempDir(), t.TempDir()
@@ -183,24 +165,12 @@ func TestLinkerCheckReadsTheDirectoriesThatTheUnitNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"HOME": home, "XDG_RUNTIME_DIR": run}
-	// Each directory holds in turn what the check refuses.
-	for _, d := range []string{f.state, f.services} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	env := map[string]string{"HOME": home}
+	if err := os.MkdirAll(f.state, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	writeRecordFile(t, f.state, "root-realm.json", rootAtVersion)
 	if code, out, errb := checkAt(env); code != 1 {
 		t.Errorf("the check does not read %s: exit %d, %q, %q", f.state, code, out, errb)
-	}
-	if err := os.Remove(filepath.Join(f.state, "root-realm.json")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(f.services, "sys"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if code, out, errb := checkAt(env); code != 1 {
-		t.Errorf("the check does not read %s: exit %d, %q, %q", f.services, code, out, errb)
 	}
 }

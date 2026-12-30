@@ -5,23 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"tangled.org/olix0r.net/sealab/internal/host"
 )
-
-// The intake has the name sealab.telemetry.write on the host. A realm that
-// binds the name without its last part binds a name like any other.
-func TestTheIntakeHasNoNameButItsOwn(t *testing.T) {
-	const old, write = "sealab.telemetry", "sealab.telemetry.write"
-	for _, name := range []string{write, old + "x", old} {
-		if err := (boundNames{name: name}).check(); err != nil {
-			t.Errorf("the check of a bind of %s gives %v", name, err)
-		}
-	}
-	if host.ValidName(old) || !host.ValidName(write) {
-		t.Errorf("a service of the host can have %s: %v, and %s: %v; want false and true", old, host.ValidName(old), write, host.ValidName(write))
-	}
-}
 
 // A start restores a realm whose record has the name without its last part,
 // and keeps the record: the name is a name like any other, and leads to
@@ -30,7 +14,7 @@ func TestTheIntakeHasNoNameButItsOwn(t *testing.T) {
 func TestARestoreKeepsARealmThatHoldsTheNameBesideTheIntake(t *testing.T) {
 	const old, write = "sealab.telemetry", "sealab.telemetry.write"
 	fr := newFakeRunner()
-	table := func(c *Config) { c.Services.(*fakeHost).put(write, answering("intake")) }
+	table := func(c *Config) { c.system.(*fakeHost).put(write, answering("intake")) }
 	l1, dir := newTestLinker(t, fr, table)
 	id := startTask(t, rootCaller(l1), `["/`+write+`"]`)
 	realm := realmOfTask(t, l1, id)

@@ -34,14 +34,14 @@ const (
 // Linker's span of the same call by the relay.
 func tetherCallHost(t *testing.T, reader string, relayed bool) *rowsHost {
 	t.Helper()
-	tel, err := telemetry.New(telemetry.Config{Name: "sealab.telemetry.write", ReadName: "sealab.telemetry.read", Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
+	tel, err := telemetry.New(telemetry.Config{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tel.Close() })
 	h := service.Handler(append(tel.Services(), tel.ReadServices()...)...)
 	export := func(scope, path, body string, header ...string) int {
-		r := httptest.NewRequest("POST", "http://sealab/sealab.telemetry.write/"+path, strings.NewReader(body))
+		r := httptest.NewRequest("POST", "http://sealab/telemetry/write/"+path, strings.NewReader(body))
 		r.Header.Set(service.ScopeHeader, scope)
 		r.Header.Set("Content-Type", "application/json")
 		for i := 0; i+1 < len(header); i += 2 {
@@ -87,6 +87,8 @@ func tetherCallHost(t *testing.T, reader string, relayed bool) *rowsHost {
 	host := newRowsHost(t)
 	host.read = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(service.ScopeHeader, cmp.Or(reader, "/"))
+		// The host of the rows holds the service by its name of today.
+		r.URL.Path = "/" + otlp.ReadName + strings.TrimPrefix(r.URL.Path, "/sealab.telemetry.read")
 		h.ServeHTTP(w, r)
 	})
 	return host

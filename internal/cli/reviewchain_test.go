@@ -10,8 +10,7 @@ import (
 // true.
 func TestServiceWithRealmOnTheHostReadsASetThatIsHeldFromAbove(t *testing.T) {
 	h, _ := servedHost(t)
-	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "p", "--bind", "/m/a=/team.anthropic", "--bind", "/m/s=./team/inbox", "--image", "runs")
+	h.must(t, "realm", "new", "p", "--bind", "/m/a=/sys/task", "--bind", "/m/s=./team/inbox", "--image", "runs")
 	h.must(t, "realm", "new", "p/d", "--bind", "/m", "--image", "runs=runs")
 	wantLines(t, "service list", h.must(t, "service", "list", "--realm", "p/d"), `/m +a set +-`)
 	wantLines(t, "describe the set", h.must(t, "service", "describe", "--realm", "p/d", "/m"), `/m`, ` +/m/a +.*`, ` +/m/s +x\.example/inbox/v1`)
@@ -19,10 +18,10 @@ func TestServiceWithRealmOnTheHostReadsASetThatIsHeldFromAbove(t *testing.T) {
 	wantLines(t, "describe an endpoint below it", h.must(t, "service", "describe", "--realm", "p/d", "/m/s/Say"), `.*Says it\.`)
 	for _, args := range [][]string{
 		{"service", "describe", "--realm", "p/d", "/m/a"},
-		{"service", "call", "--realm", "p/d", "/m/a/Messages", "{}"},
+		{"service", "call", "--realm", "p/d", "/m/a/List", "{}"},
 	} {
 		code, out, errb := h.sealab(args...)
-		if code == 0 || !strings.Contains(errb, "/m/a of the realm p/d leads to a service of the host that --realm does not read") {
+		if code == 0 || !strings.Contains(errb, "/m/a of the realm p/d leads to a service of the system that --realm does not read") {
 			t.Errorf("%v: exit %d, %q%q", args, code, out, errb)
 		}
 	}

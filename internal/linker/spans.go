@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	sealabservice "tangled.org/olix0r.net/sealab/service"
@@ -93,7 +92,7 @@ const connectSpanName = "sealab.connection"
 // connection that the Linker gates has one, when the host has a telemetry
 // service.
 func (s *spanSender) connections() bool {
-	return s != nil && s.host.Has(host.TelemetryWriteName)
+	return s != nil && s.dial != nil
 }
 
 // connectionSpan returns the span of a connection in the form of OTLP.
@@ -238,8 +237,7 @@ func (t *taskLife) errorType() string {
 }
 
 // spanSender sends the Linker's spans, and the records of tasks' starts, to
-// the telemetry service of the host, host.TelemetryWriteName, when the host has
-// one. A record of a start is in the queue as a span is, and is dropped and
+// the unit of the telemetry service, when the host has one. A record of a start is in the queue as a span is, and is dropped and
 // counted as one; the comments below say span for both.
 //
 // A connection and a call never wait for it. add puts a span in a queue and returns, and one
@@ -253,7 +251,9 @@ func (t *taskLife) errorType() string {
 // realm: its export is no ask of a realm, so it makes no span and no line, and
 // its CONNECT states what no other does, the speaker.
 type spanSender struct {
-	host  HostServices
+	// dial opens a delivery to the unit of the telemetry service, and is nil on
+	// a host with none.
+	dial  func(ctx context.Context, name string) (net.Conn, error)
 	log   *slog.Logger
 	queue chan callSpan
 	// dropped counts the spans and the records of starts that were not sent
@@ -267,8 +267,8 @@ type spanSender struct {
 	done            chan struct{}
 }
 
-func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
-	s := &spanSender{host: h, log: log, queue: make(chan callSpan, spanQueue), stop: make(chan struct{}), done: make(chan struct{})}
+func newSpanSender(dial func(ctx context.Context, name string) (net.Conn, error), log *slog.Logger) *spanSender {
+	s := &spanSender{dial: dial, log: log, queue: make(chan callSpan, spanQueue), stop: make(chan struct{}), done: make(chan struct{})}
 	go s.run()
 	return s
 }
@@ -334,7 +334,7 @@ func (s *spanSender) report(last bool) {
 	}
 	s.dropped.Add(-n)
 	s.said = time.Now()
-	s.log.LogAttrs(context.Background(), slog.LevelWarn, "spans dropped", slog.Int64("count", n), slog.String("service", host.TelemetryWriteName))
+	s.log.LogAttrs(context.Background(), slog.LevelWarn, "spans dropped", slog.Int64("count", n), slog.String("service", TelemetryWritePath))
 }
 
 func (s *spanSender) run() {
@@ -440,7 +440,7 @@ func (s *spanSender) send(path, endpoint string, export map[string]any) (took bo
 		took = false
 		if p != http.ErrAbortHandler && time.Since(s.saidFault) >= spanReport {
 			s.saidFault = time.Now()
-			s.log.LogAttrs(context.Background(), slog.LevelError, "an export of spans panicked", slog.String("panic", fmt.Sprint(p)), slog.String("stack", string(debug.Stack())), slog.String("service", host.TelemetryWriteName))
+			s.log.LogAttrs(context.Background(), slog.LevelError, "an export of spans panicked", slog.String("panic", fmt.Sprint(p)), slog.String("stack", string(debug.Stack())), slog.String("service", TelemetryWritePath))
 		}
 	}()
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+upstreamHost+"/"+endpoint, bytes.NewReader(body))
@@ -450,9 +450,9 @@ func (s *spanSender) send(path, endpoint string, export map[string]any) (took bo
 	r.Header.Set("Content-Type", "application/json")
 	msg := newConnect()
 	trace, _ := sealabservice.NextHop(nil)
-	msg.trace, msg.speaker, msg.caller, msg.name = trace.String(), true, path, host.TelemetryWriteName
+	msg.trace, msg.speaker, msg.caller, msg.name = trace.String(), true, path, TelemetryWritePath
 	conn, err := deliverPair(ctx, spanTimeout, func(ctx context.Context) (net.Conn, error) {
-		return s.host.Delivery(ctx, host.TelemetryWriteName)
+		return s.dial(ctx, TelemetryWritePath)
 	}, msg)
 	if err != nil {
 		return false

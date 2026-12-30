@@ -5,14 +5,14 @@ This chapter describes the Anthropic service, `sealab-svc-anthropic`, whose call
 "The OpenAI service", "The Antigravity service", "The Jev service" and "The Tinker service" give where the others differ, and "The llama service" gives the service that holds no key.
 The program reaches the provider's API unless `--insecure-upstream` names another origin; the demo (`docs/reference/demo.md`) uses it for its stand-in for the provider.
 `--insecure-upstream` sends the credential of the service to the origin that it names, and the service logs a warning at its start.
-Without `--socket`, each service of this document that has a flag `--key` serves as a task that serves the name (see "The Jev service", which gives the commands).
-The image of each holds the certificate authorities that such a task needs.
-The command is `sealab-svc-anthropic --name SERVICE [--socket PATH] --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+Each service of this document runs as a daemon in a realm ("Install a service").
+The image of each service that has a flag `--key` holds the certificate authorities that the task needs.
+The command is `sealab-svc-anthropic --name SERVICE --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
 It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary and the certificate authorities, and the binary `sealab` holds no inference service.
 In this document, "the provider" is the company whose API the service calls.
-Each inference service is a service of the host, or the server of a name that the root binds (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in the provider's format.
-Two inference services are two units, so two processes, with two names, two sockets and two secrets, so that realms can draw on two accounts, of one provider or of two.
-A maker binds one or the other into a realm, as it binds any service of the host, under a path of its choice (`docs/reference/realms.md`, "A realm's services").
+Each inference service is the server of a daemon, and the root binds its name (see `docs/reference/services.md`, "A name that the root binds"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in the provider's format.
+Two inference services are two daemons, so two tasks, with two names and two secrets, so that realms can draw on two accounts, of one provider or of two.
+A maker binds one or the other into a realm, as it binds any service that it holds, under a path of its choice (`docs/reference/realms.md`, "A realm's services").
 The proxy, `sealab-proxy`, finds the service of a kind at `/model/KIND`, such as `/model/anthropic` (see `docs/reference/agents.md`, "The proxy").
 
 `POST /Messages?<query>` of the service becomes `POST https://api.anthropic.com/v1/messages?<query>`; a realm that holds the service as `anthropic` asks for `/anthropic`, and sends `POST /Messages` on that connection.
@@ -30,7 +30,7 @@ What the service changes in a call:
 
 - It removes every header that can carry a credential. The name is compared without case, and `_` counts as `-`. A header is a credential when its name holds `auth`, `api-key`, `apikey`, `secret`, `password`, `credential`, `cookie` or `signature`, or when its last word is `token`. Among them are `Authorization`, `X-Api-Key`, `X-Api_Key`, `Proxy-Authorization`, `Cookie` and `X-Session-Token`. A header such as `X-Token-Count` or `X-Max-Tokens` names a count of tokens, and passes.
 - It sets the credential of the key file, without the white space around it, in the header of its kind.
-  The flag `--kind` gives the kind, which the unit passes after `--` of `sealab host unit`:
+  The flag `--kind` gives the kind, which is an argument of the daemon after `--`:
   - `auto`, the default: the service reads the kind from the prefix of the credential that the call has just read from the file.
     `sk-ant-api` is an API key, and `sk-ant-oat` a token; the comparison is exact, with case.
     The service knows no other prefix.
@@ -98,7 +98,7 @@ A body and an answer that still move have no bound.
 The key comes from one file, whose path is the flag `--key`.
 The file holds an API key or a token on one line; the same rules hold for both kinds.
 With the setting `auto`, the prefix of the line gives the kind at each call, so a file that is replaced with a credential of the other kind serves from the next call in the header of its kind.
-The key is never in the environment, the argument list or a unit file.
+The key is never in the environment or the argument list.
 The service keeps the key out of its own log lines, its own errors and its description.
 It passes the provider's body and its headers, with the changes that the relay makes, and so trusts the configured provider not to send a credential back in an answer.
 The record leaves out a request id that holds a part of the credential (see "The record").
@@ -109,6 +109,7 @@ Its directory must be a directory of mode 0700 or 0500 exactly, and must not be 
 The service opens the directory and then the file in it, without following a link and without waiting on a FIFO.
 With another file or another directory, the service refuses to start, and the message of a mode that is wrong names the mode, and no message holds the content.
 The service reads the file at each call, and checks it each time.
+The directory of a daemon's key is a volume of a directory of the host, and `--key` names the file in it, such as `/vol/key/key` ("Install a service").
 
 To place a key, make the directory and write the file:
 
@@ -127,7 +128,7 @@ To keep the old key until the new one is there, write a new file in the same dir
 ```
 
 After a rename, the service sends the new key from its next call, with no restart, and a call in flight finishes with the key that it read.
-This works because the unit mounts the key's directory: a mount of the file alone pins the old file until a restart.
+This works because the volume is the key's directory: a mount of the file alone pins the old file until a restart.
 A program that writes a new key into the same file, as the second command does, leaves a time in which a call fails; a rename leaves none.
 Nothing protects the key at rest: whoever can read the file as the host user has the key.
 
@@ -152,7 +153,7 @@ The reader takes `usage` and `model` at these places, and nothing else:
 
 The service states the count as facts of the call, and writes the same facts on the line `call` under their keys.
 The facts go in the span that the server sends for the call, and in no header and no trailer of the answer (see `docs/reference/connect.md`, "Records").
-A service of a host's unit has no realm, and a daemon can be in a realm that holds no `/telemetry/write`: neither sends a span, so its facts are on the line `call` alone.
+A daemon can be in a realm that holds no `/telemetry/write`: its server sends no span, so its facts are on the line `call` alone.
 
 | Key | Value |
 | --- | --- |
@@ -172,7 +173,8 @@ The text of `no_count` quotes no byte of the provider.
 
 ## The record
 
-The service writes one line for each call, at its end, to its journal: `journalctl --user -u sealab-svc-main.anthropic.service`.
+The service writes one line for each call, at its end, to its standard error.
+`sealab task output --realm REALM TASK` prints the last lines of the daemon's task, and `sealab task list --realm REALM` names the task.
 The line `call` holds the realm path of the caller, the status, the time it took, the bytes up and down, the provider's request id, and the error of a call that failed.
 It holds each fact of the count of tokens under its key, such as `gen_ai.usage.output_tokens`, or `no_count` with the cause when the call states no count (see "The count of tokens").
 It holds `trace_id` and `parent_span_id`: those of the call's own `traceparent` when it has exactly one valid value, and else the trace of `CONNECT` and the Linker's span of the connection.
@@ -208,7 +210,7 @@ It limits no realm's use of the account: every realm that holds the service draw
 It is the mirror of `sealab-svc-anthropic`, and it shares the program of `internal/inference`: the relay, the bounds, the record and the key file work as this chapter says.
 Only the provider's part differs:
 
-- The command is `sealab-svc-openai --name SERVICE [--socket PATH] --key FILE [--kind auto|key|account] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-openai --name SERVICE --key FILE [--kind auto|key|account] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   In this service, "the key" and "the key file" are the credential and its file, of either kind.
 - The service states `openai.com/responses/v1`, and has one endpoint, `Responses`.
   Its body is the JSON body of a request of the Responses API, as the caller sent it.
@@ -220,7 +222,7 @@ Only the provider's part differs:
   It does not serve the operations on a stored or a background response, the compaction path, or a count of tokens.
   A stream can carry a failure after the status 200.
   The service passes it on.
-- The key file holds a credential of one of two kinds, and `--kind` gives the kind, which the unit passes after `--` of `sealab host unit`:
+- The key file holds a credential of one of two kinds, and `--kind` gives the kind, which is an argument of the daemon after `--`:
   - `auto`, the default: the content of the file gives the kind at each call.
     A JSON object is a login, and one line is a key.
     So a file that is replaced with a credential of the other kind serves in the other form at the next call.
@@ -274,7 +276,7 @@ Only the provider's part differs:
 - It reads the count of tokens in the Responses form and sets no budget.
 
 An install with Nix states the service as a daemon of a realm with the fragment `openai` (`docs/reference/install.md`, "A fragment").
-The operator installs it as `main.openai`, with a secret of its own:
+The operator who builds the image from its Containerfile installs it as `main.openai`, with a secret of its own.
 
 Run these two commands alone: the second waits for the key.
 Paste the API key, then press Enter.
@@ -284,12 +286,14 @@ install -d -m 700 ~/.config/sealab/secrets/main.openai
 (umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/main.openai/key)
 ```
 
+Then start the daemon ("Install a service" says what each command does):
+
 ```
-bin/sealab host unit main.openai --image localhost/sealab-svc-openai:dev \
-  --secret ~/.config/sealab/secrets/main.openai --network \
-  > ~/.config/containers/systemd/sealab-svc-main.openai.container
-systemctl --user daemon-reload
-systemctl --user start sealab-svc-main.openai.service
+bin/sealab realm bind --image openai=localhost/sealab-svc-openai:dev --tether /net/openai='out tls to api.openai.com:443'
+bin/sealab volume new openai.key --dir ~/.config/sealab/secrets/main.openai
+bin/sealab realm new openai --image svc=openai --tether /net/openai --volume openai.key:key:ro --bind /telemetry/write
+bin/sealab daemon new openai --realm openai --serve main.openai svc -- --name main.openai --key /vol/key/key --kind key
+bin/sealab realm bind --bind /main.openai=./openai/main.openai
 ```
 
 A maker binds it into a realm: `bin/sealab realm new codex --bind /model/openai=/main.openai`, or `--bind /model/openai` for a maker that holds that path.
@@ -307,7 +311,7 @@ It is the one to choose, for this reason.
 A logout of the CLI removes the entry at `$CODEX_HOME/auth.json`.
 When that entry is a link, the logout removes the link, and the target stays with its tokens, and the service keeps serving the old login.
 A login that follows writes a new regular file in `CODEX_HOME`, and leaves the service on the old one.
-So the operator's one login, with `~/.codex/auth.json` made a link to a file in a directory that the unit mounts, works until a logout, and no longer.
+So the operator's one login, with `~/.codex/auth.json` made a link to a file in a directory that the volume holds, works until a logout, and no longer.
 The logout leaves the target.
 To remove it, the operator acts a second time.
 Do not mount the whole `~/.codex`: the service would see the CLI's transcripts and settings.
@@ -321,24 +325,23 @@ Do not mount the whole `~/.codex`: the service would see the CLI's transcripts a
    The CLI prints an address to open and a code to enter, and the code is good for 15 minutes.
 4. Leave `DIR/auth.json` of mode 0600 and writable by its owner, so that the CLI can replace it.
    A file that the service cannot read is a refusal to start, with an error that names the file's failure.
-5. Print the unit with the directory mounted read-only, and with `--kind account`:
+5. Start the daemon with the directory as a read-only volume, with `--kind account`, and with the tether to `chatgpt.com`:
    ```
-   bin/sealab host unit main.openai --image localhost/sealab-svc-openai:dev \
-     --secret DIR --network -- --key /run/sealab/secret/auth.json --kind account \
-     > ~/.config/containers/systemd/sealab-svc-main.openai.container
+   bin/sealab realm bind --image openai=localhost/sealab-svc-openai:dev --tether /net/openai='out tls to chatgpt.com:443'
+   bin/sealab volume new openai.key --dir DIR
+   bin/sealab realm new openai --image svc=openai --tether /net/openai --volume openai.key:key:ro --bind /telemetry/write
+   bin/sealab daemon new openai --realm openai --serve main.openai svc -- --name main.openai --key /vol/key/auth.json --kind account
+   bin/sealab realm bind --bind /main.openai=./openai/main.openai
    ```
    `--kind account` is needed so that a file that is one line is never sent to `api.openai.com` as a key.
-6. Make systemd read the unit, and start it:
-   ```
-   systemctl --user daemon-reload
-   systemctl --user start sealab-svc-main.openai.service
-   ```
-   The line `the inference service serves` in the service's journal, `journalctl --user -u sealab-svc-main.openai.service`, says that the service started, and not that the login serves.
+   Where the realm `openai` runs the service with a key, remove it first ("Install a service").
+6. Read the log of the daemon's task: `bin/sealab task list --realm openai` names the task, and `bin/sealab task output --realm openai TASK` prints its last lines.
+   The line `the inference service serves` says that the service started, and not that the login serves.
    It says `the login cannot serve at the start; the service reads the file again at each call`, with a reason, when the service can read the file and the login fails its checks.
    The service then starts all the same, and serves a call when the file has a login that serves.
 
-The unit mounts the directory and not the file, because the CLI replaces the file by a rename.
-The mount shows the service the whole login, with the refresh token, which the service does not read.
+The volume is the directory and not the file, because the CLI replaces the file by a rename.
+The volume shows the service the whole login, with the refresh token, which the service does not read.
 
 ##### Staleness
 
@@ -382,9 +385,9 @@ This design has one reader of the file, the service, for all calls, and the page
 `sealab-svc-antigravity` is an inference service for the Antigravity CLI, `agy`, which runs in a task on the operator's Google subscription with no credential in the task.
 It is the like of the OpenAI service with an account login (see "An account login"), and it shares the program of `internal/inference`.
 This section says only what differs.
-The steps of a login, the unit that renews it and its timer are at the end of this section.
+The steps of a login and its renewal are at the end of this section.
 
-- The command is `sealab-svc-antigravity --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-antigravity --name SERVICE --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
   `--key` names the login file that `agy` writes.
 - The service states `google.com/antigravity/v1`, and has the six endpoints of the kind `antigravity` in the table of `docs/reference/agents.md`, "The proxy".
@@ -457,18 +460,16 @@ The directory holds the login and nothing else.
    It follows the host's updates, and the image's own bundle does not.
    The program runs `agy login --no-browser` on your terminal, and then puts the login at `DIR/antigravity-oauth-token`.
    It takes the file `antigravity-oauth-token-unified` when `agy` wrote it, and otherwise `antigravity-oauth-token`.
-4. Print the unit with the directory mounted read-only:
+4. Build the image of the service (see `docs/reference/install.md`, "The other services").
+5. Start the daemon, with the directory as a read-only volume ("Install a service" says what each command does):
    ```
-   bin/sealab host unit antigravity --image localhost/sealab-svc-antigravity:dev \
-     --secret ~/.config/sealab/secrets/antigravity --network \
-     -- --key /run/sealab/secret/antigravity-oauth-token \
-     > ~/.config/containers/systemd/sealab-svc-antigravity.container
+   bin/sealab realm bind --image antigravity=localhost/sealab-svc-antigravity:dev --tether /net/antigravity='out tls to daily-cloudcode-pa.googleapis.com:443'
+   bin/sealab volume new antigravity.key --dir ~/.config/sealab/secrets/antigravity
+   bin/sealab realm new antigravity --image svc=antigravity --tether /net/antigravity --volume antigravity.key:key:ro --bind /telemetry/write
+   bin/sealab daemon new antigravity --realm antigravity --serve antigravity svc -- --name antigravity --key /vol/key/antigravity-oauth-token
+   bin/sealab realm bind --bind /antigravity=./antigravity/antigravity
    ```
-5. Make systemd read the unit, and start it:
-   ```
-   systemctl --user daemon-reload
-   systemctl --user start sealab-svc-antigravity.service
-   ```
+6. Start the daemon that renews the login ("The renewal").
 
 ##### The renewal
 
@@ -483,28 +484,39 @@ Under `--renew` nothing of `agy` reaches the output, because it holds a token or
 A login that a person made while the renewal ran stays.
 A login that does not renew ends with one line, which says that the next run tries again, and that a login that keeps failing needs a new one, by step 3 above.
 
-The unit `units/sealab-agy-login.container` runs `sealab-agy-login --renew` once and exits, in the image `localhost/sealab-agent:dev`, with the secret's directory writable at `/run/sealab/secret`, and the host's bundle of certificate authorities mounted read-only at `/etc/ssl/certs/ca-certificates.crt`.
-Its root is read-only, it has a tmpfs at `/tmp` and `/var/tmp`, no capability and no new privilege, it pulls no image, and its network is podman's default, because the program speaks to Google itself.
-`sealab-agy-login` unsets `CLOUD_CODE_URL` before it runs `agy`, so that `agy` speaks to Google and not to the address of the proxy.
-It sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so that `agy` fetches no release of itself.
-The timer `units/sealab-agy-login.timer` starts it 2 minutes after the boot and every 2 minutes after each start, with `AccuracySec=1s`, so that the margin of 230 seconds in the program holds.
-The unit's example of the secret's directory is that of `antigravity`: change the `Volume=` line for another name.
-To install them:
+A second daemon renews the login.
+It starts a task at each second minute, which runs `sealab-agy-login --renew` once and exits.
+Its realm holds the directory of the login writable, and a tether to `oauth2.googleapis.com`.
+The variable `SEALAB_AGY_LOGIN_DIR` names the directory to the program.
+The task must be the root of its container, which is the owner of the directory on the host.
+The agent image runs as another user, so build an image on it that runs as root and has no entry point:
 
 ```
-mkdir -p ~/.config/systemd/user
-cp units/sealab-agy-login.container ~/.config/containers/systemd/
-cp units/sealab-agy-login.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now sealab-agy-login.timer
+printf 'FROM localhost/sealab-agent:dev\nUSER 0:0\nENTRYPOINT []\n' \
+  | podman build -t localhost/sealab-agy-login:dev -f - bin
 ```
+
+Then start the daemon, after the volume `antigravity.key` is there:
+
+```
+bin/sealab realm bind --image agy-login=localhost/sealab-agy-login:dev --tether /net/antigravity-login='out tls to oauth2.googleapis.com:443'
+bin/sealab realm new antigravity-login --image login=agy-login --tether /net/antigravity-login --volume antigravity.key:key
+bin/sealab daemon new renew --realm antigravity-login --cron '*/2 * * * *' --env SEALAB_AGY_LOGIN_DIR=/vol/key login -- sealab-agy-login --renew
+```
+
+`bin/sealab task list --realm antigravity-login` names the tasks, and `bin/sealab task output --realm antigravity-login TASK` shows the line of one.
+Each start is at a minute of the schedule, so the margin of 230 seconds in the program holds.
+A host that makes no tether gives the realm a network in place of the tether ("The network").
+
+`sealab-agy-login` unsets `CLOUD_CODE_URL` before it runs `agy`, so that `agy` speaks to Google and not to the address of the proxy.
+It sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so that `agy` fetches no release of itself.
 
 ## The Jev service
 
 `sealab-svc-jev` is an inference service for Jev, TypeSafe's model of judgments, which a task asks questions about a text with no key in the task.
 It shares the program of `internal/inference` and the rules of the Anthropic service, and this section says only what differs.
 
-- The command is `sealab-svc-jev --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-jev --name SERVICE --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the key is the one kind of credential.
   The key file follows "The key file".
 - The service states `typesafe.ai/systemone/v1`, the constant `jev.Protocol` in `internal/inference/jev`, and has one endpoint, `SystemOne`, to `POST /v1/systemone` of `https://api.typesafe.ai`.
@@ -527,37 +539,19 @@ It shares the program of `internal/inference` and the rules of the Anthropic ser
 - The time that the service waits for the head of an answer and between the bytes of an answer is 11 minutes, as for the other providers.
   The provider documents no time, so this bound is a guess.
 
-To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then print the unit and start it:
+To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then place the key and start the daemon ("Install a service" says what each command does):
 
 ```
 mkdir -p -m 0700 ~/.config/sealab/secrets/jev
 # put the key in ~/.config/sealab/secrets/jev/key, of mode 0600
-bin/sealab host unit jev --image localhost/sealab-svc-jev:dev \
-  --secret ~/.config/sealab/secrets/jev --network \
-  > ~/.config/containers/systemd/sealab-svc-jev.container
-systemctl --user daemon-reload
-systemctl --user start sealab-svc-jev.service
-```
-
-Or run it as a daemon in a realm of its own, where the operator offers the key's directory as a volume:
-
-```
 bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --tether /net/jev='out tls to api.typesafe.ai:443'
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
-bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro
+bin/sealab realm new jev --image svc=jev --tether /net/jev --volume jev.key:key:ro --bind /telemetry/write
 bin/sealab daemon new jev --realm jev --serve jev svc -- --name jev --key /vol/key/key
 bin/sealab realm bind --bind /jev=./jev/jev
 ```
 
-On a host with the telemetry service, add `--bind /telemetry/write` to the command `realm new`, so that `sealab top` shows the tokens of the calls.
-
-Every task of that realm reads the key, so the realm holds this daemon alone.
-A host that makes no tether gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
-Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
-The program uses the certificate authorities of its image, which are those of the host that built it.
-On a host whose Runner has the flag `--sealab-image` and gives a bundle, it also uses those of the host that runs it (`docs/reference/images.md`, "The certificates of the host").
-
-A maker binds `jev` into a realm as it binds any service of the host.
+A maker binds `jev` into a realm as it binds any service that it holds.
 The proxy has no kind for `jev`, so a task calls the endpoint with a client of its own.
 
 ## The Tinker service
@@ -566,7 +560,7 @@ The proxy has no kind for `jev`, so a task calls the endpoint with a client of i
 A task trains and samples with the SDK and holds neither the key of the provider nor a JWT of the provider.
 It shares the program of `internal/inference`, and this section says only what differs.
 
-- The command is `sealab-svc-tinker --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-tinker --name SERVICE --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the key, which starts with `tml-`, is the one kind of credential.
   The key file follows "The key file".
 - The service states `thinkingmachines.dev/tinker/v1`, the constant `tinker.Protocol` in `internal/inference/tinker`.
@@ -656,20 +650,20 @@ The command `sealab-proxy --require tinker -- python3 - < program.py` fails at i
 
 The image is 1.2 GB, mostly torch.
 
-To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then print the unit and start it:
+To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then place the key and start the daemon ("Install a service" says what each command does):
 
 ```
 mkdir -p -m 0700 ~/.config/sealab/secrets/tinker
 # put the key in ~/.config/sealab/secrets/tinker/key, of mode 0600
-bin/sealab host unit tinker --image localhost/sealab-svc-tinker:dev \
-  --secret ~/.config/sealab/secrets/tinker --network \
-  > ~/.config/containers/systemd/sealab-svc-tinker.container
-systemctl --user daemon-reload
-systemctl --user start sealab-svc-tinker.service
+bin/sealab realm bind --image svc-tinker=localhost/sealab-svc-tinker:dev --tether /net/tinker='out tls to tinker.thinkingmachines.dev:443'
+bin/sealab volume new tinker.key --dir ~/.config/sealab/secrets/tinker
+bin/sealab realm new svc-tinker --image svc=svc-tinker --tether /net/tinker --volume tinker.key:key:ro --bind /telemetry/write
+bin/sealab daemon new tinker --realm svc-tinker --serve tinker svc -- --name tinker --key /vol/key/key
+bin/sealab realm bind --bind /tinker=./svc-tinker/tinker
 ```
 
-Add `--max-calls` and `--max-calls-per-realm` to the unit's command for a realm that trains.
-A maker binds `tinker` into a realm as it binds any service of the host.
+Add `--max-calls` and `--max-calls-per-realm` after `--` of `daemon new` for a realm that trains.
+A maker binds `tinker` into a realm as it binds any service that it holds.
 A task reaches the endpoints through the kind `tinker` of the proxy, as this section says above, or with a client of its own.
 
 ## The llama service
@@ -678,12 +672,12 @@ A task reaches the endpoints through the kind `tinker` of the proxy, as this sec
 It passes each `Decide` call to `POST /v1/decide` of the same server (see "Decide").
 The service runs the server as its child with `--server`, or passes calls to a server that the host's operator runs.
 The image `localhost/sealab-svc-llama:dev` holds llama.cpp's server, built with CUDA for one GPU architecture (see `docs/reference/install.md`, "Install"), at `/opt/llama/llama-server`, and the binary.
-Its entry point gives `--server /opt/llama/llama-server`, so a unit gives no `--server`.
-The mode without `--server` stays for a server that runs elsewhere on the host.
-A unit of this image cannot use it: the unit's Exec follows the entry point, so the service always runs the server of the image, and first removes the file at the upstream path.
+Its entry point gives `--server /opt/llama/llama-server`, so the arguments of a daemon give no `--server`.
+The mode without `--server` is for a server that another program of the task runs.
+A task of this image cannot use it: the daemon's arguments follow the entry point, so the service always runs the server of the image, and first removes the file at the upstream path.
 It shares the program of `internal/inference`: the relay, the bounds, the record and the removal of every credential of a call work as this chapter says.
-The command is `sealab-svc-llama --name SERVICE [--socket PATH] [--upstream PATH] [--server PROGRAM] [--server-socket-flag --host] [--max-calls 64] [--max-calls-per-realm 16] [-- ARG...]`.
-`--upstream` is an absolute path, and by default `upstream.sock` in the directory of `--socket`, or without `--socket` in the directory for temporary files.
+The command is `sealab-svc-llama --name SERVICE [--upstream PATH] [--server PROGRAM] [--server-socket-flag FLAG] [--max-calls 64] [--max-calls-per-realm 16] [-- ARG...]`.
+`--upstream` is an absolute path, and by default `upstream.sock` in the directory for temporary files.
 The service does not check the upstream at its start: a call with no server there gets 502.
 
 With `--server PROGRAM`, an absolute path, the service runs the server:
@@ -696,7 +690,7 @@ With `--server PROGRAM`, an absolute path, the service runs the server:
   llama.cpp's server reads a `--host` that ends in `.sock` as a unix socket, so the upstream path must end in `.sock`.
 - It serves at once and does not wait for the server: a call that comes before the server listens gets 502.
 - It ends with the server.
-  When the server ends before the service gets SIGTERM or SIGINT, the service exits with status 1, and systemd restarts the unit.
+  When the server ends before the service gets SIGTERM or SIGINT, the service exits with status 1, and the daemon starts a new task.
   At SIGTERM or SIGINT the service sends the server SIGTERM at once.
   It waits at most 8 seconds for the calls in progress, then at most 5 seconds for the server, and then kills it.
   It exits with status 0, or with status 1 when a call outlasts the 8 seconds.
@@ -714,30 +708,9 @@ It differs from the Anthropic service as follows:
 - It states `anthropic.com/messages/v1`, as the Anthropic service does.
 - It has a second endpoint, `Decide`, which the protocol does not cover (see "Decide").
 
-The unit of this image with no GPU has no key and no network, and gives the server no model:
-
-```
-bin/sealab host unit llama --image localhost/sealab-svc-llama:dev
-```
-
-The unit of one container, with the GPU and the model's directory (`/srv/models` and `m.gguf` are examples):
-
-```
-bin/sealab host unit llama --image localhost/sealab-svc-llama:dev --gpu --data /srv/models \
-  -- -- --model /run/sealab/data/m.gguf --device CUDA0
-```
-
-The first `--` starts the program's arguments, and the program's own `--` starts the server's arguments: the unit passes them after `--name` and `--socket`, so the Exec line ends in `-- --model /run/sealab/data/m.gguf --device CUDA0`.
-With no usable GPU, the server computes on the CPU and only warns.
-With `--device CUDA0` it ends at its start, and systemd starts the unit again.
-At a start, a call before the server listens gets 502 from the service.
-Then, while the server loads the model, a call gets the server's own 503 with the message "Loading model".
-Then calls pass.
-With the model's file in the page cache, the server was ready within some seconds.
-The unit with `--gpu` has a writable root, a weaker wall than the read-only root of the other units.
-The unit runs the server because the image's entry point gives `--server`.
-
-As a daemon of a realm, the program takes no `--socket`, and the realm holds the GPU and the directory of the models:
+The service runs as a daemon, and its realm holds the GPU and the directory of the models.
+It has no key, no network and no tether.
+`/srv/models` and `m.gguf` are examples.
 
 ```
 bin/sealab realm bind --image llama=localhost/sealab-svc-llama:dev --device gpu=nvidia.com/gpu=all
@@ -748,6 +721,15 @@ bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --na
   -- --model /vol/models/m.gguf --device CUDA0
 bin/sealab realm bind --bind /llama=./llama/llama
 ```
+
+The first `--` starts the program's arguments, and the program's own `--` starts the server's arguments.
+The device `nvidia.com/gpu=all` needs a CDI specification of the GPUs on the host (`nvidia-ctk cdi generate`).
+With no usable GPU, the server computes on the CPU and only warns.
+With `--device CUDA0` it ends at its start, and the daemon starts a task again.
+At a start, a call before the server listens gets 502 from the service.
+Then, while the server loads the model, a call gets the server's own 503 with the message "Loading model".
+Then calls pass.
+With the model's file in the page cache, the server was ready within some seconds.
 
 On a host with the telemetry service, add `--bind /telemetry/write` to the command `realm new`, so that `sealab top` shows the tokens of the calls.
 
@@ -823,50 +805,87 @@ The service reads no count of tokens from the answer of `Decide`, so it states n
 
 The Linker and the Runner have no network, and the inference service needs one.
 The llama service has none.
-The service's unit uses podman's default network, and that network lets the container connect to any host.
-Rootless podman offers no simple limit to one host: pasta has no list of allowed destinations, and a podman network is either open or internal, with no way out at all.
-A service that runs as a daemon can have a tether to its provider alone, and a unit of the host cannot (`docs/reference/realms.md`, "A realm's tethers").
-For a unit, the limit to the provider's host (`api.anthropic.com`, `api.openai.com`, `chatgpt.com` for an account login of the OpenAI service, `daily-cloudcode-pa.googleapis.com` for the Antigravity service, `api.typesafe.ai` for the Jev service, or `tinker.thinkingmachines.dev` for the Tinker service) on port 443 is therefore a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
-A process that took over the service could connect anywhere.
+The daemon's task reaches the provider by a tether of its realm (see `docs/reference/realms.md`, "A realm's tethers").
+The tether leads to the host of the provider on port 443, and the task reaches nothing else.
+
+| The service | The hosts |
+| --- | --- |
+| `sealab-svc-anthropic` | `api.anthropic.com` |
+| `sealab-svc-openai` | `api.openai.com` for a key, and `chatgpt.com` for an account login |
+| `sealab-svc-antigravity` | `daily-cloudcode-pa.googleapis.com`, and `oauth2.googleapis.com` for the daemon that renews the login |
+| `sealab-svc-jev` | `api.typesafe.ai` |
+| `sealab-svc-tinker` | `tinker.thinkingmachines.dev` |
+
+A tether of two hosts has two rules, such as `'out tls to api.openai.com:443; out tls to chatgpt.com:443'`.
+
+A host that makes no tether gives the realm a network in place of the tether (`docs/reference/realms.md`, "Networks of the host").
+Such a network lets the task connect to other hosts too.
+The limit to the provider's host is then a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
+A process that took over the service could connect anywhere that the network reaches.
 
 ## Install a service
 
-The service `main.anthropic` serves on `$XDG_RUNTIME_DIR/sealab/services/main.anthropic/service.sock`, with its secret `~/.config/sealab/secrets/main.anthropic`.
-`docs/reference/services.md`, "A service of the host, from start to end" gives the commands that print its unit and start it.
-The unit mounts the secret's directory read-only at `/run/sealab/secret`, and the service reads `/run/sealab/secret/key` at each call.
-The rules on the file and its directory, and the flag `--kind`, stand above (see "The key file").
-Each service sees only its own secret.
-The socket of each service is in a directory of its own, below `$XDG_RUNTIME_DIR/sealab/services`, which the Linker's unit also mounts.
-No task mounts it.
-Give no other unit the service's name with `--also`, and no other unit its directory with `--data`: that unit mounts the directory, and its program then reaches the socket (see `docs/reference/services.md`, "sealab host unit").
+Each inference service runs as a daemon in a realm of its own.
+This section installs the service `main.anthropic`, with its secret `~/.config/sealab/secrets/main.anthropic`, which is an example: the operator picks the path.
+The commands run in the root of a checkout that has built `bin/sealab` and the image of the service (see `docs/reference/install.md`, "Install" and "An agent with a model").
 
-To point the service at a credential of another kind or at a stand-in of the provider, print its unit again with the program's flags after `--`, put it in place of the old one, reload systemd and restart the service:
+Run these two commands alone: the second waits for the key.
+Paste the key, then press Enter.
 
 ```
-bin/sealab host unit main.anthropic --image localhost/sealab-svc-anthropic:dev \
-  --secret ~/.config/sealab/secrets/main.anthropic --network \
-  -- --kind token --insecure-upstream http://host.containers.internal:8080 \
-  > ~/.config/containers/systemd/sealab-svc-main.anthropic.container
-systemctl --user daemon-reload
-systemctl --user restart sealab-svc-main.anthropic.service
+install -d -m 700 ~/.config/sealab/secrets/main.anthropic
+(umask 077; systemd-ask-password -n "API key:" > ~/.config/sealab/secrets/main.anthropic/key)
 ```
 
-The unit mounts the host's bundle of certificate authorities, `/etc/ssl/certs/ca-certificates.crt`, read-only over the image's own, so that they follow the host's updates.
-The service runs as root of its container, which rootless podman maps to the host user, the owner of the key file and of the socket's directory; the unit drops every capability.
-On a host that keeps the bundle at another path, put that path in the unit's line of the bundle.
-A unit whose line of the bundle names a missing file does not start.
-A unit without that line uses the certificate authorities of the image, which are those of the host that built it.
+```
+bin/sealab realm bind --image anthropic=localhost/sealab-svc-anthropic:dev --tether /net/anthropic='out tls to api.anthropic.com:443'
+bin/sealab volume new anthropic.key --dir ~/.config/sealab/secrets/main.anthropic
+bin/sealab realm new anthropic --image svc=anthropic --tether /net/anthropic --volume anthropic.key:key:ro --bind /telemetry/write
+bin/sealab daemon new anthropic --realm anthropic --serve main.anthropic svc -- --name main.anthropic --key /vol/key/key
+bin/sealab realm bind --bind /main.anthropic=./anthropic/main.anthropic
+bin/sealab service list
+```
 
-The unit holds the secret's directory and the flags, and never the key.
-A flag that the unit leaves out leaves the program's own default.
+1. `realm bind` gives the root a word for the image, and the tether to the provider.
+2. `volume new` makes a volume of the key's directory (`docs/reference/volumes.md`, "A volume of a directory of the host").
+3. `realm new` makes the realm of the daemon, with the image, the tether and the volume, read-only.
+   `--bind /telemetry/write` lets the server send the span of each call, so that `sealab top` shows the tokens.
+   Leave it out on a host without the telemetry service.
+4. `daemon new` starts the service, with its flags after `--`.
+5. The last `realm bind` gives the root the name (`docs/reference/services.md`, "A name that the root binds").
 
-With an address other than the provider's, the service logs at its start that it does not talk to the provider.
-A stand-in on the host must listen on an address that the container can reach, such as the host's address on its network.
-Inside the container, `host.containers.internal` names the host, and the host's loopback cannot be reached.
+`sealab service list` then shows `main.anthropic` with its protocol, `anthropic.com/messages/v1`, and its endpoint `Messages`.
 
-To add a second inference service, `second.anthropic`, place its key in the secret `second.anthropic`, print its unit with the name `second.anthropic` and `--secret ~/.config/sealab/secrets/second.anthropic`, and start it.
-The root lists the new service as soon as its program serves, with no restart of the Linker.
+The task runs as the root of its container, which is the host user, the owner of the key file and of its directory.
+Every task of the realm reads the key, so the realm holds this daemon alone.
+The program uses the certificate authorities of its image, which are those of the host that built it.
+On a host whose Runner has the flag `--sealab-image` and gives a bundle, it also uses those of the host that runs it (`docs/reference/images.md`, "The certificates of the host").
 
-An inference service starts with the user's systemd manager, because its unit is wanted by `default.target` (see `docs/reference/install.md`, "Install", for when that manager runs).
-To stop one: `systemctl --user stop sealab-svc-main.anthropic.service`.
+The daemon starts a task again after each end, so a service whose key is not yet there serves at a later start.
+`sealab daemon stop --realm anthropic anthropic` stops the service, and `sealab daemon start --realm anthropic anthropic` starts it.
 A realm that holds a stopped service gets `unavailable` from the Linker for each ask, and `/sys/service/List` lists the service with an error.
+
+To change a flag, remove the daemon and make it again.
+To point the service at a credential of another kind or at a stand-in of the provider on the host, give the flags after `--`.
+A stand-in that listens on port 8080 of the host's loopback needs a network in place of the tether:
+
+```
+bin/sealab realm bind --network standin=pasta:-T,8080
+bin/sealab realm bind anthropic --network standin
+bin/sealab daemon remove --realm anthropic anthropic
+bin/sealab daemon new anthropic --realm anthropic --serve main.anthropic --network standin svc -- --name main.anthropic --key /vol/key/key --kind token --insecure-upstream http://127.0.0.1:8080
+```
+
+A flag that the daemon leaves out leaves the program's own default.
+With an address other than the provider's, the service logs at its start that it does not talk to the provider.
+
+To add a second inference service, `second.anthropic`, place its key in a directory of its own, and run the commands of this section with a volume, a realm, a daemon and a name of its own.
+The two services share the word of the image and the tether.
+
+To remove the service:
+
+```
+bin/sealab realm unbind --bind /main.anthropic
+bin/sealab realm remove anthropic
+bin/sealab volume remove anthropic.key
+```

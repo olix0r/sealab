@@ -20,7 +20,7 @@ import (
 func TestTheLinkerNeedsAStateDirectory(t *testing.T) {
 	var stderr strings.Builder
 	noEnv := func(string) (string, bool) { return "", false }
-	code := Run([]string{"linker", "--socket", "/x.sock", "--realms", "/r", "--services", "/s.json"}, strings.NewReader(""), io.Discard, &stderr, noEnv)
+	code := Run([]string{"linker", "--socket", "/x.sock", "--realms", "/r"}, strings.NewReader(""), io.Discard, &stderr, noEnv)
 	if code == 0 || !strings.Contains(stderr.String(), "--state") {
 		t.Fatalf("exit %d, stderr %q; want a failure that names --state", code, stderr.String())
 	}
@@ -56,7 +56,7 @@ func TestTheLinkerHasTheFlagOfTheBoundOnConnections(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "-max-connections") || !strings.Contains(out, "(default 256)") || !strings.Contains(out, "-max-realms") {
 		t.Fatalf("exit %d, help %s", code, out)
 	}
-	code, _, errb := run("linker", "--max-connections", "0", "--socket", "x", "--realms", "x", "--state", "x", "--services", "x")
+	code, _, errb := run("linker", "--max-connections", "0", "--socket", "x", "--realms", "x", "--state", "x")
 	if code != 1 || !strings.Contains(errb, "--max-connections") {
 		t.Fatalf("exit %d, stderr %q", code, errb)
 	}

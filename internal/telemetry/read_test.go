@@ -482,7 +482,7 @@ func TestFollowSaysThatItLives(t *testing.T) {
 func TestACursorHoldsAcrossAStart(t *testing.T) {
 	dir := t.TempDir()
 	start := func() (*Service, http.Handler) {
-		s, err := New(Config{Name: svcName, ReadName: readName, Dir: dir})
+		s, err := New(Config{Dir: dir})
 		if err != nil {
 			t.Fatal(err)
 		}

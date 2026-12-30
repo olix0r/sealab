@@ -1,20 +1,16 @@
 package linker
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -64,13 +60,13 @@ func wantDropped(t *testing.T, log *syncBuffer, want int) {
 	}
 }
 
-// An ask of a service of the host from the host's socket makes a span in the
+// An ask of a service of the system from the host's socket makes a span in the
 // path of the root, with the attributes of the span of a realm's ask. A Spawn
 // from the root makes one too.
 func TestAnAskOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
+		c.system.(*fakeHost).put(TelemetryWritePath, telemetryStandIn(got, http.StatusOK))
 	})
 	if a := mustCall(t, rootCaller(l), "POST", "/"+serviceA+"/Echo", `{}`); a.status != http.StatusOK {
 		t.Fatalf("the call answers %d", a.status)
@@ -96,28 +92,12 @@ func TestAnAskOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 func TestACallOfTheLinkerFromTheRootMakesNoSpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
+		c.system.(*fakeHost).put(TelemetryWritePath, telemetryStandIn(got, http.StatusOK))
 	})
 	for _, path := range []string{"/" + RealmService, "/" + TaskService, "/" + VolumeService, "/" + ServicePath} {
 		mustCall(t, rootCaller(l), "POST", path+"/List", `{}`)
 	}
 	none(t, got)
-}
-
-// faultyHost is a host whose first deliveries to the telemetry service panic, each
-// with one of faults.
-type faultyHost struct {
-	*fakeHost
-	faults []any
-}
-
-func (h *faultyHost) Delivery(ctx context.Context, name string) (net.Conn, error) {
-	if len(h.faults) > 0 {
-		fault := h.faults[0]
-		h.faults = h.faults[1:]
-		panic(fault)
-	}
-	return h.fakeHost.Delivery(ctx, name)
 }
 
 // A panic of an export does not end the Linker. A relay that fails after
@@ -131,8 +111,9 @@ func TestAnExportThatPanicsDoesNotEndTheLinker(t *testing.T) {
 	log := &syncBuffer{}
 	got := make(chan sent, 16)
 	table := testTable()
-	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
-	s := newSpanSender(&faultyHost{table, []any{http.ErrAbortHandler, "a fault of the relay"}}, slog.New(slog.NewJSONHandler(log, nil)))
+	table.put(TelemetryWritePath, telemetryStandIn(got, http.StatusOK))
+	table.faults = []any{http.ErrAbortHandler, "a fault of the relay"}
+	s := newSpanSender(table.Delivery, slog.New(slog.NewJSONHandler(log, nil)))
 	t.Cleanup(s.close)
 	for n := range 2 {
 		s.add(spanOf("/a", "Lost"))
@@ -154,12 +135,12 @@ func TestTheSpansOfEachPathGoInAnExportOfTheirOwn(t *testing.T) {
 	entered, gate := make(chan struct{}, 16), make(chan struct{})
 	taking := telemetryStandIn(got, http.StatusOK)
 	table := testTable()
-	table.put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	table.put(TelemetryWritePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entered <- struct{}{}
 		<-gate
 		taking.ServeHTTP(w, r)
 	}))
-	s := newSpanSender(table, slog.New(slog.DiscardHandler))
+	s := newSpanSender(table.Delivery, slog.New(slog.DiscardHandler))
 	t.Cleanup(s.close)
 	// The first export waits in the service, and the next four spans wait
 	// in the queue, so they are one batch.
@@ -193,8 +174,8 @@ func TestTheLineOfDroppedSpansComesOnceInItsTimeAndAtTheStop(t *testing.T) {
 	log := &syncBuffer{}
 	got := make(chan sent, 16)
 	table := testTable()
-	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusServiceUnavailable))
-	s := newSpanSender(table, slog.New(slog.NewJSONHandler(log, nil)))
+	table.put(TelemetryWritePath, telemetryStandIn(got, http.StatusServiceUnavailable))
+	s := newSpanSender(table.Delivery, slog.New(slog.NewJSONHandler(log, nil)))
 	for i := range 3 {
 		s.add(spanOf("/a", fmt.Sprint("Call", i)))
 		next(t, got)
@@ -214,11 +195,11 @@ func TestTheSpansThatAStopLosesAreCounted(t *testing.T) {
 	log := &syncBuffer{}
 	entered := make(chan struct{}, 16)
 	table := testTable()
-	table.put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	table.put(TelemetryWritePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entered <- struct{}{}
 		<-r.Context().Done()
 	}))
-	s := newSpanSender(table, slog.New(slog.NewJSONHandler(log, nil)))
+	s := newSpanSender(table.Delivery, slog.New(slog.NewJSONHandler(log, nil)))
 	s.add(spanOf("/a", "First"))
 	<-entered
 	for i := range 5 {
@@ -239,7 +220,7 @@ func TestRunMakesASpanInThePathOfItsCaller(t *testing.T) {
 	got := make(chan sent, 16)
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
+		c.system.(*fakeHost).put(TelemetryWritePath, telemetryStandIn(got, http.StatusOK))
 	})
 	id := startTask(t, rootCaller(l), spawning)
 	next(t, got)
@@ -253,25 +234,16 @@ func TestRunMakesASpanInThePathOfItsCaller(t *testing.T) {
 	}
 }
 
-// A directory of the telemetry service that no program serves holds no
-// call: the Linker makes the spans, finds no socket, and counts them.
-func TestATelemetryDirectoryThatNoProgramServesHoldsNoCall(t *testing.T) {
+// A telemetry service whose unit does not run holds no call: the Linker makes
+// the spans, finds no socket at the path of Config, and counts them.
+func TestASocketOfTelemetryThatNoUnitServesHoldsNoCall(t *testing.T) {
 	old := spanReport
 	spanReport = 0
 	t.Cleanup(func() { spanReport = old })
-	services := filepath.Join(shortDir(t), "s")
-	if err := os.MkdirAll(filepath.Join(services, host.TelemetryWriteName), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	const name = "team.a"
-	serveSocket(t, filepath.Join(services, name, host.SocketName), answering(name))
-	d, err := host.OpenDir(services)
-	if err != nil {
-		t.Fatal(err)
-	}
+	const name = serviceA
 	log := &syncBuffer{}
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services = HostDir(d, nil)
+		c.Telemetry = filepath.Join(shortDir(t), "none.sock")
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
 	})
 	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["/`+name+`"]`)))

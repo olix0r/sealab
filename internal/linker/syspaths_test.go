@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // setEntriesOf returns the member service of each entry of GET of the set path.
@@ -53,16 +51,20 @@ func servicesOf(t *testing.T, l *Linker, id string) map[string]any {
 
 var sysPaths = []string{"/sys/realm", "/sys/service", "/sys/task", "/sys/version", "/sys/volume"}
 
+// inSys is sysPaths with the realm of the telemetry service, as a listing of the
+// set /sys gives them.
+var inSys = []string{"/sys/realm", "/sys/service", "/sys/task", "/sys/telemetry", "/sys/version", "/sys/volume"}
+
 // Point 1: the Linker serves its own services at /sys/realm, /sys/service,
-// /sys/task, /sys/version and /sys/volume, /sys is a set that lists the five, and the root
-// holds them with no bind and no record.
+// /sys/task, /sys/version and /sys/volume, and /sys is a set that lists them. The
+// root holds them by the bind /sys=./sys, which its record does not hold.
 func TestTheRootServesItsOwnServicesBelowSys(t *testing.T) {
 	f := newServeFixture(t)
 	check := func() {
 		t.Helper()
 		root := rootCaller(f.l)
-		if got := setEntriesOf(t, root, "/sys"); !slices.Equal(got, sysPaths) {
-			t.Errorf("GET /sys lists %v, want %v", got, sysPaths)
+		if got := setEntriesOf(t, root, "/sys"); !slices.Equal(got, inSys) {
+			t.Errorf("GET /sys lists %v, want %v", got, inSys)
 		}
 		for _, p := range sysPaths {
 			a := mustCall(t, root, "GET", p, "")
@@ -88,8 +90,7 @@ func TestTheRootServesItsOwnServicesBelowSys(t *testing.T) {
 		if own := rawRecord(t, f.l, rootRecordID)["own"]; own != nil {
 			t.Errorf("the record of the root holds the binds %v, want none", own)
 		}
-		// Show of the root lists them as it lists a service of the host: with
-		// no source.
+		// Show of the root gives the two binds.
 		var shown struct{ Services []map[string]any }
 		a := mustCall(t, root, "POST", "/sys/realm/Show", `{}`)
 		if json.Unmarshal(a.body, &shown); a.status != http.StatusOK {
@@ -97,15 +98,15 @@ func TestTheRootServesItsOwnServicesBelowSys(t *testing.T) {
 		}
 		var listed []string
 		for _, e := range shown.Services {
-			if name, _ := e["name"].(string); strings.HasPrefix(name, "/sys/") {
-				listed = append(listed, name)
-				if len(e) != 2 || e["protocol"] == nil {
-					t.Errorf("Show of the root gives %v, want a name and a protocol alone", e)
+			if source, _ := e["source"].(string); strings.HasPrefix(source, "./sys") {
+				listed = append(listed, fmt.Sprint(e["name"], "=", source))
+				if e["own"] != nil {
+					t.Errorf("Show of the root gives %v as a bind that a call made", e)
 				}
 			}
 		}
-		if !slices.Equal(listed, sysPaths) {
-			t.Errorf("Show of the root lists %v, want %v", listed, sysPaths)
+		if want := []string{"/sys=./sys", "/telemetry=./sys/telemetry"}; !slices.Equal(listed, want) {
+			t.Errorf("Show of the root lists %v, want %v", listed, want)
 		}
 	}
 	check()
@@ -113,27 +114,27 @@ func TestTheRootServesItsOwnServicesBelowSys(t *testing.T) {
 	check()
 }
 
-// Point 2: the telemetry service of the host is at /telemetry/write, and the
+// Point 2: the telemetry service is at /telemetry/write, and the
 // root lends it as any path. The service keeps its own name in the path that
 // it gets.
 func TestTheRootHoldsTheTelemetryServiceAtItsPath(t *testing.T) {
 	f := newServeFixture(t)
-	f.l.host.(*fakeHost).put(host.TelemetryReadName, answering(host.TelemetryReadName))
+	hostIn(f.l).put(TelemetryReadPath, answering(TelemetryReadPath))
 	root := rootCaller(f.l)
 	newNamed(t, root, `{"name":"tel","bind":["/telemetry/read"]}`)
 	newNamed(t, root, `{"name":"all","bind":["/telemetry"]}`)
 	check := func() {
 		t.Helper()
-		f.l.host.(*fakeHost).put(host.TelemetryReadName, answering(host.TelemetryReadName))
+		hostIn(f.l).put(TelemetryReadPath, answering(TelemetryReadPath))
 		root := rootCaller(f.l)
 		want := []string{"/telemetry/read", "/telemetry/write"}
 		if got := setEntriesOf(t, root, "/telemetry"); !slices.Equal(got, want) {
 			t.Errorf("GET /telemetry lists %v, want %v", got, want)
 		}
-		reaches(t, root, "/telemetry/read/Usage", hostAnswer(host.TelemetryReadName, "/Usage"))
-		reaches(t, f.taskIn(t, "tel"), "/telemetry/read/Usage", hostAnswer(host.TelemetryReadName, "/Usage"))
+		reaches(t, root, "/telemetry/read/Usage", hostAnswer(TelemetryReadPath, "/Usage"))
+		reaches(t, f.taskIn(t, "tel"), "/telemetry/read/Usage", hostAnswer(TelemetryReadPath, "/Usage"))
 		reaches(t, f.taskIn(t, "tel"), "/telemetry/write/v1/traces", "not_found")
-		reaches(t, f.taskIn(t, "all"), "/telemetry/read/Usage", hostAnswer(host.TelemetryReadName, "/Usage"))
+		reaches(t, f.taskIn(t, "all"), "/telemetry/read/Usage", hostAnswer(TelemetryReadPath, "/Usage"))
 		if got, want := bindsOf(t, root, "tel"), []string{"/telemetry/read=/telemetry/read"}; !slices.Equal(got, want) {
 			t.Errorf("Show of tel gives %v, want %v", got, want)
 		}
@@ -159,8 +160,8 @@ func TestARealmLendsTheSystemsPathsAsAnyPath(t *testing.T) {
 		t.Helper()
 		root := rootCaller(f.l)
 		in := f.taskIn(t, "whole")
-		if got := setEntriesOf(t, in, "/sys"); !slices.Equal(got, sysPaths) {
-			t.Errorf("GET /sys in whole lists %v, want %v", got, sysPaths)
+		if got := setEntriesOf(t, in, "/sys"); !slices.Equal(got, inSys) {
+			t.Errorf("GET /sys in whole lists %v, want %v", got, inSys)
 		}
 		callOK(t, in, "/sys/realm/List", `{}`)
 		callOK(t, in, "/sys/volume/List", `{}`)
@@ -172,7 +173,7 @@ func TestARealmLendsTheSystemsPathsAsAnyPath(t *testing.T) {
 		callOK(t, in, "/t/List", `{}`)
 		reaches(t, in, "/sys/task/List", "not_found")
 		in = f.taskIn(t, "set")
-		if got, want := setEntriesOf(t, in, "/s"), []string{"/s/realm", "/s/service", "/s/task", "/s/version", "/s/volume"}; !slices.Equal(got, want) {
+		if got, want := setEntriesOf(t, in, "/s"), []string{"/s/realm", "/s/service", "/s/task", "/s/telemetry", "/s/version", "/s/volume"}; !slices.Equal(got, want) {
 			t.Errorf("GET /s in set lists %v, want %v", got, want)
 		}
 		// The realm reaches the realm service by /s/realm alone, and acts on
@@ -303,23 +304,23 @@ func TestTheRootBindsNoPathOfTheSystems(t *testing.T) {
 	root := rootCaller(f.l)
 	f.realms(t, "svc")
 	f.daemonIn(t, "svc", "srv", "x")
-	for _, left := range []string{"/sys", "/sys/task", "/sys/task/x", "/telemetry", "/telemetry/write"} {
+	for _, left := range []string{"/sys", "/sys/task", "/sys/task/x", "/sys/other", "/telemetry", "/telemetry/write", "/telemetry/other"} {
 		m := refusedWith(t, root, "/sys/realm/Bind", `{"bind":{"`+left+`":"./svc/x"}}`, "already_exists")
 		if !strings.Contains(m, "/sys") && !strings.Contains(m, "/telemetry") {
 			t.Errorf("the refusal of %s is %q", left, m)
 		}
 	}
-	callOK(t, root, "/sys/realm/Bind", `{"bind":{"/sys/other":"./svc/x"}}`)
-	reaches(t, root, "/sys/other/Call", "svc /x/Call")
-	callOK(t, root, "/sys/task/List", `{}`)
-	f.restart(t, nil)
-	f.daemonIn(t, "svc", "srv2", "y")
-	root = rootCaller(f.l)
-	reaches(t, root, "/sys/other/Call", "svc /x/Call")
-	callOK(t, root, "/sys/task/List", `{}`)
-	if got := setEntriesOf(t, root, "/sys"); !slices.Equal(got, []string{"/sys/other", "/sys/realm", "/sys/service", "/sys/task", "/sys/version", "/sys/volume"}) {
-		t.Errorf("GET /sys lists %v", got)
+	for _, left := range []string{"/sys", "/telemetry"} {
+		m := refusedWith(t, root, "/sys/realm/Bind", `{"unbind":{"bind":["`+left+`"]}}`, "invalid_argument")
+		if !strings.Contains(m, left+" for the system") {
+			t.Errorf("the refusal to take %s away is %q", left, m)
+		}
 	}
+	callOK(t, root, "/sys/realm/Bind", `{"exact":true,`+rootImages+`}`)
+	callOK(t, root, "/sys/task/List", `{}`)
+	// The root can bind another path of its own to a server of sys.
+	callOK(t, root, "/sys/realm/Bind", `{"bind":{"/t":"./sys/task"}}`)
+	callOK(t, root, "/t/List", `{}`)
 }
 
 var todaysNames = map[string]string{
@@ -334,14 +335,14 @@ var todaysNames = map[string]string{
 // its path, and Show and the record give the path.
 func TestTodaysNamesAreReadAsTheirPaths(t *testing.T) {
 	f := newServeFixture(t)
-	f.l.host.(*fakeHost).put(host.TelemetryReadName, answering(host.TelemetryReadName))
+	hostIn(f.l).put(TelemetryReadPath, answering(TelemetryReadPath))
 	root := rootCaller(f.l)
 	list := newNamed(t, root, `{"name":"list","bind":["/sealab.realm","/sealab.task","/sealab.volume","/sealab.telemetry.write","/sealab.telemetry.read"]}`)
 	object := newNamed(t, root, `{"name":"object","bind":{"/sealab.realm":"/sealab.realm","/sealab.task":"/sealab.task"}}`)
 	newNamed(t, root, `{"name":"other","bind":{"/t":"/sealab.task","/sys/realm":"/sys/realm"}}`)
 	check := func() {
 		t.Helper()
-		f.l.host.(*fakeHost).put(host.TelemetryReadName, answering(host.TelemetryReadName))
+		hostIn(f.l).put(TelemetryReadPath, answering(TelemetryReadPath))
 		root := rootCaller(f.l)
 		var want []string
 		for name, path := range todaysNames {
@@ -372,7 +373,7 @@ func TestTodaysNamesAreReadAsTheirPaths(t *testing.T) {
 		callOK(t, in, "/sealab.task/List", `{}`)
 		callOK(t, in, "/sealab.realm/List", `{}`)
 		reaches(t, in, "/sealab.volume/List", "not_found")
-		reaches(t, f.taskIn(t, "list"), "/sealab.telemetry.read/Usage", hostAnswer(host.TelemetryReadName, "/Usage"))
+		reaches(t, f.taskIn(t, "list"), "/sealab.telemetry.read/Usage", hostAnswer(TelemetryReadPath, "/Usage"))
 		// A realm that holds the service under another path alone answers
 		// not_found, and the message names that path.
 		in = f.taskIn(t, "other")
@@ -434,10 +435,9 @@ func TestARecordOfTodaysFormRestoresAndIsWrittenAnewAtAChange(t *testing.T) {
 	callOK(t, f.taskIn(t, "top/kid"), "/sealab.task/List", `{}`)
 }
 
-// The Linker does not start while the host has a service sys or telemetry, or
-// with a record of the root that binds a path that is one of the six, is
-// above one or is below one. No record changes, and the Linker starts when
-// the cause is gone.
+// The Linker does not start with a record of the root that binds /sys, /telemetry
+// or a path below one. No record changes, and the Linker starts when the cause is
+// gone.
 func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -449,28 +449,19 @@ func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 	}
 	own := readRecordMap(t, f.l, rootRecordID)["own"]
 	for _, c := range []struct {
-		name, service, bind, want string
+		name, bind, want string
 	}{
-		{"a service sys of the host", "sys", "", "the host has a service sys"},
-		{"a service telemetry of the host", "telemetry", "", "the host has a service telemetry"},
-		{"a bind of a path of the six", "", "/sys/task", "the record of the root binds /sys/task, which meets /sys/task"},
-		{"a bind of the version path", "", "/sys/version", "the record of the root binds /sys/version, which meets /sys/version"},
-		{"a bind above the six", "", "/telemetry", "the record of the root binds /telemetry, which meets /telemetry/"},
-		{"a bind below one of the six", "", "/sys/realm/deep", "the record of the root binds /sys/realm/deep, which meets /sys/realm"},
+		{"a bind of a path of the system", "/sys/task", "the record of the root binds /sys/task, which meets /sys"},
+		{"a bind of a bind of the system", "/telemetry", "the record of the root binds /telemetry, which meets /telemetry"},
+		{"a bind below a path of the system", "/sys/realm/deep", "the record of the root binds /sys/realm/deep, which meets /sys"},
+		{"a bind beside the paths of the system", "/sys/other", "the record of the root binds /sys/other, which meets /sys"},
 	} {
-		if c.bind != "" {
-			putRecord(t, f.l, rootRecordID, map[string]any{"own": map[string]string{c.bind: "./svc/x"}})
-		}
+		putRecord(t, f.l, rootRecordID, map[string]any{"own": map[string]string{c.bind: "./svc/x"}})
 		written, err := os.ReadFile(recordFile(f.l, rootRecordID))
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, err := newLinkerAt(t, f.fr, f.l.dir, f.l.state, func(cfg *Config) {
-			f.config(cfg)
-			if c.service != "" {
-				cfg.Services.(*fakeHost).put(c.service, answering(c.service))
-			}
-		})
+		l, err := newLinkerAt(t, f.fr, f.l.dir, f.l.state, f.config)
 		if err == nil {
 			l.Close()
 			t.Fatalf("%s: the Linker starts", c.name)
@@ -480,17 +471,10 @@ func TestTheLinkerDoesNotStartOverAPathOfTheSystems(t *testing.T) {
 		}
 		// A bind of the root has a way out: the line says what to type, with
 		// the path that the record holds.
-		if c.bind != "" {
-			for _, want := range []string{"with the Linker from before the update running", `"sealab realm unbind --bind ` + c.bind + `"`, "and then update again"} {
-				if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
-					t.Errorf("%s: the start fails with %q, want one line with %q", c.name, err, want)
-				}
+		for _, want := range []string{"with the Linker from before the update running", `"sealab realm unbind --bind ` + c.bind + `"`, "and then update again"} {
+			if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
+				t.Errorf("%s: the start fails with %q, want one line with %q", c.name, err, want)
 			}
-		}
-		// The check of a switch reads the directory of the services as it
-		// is, so another name alone leaves the old directory to refuse.
-		if c.service != "" && !strings.Contains(err.Error(), "remove the directory "+c.service+" from the directory of the host's services") {
-			t.Errorf("%s: the start fails with %q, with no way to take the old name away", c.name, err)
 		}
 		if after, _ := os.ReadFile(recordFile(f.l, rootRecordID)); string(after) != string(written) {
 			t.Errorf("%s: the record of the root changed to %s", c.name, after)

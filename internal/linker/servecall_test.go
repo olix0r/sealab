@@ -147,7 +147,7 @@ func TestAServerReceivesTheCallersPathFromTheRealmThatHoldsBoth(t *testing.T) {
 	inA, inB, inC, inD := in("a"), in("a/b"), in("a/b/c"), in("a/d")
 	under := func(task string) string { return spawnIn(t, socketCaller(socketOf(f.dir, task)), `{"image":"img"}`) }
 	ofA, ofB := under(inA), under(inB)
-	own, _ := f.l.servingTask(token(f.b, "inbox"))
+	own, _ := servingTask(f.l, token(f.b, "inbox"))
 	if own == "" {
 		t.Fatal("the daemon has no task")
 	}
@@ -323,10 +323,10 @@ func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
 			t.Errorf("the server was not asked as %s", path)
 		}
 	}
-	// The description of a service of the host has no server member.
+	// The description of a service of the system has no server member.
 	a := mustCall(t, socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`))), "GET", "/", "")
 	if strings.Contains(string(a.body), `"server"`) && strings.Contains(string(a.body), serviceA+`","server"`) {
-		t.Errorf("a service of the host is marked as a server: %s", a.body)
+		t.Errorf("a service of the system is marked as a server: %s", a.body)
 	}
 }
 

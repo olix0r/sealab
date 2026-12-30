@@ -48,7 +48,7 @@ var nounLines = map[string]string{
 	"daemon":  "A daemon is a standing order to run a task.",
 	"volume":  "Make, show and remove the volumes of the host and of realms.",
 	"service": "List the services that a realm holds, and call them.",
-	"host":    "Set sealab up on a host, and print units for its services.",
+	"host":    "Set sealab up on a host.",
 	"view":    "Watch one thing in a terminal or a pane of Rex, or print its rows.",
 }
 
@@ -237,7 +237,7 @@ the caller's own names. It also prints the realm's limits, memory, processor
 time, the volumes that it owns, its working directory, images, networks,
 devices, volumes and environment, its tethers and the realms below it. It counts
 its own tasks, and lists each daemon and the tasks that have not ended. For a
-name that leads to no service of the host, SOURCE is "daemon NAME" or "task ID"
+name that leads to no name of the caller's, SOURCE is "daemon NAME" or "task ID"
 for a served name, ./REALM/.../NAME for an inward name, a
 path from the realm, /REALM/.../NAME from above, a path that starts at the root,
 or in a task at the task's own realm, and "nothing serves it now" for a name
@@ -247,7 +247,7 @@ Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services and protocols, its images, its
 networks, its devices, its volumes, the volumes that it owns and its tethers.
 On the host: the root, with its words and their sources, its tethers, names and
-offered volumes. A host name has the SOURCE "-".
+offered volumes.
 
 Examples:
   sealab realm show team
@@ -807,8 +807,7 @@ Each service has its protocol and its endpoints. On the host, --realm NAME
 selects a realm that "sealab realm list" lists, and the host reads the
 description of a name of that realm that a server serves. In a task, --realm
 shows such a name of a realm below as "not read" in place of a protocol, with
-its source. It shows the same for a name whose right side goes on below a
-service of the host with a part that is no endpoint name, such as "my-app".
+its source.
 A terminal can cut a line: "sealab service describe NAME" gives each
 endpoint.
 
@@ -1058,48 +1057,6 @@ Options:
   --dry-run   make the same checks, print each step, and change nothing
   --json      print {"dry_run":...,"steps":[...],"left":[...]}
   -h, --help  print this help
-
-The guide to work in a realm: sealab skill
-`
-
-	hostUnitHelp = `Print a systemd (Quadlet) unit for a service of the host.
-
-The command prints the unit and does nothing else. Put it in
-~/.config/containers/systemd/sealab-svc-NAME.container, then:
-  systemctl --user daemon-reload && systemctl --user start sealab-svc-NAME
-A realm reaches the service when someone binds its
-name: sealab realm new R --bind /model/anthropic=/NAME
-A harness finds its model at /model/anthropic, /model/openai or
-/model/antigravity.
-For the Anthropic example, set IMAGE to localhost/sealab-svc-anthropic:dev.
-
-Examples:
-  sealab host unit api --image "$IMAGE" --secret /etc/sealab/anthropic --network
-  sealab host unit search --image localhost/search:dev --host-network
-  sealab host unit llama --image localhost/sealab-svc-llama:dev --gpu \
-    --data /srv/models -- -- --model /run/sealab/data/m.gguf --device CUDA0
-  (The first -- starts the program's arguments. The program is
-  sealab-svc-llama, and its own -- starts the arguments of the server.)
-  (With no usable GPU the server computes on the CPU and only warns.
-  With --device CUDA0 it ends at its start.)
-
-Usage:
-  sealab host unit [options] NAME --image IMAGE [-- ARG...]
-
-Options:
-  --image IMAGE   the image of the service's program
-  --also NAME     a second name that the program serves: the unit makes and
-                  mounts the directory of that name too
-  --secret DIR    the directory of the service's secret, an absolute path
-  --network       give the program podman's default network; choose at most
-                  one of --network and --host-network
-  --host-network  give the program the host's own network
-  --state         give the program a directory of its own on the disk
-  --gpu           give the program the host's GPUs; the root is then writable
-  --data DIR      mount the directory DIR, an absolute path, read-only at
-                  /run/sealab/data
-  --json          print {"name":...,"file":...,"unit":...}
-  -h, --help      print this help
 
 The guide to work in a realm: sealab skill
 `

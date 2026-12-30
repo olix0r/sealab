@@ -12,7 +12,7 @@ import (
 
 // view service --open opens a pane for the name, with the id of the realm that
 // holds it, whether the command line names the realm by its name or by its id,
-// and with no --realm on the host's socket a pane for the host's service.
+// and with no --realm on the host's socket a pane for the name of the root.
 func TestViewServiceOpenOpensAPaneForTheRealmAndTheHost(t *testing.T) {
 	withProgram(t)
 	h := newTaskHost(t)

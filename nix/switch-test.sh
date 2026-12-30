@@ -313,6 +313,68 @@ echo '{"code":"not_found","message":"no image absent"}' > "$state/new.json"
 [ "$(tethers realm-new-refused "realm svc --image=absent")" = 1 ] || fail "realm-new-refused: the call did not fail" "$state/messages"
 grep -q "no image absent" "$state/messages" || fail "realm-new-refused: no message gives the refusal" "$state/messages"
 
+# host NAME CALL: runs one call that starts or stops a unit, with a podman whose
+# image has the id in `image` and whose container runs the one in `runs`, and a
+# systemctl that writes each call as a line of `calls`, for the case in
+# $work/NAME.
+printf '#!%s\n' "$BASH" | tee "$work/podman" > "$work/systemctl"
+cat >> "$work/podman" <<'EOF'
+case "$1" in
+  image) cat "$SEALAB_TEST_STATE/image" ;;
+  container) [ "$5" = systemd-sealab-telemetry ] && cat "$SEALAB_TEST_STATE/runs" ;;
+esac
+EOF
+echo '[ "$2" = reset-failed ] || echo "${*:2}" >> "$SEALAB_TEST_STATE/calls"' >> "$work/systemctl"
+chmod +x "$work/podman" "$work/systemctl"
+host() {
+  local state=$work/$1 status=0
+  : > "$state/calls"
+  SEALAB_TEST_STATE=$state timeout 20 bash -c '
+    set -eu -o pipefail
+    sealab=false sealabPodman=$1/podman sealabSystemctl=$1/systemctl sealabMarks=$2/marks
+    source "$3"
+    eval "sealab_$4"
+  ' bash "$work" "$state" "$switch" "$2" 2> "$state/messages" || status=$?
+  [ "$status" = 0 ] || fail "$1: the call $2 ended with $status" "$state/messages"
+}
+# calls NAME LINE...: the calls of systemctl were these.
+calls() {
+  local state=$work/$1
+  printf '%s\n' "${@:2}" > "$state/want"
+  cmp -s "$state/want" "$state/calls" || fail "$1: the calls are others than ${*:2}" "$state/calls"
+}
+
+# Telemetry restarts at its first run, at another unit file and at another
+# image, and else it only starts.
+case_of telemetry '{}' '{}'
+echo one > "$state/image"
+echo text > "$state/unit"
+host telemetry "telemetry IMAGE $state/unit"
+calls telemetry daemon-reload "restart sealab-telemetry.service"
+echo one > "$state/runs"
+host telemetry "telemetry IMAGE $state/unit"
+calls telemetry "start sealab-telemetry.service"
+echo two > "$state/image"
+host telemetry "telemetry IMAGE $state/unit"
+calls telemetry daemon-reload "restart sealab-telemetry.service"
+echo two > "$state/runs"
+echo other > "$state/unit"
+host telemetry "telemetry IMAGE $state/unit"
+calls telemetry daemon-reload "restart sealab-telemetry.service"
+
+# A unit of telemetry that this module started stops and goes, once, and one
+# that an operator placed stays.
+case_of no-unit '{}' '{}'
+ln -s /absent "$state/old.container"
+host no-unit "no_unit old $state"
+[ ! -s "$state/calls" ] && [ -L "$state/old.container" ] || fail "no-unit: the unit of an operator went" "$state/calls"
+touch "$state/marks/service-old"
+host no-unit "no_unit old $state"
+calls no-unit "stop old.service" daemon-reload
+[ ! -L "$state/old.container" ] || fail "no-unit: the unit file stays"
+host no-unit "no_unit old $state"
+[ ! -s "$state/calls" ] || fail "no-unit: a second run calls systemd" "$state/calls"
+
 # A step that failed ends the unit after all else. It can be a step after the
 # description, so the line says nothing of the order.
 case_of attempted '{}' '{}'
@@ -333,4 +395,4 @@ rm "$state/linker.json"
 [ "$(tethers build build)" = 1 ] || fail "build: a Linker with no /sys/version passed" "$state/messages"
 grep -q "has no /sys/version" "$state/messages" || fail "build: no message says why" "$state/messages"
 
-echo "switch-test: 17 cases pass"
+echo "switch-test: 19 cases pass"

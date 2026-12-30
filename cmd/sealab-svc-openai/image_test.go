@@ -8,7 +8,7 @@ import (
 )
 
 // image is the image of the binary, which images/svc-openai/Containerfile
-// builds and the unit of each service of the host runs (see package host).
+// builds and a daemon runs.
 const image = "localhost/sealab-svc-openai:dev"
 
 // TestTheImageHoldsTheOneBinary reads the image's configuration. It skips
@@ -39,7 +39,7 @@ func TestTheImageHoldsTheOneBinary(t *testing.T) {
 	}
 	c := got[0]
 	if !slices.Equal(c.Config.Entrypoint, []string{"/sealab-svc-openai"}) || c.Config.Cmd != nil {
-		t.Errorf("the entry point is %q and the command %q; the unit's Exec gives the flags alone", c.Config.Entrypoint, c.Config.Cmd)
+		t.Errorf("the entry point is %q and the command %q; the command of the daemon gives the flags alone", c.Config.Entrypoint, c.Config.Cmd)
 	}
 	if c.Config.User != "" {
 		t.Errorf("the user is %q; the instance must run as the host user, which owns the key file", c.Config.User)

@@ -1,5 +1,5 @@
-// Command sealab-svc-git runs the git service, as a service of the host or as a task that serves: it
-// serves one name on one unix socket, for one remote. docs/reference/git.md,
+// Command sealab-svc-git runs the git service, as a daemon of a realm: it
+// serves one name, for one remote. docs/reference/git.md,
 // "The git service", says what it does.
 package main
 
@@ -27,6 +27,10 @@ const name = "sealab-svc-git"
 // copyDir is the directory of the copy of the remote, in the state's
 // directory.
 const copyDir = "copy.git"
+
+// serveNamed is service.ServeNamed. A test sets another, because the directory
+// of the served names is in a task alone.
+var serveNamed = service.ServeNamed
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -72,8 +76,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the name that it serves, a label or a service name, such as git")
-	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task that serves the name, in "+service.ServeDir)
+	svc := fs.String("name", "", "the name that it serves, such as git")
 	state := fs.String("state", "", "the service's directory on the disk; the copy of the remote is "+copyDir+" in it")
 	remote := fs.String("remote", "", "the URL of the remote, as git takes it, such as src@localhost:sealab.git")
 	key := fs.String("key", "", "the file of the private key of SSH, of mode 0600 or 0400; the file "+gitservice.KnownHosts+" in its directory holds the remote's host key")
@@ -86,16 +89,13 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] --state DIR --remote URL [--allow PATTERN]... [--key FILE] [--address ADDRESS] [--max-push BYTES] [--max-calls N] [--timeout DURATION]\n\nOptions:\n", name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE --state DIR --remote URL [--allow PATTERN]... [--key FILE] [--address ADDRESS] [--max-push BYTES] [--max-calls N] [--timeout DURATION]\n\nOptions:\n", name)
 			fs.PrintDefaults()
 		}
 		return err
 	}
 	if *svc == "" || *state == "" || *remote == "" || fs.NArg() != 0 {
 		return errors.New("it needs --name, --state and --remote, and no argument")
-	}
-	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
-		return err
 	}
 	if !filepath.IsAbs(*state) {
 		return errors.New("it needs an absolute --state")
@@ -132,5 +132,5 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	log.Info("the git service serves", append(serves,
 		slog.String("allow", allow.String()), slog.Bool("key", *key != ""),
 		slog.Int64("max_push", *maxPush), slog.Int("max_calls", *maxCalls), slog.Duration("timeout", *timeout))...)
-	return service.ServeAt(ctx, *socket, *svc, srv)
+	return serveNamed(ctx, *svc, srv)
 }

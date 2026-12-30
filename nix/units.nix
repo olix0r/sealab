@@ -1,6 +1,6 @@
 # What the two modules place for one user, from the options of
-# `nix/options.nix`: the unit files of the Linker, the Runner and the
-# telemetry service for Quadlet, and the script of the unit
+# `nix/options.nix`: the unit files of the Linker, the Runner and
+# telemetry for Quadlet, and the script of the unit
 # `sealab-apply.service`, which does the work.
 #
 # A module does no work at a switch. It places these files, and the unit
@@ -10,12 +10,12 @@
 #
 # - It loads each image whose package changed. A load that fails ends the
 #   unit, and the Linker and the Runner that run stay.
-# - It starts the Linker and the Runner, or starts them again when their
-#   image or the text of a unit file is new. Nothing else starts the two.
-# - It loads the image of the telemetry service and starts the service by
-#   the same rule, with its own unit file. A failure of this step does not
-#   end the unit there: the unit goes on, and ends with an error after all
-#   else.
+# - It loads the image of telemetry, and starts telemetry, or starts it again
+#   when its image or the text of its unit file is new. A failure of this step
+#   does not end the unit there: the unit goes on, and ends with an error after
+#   all else.
+# - It starts the Linker and the Runner by the same rule. Nothing else starts
+#   the three.
 # - It gives the root its words and its tethers, and makes what the description states. It
 #   does not bring a realm, a daemon or a volume that is there to the
 #   description, and it removes none of them. A realm of a stated name that it
@@ -163,31 +163,30 @@ let
       name: target: "later service ${esc (given name)} ${esc (local target)} ${esc path}"
     ) realm.services;
 
-  # The calls of the unit. Each image is loaded before the two units start
+  # The calls of the unit. Each image is loaded before the units start
   # again, so a load that fails changes nothing that runs.
   calls =
     lib.unique (map (image: "load ${esc (fullName image)} ${image}") rootImages)
     ++ lib.optional place ''place ${quadlet} sealab-linker.container ${linker} sealab-runner.container ${runner}${
-      lib.optionalString cfg.telemetry.enable " ${telemetryUnit}.container ${telemetry}"
+      lib.optionalString cfg.telemetry.enable " sealab-telemetry.container ${telemetry}"
     }''
-    ++ [ "units ${esc (fullName cfg.image)} ${unitsKey}" ]
-    # Here, so that a later call that fails does not keep the old images.
-    ++ [ "old_images" ]
-    # The telemetry service starts before the description, because the Linker
-    # makes a bind of `/telemetry/write` only while the host has the service.
-    # A load or a start of it that fails is an `attempt`: the unit goes on,
-    # and ends with an error after all else. On a host that never ran the
-    # service, the binds of a realm that states `/telemetry/write` then fail,
-    # all of them, because a realm gets its binds in one call.
+    # The unit of telemetry of an earlier version holds the same store.
+    ++ [ "no_unit sealab-svc-sealab.telemetry.write${lib.optionalString place " ${quadlet}"}" ]
+    # Telemetry starts before the Linker, which sends its records from its own
+    # start. A load or a start of it that fails is an `attempt`: the unit goes
+    # on, and ends with an error after all else.
     ++ (
       if cfg.telemetry.enable then
         [
           "attempt load ${esc (fullName telemetryImage)} ${telemetryImage}"
-          "attempt host_service ${telemetryUnit} ${esc (fullName telemetryImage)} ${telemetry} sealab.telemetry.read"
+          "attempt telemetry ${esc (fullName telemetryImage)} ${telemetry}"
         ]
       else
-        [ "no_host_service ${telemetryUnit}${lib.optionalString place " ${quadlet}"}" ]
+        [ "no_unit sealab-telemetry${lib.optionalString place " ${quadlet}"}" ]
     )
+    ++ [ "units ${esc (fullName cfg.image)} ${unitsKey}" ]
+    # Here, so that a later call that fails does not keep the old images.
+    ++ [ "old_images" ]
     ++ lib.mapAttrsToList (word: image: "word image ${esc word} ${esc (fullName image)}") cfg.images
     ++ lib.mapAttrsToList (word: source: "word network ${esc word} ${esc source}") cfg.networks
     ++ lib.mapAttrsToList (word: source: "word device ${esc word} ${esc source}") cfg.devices
@@ -201,8 +200,6 @@ let
     ++ lib.concatMap lend stated
     ++ lib.concatMap daemons stated
     ++ [ "settle" ]
-    # Again, for the image of the telemetry service.
-    ++ [ "old_images" ]
     ++ [ "attempt build" ]
     ++ [ "attempted" ];
 
@@ -253,7 +250,12 @@ let
     # "=" keeps an empty path in the one word of its flag.
     + lib.optionalString (cfg.caFile != null) "--ca-file=${cfg.caFile} ";
 
-  linkerText = unitText "sealab-linker.container" { };
+  # With no telemetry, the Linker gets no socket of it.
+  linkerText = unitText "sealab-linker.container" (
+    lib.optionalAttrs (!cfg.telemetry.enable) {
+      " --telemetry %t/sealab/telemetry/telemetry.sock" = "";
+    }
+  );
   runnerText = unitText "sealab-runner.container" {
     "Exec=runner " = "Exec=runner ${runnerFlags}";
     # sealab-tether is no program of the host: its package is in the store.
@@ -265,34 +267,11 @@ let
   linker = pkgs.writeText "sealab-linker.container" linkerText;
   runner = pkgs.writeText "sealab-runner.container" runnerText;
 
-  # The telemetry service is a service of the host, with a unit of its own:
-  # its two names are the system's, which no daemon serves. `sealab host
-  # unit` of the package prints the unit, as for a host that an operator
-  # installs by hand (`docs/reference/telemetry.md`, "The image and the
-  # unit"). As for the two units above, no target wants it, and it names
-  # `mkdir` at the path of the host.
   telemetryImage = cfg.telemetry.image;
   hostImages = lib.optional cfg.telemetry.enable telemetryImage;
-  telemetryUnit = "sealab-svc-sealab.telemetry.write";
-  telemetry = pkgs.runCommand "${telemetryUnit}.container" { } ''
-    refuse() {
-      echo "sealab: the unit that sealab host unit prints $1" >&2
-      exit 1
-    }
-    ${cfg.package}/bin/sealab host unit sealab.telemetry.write --also sealab.telemetry.read \
-      --image ${fullName telemetryImage} --state -- --read-name sealab.telemetry.read > unit
-    [ "$(sed -n '/^\[Install\]$/,$p' unit)" = "$(printf '[Install]\nWantedBy=default.target')" ] \
-      || refuse "does not end with the one target that this module takes away"
-    {
-      echo "# The module services.sealab of Nix placed this unit, without its target:"
-      echo "# the unit sealab-apply.service alone starts it, after it loaded the image."
-      sed -e '/^\[Install\]$/,$d' -e 's|^ExecStartPre=/[^ ]*/mkdir |ExecStartPre=${hostProgram "mkdir"} |' unit
-    } > $out
-    # Each program that the unit names is at the path of the host.
-    if grep '^Exec[A-Za-z]*=' $out | grep -v '^Exec=' | grep -qv '^ExecStartPre=${hostProgram "mkdir"} '; then
-      refuse "names a program that this module does not know"
-    fi
-  '';
+  telemetry = pkgs.writeText "sealab-telemetry.container" (
+    unitText "sealab-telemetry.container" { }
+  );
 in
 rec {
   assertions = [
@@ -348,7 +327,7 @@ rec {
       message = "services.sealab: two images of the description have one name.";
     }
     {
-      # The unit of the telemetry service names this image.
+      # The unit of telemetry names this image.
       assertion = !cfg.telemetry.enable || fullName telemetryImage == "localhost/sealab-svc-telemetry:dev";
       message = "services.sealab.telemetry.image: the unit runs the image `localhost/sealab-svc-telemetry:dev`, and this package has another name.";
     }
@@ -362,7 +341,7 @@ rec {
     }
   ];
 
-  inherit linker runner telemetry telemetryUnit;
+  inherit linker runner telemetry;
 
   # At its start the script writes its own path in the runtime directory.
   # The module of NixOS reads it to know which script ran last: another path

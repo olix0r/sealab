@@ -8,7 +8,7 @@ import (
 )
 
 func TestALabelOutsideTheCallersReachAnswersAsOneThatDoesNotExist(t *testing.T) {
-	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.system = namesTable() })
 	root := rootCaller(l)
 	a, _ := twoLevels(t, l, dir)
 	ca := socketCaller(socketOf(dir, a))
@@ -24,7 +24,7 @@ func TestALabelOutsideTheCallersReachAnswersAsOneThatDoesNotExist(t *testing.T) 
 
 func TestTheRefusalsOfNamesLabelsAndRunsSayTheFaultAndTheThing(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services = namesTable()
+		c.system = namesTable()
 		// The task's id is also the label of a later Spawn, so each id
 		// starts with a letter, as a label must.
 		drawFrom("a1000000", "b1000000", "c1000000", "d1000000", "e1000000")(c)

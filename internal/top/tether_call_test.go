@@ -23,7 +23,7 @@ import (
 // tokens and the model as the line of a task that called by the relay does,
 // both from the Usage of the real telemetry service.
 func TestTheLineOfATaskShowsACallByTheTetherAsOneByTheRelay(t *testing.T) {
-	tel, err := telemetry.New(telemetry.Config{Name: "sealab.telemetry.write", ReadName: "sealab.telemetry.read", Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
+	tel, err := telemetry.New(telemetry.Config{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestTheLineOfATaskShowsACallByTheTetherAsOneByTheRelay(t *testing.T) {
 	h := service.Handler(append(tel.Services(), tel.ReadServices()...)...)
 	send := func(scope, speaker, span string) {
 		t.Helper()
-		r := httptest.NewRequest("POST", "http://sealab/sealab.telemetry.write/Traces", strings.NewReader(`{"resourceSpans":[{"scopeSpans":[{"spans":[`+span+`]}]}]}`))
+		r := httptest.NewRequest("POST", "http://sealab/telemetry/write/Traces", strings.NewReader(`{"resourceSpans":[{"scopeSpans":[{"spans":[`+span+`]}]}]}`))
 		r.Header.Set(service.ScopeHeader, scope)
 		r.Header.Set("Content-Type", "application/json")
 		if speaker != "" {
@@ -58,7 +58,7 @@ func TestTheLineOfATaskShowsACallByTheTetherAsOneByTheRelay(t *testing.T) {
 	lists := teamHost()
 	lists.usageBy = func(in readapi.UsageInput) (out readapi.UsageOutput) {
 		body, _ := json.Marshal(in)
-		r := httptest.NewRequest("POST", "http://sealab/sealab.telemetry.read/Usage", strings.NewReader(string(body)))
+		r := httptest.NewRequest("POST", "http://sealab/telemetry/read/Usage", strings.NewReader(string(body)))
 		r.Header.Set(service.ScopeHeader, "/")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

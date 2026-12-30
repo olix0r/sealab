@@ -382,7 +382,7 @@ func realmAt(socket string) *Realm {
 // realmsAt holds the Realm that realmAt made for a child.
 var realmsAt sync.Map
 
-// rootHandler returns a handler that sends each request to the services of the host's
+// rootHandler returns a handler that sends each request to the services of the system's
 // socket of l, by the path of the request: see callOver.
 func rootHandler(l *Linker) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -449,6 +449,15 @@ func tableRealm(name string, path service.RealmPath, table map[string]http.Handl
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	l := &Linker{host: hostOf(table), log: log, realms: map[string]*child{}, hidden: map[string]bool{}, deliverWait: deliverTimeout, cascadeCtx: context.Background()}
-	return newRealmHeld(name, path, &realmTable{l: l}, newHeldSet(binds, heldWords{}), false, log)
+	l := bareLinker(table, log)
+	return newRealmHeld(name, path, &realmTable{l: l}, newHeldSet(binds, heldWords{}).of(name, l.root.held), false, log)
+}
+
+// bareLinker returns a Linker with no Runner that has the servers table in sys.
+func bareLinker(table map[string]http.Handler, log *slog.Logger) *Linker {
+	l := &Linker{log: log, realms: map[string]*child{}, resolve: paths.Resolve, deliverWait: deliverTimeout, cascadeCtx: context.Background()}
+	l.root = &Realm{held: newHeldSet(nil, heldWords{}).of(RootRealm, nil)}
+	l.makeSystem(nil)
+	hostOf(table).addTo(l)
+	return l
 }

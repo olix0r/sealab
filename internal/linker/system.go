@@ -1,47 +1,57 @@
 package linker
 
 import (
+	"context"
+	"net"
 	"slices"
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
-// This file holds the paths that the root holds with no bind and no record:
-// the Linker's own services below /sys, and the two halves of the telemetry
-// service of the host below /telemetry. Each is a key, the parts of a path
-// joined by "/", as the key of a bind is.
+// This file holds the realm sys, which the Linker makes and owns. It is no
+// realm of a record and none of the Runner's: it holds no task, and nothing
+// but the Linker changes it. The Linker serves its own services there, and
+// the unit of the telemetry service serves two names.
 //
-// A realm lends them as it lends any path, so no right comes from the
-// spelling of a path: whoever asks what a realm may do asks where its paths
-// lead. See reached.
+// The root holds sys by two binds, which no call and no record gives: see
+// systemBinds. A realm lends the paths as it lends any path, so no right comes
+// from the spelling of a path: whoever asks what a realm may do asks where its
+// paths lead. See reached.
 
+// SystemRealm is the name and the id of the realm sys.
+const SystemRealm = "sys"
+
+// The keys of the paths at which the root holds the services of sys. A key is
+// the parts of a path joined by "/", as the key of a bind is.
 const (
-	// RealmPath, TaskPath and VolumePath are the keys of the paths at which the
-	// root holds RealmService, TaskService and VolumeService.
+	// RealmPath, TaskPath and VolumePath are the keys of RealmService,
+	// TaskService and VolumeService.
 	RealmPath  = "sys/realm"
 	TaskPath   = "sys/task"
 	VolumePath = "sys/volume"
-	// VersionPath is the key of the path at which the root holds the version
-	// service of the Linker.
+	// VersionPath is the key of the version service of the Linker.
 	VersionPath = "sys/version"
-	// ServicePath is the key of the path at which the root holds the service
-	// that says what a realm holds.
+	// ServicePath is the key of the service that says what a realm holds.
 	ServicePath = "sys/service"
-	// TelemetryWritePath and TelemetryReadPath are the keys of the paths at
-	// which the root holds the services of the host
-	// host.TelemetryWriteName and host.TelemetryReadName, when the host has
-	// them.
-	TelemetryWritePath = "telemetry/write"
-	TelemetryReadPath  = "telemetry/read"
+	// TelemetryWritePath and TelemetryReadPath are the keys of the two halves
+	// of the telemetry service.
+	TelemetryWritePath = otlp.WriteName
+	TelemetryReadPath  = otlp.ReadName
 )
 
-// systemPaths holds each key with the name of the table that serves it, and
-// is the one list of them. The name is the name of today too: a bind, a
-// record and the path of a request that hold it are read as the path. The
-// version service and the service of /sys/service have no name of today: the
-// table knows each by its key, which holds a "/" and so is no service name.
+// systemBinds are the inward binds of the root that lead to sys, each a key
+// with the parts of its local right side, as record.Own holds an inward name.
+// The record of the root does not hold them, and no call takes or replaces one.
+var systemBinds = map[string]string{SystemRealm: SystemRealm, "telemetry": SystemRealm + "/telemetry"}
+
+// systemPaths holds each key with the name of today of its service, and is the
+// one list of them: a bind, a record and the path of a request that hold the
+// name are read as the path. The version service and the service of
+// /sys/service have no name of today.
 var systemPaths = []struct{ key, name string }{
 	{RealmPath, RealmService},
 	{TaskPath, TaskService},
@@ -52,12 +62,99 @@ var systemPaths = []struct{ key, name string }{
 	{TelemetryWritePath, host.TelemetryWriteName},
 }
 
-// ofSystem reports whether name is the table's name of a service of
-// systemPaths, as outside gives it. A test of name against todayKey misses the
-// version service, whose table name is its key.
-func ofSystem(name string) bool {
-	return slices.ContainsFunc(systemPaths, func(s struct{ key, name string }) bool { return s.name == name })
+// systemPath reports whether key is one of systemPaths.
+func systemPath(key string) bool {
+	return slices.ContainsFunc(systemPaths, func(s struct{ key, name string }) bool { return s.key == key })
 }
+
+// systemWay returns the local path of the root, without its "./", that the key
+// of systemPaths leads to by systemBinds.
+func systemWay(key string) string {
+	set, name, _ := strings.Cut(key, "/")
+	return systemBinds[set] + "/" + name
+}
+
+// systemServer says how a server of sys, which is no daemon that a call made,
+// is reached.
+type systemServer struct {
+	// dial opens a delivery to the unit that serves name, the path below sys.
+	// It is nil for the Linker itself.
+	dial func(ctx context.Context, name string) (net.Conn, error)
+}
+
+// makeSystem makes the realm sys. telemetry reaches the unit of the telemetry
+// service, and is nil on a host with none: sys then has no name of it, and the
+// root no bind to one.
+func (l *Linker) makeSystem(telemetry func(ctx context.Context, name string) (net.Conn, error)) {
+	sys := l.systemChild(nil, SystemRealm, nil)
+	l.systemChild(sys, "linker", &systemServer{}, "realm", "service", "task", "version", "volume")
+	l.rootBinds = map[string]string{SystemRealm: systemBinds[SystemRealm]}
+	if telemetry != nil {
+		l.rootBinds["telemetry"] = systemBinds["telemetry"]
+		l.systemChild(l.systemChild(sys, "telemetry", nil), "unit", &systemServer{dial: telemetry}, "read", "write")
+	}
+}
+
+// systemChild adds to sys the realm of the name id below parent, or with server
+// the server that serves the names serve in the realm parent.
+func (l *Linker) systemChild(parent *child, id string, server *systemServer, serve ...string) *child {
+	// Each id is one, and no path of sys is too deep.
+	path, _ := parent.realmPath().Child(id)
+	rec := record{ID: id, Parent: parent.name(), Name: id, Serve: serve, IsRealm: server == nil, IsDaemon: server != nil}
+	c := &child{id: id, path: path, parent: parent, rec: rec, part: id, system: server}
+	if c.held = newHeldSet(nil, heldWords{}).of(id, l.heldSetOf(parent)); server != nil {
+		c.held = parent.held
+	}
+	l.system = append(l.system, c)
+	return c
+}
+
+// systemKey returns the key of the path at which the root holds the server to
+// which the local path way of the root leads: the shortest of those that
+// rootBinds gives.
+func (l *Linker) systemKey(way string) string {
+	key, longest := way, ""
+	for left, right := range l.rootBinds {
+		if under(way, right) && len(right) > len(longest) {
+			key, longest = left+strings.TrimPrefix(way, right), right
+		}
+	}
+	return key
+}
+
+// bindSystem adds to bound, the binds of the record of the root, those that
+// lead to sys. The record holds no bind that meets one: see meetsSystem.
+func (l *Linker) bindSystem(bound map[string]paths.Bind) {
+	for left, right := range l.rootBinds {
+		bound[left] = ownBind(left, right)
+	}
+}
+
+// bindsSystem reports whether s took a bind of the root that no record holds.
+func (l *Linker) bindsSystem(s paths.Step) bool {
+	return len(s.Realm) == 0 && l.rootBinds[strings.Join(s.Bind.Left.Parts(), "/")] != ""
+}
+
+// inSystem reports whether path is that of sys or is below it.
+func inSystem(path service.RealmPath) bool {
+	parts := path.Parts()
+	return len(parts) > 0 && parts[0] == SystemRealm
+}
+
+// namedParts returns the parts of the name of a realm that caller gives. It
+// refuses for every caller, the root included, the realm sys and what is below
+// it: each call that makes a realm or acts on one reads its name here. A realm
+// sys below another realm is a realm like any other.
+func namedParts(caller *child, name string) ([]string, error) {
+	parts, err := splitName(name)
+	if err == nil && caller == nil && parts[0] == SystemRealm {
+		return nil, errSystemRealm
+	}
+	return parts, err
+}
+
+// errSystemRealm refuses each call that names the realm sys or one below it.
+var errSystemRealm = service.Errorf(service.InvalidArgument, "the realm %s is the Linker's own: it takes no bind, no realm and no task, and no call changes it; /%s of the root leads to it", SystemRealm, SystemRealm)
 
 // todayKey returns the key of the path that key is read as when it is a name
 // of today, and key itself otherwise.
@@ -85,47 +182,20 @@ func PathOfToday(name string) string {
 	return name
 }
 
-// systemSet reports whether part is the first part of a key of systemPaths.
-// The root has a set of that name, and a service of the host of that name is
-// no service of the root.
-func systemSet(part string) bool {
-	return slices.ContainsFunc(systemPaths, func(s struct{ key, name string }) bool {
-		return strings.HasPrefix(s.key, part+"/")
-	})
-}
-
-// meetsSystem returns a key of systemPaths that the key is, is above or is
-// below.
+// meetsSystem returns the left side of a bind of systemBinds that the key is, is
+// above or is below. It asks also on a host with no telemetry service, so that
+// the root has no bind of its own there when the host gets one.
 func meetsSystem(key string) (string, bool) {
-	for _, s := range systemPaths {
-		if under(key, s.key) || under(s.key, key) {
-			return s.key, true
+	for left := range systemBinds {
+		if under(key, left) || under(left, key) {
+			return left, true
 		}
 	}
 	return "", false
 }
 
-// outside returns what the path of parts leads to at the root, where no bind
-// takes it: the name of the table that serves it, and how many of the parts
-// name the server. It gives no part for a path of a set of the system's that
-// is no key of systemPaths. Whether the table has the name now is the table's
-// to say.
-func outside(parts []string) (name string, used int) {
-	if !systemSet(parts[0]) {
-		return parts[0], 1
-	}
-	if len(parts) > 1 {
-		for _, s := range systemPaths {
-			if s.key == parts[0]+"/"+parts[1] {
-				return s.name, 2
-			}
-		}
-	}
-	return "", 0
-}
-
 // reach is what one version of the held sets from the root down to a realm
-// gives of the system's services.
+// gives of the services of sys.
 type reach struct {
 	// versions are the versions that were read, from the realm up.
 	versions []*held
@@ -135,7 +205,7 @@ type reach struct {
 }
 
 // reached returns the keys of the paths of the realm of h that lead to the
-// service that the root holds at the key svc, sorted. It reads where the
+// service of sys at the key svc, sorted. It reads where the
 // realm's binds lead, and no spelling: a realm holds the service under any
 // path that its maker gave, and a path of the realm that is spelled as a path
 // of the system's can lead to another server.
@@ -191,30 +261,38 @@ func (r *reach) stands(h *heldSet) bool {
 const maxReached = maxListed
 
 // leadingTo returns the keys of the paths of the realm of the tree that lead
-// to the server that the root holds at the key svc, with no bind. It goes
-// down from the root: a path of a realm leads there when a bind of the realm
-// puts it on a path of the realm above that leads there. Each path is then
-// resolved, so a longer bind that takes the path elsewhere drops it.
+// to the service of sys at the key svc. It goes down from the root: a path of a
+// realm leads there when a bind of the realm puts it on a path of the realm
+// above that leads there, or on the local path of the root that does. Each path
+// is then resolved, so a longer bind that takes the path elsewhere drops it.
 func (t upTree) leadingTo(svc string) []string {
-	want := strings.Split(svc, "/")
+	way := systemWay(svc)
 	leads := func(depth int, key string) bool {
-		a := paths.Resolve(t.root, t.ids[:depth], parsePath("/"+key))
-		return a.Kind == paths.Outside && slices.Equal(a.Rest, want)
+		steps, _ := paths.Explain(t.root, t.ids[:depth], parsePath("/"+key))
+		if len(steps) == 0 {
+			return false
+		}
+		last := steps[len(steps)-1]
+		return last.Path.Local() && fromRoot(len(last.Realm), last.Bind) && strings.Join(last.Path.Parts(), "/") == way
 	}
-	if !leads(0, svc) {
-		return nil
-	}
-	at, r := []string{svc}, t.root
-	for depth, id := range t.ids {
-		r = r.Realms[id]
+	var at []string
+	r := t.root
+	for depth := 0; ; depth++ {
 		var next []string
 		for left, b := range r.ByLeft {
-			if b.Own || b.Right.Local() || len(b.Right.Parts()) == 0 {
+			if len(b.Right.Parts()) == 0 {
 				continue
 			}
+			from := at
+			if b.Right.Local() {
+				if !fromRoot(depth, b) {
+					continue
+				}
+				from = []string{way}
+			}
 			right := strings.Join(b.Right.Parts(), "/")
-			for _, above := range at {
-				if key := left + strings.TrimPrefix(above, right); under(above, right) && leads(depth+1, key) {
+			for _, above := range from {
+				if key := left + strings.TrimPrefix(above, right); under(above, right) && leads(depth, key) {
 					next = append(next, key)
 				}
 			}
@@ -223,7 +301,14 @@ func (t upTree) leadingTo(svc string) []string {
 		if next = slices.Compact(next); len(next) > maxReached {
 			next = next[:maxReached]
 		}
-		at = next
+		if at = next; depth == len(t.ids) {
+			return at
+		}
+		r = r.Realms[t.ids[depth]]
 	}
-	return at
 }
+
+// fromRoot reports whether the local right side of b, a bind of the realm at
+// depth, is a path from the root: a bind of the root, or one that the root made
+// for a realm directly below it.
+func fromRoot(depth int, b paths.Bind) bool { return depth == 0 || depth == 1 && !b.Own }

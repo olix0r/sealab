@@ -105,11 +105,11 @@ func (f *realLinker) randomTree(t *testing.T, r *rand.Rand) ([]string, map[strin
 			to := ""
 			switch {
 			case realm == "" && r.IntN(5) == 0:
-				to = "/anthropic"
+				to = "/telemetry/write"
 			case realm == "" || r.IntN(3) == 0:
 				to = local(realm)
 			case len(left[parent]) == 0 || r.IntN(8) == 0:
-				to = "/anthropic"
+				to = "/telemetry/write"
 			default:
 				to = left[parent][r.IntN(len(left[parent]))]
 				switch above, _ := path.Split(to); {
@@ -161,8 +161,6 @@ func (o *oracle) explain(t *testing.T, realm, p string) reached {
 	switch {
 	case e.End == "set":
 		return reached{server: "set"}
-	case e.End == "server" && e.Daemon == "" && e.Task == "":
-		return reached{"^/" + e.Name, e.Rest}
 	case e.End == "server":
 		return reached{path.Join("/", e.Realm, e.Name), e.Rest}
 	case e.End != "above":
@@ -200,7 +198,7 @@ func newOracle(t *testing.T, socket string) *oracle {
 		names = append(names, r.Name)
 	}
 	var tails []string
-	for _, a := range append([]string{"anthropic", "realm", "task", "sys"}, words...) {
+	for _, a := range append([]string{"telemetry", "realm", "task", "sys"}, words...) {
 		tails = append(tails, a)
 		for _, b := range append([]string{"realm", "task"}, words...) {
 			tails = append(tails, a+"/"+b)
@@ -362,7 +360,7 @@ func treeSeeds(t *testing.T) (seeds []uint64, chosen bool) {
 // something.
 var treeKinds = []string{
 	"server at the host", "server at a task",
-	"server of a daemon", "server of a task", "service of the host", "server from above a task",
+	"server of a daemon", "server of a task", "name of the system", "server from above a task",
 	"local name", "name of a realm and of a service", "server with no holder",
 	"set", "set from above a task", "bind below a server", "name of two words",
 }
@@ -373,8 +371,8 @@ func (o *oracle) count(kinds map[string]int, held map[string][]string, realms []
 	kinds["server at the host"] += len(held)
 	kinds["name of two words"] += o.twoParts
 	for server := range held {
-		if strings.HasPrefix(server, "^") {
-			kinds["service of the host"]++
+		if strings.HasPrefix(server, "/sys/") {
+			kinds["name of the system"]++
 		}
 	}
 	for server, n := range made {

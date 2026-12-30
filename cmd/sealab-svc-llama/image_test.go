@@ -10,8 +10,7 @@ import (
 )
 
 // image is the image of the service and the llama.cpp server, which
-// images/svc-llama/Containerfile builds and the unit of each service of the
-// host runs (see package host).
+// images/svc-llama/Containerfile builds and a daemon runs.
 const image = "localhost/sealab-svc-llama:dev"
 
 // TestTheImageRunsTheServiceWithTheServer reads the image's configuration and
@@ -43,7 +42,7 @@ func TestTheImageRunsTheServiceWithTheServer(t *testing.T) {
 	c := got[0]
 	want := []string{"/usr/local/bin/sealab-svc-llama", "--server", "/opt/llama/llama-server"}
 	if !slices.Equal(c.Config.Entrypoint, want) || c.Config.Cmd != nil {
-		t.Errorf("the entry point is %q and the command %q; the unit's Exec gives the service's flags and, after --, the server's arguments", c.Config.Entrypoint, c.Config.Cmd)
+		t.Errorf("the entry point is %q and the command %q; the command of the daemon gives the service's flags and, after --, the server's arguments", c.Config.Entrypoint, c.Config.Cmd)
 	}
 	if c.Config.User != "" {
 		t.Errorf("the user is %q; the instance must run as the host user, which owns the sockets", c.Config.User)

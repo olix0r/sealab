@@ -559,7 +559,7 @@ func viewRealm(c *client, a *args) error {
 
 // viewService shows the view of a service, or with --open opens it in a pane
 // of Rex. With --realm it is the view of a name that the realm holds, and with
-// no --realm on the host's socket the view of a service of the host.
+// no --realm on the host's socket the view of a name of the root.
 func viewService(c *client, a *args) error {
 	if err := c.cmd.oneArg(a, "NAME"); err != nil {
 		return err

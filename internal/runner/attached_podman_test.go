@@ -11,7 +11,6 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/cli"
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -37,12 +36,7 @@ func newAttachedHost(t *testing.T) *attachedHost {
 		}
 	})
 	log := slog.New(slog.NewTextHandler(logs, nil))
-	dir, err := host.OpenDir(shortDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
 	l, err := linker.New(linker.Config{
-		Services:  linker.HostDir(dir, log),
 		Read:      linker.Upstream(runnerSocket),
 		Runner:    linker.NewRunnerClient(runnerSocket, log),
 		RealmDir:  realms,

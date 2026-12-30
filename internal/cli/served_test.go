@@ -57,7 +57,7 @@ func servedHostWith(t *testing.T, serve http.HandlerFunc, more ...string) (h *te
 	return h, h.task(t, "team/kid")
 }
 
-// A name that leads to no service of the host shows the kind of its source and
+// A name that a server of a realm serves shows the kind of its source and
 // the protocol that its server states. From a realm below, the source is a path
 // from the root.
 func TestRealmShowNamesTheSourceOfAServedName(t *testing.T) {

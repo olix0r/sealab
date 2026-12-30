@@ -244,13 +244,13 @@ func TestABindBelowTheVersionServiceIsRefused(t *testing.T) {
 	}
 }
 
-// The root holds /sys/version with no bind, and Explain ends at it.
+// Explain ends at the version service in the realm sys.
 func TestExplainLeadsToTheVersionService(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	newNamed(t, root, `{"name":"one","bind":{"/v":"/sys/version"}}`)
 	out := callOK(t, root, "/sys/realm/Explain", `{"realm":"one","path":"/v"}`)
-	if out["end"] != "server" || out["name"] != "sys/version" {
+	if out["end"] != "server" || out["name"] != "version" || out["realm"] != "sys" {
 		t.Errorf("Explain of /v gives %v", maps.Clone(out))
 	}
 }
@@ -287,7 +287,7 @@ func TestARecordOfABindBelowTheVersionServiceReachesNothing(t *testing.T) {
 	wantCodeOf(t, mustCall(t, f.taskIn(t, "old"), "POST", "/w", `{}`), 503, "unavailable")
 	// GET / says of the bind what it says of one below another service of the
 	// system.
-	if got := string(mustCall(t, f.taskIn(t, "old"), "GET", "/", "").body); !strings.Contains(got, `{"service":"/w","error":{"code":"unavailable","message":"the host has no service of this name now"}}`) {
+	if got := string(mustCall(t, f.taskIn(t, "old"), "GET", "/", "").body); !strings.Contains(got, `{"service":"/w","error":{"code":"unavailable","message":"`+noDescription+`"}}`) {
 		t.Errorf("GET / of old gives %s", got)
 	}
 	wantCodeOf(t, mustCall(t, f.taskIn(t, "old/below"), "POST", "/u", `{}`), 503, "unavailable")

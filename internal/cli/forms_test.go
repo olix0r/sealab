@@ -35,7 +35,7 @@ func TestPoint1BindTakesAPathOnEachSide(t *testing.T) {
 	h.must(t, "realm", "new", "team/kid", "--image", "runs")
 	h.must(t, "daemon", "new", "inbox", "--realm", "team/kid", "--serve", "inbox", "runs")
 	out := h.must(t, "realm", "new", "user", "--bind", "/model/anthropic=/team.anthropic", "--bind", "/mail=./team/kid/inbox")
-	wantLines(t, "realm new", out, `/mail +\S+ +/team/kid/inbox`, `/model/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
+	wantLines(t, "realm new", out, `/mail +\S+ +/team/kid/inbox`, `/model/anthropic +anthropic\.com/messages/v1 +/zz/team\.anthropic`)
 	out = h.must(t, "realm", "bind", "team", "--bind", "/y/z=./kid/inbox")
 	wantLines(t, "realm bind", out, `/y/z +\S+ +\./kid/inbox`)
 	code, out, errb := h.sealab("realm", "new", "other", "--bind", "/a=/team.anthropic", "--bind", "/b=/team.nosuch")

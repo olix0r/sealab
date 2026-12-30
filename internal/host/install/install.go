@@ -66,8 +66,8 @@ type Host struct {
 	Linker Linker
 	// Check is "sealab linker --check" of this binary.
 	Check func() error
-	// RunnerUnit and LinkerUnit are the files of units/.
-	RunnerUnit, LinkerUnit string
+	// RunnerUnit, LinkerUnit and TelemetryUnit are the files of units/.
+	RunnerUnit, LinkerUnit, TelemetryUnit string
 	// Step says one step, before it is taken, or what the command leaves as it
 	// is.
 	Step func(string)
@@ -97,7 +97,10 @@ func (r *Refusal) Error() string {
 const (
 	linkerUnit    = "sealab-linker"
 	runnerUnit    = "sealab-runner"
-	telemetryUnit = host.UnitPrefix + host.TelemetryWriteName
+	telemetryUnit = "sealab-telemetry"
+	// oldTelemetryUnit is the unit of the telemetry service of an earlier
+	// version. Two units must not write one store, so an install removes it.
+	oldTelemetryUnit = "sealab-svc-" + host.TelemetryWriteName
 
 	sealabImage    = "localhost/sealab"
 	telemetryImage = "localhost/sealab-svc-telemetry"
@@ -112,8 +115,8 @@ const (
 )
 
 // units are the units that an install owns, in the order of their starts: the
-// Linker makes a bind of /telemetry/write only while the host has the service.
-var units = []string{telemetryUnit, runnerUnit, linkerUnit}
+// Linker sends its records from its start.
+var units = []string{oldTelemetryUnit, telemetryUnit, runnerUnit, linkerUnit}
 
 // plan is what an install is to do.
 type plan struct {
@@ -196,7 +199,7 @@ func (h *Host) check(ctx context.Context, o Options) (*plan, []string) {
 			ref = refs[telemetryUnit]
 		}
 		if ref != "" {
-			text, err := h.unitText(unit, ref, tether)
+			text, err := h.unitText(unit, ref, tether, o.NoTelemetry)
 			if err != nil {
 				if unit == runnerUnit {
 					bad("%v", err)
@@ -450,9 +453,10 @@ func (h *Host) readUnit(unit string) (string, error) {
 func sumOf(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
 // unitText is the file of unit for the image ref, with tether as the path of
-// sealab-tether. The text is that of units/, or of "sealab host unit", with the
+// sealab-tether, or "" for oldTelemetryUnit. The text is that of units/ with the
 // values of this host, and with its programs where host.ProgramDir finds them.
-func (h *Host) unitText(unit, ref, tether string) (string, error) {
+// With noTelemetry, the Linker gets no socket of the telemetry service.
+func (h *Host) unitText(unit, ref, tether string, noTelemetry bool) (string, error) {
 	var text string
 	// Each pair is a part of the text and what takes its place.
 	var parts []string
@@ -461,6 +465,9 @@ func (h *Host) unitText(unit, ref, tether string) (string, error) {
 	case linkerUnit:
 		text = h.LinkerUnit
 		parts = []string{"Image=" + sealabImage + ":dev\n", "Image=" + ref + "\n"}
+		if noTelemetry {
+			parts = append(parts, " --telemetry %t/sealab/telemetry/telemetry.sock", "")
+		}
 	case runnerUnit:
 		if !host.SafePath(tether) {
 			return "", fmt.Errorf("the path %s of sealab-tether holds a character that a unit does not carry as it is: install sealab at a path of letters, digits and . _ / @ + -", tether)
@@ -473,15 +480,10 @@ func (h *Host) unitText(unit, ref, tether string) (string, error) {
 			parts = append(parts, "Exec=runner ", "Exec=runner --podman "+programs+"/podman --systemd-cat "+programs+"/systemd-cat ")
 		}
 	case telemetryUnit:
-		printed, err := host.Unit(host.UnitSpec{Name: host.TelemetryWriteName, Also: host.TelemetryReadName, Image: ref, State: true,
-			Args: []string{"--read-name", host.TelemetryReadName}})
-		if err != nil {
-			return "", err
-		}
-		// The comment at the head of a printed unit says that the operator
-		// owns it.
-		_, body, _ := strings.Cut(printed, "\n[Unit]\n")
-		text = "[Unit]\n" + body
+		text = h.TelemetryUnit
+		parts = []string{"Image=" + telemetryImage + ":dev\n", "Image=" + ref + "\n"}
+	case oldTelemetryUnit:
+		return "", nil
 	}
 	for i := 0; i < len(parts); i += 2 {
 		if !strings.Contains(text, parts[i]) {

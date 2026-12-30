@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // Nothing in this change makes a served name or an inward name: each test
@@ -60,14 +58,14 @@ func newServeFixture(t *testing.T) *serveFixture {
 func (f *serveFixture) config(c *Config) {
 	// Debug, so that a line that a server's failure writes at Debug is seen.
 	c.Log = slog.New(slog.NewJSONHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	c.Services = namesTable()
+	c.system = namesTable()
 	intake := f.intake
 	if intake == nil {
 		intake = telemetryStandIn(f.telemetry, http.StatusOK)
 	}
-	c.Services.(*fakeHost).put(host.TelemetryWriteName, intake)
+	c.system.(*fakeHost).put(TelemetryWritePath, intake)
 	if f.svc != nil {
-		c.Services.(*fakeHost).put(serviceA, f.svc)
+		c.system.(*fakeHost).put(serviceA, f.svc)
 	}
 	if f.more != nil {
 		f.more(c)
@@ -159,7 +157,7 @@ func TestARealmHoldsANameThatADaemonOfTheRealmAboveServes(t *testing.T) {
 		leaks(t, "the answer of "+path, string(a.body))
 	}
 	leaks(t, "the log", f.log.String())
-	// The call has a span, and the Linker names no service of the host in it.
+	// The call has a span, and the Linker names no service of the system in it.
 	deadline := time.After(300 * time.Millisecond)
 	for done := false; !done; {
 		select {

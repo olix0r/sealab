@@ -17,7 +17,7 @@ func nameEntryOf(t *testing.T, shown map[string]any, name string) map[string]any
 	return nil
 }
 
-// Show names the source of a name that leads to no service of the host: the
+// Show names the source of a name that leads to no service of the system: the
 // daemon that serves it, the target of an inward name, or nothing for a name
 // that nothing serves now. A name that a realm above serves or takes inward has
 // an absolute path, from the root. It gives no protocol and no to for such a name.

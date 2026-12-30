@@ -70,7 +70,7 @@ func (l *Linker) servicesService(realm *Realm) service.Service {
 				switch {
 				case in.Realm == "":
 					realm.describe(w, askedBy(ctx), parts)
-				case !realm.all:
+				case !realm.host:
 					return answerObject{}, service.Errorf(service.InvalidArgument, "realm is taken from the host alone")
 				default:
 					view := realm.view(in.Realm)
@@ -101,7 +101,7 @@ func (m *Realm) describe(w http.ResponseWriter, r *http.Request, parts []string)
 		return
 	}
 	switch {
-	case f.kind == paths.NotFound || f.kind == paths.Server && len(f.below) > 0 && systemName(f.target):
+	case f.kind == paths.NotFound || f.kind == paths.Server && len(f.below) > 0 && f.to.system:
 		service.WriteError(w, service.Errorf(service.NotFound, "%s", m.notFound(asked)))
 	case f.kind != paths.Server || f.to == nil:
 		service.WriteError(w, service.Errorf(service.Unavailable, "%s", f.message))

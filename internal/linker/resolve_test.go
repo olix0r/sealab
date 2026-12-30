@@ -44,10 +44,10 @@ func TestACallAnswersAsPathsResolvesTheSameTree(t *testing.T) {
 		return b
 	}
 	tree := &paths.Realm{
-		Outside: true,
-		Binds:   []paths.Bind{bind("/top", "./a/b/inbox")},
+		Binds: []paths.Bind{bind("/top", "./a/b/inbox"), bind("/test.A", "./sys/test.A"), bind("/sealab.realm", "./sys/realm")},
 		Realms: map[string]*paths.Realm{
-			"d": {Binds: []paths.Bind{bind("/top", "/top"), bind("/gone", "/test.B")}},
+			"sys": {Daemons: []paths.Daemon{{Name: "test.A"}, {Name: "realm"}}},
+			"d":   {Binds: []paths.Bind{bind("/top", "/top"), bind("/gone", "/test.B")}},
 			"a": {
 				Binds: []paths.Bind{
 					bind("/test.A", "/test.A"), bind("/test.B", "/test.B"), bind("/sealab.realm", "/sealab.realm"),
@@ -72,26 +72,19 @@ func TestACallAnswersAsPathsResolvesTheSameTree(t *testing.T) {
 	}
 	// The host loses test.B, so a name that leads there is held and
 	// unavailable.
-	f.l.host.(*fakeHost).put("test.B", nil)
+	hostIn(f.l).put("test.B", nil)
 	// of is the answer that the package gives, as a call of a realm would
-	// show it. The root holds no name of a server that is not there.
-	of := func(a paths.Answer, isRoot bool) string {
-		switch a.Kind {
-		case paths.Server:
+	// show it.
+	of := func(a paths.Answer) string {
+		switch {
+		case a.Kind == paths.Server && a.Daemon == "realm":
+			return "system"
+		case a.Kind == paths.Server && a.Daemon == serviceA:
+			return "host " + a.Daemon
+		case a.Kind == paths.Server:
 			return "served " + a.Daemon
-		case paths.Unavailable:
+		case a.Kind == paths.Unavailable:
 			return "unavailable"
-		case paths.Outside:
-			switch name := a.Rest[0]; name {
-			case RealmService:
-				return "system"
-			case serviceA:
-				return "host " + name
-			case "test.B":
-				if !isRoot {
-					return "unavailable"
-				}
-			}
 		}
 		return "not_found"
 	}
@@ -120,7 +113,7 @@ func TestACallAnswersAsPathsResolvesTheSameTree(t *testing.T) {
 			call, at = socketCaller(socketOf(f.dir, id)), strings.Split(realm, "/")
 		}
 		for _, name := range []string{serviceA, "test.B", RealmService, "top", "bot", "far", "mail", "inbox", "in", "out.box", "gone", "none"} {
-			want := of(paths.Resolve(tree, at, parsePath("/"+name)), realm == "")
+			want := of(paths.Resolve(tree, at, parsePath("/"+name)))
 			if got := shown(call, name); got != want {
 				t.Errorf("the call of %s by %q answers %q, and paths.Resolve gives %q", name, realm, got, want)
 			}
@@ -130,7 +123,7 @@ func TestACallAnswersAsPathsResolvesTheSameTree(t *testing.T) {
 
 // A realm that is being removed can bind a name that a realm above holds no
 // longer, since no check reads such a realm. The name is then a name of that
-// realm that nothing serves, and not a service of the host.
+// realm that nothing serves, and not a service of the system.
 func TestANameThatARealmAboveDroppedIsANameOfThatRealm(t *testing.T) {
 	root := newHeldSet(nil, heldWords{}).of(RootRealm, nil)
 	a := newHeldSet(nil, heldWords{}).of("a", root)

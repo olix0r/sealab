@@ -19,7 +19,6 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	protobuf "google.golang.org/protobuf/proto"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/telemetry"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -34,18 +33,18 @@ import (
 // path alone, as "/": a realm that the task made is below the task's realm,
 // and not below the task.
 func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
-	const readService = "test.R"
-	svc, err := telemetry.New(telemetry.Config{Name: serviceA, ReadName: readService, Dir: t.TempDir()})
+	const readService = TelemetryReadPath
+	svc, err := telemetry.New(telemetry.Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
-		c.Services.(*fakeHost).put(serviceA, service.Handler(svc.Services()...))
-		c.Services.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
+		c.system.(*fakeHost).put(TelemetryWritePath, service.Handler(svc.Services()...))
+		c.system.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
 	})
-	holds := `["/` + RealmService + `","/` + TaskService + `","/` + serviceA + `","/` + readService + `"]`
+	holds := `["/` + RealmService + `","/` + TaskService + `","/` + TelemetryWritePath + `","/` + readService + `"]`
 	a := startTask(t, rootCaller(l), holds)
 	b := startTaskBelow(t, socketCaller(socketOf(dir, a)), holds)
 	want := map[string]string{
@@ -62,7 +61,7 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 			`{"key":"sealab.path","value":{"stringValue":"/"}},` +
 			`{"key":"sealab.speaker","value":{"stringValue":"system"}}]},` +
 			`"scopeSpans":[{"spans":[{"traceId":"` + traces[id] + `","spanId":"00f067aa0ba902b7","name":"` + id + `"}]}]}]}`
-		req, err := http.NewRequest("POST", "http://sealab/"+serviceA+"/Traces", strings.NewReader(body))
+		req, err := http.NewRequest("POST", "http://sealab/"+TelemetryWritePath+"/Traces", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,8 +80,8 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 			t.Fatalf("the export of %s got %d", id, resp.StatusCode)
 		}
 	}
-	// rows returns the path of each span of the two traces, by the span's
-	// name.
+	// rows returns the path of each span that a task sent of the two traces, by
+	// the span's name. The Linker's spans of the calls are in them too.
 	rows := func(c caller) map[string]string {
 		t.Helper()
 		got := map[string]string{}
@@ -91,6 +90,9 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 			list, _ := out["spans"].([]any)
 			for _, sp := range list {
 				span, _ := sp.(map[string]any)
+				if span["speaker"] != "task" {
+					continue
+				}
 				name, _ := span["name"].(string)
 				got[name], _ = span["path"].(string)
 			}
@@ -109,13 +111,13 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 }
 
 // The Linker's span of a task's call is in the answer of Trace: the
-// telemetry service of the host keeps it with the path of the task and the
+// telemetry service keeps it with the path of the task and the
 // speaker system, under the ids of the line of the call. The realm of the
 // task holds no name of telemetry: its call passes the Linker, and that is
 // enough.
 func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
-	const readService = "test.R"
-	svc, err := telemetry.New(telemetry.Config{Name: host.TelemetryWriteName, ReadName: readService, Dir: t.TempDir()})
+	const readService = TelemetryReadPath
+	svc, err := telemetry.New(telemetry.Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,8 +126,8 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryWriteName, service.Handler(svc.Services()...))
-		c.Services.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
+		c.system.(*fakeHost).put(TelemetryWritePath, service.Handler(svc.Services()...))
+		c.system.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
 	})
 	id := startTask(t, rootCaller(l), `["/`+serviceA+`"]`)
 	if a := mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+serviceA+"/Echo", `{}`); a.status != http.StatusOK {
@@ -310,17 +312,17 @@ func (p *pipeWriter) Flush()                      {}
 // type, and the service's answer of protobuf comes back with its own: the
 // Linker reads neither body.
 func TestATasksExportOfProtobufPassesTheLinker(t *testing.T) {
-	const readService = "test.R"
-	svc, err := telemetry.New(telemetry.Config{Name: serviceA, ReadName: readService, Dir: t.TempDir()})
+	const readService = TelemetryReadPath
+	svc, err := telemetry.New(telemetry.Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(serviceA, service.Handler(svc.Services()...))
-		c.Services.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
+		c.system.(*fakeHost).put(TelemetryWritePath, service.Handler(svc.Services()...))
+		c.system.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
 	})
-	a := startTask(t, rootCaller(l), `["/`+serviceA+`","/`+readService+`"]`)
+	a := startTask(t, rootCaller(l), `["/`+TelemetryWritePath+`","/`+readService+`"]`)
 	const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
 	ids := func(s string) []byte {
 		b, err := hex.DecodeString(s)
@@ -340,7 +342,7 @@ func TestATasksExportOfProtobufPassesTheLinker(t *testing.T) {
 	}
 	socket := socketOf(dir, a)
 	client := askingClient(socket)
-	req, err := http.NewRequest("POST", "http://sealab/"+serviceA+"/Traces", bytes.NewReader(body))
+	req, err := http.NewRequest("POST", "http://sealab/"+TelemetryWritePath+"/Traces", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

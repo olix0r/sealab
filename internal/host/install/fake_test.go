@@ -120,7 +120,7 @@ func newFake(t *testing.T) *fake {
 		ConfigHome: filepath.Join(dir, "config"), StateHome: filepath.Join(dir, "state"), RuntimeDir: filepath.Join(dir, "run"),
 		UID: 1000, User: "me", Root: root, Run: f.run, Linker: f,
 		Check:      func() error { return f.checked },
-		RunnerUnit: sealab.RunnerUnit, LinkerUnit: sealab.LinkerUnit,
+		RunnerUnit: sealab.RunnerUnit, LinkerUnit: sealab.LinkerUnit, TelemetryUnit: sealab.TelemetryUnit,
 		Step: func(s string) { f.steps = append(f.steps, s) },
 		Wait: 200 * time.Millisecond, Pause: time.Millisecond,
 	}
@@ -259,7 +259,7 @@ func (f *fake) run(_ context.Context, name string, args ...string) (string, erro
 			change()
 			clear(f.stale)
 			clear(f.loaded)
-			for _, unit := range []string{linkerService, runnerService, telemetryService} {
+			for _, unit := range []string{linkerService, runnerService, telemetryService, oldTelemetryUnit + ".service"} {
 				f.loaded[unit] = f.read(strings.TrimSuffix(unit, ".service")) != ""
 			}
 			return "", nil

@@ -3,7 +3,6 @@ package top
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -46,17 +45,8 @@ func (startedRunner) Volumes(context.Context) ([]string, map[string]string, erro
 	return nil, nil, nil
 }
 
-// oneService is a host with the service anthropic.
-type oneService struct{}
-
-func (oneService) Names() ([]string, error) { return []string{"anthropic"}, nil }
-func (oneService) Has(name string) bool     { return name == "anthropic" }
-
-func (oneService) Delivery(context.Context, string) (net.Conn, error) {
-	return nil, errors.New("the service takes no delivery")
-}
-
-// realLinker is a Linker with its root on a socket, and its realm directory.
+// realLinker is a Linker with its root on a socket, and its realm directory. No
+// server answers at its socket of telemetry.
 type realLinker struct {
 	l           *linker.Linker
 	root, realm string
@@ -74,7 +64,7 @@ func newRealLinker(t *testing.T) *realLinker {
 	if err := os.Mkdir(realms, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	l, err := linker.New(linker.Config{Services: oneService{}, Read: http.NotFoundHandler(), Runner: startedRunner{}, RealmDir: realms, SocketDir: dir, StateDir: filepath.Join(dir, "s"), Log: slog.New(slog.DiscardHandler)})
+	l, err := linker.New(linker.Config{Telemetry: filepath.Join(dir, "telemetry.sock"), Read: http.NotFoundHandler(), Runner: startedRunner{}, RealmDir: realms, SocketDir: dir, StateDir: filepath.Join(dir, "s"), Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +110,7 @@ func (f *realLinker) call(t *testing.T, endpoint, body string) map[string]any {
 
 // tree makes realms with each case of a holder: two paths to one server, a bind
 // of a set above a server, a bind that goes on below a server, a name that a
-// realm lends down, a service of the host, a local name and a name of a task.
+// realm lends down, a name of the system, a local name and a name of a task.
 func (f *realLinker) tree(t *testing.T) (realms []string) {
 	t.Helper()
 	f.call(t, "/sys/realm/Bind", `{"images":{"img":"localhost/img"}}`)
@@ -131,7 +121,7 @@ func (f *realLinker) tree(t *testing.T) (realms []string) {
 	f.call(t, "/sys/task/NewDaemon", `{"name":"api","realm":"atrt/bsky","image":"img","args":["run"],"serve":["read"]}`)
 	f.call(t, "/sys/task/NewDaemon", `{"name":"bridge","realm":"peers","image":"img","args":["run"],"serve":["apple"],"local":true}`)
 	f.call(t, "/sys/realm/Bind", `{"bind":{"/a1":"./svc/notes","/a2":"./svc/notes","/atrt":"./atrt","/far":"./peers/apple"}}`)
-	f.call(t, "/sys/realm/New", `{"name":"team","images":{"img":"img"},"bind":{"/one":"/a1","/two":"/a2","/bsky":"/atrt/bsky","/whole":"/atrt","/deep":"/a1/Call","/model":"/anthropic","/modeldeep":"/anthropic/v1","/far":"/far","/task":"/sys/task","/sys/realm":"/sys/realm","/sys/task":"/sys/task","/sys/service":"/sys/service"}}`)
+	f.call(t, "/sys/realm/New", `{"name":"team","images":{"img":"img"},"bind":{"/one":"/a1","/two":"/a2","/bsky":"/atrt/bsky","/whole":"/atrt","/deep":"/a1/Call","/model":"/telemetry/write","/far":"/far","/task":"/sys/task","/sys/realm":"/sys/realm","/sys/task":"/sys/task","/sys/service":"/sys/service"}}`)
 	f.call(t, "/sys/realm/New", `{"name":"team/sub","bind":{"/in":"/one","/all":"/bsky","/part":"/deep","/m":"/model","/x":"/whole"}}`)
 	// A name lent two realms down, a bind of the realm's own, and a name that
 	// a task serves.
@@ -148,7 +138,7 @@ func (f *realLinker) tree(t *testing.T) (realms []string) {
 	f.call(t, "/sys/realm/New", `{"name":"late/below","bind":{"/y":"/p/new/x"}}`)
 	// A longer bind that takes a path of a set to another server.
 	f.call(t, "/sys/task/NewDaemon", `{"name":"plain","realm":"atrt","image":"img","args":["run"],"serve":["read"]}`)
-	f.call(t, "/sys/realm/New", `{"name":"press","bind":{"/bsky":"/atrt","/bsky/read":"/anthropic"}}`)
+	f.call(t, "/sys/realm/New", `{"name":"press","bind":{"/bsky":"/atrt","/bsky/read":"/telemetry/write"}}`)
 	// A realm with the name of a name that its parent serves.
 	f.call(t, "/sys/realm/New", `{"name":"peers/apple","images":{"img":"img"}}`)
 	f.call(t, "/sys/task/NewDaemon", `{"name":"pen","realm":"peers/apple","image":"img","args":["run"],"serve":["notes"]}`)
@@ -190,7 +180,7 @@ func (f *realLinker) explained(t *testing.T, realm, path string) string {
 	t.Helper()
 	in, _ := json.Marshal(map[string]string{"realm": realm, "path": "/" + path})
 	status, answer := f.post("/sys/realm/Explain", string(in))
-	var out struct{ End, Realm, Daemon, Task, Name string }
+	var out struct{ End, Realm, Name string }
 	if status != http.StatusOK || json.Unmarshal(answer, &out) != nil {
 		return ""
 	}
@@ -199,8 +189,6 @@ func (f *realLinker) explained(t *testing.T, realm, path string) string {
 		return "set"
 	case out.End != "server":
 		return ""
-	case out.Daemon == "" && out.Task == "":
-		return "^/" + out.Name
 	case out.Realm == "":
 		return "/" + out.Name
 	}
@@ -237,7 +225,7 @@ func TestHeldByAgreesWithExplain(t *testing.T) {
 			}
 		}
 	}
-	for _, server := range []string{"/svc/notes", "/atrt/bsky/read", "/peers/apple", "^/anthropic", "/team/box", "/svc/job", "/atrt/read", "/peers/apple/notes", "/svc/hid", "/d/b"} {
+	for _, server := range []string{"/svc/notes", "/atrt/bsky/read", "/peers/apple", "/sys/telemetry/write", "/team/box", "/svc/job", "/atrt/read", "/peers/apple/notes", "/svc/hid", "/d/b"} {
 		if len(want[server]) < 2 {
 			t.Fatalf("Explain takes %q binds to %s: the tree has not the case", want[server], server)
 		}

@@ -4,7 +4,7 @@
 // credential of its service when the service holds one. docs/epochs/2026-11-20-cornelius.md, "Decisions", "The
 // inference service", gives its rules.
 //
-// A service of the host is one process with one service name, one socket and one key
+// An inference service is one process with one name and one key
 // file, or no key file when its provider has no rule of a credential. This package holds the relay, the bounds on calls at once, the reader of the count of tokens, the record
 // of a call and the use of the key file, which package service reads. A Provider holds what is the
 // provider's own: its origin, its endpoints, its rule for the header of a
@@ -285,7 +285,7 @@ type Config struct {
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 }
 
-// Service is one service of the host.
+// Service is one inference service.
 type Service struct {
 	name     string
 	keyFile  string

@@ -12,7 +12,6 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/printable"
-	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The verbs of service are the generic layer: they know no service, and
@@ -53,7 +52,7 @@ func splitTarget(arg string) (service, endpoint string, hasEndpoint bool, err er
 // under the realm's own name. paths is what stands before a path of that
 // realm in a request of the host, and "" for a caller that reads no path of it.
 // A realm's name leads to a name of the caller's, whose description the caller
-// reads. A name that leads to no service of the host has a server or is a set:
+// reads. Any other name has a server or is a set:
 // the host reads it by its path, and a task reads nothing for it.
 func (c *client) heldBy(realm string) (out []*description, paths string, err error) {
 	if realm == "" {
@@ -80,18 +79,12 @@ func (c *client) heldBy(realm string) (out []*description, paths string, err err
 			out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
 			continue
 		}
-		// own is the realm's own path of the name, which the host alone reads.
-		own := ""
-		if paths != "" {
-			own = paths + strings.TrimPrefix(n.Name, "/")
+		// The host alone reads a path of the realm.
+		from := n.To
+		if from == "" {
+			from = paths + strings.TrimPrefix(n.Name, "/")
 		}
-		var d *description
-		var err error
-		if n.To == "" {
-			d, err = c.describe(own)
-		} else {
-			d, err = c.describeRight(realm, n.To, own)
-		}
+		d, err := c.describe(from)
 		if err != nil {
 			e := &apiError{Code: "unavailable", Message: err.Error()}
 			if ae, ok := err.(*apiError); ok {
@@ -103,39 +96,6 @@ func (c *client) heldBy(realm string) (out []*description, paths string, err err
 		out = append(out, d)
 	}
 	return out, paths, nil
-}
-
-// describeRight reads GET of to, the right side of a name of the realm. own is
-// the realm's own path of the name, for the host, and "" for any other caller.
-//
-// A right side that goes on below a service of the host can hold a part that is
-// no endpoint name, and a caller that writes such a part as a path gets
-// not_found. No caller reads a path of the realm there either, so the
-// description is not read: the not_found is the Linker's, and says nothing of
-// the service (see unwritable).
-func (c *client) describeRight(realm, to, own string) (*description, error) {
-	d, err := c.describe(to)
-	if isCode(err, "not_found") && own == "" && realm != "" && c.unwritable(to) {
-		return &description{notRead: true}, nil
-	}
-	return d, err
-}
-
-// unwritable reports whether to goes on below a service of the host with a part
-// that no caller can write there: the longest path above to that answers is the
-// description of such a service, and the part of to after it is no endpoint
-// name. A right side that leads above the maker shows its service in no other
-// way, as Explain ends there.
-func (c *client) unwritable(to string) bool {
-	parts := strings.Split(strings.TrimPrefix(to, "/"), "/")
-	for i := len(parts) - 1; i > 0; i-- {
-		d, err := c.describe("/" + strings.Join(parts[:i], "/"))
-		if isCode(err, "not_found") {
-			continue
-		}
-		return err == nil && d.Endpoints != nil && !d.Server && !service.ValidNamePart(parts[i])
-	}
-	return false
 }
 
 // describe reads the description of the service at a path.
@@ -222,7 +182,7 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		for _, d := range held {
 			if samePath(d.Service, svc) {
 				if d.notRead {
-					return nil, leadsToNoService(svc, realm, d.Source)
+					return nil, leadsToNoName(svc, realm, d.Source)
 				}
 				if d.Error != nil {
 					return nil, failf(d.Error.Code, "%s of the realm %s does not answer: %s", svc, realm, d.Error.Message)
@@ -244,7 +204,7 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 				return nil, err
 			}
 			// A set lists a path that the host reads no description of: a
-			// service of the host that a realm holds from above, or a path
+			// service of the system that a realm holds from above, or a path
 			// that the server of the set does not have.
 			if i := strings.LastIndex(path, "/"); i > 0 {
 				set, serr := c.describe(paths + path[1:i])
@@ -261,7 +221,7 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 							return nil, failf("not_found", "%s of the realm %s leads to the server of the %s %s, which answers not_found: %s", path, realm, kind, by, e.Message)
 						}
 					}
-					return nil, usagef("%s of the realm %s leads to a service of the host that --realm does not read: run the command in a task of the realm", path, realm)
+					return nil, usagef("%s of the realm %s leads to a service of the system that --realm does not read: run the command in a task of the realm", path, realm)
 				}
 			}
 		}
@@ -310,14 +270,14 @@ func meets(a, b string) bool {
 	return a != b && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
 }
 
-// leadsToNoService is the refusal of a call with --realm of a name that leads
-// to no service of the host, which source says where it leads instead.
-func leadsToNoService(svc, realm, source string) error {
+// leadsToNoName is the refusal of a call with --realm of a name that leads
+// to no name of the caller's, which source says where it leads instead.
+func leadsToNoName(svc, realm, source string) error {
 	why := ""
 	if source != "" {
 		why = " (" + source + ")"
 	}
-	return usagef("%s of the realm %s leads to no service of the host%s, and a call with --realm reaches only a name that leads to a service of the host: run the command in a task of the realm", svc, realm, why)
+	return usagef("%s of the realm %s leads to no name of yours%s, and a call with --realm reaches only a name that leads to one: run the command in a task of the realm", svc, realm, why)
 }
 
 func orNothing(names []string) string {
@@ -464,7 +424,7 @@ func serviceCall(c *client, a *args) error {
 		return err
 	}
 	if d.served {
-		return leadsToNoService(svc, a.realm, d.Source)
+		return leadsToNoName(svc, a.realm, d.Source)
 	}
 	ep, err := d.find(svc, name, a.realm)
 	if err != nil {
@@ -489,7 +449,7 @@ func serviceCall(c *client, a *args) error {
 			return failf("not_found", "the realm %s holds no name %s now", a.realm, svc)
 		}
 		if target == "" {
-			return usagef("%s of the realm %s leads to no service of the host: a call with --realm reaches only a name that leads to a service of the host; call %s in a task of the realm", svc, a.realm, svc)
+			return usagef("%s of the realm %s leads to no name of yours: a call with --realm reaches only a name that leads to one; call %s in a task of the realm", svc, a.realm, svc)
 		}
 	}
 	sock, err := c.socket()

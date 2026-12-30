@@ -182,7 +182,7 @@ func TestARestOfAPathWithNoServer(t *testing.T) {
 	}
 }
 
-// A service of the host gets the bytes of a rest too.
+// A service of the system gets the bytes of a rest too.
 func TestAServiceOfTheHostGetsTheBytesOfARest(t *testing.T) {
 	realm, err := tableRealm("demo", demoPath, map[string]http.Handler{serviceA: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, strings.TrimSuffix(r.URL.Path, "/At"))

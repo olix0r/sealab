@@ -10,6 +10,37 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the Linker owns the realm `sys`, telemetry is a unit of the system, and a unit of the host serves no name
+
+### New
+
+The Linker makes and owns the realm `sys`, which holds the names of the system, and refuses each bind into it, each realm and task made in it, and each change of it, also from the root.
+The root's `/sys` and `/telemetry` are binds to `sys` that the Linker holds for the root, so a realm that holds `/telemetry/write` keeps it.
+Telemetry is the third unit of the system, `sealab-telemetry`, on the same store as before.
+The Linker reaches it at the socket that its flag `--telemetry SOCKET` names; without the flag, the root holds no `/telemetry`.
+Fixed: `Usage`, `Calls` and `sealab top` count the model calls that a daemon serves; before, the Linker's record of a connection named the realm of the server, and no call of a daemon counted.
+
+### Do
+
+Before the update, remove a realm of your own named `sys` directly below the root, and make it again under another name.
+Take each bind of the root below `/sys` or `/telemetry` away with `sealab realm unbind --bind /sys/NAME`: the new Linker does not start over such a bind, and `sealab linker --check` names it.
+Install the Linker, the Runner and telemetry together: `sealab host install` does it with a profile, and the switch does it with the module of Nix.
+By hand, build the three images again, copy the three files `units/sealab-*.container` to `~/.config/containers/systemd/`, and stop and remove the unit `sealab-svc-sealab.telemetry.write`.
+Then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-telemetry sealab-runner sealab-linker`.
+Where you have the timer `sealab-agy-login.timer`, stop it with `systemctl --user disable --now sealab-agy-login.timer`, remove its file and `sealab-agy-login.container`, and make the daemon of `docs/reference/inference.md`, "The renewal".
+Make each other unit of the host that serves a name a daemon: stop the unit, remove its file, and run the commands of `docs/reference/services.md`, "A service from start to end", with the image, the hosts and the flags of your service.
+A realm that holds the root's name of the service keeps it, and reaches the daemon with no change.
+
+### Stop using
+
+`sealab host unit`, the flag `--services` of the Linker, the flag `--socket` of each service but telemetry, and the flags `--name` and `--read-name` of `sealab-svc-telemetry`.
+`CheckSocketFlag` of package `service`: a server takes its name alone, with `ServeNamed`.
+The units `sealab-agy-login.container` and `sealab-agy-login.timer`, and the attribute `sealab.host_service` where only the directory of the services of the host gave it.
+
+### Going back
+
+Stop `sealab-telemetry` and remove its unit, then install the version before this one: it makes telemetry a service of the host again, on the same store.
+
 ## 2026-12-30: each call goes on a connection of `connect/v1`, and the Linker relays none
 
 ### New
