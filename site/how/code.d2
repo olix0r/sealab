@@ -1,0 +1,17 @@
+...@style
+direction: right
+realm: realm reef {
+  class: box
+  vol: /vol/work\na volume {class: held}
+  task: task\nno key {class: held}
+  git: /git {class: held}
+  task -> vol: files {class: quiet}
+  task -> git: clone, push {class: live}
+}
+svc: service /git/sealab {
+  class: box
+  key: key {class: key}
+}
+remote: the remote {class: far}
+realm.git -> svc: bind {class: live}
+svc -> remote: dev/* only {class: quiet}

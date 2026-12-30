@@ -1,0 +1,14 @@
+...@style
+direction: right
+realm: realm reef {
+  class: box
+  task: task {class: held}
+}
+tether: sealab-tether\n\nout tls to\nindex.crates.io:443 {class: box}
+yes: index.crates.io:443 {class: held}
+port: index.crates.io:80 {class: far}
+name: example.com {class: far}
+realm.task -> tether: {class: live}
+tether -> yes: opens {class: live}
+tether -> port: refuses {class: no}
+tether -> name: refuses {class: no}

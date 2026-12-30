@@ -251,6 +251,7 @@ rm -rf ~/.local/state/sealab-nix $XDG_RUNTIME_DIR/sealab
 ```
 
 ## Next steps
+- [How sealab works](https://sealab.olix0r.net/how): realms, credentials, network rules and bridges on one page, with real sessions
 - [Give an agent your files](https://github.com/olix0r/sealab/blob/stable/docs/reference/install.md#an-agent-that-works-on-your-files)
 - [Give a task a network](https://github.com/olix0r/sealab/blob/stable/docs/reference/install.md#tethers) that reaches only the hosts you name
 - [The first hour with Nix](https://github.com/olix0r/sealab/blob/stable/docs/reference/nix-first-hour.md)

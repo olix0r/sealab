@@ -1,0 +1,29 @@
+...@style
+grid-columns: 1
+grid-gap: 40
+laptop: host laptop {
+  class: box
+  grid-rows: 1
+  grid-gap: 40
+  task: task {class: held}
+  path: /peers/gpu/inkspren {class: held}
+  bridge: sealab-bridge {class: held}
+}
+gpu: host gpu {
+  class: box
+  grid-rows: 1
+  grid-gap: 40
+  model: inkspren\na model {class: held}
+  peers: realm peers/laptop {
+    class: box
+    grid-rows: 1
+    grid-gap: 40
+    path: /gpu/inkspren {class: held}
+    bridge: sealab-bridge {class: held}
+  }
+}
+laptop.task -> laptop.path: calls {class: live}
+laptop.path -> laptop.bridge: {class: live}
+laptop.bridge -> gpu.peers.bridge: one key each side {class: live}
+gpu.peers.bridge -> gpu.peers.path: {class: live}
+gpu.peers.path -> gpu.model: bind {class: live}

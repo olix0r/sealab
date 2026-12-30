@@ -1,0 +1,16 @@
+...@style
+direction: right
+host: host {
+  class: box
+  realm: realm reef {
+    class: box
+    task: task {class: held}
+    model: /model/anthropic {class: held}
+    task -> model: calls {class: live}
+  }
+  svc: /anthropic {class: held}
+  git: /git/sealab {class: far}
+  realm.model -> svc: bind {class: live}
+}
+net: the internet {class: far}
+host.realm.task -> net: no network {class: no}
