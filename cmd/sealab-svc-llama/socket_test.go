@@ -39,19 +39,19 @@ func TestMain(m *testing.M) {
 
 const fakeServerName = "fake-llama-server"
 
-// fakeServer listens on the path after its last --host and answers
+// fakeServer listens on its last argument, the socket, and answers
 // POST /v1/messages with its arguments and its process id. With --exit-now it
 // exits with status 3 at once.
 func fakeServer(args []string) int {
 	if slices.Contains(args, "--exit-now") {
 		return 3
 	}
-	i := slices.Index(args, "--host")
-	if i < 0 || i+1 >= len(args) {
+	if len(args) == 0 {
 		return 98
 	}
-	os.WriteFile(filepath.Join(filepath.Dir(args[i+1]), "started"), nil, 0o600)
-	ln, err := net.Listen("unix", args[i+1])
+	socket := args[len(args)-1]
+	os.WriteFile(filepath.Join(filepath.Dir(socket), "started"), nil, 0o600)
+	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		return 97
 	}
@@ -153,6 +153,22 @@ func TestACallReachesTheServerThatTheServiceRuns(t *testing.T) {
 	_, stderr, sock := startWithServer(t, dir, "--model", "m.gguf")
 	args, _ := askServer(t, sock, stderr)
 	want := []string{"--model", "m.gguf", "--host", filepath.Join(dir, "upstream.sock")}
+	if !slices.Equal(args, want) {
+		t.Fatalf("the server got %q, want %q", args, want)
+	}
+}
+
+func TestTheServerGetsTheSocketByTheFlagThatTheServiceNames(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ll")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "llama.sock")
+	argv := []string{"--name", "main.llama", "--socket", sock, "--server", linkServer(t, dir), "--server-socket-flag", "--unix-socket", "--", "--model", "m.gguf"}
+	_, stderr := startService(t, argv)
+	args, _ := askServer(t, sock, stderr)
+	want := []string{"--model", "m.gguf", "--unix-socket", filepath.Join(dir, "upstream.sock")}
 	if !slices.Equal(args, want) {
 		t.Fatalf("the server got %q, want %q", args, want)
 	}

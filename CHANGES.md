@@ -10,6 +10,15 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: sealab-svc-llama names the flag that gives its server the socket
+
+### New
+
+Added: `sealab-svc-llama --server-socket-flag FLAG` names the flag that the service puts before the upstream path in the command of its server.
+The default is `--host`, so a unit without the option does not change.
+For a server of the same API that takes its socket by another flag, give that flag, as in `--server-socket-flag=--unix-socket`.
+The service refuses the option without `--server`, or with an empty value.
+
 ## 2026-12-30: the images stand on a Debian with the fix of CVE-2026-136270
 
 ### New
