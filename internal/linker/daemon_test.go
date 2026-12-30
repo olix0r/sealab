@@ -1360,3 +1360,56 @@ func TestAStopOfADaemonThatCannotBeRecordedStopsItsTask(t *testing.T) {
 		t.Errorf("the Runner had %d starts, want 1", n)
 	}
 }
+
+// A StopDaemon after one whose record could not be written writes the stop,
+// also when the task ended meanwhile: the record on the disk holds it, and the
+// next Linker starts no task. While the record cannot be written, each
+// StopDaemon says so.
+func TestAStopOfADaemonThatWasNotRecordedIsRecordedByTheNextStop(t *testing.T) {
+	store := &refusing{ops: []string{"write"}}
+	d := newDaemonTest(t, store.config)
+	id := d.make("live", "")
+	ids := d.starts(1)
+	store.on.Store(true)
+	wantCodeOf(t, mustCall(t, d.root, "POST", taskSvc+"/StopDaemon", `{"daemon":"live","realm":"a"}`), http.StatusInternalServerError, service.Internal)
+	// The task ends while no write lands, so no write of its end carries the stop.
+	d.end(ids[0], "stopped", nil)
+	d.settle("live")
+	a := mustCall(t, d.root, "POST", taskSvc+"/StopDaemon", `{"daemon":"live","realm":"a"}`)
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "daemon live is stopped", "cannot record", "starts it again")
+	store.on.Store(false)
+	d.call("StopDaemon", "live")
+	if got := readRecordMap(t, d.l, id)["stopped"]; got != true {
+		t.Errorf("the record of the daemon holds stopped %v, want true", got)
+	}
+	d.restart()
+	if got := d.show("live")["state"]; got != daemonStopped {
+		t.Errorf("after a restart the daemon is %v, want stopped", got)
+	}
+	if n := len(d.fr.started()); n != 1 {
+		t.Errorf("the Runner had %d starts, want 1", n)
+	}
+}
+
+// A Remove of a realm whose record cannot be written stops no daemon of the
+// realm, and says so: when the Linker can write again, the daemon starts its
+// next task.
+func TestARemoveThatCannotBeRecordedSaysThatItsDaemonsStartAgain(t *testing.T) {
+	store := &refusing{ops: []string{"write", "remove"}}
+	d := newDaemonTest(t, store.config)
+	d.make("live", "")
+	ids := d.starts(1)
+	store.on.Store(true)
+	a := removeOf(t, d.root, "a")
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "the realm is not removed, and its daemons start tasks again when the Linker can write: remove it then")
+	store.on.Store(false)
+	d.end(ids[0], "stopped", nil)
+	d.clk.waitWaits(t, 1)
+	d.clk.advance(time.Second)
+	d.starts(2)
+	if got := d.show("live")["state"]; got != daemonRunning {
+		t.Errorf("the daemon is %v, want running", got)
+	}
+}

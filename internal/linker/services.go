@@ -306,7 +306,7 @@ type taskOutput struct {
 	Tethered      bool              `json:"tethered,omitempty" jsonschema:"true when the task started with a tether, by its record. Only List gives it. Absent otherwise, also for a task that an earlier version of the system recorded."`
 	State         string            `json:"state" jsonschema:"The task's state: starting, running, exited, failed or stopped. starting: from the moment that Run or Spawn accepts it, while its container is being made. running: the container exists. exited: it ended with status 0. failed: it ended with another status, could not start, or lost the sealab-tether that carried it. stopped: a stop or the removal of its realm ended it, or the host lost it."`
 	ExitCode      *int              `json:"exit_code,omitempty" jsonschema:"The exit status of a task that ended: 0 for exited, and for failed and stopped the status with which it ended, such as 137 when the kernel killed it at the memory limit. Absent while the task is starting or running, and when it ended with no status."`
-	Reason        string            `json:"reason,omitempty" jsonschema:"Why the task ended: self, stopped, tether or lost. self: it ended by itself, also when the kernel killed it. stopped: a stop ended it. tether: the sealab-tether that carried it was killed or failed, or the network of a task ended while the task ran, so it is failed and has no exit status. lost: the host no longer holds it, as after a reboot, and its exit status and what it printed are gone. Absent while the task is starting or running."`
+	Reason        string            `json:"reason,omitempty" jsonschema:"Why the task ended: self, stopped, tether or lost. self: it ended by itself, also when the kernel killed it. stopped: a stop ended it. tether: the sealab-tether that carried it was killed or failed, or never ran, or the network of a task ended while the task ran, so it is failed and has no exit status. lost: the host no longer holds it, as after a reboot, and its exit status and what it printed are gone. Absent while the task is starting or running."`
 	StartedAt     time.Time         `json:"started_at,omitzero" jsonschema:"When the system accepted the task, as RFC 3339 text. Absent for a task that an earlier version of the system recorded."`
 	TraceID       string            `json:"trace_id,omitempty" jsonschema:"The id of the trace that the task is in: 32 hexadecimal digits. A call of the task that brings no trace context of its own is in this trace, but for a call on a connection whose ask named another trace, and so is each task that it starts with such a call. It is the trace of the call that started the task, or the trace that the task's own env or its realm's environment names in TRACEPARENT. Absent for a task that an earlier version of the system recorded."`
 	EndedAt       time.Time         `json:"ended_at,omitzero" jsonschema:"When the system learned that the task ended, or when a stop of it began, as RFC 3339 text. Absent while the task is starting or running."`
@@ -412,7 +412,7 @@ func (l *Linker) realmService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "Remove",
-				Description: "Removes a realm that the caller made: it stops every task that runs in it and in every realm below it, waits for them, and removes the realms with every ended task and what it printed. Its name is free at once. It asks nothing, and its answer counts what it stopped and removed. When the stops do not land in time, done is false: the removal goes on, and nothing of it can be named again. Errors: not_found when the caller made no realm of that name or id; internal when the removal cannot be recorded, and nothing changed.",
+				Description: "Removes a realm that the caller made: it stops every task that runs in it and in every realm below it, waits for them, and removes the realms with every ended task and what it printed. Its name is free at once. It asks nothing, and its answer counts what it stopped and removed. When the stops do not land in time, done is false: the removal goes on, and nothing of it can be named again. Errors: not_found when the caller made no realm of that name or id; internal when the removal cannot be recorded, as on a full disk: each task in the realm and below it is stopped all the same, the message says whether the stops have landed, and the realm stays, with the volumes that it owns.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk"}`,
 					Output: `{"tasks_stopped":1,"tasks_removed":2,"realms":2,"done":true}`,
@@ -496,7 +496,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "Stop",
-				Description: "Ends a task and the tasks that it ran with no realm named, and waits for the ends. The realms that it made, and the tasks that it ran in a realm, stay. The task stays, as stopped, with what it printed; a task that had ended stays with its own end. When the ends do not land in time, done is false: the stop is accepted and goes on, and Wait tells when the task has ended. Errors: not_found when no task of that id or label is one that the caller may stop; internal when the stop cannot be recorded, and nothing changed.",
+				Description: "Ends a task and the tasks that it ran with no realm named, and waits for the ends. The realms that it made, and the tasks that it ran in a realm, stay. The task stays, as stopped, with what it printed; a task that had ended stays with its own end. When the ends do not land in time, done is false: the stop is accepted and goes on, and Wait tells when the task has ended. Errors: not_found when no task of that id or label is one that the caller may stop; internal when the stop cannot be recorded, as on a full disk: the task is stopped all the same, and the message says whether the stop has landed.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk","task":"build"}`,
 					Output: `{"done":true}`,
@@ -551,7 +551,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "StopDaemon",
-				Description: "Stops a daemon: it records the stop, ends the daemon's task, and waits for the end. The stop is final until StartDaemon: the daemon starts no task, also after a restart of the system. The daemon, its ended tasks and what they printed stay. A daemon that waits is stopped as well. When the end does not land in time, done is false: the stop is accepted and goes on. A call that changes nothing is no error. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller may stop; internal when the stop cannot be recorded, and nothing changed.",
+				Description: "Stops a daemon: it records the stop, ends the daemon's task, and waits for the end. The stop is final until StartDaemon: the daemon starts no task, also after a restart of the system. The daemon, its ended tasks and what they printed stay. A daemon that waits is stopped as well. When the end does not land in time, done is false: the stop is accepted and goes on. A call that changes nothing is no error. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller may stop; internal when the stop cannot be recorded, as on a full disk: the daemon's task is stopped all the same, the message says whether the stop has landed, and a restart of the system before a stop is recorded starts the daemon again.",
 				Examples: []service.Example{{
 					Input:  `{"daemon":"live","realm":"daftpunk"}`,
 					Output: `{"done":true}`,
@@ -1384,7 +1384,7 @@ func (l *Linker) removeRealm(ctx context.Context, caller *child, ref string) (re
 		if err != nil {
 			return removeOutput{}, err
 		}
-		return removeOutput{}, unrecorded(done, "each task of realm "+ref, "the realm is not removed: remove it when the Linker can write")
+		return removeOutput{}, unrecorded(done, "each task of realm "+ref, "the realm is not removed, and its daemons start tasks again when the Linker can write: remove it then")
 	}
 	if err != nil {
 		return removeOutput{}, err

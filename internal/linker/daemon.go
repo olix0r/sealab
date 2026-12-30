@@ -87,6 +87,9 @@ type daemonRun struct {
 	// retry says that the last start of a daemon with a schedule failed: its
 	// time is not served, and the next start comes at nextAt.
 	retry bool
+	// unrecorded says that the write of the stop that rec.Stopped holds
+	// failed: the next stop of the daemon writes it again.
+	unrecorded bool
 	// sched is the daemon's schedule, or nil for a daemon with none. A
 	// daemon with a schedule has no delay and no nextAt: its next start is
 	// the first time of sched after the record's CronSince.
@@ -780,16 +783,16 @@ func (l *Linker) stopDaemon(ctx context.Context, caller *child, in daemonInput) 
 		l.mu.Unlock()
 		return daemonStopOutput{}, noDaemon(in.Daemon)
 	}
-	recorded := true
-	if !d.rec.Stopped {
+	if !d.rec.Stopped || d.run.unrecorded {
 		rec := d.rec
 		rec.Stopped = true
-		if err := l.writeRecord(rec); err != nil {
+		err := l.writeRecord(rec)
+		if err != nil {
 			l.log.Error("a daemon stop cannot be recorded; the daemon is stopped while this Linker runs", slog.String("realm", d.id), slog.Any("error", err))
-			recorded = false
 		}
-		d.rec.Stopped = true
+		d.rec.Stopped, d.run.unrecorded = true, err != nil
 	}
+	recorded := !d.run.unrecorded
 	l.mu.Unlock()
 	// A start that began before the record is whole when this returns, and
 	// none begins after it.

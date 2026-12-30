@@ -19,11 +19,13 @@ import (
 )
 
 // The bounds of a spanSender: the spans that wait, the tries of one span with
-// the waits between them, one try, and the wait of Close.
+// the waits between them, one try, the wait of Close, and the bytes of an
+// answer that a try reads to keep its connection.
 const (
-	spanQueue   = 256
-	spanTimeout = 5 * time.Second
-	spanDrain   = 2 * time.Second
+	spanQueue     = 256
+	spanTimeout   = 5 * time.Second
+	spanDrain     = 2 * time.Second
+	spanAnswerMax = 64 << 10
 )
 
 var spanWaits = [...]time.Duration{200 * time.Millisecond, time.Second}
@@ -209,6 +211,10 @@ func (s *spanSender) try(body []byte) (again bool, err error) {
 		var refused *Error
 		return !errors.Is(err, context.Canceled) && !(errors.As(err, &refused) && refused.Code == NotFound), err
 	}
+	// Close alone leaves the rest of the answer to the transport, which reads
+	// it after Close returns: the next span, sent at once, then finds the
+	// connection in use and makes another.
+	io.Copy(io.Discard, io.LimitReader(resp.Body, spanAnswerMax))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError,

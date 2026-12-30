@@ -227,6 +227,7 @@ A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which bin
 - A realm or a task that is held is served no more; the Linker stops no task of it and removes nothing of it in the Runner, its directory and its socket go, its record stays, and it logs `held` with the reason.
   At a restore, what is below it by the records is held with it; at a later check, what is below it goes.
   Only a change to a record or to systemd outside sealab gives this, so the operator decides which is wrong; to end it, the operator removes its record and the records below it from the Linker's state directory, and the next start of the Linker removes in the Runner what no record names.
+  When that leaves no record at all, of a realm or of the root, the next start removes nothing in the Runner.
   The next start removes nothing above a record: a realm that no record names stays in the Runner while a record is below it.
 
 ## A realm's services
@@ -376,7 +377,8 @@ Its record is the file `root-realm.json` in the Linker's state directory, and ho
 A start reads it before it serves a task, so a path of the root answers `unavailable`, and never `not_found`, until the restore reaches its server.
 A record of the root that does not parse, or that holds a path, a target, a word, a source or a tether that a restore refuses, or an empty target, is held: the root binds no path and holds no word and no tether, and the record stays.
 A realm that takes a word or a tether of the root is then held too, with its record.
-A `Bind` of the root, with `unbind` or without, starts from a held record that parses: one after which the record passes each check is written, and the root binds and holds what the record says; any other is refused, and the record stays.
+A `Bind` of the root, with `unbind` or without, starts from a held record that parses, and each rule of a `Bind` of the root holds for it: one that is taken, and after which the record passes each check, is written, and the root binds and holds what the record says; any other is refused, and the record stays.
+A word or a tether that a held realm takes does not go: a `Bind` that gives it a source that passes the checks repairs the record.
 A `Bind` of the root over a record that does not parse answers `internal`.
 
 - The root lends each path that it binds in the same way, and the record of the realm that takes it holds the root's path alone.
@@ -1066,7 +1068,7 @@ A task is in one of five states.
 
 The states name nothing of the backend that runs a task.
 
-A known limit: a task whose start fails between the making of its realm and the making of its container, when the Runner cannot undo the start or stops in that gap, reads `exited` with status 0 and not `failed`.
+A task whose start fails between the making of its realm and the making of its container, when the Runner cannot undo the start or stops in that gap, reads `failed` with the reason `tether` and no exit status.
 The Linker removes such a task when its `Spawn` fails, so a caller sees it only when the Linker stops before it records that removal.
 
 ### A task's end
@@ -1077,7 +1079,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - A realm that it made, and a task that it ran in a named realm, stay: each belongs to its realm, and not to the task.
 - The exit status is always shown when the task has one: 0 for `exited`; the task's own status for `failed`, such as 137 when the kernel killed it at the memory limit; and for `stopped` the status with which it ended. A stop sends SIGTERM, and SIGKILL 10 seconds later, so that status is 143 or another of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. With the image `sealab`, the program gets the image's `STOPSIGNAL` in place of SIGTERM (`docs/reference/images.md`, "What runs").
   A task that a stop ended before it ran, and a task that a signal ended with no status, have none.
-- The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, `tether` when the program that carried the task's streams failed, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
+- The reason of an end is `self` when the task ended by itself, `stopped` when a stop ended it, `tether` when the program that carried the task's streams failed or never ran, or when the network of the task ended while it ran, and `lost` when the host no longer holds the task ("A reboot"). The first of the Runner's event of the end and an answer about the task decides the state, the status and the reason, and none of them changes after, until the Runner loses the task: see "A reboot".
 - A task is one unit, attached or detached, with tethers or with none, whose main process is `sealab-tether` in the place of podman's monitor: it carries both streams, holds the task's network when the task has tethers, and ends with the task's status after the last byte.
   So the task has ended only when both of its files hold all that the host keeps of them.
   An attached task whose caller has not taken the last bytes is `running` until it has, or until its call is cut.
@@ -1219,6 +1221,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   A `Stop` of `/sys/task`, a `Remove` of `/sys/realm` and a `StopDaemon` then have the Runner stop the tasks all the same, and the message says that the tasks are stopped, or that the stop has not landed, and that the Linker cannot record it.
   Each task ends for the Linker when the Runner says so, as a task that ended by itself, with the state `stopped`.
   The realm of such a `Remove` stays, with its records and the volumes that it owns: remove it when the Linker can write.
+  A daemon in that realm or below it is not stopped, and starts a task again when the Linker can write.
   The daemon of such a `StopDaemon` starts no task while this Linker runs, and a Linker that starts before a stop is recorded starts it again.
   A `Remove` of `/sys/task` and a `RemoveDaemon` that cannot be recorded change nothing.
 
@@ -1322,7 +1325,7 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
 - A realm ends by `/sys/realm/Remove`, or with the realm above it.
   While the Linker runs, it also ends when the host says that it cannot exist, when the Runner lists its id as a task, or when a later check holds a realm above it. No other error of the host retires a realm; a `Spawn` in a realm whose slice is gone makes it again. A realm that the host says cannot exist is held at a restart, and goes while the Linker runs.
 - A start removes a realm or a task that has a record only when its record, or a record above it, states the removal, or when a bound on ended tasks drops it.
-  A start at which no record is held also removes, in the Runner, what no record names.
+  A start that finds a record, of a realm or of the root, and holds none also removes, in the Runner, what no record names; a start that finds no record at all removes nothing there.
   A record that the Linker cannot restore is held, with what is below it. An error of I/O fails the start.
   A start that fails so removes nothing that no record states the removal of, but a removal that a record states can land before the error.
 - A removal that a restart or a reboot cut short is finished after it, with the volumes that the realm owns, and the realm does not come back.

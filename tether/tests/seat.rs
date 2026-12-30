@@ -952,6 +952,25 @@ fn a_result_that_a_failed_write_cut_fails_the_tether() {
     assert!(!test.path("exits").join(ID).exists(), "a status is written");
 }
 
+/// The client of a task whose result a failed write cut gets each byte, and
+/// then the error as its last frame: no status of the task comes before it.
+#[test]
+fn a_client_of_a_cut_result_gets_the_error_and_no_status() {
+    let test = Test::new("full-served");
+    test.task("echo lost; exit 0");
+    let mut command = test.command(&test.line());
+    command.env("SEALAB_TETHER_STDOUT", "/dev/full");
+    let (seat, mut client) = served_by(&test, command, b"");
+    seat.started(&test);
+    let frames = frames(&mut client);
+    assert!(frames.contains(&(1, b"lost\n".to_vec())), "{frames:?}");
+    assert!(frames.iter().all(|(kind, _)| *kind != 3), "{frames:?}");
+    let (kind, last) = frames.last().unwrap();
+    assert_eq!(*kind, 4, "{frames:?}");
+    let cut = serde_json::json!({"code": "internal", "message": "the result is cut: a write of it failed"});
+    assert_eq!(json(last), cut);
+}
+
 /// `up` holds no pipe of the task: its words go to the tether's standard error,
 /// and it gets its SIGTERM when both pipes have ended.
 #[cfg(debug_assertions)]

@@ -593,3 +593,29 @@ func TestAChangeThatRemovesTheBadEntryRepairsAHeldRoot(t *testing.T) {
 		callOK(t, rootCaller(l), realmSvc+"/Show", `{"realm":"takes"}`)
 	}
 }
+
+// A bad word of a held root that a held realm takes does not go: a Bind that
+// gives the word a source that passes repairs the record, and the realm
+// restores at the next start.
+func TestABadWordThatAHeldRealmTakesIsRepairedByANewSource(t *testing.T) {
+	l, fr, _ := oldLinker(t)
+	giveRoot(t, rootCaller(l), `"networks":{"n":"`+inet+`"}`)
+	callOK(t, rootCaller(l), realmSvc+"/New", `{"name":"takes","networks":{"i":"n"}}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, rootRecordID, map[string]any{"networks": map[string]string{"n": "host"}})
+	l = relink(t, fr, l, nil)
+	for _, body := range []string{`{"unbind":{"networks":["n"]}}`, `{"exact":true}`} {
+		wantSays(t, refused(t, rootCaller(l), body), "a held realm", "takes --network i")
+	}
+	callOK(t, rootCaller(l), realmSvc+"/Bind", `{"networks":{"n":"`+inet+`"}}`)
+	if shown := callOK(t, rootCaller(l), realmSvc+"/Show", `{}`); !jsonEqual(shown["networks"], []map[string]string{{"network": "n", "source": inet}}) {
+		t.Errorf("after the repair, Show of the root gives %v", shown)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = relink(t, fr, l, nil)
+	callOK(t, rootCaller(l), realmSvc+"/Show", `{"realm":"takes"}`)
+}

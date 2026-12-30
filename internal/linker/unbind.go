@@ -401,8 +401,11 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 
 	var w heldWords
 	var below map[*child]*held
+	var before map[string]string
 	if x == nil {
-		// From the record, as planRoot does.
+		// From the record, as planRoot does: a root whose record is held holds
+		// no tether, and a held realm can take one of the record.
+		before = rec.Tethers
 		w = heldWords{without(rec.Images, t.images), without(rec.Networks, t.networks), without(rec.Devices, t.devices), without(rec.Tethers, t.tethers)}
 		rec.Images, rec.Networks, rec.Devices, rec.Tethers = w.images, w.networks, w.devices, w.tethers
 		if l.rootHeld {
@@ -423,10 +426,10 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	}
 	note := &unboundOutput{}
 	if x == nil {
-		if err := l.checkHoldersLocked(nil, nil, t, nil, nil, old.tethers, w.tethers); err != nil {
+		if err := l.checkHoldersLocked(nil, nil, t, nil, nil, before, w.tethers); err != nil {
 			return nil, err
 		}
-		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, old.tethers, w.tethers, nil, nil); err != nil {
+		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, before, w.tethers, nil, nil); err != nil {
 			return nil, err
 		}
 		below = map[*child]*held{nil: {heldWords: w}}
