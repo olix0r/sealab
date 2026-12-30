@@ -65,6 +65,12 @@ fn address(path: &Path) -> io::Result<libc::sockaddr_un> {
 
 const ADDRESS_LEN: libc::socklen_t = mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
 
+/// The bound of the queue of connections that wait for accept. It is not
+/// libc::SOMAXCONN: that is 128 with musl, of which the static build of the flake
+/// is made, and a Linker that hands 256 connections at once then gets EAGAIN. The kernel cuts
+/// the bound to net.core.somaxconn, which is 4096 by default.
+const BACKLOG: libc::c_int = 4096;
+
 impl Socket {
     fn new(fd: OwnedFd) -> io::Result<Socket> {
         // SAFETY: the AsyncFd owns the descriptor, which stays open and the
@@ -78,7 +84,7 @@ impl Socket {
         // SAFETY: the pointer and ADDRESS_LEN are those of address.
         check(unsafe { libc::bind(fd.as_raw_fd(), (&raw const address).cast(), ADDRESS_LEN) })?;
         // SAFETY: listen takes no pointer.
-        check(unsafe { libc::listen(fd.as_raw_fd(), libc::SOMAXCONN) })?;
+        check(unsafe { libc::listen(fd.as_raw_fd(), BACKLOG) })?;
         Socket::new(fd)
     }
 
