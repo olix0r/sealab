@@ -653,7 +653,7 @@ Therefore, plain apply never creates a source that depends on that daemon.
 `--replace` creates the daemon.
 If the daemon's task has started by step 5 of the first run, step 5 is refused, and a second run takes the daemon down, changes the source, and creates the daemon again.
 
-A stated realm is exact: any bind, word, volume, variable, working directory, or limit omitted by the text is removed.
+A stated realm is exact: any bind, word, volume, variable, working directory, limit, or `sandbox` omitted by the text is removed.
 In that case, `Bind` passes `exact` and sends back each inward name of that realm with its path.
 An inward name with an empty target cannot be sent back, and is removed if no daemon or task in the realm serves it and no realm directly below has it.
 A `Bind` that removes nothing does not pass `exact`.

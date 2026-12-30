@@ -836,7 +836,7 @@ These have no `given`:
 - each entry of a realm more than one level below the caller's realm: what its maker gave can say what no other member of `Show` or `List` says to this caller, because two words of the realm between can lead to one source, and `mode` is the mode in effect.
   A task of the realm between reads them in its own `Show`.
 
-`Show` of such a realm also gives `sandbox_given`, which is `true` when the realm has the member `sandbox` of its own, and absent otherwise.
+`Show` of a realm directly below the caller's realm also gives `sandbox_given`, which is `true` when the realm has the member `sandbox` of its own, and absent otherwise.
 `sandbox` of the same answer is `true` also for a realm that a realm above puts under `sandbox` ("A realm under `sandbox`").
 
 `List` and `/sys/service/List` give no `given` and no `sandbox_given`.
