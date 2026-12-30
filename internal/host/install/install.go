@@ -414,8 +414,27 @@ func (h *Host) show(ctx context.Context, property, unit string) (string, error) 
 	return strings.TrimSpace(out), err
 }
 
+// unitDir is the directory of Quadlet of the user.
+func (h *Host) unitDir() string { return filepath.Join(h.ConfigHome, "containers", "systemd") }
+
 func (h *Host) unitPath(unit string) string {
-	return filepath.Join(h.ConfigHome, "containers", "systemd", unit+".container")
+	return filepath.Join(h.unitDir(), unit+".container")
+}
+
+// servingUnits returns the file names of the operator's units of services. A
+// unit sealab-svc-NAME serves a name, and that of oldTelemetryUnit is not the
+// operator's.
+func (h *Host) servingUnits() []string {
+	// A directory that does not read holds no unit to name.
+	entries, _ := os.ReadDir(h.unitDir())
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, "sealab-svc-") && strings.HasSuffix(name, ".container") && name != oldTelemetryUnit+".container" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // changedError is a unit file that is not as the command wrote it.
@@ -513,6 +532,12 @@ func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 			_, err := h.Run(ctx, name, args...)
 			return err
 		})
+	}
+
+	// The install does not act on these units, so it says so before its first
+	// change.
+	if served := h.servingUnits(); len(served) > 0 {
+		h.Step("leave " + strings.Join(served, ", ") + " in " + h.unitDir() + " as is: a unit of the host serves no name, so the names that such units serve answer no more. Make each such unit a daemon, as \"sealab skill changes\" says in the entry \"the Linker owns the realm `sys`\"")
 	}
 
 	if linger, _ := h.Run(ctx, "loginctl", "show-user", strconv.Itoa(h.UID), "--property=Linger", "--value"); strings.TrimSpace(linger) != "yes" {

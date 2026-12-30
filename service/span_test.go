@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -28,6 +29,8 @@ type telemetryStub struct {
 	mu       sync.Mutex
 	statuses []int
 	bodies   []string
+	// asks counts the connections of the realm socket, each with its ask.
+	asks atomic.Int64
 	// hold, when it is not nil, keeps each answer until it closes.
 	hold chan struct{}
 }
@@ -52,22 +55,28 @@ func newTelemetryStub(t *testing.T, statuses ...int) *telemetryStub {
 		if hold != nil {
 			<-hold
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
+		io.WriteString(w, "{}\n")
 	})}
-	go srv.Serve(askedListener{ln})
+	go srv.Serve(askedListener{ln, &s.asks})
 	t.Cleanup(func() { srv.Close() })
 	return s
 }
 
 // askedListener gives each connection of a realm socket after the ask for
 // /telemetry/write on it, and refuses any other request.
-type askedListener struct{ net.Listener }
+type askedListener struct {
+	net.Listener
+	asks *atomic.Int64
+}
 
 func (l askedListener) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
 	if err != nil {
 		return nil, err
 	}
+	l.asks.Add(1)
 	br := bufio.NewReader(c)
 	r, err := http.ReadRequest(br)
 	if err != nil || r.URL.Path != "/telemetry/write" || r.Header.Get("Upgrade") != upgrade {
@@ -256,6 +265,22 @@ func TestASpanThatFailsIsSentAgain(t *testing.T) {
 	}
 	if n := strings.Count(log.String(), "was not sent"); n != 1 {
 		t.Errorf("the log says %d times that a span was not sent, want once: %s", n, log.String())
+	}
+}
+
+// The spans that follow one go on its connection, so that they make no ask.
+// The telemetry service answers each with a body.
+func TestTheSpansGoOnOneConnection(t *testing.T) {
+	stub := newTelemetryStub(t)
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	const sent = 5
+	for range sent {
+		spans.send([]byte("span"))
+	}
+	within(t, "five spans", func() bool { return len(stub.got()) >= sent })
+	spans.Close()
+	if n := stub.asks.Load(); n != 1 {
+		t.Errorf("%d spans made %d asks, want 1", sent, n)
 	}
 }
 

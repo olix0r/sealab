@@ -80,6 +80,7 @@ Without one, a task starts in its realm's working directory, when the realm's ma
 `sealab host install` sets sealab up for the user who runs it, from files that are already on the host: the binary, `sealab-tether` beside it, and the image archives of its version.
 `sealab host install --help` describes the files that it owns and what it refuses.
 `--dry-run` makes the same checks, prints each step and changes nothing.
+Before the first change, it names each file `sealab-svc-*.container` of yours in the directory of Quadlet: a unit of the host serves no name, so the names that such a unit serves answer no more, and the command leaves the file as is.
 The same command of another version updates the install, or takes it back, and puts the old units back when the new version does not answer.
 `sealab host uninstall` stops and removes the units that `sealab host install` wrote, and prints what it leaves.
 `sealab host uninstall --help` says what it refuses.

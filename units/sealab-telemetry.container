@@ -33,6 +33,11 @@ Restart=always
 RestartSec=1s
 RestartSteps=5
 RestartMaxDelaySec=60s
+# The bounds of the service are bounds of its store on the disk. Its memory
+# holds each sort, each line that a reader waits for and each export that it
+# takes, and no flag bounds their sum. Above this bound the kernel ends the
+# service, and the lines above start it again.
+MemoryMax=2G
 
 [Install]
 WantedBy=default.target

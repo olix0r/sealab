@@ -25,10 +25,13 @@ Fixed: a task whose start ended between its slice and its unit, as when the Runn
 Fixed: when a write of a task's result fails, as on a full disk, `sealab-tether` fails at the task's end, and the task is `failed` with the reason `tether`; before, the task kept its own state and status, such as `exited` with status 0, over a result that was cut.
 Fixed: a task that a stop ended is `stopped` also when the Runner cannot write the mark of the stop, as on a full disk, until the Runner restarts; before, it read as ended by itself.
 A Linker that finds no record at all, of a realm or of the root, removes nothing that the Runner holds, and logs "the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them" with their paths of ids; before, it removed each of them, with the volumes that the realms own.
+`sealab host install`, and its `--dry-run`, names each file `sealab-svc-*.container` of yours in the directory of Quadlet before it changes anything, says that the names that such units serve answer no more, and names the entry "the Linker owns the realm `sys`" of this file for the steps; it changes none of those files.
+The unit of telemetry sets `MemoryMax=2G`: the flags of the service bound its store on the disk and not its memory, so above that bound the kernel ends the service, and systemd starts it again.
 
 ### Do
 
 Update with `sealab host install`, or the switch of the module of Nix.
+Where you copied `units/sealab-telemetry.container` by hand, copy it again for the bound of memory, or write your own `MemoryMax=`.
 After the repair of a held record of the root, restart the Linker: a realm that takes a word or a tether of the root restores only at a start.
 After a `realm remove` or a `daemon stop` that says that the Linker cannot record it, free the disk and run the command again.
 Where the journal of the Linker has the line "the state directory holds no record", stop the Linker, put the records back or name their directory with `--state`, and start it (`docs/reference/tasks.md`, "A reboot").

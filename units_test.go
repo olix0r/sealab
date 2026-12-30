@@ -29,3 +29,18 @@ func TestTheNixSourceHoldsEachFileThatTheBinaryEmbeds(t *testing.T) {
 		}
 	}
 }
+
+// The telemetry service bounds its store on the disk, and not its memory: a
+// sort, a line of a reader and a waiting export are all in memory. So the unit
+// sets the bound, and the service that passes it ends and starts again, in
+// place of a host that has no memory left.
+func TestTheTelemetryUnitBoundsItsMemory(t *testing.T) {
+	_, service, found := strings.Cut(TelemetryUnit, "\n[Service]\n")
+	if !found {
+		t.Fatal("the telemetry unit has no part [Service]")
+	}
+	service, _, _ = strings.Cut(service, "\n[")
+	if !strings.Contains(service, "\nMemoryMax=2G\n") {
+		t.Errorf("the part [Service] of the telemetry unit lacks MemoryMax=2G:\n%s", service)
+	}
+}

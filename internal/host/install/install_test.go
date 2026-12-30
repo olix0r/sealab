@@ -294,3 +294,54 @@ func TestALoadThatLeavesNoImageStopsTheInstall(t *testing.T) {
 		}
 	}
 }
+
+// A unit of the operator that serves a name answers no more. One step names
+// each such unit and the entry that has the steps, before the first change, in a
+// dry run too, and the units stay as they are.
+func TestAUnitThatServesANameIsNamedBeforeTheFirstChange(t *testing.T) {
+	f := newFake(t)
+	const text = "[Container]\nImage=localhost/mine:dev\n"
+	kept := []string{"sealab-svc-git", "sealab-svc-items"}
+	for _, name := range append(kept, "other") {
+		put(t, f.unitPath(name), text, 0o644)
+	}
+	old := "[Container]\n"
+	put(t, f.unitPath(oldTelemetryUnit), firstLine+sum(old)+"\n"+old, 0o644)
+	// changed counts the changes before the notice.
+	var notices []string
+	var changed []int
+	f.h.Step = func(s string) {
+		if strings.Contains(s, "sealab-svc-") && strings.Contains(s, "answer") {
+			notices, changed = append(notices, s), append(changed, len(f.changes))
+		}
+		f.steps = append(f.steps, s)
+	}
+	for _, dry := range []bool{true, false} {
+		notices, changed, f.steps = nil, nil, nil
+		f.must(Options{DryRun: dry})
+		if len(notices) != 1 {
+			t.Fatalf("dry run %t: want one notice, got %q in the steps %q", dry, notices, f.steps)
+		}
+		if changed[0] != 0 || f.steps[0] != notices[0] {
+			t.Errorf("dry run %t: the notice is not before the first change: %q", dry, f.steps)
+		}
+		for _, want := range []string{"sealab-svc-git.container", "sealab-svc-items.container", "answer no more", "sealab skill changes", "the Linker owns the realm `sys`"} {
+			if !strings.Contains(notices[0], want) {
+				t.Errorf("the notice lacks %q: %s", want, notices[0])
+			}
+		}
+		for _, not := range []string{oldTelemetryUnit, "other.container"} {
+			if strings.Contains(notices[0], not) {
+				t.Errorf("the notice names %s: %s", not, notices[0])
+			}
+		}
+	}
+	for _, name := range kept {
+		if f.read(name) != text {
+			t.Errorf("%s changed", name)
+		}
+		if slices.ContainsFunc(f.changes, func(c string) bool { return strings.Contains(c, name) }) {
+			t.Errorf("a call acts on %s: %q", name, f.changes)
+		}
+	}
+}

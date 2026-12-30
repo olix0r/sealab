@@ -1007,6 +1007,11 @@ rest. A file of one of these names that lacks that line, or changed since, stops
 the command, which shows the difference. So does a host where the module of Nix
 runs sealab. The command changes no realm, volume, key or daemon.
 
+A unit of the host serves no name. Before the first change, the command names
+each file sealab-svc-*.container of yours in that directory: the names that such
+a unit serves answer no more. It leaves each as is. "sealab skill changes" gives
+the steps that make one a daemon, in the entry "the Linker owns the realm sys".
+
 The same command of another version updates the install, or takes it back. It
 changes the units that differ, and restarts only what changed: a run with
 nothing to do changes nothing. Before the first change, "sealab linker --check"
