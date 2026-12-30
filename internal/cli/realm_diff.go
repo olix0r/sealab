@@ -114,7 +114,7 @@ func differences(text, live *realmText) []difference {
 			}
 			continue
 		}
-		for _, d := range realmDifferences(t, l) {
+		for _, d := range realmDifferences(t, l, live.under) {
 			d.Realm = name
 			out = append(out, d)
 		}
@@ -122,7 +122,9 @@ func differences(text, live *realmText) []difference {
 	return out
 }
 
-func realmDifferences(t, l statedRealm) []difference {
+// under says that the realm above is under sandbox. Show then says sandbox of
+// each realm below, whatever its own member, so the member is not compared.
+func realmDifferences(t, l statedRealm, under bool) []difference {
 	var out []difference
 	out = append(out, compare("bind", byName(t.Bind), byName(l.Bind))...)
 	out = append(out, compare("image", byName(t.Images), byName(l.Images))...)
@@ -136,7 +138,9 @@ func realmDifferences(t, l statedRealm) []difference {
 	out = append(out, compare("processes_max", one(t.ProcessesMax), one(l.ProcessesMax))...)
 	out = append(out, compare("cpu_max", one(t.CPUMax), one(l.CPUMax))...)
 	out = append(out, compare("live_max", one(t.LiveMax), one(l.LiveMax))...)
-	out = append(out, compare("sandbox", one(t.Sandbox), one(l.Sandbox))...)
+	if !under {
+		out = append(out, compare("sandbox", one(t.Sandbox), one(l.Sandbox))...)
+	}
 	for _, name := range union(t.Daemons, l.Daemons) {
 		td, inText := t.Daemons[name]
 		ld, inLive := l.Daemons[name]

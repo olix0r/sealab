@@ -751,13 +751,28 @@ Because their files reside in memory, every byte written there counts against th
 `--memory` takes an integer number of bytes with an optional `K`, `M`, `G`, or `T` suffix (in powers of 1024), up to 1 PiB.
 `--cpus N` limits the combined CPU time of all tasks in the realm and below it to N cores (such as `4` or `0.5`), from a minimum of 0.01 to a maximum of 1000.
 No realm has a default CPU limit: a realm that omits `--cpus` has none of its own, and a task in a realm with no CPU limit above it has no CPU limit.
-The lowest CPU limit along the path applies, and each task's container receives that limit so programs inside the task can read it from their own `cpu.max`.
+The lowest CPU limit along the path applies, and each task's container receives that limit so programs inside the task can read it from their own `cpu.max`, except in a task under `sandbox`, which the limit binds but which cannot read it there.
 This limit is a quota, so it applies even while the host is idle, and it requires the host to grant the user the `cpu` controller.
 Go 1.25 and later, the JVM since JDK 10, and Rust's standard library read their control group (cgroup) quota automatically.
 `nproc`, `make -j$(nproc)`, and Python's core count do not, so a maker should inform them with an environment variable such as `OMP_NUM_THREADS`.
 sealab does not pin CPU cores: pinning cores partitions the host permanently and requires the `cpuset` controller, which a host may not grant to the user.
 System units do not belong to any realm, so no realm limit applies to them.
 `realm bind` accepts the same limits and updates each one given; it cannot clear a limit, though `--exact` restores the defaults of `realm new`.
+
+The Linker applies a changed `--memory`, `--processes`, or `--cpus` limit to the realm's slice, and any task that starts after the change gets the new limit.
+The Linker enforces a changed `--live` limit at the next start.
+A task cannot have a limit of its own: its realm's limits apply to it, so run a task that needs a tighter limit in a realm with that limit.
+For example, a task in a realm with `--memory 4G` has a 4 GiB limit, and every task has a memory limit above it because every realm directly below the root has one.
+If the kernel cannot reclaim enough memory to keep a realm within its limit, it may kill a process in the realm or below it.
+If the kernel kills a task's first process, the task fails, most often with exit status 137.
+Sometimes the kernel also kills another process in the realm, such as the podman process watching the task, causing the task to fail with no exit status.
+A task can be at most 16 levels below the root.
+No realm can be deeper than 15 levels.
+A task at depth 16 cannot run another task without `--realm`, and a task in a realm at depth 15 cannot create a realm.
+A realm at any depth can have any path.
+Any call that would place a realm or task deeper is refused with `invalid_argument`, as is a daemon whose tasks would exceed that depth.
+A realm that a task creates is always one level below the task's own realm, regardless of how deep the task is below that realm: chaining tasks without `--realm` increases task depth, not the depth of realms those tasks create.
+`bin/sealab service describe --json /sys/realm/New` prints the input and output schemas, examples, and common errors; for the depth rule, see "The system's services" in `docs/realm-contract.md`.
 
 ## A realm under sandbox
 
@@ -779,7 +794,7 @@ A daemon takes no `--sandbox`: its tasks follow its realm.
 `realm bind --sandbox` puts a realm under `sandbox`, and `realm bind --exact` without `--sandbox` takes the realm's own member away.
 A change of it is refused while a task runs or starts in the realm or below it.
 A text of `realm apply` has the member `sandbox`, and `--print` writes it.
-In a realm that is itself under `sandbox`, `--print` writes the member for no realm below, and `apply` ignores it there: each such realm is under `sandbox` whatever its text says.
+In a realm that is itself under `sandbox`, `--print` writes the member for no realm below, and `--check` reports no difference of it; `apply` gives the member of the text to each realm that it makes or changes.
 
 The host needs `runsc` (`docs/reference/install.md`, "The sandbox").
 Without it, `--sandbox` is refused with `unavailable`.
@@ -796,17 +811,3 @@ Under `sandbox`:
 - Work that is dense in system calls is slower, and a task's memory and processor time count the processes of the sandbox too.
 
 `docs/realm-contract.md`, "A realm under `sandbox`", states the rule.
-The Linker applies a changed `--memory`, `--processes`, or `--cpus` limit to the realm's slice, and any task that starts after the change gets the new limit.
-The Linker enforces a changed `--live` limit at the next start.
-A task cannot have a limit of its own: its realm's limits apply to it, so run a task that needs a tighter limit in a realm with that limit.
-For example, a task in a realm with `--memory 4G` has a 4 GiB limit, and every task has a memory limit above it because every realm directly below the root has one.
-If the kernel cannot reclaim enough memory to keep a realm within its limit, it may kill a process in the realm or below it.
-If the kernel kills a task's first process, the task fails, most often with exit status 137.
-Sometimes the kernel also kills another process in the realm, such as the podman process watching the task, causing the task to fail with no exit status.
-A task can be at most 16 levels below the root.
-No realm can be deeper than 15 levels.
-A task at depth 16 cannot run another task without `--realm`, and a task in a realm at depth 15 cannot create a realm.
-A realm at any depth can have any path.
-Any call that would place a realm or task deeper is refused with `invalid_argument`, as is a daemon whose tasks would exceed that depth.
-A realm that a task creates is always one level below the task's own realm, regardless of how deep the task is below that realm: chaining tasks without `--realm` increases task depth, not the depth of realms those tasks create.
-`bin/sealab service describe --json /sys/realm/New` prints the input and output schemas, examples, and common errors; for the depth rule, see "The system's services" in `docs/realm-contract.md`.

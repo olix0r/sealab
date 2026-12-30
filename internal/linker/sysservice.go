@@ -44,7 +44,7 @@ func (l *Linker) servicesService(realm *Realm) service.Service {
 		Description: "Says what the realm holds, and changes nothing.",
 		Endpoints: []service.Endpoint{{
 			Name:        "List",
-			Description: "Lists what the realm holds. It takes no input. The answer has realm, with name, task, memory_max, processes_max, cpu_max, live_max and owned, which the host's answer lacks; services, the description of each service that the realm holds, at most 256, with cut true when the list is cut; and images, networks, devices, tethers and volumes. Errors: unavailable when the realm is answering other requests for descriptions.",
+			Description: "Lists what the realm holds. It takes no input. The answer has realm, with name, task, memory_max, processes_max, cpu_max, live_max, owned and sandbox, which the host's answer lacks; services, the description of each service that the realm holds, at most 256, with cut true when the list is cut; and images, networks, devices, tethers and volumes. Errors: unavailable when the realm is answering other requests for descriptions.",
 			Examples: []service.Example{{
 				Input:  `{}`,
 				Output: `{"realm":{"name":"desk","task":"p07dq4ze"},"services":[{"service":"/sys/service","description":"Says what the realm holds, and changes nothing.","endpoints":[{"name":"List","description":"Lists what the realm holds."}]}]}`,

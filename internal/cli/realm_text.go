@@ -35,8 +35,10 @@ type realmText struct {
 
 	// under says that the realm of a text that liveInside read is under
 	// sandbox. Each realm below it is then under sandbox, whatever its own
-	// member says, so no text states the member there: stated leaves it out,
-	// and settle takes it out of a text that is compared with this one.
+	// member says, and Show does not say which realm has its own: stated
+	// leaves the member out, and realmDifferences does not compare it. Do not
+	// take the member out of the text: apply sends it, and the realm below
+	// keeps it when the realm above leaves sandbox.
 	under bool
 }
 

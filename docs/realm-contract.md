@@ -721,7 +721,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   `cpu_max` is at least 10, a hundredth of one core, and at most 1000000, 1000 cores; 0 is as if it were absent.
   A value above the host's count of cores is taken.
   The least bound on a path binds.
-  Each task's container gets the least `cpu_max` of its realm and of each realm above it, so a program in the task reads that bound in its own `cpu.max`. A task with no bound on its path reads `max`.
+  Each task's container gets the least `cpu_max` of its realm and of each realm above it, so a program in the task reads that bound in its own `cpu.max`, but for a task under `sandbox`, which has no cgroup of its own: the bound of the realm binds it, and it does not read the bound there. A task with no bound on its path reads `max`.
 - `New` and `Bind` also take `live_max`, a bound on the live realms and tasks in the realm and below it.
   It counts what the cap of the host counts ("The caps"): each realm below, each daemon, each task that is starting or running, each start in flight, and what a removal or a stop holds until it lands.
   The realm itself does not count toward its own bound, and an ended task that stays does not count.
@@ -766,12 +766,14 @@ A realm that needs one of these does not take `sandbox`:
 - A file lock does not cross between two tasks on one volume, and not between a task under `sandbox` and one that is not. The wall of gVisor is around each task, and not around the realm.
   A database that two such tasks share, such as SQLite, is not safe.
 - A task has no device. A `Run` or a `Spawn` under `sandbox` that names a device gets `invalid_argument`, and `/dev/kvm` does not open.
+  `NewDaemon` takes a device in a realm under `sandbox`, and each start of the daemon's task is refused: the daemon waits and tries again, as after any start that fails.
 - A task receives a descriptor over a unix socket, and cannot send one: the send gets `EINVAL`.
 - A task with a tether uses the network stack of the host's kernel, in the namespace of its tethers: gVisor's own network stack does not work with a tether's network.
   A task with no tether uses gVisor's network stack, also a task with a network word.
 - A task reads the kernel release `4.19.0-gvisor`, and not the release of the host.
 - `memory_bytes` and `cpu_usec` of a task under `sandbox` count the processes of the sandbox with those of the task: gVisor's kernel and its file server run in the task's unit, and no cgroup of the task alone exists.
   The limits of the realm bind these processes too.
+- A task does not read the realm's bound on CPU in its own `cpu.max`: it has no cgroup of its own. The bound still binds it.
 
 ## A realm's environment
 

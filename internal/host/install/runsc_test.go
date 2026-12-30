@@ -14,7 +14,7 @@ func (f *fake) said(part string) bool {
 // The Runner's unit names runsc when the PATH of the host holds one, and the
 // install says so. With none, the unit has no such option, and the install
 // says that too. A second install with runsc writes the option into the unit
-// of an install without it.
+// of an install without it. An install that changes no unit says it again.
 func TestTheUnitNamesRunscWhenTheHostHasIt(t *testing.T) {
 	f := newFake(t)
 	f.must(Options{})
@@ -26,6 +26,12 @@ func TestTheUnitNamesRunscWhenTheHostHasIt(t *testing.T) {
 	}
 
 	f.steps = nil
+	f.must(Options{})
+	if !f.said("the PATH holds no runsc") {
+		t.Errorf("a second install with no runsc says %q", f.steps)
+	}
+
+	f.steps = nil
 	f.h.Runsc = "/usr/local/bin/runsc"
 	f.must(Options{})
 	if unit := f.read("sealab-runner"); !strings.Contains(unit, " --sealab-runsc /usr/local/bin/runsc\n") {
@@ -33,6 +39,12 @@ func TestTheUnitNamesRunscWhenTheHostHasIt(t *testing.T) {
 	}
 	if !f.said("--sealab-runsc /usr/local/bin/runsc") || f.said("the PATH holds no runsc") {
 		t.Errorf("with runsc the install says %q", f.steps)
+	}
+
+	f.steps = nil
+	f.must(Options{})
+	if !f.said("--sealab-runsc /usr/local/bin/runsc") {
+		t.Errorf("a second install with runsc says %q", f.steps)
 	}
 }
 

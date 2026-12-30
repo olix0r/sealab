@@ -185,7 +185,7 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 			continue
 		}
 		now, exists := live.Realms[realm]
-		bind := exists && len(memberDifferences(lendable(r.members, held, now.Bind), now.members)) > 0
+		bind := exists && len(memberDifferences(lendable(r.members, held, now.Bind), now.members, live.under)) > 0
 		for _, name := range sortedNames(r.Daemons) {
 			l, ok := now.Daemons[name]
 			var to string
@@ -235,8 +235,8 @@ func waits(text map[string]string, held reach, live map[string]string) (string, 
 
 // memberDifferences returns the differences of the members of a stated realm,
 // and of no daemon.
-func memberDifferences(t, l members) []difference {
-	return realmDifferences(statedRealm{members: t}, statedRealm{members: l})
+func memberDifferences(t, l members, under bool) []difference {
+	return realmDifferences(statedRealm{members: t}, statedRealm{members: l}, under)
 }
 
 // goes reports whether the realm has a member that the text omits.
@@ -258,7 +258,7 @@ type bindBody struct {
 func (a *applier) changeRealm(name string, r statedRealm, live members, held reach) (ok, took bool, err error) {
 	text := r.members
 	want := lendable(text, held, live.Bind)
-	found := memberDifferences(want, live)
+	found := memberDifferences(want, live, a.under)
 	if len(found) == 0 {
 		return true, false, nil
 	}
@@ -274,7 +274,7 @@ func (a *applier) changeRealm(name string, r statedRealm, live members, held rea
 		live = stated(&now, a.under).members
 		want = lendable(text, held, live.Bind)
 		in.members = want
-		if found = memberDifferences(want, live); len(found) == 0 {
+		if found = memberDifferences(want, live, a.under); len(found) == 0 {
 			return true, false, nil
 		}
 		if in.Exact = goes(found); in.Exact {

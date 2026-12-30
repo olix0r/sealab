@@ -47,10 +47,12 @@ func sandboxStarts(f *serveFixture) []runner.StartInput {
 // caller, and says whether the start of the task is under sandbox.
 func ranUnder(t *testing.T, f *serveFixture, caller, object string) bool {
 	t.Helper()
-	starts, _ := tether(t, f)
+	starts, deliveries := tether(t, f)
 	sendAsk(t, socketOf(f.dir, caller), askHead("/sys/task/Run")+object+"\n")
 	select {
 	case start := <-starts:
+		// The stand-in reads the delivery until the test ends: wait for it.
+		nextDelivery(t, deliveries)
 		return start.Sandbox
 	case <-time.After(5 * time.Second):
 		t.Fatal("no start with listen")
@@ -283,5 +285,39 @@ func TestAHostWithNoRunscRefusesSandbox(t *testing.T) {
 				t.Error("a Spawn with no sandbox starts under it")
 			}
 		})
+	}
+}
+
+// NewDaemon takes a device in a realm under sandbox, and the Runner refuses
+// each start of the daemon's task: the daemon waits, as after any start that
+// fails. TestAStartThatFailsCountsAsARunThatFailed has no realm under sandbox
+// and no device, so it does not hold that NewDaemon takes the device there,
+// or that the start which the Runner refuses is under sandbox.
+func TestADaemonWithADeviceUnderSandboxWaitsAfterEachStart(t *testing.T) {
+	f := sandboxFixture(t, true)
+	root := rootCaller(f.l)
+	refusal := service.Errorf(service.InvalidArgument, "a task under sandbox has no device")
+	f.fr.mu.Lock()
+	f.fr.onStart = func(in runner.StartInput) error {
+		if in.Sandbox && len(in.Devices) > 0 {
+			return refusal
+		}
+		return nil
+	}
+	f.fr.mu.Unlock()
+	giveRoot(t, root, `"devices":{"gpu":"`+gpu+`"}`)
+	newNamed(t, root, `{"name":"s","sandbox":true,"devices":{"gpu":"gpu"}}`)
+	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"s","image":"img","devices":["gpu"]}`), http.StatusBadRequest, service.InvalidArgument)
+	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"d","realm":"s","image":"img","args":["run"],"devices":["gpu"]}`)
+	var got map[string]any
+	waitFor(t, func() bool {
+		got = callOK(t, root, taskSvc+"/ShowDaemon", `{"daemon":"d","realm":"s"}`)
+		return got["last_state"] == runner.StateFailed
+	})
+	if got["state"] != daemonWaiting || got["starts"] != nil && got["starts"] != float64(0) {
+		t.Errorf("after the start that the Runner refused the daemon is %v", got)
+	}
+	if starts := sandboxStarts(f); len(starts) == 0 || len(starts[len(starts)-1].Devices) != 1 {
+		t.Errorf("the Runner got the starts under sandbox %+v, want one with the device", starts)
 	}
 }

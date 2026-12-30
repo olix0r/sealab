@@ -162,3 +162,37 @@ func TestTheGuideSaysWhatDiffersUnderSandbox(t *testing.T) {
 		t.Errorf("realm show prints %q, %v", b.String(), err)
 	}
 }
+
+// In a realm that is under sandbox, apply gives the member of the text to each
+// realm that it makes or changes, also with an exact Bind, so the realm is
+// still under sandbox when the realm above is not. The nearest test,
+// TestApplyInARealmUnderSandboxStatesNoMemberBelow, reads no member of a
+// realm below after the realm above has left sandbox.
+func TestApplyInARealmUnderSandboxGivesTheMemberOfTheText(t *testing.T) {
+	t.Parallel()
+	h, id := emptyBlog(t)
+	h.must(t, "task", "stop", id)
+	h.must(t, "realm", "bind", "blog", "--sandbox")
+	id = h.task(t, "blog")
+	w := front(t, h, id, "")
+	text := func(search, changed string) string {
+		return `{` + protocolOf + `,"realms":{"changed":{` + changed + `},"search":{` + search + `}}}`
+	}
+	w.wantApply(t, "the first apply", text(`"sandbox":true`, ``), 0, "realm changed: made\nrealm search: made\n")
+	w.again(t, text(`"sandbox":true`, ``))
+	// A Bind for another member gives the member of the text too.
+	w.wantApply(t, "a text that changes a realm", text(`"sandbox":true`, `"sandbox":true,"workdir":"/tmp"`), 0, "realm changed: changed\n")
+	// An exact Bind keeps the member that the text states.
+	h.must(t, "realm", "bind", "blog/search", "--workdir", "/tmp")
+	w.wantApply(t, "a text that takes a member away", text(`"sandbox":true`, `"sandbox":true,"workdir":"/tmp"`), 0, "realm search: changed\n")
+
+	h.must(t, "task", "stop", id)
+	h.must(t, "realm", "bind", "blog", "--exact", "--bind", "/sealab.realm", "--bind", "/sys/service", "--bind", "/sealab.task", "--bind", "/sealab.volume", "--bind", "/posts.read=/team.posts",
+		"--bind", "/sealab.telemetry.write", "--image", "base", "--image", "runs")
+	if out := h.must(t, "realm", "show", "blog"); strings.Contains(out, "sandbox") {
+		t.Fatalf("after the exact bind, realm show of the realm above says %s", out)
+	}
+	for _, realm := range []string{"blog/search", "blog/changed"} {
+		wantLines(t, "realm show "+realm, h.must(t, "realm", "show", realm), `sandbox the tasks run under gVisor's runsc`)
+	}
+}

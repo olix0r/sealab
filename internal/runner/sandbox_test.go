@@ -3,10 +3,12 @@ package runner
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -271,5 +273,109 @@ func TestOnlyAnAbsolutePlainPathIsAPathOfRunsc(t *testing.T) {
 		if ValidRunsc(p) {
 			t.Errorf("%q is taken", p)
 		}
+	}
+}
+
+// A start under sandbox with a part of a volume gives the script of the
+// sandbox the count of parts and each part, as a start that is not under it
+// gives them to seatPartsScript. TestAStartUnderSandboxGivesPodmanRunscAndItsFlags
+// starts no task with a part, and so passes for a start that drops them.
+func TestAStartUnderSandboxGivesTheScriptThePartsOfItsVolumes(t *testing.T) {
+	r, f := sandboxRunner(t)
+	f.asked = listed
+	const src = "/host/volumes/sealab-vol-src/_data"
+	f.dirs[src], f.dirs[src+"/a"] = true, true
+	e, argv := startUnder(t, r, f, `,"sandbox":true,"volumes":[{"name":"team.src","path":"/vol/ro","part":"a","mode":"ro"}]`)
+	if e.Code != "" {
+		t.Fatalf("Start answered %+v", e)
+	}
+	head := []string{
+		"/usr/bin/podman", "unshare", "/bin/sh", "-c", sandboxScript, "sh",
+		"--runtime=" + testRunsc + " --runtime-flag=ignore-cgroups --runtime-flag=host-uds=open", "", "/opt/sealab-tether", "/usr/bin/podman", "1",
+		src + "/a", "dst=/vol/ro,nosuid,nodev,ro",
+		"--rm",
+	}
+	i := slices.Index(argv, "/usr/bin/podman")
+	if i < 0 || len(argv) < i+len(head) || !slices.Equal(argv[i:i+len(head)], head) {
+		t.Fatalf("command\n got %q\nwant from podman on %q", argv, head)
+	}
+}
+
+// The script of the sandbox opens each part as partsScript does, and gives
+// the run the bind of the image and then the mount of the part. A part that
+// is no directory ends it with the status of that refusal, before any call of
+// podman. TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt gives the
+// script no part.
+func TestTheScriptOfTheSandboxMountsAPartBesideTheImage(t *testing.T) {
+	part, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	podman, calls := fakePodman(t, true)
+	err = exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", "/opt/sealab-tether", podman, "1", part, "dst=/vol/a,ro", "--rm", "a b").Run()
+	got, _ := os.ReadFile(calls)
+	want := regexp.MustCompile(`^image mount -- 0123abcd
+--conmon=/opt/sealab-tether --runtime=/usr/bin/runsc run --mount=type=bind,src=/graph/merged,dst=/run/sealab-bin,ro --mount=type=bind,src=/proc/[0-9]+/fd/3,dst=/vol/a,ro --rm a b
+image unmount -- 0123abcd
+$`)
+	if x, _ := err.(*exec.ExitError); x == nil || x.ExitCode() != 7 || !want.Match(got) {
+		t.Errorf("the script ended %v and podman got\n%s\nwant status 7 and\n%s", err, got, want)
+	}
+
+	podman, calls = fakePodman(t, true)
+	err = exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", "/opt/sealab-tether", podman, "1", filepath.Join(part, "none"), "dst=/vol/a", "--rm").Run()
+	got, _ = os.ReadFile(calls)
+	if x, _ := err.(*exec.ExitError); x == nil || x.ExitCode() != partRefusedStatus || len(got) != 0 {
+		t.Errorf("with a part that is not there the script ended %v and podman got %q, want status %d and no call", err, got, partRefusedStatus)
+	}
+}
+
+// The script of the sandbox for a task that listens gives the run of podman
+// the listening socket at listenDescriptor and /dev/null as its standard
+// input, beside the bind of the image.
+// TestAStartUnderSandboxGivesPodmanRunscAndItsFlags compares the command with
+// sandboxListenScript itself, and so holds nothing of what the script does.
+func TestTheScriptOfTheSandboxOfAListeningTaskGivesPodmanTheSocket(t *testing.T) {
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen")
+	podman := filepath.Join(dir, "podman")
+	os.WriteFile(podman, []byte("#!/bin/sh\ncase \"$1 $2\" in 'image mount') echo /graph/merged; exit 0 ;; 'image unmount') exit 0 ;; esac\n{ cat <&9; echo /; readlink /proc/self/fd/0; echo \"$*\"; } >"+seen+"\n"), 0o755)
+	stdin := filepath.Join(dir, "stdin")
+	os.WriteFile(stdin, []byte("listener"), 0o600)
+	runWith(t, []string{"/bin/sh", "-c", sandboxListenScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", "/conmon", podman, "0", "--rm"}, stdin, nil)
+	got, _ := os.ReadFile(seen)
+	if want := "listener/\n/dev/null\n--conmon=/conmon --runtime=/usr/bin/runsc run --mount=type=bind,src=/graph/merged,dst=/run/sealab-bin,ro --rm\n"; string(got) != want {
+		t.Errorf("podman sees %q, want %q", got, want)
+	}
+}
+
+// With no answer of the host about runsc, the Runner does not know that
+// podman gets the runtime, so it starts nothing.
+// TestAStartUnderSandboxOnAHostThatCannotRunRunscFailsAsATask gives the answer
+// no, and so passes when any other answer counts as yes.
+func TestAStartUnderSandboxDoesNotStartWithoutAnAnswerAboutRunsc(t *testing.T) {
+	for name, c := range map[string]struct {
+		out string
+		err error
+	}{
+		"the ask fails":      {err: errors.New("no answer")},
+		"neither yes nor no": {out: "maybe\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, f := sandboxRunner(t)
+			f.answer = func(argv []string) ([]byte, error) {
+				if isSeatAsk(argv) && argv[4] == testRunsc {
+					return []byte(c.out), c.err
+				}
+				return []byte("yes\n"), nil
+			}
+			e, _ := startUnder(t, r, f, `,"sandbox":true`)
+			if e.Code != service.Internal || !strings.Contains(e.Message, "did not say whether it can run runsc") {
+				t.Errorf("Start answered %+v, want internal that names runsc", e)
+			}
+			if len(f.order) != 0 {
+				t.Errorf("units were made: %v", f.order)
+			}
+		})
 	}
 }

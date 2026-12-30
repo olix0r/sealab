@@ -391,16 +391,17 @@ func (h *Host) runscOption() string {
 	return " --sealab-runsc " + h.Runsc
 }
 
-// sayRunsc says whether the Runner's unit names runsc.
+// sayRunsc says whether the Runner's unit names runsc. Its words hold for a
+// unit that this run writes and for one that it leaves as it is.
 func (h *Host) sayRunsc() {
 	const see = `docs/reference/install.md, "The sandbox"`
 	switch {
 	case h.Runsc == "":
-		h.Step("leave --sealab-runsc out of the Runner's unit: the PATH holds no runsc, so sealab refuses --sandbox (" + see + ")")
+		h.Step("with no --sealab-runsc in the Runner's unit, sealab refuses --sandbox: the PATH holds no runsc (" + see + ")")
 	case h.runscOption() == "":
-		h.Step("leave --sealab-runsc out of the Runner's unit: the path " + h.Runsc + " of runsc is no clean absolute path of letters, digits and . _ + -, so sealab refuses --sandbox (" + see + ")")
+		h.Step("with no --sealab-runsc in the Runner's unit, sealab refuses --sandbox: the path " + h.Runsc + " of runsc is no clean absolute path of letters, digits and . _ + - (" + see + ")")
 	default:
-		h.Step("write --sealab-runsc " + h.Runsc + " into the Runner's unit: a task under --sandbox runs under it")
+		h.Step("with --sealab-runsc " + h.Runsc + " in the Runner's unit, a task under --sandbox runs under that runsc")
 	}
 }
 
@@ -583,7 +584,9 @@ func (h *Host) apply(ctx context.Context, p *plan, dry bool) error {
 		}
 	}
 
-	if p.want[runnerUnit] != p.have[runnerUnit] && p.want[runnerUnit] != "" {
+	// Also with no change of the unit: an operator runs the install again
+	// after an install of runsc, and reads here why --sandbox is still refused.
+	if p.want[runnerUnit] != "" {
 		h.sayRunsc()
 	}
 
