@@ -61,6 +61,8 @@ type entry struct {
 	// Machine says that the run has a machine, which ends at Deadline.
 	Machine  bool      `json:"machine,omitempty"`
 	Deadline time.Time `json:"deadline,omitzero"`
+	// Late counts the fetches of the crates that met their limit.
+	Late int `json:"late,omitempty"`
 }
 
 // flake is what the gate keeps of one flaky test.
@@ -406,8 +408,9 @@ func (e entry) fetchLabel() string { return e.label() + "-fetch" }
 
 // fetchCrates fetches the crates of the source in dir, in a task of the realm
 // of the fetches. While crates.io does not answer, it tries again after a
-// pause, so that the commit stays in the queue. A source with no crate needs
-// no task.
+// pause, so that the commit stays in the queue. A fetch that meets its limit
+// with no such answer is tried fetchTries times in all, and then is an error. A
+// source with no crate needs no task.
 func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
 	if !slices.ContainsFunc(programs, func(p program) bool {
 		_, ok := manifest(filepath.Join(dir, srcDir), p.dir)
@@ -441,10 +444,20 @@ func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
 		if f.Broken != "" {
 			return errors.New(f.Broken)
 		}
-		if f.Network == "" {
+		if f.Late != "" {
+			e.Late++
+			if err := g.setHead(*e); err != nil {
+				return err
+			}
+			if e.Late >= fetchTries {
+				return fmt.Errorf("%s, in %d tries", f.Late, e.Late)
+			}
+		}
+		said := cmp.Or(f.Network, f.Late)
+		if said == "" {
 			return nil
 		}
-		g.logger.Warn("the gate cannot fetch the crates", slog.String("commit", e.Commit), slog.String("error", f.Network))
+		g.logger.Warn("the gate cannot fetch the crates", slog.String("commit", e.Commit), slog.String("error", said))
 		select {
 		case <-time.After(pause):
 		case <-ctx.Done():

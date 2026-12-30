@@ -18,6 +18,7 @@ A run of `ci/gate` has a third task. It boots one virtual machine with KVM, and 
 `Check` gives one result for both places. `not_run` counts the tests that ran in neither, and `Log` gives the reason for each.
 A machine that does not boot, or a test with no line in the output, breaks the run: it is never a pass.
 A gate with no realm `machine` works as before, and its result says that the machine part did not run.
+A fetch of the crates that meets its time limit is tried a bounded number of times. Then the run is broken, and the next commit goes on.
 
 ### Do
 

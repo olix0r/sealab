@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -149,7 +150,7 @@ d=` + dir + `
 echo "$PWD $*" >>$d/calls
 case "$*" in
 *--offline*fetch*|fetch*--offline*) [ -e $d/have ] && exit 0; echo "error: attempting to make an HTTP request, but --offline was specified" >&2; exit 101 ;;
-fetch*) [ -e $d/fetch ] && { cat $d/fetch >&2; exit 101; }; touch $d/have ;;
+fetch*) [ -e $d/hang ] && { cat $d/hang >&2; exec sleep 30; }; [ -e $d/fetch ] && { cat $d/fetch >&2; exit 101; }; touch $d/have ;;
 build*) [ -e $d/build ] && { cat $d/build >&2; exit 101; }
 	mkdir -p $CARGO_TARGET_DIR/release && touch $CARGO_TARGET_DIR/release/sealab-${PWD##*/} ;;
 esac
@@ -256,6 +257,88 @@ func TestACommitWaitsForARegistryThatDoesNotAnswer(t *testing.T) {
 			os.Remove(filepath.Join(cargo, "fetch"))
 			if res := <-answer; res.Result != passed {
 				t.Errorf("the result: %+v", res)
+			}
+		})
+	}
+}
+
+// shortFetches gives each fetch of the test a limit that a hung cargo meets.
+func shortFetches(t *testing.T) {
+	old := fetchLimit
+	fetchLimit = 2 * time.Second
+	t.Cleanup(func() { fetchLimit = old })
+}
+
+// A fetch with no end at its limit is tried a bounded number of times. Then
+// the run is broken, and the next commit goes on.
+func TestAFetchWithNoEndBreaksTheRunAfterSomeTries(t *testing.T) {
+	cargo := standinCargo(t)
+	shortFetches(t)
+	put(t, filepath.Join(cargo, "hang"), "    Updating crates.io index\n")
+	h := newHarness(t)
+	id := h.commit("change", crate("tether", "sealab-tether", "x"))
+	next := h.git("rev-parse", "main")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	_, err := h.g.check(ctx, checkInput{Commit: id})
+	if e, ok := err.(*service.Error); !ok || e.Code != service.Unavailable || !strings.Contains(e.Message, "broke: cargo fetch of sealab-tether has no end") || online(t, cargo) != 3 {
+		t.Fatalf("Check after %d fetches: %v", online(t, cargo), err)
+	}
+	if res := h.check(t, next, false); res.Result != passed {
+		t.Errorf("the next commit: %+v", res)
+	}
+}
+
+// The tries of a fetch count across a new start of the gate.
+func TestANewStartKeepsTheCountOfTheFetchesWithNoEnd(t *testing.T) {
+	cargo := standinCargo(t)
+	shortFetches(t)
+	put(t, filepath.Join(cargo, "hang"), "")
+	h := newHarness(t)
+	id := h.commit("change", crate("tether", "sealab-tether", "x"))
+	ctx, cancel := context.WithCancel(t.Context())
+	go h.g.check(ctx, checkInput{Commit: id})
+	await(t, "second fetch", func() bool { return online(t, cargo) == 2 })
+	cancel()
+	h.stop()
+	h.start(t)
+	again, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	// The fetch that the stop cut off has no count, and runs once more.
+	if _, err := h.g.check(again, checkInput{Commit: id}); err == nil || online(t, cargo) != 4 {
+		t.Errorf("Check after %d fetches: %v", online(t, cargo), err)
+	}
+}
+
+// An outage that cargo names keeps the commit in the queue, also when the
+// fetch meets its limit.
+func TestAnOutageAtTheLimitKeepsTheCommit(t *testing.T) {
+	for name, said := range map[string]string{
+		"an error":  noNetwork,
+		"a warning": "warning: spurious network error (3 tries remaining): [28] Timeout was reached (Failed to connect to index.crates.io port 443)\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cargo := standinCargo(t)
+			shortFetches(t)
+			put(t, filepath.Join(cargo, "hang"), said)
+			h := newHarness(t)
+			h.stop()
+			log := &lines{}
+			h.logTo = log
+			h.start(t)
+			id := h.commit("change", crate("tether", "sealab-tether", "x"))
+			answer := make(chan error, 1)
+			go func() {
+				res, err := h.g.check(t.Context(), checkInput{Commit: id})
+				if err == nil && res.Result != passed {
+					err = fmt.Errorf("the result: %+v", res)
+				}
+				answer <- err
+			}()
+			await(t, "fourth try", func() bool { return log.count("the gate cannot fetch the crates") >= 4 })
+			os.Remove(filepath.Join(cargo, "hang"))
+			if err := <-answer; err != nil {
+				t.Error(err)
 			}
 		})
 	}
