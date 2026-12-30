@@ -128,9 +128,8 @@ or runs; Alt opens right, Ctrl in a tab. NAME is a name that the realm holds.
 A call that the telemetry service holds by the word of its server alone shows
 the status and the bytes by that word, and "-" for what the server states none
 of.
-With no --realm, on the host's socket, it shows the calls into the host's
-service NAME, or into the name NAME that the root binds, from every realm, at
-"/". Calls of /sys/realm, /sys/service, /sys/version, /sys/volume or /telemetry/write make
+With no --realm, on the host's socket, it shows the calls into the name NAME of
+the root, from every realm, at "/". Calls of /sys/realm, /sys/service, /sys/version, /sys/volume or /telemetry/write make
 no span, so their views show none. At a task's socket it needs --realm. The
 end, --open, --near, --last and the refusals are those of "sealab view realm".
 

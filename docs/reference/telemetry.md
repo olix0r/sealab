@@ -299,7 +299,7 @@ The records of connections are apart from both, with a rule of their own.
   A row holds no event, and of a link the trace and the span alone; a name is cut to 256 bytes.
   A row holds the facts of a span of the speaker `system`, and of a span of a server with a marked link, as `key=value` pairs: each attribute whose key and value follow the rules of the facts of a call (`service.ValidFact`), the first 16 in the span's order.
   An attribute that breaks a rule is no fact, and a row holds one fact of each key.
-  A span `sealab.connection` of the speaker `system` holds beside them one value for each of its server's path, the caller's name, the host's name and a refusal, the path of at most 256 bytes.
+  A span `sealab.connection` of the speaker `system` holds beside them one value for each of its server's path, the caller's name, the root's name and a refusal, the path of at most 256 bytes.
   Of the other attributes, a row of the speaker `system` holds the word of `sealab.trace_by`.
   The span of a task's life has no facts: its `process.exit.code` and `error.type` are the Linker's word, and not a service's.
   A row of the span of a task's life, open or ended, of the speaker `system`, holds two more values: the label of the task, from `sealab.task.label`, and the name of its realm, from `sealab.realm.name`.
@@ -320,7 +320,7 @@ The records of connections are apart from both, with a rule of their own.
   A span stays when its export goes; under the bound of the rows it goes.
   A million spans with a name of 26 bytes and no link take 263 MiB of the database, with its two indexes; a row can hold up to 799 bytes of links more.
 - **The spans of servers.** The table `served` holds each span of a server that counts for the caller of its connection, by the rule of "The model calls", with or without the facts of a model call.
-  A row holds the caller, the name by which the caller holds the service, the host's name of it, and the trace as the sender gave it, so the span is in the trace of the call also when the intake moved it.
+  A row holds the caller, the name by which the caller holds the service, the root's name of it, and the trace as the sender gave it, so the span is in the trace of the call also when the intake moved it.
   It holds too what the span states of its answer, under the names of OpenTelemetry: `http.response.status_code`, from 100 to 599, and `http.request.body.size` and `http.response.body.size`, each a count of bytes.
   Another value is not stated.
   `Usage` reads none of them.

@@ -26,6 +26,7 @@ Fixed: `Usage`, `Calls` and `sealab top` count the model calls that a daemon ser
 Before the update, remove a realm of your own named `sys` directly below the root, and make it again under another name.
 Take each bind of the root below `/sys` or `/telemetry` away with `sealab realm unbind --bind /sys/NAME`: the new Linker does not start over such a bind, and `sealab linker --check` names it.
 Install the Linker, the Runner and telemetry together: `sealab host install` does it with a profile, and the switch does it with the module of Nix.
+Where you turned `services.sealab.telemetry.enable` off for a telemetry unit of your own, stop that unit, remove its file, and turn the option on before the switch: with the option off, the root holds no `/telemetry`.
 By hand, build the images `localhost/sealab:dev` and `localhost/sealab-svc-telemetry:dev` again, copy the three files `units/sealab-*.container` to `~/.config/containers/systemd/`, and stop and remove the unit `sealab-svc-sealab.telemetry.write`.
 Then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-telemetry sealab-runner sealab-linker`.
 Where you have the timer `sealab-agy-login.timer`, stop it with `systemctl --user disable --now sealab-agy-login.timer`, remove its file and `sealab-agy-login.container`, and make the daemon of `docs/reference/inference.md`, "The renewal".

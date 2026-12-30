@@ -74,7 +74,7 @@ type Span struct {
 
 // CallsInput is the input of Calls.
 type CallsInput struct {
-	Service string `json:"service" jsonschema:"The name by which the callers hold the service, such as model, with no / before it. At the root of the host: the host's name of the service."`
+	Service string `json:"service" jsonschema:"The name by which the callers hold the service, such as model, with no / before it. At the root of the host: the root's name of the service."`
 	Path    string `json:"path,omitempty" jsonschema:"The path whose calls to give: the caller's own path as /, or a path below it. The answer holds the calls of the path and of every path below it. When absent: /."`
 }
 

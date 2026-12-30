@@ -856,8 +856,8 @@ Options:
 Give the body as KEY=VALUE pairs, or whole as '{...}', @FILE or -. On the host,
 --realm NAME calls in a realm that "sealab realm list" lists: the command finds
 what the name leads to in that realm at the moment of the call, and calls that
-as the caller. It refuses a name of the realm that leads to no service of the
-host: call it in a task of the realm. Call "/sys/realm", "/sys/task" and
+as the caller. It refuses a name of the realm that leads to no name of the
+caller's: call it in a task of the realm. Call "/sys/realm", "/sys/task" and
 "/sys/volume" without --realm.
 
 SERVICE is a name, or a path with "/" between its parts, which starts with "/".

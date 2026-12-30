@@ -387,7 +387,7 @@ systemd.services."user@1000" = {
 The service counts the tokens of a call to a server that the caller reaches by a bind, when the realm of that server holds `/telemetry/write` (`docs/reference/connect.md`, "Records").
 `services.sealab.telemetry.enable = false` leaves the service out, and `services.sealab.telemetry.image` names another build of its image.
 With the service left out, the root holds no `/telemetry`, so a realm that states `/telemetry/write` is refused: the unit ends with an error, and with the refusal of that bind.
-Where you placed `sealab-telemetry.container` by hand, remove the file before the switch: the module's unit has the same name.
+Where you placed a telemetry unit by hand, `sealab-telemetry.container` or `sealab-svc-sealab.telemetry.write.container` of an earlier version, stop the unit and remove its file before the switch: two units must not write one store.
 A realm sends telemetry of its own with the service `/telemetry/write` in its `bind`, and the variables of the harness in its `env` (`docs/reference/telemetry.md`).
 
 With `services.sealab.sealabImage = true;`, the Runner has the flag `--sealab-image localhost/sealab:dev`, so a task runs any image (`docs/reference/images.md`).

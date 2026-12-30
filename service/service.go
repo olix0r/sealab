@@ -1,9 +1,9 @@
 // Package service is for a program that serves a sealab service: endpoints
 // that a caller reaches by a name, over a unix socket. It is the service side
 // of docs/realm-contract.md: descriptions, calls with a JSON body, endpoints in
-// another format, and errors. It also serves the socket, for a service of the
-// host and for a task of a daemon, and it reads the key file of a service that
-// holds a secret.
+// another format, and errors. It also serves the socket, for a daemon or a task
+// that serves a name and for a program that is no task, and it reads the key
+// file of a service that holds a secret.
 //
 // A Service is a name and its endpoints. Typed makes an endpoint of a function,
 // and Stream makes one in another format. Handler serves services over HTTP,
