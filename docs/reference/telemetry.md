@@ -77,6 +77,9 @@ A Linker without the flag has no telemetry: the root holds no `/telemetry`, and 
 A Linker whose telemetry does not answer goes on: it drops its spans, and counts them in its log.
 The store is `%S/sealab/services/sealab.telemetry.write/telemetry.db`, by default below `~/.local/state`.
 The image has no directory for a temporary file: the service tells SQLite to keep in memory what a sort needs.
+`--max-bytes` and `--max-rows-bytes` bound the store on the disk, and no flag bounds the memory of the service.
+The unit sets `MemoryMax=2G`: above it the kernel ends the service, and systemd starts it again.
+Nobody measured what the service needs, and a host with more readers can need a larger value.
 A realm sends with `--bind /telemetry/write`, and a realm reads with `--bind /telemetry/read`.
 A bind of `/sealab.telemetry.write` or of `/sealab.telemetry.read` is read as a bind of its path, and one with no `/` first is refused.
 `sealab top` on the host needs no bind: the host's socket holds both names.

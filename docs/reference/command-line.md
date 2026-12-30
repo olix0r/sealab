@@ -80,6 +80,7 @@ Without one, a task starts in its realm's working directory, when the realm's ma
 `sealab host install` sets sealab up for the user who runs it, from files that are already on the host: the binary, `sealab-tether` beside it, and the image archives of its version.
 `sealab host install --help` describes the files that it owns and what it refuses.
 `--dry-run` makes the same checks, prints each step and changes nothing.
+Before the first change, it names each file `sealab-svc-*.container` of yours in the directory of Quadlet: a unit of the host serves no name, so the names that such a unit serves answer no more, and the command leaves the file as is.
 The same command of another version updates the install, or takes it back, and puts the old units back when the new version does not answer.
 `sealab host uninstall` stops and removes the units that `sealab host install` wrote, and prints what it leaves.
 `sealab host uninstall --help` says what it refuses.
@@ -135,6 +136,8 @@ It sends no `Content-Type` with any other body, or with a stream, such as a pipe
 It does not look at a stream before it sends it.
 Neither the body nor the answer has a limit, and the command holds neither, except that its look at a file holds one string, one number or one run of white space of the file at a time.
 An answer other than 200 is copied too, and the command exits with status 1.
+Its line on standard error names the status, with the code that the table of `docs/realm-contract.md`, "Errors", gives that status: `invalid_argument` for 400, `not_found` for 404, `already_exists` for 409, and `unavailable` for 503 and for 429.
+Any other status has `internal`.
 An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Errors") is not copied: the command prints it on standard error, whether the Linker or the service wrote it.
 
 ## Which build a binary is

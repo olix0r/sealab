@@ -346,12 +346,12 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	id, rec, set, who := RootRealm, l.rootRec, l.root.held, "the root"
 	var source *held
 	var served []string
+	var err error
 	if x != nil {
 		id, rec, set, source, who = x.id, x.rec, x.held, heldOf(x.parent), "the realm"
 		served = l.servedIn(x)
-	} else if l.rootHeld {
-		l.log.Error("a removal from the root cannot be recorded: the record of the root is held")
-		return nil, errNotRecorded
+	} else if rec, err = l.heldRoot(rec); err != nil {
+		return nil, err
 	}
 	// A record can hold a name of before apart from its path: see
 	// readServices.
@@ -391,9 +391,9 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	if len(lack) > 0 {
 		return nil, errMissing(who, lack)
 	}
-	// As with exact, an inward name with the empty target stays.
+	// As with exact, an inward name of a realm with the empty target stays.
 	for _, key := range t.binds {
-		if rec.Own[key] == "" {
+		if x != nil && rec.Own[key] == "" {
 			return nil, service.Errorf(service.InvalidArgument, "the inward name /%s has the empty target: a call with no realm keeps it, as exact does", key)
 		}
 	}
@@ -401,9 +401,18 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 
 	var w heldWords
 	var below map[*child]*held
+	var before map[string]string
 	if x == nil {
-		w = heldWords{without(old.images, t.images), without(old.networks, t.networks), without(old.devices, t.devices), without(old.tethers, t.tethers)}
+		// From the record, as planRoot does: a root whose record is held holds
+		// no tether, and a held realm can take one of the record.
+		before = rec.Tethers
+		w = heldWords{without(rec.Images, t.images), without(rec.Networks, t.networks), without(rec.Devices, t.devices), without(rec.Tethers, t.tethers)}
 		rec.Images, rec.Networks, rec.Devices, rec.Tethers = w.images, w.networks, w.devices, w.tethers
+		if l.rootHeld {
+			if err := stillHeld(rec); err != nil {
+				return nil, err
+			}
+		}
 	}
 	bound, err := realmHeldNames(id, rec, served, source)
 	if err != nil {
@@ -417,10 +426,10 @@ func (l *Linker) unbindOwn(caller *child, in unbindInput) (*unboundOutput, error
 	}
 	note := &unboundOutput{}
 	if x == nil {
-		if err := l.checkHoldersLocked(nil, nil, t, nil, nil, old.tethers, w.tethers); err != nil {
+		if err := l.checkHoldersLocked(nil, nil, t, nil, nil, before, w.tethers); err != nil {
 			return nil, err
 		}
-		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, old.tethers, w.tethers, nil, nil); err != nil {
+		if err := l.checkHeldRealmsLocked(nil, nil, t, nil, before, w.tethers, nil, nil); err != nil {
 			return nil, err
 		}
 		below = map[*child]*held{nil: {heldWords: w}}

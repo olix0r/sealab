@@ -248,7 +248,22 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		}
 		// The answer for a name that the realm holds is its own: its server
 		// lacks what the name leads to.
-		if r, rerr := c.here(); rerr == nil && !holdsPath(r.names(), svc) {
+		// So is the answer for a path below such a name, as below a peer: the
+		// server of the name refuses the rest. The names of the caller's realm
+		// are not what the path lacks, so the refusal lists none of them.
+		r, rerr := c.here()
+		if rerr == nil {
+			for _, name := range r.names() {
+				if meets(svc, name) && len(name) < len("/"+strings.TrimPrefix(svc, "/")) {
+					var e *apiError
+					if errors.As(err, &e) {
+						return nil, failf("not_found", "%s leads to the server of %s, which refuses it: %s", svc, name, e.Message)
+					}
+					return nil, err
+				}
+			}
+		}
+		if rerr == nil && !holdsPath(r.names(), svc) {
 			who := "the caller's realm holds"
 			if r.Realm == nil {
 				who = "the host holds"

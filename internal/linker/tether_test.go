@@ -424,7 +424,8 @@ func TestARecordWhoseTethersGiveNothingIsHeld(t *testing.T) {
 	wantTethers(t, rootCaller(l), "kept", "/a=out a|/a=/a")
 }
 
-// A record of the root with a bad tether is held, as with a bad word.
+// A record of the root with a bad tether is held, as with a bad word, and a
+// Bind that gives the tether a text that passes repairs it.
 func TestARecordOfTheRootWithABadTetherIsHeld(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
@@ -434,7 +435,9 @@ func TestARecordOfTheRootWithABadTetherIsHeld(t *testing.T) {
 	putRecord(t, l, rootRecordID, map[string]any{"tethers": map[string]string{"/a": "bad"}})
 	l = relink(t, fr, l, nil)
 	wantTethers(t, rootCaller(l), "")
-	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"tethers":{"/a":"out a"}}`), http.StatusInternalServerError, service.Internal)
+	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"tethers":{"/b":"out b"}}`), http.StatusBadRequest, service.InvalidArgument)
+	callOK(t, rootCaller(l), realmSvc+"/Bind", `{"tethers":{"/a":"out a"}}`)
+	wantTethers(t, rootCaller(l), "", "/a=out a")
 }
 
 // A realm whose removal has not landed follows no change, so a Bind above it can
@@ -467,4 +470,28 @@ func TestTethersThatDoNotResolveCountAsChanged(t *testing.T) {
 	if after := tethersOf(t, mustCall(t, root, "GET", "/", "").body); !slices.Equal(after, before) {
 		t.Errorf("the tethers of the root are %q, and were %q", after, before)
 	}
+}
+
+// An unbind that repairs a held root takes away no tether that a held realm
+// takes: the tethers before the change are those of the record, as for an
+// exact Bind, and not those of the held set, which is empty then.
+func TestAnUnbindOfAHeldRootKeepsATetherThatAHeldRealmTakes(t *testing.T) {
+	fr := newFakeRunner()
+	l, root := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
+	newTetherRealm(t, root, "top", `{"/a":"/a"}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, rootRecordID, map[string]any{"networks": map[string]string{"n": "host"}})
+	l = relink(t, fr, l, nil)
+	for _, body := range []string{`{"unbind":{"networks":["n"],"tethers":["/a"]}}`, `{"exact":true,"images":{"img":"localhost/img"}}`} {
+		wantSays(t, refused(t, rootCaller(l), body), "a held realm", "/a")
+	}
+	callOK(t, rootCaller(l), realmSvc+"/Bind", `{"unbind":{"networks":["n"]}}`)
+	wantTethers(t, rootCaller(l), "", "/a=out a")
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = relink(t, fr, l, nil)
+	callOK(t, rootCaller(l), realmSvc+"/Show", `{"realm":"top"}`)
 }

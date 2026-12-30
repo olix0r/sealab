@@ -333,3 +333,66 @@ func TestARunnerAtRestDoesNothingForWhatATaskPrints(t *testing.T) {
 		}
 	}
 }
+
+// servedSocket returns the path of a socket that a program serves until the
+// test ends.
+func servedSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "served")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "x.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	return socket
+}
+
+// A second Runner refuses before it asks the host for anything: the first one
+// serves the socket.
+func TestASecondRunnerRefusesToStart(t *testing.T) {
+	old := newUserManager
+	t.Cleanup(func() { newUserManager = old })
+	newUserManager = func(string) (userManager, error) { return lacking{}, nil }
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := servedSocket(t)
+	code, _, errb := run("runner", "--socket", socket, "--output", output, "--realms", t.TempDir(), "--sealab-tether", "/opt/tether", "--sealab-image", "localhost/sealab:dev")
+	if want := "another program serves the socket " + socket; code != 1 || !strings.Contains(errb, want) || strings.Contains(errb, "image") {
+		t.Errorf("exit %d, stderr %q, want %q and no word of the image", code, errb, want)
+	}
+	if conn, err := net.Dial("unix", socket); err != nil {
+		t.Errorf("the first Runner lost its socket: %v", err)
+	} else {
+		conn.Close()
+	}
+}
+
+// A second Linker refuses before it reads or writes a record: the first one
+// serves the socket.
+func TestASecondLinkerRefusesToStart(t *testing.T) {
+	socket := servedSocket(t)
+	state := filepath.Join(t.TempDir(), "state")
+	var stderr syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run([]string{"linker", "--socket", socket, "--realms", t.TempDir(), "--state", state, "--runner", "/absent/runner.sock"}, strings.NewReader(""), io.Discard, &stderr, noEnv)
+	}()
+	select {
+	case code := <-done:
+		if want := "another program serves the socket " + socket; code != 1 || !strings.Contains(stderr.String(), want) {
+			t.Errorf("exit %d, stderr %q, want %q", code, stderr.String(), want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Errorf("the second Linker runs: %s", stderr.String())
+	}
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the second Linker made its state directory: %v", err)
+	}
+}

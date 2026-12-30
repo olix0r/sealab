@@ -103,7 +103,7 @@ When the Linker closes a connection before its headers, `task wait` and `task ou
 After `unavailable`, as while the Linker rebuilds its realms, `task wait` asks again until the task has ended or the time of `--for` has passed.
 A plain `task output` asks again for about ten seconds after `unavailable`, and it ends with an error when a stream breaks after its first byte.
 The reason of an end is `self` when the task ended by itself, also when the kernel killed it at the memory limit, and `stopped` when a stop ended it.
-It is `tether` when the `sealab-tether` of a task was killed or failed, or the network of the task ended while it ran: the task is then `failed` with no exit status (`docs/reference/host.md`, "A task").
+It is `tether` when the `sealab-tether` of a task was killed or failed, when it never ran, or when the network of the task ended while it ran: the task is then `failed` with no exit status (`docs/reference/host.md`, "A task").
 In text, `task show` prints `by itself` for `self`.
 It is decided once, and every later answer gives the same, until the Runner loses the task: then the task is `stopped`, for the reason `lost` (see "A reboot").
 
@@ -154,19 +154,21 @@ When the ends do not land in time, it prints `task REF stopping`: the stop goes 
 When the task has ended and a task below it still runs, `task remove` records the removal and can fail with `unavailable`, and the removal goes on.
 
 `task run` runs a tool: it starts a task in one call, copies each stream of the task to its own stream as the task writes it, and exits with the task's exit status, so `sealab task run ... && next` runs `next` after a clean exit.
+After the status, it asks `Wait` for at most 10 seconds, so that the Linker holds the end when the command returns: a `realm bind` or a `realm remove` right after it finds no task that runs.
 With `-i`, or `--stdin`, it sends its standard input to the task, and gives no terminal.
 Without `-i`, it reads nothing from its standard input, and the task finds its input at its end at once.
 So a pasted block, a script in a pipe and a `while read` loop keep their next lines.
 When the standard input is then a file with bytes that nothing has read, `task run` says on standard error that it did not send them, and goes on.
 For a pipe it says nothing, because an intended pipe looks the same as the script that a shell reads.
 `-i` with `--detach` is a usage error: a detached task gets no input.
-The Runner keeps the output as for any task, within its limit, 1 MiB by default, and the command gives every byte, so a cut of the kept result changes no status.
+The Runner keeps the output as for any task, within its limit, 1 MiB by default, and the command gives every byte, so a result that the limit cuts changes no status.
+When a write of the kept result fails, as on a full disk, the command still gives every byte, and then fails with `internal` and the status 1, and not with the task's status.
 In text mode, standard error holds what the task wrote on its standard error, and, for a task that did not end as `exited`, the line of the end, as `task wait` prints it, which names the task's id.
 For a text result, `x=$(sealab task run ...)` captures that text with trailing newlines removed.
 Without `--detach`, `--json` is a usage error: the task's standard output is the answer.
 The task stays after the command, as any task does, and `task output` reads what the Runner kept.
-`task run` can return before the system holds the end of the task: `task show` can then still say `running`, and `task remove` can refuse the task.
-A script that reads the end or removes the task runs `sealab task wait` of it first.
+When that `Wait` fails or gives no end in its 10 seconds, or when the call ends with an error in place of a status, `task run` returns before the Linker holds the end: `task show` can then still say `running`, and `task remove` can refuse the task.
+A script then runs `sealab task wait` of the task first.
 An interrupt and a closed standard output end the call, and the task ends with its call.
 The bytes of its connection pass no Linker, and a restart of the Linker ends neither the connection nor the task (`host.md`, "An attached task").
 The same holds through a bridge, whose own end or restart ends the connection, and the task gets SIGTERM.
@@ -381,6 +383,10 @@ A daemon persists with its realm, and a task does not.
   A record that does not parse, a record whose realm above has no record, a realm whose names no longer pass the checks of `New`, a realm that the Runner says cannot exist, and a realm or a task whose record and the Runner differ on its parent are each held, with everything below it by the records.
   The Linker serves none of them, stops and removes nothing of them, keeps their records and logs `held` with the reason; the next start holds them again, and the operator decides.
   A realm or a task that the Runner holds and no record names is removed at a start that holds no record.
+  A start that finds no record at all, of a realm or of the root, removes none of them, because its state directory can be another one than that of the Linker before, as after a change of `--state`.
+  It logs "the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them", with the directory and the paths of ids of the first ten that it found, and the Linker serves the root.
+  Stop the Linker, put the records back or name their directory with `--state`, and start it.
+  A start that finds one record removes what no record names, and a `realm bind` of the root writes the record of the root: so an operator who means the removal binds a word of the root and restarts the Linker.
   A start that holds a record removes nothing that no record names, and logs "a record is held, so the start removes nothing that no record names": the records between a held realm and a realm above it may be gone, and then the Runner's removal of the realm above would take the volumes that the held realm owns.
   That line names in `strays` each realm and each task that the start would have removed, by its path of ids, the top-most first and at most 10, and counts the others in `rest`; it names no volume.
   No new realm or task gets the id of a realm that a record names above it and that has no record.
@@ -391,13 +397,17 @@ A daemon persists with its realm, and a task does not.
   The Linker cannot read what a record that does not parse takes, so it refuses no removal for that realm: before you remove a volume or a word, look in the journal for `held` with the reason `its record does not parse`.
   A held realm whose record holds the intent to remove keeps nothing either: the operator asked for its removal.
   To retire a held realm, daemon or task, the operator stops the Linker, removes its record and that of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
-  A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.
+  A start that then holds nothing, and finds a record of another realm or of the root, removes in the Runner each realm that no record names, and the volumes that those realms own.
   A held realm whose slice is gone, as after a reboot, leaves each volume that it owns, `sealab-rvol-ID-NAME` with each `.` of NAME written as `-`, which the operator removes with `podman volume rm`.
 - **The record of a task with tethers** holds in `tethers` each path that the task started with, with its text, and `Show` of `/sys/task` gives it.
 - **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds"), its words of images, networks and devices, and its tethers (see `docs/reference/realms.md`, "The words of the root" and "A realm's tethers").
-  One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no tether, and a `realm bind` of the root answers `internal`.
+  One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no tether.
   Each realm that takes a word or a tether of the root is held then, with what is below it, and every other realm restores.
-  To retire it, the operator stops the Linker, removes the file or writes it right, and starts the Linker.
+  A `realm bind` or a `realm unbind` of the root starts from a held record that parses, and repairs it when no entry that fails a check is left: give a word or a tether a source that passes the checks with `realm bind`, or take away an entry that no realm takes with `realm unbind --network WORD`, or with `realm bind --exact` and what the root is to hold.
+  `realm unbind` refuses a key that is malformed, such as a word with an upper-case letter: only `realm bind --exact` takes such an entry away.
+  The root then holds its names, its words and its tethers again, with no restart.
+  A change that leaves such an entry is refused, and the record stays.
+  A record that does not parse takes no change, and a `realm bind` of the root answers `internal`: the operator stops the Linker, removes the file or writes it right, and starts the Linker.
   A realm that takes a word or a tether of the root restores only from a start at which the root holds it.
 - **An error of I/O at a start,** as of a record that cannot be read or of a realm directory that cannot be made again, fails the start and removes nothing, and systemd starts the Linker again.
 - **A sync of the state directory that fails** after the write of a record fails no call: the Linker logs "a record is written and the state directory did not sync; a crash of the host can bring back the record before it", with the realm's id, and goes on, and the removal of a record logs "a realm record cannot be removed".

@@ -531,7 +531,7 @@ func TestAServingTaskWhoseRecordCannotBeWrittenLeavesNoName(t *testing.T) {
 }
 
 // A Stop that cannot record the end of a serving task changes no record of the
-// realm, and the task serves on.
+// realm, and the task serves until the Runner says that it ended.
 func TestAStopThatFailsChangesNoRecordOfTheRealm(t *testing.T) {
 	f := newServeFixture(t)
 	var on atomic.Bool

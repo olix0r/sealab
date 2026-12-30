@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -439,11 +440,11 @@ func (r *refusing) fault(op, id string) error {
 func (r *refusing) config(c *Config) { c.storeFault = r.fault }
 
 // A removal that cannot write its intent is not begun, and its record stays:
-// the Remove fails with internal, the realm stays with its task, and the
-// Runner is not asked to stop it. So does a Stop of a task whose end cannot be
-// written. A removal must not remove the record in place of the intent: a
-// realm with no record holds what is below it at the next start, and no
-// intent is left to remove it from.
+// the Remove fails with internal, and the realm stays with its task, which the
+// Linker serves until the Runner says that it ended. So does a Stop of a task
+// whose end cannot be written. A Remove after the store writes again removes
+// the realm. TestAStopThatCannotBeRecordedStopsInTheRunner holds what the
+// Runner is asked.
 func TestARemovalOrAStopThatCannotBeRecordedFails(t *testing.T) {
 	fr := newFakeRunner()
 	store := &refusing{ops: []string{"write"}}
@@ -454,9 +455,6 @@ func TestARemovalOrAStopThatCannotBeRecordedFails(t *testing.T) {
 	store.on.Store(true)
 	wantCodeOf(t, removeOf(t, root, "n"), http.StatusInternalServerError, service.Internal)
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/Stop", `{"task":"`+tk+`"}`), http.StatusInternalServerError, service.Internal)
-	if got := fr.stopped(); len(got) != 0 {
-		t.Fatalf("the Runner was asked to stop %v", got)
-	}
 	if rec := readRecordMap(t, l, n); rec["closing"] != nil {
 		t.Fatalf("the record of %s is %v", n, rec)
 	}
@@ -642,4 +640,190 @@ func TestAStopThatHasNotLandedStopsTryingWhenItsTaskIsHeld(t *testing.T) {
 	if after := stopsOf(); after > before+1 {
 		t.Fatalf("the Runner received %d Stops of the held task %s after the hold", after-before, id)
 	}
+}
+
+// A removal that the Linker begins itself and whose intent cannot be written
+// removes the record, and the record of each child below with it. A Linker
+// that starts before the Runner's removal landed then holds no record of a
+// child whose parent has none: it stops what the Runner still lists, and holds
+// nothing.
+func TestAClosingThatCannotBeRecordedLeavesNoRecordBelow(t *testing.T) {
+	fr := newFakeRunner()
+	store := &refusing{ops: []string{"write"}}
+	l, _ := newTestLinker(t, fr, store.config)
+	root := rootCaller(l)
+	n := newNamed(t, root, `{"name":"n"}`)
+	tk := spawnIn(t, root, `{"realm":"n","image":"img"}`)
+	// The Runner's removal does not land while this Linker runs.
+	fr.mu.Lock()
+	fr.stopErr = service.Errorf(service.Unavailable, "the Runner is away")
+	fr.mu.Unlock()
+	l.mu.Lock()
+	c := l.realms[n]
+	l.mu.Unlock()
+	store.on.Store(true)
+	l.closeLater(c, "the test removes it")
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{n, tk} {
+		if _, err := os.Stat(recordFile(l, id)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the record of %s stays: %v", id, err)
+		}
+	}
+	fr.mu.Lock()
+	fr.stopErr = nil
+	fr.mu.Unlock()
+	var log lockedBuffer
+	relink(t, fr, l, logTo(&log))
+	if held := logLines(t, &log, "held: the Linker serves it and what is below it no more, and stops and removes nothing of them; their records stay"); len(held) != 0 {
+		t.Errorf("the next Linker holds %v", held)
+	}
+	waitFor(t, func() bool { return slices.Contains(fr.stopped(), n) })
+}
+
+// A state directory with no record, of a realm or of the root, is no order to
+// remove what the Runner holds: the directory can be another one than that of
+// the Linker before. The start removes nothing and names what it found, also
+// when the Runner answers only later.
+func TestAStartWithNoRecordRemovesNothingThatTheRunnerHolds(t *testing.T) {
+	const msg = "the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them"
+	for name, down := range map[string]bool{"the Runner answers": false, "the Runner answers later": true} {
+		fr := newFakeRunner()
+		if down {
+			fr.listErr = errDown
+		}
+		fr.set("x0000000", runAnswer{run: runner.Task{ID: "x0000000", State: runner.StateOpen}})
+		fr.set("y0000000", runAnswer{run: runner.Task{ID: "y0000000", Parent: "x0000000", State: "running"}})
+		state := filepath.Join(shortDir(t), "state")
+		if err := os.Mkdir(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// With a file in it, newLinkerAt writes no record of the root.
+		if err := os.WriteFile(filepath.Join(state, "note"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var log lockedBuffer
+		l, err := newLinkerAt(t, fr, shortDir(t), state, func(c *Config) {
+			quickRetries(c)
+			logTo(&log)(c)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if down {
+			waitFor(t, func() bool {
+				fr.mu.Lock()
+				defer fr.mu.Unlock()
+				return fr.lists >= 2
+			})
+			fr.mu.Lock()
+			fr.listErr = nil
+			fr.mu.Unlock()
+		}
+		waitFor(t, func() bool { return len(logLines(t, &log, msg)) == 1 })
+		l.cascade.Wait()
+		if lines := logLines(t, &log, msg); !reflect.DeepEqual(lines[0]["found"], []any{"/x0000000", "/x0000000/y0000000"}) {
+			t.Errorf("%s: the line names %v", name, lines[0]["found"])
+		}
+		for _, call := range fr.callLog() {
+			if strings.HasPrefix(call, "Stop ") || strings.HasPrefix(call, "Remove ") {
+				t.Errorf("%s: the Runner was asked: %s", name, call)
+			}
+		}
+	}
+}
+
+// A Stop of a task and a Remove of a realm whose record cannot be written, as
+// on a full disk, stop the tasks in the Runner all the same, and say that the
+// record failed. They change no record and nothing that the Linker holds: each
+// task ends as one that ended by itself, when the Runner says so. The realm
+// stays, with the volumes that it owns.
+func TestAStopThatCannotBeRecordedStopsInTheRunner(t *testing.T) {
+	fr := newFakeRunner()
+	store := &refusing{ops: []string{"write", "remove"}}
+	l, _ := newTestLinker(t, fr, store.config)
+	root := rootCaller(l)
+	n := newNamed(t, root, `{"name":"n"}`)
+	tk := spawnIn(t, root, `{"realm":"n","image":"img"}`)
+	other := spawnIn(t, root, `{"realm":"n","image":"img"}`)
+	before := readRecordMap(t, l, n)
+	store.on.Store(true)
+
+	a := mustCall(t, root, "POST", taskSvc+"/Stop", `{"task":"`+tk+`"}`)
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "task "+tk+" is stopped", "cannot record")
+	if got := fr.stopped(); !slices.Equal(got, []string{tk}) {
+		t.Fatalf("after the Stop, the Runner was asked to stop %v, want %v", got, []string{tk})
+	}
+	a = removeOf(t, root, "n")
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "each task of realm n is stopped", "the realm is not removed", "cannot record")
+	if got := fr.stopped(); !slices.Equal(got, []string{tk, n}) {
+		t.Fatalf("after the Remove, the Runner was asked to stop %v, want %v", got, []string{tk, n})
+	}
+	for _, call := range fr.callLog() {
+		if strings.HasPrefix(call, "Remove ") {
+			t.Errorf("the Runner was asked: %s", call)
+		}
+	}
+	if rec := readRecordMap(t, l, n); !jsonEqual(rec, before) {
+		t.Errorf("the record of %s went from %v to %v", n, before, rec)
+	}
+	// The ends come from the Runner, as each end does.
+	if err := l.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, id := range []string{tk, other} {
+		if c := l.realms[id]; c == nil || !c.ended {
+			t.Errorf("the task %s has not ended in the Linker", id)
+		}
+	}
+	if l.realms[n] == nil {
+		t.Errorf("the realm %s is gone", n)
+	}
+}
+
+// A Stop of a task and a Remove of a realm that cannot write, and whose stop
+// has not landed, say so: the tasks run still.
+func TestAStopThatCannotBeRecordedAndHasNotLandedSaysSo(t *testing.T) {
+	fr := newFakeRunner()
+	store := &refusing{ops: []string{"write", "remove"}}
+	l, _ := newTestLinker(t, fr, store.config)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"n"}`)
+	tk := spawnIn(t, root, `{"realm":"n","image":"img"}`)
+	store.on.Store(true)
+	setNotDone(fr, true)
+
+	a := mustCall(t, root, "POST", taskSvc+"/Stop", `{"task":"`+tk+`"}`)
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "task "+tk+" is being stopped, and the stop has not landed", "cannot record")
+	a = removeOf(t, root, "n")
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "each task of realm n is being stopped, and the stop has not landed", "cannot record")
+}
+
+// A task that the Runner no longer holds ends, lost, and is stopped in the
+// Runner, also when the record of its end cannot be written.
+func TestALostTaskWhoseEndCannotBeRecordedEnds(t *testing.T) {
+	fr := newFakeRunner()
+	store := &refusing{ops: []string{"write"}}
+	l, _ := newTestLinker(t, fr, store.config)
+	newNamed(t, rootCaller(l), `{"name":"n"}`)
+	tk := spawnIn(t, rootCaller(l), `{"realm":"n","image":"img"}`)
+	store.on.Store(true)
+	fr.forget(tk)
+	if err := l.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.mu.Lock()
+	ended := l.realms[tk] != nil && l.realms[tk].ended
+	l.mu.Unlock()
+	if !ended {
+		t.Errorf("the task %s has not ended in the Linker", tk)
+	}
+	waitFor(t, func() bool { return slices.Contains(fr.stopped(), tk) })
 }

@@ -102,6 +102,9 @@ func TestTheCheckPassesWhereTheLinkerStarts(t *testing.T) {
 		},
 		"a record that does not parse":      func(t *testing.T, h checkHost) { h.write(t, "abcdefgh.json", `{`) },
 		"a root record that does not parse": func(t *testing.T, h checkHost) { h.write(t, "root-realm.json", `{`) },
+		"a root record that fails a check": func(t *testing.T, h checkHost) {
+			h.write(t, "root-realm.json", `{"id":"root-realm","own":{"lib":""},"networks":{"n":"host"}}`)
+		},
 	} {
 		h := newCheckHost(t)
 		make(t, h)

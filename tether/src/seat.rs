@@ -715,6 +715,11 @@ fn hold(
                     let late = "the facts of the network did not end within 5 seconds";
                     Some((bound, late))
                 } else if !streams.full() {
+                    // Before the status: a client must not read a status of
+                    // the task for a result that the file does not hold.
+                    if let Some(cut) = streams.cut() {
+                        return Err(cut.to_string());
+                    }
                     // The client gets the status after both streams.
                     let told = status_frame(status, streams.stop);
                     let caller = streams.caller.as_mut();

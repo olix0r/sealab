@@ -71,7 +71,8 @@ This note holds the points of the design that are not settled, each as a questio
 - **A standard collector as the next receiver.** Nobody ran one.
 - **The bodies of model calls.** The inference service could keep them, the same for every harness.
   One place would then hold every prompt of every realm.
-- **A memory limit of the service's unit.** The unit has none.
+- **The memory limit of the service's unit.** The unit sets `MemoryMax=2G`, and nobody measured what the service needs.
+  No flag of the service bounds its memory.
 - **Names that are not settled:** `open`, `sealab.parent_span_id`, `rows_after` and `--max-rows-bytes`.
 
 ## Volumes

@@ -94,7 +94,7 @@ type Event struct {
 	Label    *string `json:"label,omitempty" jsonschema:"The label that the starter gave the task, a name for people. It is absent when the starter gave none."`
 	State    string  `json:"state" jsonschema:"One of five values. running: the container runs. exited: the container ended with status 0. failed: the container ended with another status, was killed, could not start, or lost the sealab-tether that carried it. stopped: a Stop or a Remove ended the task. removed: the task is gone, with what it printed: Remove cleared it."`
 	ExitCode *int    `json:"exit_code,omitempty" jsonschema:"The exit status of the task's end: 0 for exited, and the container's own status for failed or stopped, such as 137 when it was killed with SIGKILL, as at a stop or at the memory limit. It is absent for running and removed; when a signal ended the task's own process, so that it has no status; and for a task that a stop ended before its container ran."`
-	Reason   string  `json:"reason,omitempty" jsonschema:"Why the task ended, in an event of an end, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, of the task itself or of a task above it, while it was starting or running; the state is then stopped. tether: the sealab-tether that carried the task was killed or failed, or the network of a task that started detached ended while the task ran; the state is then failed, with no exit status. It is absent for running and removed."`
+	Reason   string  `json:"reason,omitempty" jsonschema:"Why the task ended, in an event of an end, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, of the task itself or of a task above it, while it was starting or running; the state is then stopped. tether: the sealab-tether that carried the task was killed or failed, or never ran, or the network of a task that started detached ended while the task ran; the state is then failed, with no exit status. It is absent for running and removed."`
 }
 
 // WaitInput is the body of Wait.
@@ -207,6 +207,9 @@ type events struct {
 	// mu, when it decides an end.
 	keepCode func(id string, code *int) error
 	codeOf   func(id string) *int
+	// neverRan reports whether the task of an id, whose unit is gone, never
+	// ran, from its files. The log calls it under mu, when it decides an end.
+	neverRan func(id string) bool
 	// names are the Runner's names, by which the log reads a unit's name.
 	names names
 	// ready is false until the first reconcile of a Runner that watches.
@@ -256,7 +259,7 @@ func (r *Runner) ev() *events {
 		r.evs = newEvents(r.logSize, r.Watcher == nil)
 		r.evs.names = r.names
 		o := r.outputs()
-		r.evs.reasonOf, r.evs.keepCode, r.evs.codeOf = o.reason, o.keepCode, o.keptCode
+		r.evs.reasonOf, r.evs.keepCode, r.evs.codeOf, r.evs.neverRan = o.reason, o.keepCode, o.keptCode, o.neverRan
 	})
 	return r.evs
 }
@@ -369,9 +372,10 @@ func (e *events) reasonLocked(p service.RealmPath, killed bool) string {
 // clean end goes into the file of the mark when the end is decided, so that a
 // Runner that starts later gives it too.
 //
-// A task with the reason tether is failed, with no status. Any other task that
-// ended clean by itself is exited, with status 0: systemd unloads only a unit
-// that it counts as clean, and the unit's main process, conmon or
+// A task with the reason tether is failed, with no status, and so is a task
+// whose unit is gone and that never ran (see outputs.neverRan). Any other task
+// that ended clean by itself is exited, with status 0: systemd unloads only a
+// unit that it counts as clean, and the unit's main process, conmon or
 // sealab-tether, gets no signal that it counts as clean but at a stop or from
 // outside.
 func (e *events) endLocked(p service.RealmPath, observed string, code *int) (string, *int, string) {
@@ -382,6 +386,12 @@ func (e *events) endLocked(p service.RealmPath, observed string, code *int) (str
 	// The main process did not exit: a signal ended it, which systemd counts
 	// as clean for some signals, or it never ran.
 	killed := observed == StateFailed && code == nil || t != nil && t.execCode != 0 && t.execCode != cldExited
+	// A unit that is gone ended clean only when its monitor ran. Do not read
+	// each slice with no unit as a clean end: a Runner that ends between the
+	// slice and the unit of a Start leaves one.
+	if observed == StateExited && e.neverRan != nil && e.neverRan(p.Last()) {
+		killed = true
+	}
 	reason := e.reasonLocked(p, killed)
 	state := observed
 	if reason == ReasonTether {

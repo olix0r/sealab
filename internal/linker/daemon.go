@@ -87,6 +87,9 @@ type daemonRun struct {
 	// retry says that the last start of a daemon with a schedule failed: its
 	// time is not served, and the next start comes at nextAt.
 	retry bool
+	// unrecorded says that the write of the stop that rec.Stopped holds
+	// failed: the next stop of the daemon writes it again.
+	unrecorded bool
 	// sched is the daemon's schedule, or nil for a daemon with none. A
 	// daemon with a schedule has no delay and no nextAt: its next start is
 	// the first time of sched after the record's CronSince.
@@ -766,6 +769,10 @@ func (l *Linker) showDaemon(ctx context.Context, caller *child, in daemonShowInp
 
 // stopDaemon records the stop of the daemon, and then ends its task. The stop
 // is final until startDaemon.
+//
+// A stop that cannot be recorded, as on a full disk, holds while this Linker
+// runs, and its task is stopped as stopChild stops it then. The answer says
+// so: the next Linker reads a record of a daemon that runs, and starts it.
 func (l *Linker) stopDaemon(ctx context.Context, caller *child, in daemonInput) (daemonStopOutput, error) {
 	d, err := l.daemonNamed(caller, in.Daemon, in.Realm, true)
 	if err != nil {
@@ -776,22 +783,29 @@ func (l *Linker) stopDaemon(ctx context.Context, caller *child, in daemonInput) 
 		l.mu.Unlock()
 		return daemonStopOutput{}, noDaemon(in.Daemon)
 	}
-	if !d.rec.Stopped {
+	if !d.rec.Stopped || d.run.unrecorded {
 		rec := d.rec
 		rec.Stopped = true
-		if err := l.writeRecord(rec); err != nil {
-			l.mu.Unlock()
-			l.log.Error("a daemon stop cannot be recorded", slog.String("realm", d.id), slog.Any("error", err))
-			return daemonStopOutput{}, errNotRecorded
+		err := l.writeRecord(rec)
+		if err != nil {
+			l.log.Error("a daemon stop cannot be recorded; the daemon is stopped while this Linker runs", slog.String("realm", d.id), slog.Any("error", err))
 		}
-		d.rec.Stopped = true
+		d.rec.Stopped, d.run.unrecorded = true, err != nil
 	}
+	recorded := !d.run.unrecorded
 	l.mu.Unlock()
 	// A start that began before the record is whole when this returns, and
 	// none begins after it.
 	d.run.startMu.Lock()
 	d.run.startMu.Unlock()
 	done, err := l.stopDaemonTasks(ctx, d, func(c *child) service.RealmPath { return scopeOf(caller, c) }, "stopped with daemon "+d.part+" by "+caller.name())
+	if !recorded || errors.Is(err, errNotRecorded) {
+		then := "a Linker that starts before a stop is recorded starts it again"
+		if recorded {
+			then = "its task ends for the Linker when the Runner says so"
+		}
+		return daemonStopOutput{}, unrecorded(done, "daemon "+in.Daemon, then)
+	}
 	if err != nil {
 		return daemonStopOutput{}, err
 	}
@@ -801,7 +815,8 @@ func (l *Linker) stopDaemon(ctx context.Context, caller *child, in daemonInput) 
 // stopDaemonTasks stops each task of d that the Linker serves or whose stop has
 // not landed, in the scope that scope gives, and reports whether every stop
 // landed. A task that is starting or whose removal has not landed is not
-// stopped here, and the answer is false.
+// stopped here, and the answer is false. The error is errNotRecorded when a stop
+// could not be recorded, and the Runner was asked for each: see stopChild.
 func (l *Linker) stopDaemonTasks(ctx context.Context, d *child, scope func(*child) service.RealmPath, reason string) (bool, error) {
 	l.mu.Lock()
 	live := l.liveTasksLocked(d)
@@ -813,14 +828,19 @@ func (l *Linker) stopDaemonTasks(ctx context.Context, d *child, scope func(*chil
 	}
 	l.mu.Unlock()
 	done := len(held) == len(live)
+	var unrecorded error
 	for _, c := range held {
 		ok, err := l.stopChild(ctx, c, scope(c), reason)
+		if errors.Is(err, errNotRecorded) {
+			// The Runner was asked, and the next task is asked too.
+			unrecorded, err = err, nil
+		}
 		if err != nil {
 			return false, err
 		}
 		done = done && ok
 	}
-	return done, nil
+	return done, unrecorded
 }
 
 // startDaemon ends the stop of the daemon. A daemon with no schedule, or a call

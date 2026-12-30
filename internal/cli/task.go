@@ -492,6 +492,7 @@ func (c *client) frames(id string, next func() (byte, []byte, error)) error {
 			if t.State != "exited" {
 				fmt.Fprintln(c.stderr, t.line())
 			}
+			c.settle(id)
 			return exitOf(&t)
 		case service.FrameError:
 			if e := errorOf(payload); e != nil {
@@ -500,6 +501,24 @@ func (c *client) frames(id string, next func() (byte, []byte, error)) error {
 			return failf("internal", "the error frame of task %s does not decode", id)
 		}
 	}
+}
+
+// settleFor bounds the wait of settle.
+const settleFor = 10
+
+// settle waits until the Linker holds the end of the task id, whose status the
+// command has. The status comes from the task's tether, ahead of the Runner's
+// event of the end, and until the Linker holds the end the task runs for every
+// other call: a change of the realm is refused, and Show gives "running". Wait
+// answers an end only when the Linker holds it. The result of the command is
+// the status that it has, so settle gives no error: after settleFor seconds,
+// or a call that fails, the command returns as it is.
+func (c *client) settle(id string) {
+	if c.ctx.Err() != nil {
+		return
+	}
+	var t taskOut
+	c.callFor(settleFor*time.Second+holdMargin, taskService, "Wait", map[string]any{"task": id, "timeout_seconds": settleFor}, &t)
 }
 
 // runNeedsRealm is the refusal of "task run" on the host with no --realm.

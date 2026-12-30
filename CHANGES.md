@@ -10,6 +10,39 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the Linker and the Runner keep their socket, their state and their power to stop
+
+### New
+
+A second Linker or Runner refuses to start while the first serves its socket, before it changes anything, and says that another program serves the socket; a socket that no program serves is replaced as before.
+Fixed: while an entry that fails a check holds the record of the root, `sealab realm bind` of the root takes a change that gives a word or a tether a source that passes, and `sealab realm unbind` and `sealab realm bind --exact` take away such an entry that no realm takes; the root then holds its names, words and tethers again; before, each change of the root answered `internal`.
+A change that leaves the entry is refused, and a record of the root that does not parse takes no change, as before; `sealab realm unbind` refuses an entry whose key is malformed, and `sealab realm bind --exact` takes it away.
+Fixed: `sealab task stop`, `sealab realm remove` and `sealab daemon stop` stop the tasks also when the Linker cannot write the record, as on a full disk: the Runner stops them, and the command answers `internal` with a message that says that the tasks are stopped, or that the stop has not landed, and that the Linker cannot record it; before, the command did nothing.
+The realm of such a `realm remove` stays, with its volumes: a daemon in that realm or below it is not stopped, and starts a task again when the Linker can write; the daemon of such a `daemon stop` starts no task until the Linker restarts.
+Fixed: a task that the Runner no longer holds ends as `lost`, and is stopped, also when its end cannot be recorded.
+Fixed: when the Linker itself removes a realm or a task and cannot record that, it removes the records below it too; before, a Linker that restarted then held those records, with their tasks running.
+Fixed: a task whose start ended between its slice and its unit, as when the Runner ends there, is `failed` with the reason `tether` and no exit status; before, it read as `exited` with status 0.
+Fixed: when a write of a task's result fails, as on a full disk, `sealab-tether` fails at the task's end, and the task is `failed` with the reason `tether`; before, the task kept its own state and status, such as `exited` with status 0, over a result that was cut.
+Fixed: a task that a stop ended is `stopped` also when the Runner cannot write the mark of the stop, as on a full disk, until the Runner restarts; before, it read as ended by itself.
+A Linker that finds no record at all, of a realm or of the root, removes nothing that the Runner holds, and logs "the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them" with their paths of ids; before, it removed each of them, with the volumes that the realms own.
+Fixed: when `sealab task run` returns with the status of its task, the Linker holds the end, so a `sealab realm bind` right after it is not refused for a task that runs; the command asks `Wait` of the task service after the status, for at most 10 seconds, and a `Wait` that answers an end says that the Linker holds it.
+Fixed: `sealab service call` of an endpoint without schemas gives an answer of 400, 404, 409, 429 or 503 that is not in sealab's shape the code `invalid_argument`, `not_found`, `already_exists` or `unavailable` in its line on standard error; before, each such answer read as `internal`, as the 400 of a model server for an empty text did.
+Fixed: `sealab service call` of a path below a name that a server holds, as below a peer, says that the path leads to the server of that name, which refuses it, when that server answers `not_found`; before, it said that the host holds no such service, and listed each name of the caller's realm.
+`sealab host install`, and its `--dry-run`, names each file `sealab-svc-*.container` of yours in the directory of Quadlet before it changes anything, says that the names that such units serve answer no more, and names the entry "the Linker owns the realm `sys`" of this file for the steps; it changes none of those files.
+The unit of telemetry sets `MemoryMax=2G`: the flags of the service bound its store on the disk and not its memory, so above that bound the kernel ends the service, and systemd starts it again.
+
+### Do
+
+Update with `sealab host install`, or the switch of the module of Nix.
+Where you copied `units/sealab-telemetry.container` by hand, copy it again for the bound of memory, or write your own `MemoryMax=`.
+After the repair of a held record of the root, restart the Linker: a realm that takes a word or a tether of the root restores only at a start.
+After a `realm remove` or a `daemon stop` that says that the Linker cannot record it, free the disk and run the command again.
+Where the journal of the Linker has the line "the state directory holds no record", stop the Linker, put the records back or name their directory with `--state`, and start it (`docs/reference/tasks.md`, "A reboot").
+
+### Going back
+
+Install the version before this one.
+
 ## 2026-12-30: a client finds a system service by its path alone
 
 ### New

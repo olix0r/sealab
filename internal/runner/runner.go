@@ -361,7 +361,7 @@ type Task struct {
 	Label         *string `json:"label,omitempty" jsonschema:"The label that the starter gave the task or the realm, a name for people. It is absent when the starter gave none. The Runner decides nothing by it."`
 	State         string  `json:"state" jsonschema:"One of six states. starting: the task's container is being made; a task is starting from the moment that Start accepts it. running: the container exists. exited: the container ended with status 0. failed: the container ended with another status, could not start, or lost the sealab-tether that carried it. stopped: a Stop or a Remove ended the task, of the task itself or of a task above it, while it was starting or running. A task that has ended stays, with what it printed, until Remove clears it. open: a realm with no task, which Make made: it has no container and no end of its own, the tasks whose parent it is run in it, and it stays until Remove clears it."`
 	ExitCode      *int    `json:"exit_code,omitempty" jsonschema:"The exit status of a task that has ended: 0 for exited; the container's own status for failed, such as 137 when the kernel killed the container's main process at the memory limit; and for stopped the status with which the container ended: a stop sends SIGTERM, and SIGKILL after the grace of the stop, so it is 143 or another status of the task's own when the task ended on SIGTERM, and 137 when SIGKILL ended it. It is absent while the task is starting or running, for a realm with no task, when a signal ended the task with no status, as for the reason tether, and for a task that a stop ended before its container ran."`
-	Reason        string  `json:"reason,omitempty" jsonschema:"Why a task that has ended ended, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, and the state is stopped. tether: the sealab-tether that carried the task was killed or failed, or the network of a task ended while the task ran, so the state is failed and the task has no exit status. The first of the event of the end and an answer of Get or List decides the state and the reason of the end, and neither changes after. It is absent while the task is starting or running."`
+	Reason        string  `json:"reason,omitempty" jsonschema:"Why a task that has ended ended, one of three values. self: the task ended by itself: its command exited, or it crashed, or the kernel killed it, also at the memory limit. stopped: a Stop or a Remove ended it, and the state is stopped. tether: the sealab-tether that carried the task was killed or failed, or never ran, or the network of a task ended while the task ran, so the state is failed and the task has no exit status. The first of the event of the end and an answer of Get or List decides the state and the reason of the end, and neither changes after. It is absent while the task is starting or running."`
 	OutputKept    int64   `json:"output_kept" jsonschema:"The number of bytes of the task's standard output that the Runner keeps: the first bytes that the task printed on standard output, up to the Runner's limit. It is the count that the Runner keeps, and not the size of one answer of Output. For a task that still runs, the count of now."`
 	OutputDropped int64   `json:"output_dropped" jsonschema:"The number of bytes that the task printed on standard output after the kept bytes, which the Runner dropped. Above 0, the end of the output is missing, and the result is cut. The kept and the dropped bytes together are every byte that the task printed on standard output."`
 	MemoryBytes   *uint64 `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the task's unit now, in bytes: their own pages and the pages of files that they map, without the cache of files. A memory limit counts more: that cache, the files in /tmp and the kernel's own memory. The kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together. Present while the task is running and for a realm with no task, when the host gives it; absent otherwise, with no error."`
@@ -481,7 +481,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name: "Wait",
-					Description: fmt.Sprintf("Waits for a task in the scope of the call to change, and answers once. A change is an event: a task started running, a task ended, or a task was removed. Each event gives the task's id, its parent by the rule of List, its label, and its new state: running, exited, failed, stopped or removed. The event of an end gives the exit status when the task has one, and the reason: self when the task ended by itself, stopped when a Stop or a Remove ended it, and tether when the sealab-tether that carried it was killed or failed, or the network of a task ended while the task ran. A task makes at most one event of each kind, in that order; a task that started and ended between two looks of the Runner gives only its end. An event stays readable after its task is removed. "+
+					Description: fmt.Sprintf("Waits for a task in the scope of the call to change, and answers once. A change is an event: a task started running, a task ended, or a task was removed. Each event gives the task's id, its parent by the rule of List, its label, and its new state: running, exited, failed, stopped or removed. The event of an end gives the exit status when the task has one, and the reason: self when the task ended by itself, stopped when a Stop or a Remove ended it, and tether when the sealab-tether that carried it was killed or failed, or never ran, or the network of a task ended while the task ran. A task makes at most one event of each kind, in that order; a task that started and ended between two looks of the Runner gives only its end. An event stays readable after its task is removed. "+
 						"Give the cursor of the last answer to read the events after it, or no cursor to start from now; the first call is then {} and answers at once with a cursor. "+
 						"The call answers at once when events after the cursor exist, or when dropped is above 0. Otherwise it holds the call for timeout_seconds, at most %[1]d, and then answers with no event, which is not an error: call again with the cursor of that answer. A client's own timeout must be longer than timeout_seconds. The call also ends when the client goes away. "+
 						"The Runner keeps the last %[2]d events of the whole host, and an answer holds at most %[3]d of them; the next call gives the rest. dropped counts the changes in the scope after the cursor that no event shows: events that the log no longer held, and changes that the Runner could not see, such as a task that someone outside sealab ended while the Runner was not watching. When dropped is above 0, read every task again with List. "+
@@ -1200,6 +1200,8 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	if err != nil {
 		return startOutput{}, fmt.Errorf("the output of %s cannot be made: %w", in.ID, err)
 	}
+	// started says that the files of the task stay: its unit started, or its
+	// slice may be there still.
 	started := false
 	defer func() {
 		if !started {
@@ -1215,6 +1217,20 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	}
 	if err := r.ensureTop(ctx); err != nil {
 		return startOutput{}, err
+	}
+	// The files of a task with tethers: its facts, and the file of the
+	// network, which podman refuses when it is not there.
+	var more []string
+	if len(in.Tethers) > 0 {
+		facts, _ := o.logPath(in.ID, StreamTether)
+		more = []string{facts, r.tetherPath(in.ID)}
+	}
+	// Before the slice: a slice of a task with no unit, with the mark
+	// <id>.run and no pid of a monitor, is a task that never ran. See
+	// outputs.neverRan.
+	log, err := o.createRun(in.ID, more...)
+	if err != nil {
+		return startOutput{}, fmt.Errorf("the files of %s cannot be made: %w", in.ID, err)
 	}
 	// From here until its unit exists, the task is starting: a reader that
 	// finds its slice with no unit reads it so, and not as exited. See
@@ -1238,20 +1254,9 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	// here, before the unit exists.
 	e.expect(p, in.Label)
 	unit := r.names.stem(p) + serviceSuffix
-	// The files of a task with tethers: its facts, and the file of the
-	// network, which podman refuses when it is not there.
-	var more []string
-	if len(in.Tethers) > 0 {
-		facts, _ := o.logPath(in.ID, StreamTether)
-		more = []string{facts, r.tetherPath(in.ID)}
-	}
-	log, err := o.createRun(in.ID, more...)
 	// The unit's standard error, and not the program's alone: what podman
 	// says at a start that fails is in the task's log.
-	var said *os.File
-	if err == nil {
-		said, err = os.OpenFile(log, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0)
-	}
+	said, err := os.OpenFile(log, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0)
 	if err == nil {
 		// The manager takes its own copy.
 		defer said.Close()
@@ -1276,12 +1281,14 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		// starting until the Stop returns, so that no reader takes a slice with
 		// no task's unit for a task that exited. A Stop that fails leaves the
 		// slice, and so does a Runner that stops between the slice and the
-		// unit: a reader then takes the slice for a task that exited with
-		// status 0. The caller got an error, and removes it. Only a mark
-		// that outlives the Runner would read it as failed.
+		// unit: the files of the task then stay, and a reader takes the slice
+		// for a task that never ran (outputs.neverRan). The caller got an
+		// error, and removes it.
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 		defer cancel()
-		r.Manager.Stop(stopCtx, r.names.stem(p))
+		if err := r.Manager.Stop(stopCtx, r.names.stem(p)); err != nil && !errors.Is(err, ErrNoUnit) {
+			started = true
+		}
 		if in.Listen {
 			os.Remove(filepath.Join(r.realmDir(in.ID), TaskSocket))
 		}
@@ -1707,14 +1714,15 @@ func (r *Runner) markStopped(realms []*realm) []service.RealmPath {
 		}
 		e.mu.Lock()
 		if t := e.realms[q.path]; t == nil || t.live() && t.reason == "" {
+			// The log holds the mark too, so a mark that cannot be written,
+			// as on a full disk, is lost only to a Runner that starts later.
 			if err := o.mark(q.path.Last()); err != nil {
-				r.log().Warn("a stop cannot be marked; the task's end will show as by itself", slog.String("task", q.path.Last()), slog.Any("error", err))
-			} else {
-				if t != nil {
-					t.marked = true
-				}
-				marked = append(marked, q.path)
+				r.log().Warn("a stop cannot be marked; a Runner that starts later will show the task's end as by itself", slog.String("task", q.path.Last()), slog.Any("error", err))
 			}
+			if t != nil {
+				t.marked = true
+			}
+			marked = append(marked, q.path)
 		}
 		e.mu.Unlock()
 	}

@@ -48,6 +48,12 @@ struct Head<F> {
 }
 
 impl<F: Sink> Head<F> {
+    /// Why the file does not hold the result, when a write of it failed.
+    fn cut(&self) -> Option<&'static str> {
+        self.failed
+            .then_some("the result is cut: a write of it failed")
+    }
+
     fn new(file: F, path: &Path, bound: u64, regular: bool) -> Head<F> {
         Head {
             file,
@@ -102,6 +108,13 @@ pub struct Streams {
 }
 
 impl Streams {
+    /// Why the file of standard output does not hold the result, when a write
+    /// of it failed, as on a full disk. The task ran on, and its status says
+    /// nothing of the file, so the seat fails in place of a whole end.
+    pub fn cut(&self) -> Option<&'static str> {
+        self.result.cut()
+    }
+
     /// Makes the two pipes of a task, and gives their ends of writing. Each
     /// stream is its file, the path of it and the bytes to keep.
     pub fn new(
@@ -330,6 +343,7 @@ mod tests {
         }
         assert_eq!(head.file.data, b"first");
         assert_eq!(head.file.size, 0, "the size is set");
+        assert!(head.cut().is_some(), "the result reads as whole");
         let said = String::from_utf8(errors).unwrap();
         assert_eq!(said.lines().count(), 1, "{said}");
         assert!(said.contains("No space left on device"), "{said}");

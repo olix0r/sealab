@@ -540,9 +540,12 @@ func (l *Linker) restore() error {
 	// Before any task is served: a realm that holds a name of the root finds it
 	// bound, and not a name that the host lacks. A realm directly below the root
 	// resolves its words through the root's.
-	if err := l.restoreRoot(); err != nil {
+	rootRecorded, err := l.restoreRoot()
+	if err != nil {
 		return err
 	}
+	// See sweep.
+	unrecorded := len(recs) == 0 && len(unreadable) == 0 && !rootRecorded
 	var runs map[string]runner.Task
 	if len(recs) > 0 || len(unreadable) > 0 {
 		if runs, err = l.listRuns(); err != nil {
@@ -639,6 +642,7 @@ func (l *Linker) restore() error {
 			return
 		}
 		decided[r.ID] = true
+		job := &closeJob{id: r.ID, label: r.Label, parent: parent, below: below(r.ID)}
 		if r.Closing {
 			if err := removeDir(filepath.Join(l.dir, r.ID)); err != nil {
 				l.log.Error("a realm directory did not close", slog.String("realm", r.ID), slog.Any("error", err))
@@ -647,10 +651,9 @@ func (l *Linker) restore() error {
 		} else {
 			// A removal that cannot be recorded goes on: the next start
 			// reaches the same end from the record above.
-			l.recordClose(r)
+			l.recordClose(r, job.below)
 			l.removeRealmDir(r.ID, r.Label, reason)
 		}
-		job := &closeJob{id: r.ID, label: r.Label, parent: parent, below: below(r.ID)}
 		// Each counts toward the cap until the removal lands, an ended
 		// task too.
 		job.counted = 1 + len(job.below)
@@ -835,27 +838,25 @@ func (l *Linker) restore() error {
 	// operator can finish its retirement. It names no volume that a realm
 	// owns: the Runner's Volumes does not list them.
 	if held {
-		strays := l.strays(runs, known)
-		named := make([]string, min(len(strays), maxNamedStrays))
-		for i := range named {
-			named[i] = strayPath(runs, strays[i])
-		}
-		l.log.Warn("a record is held, so the start removes nothing that no record names", slog.Any("strays", named), slog.Int("rest", len(strays)-len(named)))
+		named, rest := namedStrays(runs, l.strays(runs, known))
+		l.log.Warn("a record is held, so the start removes nothing that no record names", slog.Any("strays", named), slog.Int("rest", rest))
 		return nil
 	}
-	l.sweep(runs, known)
+	l.sweep(runs, known, unrecorded)
 	return nil
 }
 
 // restoreRoot gives the root the inward names, the words and the tethers of its
 // record, or none when it has no record. A record that does not parse, or whose
 // names, words or tethers fail the checks of a Bind, is held: the root binds no
-// name and holds no word and no tether, the record stays, and the operator decides. An error of I/O fails the
-// start. The root holds the binds that lead to sys in each case.
-func (l *Linker) restoreRoot() error {
+// name and holds no word and no tether, the record stays, and the operator decides:
+// see heldRoot for the change that repairs it. An error of I/O fails the
+// start. The root holds the binds that lead to sys in each case. recorded says
+// whether the root has a record, held or not.
+func (l *Linker) restoreRoot() (recorded bool, err error) {
 	r, bound, w, err := l.readRoot()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if r != nil {
 		l.rootRec = *r
@@ -864,7 +865,7 @@ func (l *Linker) restoreRoot() error {
 	}
 	l.bindSystem(bound)
 	l.root.held.store(bound, w)
-	return nil
+	return r != nil || l.rootHeld, nil
 }
 
 // readRoot is what restoreRoot reads and checks, and it changes nothing on the
@@ -893,26 +894,42 @@ func (l *Linker) readRoot() (*record, map[string]paths.Bind, heldWords, error) {
 			return fail(fmt.Errorf("the record of the root binds /%s, which meets /%s: this Linker holds that path for the system, and every record stays; with the Linker from before the update running, run \"sealab realm unbind --bind /%s\", and then update again", name, key, name))
 		}
 	}
-	for name, to := range r.Own {
-		// The empty target stands for a daemon of the realm, and the root has none.
-		if err == nil && to == "" {
-			err = fmt.Errorf("the root holds the name %q with no target", name)
-		}
-	}
-	if err == nil {
-		bound, err = realmHeldNames(RootRealm, record{Own: r.Own}, nil, nil)
-	}
-	w := heldWords{r.Images, r.Networks, r.Devices, r.Tethers}
-	if err == nil {
-		err = w.checkOffer()
+	parsed := err == nil
+	var w heldWords
+	if parsed {
+		bound, w, err = checkRoot(r)
 	}
 	if err != nil {
 		l.log.Error("held: the record of the root does not restore, so the root binds no name and holds no word and no tether; the record stays", slog.Any("error", err))
 		l.rootHeld = true
+		if parsed {
+			l.rootBad = &r
+		}
 		return fail(nil)
 	}
 	r.Tethers = w.tethers
 	return &r, bound, w, nil
+}
+
+// checkRoot checks the record r of the root, and returns the names that it
+// binds and its words and tethers, with each text of a tether in its stored
+// form.
+func checkRoot(r record) (map[string]paths.Bind, heldWords, error) {
+	for _, name := range slices.Sorted(maps.Keys(r.Own)) {
+		// The empty target stands for a daemon of the realm, and the root has none.
+		if r.Own[name] == "" {
+			return nil, heldWords{}, fmt.Errorf("the root holds the name %q with no target", name)
+		}
+	}
+	bound, err := realmHeldNames(RootRealm, record{Own: r.Own}, nil, nil)
+	if err != nil {
+		return nil, heldWords{}, err
+	}
+	w := heldWords{r.Images, r.Networks, r.Devices, r.Tethers}
+	if err := w.checkOffer(); err != nil {
+		return nil, heldWords{}, err
+	}
+	return bound, w, nil
 }
 
 // afterRestore runs the hook of Config.restored, if a test set one.
@@ -1263,7 +1280,15 @@ func (l *Linker) removeRealmDir(id string, label *string, reason string, attrs .
 //
 // A removal ends and clears everything below it, and a task below then answers
 // not_found, which counts as a stop that landed.
-func (l *Linker) sweep(runs map[string]runner.Task, known map[string]bool) {
+//
+// With unrecorded, the start found no record, of a realm or of the root. Then
+// sweep removes nothing, and names what the Runner holds: a state directory
+// that is not the one of the Linker before, as after a change of --state or a
+// mount that is missing, holds no record either, and the removal of a realm
+// takes the volumes that it owns. A Linker that never made a realm finds an
+// empty list. Do not sweep here because the directory is empty: the records
+// are the only proof that a task is no one's.
+func (l *Linker) sweep(runs map[string]runner.Task, known map[string]bool, unrecorded bool) {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -1281,7 +1306,15 @@ func (l *Linker) sweep(runs map[string]runner.Task, known map[string]bool) {
 			pause = nextPause(pause, l.retryMax)
 			runs = l.tryList()
 		}
-		for _, run := range l.strays(runs, known) {
+		strays := l.strays(runs, known)
+		if unrecorded {
+			if named, rest := namedStrays(runs, strays); len(named) > 0 {
+				l.log.Error("the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them", slog.String("state", l.state), slog.Any("found", named), slog.Int("rest", rest),
+					slog.String("do", "stop the Linker, put the records of these realms back or give their directory with --state, and start it; a start that finds a record removes what no record names"))
+			}
+			return
+		}
+		for _, run := range strays {
 			pause := l.retryFirst
 			for {
 				err := l.removeInRunner(l.cascadeCtx, service.RootPath(), run.ID)
@@ -1308,9 +1341,19 @@ func (l *Linker) sweep(runs map[string]runner.Task, known map[string]bool) {
 	}()
 }
 
-// maxNamedStrays bounds the strays that the line of a start that holds a
-// record names.
+// maxNamedStrays bounds the strays that the line of a start that removes none
+// of them names.
 const maxNamedStrays = 10
+
+// namedStrays returns the path of ids of each of the first maxNamedStrays of
+// strays, and the number of the others.
+func namedStrays(runs map[string]runner.Task, strays []runner.Task) (named []string, rest int) {
+	named = make([]string, min(len(strays), maxNamedStrays))
+	for i := range named {
+		named[i] = strayPath(runs, strays[i])
+	}
+	return named, len(strays) - len(named)
+}
 
 // strayPath returns the path of ids of r, by the parents in runs. A list of
 // the root's scope names each parent. The bound stops a loop that no Runner

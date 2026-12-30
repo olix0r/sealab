@@ -528,7 +528,7 @@ func TestARecordOfTheRootWithABadWordIsHeld(t *testing.T) {
 	if shown := callOK(t, rootCaller(l), realmSvc+"/Show", `{}`); shown["images"] != nil || shown["networks"] != nil {
 		t.Errorf("Show of the root gives %v", shown)
 	}
-	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"images":{"img":"localhost/img"}}`), http.StatusInternalServerError, service.Internal)
+	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"images":{"img":"localhost/img"}}`), http.StatusBadRequest, service.InvalidArgument)
 	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Show", `{"realm":"takes"}`), http.StatusNotFound, service.NotFound)
 	readRecordMap(t, l, takes)
 	wantSources(t, l, "team/low", "b=localhost/base:dev")
@@ -549,4 +549,122 @@ func TestADaemonTakesTheNewSourceOfAWordOfTheRoot(t *testing.T) {
 	if got := []string{d.fr.started()[0].Image, d.fr.started()[1].Image}; !slices.Equal(got, []string{"localhost/one", "localhost/two"}) {
 		t.Errorf("the daemon started %q", got)
 	}
+}
+
+// A change of the root that leaves out the entry that holds its record
+// repairs it: the root has its names and its words again, with no restart, and
+// a realm that the restore held comes back at the next start. A change that
+// keeps the entry is refused, and names it.
+func TestAChangeThatRemovesTheBadEntryRepairsAHeldRoot(t *testing.T) {
+	for name, c := range map[string]struct {
+		bad    map[string]any
+		repair string
+		says   string
+	}{
+		"an unbind of a word":        {map[string]any{"networks": map[string]string{"n": "host"}}, `{"unbind":{"networks":["n"]}}`, `"host" is not`},
+		"an exact Bind without it":   {map[string]any{"networks": map[string]string{"n": "host"}}, `{"images":{"img":"localhost/img"},"exact":true}`, `"host" is not`},
+		"an unbind of a name":        {map[string]any{"own": map[string]string{"lib": ""}}, `{"unbind":{"bind":["/lib"]}}`, `"lib" with no target`},
+		"an exact Bind with no name": {map[string]any{"own": map[string]string{"lib": ""}}, `{"images":{"img":"localhost/img"},"exact":true}`, `"lib" with no target`},
+	} {
+		l, fr, _ := oldLinker(t)
+		giveRoot(t, rootCaller(l), `"images":{"img":"localhost/img"}`)
+		callOK(t, rootCaller(l), realmSvc+"/New", `{"name":"takes","images":{"i":"img"}}`)
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		putRecord(t, l, rootRecordID, c.bad)
+		l = relink(t, fr, l, nil)
+		a := mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"images":{"more":"localhost/more"}}`)
+		if m := messageOf(a); a.status != http.StatusBadRequest || !strings.Contains(m, c.says) || !strings.Contains(m, "the record of the root is held") || !strings.Contains(m, "take that entry away with unbind, or with exact and what the root is to hold when unbind refuses its key, or, when a realm takes that word or tether, give it a source that passes the checks with bind") {
+			t.Errorf("%s: a Bind that keeps the entry answers %d %q, want a refusal of a held record with %q", name, a.status, m, c.says)
+		}
+		if a := mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", c.repair); a.status != http.StatusOK {
+			t.Errorf("%s: the repair answers %d %q", name, a.status, messageOf(a))
+			continue
+		}
+		if shown := callOK(t, rootCaller(l), realmSvc+"/Show", `{}`); !jsonEqual(shown["images"], []map[string]string{{"image": "img", "source": "localhost/img"}}) || shown["networks"] != nil {
+			t.Errorf("%s: after the repair, Show of the root gives %v", name, shown)
+		}
+		callOK(t, rootCaller(l), realmSvc+"/Bind", `{"images":{"more":"localhost/more"}}`)
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		l = relink(t, fr, l, nil)
+		callOK(t, rootCaller(l), realmSvc+"/Show", `{"realm":"takes"}`)
+	}
+}
+
+// An unbind that leaves the bad entry of a held root is refused, and the record
+// stays.
+func TestAnUnbindThatKeepsTheBadEntryOfAHeldRootIsRefused(t *testing.T) {
+	l, fr, _ := oldLinker(t)
+	giveRoot(t, rootCaller(l), `"images":{"img":"localhost/img","two":"localhost/two"}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, rootRecordID, map[string]any{"networks": map[string]string{"n": "host"}})
+	l = relink(t, fr, l, nil)
+	before := readRecordMap(t, l, rootRecordID)
+	a := mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"unbind":{"images":["two"]}}`)
+	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+	wantSays(t, messageOf(a), "the record of the root is held", `"host" is not`)
+	if rec := readRecordMap(t, l, rootRecordID); !jsonEqual(rec, before) {
+		t.Errorf("the record of the root went from %v to %v", before, rec)
+	}
+	if shown := callOK(t, rootCaller(l), realmSvc+"/Show", `{}`); shown["networks"] != nil {
+		t.Errorf("Show of the root gives %v", shown)
+	}
+}
+
+// An unbind refuses a key that is malformed, so the refusal of a held root
+// names exact too, and an exact Bind takes such an entry away.
+func TestAnEntryWithAMalformedKeyGoesByAnExactBind(t *testing.T) {
+	for name, c := range map[string]struct {
+		bad    map[string]any
+		unbind string
+	}{
+		"a word":         {map[string]any{"images": map[string]string{"Bad": "localhost/img"}}, `{"unbind":{"images":["Bad"]}}`},
+		"a tether":       {map[string]any{"tethers": map[string]string{"/T//x": inet}}, `{"unbind":{"tethers":["/T//x"]}}`},
+		"an inward name": {map[string]any{"own": map[string]string{"Li b": ""}}, `{"unbind":{"bind":["/Li b"]}}`},
+	} {
+		l, fr, _ := oldLinker(t)
+		giveRoot(t, rootCaller(l), `"images":{"img":"localhost/img"}`)
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		putRecord(t, l, rootRecordID, c.bad)
+		l = relink(t, fr, l, nil)
+		wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", c.unbind), http.StatusBadRequest, service.InvalidArgument)
+		wantSays(t, refused(t, rootCaller(l), `{"images":{"more":"localhost/more"}}`), "the record of the root is held", "or with exact and what the root is to hold when unbind refuses its key")
+		callOK(t, rootCaller(l), realmSvc+"/Bind", `{"images":{"img":"localhost/img"},"exact":true}`)
+		if shown := callOK(t, rootCaller(l), realmSvc+"/Show", `{}`); !jsonEqual(shown["images"], []map[string]string{{"image": "img", "source": "localhost/img"}}) {
+			t.Errorf("%s: after the repair, Show of the root gives %v", name, shown)
+		}
+	}
+}
+
+// A bad word of a held root that a held realm takes does not go: a Bind that
+// gives the word a source that passes repairs the record, and the realm
+// restores at the next start.
+func TestABadWordThatAHeldRealmTakesIsRepairedByANewSource(t *testing.T) {
+	l, fr, _ := oldLinker(t)
+	giveRoot(t, rootCaller(l), `"networks":{"n":"`+inet+`"}`)
+	callOK(t, rootCaller(l), realmSvc+"/New", `{"name":"takes","networks":{"i":"n"}}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, rootRecordID, map[string]any{"networks": map[string]string{"n": "host"}})
+	l = relink(t, fr, l, nil)
+	for _, body := range []string{`{"unbind":{"networks":["n"]}}`, `{"exact":true}`} {
+		wantSays(t, refused(t, rootCaller(l), body), "a held realm", "takes --network i")
+	}
+	callOK(t, rootCaller(l), realmSvc+"/Bind", `{"networks":{"n":"`+inet+`"}}`)
+	if shown := callOK(t, rootCaller(l), realmSvc+"/Show", `{}`); !jsonEqual(shown["networks"], []map[string]string{{"network": "n", "source": inet}}) {
+		t.Errorf("after the repair, Show of the root gives %v", shown)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = relink(t, fr, l, nil)
+	callOK(t, rootCaller(l), realmSvc+"/Show", `{"realm":"takes"}`)
 }

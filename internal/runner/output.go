@@ -430,6 +430,23 @@ func (o *outputs) reason(id string, killed bool) string {
 	return ReasonSelf
 }
 
+// neverRan reports whether the task id, whose unit systemd does not hold, never
+// ran: the Runner made its mark <id>.run, and no monitor left its pid. The
+// monitor writes the pid before it starts the task, and the file stays until
+// the removal of the task, so a unit that ended clean, which systemd unloads,
+// has it. A task with no mark is of another form, and is not judged.
+func (o *outputs) neverRan(id string) bool {
+	p, ok := o.path(id)
+	if !ok {
+		return false
+	}
+	if _, err := os.Lstat(p + runSuffix); err != nil {
+		return false
+	}
+	_, err := os.Lstat(p + pidSuffix)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // CheckOutput checks the output directory before the Runner serves. The
 // directory must be a directory and not a link, belong to the Runner's user,
 // and have mode 0700, so that no other user can read a task's output or put a

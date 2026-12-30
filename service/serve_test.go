@@ -367,3 +367,51 @@ func TestTheGraceOfAStopEndsBeforeAContainersStopKills(t *testing.T) {
 		t.Errorf("shutdownGrace is %v, which leaves no time before the kill at %v", shutdownGrace, kill)
 	}
 }
+
+// A second server does not take a socket that a first one serves: the first
+// keeps its socket and its callers.
+func TestServeUnixRefusesASocketThatIsServed(t *testing.T) {
+	dir, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "a.sock")
+	first, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	go func() {
+		for {
+			c, err := first.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(c, "first")
+			c.Close()
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- ServeUnix(ctx, sock, &http.Server{}) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "another program serves the socket "+sock) {
+			t.Errorf("ServeUnix: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("ServeUnix serves a socket that another program serves")
+	}
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("the first server lost its socket: %v", err)
+	}
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if b, _ := io.ReadAll(c); string(b) != "first" {
+		t.Errorf("the socket answers %q, and the first server answers \"first\"", b)
+	}
+}

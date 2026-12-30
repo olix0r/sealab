@@ -290,8 +290,11 @@ type Linker struct {
 	// call reads them with no lock.
 	rootRec record
 	// rootHeld says that the record of the root did not restore: it stays, and
-	// no Bind writes over it. restoreRoot alone sets it.
+	// only a Bind that repairs it writes over it. restoreRoot alone sets it, and
+	// commitOwn clears it. rootBad is then the record, when it parsed and
+	// failed a check of checkRoot: see heldRoot. Both are guarded by mu.
 	rootHeld bool
+	rootBad  *record
 	// heldRealms are the records of the realms that are held, by a restore or
 	// a later check. No child stands for such a realm, and the realm above, or
 	// the root, keeps what it takes: see checkHeldRealmsLocked. It is guarded
@@ -1019,9 +1022,20 @@ func (l *Linker) reconcile(ctx context.Context) error {
 // stop finds nothing. Do not drop it: a listing that a reload of systemd
 // overlapped can lack a task that runs, and the Linker must not leave a task
 // running that it no longer serves.
+//
+// An end that cannot be recorded ends c all the same, as the end of a task
+// that ended by itself does: the Runner does not list c, so a restore reaches
+// the same end from the Runner's list.
 func (l *Linker) loseLater(c *child) {
+	const reason = "the Runner no longer holds it"
 	lost := lostRun(c.id)
-	if job, _ := l.endTask(c, "the Runner no longer holds it", nil, true, &lost); job != nil {
+	job, err := l.endTask(c, reason, nil, true, &lost)
+	if errors.Is(err, errNotRecorded) {
+		if job, _ = l.endTask(c, reason, nil, false, &lost); job == nil {
+			job = &stopJob{c: c}
+		}
+	}
+	if job != nil {
 		l.retryStop(job, 0)
 	}
 }
