@@ -52,7 +52,7 @@ A realm that needs one of these does not take `sandbox`.
 - A task receives a descriptor over a unix socket, and cannot send one: the send gets `EINVAL`.
 - A task with a tether uses the network stack of the host's kernel, in the namespace of the tether.
   A tether's network does not work with gVisor's own network stack.
-  A task with no tether and no network uses gVisor's own.
+  A task with no tether uses gVisor's own, also a task with the network `pasta`, which reached a server of the internet in a try.
   So `sandbox` is one thing with one name, and the contract says plainly that a realm with a tether has the host's network stack.
   A tether that works with gVisor's network stack would end the difference, and is work on `sealab-tether`.
 - A task reads the kernel release `4.19.0-gvisor`, and not the release of the host.
@@ -103,7 +103,7 @@ A start under `sandbox` differs in these points:
 - A GPU, or any CDI device.
   Proposed: a start under `sandbox` that names a device is refused until one is tried.
 - A task that serves a name, and a daemon, through the Linker.
-- A task with a network word, in place of a tether.
+- A task with a named network of podman, in place of a tether.
 - An attached task with input.
 - The error codes that the contract states for a refused system call ("The socket").
 - A part of a volume, which the Runner mounts by a descriptor.
