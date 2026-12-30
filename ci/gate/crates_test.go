@@ -224,6 +224,9 @@ const noNetwork = `warning: spurious network error (1 try remaining): [6] Could 
 error: failed to get ` + "`libc`" + ` as a dependency
 
 Caused by:
+  unable to update registry ` + "`crates-io`" + `
+
+Caused by:
   download of config.json failed
 
 Caused by:
@@ -258,12 +261,32 @@ func TestACommitWaitsForARegistryThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// What cargo says with no cause of the network is the fault of the commit.
+// The tether reaches no other registry, so a wait for one has no end.
+const otherRegistry = `    Updating ` + "`sparse+https://index.example.com/`" + ` index
+warning: spurious network error (1 try remaining): [6] Could not resolve hostname (Could not resolve host: index.example.com)
+error: failed to get ` + "`y`" + ` as a dependency of package ` + "`x v0.1.0 (/x)`" + `
+
+Caused by:
+  failed to load source for dependency ` + "`y`" + `
+
+Caused by:
+  unable to update registry ` + "`sparse+https://index.example.com/`" + `
+
+Caused by:
+  download of config.json failed
+
+Caused by:
+  [6] Could not resolve hostname (Could not resolve host: index.example.com)
+`
+
+// What cargo says with no cause of the network, or of another registry than
+// crates.io, is the fault of the commit.
 func TestAFetchThatFailsFailsTheCommit(t *testing.T) {
 	for name, said := range map[string]string{
-		"no crate": "    Updating crates.io index\nerror: no matching package named `nope` found\nlocation searched: crates.io index\n",
-		"old lock": "warning: spurious network error (1 try remaining): [6] x\nerror: cannot update the lock file because --locked was passed\n",
-		"git":      "error: failed to get `x`\n\nCaused by:\n  network failure seems to have happened\n\nCaused by:\n  failed to resolve address for github.com; class=Net (12)\n",
+		"other registry": otherRegistry,
+		"no crate":       "    Updating crates.io index\nerror: no matching package named `nope` found\nlocation searched: crates.io index\n",
+		"old lock":       "warning: spurious network error (1 try remaining): [6] x\nerror: cannot update the lock file because --locked was passed\n",
+		"git":            "error: failed to get `x`\n\nCaused by:\n  network failure seems to have happened\n\nCaused by:\n  failed to resolve address for github.com; class=Net (12)\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			cargo := standinCargo(t)

@@ -46,6 +46,9 @@ const fetchLimit = 10 * time.Minute
 // answer: an error of curl, or a status of its server.
 var networkFault = regexp.MustCompile(`(?m)^\s*\[\d+\] |, got (5\d\d|429)\b`)
 
+// registry matches the name that cargo gives a registry that it cannot update.
+var registry = regexp.MustCompile("unable to update registry `([^`]*)`")
+
 // cannotFinish are what cargo and rustc say when the realm has no memory,
 // process or disk left, or lacks a crate that the fetch was to bring.
 var cannotFinish = []string{"(signal: 9, SIGKILL", "(os error 11)", "(os error 28)", "but --offline was specified"}
@@ -55,7 +58,7 @@ var cannotFinish = []string{"(signal: 9, SIGKILL", "(os error 11)", "(os error 2
 type fetched struct {
 	// Broken says why the fetch could not tell.
 	Broken string `json:"broken,omitempty"`
-	// Network is what cargo said of a registry that does not answer.
+	// Network is what cargo said of crates.io when it does not answer.
 	Network string `json:"network,omitempty"`
 	// Failed holds what cargo said of each program whose crates the commit
 	// states wrong, by the name of the program.
@@ -80,6 +83,13 @@ func cause(stderr []byte) string {
 
 func unfinished(said string) bool {
 	return slices.ContainsFunc(cannotFinish, func(s string) bool { return strings.Contains(said, s) })
+}
+
+// noAnswer says whether said is of crates.io when it does not answer. The
+// tether reaches no other registry, so a wait for one has no end.
+func noAnswer(said string) bool {
+	m := registry.FindStringSubmatch(said)
+	return networkFault.MatchString(said) && (m == nil || m[1] == "crates-io")
 }
 
 // fetch brings the crates of the source in dir to CARGO_HOME. It runs no code of
@@ -111,7 +121,7 @@ func fetch(ctx context.Context, dir string) fetched {
 		case d.code == 0:
 		case d.code < 0 || unfinished(said):
 			return fetched{Broken: fmt.Sprintf("cargo fetch of %s: exit %d: %s", p.name, d.code, said)}
-		case networkFault.MatchString(said):
+		case noAnswer(said):
 			return fetched{Network: said}
 		default:
 			out.Failed[p.name] = said

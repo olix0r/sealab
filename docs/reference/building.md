@@ -208,8 +208,8 @@ The fetch runs no code of the commit.
 A `.cargo/config.toml` can name programs that cargo runs, and cargo reads it from the directory in which it starts and from those above, not from that of a manifest.
 The fetch starts cargo at the root, outside the tree of the commit.
 When the registry does not answer, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
-The registry does not answer when cargo's error is one of curl, such as a host that does not resolve, or an HTTP status 429 or 5xx.
-Each other error of the fetch is the commit's fault, such as a lock file that names a crate that does not exist.
+The registry does not answer when cargo's error is about crates.io and is one of curl, such as a host that does not resolve, or an HTTP status 429 or 5xx.
+Each other error of the fetch is the commit's fault, such as a lock file that names a crate that does not exist, or a dependency from another registry, which the tether does not reach.
 
 The suite first builds `sealab-tether` and `sealab-bridge` of the commit, each with `cargo build --release --locked --offline` in its directory.
 It gives each later command the path of each program that it built: `SEALAB_TEST_TETHER` and `SEALAB_TETHER_BIN` for `sealab-tether`, and `SEALAB_TEST_BRIDGE` and `SEALAB_BRIDGE_BIN` for `sealab-bridge`.

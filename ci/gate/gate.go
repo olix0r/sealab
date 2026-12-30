@@ -351,7 +351,7 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 func (e entry) fetchLabel() string { return e.label() + "-fetch" }
 
 // fetchCrates fetches the crates of the source in dir, in a task of the realm
-// of the fetches. While the registry does not answer, it tries again after a
+// of the fetches. While crates.io does not answer, it tries again after a
 // pause, so that the commit stays in the queue. A source with no crate needs
 // no task.
 func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
