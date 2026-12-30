@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -293,6 +294,11 @@ type suite struct {
 	rep      report
 	// env is added to the environment of each command that follows the builds.
 	env []string
+	// module is the path of the module of the source.
+	module string
+	// offers is what the suite gives the machine, or nil when the gate has
+	// none.
+	offers *offers
 
 	mu  sync.Mutex
 	log *os.File
@@ -341,8 +347,8 @@ type job struct {
 }
 
 // runSuite runs the suite on the source in dir, writes the log there, and
-// returns the report.
-func runSuite(ctx context.Context, dir string) report {
+// returns the report. With machine it gives the machine the tests that skip.
+func runSuite(ctx context.Context, dir string, machine bool) report {
 	s := &suite{ctx: ctx, dir: dir, src: filepath.Join(dir, srcDir), rep: report{Ran: []testName{}, Failures: []failure{}}}
 	log, err := os.Create(filepath.Join(dir, logFile))
 	if err != nil {
@@ -351,7 +357,18 @@ func runSuite(ctx context.Context, dir string) report {
 	}
 	defer log.Close()
 	s.log = log
-	if err := s.run(); err != nil {
+	if machine {
+		if s.offers, err = newOffers(dir); err != nil {
+			s.rep.Broken = err.Error()
+			return s.rep
+		}
+	}
+	err = s.run()
+	if s.offers != nil {
+		// The machine waits for this, also after a commit that failed early.
+		err = cmp.Or(err, s.offers.err, replace(filepath.Join(s.offers.dir, doneFile), nil))
+	}
+	if err != nil {
 		s.rep.Broken = err.Error()
 		s.section("broken", s.rep.Broken)
 	}
@@ -405,6 +422,7 @@ func (s *suite) plan() ([]*job, error) {
 		}
 	}
 
+	s.module = module
 	jobs := []*job{
 		{name: "gofmt", dir: s.src, args: []string{"gofmt", "-l", "."}},
 		{name: "vet", dir: s.src, args: []string{"go", "vet", "./..."}},
@@ -459,6 +477,14 @@ func (s *suite) run() error {
 	if err := s.build(crates.Failed); err != nil {
 		return err
 	}
+	if s.offers != nil {
+		if err := s.offers.source(s.src); err != nil {
+			return fmt.Errorf("the source for the machine: %v", err)
+		}
+		if err := s.sealab(); err != nil {
+			return err
+		}
+	}
 	jobs, err := s.plan()
 	if err != nil || jobs == nil {
 		return err
@@ -468,6 +494,9 @@ func (s *suite) run() error {
 		all.Go(func() {
 			if j.done, j.err = s.command(j.dir, j.env, j.args...); j.err == nil {
 				s.logJob(j.name, j.done, j.pkgs != nil)
+				if s.offers != nil && j.pkgs != nil {
+					s.offer(j)
+				}
 			}
 		})
 	}
@@ -519,7 +548,11 @@ func (s *suite) run() error {
 			s.rep.Failures[s.index(testName{"", treesTest}, true)].PassedAlone = true
 		}
 	}
-	s.section(fmt.Sprintf("skipped (%d)", strings.Count(skips.String(), "\n")), skips.String())
+	head := "skipped (%d)"
+	if s.offers != nil {
+		head = "skipped in the suite (%d), and given to the machine"
+	}
+	s.section(fmt.Sprintf(head, strings.Count(skips.String(), "\n")), skips.String())
 	if lost.Len() > 0 {
 		s.section("no result", lost.String())
 	}

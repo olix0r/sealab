@@ -57,9 +57,19 @@
           });
         in
         packages
-        // lib.optionalAttrs (system == "x86_64-linux") {
-          sealab = named;
-        }
+        // lib.optionalAttrs (system == "x86_64-linux") (
+          let
+            machine = import ./nix/gate-machine.nix { pkgs = nixpkgs.legacyPackages.x86_64-linux; };
+          in
+          {
+            sealab = named;
+            # The virtual machine of `ci/gate`, its volume and the image of its
+            # task (`nix/gate-machine.nix`).
+            gate-machine = machine.driver;
+            gate-machine-volume = machine.volume;
+            gate-machine-image = machine.image;
+          }
+        )
       );
 
       # `nix run .#work-env -- TRACK`, on the host, makes or changes the realm

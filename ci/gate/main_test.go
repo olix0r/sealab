@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,8 @@ func TestTheGateNeedsItsFlags(t *testing.T) {
 		{[]string{"--name", "gate", "--state", dir, "more"}, "no argument"},
 		{[]string{"--name", "a/b", "--state", dir}, "not a service name"},
 		{[]string{"--name", "gate", "--state", "d"}, "absolute --state"},
-		{[]string{"--name", "gate", "--state", dir, "--work", "w"}, "absolute --state, --work and --crates"},
-		{[]string{"--name", "gate", "--state", dir, "--crates", "c"}, "--work and --crates"},
+		{[]string{"--name", "gate", "--state", dir, "--work", "w"}, "absolute --state, --work, --crates, --vm and --machine-files"},
+		{[]string{"--name", "gate", "--state", dir, "--crates", "c"}, "--work, --crates"},
 	} {
 		if err := serve(t.Context(), c.args, io.Discard); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v", c.args, err)
@@ -41,5 +42,24 @@ func TestAGateThatCannotServeEnds(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Error("the gate has not ended")
+	}
+}
+
+// The image of the machine's task has a name that no other image of the
+// repository has. The document binds the default word of the gate to the image
+// that nix/gate-machine.nix makes.
+func TestTheImageOfTheMachineHasOneName(t *testing.T) {
+	var help strings.Builder
+	serve(t.Context(), []string{"-h"}, &help)
+	if !strings.Contains(help.String(), `(default "gate-machine")`) {
+		t.Errorf("the flags:\n%s", help.String())
+	}
+	for file, want := range map[string]string{
+		"../../nix/gate-machine.nix":       `name = "localhost/sealab-gate-machine";`,
+		"../../docs/reference/building.md": "--image gate-machine=localhost/sealab-gate-machine:dev ",
+	} {
+		if text, err := os.ReadFile(file); err != nil || !strings.Contains(string(text), want) {
+			t.Errorf("%s has no %q: %v", file, want, err)
+		}
 	}
 }

@@ -185,6 +185,11 @@ func (s *suite) build(failed map[string]string) error {
 				for _, v := range p.variables {
 					s.env = append(s.env, v+"="+bin)
 				}
+				if s.offers != nil {
+					if err := s.offers.program(bin, p.name, p.variables); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 		}

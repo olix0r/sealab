@@ -5,7 +5,11 @@
 // "gate fetch DIR" is the program of the first task of a run: it fetches the
 // crates of the source in DIR/src, and writes what it could not in DIR.
 // "gate suite DIR" is the program of the second: it builds the programs of the
-// source, runs the suite on it, and writes the output and a report in DIR.
+// source, runs the suite on it, and writes the output and a report in DIR. With
+// a last argument "machine" it gives a machine the tests that skip.
+// "gate machine DIR OUT MACHINE DEADLINE" is the program of the third: it runs
+// those tests in the machine that the directory MACHINE holds, until DEADLINE,
+// and writes the output and a report in OUT.
 package main
 
 import (
@@ -20,6 +24,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -33,7 +38,14 @@ func run(args []string) int {
 	var err error
 	switch {
 	case len(args) == 2 && args[0] == "suite":
-		err = writeJSON(args[1], reportFile, runSuite(ctx, args[1]))
+		err = writeJSON(args[1], reportFile, runSuite(ctx, args[1], false))
+	case len(args) == 3 && args[0] == "suite" && args[2] == "machine":
+		err = writeJSON(args[1], reportFile, runSuite(ctx, args[1], true))
+	case len(args) == 5 && args[0] == "machine":
+		var deadline time.Time
+		if deadline, err = time.Parse(time.RFC3339, args[4]); err == nil {
+			err = writeJSON(args[2], reportFile, runMachine(ctx, args[1], args[2], args[3], deadline))
+		}
 	case len(args) == 2 && args[0] == "fetch":
 		err = writeJSON(args[1], fetchFile, fetch(ctx, args[1]))
 	default:
@@ -65,6 +77,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.StringVar(&cfg.Fetch, "fetch", "fetch", "the realm of the fetch of the crates, directly below the gate's")
 	fs.StringVar(&cfg.Crates, "crates", "/vol/crates", "the volume of the crates, at this path in the realm of the fetch and in that of the runs")
 	fs.StringVar(&cfg.Image, "image", "dev", "the word of the image of the runs")
+	fs.StringVar(&cfg.Machine, "machine", "machine", "the realm of the machine, directly below the gate's; a gate with none runs no machine")
+	fs.StringVar(&cfg.MachineImage, "machine-image", "gate-machine", "the word of the image of the machine's task")
+	fs.StringVar(&cfg.VM, "vm", "/vol/vm", "the volume that the machine writes, at this path in the gate's realm and in that of the machine")
+	fs.StringVar(&cfg.MachineFiles, "machine-files", "/vol/machine", "the volume that holds the machine, at this path in the realm of the machine")
 	fs.StringVar(&cfg.Remote, "remote", "sealab::git", "the git remote of the commits")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -74,8 +90,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		return errors.New("it needs --name and --state, and no argument")
 	case !service.ValidServedName(cfg.Name):
 		return fmt.Errorf("--name is %q, which is not a service name: %s", cfg.Name, service.ServedNameForm)
-	case !filepath.IsAbs(cfg.State) || !filepath.IsAbs(cfg.Work) || !filepath.IsAbs(cfg.Crates):
-		return errors.New("it needs an absolute --state, --work and --crates")
+	case !filepath.IsAbs(cfg.State) || !filepath.IsAbs(cfg.Work) || !filepath.IsAbs(cfg.Crates) || !filepath.IsAbs(cfg.VM) || !filepath.IsAbs(cfg.MachineFiles):
+		return errors.New("it needs an absolute --state, --work, --crates, --vm and --machine-files")
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	g, err := newGate(cfg, logger)

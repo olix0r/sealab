@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the gate runs the podman and systemd tests in a virtual machine
+
+### New
+
+A run of `ci/gate` has a third task. It boots one virtual machine with KVM, and runs in it the tests that the suite skipped for want of podman, systemd or a program.
+`Check` gives one result for both places. `not_run` counts the tests that ran in neither, and `Log` gives the reason for each.
+A machine that does not boot, or a test with no line in the output, breaks the run: it is never a pass.
+A gate with no realm `machine` works as before, and its result says that the machine part did not run.
+
+### Do
+
+Build the machine and put it in its volume, make the realm `machine`, give `sealab/ci` the memory, and build the gate again, as `docs/reference/building.md`, "The gate", says.
+
 ## 2026-12-30: one tether, `/net/deps`, fetches Go modules and Rust crates
 
 ### New
