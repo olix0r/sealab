@@ -63,13 +63,18 @@ func TestTheProxyFindsItsServicesByTheirPathsAlone(t *testing.T) {
 	}
 }
 
-// A socket that serves the intake by today's name alone gives no address of
-// OTLP, and the proxy asks for no list to find one.
+// A socket that serves the intake by today's name alone, or serves another
+// protocol at its path, gives no address of OTLP, and the proxy asks for no
+// list to find one.
 func TestTheProxyTakesNoIntakeFromTheList(t *testing.T) {
-	s := &findtest.Stand{Layout: findtest.Names}
-	h, err := holds(context.Background(), standIn(t, s), ReadTimeout)
-	if err != nil || h.Telemetry != "" || s.Count("GET /telemetry/write") != 1 {
-		t.Errorf("Telemetry = %q, %v, want none; saw %v", h.Telemetry, err, s.Seen())
+	for says, layout := range map[string]findtest.Layout{"names": findtest.Names, "another protocol": findtest.Other} {
+		t.Run(says, func(t *testing.T) {
+			s := &findtest.Stand{Layout: layout}
+			h, err := holds(context.Background(), standIn(t, s), ReadTimeout)
+			if err != nil || h.Telemetry != "" || s.Count("GET /telemetry/write") != 1 {
+				t.Errorf("Telemetry = %q, %v, want none; saw %v", h.Telemetry, err, s.Seen())
+			}
+		})
 	}
 }
 

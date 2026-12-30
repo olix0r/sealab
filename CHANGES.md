@@ -15,7 +15,7 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 ### New
 
 `sealab`, `sealab top`, the views, the proxy of a task and the module `sealab` for Python find a system service by its path alone.
-A name such as `sealab.task` that you write yourself goes to the Linker as you write it, and the Linker reads it as the path.
+In `sealab service call` without `--realm`, and in `sealab.call` and `sealab.stream` of the module for Python, a name such as `sealab.task` goes to the Linker as you write it, and the Linker reads it as the path.
 A client of this version does not work with a Linker older than v0.1.0-rc.1.
 
 ### Do
