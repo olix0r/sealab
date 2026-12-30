@@ -355,3 +355,39 @@ chmod +x "$4"
 		t.Errorf("%v: %s", err, d.out)
 	}
 }
+
+// The text of a test that a panic ends begins at the line that says so, and
+// not in the middle of the dump.
+func TestTheTextOfAPanicBeginsAtItsLine(t *testing.T) {
+	rep, _ := suiteOf(t, map[string]string{"a/a_test.go": `package a
+
+import "testing"
+
+func TestBoom(t *testing.T) {
+	t.Log("before")
+	panic("boom")
+}
+`})
+	i := slices.IndexFunc(rep.Failures, func(f failure) bool { return f.Test == "TestBoom" })
+	if rep.Broken != "" || i < 0 || !strings.HasPrefix(rep.Failures[i].Text, "panic: boom") {
+		t.Errorf("broken %q, failures %+v", rep.Broken, rep.Failures)
+	}
+}
+
+// So does the text of the trees, whose binary runs with no go test.
+func TestTheTextOfATimeoutOfTheTreesBeginsAtItsLine(t *testing.T) {
+	for _, said := range []string{"panic: test timed out after 25m0s", "fatal error: all goroutines are asleep"} {
+		// The stand-in builds a test binary that dumps much after said.
+		s := standinGo(t, `[ $1 = list ] && { echo p; exit 0; }
+printf '#!/bin/sh\necho "=== RUN   X"\necho "`+said+`"\nfor i in $(seq 500); do echo "goroutine $i [select]:"; done\nexit 2\n' > "$4"
+chmod +x "$4"
+`)
+		d, err := s.trees()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.judgeTrees(d); err != nil || len(s.rep.Failures) != 1 || !strings.HasPrefix(s.rep.Failures[0].Text, treesNote+said) {
+			t.Errorf("%v: %.200q", err, s.rep.Failures[0].Text)
+		}
+	}
+}

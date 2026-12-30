@@ -10,6 +10,20 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the gate builds sealab-tether and sealab-bridge of the commit under test
+
+### New
+
+A run of `ci/gate` builds `tether/` and `bridge/` of its commit, and gives the two programs to the tests that need them.
+A build that fails is a failed commit, and `failures` names the program and gives the error of the compiler.
+Before a run, the gate fetches the crates of the two `Cargo.lock` when they are not there, in a realm that holds the tether `/net/crates`.
+The realm of the tests reads the crates, and has no network.
+The text of a failure for a panic, a fatal error or a timeout begins at the line that says so.
+
+### Do
+
+Change the realms of a gate that runs, and build the gate again, as `docs/reference/building.md`, "The gate", "Setup", says.
+
 ## v0.1.0-rc.5, 2026-12-30
 
 ## 2026-12-30: the steps from the install page of v0.1.0-rc.3 or v0.1.0-rc.4

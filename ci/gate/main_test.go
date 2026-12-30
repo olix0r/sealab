@@ -19,7 +19,8 @@ func TestTheGateNeedsItsFlags(t *testing.T) {
 		{[]string{"--name", "gate", "--state", dir, "more"}, "no argument"},
 		{[]string{"--name", "a/b", "--state", dir}, "not a service name"},
 		{[]string{"--name", "gate", "--state", "d"}, "absolute --state"},
-		{[]string{"--name", "gate", "--state", dir, "--work", "w"}, "absolute --state and --work"},
+		{[]string{"--name", "gate", "--state", dir, "--work", "w"}, "absolute --state, --work and --crates"},
+		{[]string{"--name", "gate", "--state", dir, "--crates", "c"}, "--work and --crates"},
 	} {
 		if err := serve(t.Context(), c.args, io.Discard); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v", c.args, err)

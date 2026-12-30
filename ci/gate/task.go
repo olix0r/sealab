@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
@@ -18,15 +17,14 @@ import (
 // waitSeconds is the longest that one Wait holds.
 const waitSeconds = 60
 
-// taskClient runs the tasks of the runs, in the realm directly below the
-// gate's.
+// taskClient runs tasks in one realm directly below the gate's.
 type taskClient struct {
-	cfg  config
-	http *http.Client
+	realm, image string
+	http         *http.Client
 }
 
-func newTaskClient(cfg config) *taskClient {
-	return &taskClient{cfg: cfg, http: &http.Client{Transport: connectclient.New(cfg.Socket, "")}}
+func newTaskClient(cfg config, realm string) *taskClient {
+	return &taskClient{realm: realm, image: cfg.Image, http: &http.Client{Transport: connectclient.New(cfg.Socket, "")}}
 }
 
 func isCode(err error, code string) bool {
@@ -94,7 +92,7 @@ type taskAnswer struct {
 	State string `json:"state"`
 }
 
-func (c *taskClient) ref(label string) taskRef { return taskRef{c.cfg.Realm, label} }
+func (c *taskClient) ref(label string) taskRef { return taskRef{c.realm, label} }
 
 // state gives the state of the task, or not_found.
 func (c *taskClient) state(ctx context.Context, label string) (string, error) {
@@ -103,16 +101,15 @@ func (c *taskClient) state(ctx context.Context, label string) (string, error) {
 	return a.State, err
 }
 
-// spawn starts the suite on the directory dir of a run. A task that has the
-// label is that task.
-func (c *taskClient) spawn(ctx context.Context, label, dir string) error {
+// spawn starts a task. A task that has the label is that task.
+func (c *taskClient) spawn(ctx context.Context, label, workdir string, env map[string]string, args ...string) error {
 	err := c.call(ctx, "Spawn", map[string]any{
-		"realm":   c.cfg.Realm,
-		"image":   c.cfg.Image,
+		"realm":   c.realm,
+		"image":   c.image,
 		"label":   label,
-		"args":    []string{filepath.Join(dir, binaryFile), "suite", dir},
-		"env":     map[string]string{"GOCACHE": filepath.Join(c.cfg.Work, "gocache")},
-		"workdir": filepath.Join(dir, srcDir),
+		"args":    args,
+		"env":     env,
+		"workdir": workdir,
 	}, nil)
 	if isCode(err, service.AlreadyExists) {
 		return nil
@@ -141,7 +138,7 @@ func (c *taskClient) wait(ctx context.Context, label string) (string, error) {
 func (c *taskClient) said(ctx context.Context, label string) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, _ := c.post(ctx, "/sys/task/Output", map[string]any{"realm": c.cfg.Realm, "task": label, "stream": "stderr", "lines": 40})
+	out, _ := c.post(ctx, "/sys/task/Output", map[string]any{"realm": c.realm, "task": label, "stream": "stderr", "lines": 40})
 	return string(out)
 }
 
@@ -149,6 +146,21 @@ func (c *taskClient) remove(ctx context.Context, label string) error {
 	err := c.call(ctx, "Remove", c.ref(label), nil)
 	if isCode(err, service.NotFound) {
 		return nil
+	}
+	return err
+}
+
+// end stops the task, when there is one, and removes it.
+func (c *taskClient) end(ctx context.Context, label string) error {
+	err := c.call(ctx, "Stop", c.ref(label), nil)
+	if isCode(err, service.NotFound) {
+		return nil
+	}
+	if err == nil {
+		_, err = c.wait(ctx, label)
+	}
+	if err == nil {
+		err = c.remove(ctx, label)
 	}
 	return err
 }
