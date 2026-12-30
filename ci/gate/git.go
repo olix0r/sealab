@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -25,6 +26,17 @@ type mirror struct {
 }
 
 func newMirror(dir, remote string) (*mirror, error) {
+	// The gate alone writes its copy, so no git runs on it at the start, and a
+	// lock file there is what a killed git left.
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".lock") {
+			return os.Remove(path)
+		}
+		return err
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
 		if _, err := git(context.Background(), "init", "-q", "--bare", dir); err != nil {
 			return nil, err

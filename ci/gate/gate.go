@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
@@ -306,21 +307,23 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 		return nil, nil, err
 	}
 
-	// A test of the commit can write the directory of the run, so the gate
-	// follows no link out of it.
-	root, err := os.OpenRoot(dir)
+	// A test of the commit can write the volume of the runs, so the gate
+	// follows no link out of it. It opens the volume and not the directory of
+	// the run: a pipe in place of that directory would hold the open.
+	root, err := os.OpenRoot(g.cfg.Work)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer root.Close()
-	out, _ := readBounded(root, logFile, maxLog)
+	run := filepath.Base(dir)
+	out, _ := readBounded(root, filepath.Join(run, logFile), maxLog)
 	if taskState != "exited" {
 		said := g.tasks.said(ctx, e.label())
 		g.saveLog(e.Commit, append(out, "== the task "+taskState+"\n"+said...))
 		return nil, nil, fmt.Errorf("its task %s: %s", taskState, tail(said))
 	}
 	g.saveLog(e.Commit, out)
-	data, err := readBounded(root, reportFile, 32<<20)
+	data, err := readBounded(root, filepath.Join(run, reportFile), 32<<20)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -338,7 +341,8 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 // readBounded reads the file name of root. Of a file above limit bytes, it
 // reads the start and the end.
 func readBounded(root *os.Root, name string, limit int64) ([]byte, error) {
-	f, err := root.Open(name)
+	// The open of a pipe would else wait for a writer.
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +357,7 @@ func readBounded(root *os.Root, name string, limit int64) ([]byte, error) {
 	if info.Size() <= limit {
 		return io.ReadAll(io.LimitReader(f, limit))
 	}
-	if name != logFile {
+	if filepath.Base(name) != logFile {
 		return nil, fmt.Errorf("%s has more than %d bytes", name, limit)
 	}
 	head, end := make([]byte, limit/4), make([]byte, limit-limit/4)
@@ -376,8 +380,8 @@ func (g *gate) prepare(ctx context.Context, e *entry, dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := g.git.fetch(ctx); err != nil {
-		return fmt.Errorf("the gate cannot fetch: %v", err)
+	if err := g.update(ctx, e.Commit); err != nil {
+		return err
 	}
 	main, err := g.git.resolve(ctx, "refs/heads/main")
 	if err != nil {
@@ -391,6 +395,30 @@ func (g *gate) prepare(ctx context.Context, e *entry, dir string) error {
 		return err
 	}
 	return copyProgram(filepath.Join(dir, binaryFile))
+}
+
+// update fetches the remote for a run of commit. While the remote does not
+// answer, it goes on when the copy holds the commit and main, and else tries
+// again after a pause, so that the commit stays in the queue. An error says
+// that ctx ended.
+func (g *gate) update(ctx context.Context, commit string) error {
+	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
+		err := g.git.fetch(ctx)
+		if err == nil {
+			return nil
+		}
+		g.logger.Warn("the gate cannot fetch", slog.String("commit", commit), slog.Any("error", err))
+		_, noCommit := g.git.resolve(ctx, commit)
+		_, noMain := g.git.resolve(ctx, "refs/heads/main")
+		if noCommit == nil && noMain == nil {
+			return nil
+		}
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // removeAll removes dir, also with the directories that a test left with no

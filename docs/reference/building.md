@@ -195,6 +195,7 @@ sealab service call /ci/gate/Flakes
 A commit must be on a branch or a tag of the remote.
 The gate runs one commit at a time, in the order requested. Callers that request the same commit share its run.
 Ending a call does not stop the run.
+If the gate cannot fetch at the start of a run, it uses the commit and `main` from its own copy of the repository. If the copy lacks either one, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
 
 ### What a run does
 
@@ -206,11 +207,12 @@ The run's realm has no services, network, podman, or systemd, and the run does n
 A test that requires any of these skips and is counted in `not_run`.
 
 A commit passes if `gofmt` and `go vet` report nothing, every test listed by `go test -list` has a result, and no test fails.
-A failed test runs once more on its own.
+A failed test runs once more on its own, unless its package's test binary ended before printing its last line, for example after a panic or a timeout.
 If it then passes, and the remote's `main` at the start of the run has a test with the same package and name, the test is flaky: the commit passes, and `flaky` lists the test.
 A test that `main` does not have is new. It fails the commit, with `new_flaky` set to true and the output of its first try.
-Faults outside a test get no second try: a failed build, a panic or timeout that ends a test binary, and a race that no failed test reports.
-The `passed`, `failed`, and `not_run` counts come from the first try, so a flaky test is counted in `failed`.
+Faults outside a test get no second try: a `go.mod` that does not parse, a failed build, a panic or timeout that ends a test binary, and a race that no failed test reports.
+The `passed`, `failed`, and `not_run` counts come from the first try with `-race`, so a test that flakes there is counted in `failed`.
+The 60-case run of `TestHeldByAgreesWithExplainOnRandomTrees` is not included in any count, and its failure appears in `failures` or `flaky`.
 A result contains at most 50 failures, followed by one entry with no package and no test whose text says how many more there are.
 
 A failed commit is a valid result.
@@ -230,7 +232,8 @@ A run is not affected if the list does not respond.
 
 The `ci` realm owns the volumes, `ci/gate` contains the daemon, and `ci/gate/suite` contains the runs.
 `ci` has `/git` only so it can give it to `ci/gate`. `ci/gate/suite` does not have it, so a test cannot push.
-It needs `/sys/realm` as well as `/sys/task` to run a task in `suite`, and `/sys/service` to find an item list.
+A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
+The gate needs `/sys/realm` as well as `/sys/task` to run a task in `suite`, and `/sys/service` to find an item list.
 The `work` volume has the same path, `/vol/work`, in both of the gate's realms.
 
 The root has the word `dev` (see "The work environment") and the name `/git`.

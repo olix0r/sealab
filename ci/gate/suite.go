@@ -177,18 +177,41 @@ func hasLine(text string, lines ...string) bool {
 	return false
 }
 
-// ended says whether the test binary printed its last line.
-func (p *pkgRun) ended() bool { return hasLine(p.own.String(), "PASS", "FAIL") }
+// lateFault gives the start of the report of a panic or a fatal error that a
+// test binary printed after its last PASS or FAIL line, as in a TestMain after
+// m.Run.
+func lateFault(out string) (string, bool) {
+	last, at := -1, 0
+	for line := range strings.Lines(out) {
+		if at += len(line); line == "PASS\n" || line == "FAIL\n" {
+			last = at
+		}
+	}
+	if last < 0 {
+		return "", false
+	}
+	return from(out[last:], "panic: ", "fatal error: ")
+}
+
+// ended says whether the test binary printed its last line, with no panic and
+// no fatal error after it.
+func (p *pkgRun) ended() bool {
+	_, late := lateFault(p.own.String())
+	return !late && hasLine(p.own.String(), "PASS", "FAIL")
+}
 
 // outside is the fault of a failed package that no second try of a test can
 // clear: a build that failed, a binary that ended before its last line, as at
-// a panic or a timeout, a race that no failed test has, or a failure that no
+// a panic or a timeout, a panic or a fatal error after that line, a race that no failed test has, or a failure that no
 // test has. The report of a race can be in the output of a test that passed, as
 // of an example. broken says that the kernel ended the binary.
 func (p *parsed) outside(pkg *pkgRun, failedTests bool) (text string, broken bool) {
+	late, isLate := lateFault(pkg.own.String())
 	switch {
 	case pkg.failedBuild != "":
 		return tail(p.builds[pkg.failedBuild] + pkg.own.String()), false
+	case isLate:
+		return late, false
 	case !pkg.ended():
 		if hasLine(pkg.all.String(), "signal: killed") {
 			return "", true
@@ -318,9 +341,17 @@ func runSuite(ctx context.Context, dir string) report {
 	return s.rep
 }
 
-// plan lists the packages and their tests, and returns the jobs.
+// plan lists the packages and their tests, and returns the jobs, or none when
+// the report already says why the commit fails.
 func (s *suite) plan() ([]*job, error) {
 	d, err := s.command(s.src, nil, "go", "list", "-e", "-f", "{{.ImportPath}} {{with .Module}}{{.Path}}{{end}}", "./...")
+	// A go.mod that does not parse is the fault of the commit, and leaves
+	// nothing to run.
+	if said := string(d.stderr); err == nil && d.code > 0 && strings.Contains(said, "errors parsing go.mod") {
+		s.section("go.mod", said)
+		s.rep.Failures = append(s.rep.Failures, failure{testName: testName{"", "go.mod"}, Text: tail(said)})
+		return nil, nil
+	}
 	if err != nil || d.code != 0 {
 		return nil, fmt.Errorf("go list: exit %d: %v %s", d.code, err, tail(string(d.stderr)))
 	}
@@ -402,7 +433,7 @@ func (s *suite) plan() ([]*job, error) {
 
 func (s *suite) run() error {
 	jobs, err := s.plan()
-	if err != nil {
+	if err != nil || jobs == nil {
 		return err
 	}
 	var all sync.WaitGroup
@@ -638,7 +669,8 @@ func (s *suite) judgeTrees(d done) (again bool, err error) {
 	default:
 		_, race := from(out, "WARNING: DATA RACE")
 		_, failedTest := from(out, "--- FAIL: "+treesTest)
-		again = failedTest && !race && hasLine(out, "FAIL")
+		_, late := lateFault(out)
+		again = failedTest && !race && !late && hasLine(out, "FAIL")
 		f := failure{testName: testName{"", treesTest}, Text: treesNote + tail(out)}
 		if !again {
 			f.Test = ""

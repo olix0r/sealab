@@ -2,9 +2,9 @@ package main
 
 // Failure is a test that failed, or a fault of a run outside a test.
 type Failure struct {
-	Package  string `json:"package" jsonschema:"The import path of the package. Empty for gofmt and go vet."`
-	Test     string `json:"test" jsonschema:"The test at the top level. Empty for a fault of the package as a whole, and gofmt or vet for those."`
-	Text     string `json:"text" jsonschema:"The end of what it said."`
+	Package  string `json:"package" jsonschema:"The import path of the package. Empty for gofmt, go vet and go.mod."`
+	Test     string `json:"test" jsonschema:"The test at the top level. Empty for a fault of the package as a whole, and gofmt, vet or go.mod for those."`
+	Text     string `json:"text" jsonschema:"What it said, cut to about 4 KiB: the end of it, or, for a panic, a timeout or a race outside a test, the start of the report."`
 	NewFlaky bool   `json:"new_flaky,omitempty" jsonschema:"true for a test that main lacks, which failed and then passed."`
 }
 

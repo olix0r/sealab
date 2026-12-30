@@ -298,3 +298,47 @@ func TestHeldByAgreesWithExplainOnRandomTrees(t *testing.T) {
 		t.Errorf("broken %q, failures %+v", rep.Broken, rep.Failures)
 	}
 }
+
+// A signal that ends go list breaks the run, whatever it said of go.mod.
+func TestAGoListThatASignalEndsIsABrokenRun(t *testing.T) {
+	s := standinGo(t, "echo 'go: errors parsing go.mod:' >&2\nkill -9 $$\n")
+	if err := s.run(); err == nil || len(s.rep.Failures) != 0 {
+		t.Errorf("%v, failures %+v", err, s.rep.Failures)
+	}
+}
+
+// A panic after the test of the trees leaves it no second try.
+func TestAPanicAfterTheTreesHasNoSecondTry(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "mark")
+	rep, _ := suiteOf(t, map[string]string{"internal/top/a_test.go": `package top
+
+import (
+	"os"
+	"testing"
+)
+
+var first bool
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if first {
+		panic("after the tests")
+	}
+	os.Exit(code)
+}
+
+func TestHeldByAgreesWithExplainOnRandomTrees(t *testing.T) {
+	if os.Getenv("SEALAB_PROP_CASES") != "60" {
+		return
+	}
+	if f, err := os.OpenFile("` + mark + `", os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+		f.Close()
+		first = true
+		t.Error("the first time")
+	}
+}
+`})
+	if rep.Broken != "" || len(rep.Failures) != 1 || rep.Failures[0].PassedAlone || rep.Failures[0].Test != "" {
+		t.Errorf("broken %q, failures %+v", rep.Broken, rep.Failures)
+	}
+}

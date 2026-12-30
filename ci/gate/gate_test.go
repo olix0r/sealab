@@ -231,6 +231,8 @@ type harness struct {
 	g      *gate
 	// stop ends the worker of g, as a stop of the daemon does.
 	stop func()
+	// logTo, when not nil, gets the log of g in place of the output of the test.
+	logTo io.Writer
 }
 
 func newHarness(t *testing.T) *harness {
@@ -244,7 +246,11 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) start(t *testing.T) {
 	t.Helper()
-	g, err := newGate(h.cfg, slog.New(slog.NewTextHandler(t.Output(), nil)))
+	to := h.logTo
+	if to == nil {
+		to = t.Output()
+	}
+	g, err := newGate(h.cfg, slog.New(slog.NewTextHandler(to, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,6 +657,223 @@ func TestARunThatBreaksIsAnErrorAndNoResult(t *testing.T) {
 	for i := range 2 {
 		_, err := h.g.check(t.Context(), checkInput{Commit: id})
 		if e, ok := err.(*service.Error); !ok || e.Code != service.Unavailable || !strings.Contains(e.Message, "stopped") {
+			t.Errorf("Check: %v", err)
+		}
+		if h.tasks.started() != i+1 {
+			t.Errorf("%d tasks", h.tasks.started())
+		}
+	}
+	if l, _ := h.g.list(t.Context(), none{}); len(l.Results) != 0 || l.Running != nil {
+		t.Errorf("List: %+v", l)
+	}
+}
+
+// A panic that a test binary prints after its last line, as in a TestMain after
+// m.Run, is a fault of the package: no test of it gets a second try.
+func TestAPanicAfterTheTestsHasNoSecondTry(t *testing.T) {
+	h := newHarness(t)
+	id := h.commit("change", map[string]string{
+		"b/b_test.go": h.flaky("b", "TestLate"),
+		"b/main_test.go": fmt.Sprintf(`package b
+
+import (
+	"flag"
+	"os"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	// go test -list runs this too.
+	if flag.Lookup("test.list").Value.String() == "" {
+		if f, err := os.OpenFile(%q, os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			f.Close()
+			panic("after the tests")
+		}
+	}
+	os.Exit(code)
+}
+`, filepath.Join(h.marks, "after")),
+	})
+	res := h.check(t, id, false)
+	out, err := h.g.log(t.Context(), commitInput{Commit: id})
+	if res.Result != failed || len(res.Flaky) != 0 || err != nil || strings.Contains(out.Log, "== again") {
+		t.Errorf("the result: %+v, %v", res, err)
+	}
+	if i := slices.IndexFunc(res.Failures, func(f Failure) bool { return f.Test == "" }); i < 0 || !strings.HasPrefix(res.Failures[i].Text, "panic: after the tests") {
+		t.Errorf("the failures: %+v", res.Failures)
+	}
+	if flakes, _ := h.g.flakes(t.Context(), none{}); len(flakes.Flakes) != 0 {
+		t.Errorf("Flakes: %+v", flakes)
+	}
+}
+
+// A test can leave a pipe where the gate reads a file of the run. The gate
+// does not wait for a writer.
+func TestAPipeHoldsNoRun(t *testing.T) {
+	for name, c := range map[string]struct {
+		// in is the path below the volume of the runs that the pipe takes.
+		in    string
+		fails bool
+	}{
+		"log":       {in: "run/" + logFile},
+		"directory": {in: "run", fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			pipe := filepath.Join(h.cfg.Work, c.in)
+			id := h.commit("change", map[string]string{"b/b_test.go": fmt.Sprintf(`package b
+
+import (
+	"os"
+	"syscall"
+	"testing"
+)
+
+func TestPipe(t *testing.T) {
+	if err := os.RemoveAll(%[1]q); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(%[1]q, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+`, pipe)})
+			answer := make(chan error, 1)
+			go func() {
+				_, err := h.g.check(t.Context(), checkInput{Commit: id})
+				answer <- err
+			}()
+			select {
+			case err := <-answer:
+				if (err != nil) != c.fails {
+					t.Errorf("Check: %v", err)
+				}
+			case <-time.After(time.Minute):
+				t.Error("the gate waits on the pipe")
+				// A writer frees the gate, so that the test ends.
+				f, err := os.OpenFile(pipe, os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				<-answer
+			}
+		})
+	}
+}
+
+// lines holds what a log says.
+type lines struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lines) count(sub string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Count(l.b.String(), sub)
+}
+
+// A remote that does not answer takes no commit out of the queue.
+func TestACommitWaitsForARemoteThatDoesNotAnswer(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	id := h.git("rev-parse", "main")
+	// The queue holds the commit, and the copy of the gate does not.
+	if _, _, err := h.g.join(id, false); err != nil {
+		t.Fatal(err)
+	}
+	away := h.repo.dir + ".away"
+	if err := os.Rename(h.repo.dir, away); err != nil {
+		t.Fatal(err)
+	}
+	log := &lines{}
+	h.logTo = log
+	for i := range 2 {
+		h.start(t)
+		await(t, "second try", func() bool { return log.count("the gate cannot fetch") >= 2*(i+1) })
+		h.stop()
+		if l, _ := h.g.list(t.Context(), none{}); l.Running == nil || l.Running.Commit != id {
+			t.Fatalf("the queue: %+v", l)
+		}
+	}
+	h.start(t)
+	if err := os.Rename(away, h.repo.dir); err != nil {
+		t.Fatal(err)
+	}
+	await(t, "result", func() bool { l, _ := h.g.list(t.Context(), none{}); return len(l.Results) == 1 })
+	if res := h.check(t, id, false); res.Result != passed {
+		t.Errorf("the result: %+v", res)
+	}
+}
+
+// A run goes on with the commit and main of the copy when the remote does not
+// answer.
+func TestARunGoesOnWithWhatTheCopyHolds(t *testing.T) {
+	h := newHarness(t)
+	id := h.git("rev-parse", "main")
+	if err := h.g.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(h.repo.dir, h.repo.dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if res := h.check(t, id, false); res.Result != passed {
+		t.Errorf("the result: %+v", res)
+	}
+}
+
+// A fetch that was killed leaves its lock files, which a new start removes.
+func TestANewStartRemovesTheLocksOfTheCopy(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	if err := h.g.git.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, lock := range []string{"refs/heads/main.lock", "packed-refs.lock"} {
+		if err := os.WriteFile(filepath.Join(h.cfg.State, "repo.git", lock), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := h.commit("main", map[string]string{"x": "x"})
+	h.start(t)
+	if res := h.check(t, id, false); res.Result != passed {
+		t.Errorf("the result: %+v", res)
+	}
+}
+
+// A go.mod that does not parse is the fault of its commit.
+func TestAGoModThatDoesNotParseFailsTheCommit(t *testing.T) {
+	h := newHarness(t)
+	id := h.commit("change", map[string]string{"go.mod": "module example.test/m\n\nnonsense x\n"})
+	res := h.check(t, id, false)
+	if res.Result != failed || !slices.Equal(names(res.Failures), []string{" go.mod"}) || !strings.Contains(res.Failures[0].Text, "unknown directive") {
+		t.Errorf("the result: %+v", res)
+	}
+}
+
+// A report that says that the suite could not tell is an error, and no result.
+func TestABrokenReportIsAnErrorAndNoResult(t *testing.T) {
+	h := newHarness(t)
+	id := h.commit("change", map[string]string{"b/b_test.go": `package b
+
+import (
+	"syscall"
+	"testing"
+)
+
+func TestKill(t *testing.T) { syscall.Kill(syscall.Getpid(), syscall.SIGKILL) }
+`})
+	for i := range 2 {
+		_, err := h.g.check(t.Context(), checkInput{Commit: id})
+		if e, ok := err.(*service.Error); !ok || e.Code != service.Unavailable || !strings.Contains(e.Message, "a signal ended its tests") {
 			t.Errorf("Check: %v", err)
 		}
 		if h.tasks.started() != i+1 {
