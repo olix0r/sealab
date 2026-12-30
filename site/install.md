@@ -1,6 +1,6 @@
 # Install Sealab
-Sealab runs agents in realms: closed environments that hold only the services, images and networks you give them.
-It runs as your user, on systemd and rootless podman.
+Sealab runs agents in realms: closed environments that have only the services, images, and networks you give them.
+It runs as your user on systemd and rootless podman.
 
 ## Quickstart
 
@@ -22,7 +22,8 @@ sealab host install
 sealab realm new first --bind /sys/service --image sealab
 sealab task run --realm first sealab -- service list
 ```
-The task lists the services of its realm. Next, [run an agent](#run-an-agent).
+The task lists the services of its realm.
+Next, [run an agent](#run-an-agent).
 
 ### Nix profile
 
@@ -42,7 +43,8 @@ sealab host install
 sealab realm new first --bind /sys/service --image sealab
 sealab task run --realm first sealab -- service list
 ```
-The task lists the services of its realm. Next, [run an agent](#run-an-agent).
+The task lists the services of its realm.
+Next, [run an agent](#run-an-agent).
 
 ### home-manager
 
@@ -50,10 +52,10 @@ The task lists the services of its realm. Next, [run an agent](#run-an-agent).
 ```nix
 inputs.sealab.url = "github:olix0r/sealab/stable";
 ```
-Name `sealab` among the arguments of `outputs`, as you name `home-manager`.
+Include `sealab` in the `outputs` arguments, just like `home-manager`.
 
 #### 2. Add the module to your configuration
-Add these two members to the list `modules` of your configuration of home-manager.
+Add these two entries to the `modules` list in your home-manager configuration.
 ```nix
 sealab.homeModules.default
 {
@@ -66,15 +68,16 @@ sealab.homeModules.default
 ```
 
 #### 3. Switch, and run a task in the realm
-`~/home` stands for the directory of your flake, and `me` for your user.
+`~/home` represents your flake directory, and `me` represents your user.
 ```
 loginctl enable-linger      # keep it running after you log out
 home-manager switch --flake ~/home#me      # or switch your NixOS system
 sealab task run --realm first base -- echo hello
 ```
-The first switch compiles sealab, which takes some minutes. Next, [run an agent](#run-an-agent).
+The first switch compiles sealab, which takes some minutes.
+Next, [run an agent](#run-an-agent).
 
-If the realm is missing, `journalctl --user -u sealab-apply` says why.
+If the realm is missing, run `journalctl --user -u sealab-apply` to see why.
 For NixOS without home-manager, see [For an account of NixOS](https://github.com/olix0r/sealab/blob/stable/docs/reference/install.md#for-an-account-of-nixos).
 
 ## Requirements
@@ -82,24 +85,24 @@ For NixOS without home-manager, see [For an account of NixOS](https://github.com
 | Requirement | Supported |
 |---|---|
 | Kernel | Linux 6.12 or later |
-| CPU | x86-64. Nix can also build for arm64, which is not tested |
+| CPU | x86-64. Nix can also build for arm64, but arm64 is not tested |
 | systemd | A user manager for your user. Tested with 259 |
-| podman | Rootless, with Quadlet, at `/usr/bin/podman`, or on NixOS from `virtualisation.podman.enable = true`. Tested with 5.7 |
+| podman | Rootless, with Quadlet, at `/usr/bin/podman`, or enabled on NixOS with `virtualisation.podman.enable = true`. Tested with 5.7 |
 | Sub-ids | A range for your user in `/etc/subuid` and `/etc/subgid` |
-| File system | ext4, XFS, Btrfs or tmpfs for `~/.local/state` |
-| Networking | `ip` and `nft`, for tasks with a network or a tether, such as the model's service |
-| Nix | `nix-command` and `flakes`, for the two Nix installs |
+| File system | ext4, XFS, Btrfs, or tmpfs for `~/.local/state` |
+| Networking | `ip` and `nft` for tasks with a network or a tether, such as the model service |
+| Nix | `nix-command` and `flakes` for the two Nix installation methods |
 
-NixOS needs `virtualisation.podman.enable = true`.
+NixOS requires `virtualisation.podman.enable = true`.
 
 ## Run an agent
-Your API key stays with a service, a daemon in a realm of its own.
-The agent reaches the model through that service, and never sees the key.
+Your API key stays with a service that runs as a daemon in its own realm.
+The agent reaches the model through that service and never sees the key.
 
 ### Script or Nix profile
 
 #### 1. Save your API key
-Paste an Anthropic API key, or a token of `claude setup-token`, at the prompt.
+Paste an Anthropic API key or a token from `claude setup-token` at the prompt.
 ```
 install -d -m 700 ~/.config/sealab/secrets/anthropic
 (umask 077; systemd-ask-password -n "API key:" \
@@ -140,7 +143,7 @@ sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ### home-manager
 
 #### 1. Save your API key
-Paste an Anthropic API key, or a token of `claude setup-token`, at the prompt.
+Paste an Anthropic API key or a token from `claude setup-token` at the prompt.
 ```
 install -d -m 700 ~/.config/sealab/secrets/anthropic
 (umask 077; systemd-ask-password -n "API key:" \
@@ -148,8 +151,8 @@ install -d -m 700 ~/.config/sealab/secrets/anthropic
 ```
 
 #### 2. Add the model's service and a realm
-Add these two members to the same list `modules`.
-`/home/me` stands for your home directory.
+Add these two entries to your home-manager `modules` list.
+`/home/me` represents your home directory.
 ```nix
 (sealab.lib.fragments.anthropic {
   secret = "/home/me/.config/sealab/secrets/anthropic";
@@ -169,27 +172,27 @@ sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
 ## Script options
-Give options after `sh -s --`:
+Pass options after `sh -s --`:
 ```
 curl -fsSL https://sealab.olix0r.net/install.sh | sh -s -- --dry-run
 ```
 
 | Option | What it does |
 |---|---|
-| `--version VERSION` | Installs this version, such as `v0.1.0`. The default is the newest release. A prerelease needs this option |
-| `--prefix DIR` | Installs below `DIR`. The default is `~/.local` |
-| `--dry-run` | Prints the files that it would write, and installs nothing |
+| `--version VERSION` | Installs the specified version, such as `v0.1.0`. Defaults to the newest release. Required for prereleases |
+| `--prefix DIR` | Installs under `DIR`. Defaults to `~/.local` |
+| `--dry-run` | Prints the files it would write without installing anything |
 
-The script checks its downloads against `SHA256SUMS`.
-It needs no root, starts nothing, and does not change your shell's files.
+The script verifies its downloads against `SHA256SUMS`.
+It does not need root, does not start anything, and does not change your shell files.
 
 ## Upgrade
-The easy way is to ask an agent on your host: "Upgrade sealab, as `sealab skill upgrade` says."
+The easy way to upgrade is to ask an agent on your host: "Upgrade sealab, as `sealab skill upgrade` says."
 
-By hand, run the commands below, and stop at `sealab skill upgrade` to read what it prints: what the new version asks of you, how to restart daemons, and how to go back.
-The upgrade can end a `sealab task run` without `--detach` that v0.1.0-rc.4 or an earlier version started.
-`sealab host install` refuses to restart sealab while such a task runs, and a switch of home-manager does not refuse.
-Other tasks keep running.
+To upgrade manually, run the commands below and stop at `sealab skill upgrade` to read its output.
+The output explains what the new version requires of you, how to restart daemons, and how to roll back.
+Tasks keep running during an upgrade, with one exception: the upgrade can end a `sealab task run` started without `--detach` by v0.1.0-rc.4 or earlier.
+`sealab host install` refuses to restart sealab while one of those tasks is running, but a home-manager switch does not.
 
 ### Script
 ```
@@ -221,10 +224,12 @@ home-manager switch --flake .#me
 ```
 
 ## Uninstall
-Remove your realms first, which stops their tasks: `sealab realm list`, then `sealab realm remove NAME` for each.
-Your secrets, and podman's images and volumes, stay until you delete them.
-The telemetry store in `~/.local/state/sealab/services` also stays.
-Linger stays on, and `loginctl disable-linger` turns it off.
+Remove your realms first to stop their tasks.
+Run `sealab realm list`, then run `sealab realm remove NAME` for each realm.
+Your secrets and podman's images and volumes remain until you delete them.
+The telemetry store in `~/.local/state/sealab/services` also remains.
+Linger remains enabled.
+Run `loginctl disable-linger` to turn it off.
 
 ### Script
 ```
@@ -248,19 +253,20 @@ rm -rf $XDG_RUNTIME_DIR/sealab
 ```
 
 ### home-manager
-Take the module out of your configuration and switch. Then restart your user manager, which **ends your login and everything else you run**:
+Remove the module from your configuration and switch.
+Then restart your user manager, which **ends your login session and everything else you are running**:
 ```
 sudo systemctl restart user@$(id -u).service
 ```
-Log in again, and delete sealab's records:
+Log in again and delete sealab's records:
 ```
 rm -rf ~/.local/state/sealab/output ~/.local/state/sealab/state
 rm -rf ~/.local/state/sealab-nix $XDG_RUNTIME_DIR/sealab
 ```
 
 ## Next steps
-- [How sealab works](https://sealab.olix0r.net/how): realms, credentials, network rules and bridges on one page, with real sessions
+- [How sealab works](https://sealab.olix0r.net/how): realms, credentials, network rules, and bridges on one page, with real sessions
 - [Give an agent your files](https://github.com/olix0r/sealab/blob/stable/docs/reference/install.md#an-agent-that-works-on-your-files)
 - [Give a task a network](https://github.com/olix0r/sealab/blob/stable/docs/reference/install.md#tethers) that reaches only the hosts you name
 - [The first hour with Nix](https://github.com/olix0r/sealab/blob/stable/docs/reference/nix-first-hour.md)
-- [All the documents](https://github.com/olix0r/sealab/blob/stable/docs/README.md)
+- [All documentation](https://github.com/olix0r/sealab/blob/stable/docs/README.md)
