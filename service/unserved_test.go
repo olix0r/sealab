@@ -55,3 +55,14 @@ func TestASocketThatAProgramServesAndThatTakesNoConnectIsNotStale(t *testing.T) 
 		})
 	}
 }
+
+// A connect that fails for another reason shows no program. The start is
+// refused all the same, and the message holds the reason.
+func TestAPathThatNoConnectCanTakeSaysWhy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), strings.Repeat("x", 108))
+	err := Unserved(path)
+	want := "cannot tell whether a program serves the socket " + path + ", so this one does not take it: "
+	if err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("Unserved gives %v, want %q and the error of the connect", err, want)
+	}
+}

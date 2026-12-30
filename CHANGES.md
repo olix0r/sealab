@@ -16,7 +16,7 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 A second Linker or Runner refuses to start while the first serves its socket, before it changes anything, and says that another program serves the socket; a socket that no program serves is replaced as before.
 Fixed: while an entry that fails a check holds the record of the root, `sealab realm bind` of the root takes a change that gives a word or a tether a source that passes, and `sealab realm unbind` and `sealab realm bind --exact` take away such an entry that no realm takes; the root then holds its names, words and tethers again; before, each change of the root answered `internal`.
-A change that leaves the entry is refused, and a record of the root that does not parse takes no change, as before.
+A change that leaves the entry is refused, and a record of the root that does not parse takes no change, as before; `sealab realm unbind` refuses an entry whose key is malformed, and `sealab realm bind --exact` takes it away.
 Fixed: `sealab task stop`, `sealab realm remove` and `sealab daemon stop` stop the tasks also when the Linker cannot write the record, as on a full disk: the Runner stops them, and the command answers `internal` with a message that says that the tasks are stopped, or that the stop has not landed, and that the Linker cannot record it; before, the command did nothing.
 The realm of such a `realm remove` stays, with its volumes: a daemon in that realm or below it is not stopped, and starts a task again when the Linker can write; the daemon of such a `daemon stop` starts no task until the Linker restarts.
 Fixed: a task that the Runner no longer holds ends as `lost`, and is stopped, also when its end cannot be recorded.

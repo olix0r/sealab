@@ -100,18 +100,23 @@ const servedWait = 5 * time.Second
 // of the first, which then runs on with no caller.
 //
 // Only a connect that says that nobody listens finds no program: it is refused,
-// or there is no file. Each other error counts as served. A full queue answers
-// EAGAIN, and a socket of another type, such as that of a served name, answers
-// EPROTOTYPE.
+// or there is no file. Each other error refuses the start too. One that does
+// not show a program, as for a path that is too long, is in the answer. A full
+// queue answers EAGAIN, and a socket of another type, such as that of a served
+// name, answers EPROTOTYPE.
 //
 // Two programs that start at one moment can both find the socket stale. A
 // unit of systemd starts one at a time, so only starts by hand can meet so.
 func Unserved(path string) error {
 	c, err := net.DialTimeout("unix", path, servedWait)
-	if err == nil {
+	switch {
+	case err == nil:
 		c.Close()
-	} else if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrNotExist) {
+	case errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrNotExist):
 		return nil
+	case errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EPROTOTYPE) || os.IsTimeout(err):
+	default:
+		return fmt.Errorf("cannot tell whether a program serves the socket %s, so this one does not take it: %w", path, err)
 	}
 	return fmt.Errorf("another program serves the socket %s, and this one does not take it: stop that program first", path)
 }

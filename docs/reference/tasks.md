@@ -404,6 +404,7 @@ A daemon persists with its realm, and a task does not.
   One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no tether.
   Each realm that takes a word or a tether of the root is held then, with what is below it, and every other realm restores.
   A `realm bind` or a `realm unbind` of the root starts from a held record that parses, and repairs it when no entry that fails a check is left: give a word or a tether a source that passes the checks with `realm bind`, or take away an entry that no realm takes with `realm unbind --network WORD`, or with `realm bind --exact` and what the root is to hold.
+  `realm unbind` refuses a key that is malformed, such as a word with an upper-case letter: only `realm bind --exact` takes such an entry away.
   The root then holds its names, its words and its tethers again, with no restart.
   A change that leaves such an entry is refused, and the record stays.
   A record that does not parse takes no change, and a `realm bind` of the root answers `internal`: the operator stops the Linker, removes the file or writes it right, and starts the Linker.

@@ -369,7 +369,7 @@ func stillHeld(rec record) error {
 // errStillHeld refuses a change of a held root that leaves an entry that fails
 // a check: err is that of the check.
 func errStillHeld(err error) error {
-	return service.Errorf(service.InvalidArgument, "the record of the root is held, and this change does not repair it: %v; take that entry away with unbind, or, when a realm takes that word or tether, give it a source that passes the checks with bind", err)
+	return service.Errorf(service.InvalidArgument, "the record of the root is held, and this change does not repair it: %v; take that entry away with unbind, or with exact and what the root is to hold when unbind refuses its key, or, when a realm takes that word or tether, give it a source that passes the checks with bind", err)
 }
 
 // commitOwn writes rec, the record of the caller's own realm x, or of the root
