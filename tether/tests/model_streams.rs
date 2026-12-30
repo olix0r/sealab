@@ -380,8 +380,15 @@ struct Seat {
     systemd: std::thread::JoinHandle<()>,
 }
 
+/// The end of a seat whose result a failed write cut: `SIGKILL`, and this as
+/// its last line.
+const CUT: (i32, &str) = (
+    -libc::SIGKILL,
+    "sealab: the result is cut: a write of it failed\n",
+);
+
 impl Seat {
-    /// The status of the seat, and what it said.
+    /// The status of the seat, or its signal below zero, and what it said.
     fn end(mut self) -> (i32, String) {
         let deadline = Instant::now() + WAIT;
         let status = loop {
@@ -398,7 +405,7 @@ impl Seat {
         let _ = self.systemd.join();
         let mut said = String::new();
         self.journal.read_to_string(&mut said).unwrap();
-        let code = status.code();
+        let code = status.code().or(status.signal().map(|signal| -signal));
         (code.unwrap_or_else(|| panic!("{status}: {said}")), said)
     }
 }
@@ -694,8 +701,12 @@ fn stdout_fsize_failure_grid_refines_model() {
             ..Opts::default()
         };
         let (status, journal) = run_seat_streams(&dir, &opts, &chunks, &[], b"");
-        assert_eq!(status, 0, "limit={limit}: {journal}");
-        model.verify(&dir.join("stdout"), &journal);
+        // A refused size keeps each byte of the result, and cuts nothing.
+        let (want, last) = if model.failed { CUT } else { (0, "") };
+        assert_eq!(status, want, "limit={limit}: {journal}");
+        let warned = journal.strip_suffix(last);
+        let warned = warned.unwrap_or_else(|| panic!("limit={limit}: {journal}"));
+        model.verify(&dir.join("stdout"), warned);
     }
 }
 
@@ -903,8 +914,7 @@ fn a_failed_write_of_stdout_is_never_tried_again() {
     File::create(&step3).unwrap();
     drop(said);
     let (status, rest) = seat.end();
-    assert_eq!(rest, "", "expected no second warning: {rest:?}");
-    assert_eq!(status, 0);
+    assert_eq!((status, rest.as_str()), CUT, "expected no second warning");
 }
 
 // ============================================================================
