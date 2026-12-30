@@ -125,7 +125,7 @@ func renderSet(w io.Writer, path, realm string, entries []*description) error {
 // An example call includes the realm only when the service accepts it.
 func renderEndpoint(w io.Writer, svc string, ep *endpoint, realm string, width int) error {
 	asked := realm
-	if allows[find.Today(svc)] != "" {
+	if allows[find.Path(svc)] != "" {
 		realm = ""
 	}
 	var b strings.Builder

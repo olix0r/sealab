@@ -103,7 +103,7 @@ type host struct {
 }
 
 func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/sealab.task/Output" && h.output != nil {
+	if r.URL.Path == "/sys/task/Output" && h.output != nil {
 		h.output(w, r)
 		return
 	}
@@ -118,7 +118,7 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/":
 		// The service that does not answer is the first by name, so a
 		// reader that took it would have no usage.
-		services := `{"service":"/sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}` + h.listed
+		services := `{"service":"/sys/realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}` + h.listed
 		if h.read != "" {
 			services += `,{"service":"/` + h.read + `","protocol":"` + readapi.Protocol + `"}`
 		}
@@ -129,10 +129,12 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"about":"x",`+realm+`"services":[`+services+`]}`)
 	case r.Method == "GET" && h.describe[strings.TrimPrefix(r.URL.Path, "/")] != "":
 		io.WriteString(w, h.describe[strings.TrimPrefix(r.URL.Path, "/")])
-	case r.URL.Path == "/sealab.realm/List" && h.failList:
+	case r.Method == "GET" && r.URL.Path == "/telemetry/read" && h.read == "telemetry/read":
+		io.WriteString(w, `{"service":"/telemetry/read","protocol":"`+readapi.Protocol+`"}`)
+	case r.URL.Path == "/sys/realm/List" && h.failList:
 		w.WriteHeader(http.StatusServiceUnavailable)
 		io.WriteString(w, `{"code":"unavailable","message":"the Runner does not answer"}`)
-	case r.URL.Path == "/sealab.realm/List":
+	case r.URL.Path == "/sys/realm/List":
 		// As the Linker, the host gives a realm's figures only to a call
 		// that asks for them; the view needs them, so this stand-in
 		// refuses a call that does not.
@@ -144,7 +146,7 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		io.WriteString(w, h.realms)
-	case r.URL.Path == "/sealab.realm/Explain":
+	case r.URL.Path == "/sys/realm/Explain":
 		if h.explain != nil {
 			var in struct{ Realm, Path string }
 			json.Unmarshal(body, &in)
@@ -153,7 +155,7 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// Each path that a view asks of reaches a set.
 		io.WriteString(w, `{"steps":[],"end":"set"}`)
-	case r.URL.Path == "/sealab.realm/Show":
+	case r.URL.Path == "/sys/realm/Show":
 		var in struct{ Realm string }
 		json.Unmarshal(body, &in)
 		if h.realmShow == nil {
@@ -169,14 +171,14 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status, answer := h.realmShow(in.Realm)
 		w.WriteHeader(status)
 		io.WriteString(w, answer)
-	case r.URL.Path == "/sealab.task/Show" && h.show != nil:
+	case r.URL.Path == "/sys/task/Show" && h.show != nil:
 		var in struct{ Task string }
 		json.Unmarshal(body, &in)
 		h.shows = append(h.shows, in.Task)
 		status, answer := h.show(in.Task)
 		w.WriteHeader(status)
 		io.WriteString(w, answer)
-	case r.URL.Path == "/sealab.task/List":
+	case r.URL.Path == "/sys/task/List":
 		h.taskLists++
 		// As the Linker, the host gives the figures of the memory and the
 		// processor only to a call that asks for them.

@@ -264,11 +264,7 @@ func (f *facts) read(ctx context.Context, c *client, id string) {
 // nil for an answer that is whole. The facts of the answer take the place of
 // those of the last read at the first line, and at once when there is none.
 func (f *facts) copy(ctx context.Context, c *client, id string, follow bool) (bool, error) {
-	var resp *http.Response
-	tasks, err := c.system(ctx, find.Task)
-	if err == nil {
-		resp, err = c.send(ctx, 0, http.MethodPost, find.URL(tasks, "Output"), map[string]any{"task": id, "stream": "tether", "lines": factLines, "follow": follow})
-	}
+	resp, err := c.send(ctx, 0, http.MethodPost, find.URL(find.Task.Path, "Output"), map[string]any{"task": id, "stream": "tether", "lines": factLines, "follow": follow})
 	if err != nil {
 		return false, err
 	}

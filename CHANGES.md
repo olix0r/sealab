@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: a client finds a system service by its path alone
+
+### New
+
+`sealab`, `sealab top`, the views, the proxy of a task and the module `sealab` for Python find a system service by its path alone.
+In `sealab service call` without `--realm`, and in `sealab.call` and `sealab.stream` of the module for Python, a name such as `sealab.task` goes to the Linker as you write it, and the Linker reads it as the path.
+A client of this version does not work with a Linker of v0.1.0-rc.4 or older, because it speaks `connect/v1` alone.
+
+### Do
+
+Nothing, when your Linker and your images already speak `connect/v1`: a client in such an image works with this Linker.
+From v0.1.0-rc.4 or older, do the steps of the entry "each call goes on a connection of `connect/v1`, and the Linker relays none" below, which build each image again.
+
 ## 2026-12-30: a harness finds its model at `/s/NAME`, where the name says the API and not the provider
 
 ### New

@@ -348,7 +348,7 @@ func TestTheHoldersAreReadSeldomAndFewAtOnce(t *testing.T) {
 			h.before = func(_, path string, body []byte) {
 				var in struct{ Realm string }
 				json.Unmarshal(body, &in)
-				if path != "/sealab.realm/Show" || !strings.HasPrefix(in.Realm, "ssss") {
+				if path != "/sys/realm/Show" || !strings.HasPrefix(in.Realm, "ssss") {
 					return
 				}
 				mu.Lock()
@@ -413,7 +413,7 @@ func gone(h *host, id string) (remove func(), lists func() int) {
 		return shows(of)
 	}
 	h.before = func(_, path string, _ []byte) {
-		if path != "/sealab.realm/List" {
+		if path != "/sys/realm/List" {
 			return
 		}
 		mu.Lock()

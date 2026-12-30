@@ -13,7 +13,7 @@ import (
 // gives them, and rows of Usage.
 func snap(t *testing.T, realms, tasks string, rows ...readapi.UsageRow) *snapshot {
 	t.Helper()
-	s := &snapshot{reader: "sealab.telemetry.read", rows: rows}
+	s := &snapshot{reader: "telemetry/read", rows: rows}
 	var r struct{ Realms []realm }
 	var k struct{ Tasks []task }
 	if err := json.Unmarshal([]byte(realms), &r); err != nil {

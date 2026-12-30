@@ -38,7 +38,6 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/connectclient"
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/hop"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
@@ -639,7 +638,7 @@ type realmHolds struct {
 	// NoList says that the realm has no /sys/service, so that it describes no
 	// set and gives no list, and the proxy asks each path that it looks for.
 	NoList bool
-	// Telemetry is the name by which the proxy calls the intake of telemetry,
+	// Telemetry is the path at which the proxy calls the intake of telemetry,
 	// or "" when it serves none.
 	Telemetry string
 }
@@ -721,41 +720,27 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 	// A realm with no model answers not_found, and the description of a
 	// service with the name s holds no model. A realm with no /sys/service
 	// answers not_found too: its list says which of the two it is.
-	var root *realmHolds
 	var noList bool
 	body, setErr := get(ctx, socket, modelSet, timeout)
 	switch {
 	case isNotFound(setErr):
 		setErr = nil
-		r, err := listing(ctx, socket, timeout)
-		switch {
-		case isNotFound(err):
-			noList = true
-		case err == nil:
-			root = &r
-		}
+		_, err := listing(ctx, socket, timeout)
+		noList = isNotFound(err)
 	case setErr != nil:
 	case json.Unmarshal(body, &set) != nil:
 		setErr = fmt.Errorf("the realm socket %s answered GET %s with no JSON", socket, modelSet)
 	}
 	h := realmHolds{Entries: set.Entries, NoList: noList}
-	// An intake that does not answer costs the command nothing.
-	intake := find.TelemetryWrite
-	name, err := new(find.Cache).Find(intake, func(url string) ([]byte, error) {
-		return get(ctx, socket, url, timeout)
-	}, isNotFound)
-	switch {
-	case err != nil:
-	case name == intake.Path:
-		h.Telemetry = name
-	default:
-		if root == nil && !noList {
-			if r, err := listing(ctx, socket, timeout); err == nil {
-				root = &r
-			}
-		}
-		if root != nil {
-			h.Telemetry, _ = telemetryService(*root)
+	// The proxy finds the intake of telemetry at that path of the system's
+	// alone: a protocol that another service states grants nothing, so a server
+	// of the realm cannot pose as the intake. The proxy serves OTLP beside the
+	// kinds and not as one of them: it has three paths and no provider, no
+	// program requires it, and no variable names its service. An intake that
+	// does not answer costs the command nothing.
+	for _, e := range at(ctx, socket, find.TelemetryWrite.Path, timeout).Entries {
+		if e.Protocol == otlp.Protocol && e.Error == nil {
+			h.Telemetry = find.TelemetryWrite.Path
 		}
 	}
 	return h, setErr
@@ -1076,23 +1061,7 @@ func pointAtCerts(env []string, path string) []string {
 // loopback of a task is its own.
 const OTLPAddress = "127.0.0.1:4318"
 
-// telemetryService returns the realm's name of the telemetry service, which
-// is host.TelemetryWriteName when the realm holds it, it answers and it states
-// otlp.Protocol. The proxy finds the service by that name of the system's: a
-// protocol that another service states grants nothing, so a server of the
-// realm cannot pose as the intake. The proxy serves OTLP beside the kinds and
-// not as one of them: it has three paths and no provider, no program requires
-// it, and no variable names its service.
-func telemetryService(h realmHolds) (string, bool) {
-	for _, e := range h.Entries {
-		if find.URL(e.Service) == find.URL(host.TelemetryWriteName) && e.Protocol == otlp.Protocol && e.Error == nil {
-			return host.TelemetryWriteName, true
-		}
-	}
-	return "", false
-}
-
-// otlpHandler serves the address of OTLP over HTTP for the realm's name of a
+// otlpHandler serves the address of OTLP over HTTP for the realm's path of a
 // telemetry service. A POST of one of the three paths of OTLP becomes a POST
 // of the endpoint of its signal, which upstream passes on. The answer passes as
 // it is: an exporter reads the status alone. The handler answers every other

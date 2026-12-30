@@ -57,21 +57,24 @@ func newRowsHost(t *testing.T) *rowsHost {
 	reply := func(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"about":"x","services":[{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"/sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"/sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"/sealab.telemetry.read","protocol":"` + readapi.Protocol + `"},{"service":"/bsky.read","protocol":"bsky/v1"}]}`))
+		w.Write([]byte(`{"about":"x","services":[{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"/sys/task","protocol":"sealab.olix0r.net/task/v1"},{"service":"/sys/realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"/telemetry/read","protocol":"` + readapi.Protocol + `"},{"service":"/bsky.read","protocol":"bsky/v1"}]}`))
 	})
-	mux.HandleFunc("/sealab.realm/List", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/telemetry/read", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"service":"/telemetry/read","protocol":"` + readapi.Protocol + `"}`))
+	})
+	mux.HandleFunc("/sys/realm/List", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"realms":[{"id":"r","name":"team"}]}`))
 	})
-	mux.HandleFunc("/sealab.realm/Show", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sys/realm/Show", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"id":"r","name":"team","services":[{"name":"bsky.read","protocol":"bsky/v1","to":"bsky.read"}]}`))
 	})
-	mux.HandleFunc("/sealab.task/List", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sys/task/List", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"tasks":[{"id":"w1","realm":"team","label":"worker","state":"exited","trace_id":"` + jsonTraceA + `"}]}`))
 	})
-	mux.HandleFunc("/sealab.task/Show", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sys/task/Show", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"id":"w1","realm":"team","label":"worker","state":"exited","trace_id":"` + jsonTraceA + `"}`))
 	})
-	mux.HandleFunc("/sealab.telemetry.read/Trace", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/telemetry/read/Trace", func(w http.ResponseWriter, r *http.Request) {
 		var in readapi.TraceInput
 		json.NewDecoder(r.Body).Decode(&in)
 		h.mu.Lock()
@@ -84,7 +87,7 @@ func newRowsHost(t *testing.T) *rowsHost {
 		}
 		reply(w, readapi.TraceOutput{Spans: spans[in.TraceID]})
 	})
-	mux.HandleFunc("/sealab.telemetry.read/Follow", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/telemetry/read/Follow", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Path string
 			Once bool
@@ -105,7 +108,7 @@ func newRowsHost(t *testing.T) *rowsHost {
 		w.Write([]byte(`{"export":{"resourceSpans":[{"resource":{"attributes":[{"key":"sealab.speaker","value":{"stringValue":"system"}}]},"scopeSpans":[{"spans":[{"traceId":"` + jsonTraceA + `","spanId":"` + spanN(0, 9) + `","name":"bsky.read/Profile","startTimeUnixNano":"1797249600000000000","endTimeUnixNano":"1797249600300000000","attributes":[{"key":"sealab.service","value":{"stringValue":"bsky.read"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":"sealab.endpoint","value":{"stringValue":"Profile"}},{"key":"http.response.status_code","value":{"intValue":"200"}},{"key":"sealab.bytes_up","value":{"intValue":"512"}}]},{"traceId":"` + jsonTraceA + `","spanId":"` + spanN(0, 8) + `","name":"other/Feed","startTimeUnixNano":"1797249500000000000","endTimeUnixNano":"1797249500100000000","attributes":[{"key":"sealab.service","value":{"stringValue":"other"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":"sealab.endpoint","value":{"stringValue":"Feed"}}]}]}]}]},"path":"/r/w1","cursor":"c"}` + "\n"))
 	})
 	h.socket = standIn(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.read != nil && strings.HasPrefix(r.URL.Path, "/sealab.telemetry.read/") {
+		if h.read != nil && strings.HasPrefix(r.URL.Path, "/telemetry/read/") {
 			h.read.ServeHTTP(w, r)
 			return
 		}
@@ -232,7 +235,7 @@ func errorLine(out string) string {
 func TestViewJSONRefusesAsTheSameCommandWithOpenDoes(t *testing.T) {
 	withProgram(t)
 	s := rextest.New(t, "")
-	empty, _ := traceSocket(t, "sealab.telemetry.read", nil)
+	empty, _ := traceSocket(t, "telemetry/read", nil)
 	none, _ := traceSocket(t, "", nil)
 	for _, c := range []struct{ socket, code string }{{empty, "not_found"}, {none, "unavailable"}} {
 		for _, view := range [][]string{{"view", "trace", testTrace}, {"view", "span", testTrace, testSpan}} {
@@ -244,7 +247,7 @@ func TestViewJSONRefusesAsTheSameCommandWithOpenDoes(t *testing.T) {
 		}
 	}
 	// A span that the trace lacks.
-	socket, _ := traceSocket(t, "sealab.telemetry.read", someSpan())
+	socket, _ := traceSocket(t, "telemetry/read", someSpan())
 	code, out, errb := inRex(socket, s, "view", "trace", "--json", "--span", "1111111111111111", testTrace)
 	if code != 1 || errb != "" || !strings.HasPrefix(errorLine(out), "sealab: not_found: ") || strings.Contains(out, "spans") {
 		t.Errorf("a span that the trace lacks: exit %d, stdout %q, stderr %q", code, out, errb)

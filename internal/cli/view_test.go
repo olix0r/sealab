@@ -312,7 +312,7 @@ func TestViewAndTopOpenNearAPane(t *testing.T) {
 	h := newTaskHost(t)
 	taskID := h.task(t, "daftpunk", "--label", "lead")
 	realmID := h.realmID(t, "daftpunk")
-	traceSock, _ := traceSocket(t, "sealab.telemetry.read", someSpan())
+	traceSock, _ := traceSocket(t, "telemetry/read", someSpan())
 	for _, c := range []struct {
 		name, socket string
 		args         []string

@@ -7,18 +7,18 @@ import (
 )
 
 // An answer to GET of the path that is an error other than not_found is the
-// error of Find, and no decision: the next call asks again.
+// error of Serves, and no decision: the next call asks again.
 func TestAnErrorOtherThanNotFoundIsNoDecision(t *testing.T) {
 	broken := errors.New("unavailable")
 	asked := 0
 	var c Cache
 	for range 2 {
-		name, err := c.Find(Task, func(string) ([]byte, error) {
+		serves, err := c.Serves(Task, func(string) ([]byte, error) {
 			asked++
 			return nil, broken
 		}, func(error) bool { return false })
-		if name != "" || !errors.Is(err, broken) {
-			t.Errorf("Find = %q, %v, want the error of get", name, err)
+		if serves || !errors.Is(err, broken) {
+			t.Errorf("Serves = %t, %v, want the error of get", serves, err)
 		}
 	}
 	if asked != 2 {
@@ -26,14 +26,14 @@ func TestAnErrorOtherThanNotFoundIsNoDecision(t *testing.T) {
 	}
 }
 
-// A lookup of one service does not wait for the lookup of another that hangs.
+// The question of one service does not wait for that of another that hangs.
 func TestALookupDoesNotWaitForTheLookupOfAnotherService(t *testing.T) {
 	asked, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
 	none := errors.New("not_found")
 	notFound := func(error) bool { return true }
 	var c Cache
-	go c.Find(Task, func(string) ([]byte, error) {
+	go c.Serves(Task, func(string) ([]byte, error) {
 		close(asked)
 		<-release
 		return nil, none
@@ -41,12 +41,12 @@ func TestALookupDoesNotWaitForTheLookupOfAnotherService(t *testing.T) {
 	<-asked
 	done := make(chan struct{})
 	go func() {
-		c.Find(Realm, func(string) ([]byte, error) { return nil, none }, notFound)
+		c.Serves(Realm, func(string) ([]byte, error) { return nil, none }, notFound)
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Error("Find of the realm service waits for that of the task service")
+		t.Error("Serves of the realm service waits for that of the task service")
 	}
 }

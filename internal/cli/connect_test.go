@@ -142,7 +142,7 @@ func TestTaskRunAsksForRunAndCarriesFrames(t *testing.T) {
 func TestARefusedRunSaysWhy(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"realm":{"name":"reef"},"services":[]}`, nil)
-	l.Refuse("/sealab.task/Run", service.NotFound, "no name sealab.task")
+	l.Refuse("/sys/task/Run", service.NotFound, "no name sealab.task")
 	code, _, errb := runConnect(l, "", "task", "run", "--realm", "below", "runs")
 	if code == 0 || !strings.Contains(errb, "realm reef does not hold /sys/task") {
 		t.Errorf("exit %d, %q", code, errb)

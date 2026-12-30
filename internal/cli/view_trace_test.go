@@ -26,12 +26,17 @@ func traceSocket(t *testing.T, read string, spans []readapi.Span) (string, func(
 	var asked []string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		services := `{"service":"/sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}`
+		services := `{"service":"/sys/task","protocol":"sealab.olix0r.net/task/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}`
 		if read != "" {
 			services += `,{"service":"/` + read + `","protocol":"` + readapi.Protocol + `"}`
 		}
 		w.Write([]byte(`{"about":"x","services":[` + services + `]}`))
 	})
+	if read != "" {
+		mux.HandleFunc("/"+read, func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"service":"/` + read + `","protocol":"` + readapi.Protocol + `"}`))
+		})
+	}
 	mux.HandleFunc("/"+read+"/Trace", func(w http.ResponseWriter, r *http.Request) {
 		var in readapi.TraceInput
 		json.NewDecoder(r.Body).Decode(&in)
@@ -61,7 +66,7 @@ func openedTrace(socket, split string, command ...string) []string {
 // prints the id of the pane.
 func TestViewTraceOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 	withProgram(t)
-	socket, _ := traceSocket(t, "sealab.telemetry.read", someSpan())
+	socket, _ := traceSocket(t, "telemetry/read", someSpan())
 	s := rextest.New(t, "")
 	code, out, errb := inRex(socket, s, "view", "trace", "--open", "right", strings.ToUpper(testTrace))
 	if code != 0 || out != "block:00000000-0000-0000-0000-000000000001\n" || errb != "" {
@@ -80,7 +85,7 @@ func TestViewTraceOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 // TRACE is 32 hexadecimal digits, not all zeros; SPAN is 16; any other text
 // is a misuse, and nothing reaches the socket or rex.
 func TestViewTraceMisuse(t *testing.T) {
-	socket, asked := traceSocket(t, "sealab.telemetry.read", someSpan())
+	socket, asked := traceSocket(t, "telemetry/read", someSpan())
 	s := rextest.New(t, "")
 	for _, c := range []struct{ args, want string }{
 		{"view trace", `needs TRACE`},

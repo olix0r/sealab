@@ -16,9 +16,9 @@ import (
 // mapping of their endpoints, but for realm apply: docs/realm-contract.md, "The
 // system's services".
 var (
-	realmService  = find.Realm.Name
-	taskService   = find.Task.Name
-	volumeService = find.Volume.Name
+	realmService  = find.Realm.Path
+	taskService   = find.Task.Path
+	volumeService = find.Volume.Path
 )
 
 // allows identifies the system services whose calls depend on the caller.
@@ -39,23 +39,17 @@ type client struct {
 
 	sock string
 	root *rootInfo
-	// cache is the decisions of system, when ctx carries none.
+	// cache is the decisions of serves, when ctx carries none.
 	cache *find.Cache
 }
 
-// system returns the name by which the command calls name: for today's name
-// of a service of the system, what find.Cache.Find gives, and any other name
-// itself.
-func (c *client) system(name string) (string, error) {
-	for _, s := range find.System {
-		if find.URL(s.Name) == find.URL(name) {
-			if c.cache == nil {
-				c.cache = &find.Cache{}
-			}
-			return find.From(c.ctx, c.cache).Find(s, c.get, func(err error) bool { return isCode(err, "not_found") })
-		}
+// serves reports whether the path of s describes its protocol: see
+// find.Cache.Serves.
+func (c *client) serves(s find.Service) (bool, error) {
+	if c.cache == nil {
+		c.cache = &find.Cache{}
 	}
-	return name, nil
+	return find.From(c.ctx, c.cache).Serves(s, c.get, func(err error) bool { return isCode(err, "not_found") })
 }
 
 // rootInfo is the answer of List of /sys/service: where the caller is, and what it holds.
@@ -210,10 +204,6 @@ func (c *client) callFor(timeout time.Duration, svc, endpoint string, in, out an
 	if err != nil {
 		return nil, err
 	}
-	svc, err = c.system(svc)
-	if err != nil {
-		return nil, err
-	}
 	b, err := doContext(c.ctx, timeout, sock, http.MethodPost, find.URL(svc, endpoint), body)
 	if isCode(err, "not_found") {
 		if lack := c.lacks(svc); lack != nil {
@@ -231,27 +221,18 @@ func (c *client) callFor(timeout time.Duration, svc, endpoint string, in, out an
 	return b, nil
 }
 
-// named is the form of name that system finds, and name itself when system
-// cannot tell. A message for a person names a service by it.
-func (c *client) named(name string) string {
-	if found, err := c.system(name); err == nil {
-		return found
-	}
-	return name
-}
-
 // holds reports whether the caller, whose list is r, holds the service of the
-// system with today's name. A path that system finds is held.
-func (c *client) holds(r *rootInfo, name string) bool {
-	found := c.named(name)
-	return found != name || r.holds(name)
+// system s. A path that serves s is held.
+func (c *client) holds(r *rootInfo, s find.Service) bool {
+	serves, err := c.serves(s)
+	return err == nil && serves || r.holds(s.Path)
 }
 
 // lacks returns the refusal of a realm that does not hold svc, one of the
 // system's services, or nil when the caller holds it or cannot tell. It names
 // the realm and the service.
 func (c *client) lacks(svc string) error {
-	if allows[svc] == "" {
+	if allows[find.Path(svc)] == "" {
 		return nil
 	}
 	r, err := c.here()

@@ -13,7 +13,6 @@ import (
 	"syscall"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
@@ -658,25 +657,17 @@ func viewTrace(c *client, a *args) error {
 	return showView(c, v, p)
 }
 
-// readerOf returns the read service at the socket: its path, or else the
-// system's name host.TelemetryReadName, when the service answers and states
-// the protocol. No other name leads to it, as a server can state the protocol
-// too.
+// readerOf returns the path of the read service, when the path describes the
+// protocol. No other path leads to it, as a server can state the protocol too.
 func readerOf(c *client) (string, error) {
-	name, err := c.system(host.TelemetryReadName)
-	if err != nil || name != host.TelemetryReadName {
-		return name, err
-	}
-	root, err := c.here()
+	serves, err := c.serves(find.TelemetryRead)
 	if err != nil {
 		return "", err
 	}
-	for _, s := range root.Services {
-		if samePath(s.Service, host.TelemetryReadName) && s.Protocol == readapi.Protocol && s.Error == nil {
-			return host.TelemetryReadName, nil
-		}
+	if !serves {
+		return "", failf("unavailable", "no service %s of the protocol %s answers at the socket", find.TelemetryRead.Path, readapi.Protocol)
 	}
-	return "", failf("unavailable", "no service %s of the protocol %s answers at the socket", host.TelemetryReadName, readapi.Protocol)
+	return find.TelemetryRead.Path, nil
 }
 
 // maxTraceParts is the most parts of Trace that viewSpan reads.

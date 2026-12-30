@@ -14,18 +14,17 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
-// The view calls the lists of realms and tasks, and finds the read service, by
-// their paths first and by today's names second. It asks GET of each path once
-// in all its reads. GET / lists the services for a person, and finds no service
-// whose path answers.
-func TestTheViewFindsItsServicesByTheirPathsFirst(t *testing.T) {
+// The view calls the lists of realms and tasks, and finds the read service, at
+// their paths alone. It asks GET of the path of the read service once in all
+// its reads, and finds no read service at another name.
+func TestTheViewFindsItsServicesAtTheirPathsAlone(t *testing.T) {
 	for _, l := range findtest.Layouts {
 		t.Run(l.Says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: l.Layout}
 			c := newClient(standIn(t, s))
-			reader := s.Target("sealab.telemetry.read")
-			if l.Layout != findtest.Paths {
-				reader = "sealab.telemetry.read"
+			reader := ""
+			if l.Layout == findtest.Paths {
+				reader = "/telemetry/read"
 			}
 			for range 2 {
 				snap, err := c.lists(context.Background(), time.Now())
@@ -36,15 +35,8 @@ func TestTheViewFindsItsServicesByTheirPathsFirst(t *testing.T) {
 					t.Errorf("reader %q, want %q", snap.reader, reader)
 				}
 			}
-			for _, path := range []string{"/sys/realm", "/sys/task", "/telemetry/read"} {
-				if s.Count("GET "+path) != 1 {
-					t.Errorf("saw %v, want one GET %s", s.Seen(), path)
-				}
-			}
-			for _, name := range []string{"sealab.realm", "sealab.task"} {
-				if s.Count("POST "+s.Target(name)+"/List") != 2 {
-					t.Errorf("saw %v, want %s/List twice", s.Seen(), s.Target(name))
-				}
+			if s.Count("GET /telemetry/read") != 1 || s.Count("POST /sys/realm/List") != 2 || s.Count("POST /sys/task/List") != 2 {
+				t.Errorf("saw %v, want one GET /telemetry/read, and each list twice at its path", s.Seen())
 			}
 		})
 	}
@@ -104,30 +96,5 @@ func TestTheViewCallsItsServicesByThePath(t *testing.T) {
 	}
 	if d := c.describe(ctx, "/sys/task"); d.why != "" || !slices.Equal(d.endpoints, []string{"List"}) {
 		t.Errorf("describe = %q, %q; saw %v", d.endpoints, d.why, s.Seen())
-	}
-}
-
-// The message of an answer with too many parts names the read service by the
-// form that the view found.
-func TestTheMessageOfTooManyPartsNamesTheFormThatWasFound(t *testing.T) {
-	for reader, form := range map[string]string{
-		"/telemetry/read":       "/telemetry/read",
-		"sealab.telemetry.read": "/sealab.telemetry.read",
-	} {
-		s := &findtest.Stand{Answers: map[string]string{
-			form + "/Usage": `{"more":"a"}`,
-			form + "/Trace": `{"cursor":"a"}`,
-		}}
-		c := newClient(standIn(t, s))
-		ctx := context.Background()
-		_, _, err := c.usage(ctx, reader, readapi.UsageInput{})
-		if want := form + "/Usage has more than 20 parts"; err == nil || err.Error() != want {
-			t.Errorf("usage: %v, want %q", err, want)
-		}
-		d := newTraceData(ctx, tview.NewApplication(), c, "0123456789abcdef0123456789abcdef")
-		_, _, err = d.readTrace(reader, d.id, "", 1)
-		if want := form + "/Trace has more than 20 parts"; err == nil || err.Error() != want {
-			t.Errorf("readTrace: %v, want %q", err, want)
-		}
 	}
 }

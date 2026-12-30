@@ -33,7 +33,7 @@ func taskOfTools(t *testing.T, gate <-chan struct{}, ids ...int) (sim tcell.Simu
 	h := tracesHost(traces)
 	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	h.before = func(_, path string, _ []byte) {
-		if path == "/sealab.task/Show" {
+		if path == "/sys/task/Show" {
 			<-gate
 		}
 	}

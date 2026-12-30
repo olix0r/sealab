@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -60,7 +60,7 @@ func holdsTelemetry(names ...string) *realm {
 // type as the client sent them. Every other request gets 404 from the proxy,
 // and does not reach the realm.
 func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
-	rl := holdsTelemetry(host.TelemetryWriteName)
+	rl := holdsTelemetry(find.TelemetryWrite.Path)
 	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	post := func(path, body string) int {
@@ -86,7 +86,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 				t.Errorf("POST %s: the status is %d, want 200", path, got)
 			}
 		}
-		for _, path := range []string{"/v1/profiles", "/", "/sealab.telemetry.write/Traces", "/v1/traces/"} {
+		for _, path := range []string{"/v1/profiles", "/", "/telemetry/write/Traces", "/v1/traces/"} {
 			if got := post(path, `{}`); got != http.StatusNotFound {
 				t.Errorf("POST %s: the status is %d, want 404", path, got)
 			}
@@ -110,7 +110,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 		t.Errorf("stderr %q, want nothing", r.errput())
 	}
 	reqs := rl.seen()
-	want := []string{"/sealab.telemetry.write/Traces", "/sealab.telemetry.write/Metrics", "/sealab.telemetry.write/Logs"}
+	want := []string{"/telemetry/write/Traces", "/telemetry/write/Metrics", "/telemetry/write/Logs"}
 	if len(reqs) != len(want) {
 		t.Fatalf("the realm saw %d calls, want %d: %+v", len(reqs), len(want), reqs)
 	}
@@ -134,11 +134,11 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 	}
 }
 
-// The proxy calls the intake by its name, sealab.telemetry.write. A server of the
+// The proxy calls the intake at its path, /telemetry/write. A server of the
 // realm that states the protocol of the telemetry service, under a name that
 // sorts first, is no intake: the protocol grants no trust.
-func TestTheProxyCallsTheTelemetryServiceByItsName(t *testing.T) {
-	rl := holdsTelemetry("a", host.TelemetryWriteName)
+func TestTheProxyCallsTheTelemetryServiceByItsPath(t *testing.T) {
+	rl := holdsTelemetry("a", find.TelemetryWrite.Path)
 	rl.servers = map[string]bool{"a": true}
 	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
@@ -153,35 +153,14 @@ func TestTheProxyCallsTheTelemetryServiceByItsName(t *testing.T) {
 	if err != nil || status != 3 {
 		t.Fatalf("status %d, %v", status, err)
 	}
-	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/sealab.telemetry.write/Logs" {
-		t.Fatalf("the realm saw %+v, want one call of /sealab.telemetry.write/Logs", reqs)
+	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/telemetry/write/Logs" {
+		t.Fatalf("the realm saw %+v, want one call of /telemetry/write/Logs", reqs)
 	}
 }
 
-// The Linker lists a name in GET / as a path, with "/" first.
-func TestTheProxyFindsTheTelemetryServiceThatTheListingGivesAsAPath(t *testing.T) {
-	rl := holdsTelemetry("/" + host.TelemetryWriteName)
-	r := newRun(t, standIn(t, rl), holdScript)
-	r.c.otlpAddress = freeAddress(t)
-	status, err := r.during(t, func() {
-		resp, err := http.Post("http://"+r.c.otlpAddress+"/v1/logs", "application/json", strings.NewReader(`{}`))
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		resp.Body.Close()
-	})
-	if err != nil || status != 3 {
-		t.Fatalf("status %d, %v", status, err)
-	}
-	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/sealab.telemetry.write/Logs" {
-		t.Fatalf("the realm saw %+v, want one call of /sealab.telemetry.write/Logs", reqs)
-	}
-}
-
-// A realm that holds no service by the name sealab.telemetry.write gets no address
-// of OTLP, whatever protocol its other services state.
-func TestTheProxyServesNoOTLPWithoutTheTelemetryName(t *testing.T) {
+// A realm that holds no service at /telemetry/write gets no address of OTLP,
+// whatever protocol its other services state.
+func TestTheProxyServesNoOTLPWithoutTheTelemetryPath(t *testing.T) {
 	rl := holdsTelemetry("a")
 	rl.servers = map[string]bool{"a": true}
 	r := newRun(t, standIn(t, rl), holdScript)
@@ -205,7 +184,7 @@ func TestAnAddressOfOTLPThatIsHeldCostsTheCommandNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	rl := holdsTelemetry(host.TelemetryWriteName)
+	rl := holdsTelemetry(find.TelemetryWrite.Path)
 	r := newRun(t, standIn(t, rl), holdScript)
 	r.c.otlpAddress = ln.Addr().String()
 	status, err := r.during(t, func() {})

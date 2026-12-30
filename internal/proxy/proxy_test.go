@@ -118,7 +118,7 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/s" {
 		var entries []map[string]any
 		for _, s := range rl.services {
-			if !strings.HasPrefix(s, "sealab.") {
+			if !strings.HasPrefix(s, "sealab.") && !strings.HasPrefix(s, "/") {
 				e := rl.entry(s)
 				e["service"] = "/s/" + s
 				entries = append(entries, e)
@@ -129,7 +129,12 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// As today's Linker, the stand-in has no path of a set or of the system.
+	// A realm that holds the intake of telemetry describes it at its path.
+	if r.Method == http.MethodGet && r.URL.Path == "/telemetry/write" && slices.Contains(rl.services, r.URL.Path) {
+		json.NewEncoder(w).Encode(rl.entry(r.URL.Path))
+		return
+	}
+	// Else the stand-in has no /s and no /telemetry/write.
 	if r.Method == http.MethodGet && (r.URL.Path == "/s" || r.URL.Path == "/telemetry/write") {
 		w.WriteHeader(http.StatusNotFound)
 		io.WriteString(w, `{"code":"not_found","message":"not found"}`)
@@ -527,7 +532,7 @@ func (r *run) anthropicAddress() *http.Client {
 func holdsAnthropic(services ...string) *realm {
 	protocols := map[string]string{}
 	for _, s := range services {
-		if s != linker.RealmService && s != linker.TaskService && !strings.HasPrefix(s, "sealab.") {
+		if s != linker.RealmService && s != linker.TaskService && !strings.HasPrefix(s, "sealab.") && !strings.HasPrefix(s, "/") {
 			protocols[s] = anthropic.Protocol
 		}
 	}

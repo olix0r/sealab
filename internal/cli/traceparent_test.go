@@ -32,14 +32,14 @@ func tracesOf(t *testing.T, env map[string]string, args ...string) map[string][]
 			io.WriteString(w, `{"said":"hi hi"}`+"\n")
 		case "/demo.Echo/Ping":
 			io.WriteString(w, "{}\n")
-		case "/sealab.task/Output":
+		case "/sys/task/Output":
 			io.WriteString(w, "out\n")
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"id":"t0000001"}`)
 		}
 	}))
-	l.Frames("/sealab.task/Run", "t0000001", func(_ string, in io.Reader, out io.Writer) {
+	l.Frames("/sys/task/Run", "t0000001", func(_ string, in io.Reader, out io.Writer) {
 		inputOf(in)
 		service.WriteFrame(out, service.FrameStatus, []byte(`{"state":"exited","exit_code":0}`))
 	})
@@ -73,10 +73,10 @@ func TestEachCallCarriesTheTraceContextOfTheEnvironment(t *testing.T) {
 	}{
 		{[]string{"service", "call", "demo.Echo/Say", "text=hi"}, "/demo.Echo/Say"},
 		{[]string{"service", "call", "demo.Echo/Say", `{"text":"hi"}`}, "/demo.Echo/Say"},
-		{[]string{"task", "run", "--realm", "daftpunk", "runs"}, "ask /sealab.task/Run"},
-		{[]string{"task", "run", "--detach", "--realm", "daftpunk", "runs"}, "/sealab.task/Spawn"},
+		{[]string{"task", "run", "--realm", "daftpunk", "runs"}, "ask /sys/task/Run"},
+		{[]string{"task", "run", "--detach", "--realm", "daftpunk", "runs"}, "/sys/task/Spawn"},
 		{[]string{"service", "call", "demo.Echo/Ping"}, "/demo.Echo/Ping"},
-		{[]string{"task", "output", "t0000001"}, "/sealab.task/Output"},
+		{[]string{"task", "output", "t0000001"}, "/sys/task/Output"},
 	} {
 		args := c.args
 		got := tracesOf(t, map[string]string{service.TraceEnv: tp}, args...)
@@ -124,8 +124,8 @@ func TestTopCarriesTheTraceContextWithTheCallThatFindsItsRealm(t *testing.T) {
 	const tp = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 	env := map[string]string{service.TraceEnv: tp, "REX_BLOCK": testBlock, "PATH": rextest.New(t, "").Dir}
 	got := tracesOf(t, env, "top", "--open", "tab", "team")
-	if _, ok := got["/sealab.realm/Show"]; !ok {
-		t.Errorf("top made the requests %v, want one of /sealab.realm/Show", got)
+	if _, ok := got["/sys/realm/Show"]; !ok {
+		t.Errorf("top made the requests %v, want one of /sys/realm/Show", got)
 	}
 	for path, values := range got {
 		if len(values) != 1 || values[0] != tp {
