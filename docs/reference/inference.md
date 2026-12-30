@@ -11,7 +11,7 @@ The command is `sealab-svc-anthropic --name SERVICE --key FILE [--kind auto|key|
 It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary and the certificate authorities, and the binary `sealab` holds no inference service.
 In this document, "the provider" is the company whose API the service calls.
 Each inference service is the server of a daemon, and the root binds its name (see `docs/reference/services.md`, "A name that the root binds"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in the provider's format.
-Two inference services are two daemons, so two tasks, with two names and two secrets, so that realms can draw on two accounts, of one provider or of two.
+Two inference services are two daemons, so two tasks, with two names, and each service but the llama service has a secret of its own, so that realms can draw on two accounts, of one provider or of two.
 A maker binds one or the other into a realm, as it binds any service that it holds, under a path of its choice (`docs/reference/realms.md`, "A realm's services").
 The proxy, `sealab-proxy`, finds the service of a kind at `/model/KIND`, such as `/model/anthropic` (see `docs/reference/agents.md`, "The proxy").
 
@@ -76,13 +76,14 @@ A failure inside the relay answers in the provider's error format, `{"type":"err
 | The provider cannot be reached, answers 101 or a redirect, or sends more than 5 informational answers or a head above 256 KiB | 502 `api_error` | `true` |
 | The answer does not begin within 11 minutes | 504 `timeout_error` | `true` |
 | The body of the call breaks off | 400 `invalid_request_error` | |
-| The answer breaks off after its status, or no byte of it arrives for 11 minutes | the connection is cut, and the answer has no end on the wire | |
+| The answer breaks off after its status, or no byte of it arrives for 11 minutes | the connection is cut (on HTTP/2, the stream is reset), and the answer has no end on the wire | |
 
 A call that the service refuses before the relay, for its scope, its method or its path, gets sealab's own error form, as at any other service.
 
 No error that the service makes names the key, the content of the key file, or its path.
 The provider's body and headers pass as they came, but for the changes that "The inference service" lists for the relay, so the service cannot hold the provider to this.
 An error that leaves the body of the call unread says `Connection: close`, so the answer does not wait for the rest of the body.
+On HTTP/2, the answer does not carry that header, and the server ends the connection when its calls in progress have ended.
 
 The bounds on calls at once are 64 for the service and 16 for one caller's realm path, by default.
 The service counts a call by the exact realm path of its caller: a realm below it has a count of its own.
@@ -92,6 +93,8 @@ Each call in progress holds a connection to the provider and buffers of some ten
 The bounds of time: 10 seconds to read the head of a request, 10 seconds to connect to the provider, 10 seconds for TLS, 11 minutes for the head of the answer to arrive after the body has gone, and 11 minutes of stillness within an answer.
 An answer that is not a stream can take ten minutes to begin, so the bound is 11 minutes.
 A body and an answer that still move have no bound.
+The server also ends a connection on which no call runs for 2 minutes.
+It ends an HTTP/2 connection, with each of its calls, when its client takes no byte of a write for 30 seconds.
 
 ## The key file
 
@@ -214,7 +217,7 @@ Only the provider's part differs:
   In this service, "the key" and "the key file" are the credential and its file, of either kind.
 - The service states `openai.com/responses/v1`, and has one endpoint, `Responses`.
   Its body is the JSON body of a request of the Responses API, as the caller sent it.
-  `POST /main.openai/Responses` becomes `POST https://api.openai.com/v1/responses` for a key, and `POST https://chatgpt.com/backend-api/codex/responses` for an account login, with no query.
+  `POST /Responses` of the service becomes `POST https://api.openai.com/v1/responses` for a key, and `POST https://chatgpt.com/backend-api/codex/responses` for an account login, with no query.
   A call that has a query gets 400 `invalid_request_error`, as the provider's own proxy for Codex refuses it.
   The answer, a stream of server-sent events or JSON, passes as it arrives.
   Its status and its headers pass, with the changes that the relay makes (see above).
@@ -277,6 +280,7 @@ Only the provider's part differs:
 
 An install with Nix states the service as a daemon of a realm with the fragment `openai` (`docs/reference/install.md`, "A fragment").
 The operator who builds the image from its Containerfile installs it as `main.openai`, with a secret of its own.
+Build the binary and the image first (see `docs/reference/install.md`, "The other services").
 
 Run these two commands alone: the second waits for the key.
 Paste the API key, then press Enter.
@@ -446,7 +450,8 @@ The program `sealab-agy-login` of the agent image (see `docs/reference/agents.md
 It runs `agy` with a private home, and writes the login into the directory of the secret as a new file of mode 0600 and a rename, so that the service never reads a part.
 The directory holds the login and nothing else.
 
-1. Make a directory of mode 0700 at an absolute path, `~/.config/sealab/secrets/antigravity`: `mkdir -p -m 0700 DIR`.
+1. Make a directory of mode 0700 at an absolute path: `mkdir -p -m 0700 ~/.config/sealab/secrets/antigravity`.
+   The steps below call it `DIR`.
 2. Build the agent image (see `docs/reference/install.md`, "Install").
 3. Log in with the image, with the directory writable at `/run/sealab/secret`.
    The root of the container is the owner of the directory, so the container runs as user 0:
@@ -566,8 +571,9 @@ It shares the program of `internal/inference`, and this section says only what d
 - The service states `thinkingmachines.dev/tinker/v1`, the constant `tinker.Protocol` in `internal/inference/tinker`.
   It has one endpoint for each call that a training, a sampling and an evaluation make, below `https://tinker.thinkingmachines.dev/services/tinker-prod/api/v1/`:
   `ClientConfig`, `ClientDynamicConfig`, `CreateSession`, `SessionHeartbeat`, `Telemetry`, `CreateModel`, `GetInfo`, `LoadWeights`, `ForwardBackward`, `OptimStep`, `SaveWeights`, `SaveWeightsForSampler`, `CreateSamplingSession`, `JoinSamplingSession`, `Asample`, `RetrieveFuture`, `RetrieveFutures` and `CancelFuture` are `POST` to the path of the same name in snake case, such as `POST .../create_model`.
+  `ClientConfig` and `ClientDynamicConfig` differ: their paths are `client/config` and `client/dynamic_config`.
   `GetServerCapabilities` is `GET .../get_server_capabilities`.
-  `Samplers` is `GET .../samplers/ID`, and the call carries the ID in the query, `Samplers?id=ID`, because every call reaches the service as a `POST` with no part of the path after the endpoint's name.
+  `Samplers` is `GET .../samplers/ID`, and the call carries the ID in the query, `Samplers?id=ID`, because each endpoint of the service takes a `POST` of its own path, and does not take a path below it.
   The service checks the ID: at most 256 bytes of letters, digits and `-`, `_`, `:` and `.`, the first a letter or a digit.
   A call with another ID, with another query, with the parameter twice or with none gets 400, and no call goes to the provider.
 - The service passes no other path of the provider.
@@ -674,7 +680,8 @@ The service runs the server as its child with `--server`, or passes calls to a s
 The image `localhost/sealab-svc-llama:dev` holds llama.cpp's server, built with CUDA for one GPU architecture (see `docs/reference/install.md`, "Install"), at `/opt/llama/llama-server`, and the binary.
 Its entry point gives `--server /opt/llama/llama-server`, so the arguments of a daemon give no `--server`.
 The mode without `--server` is for a server that another program of the task runs.
-A task of this image cannot use it: the daemon's arguments follow the entry point, so the service always runs the server of the image, and first removes the file at the upstream path.
+The arguments of a daemon follow the entry point, so the service of this image runs the server of the image, and first removes the file at the upstream path.
+An argument that gives `--server` again takes the place of the entry point's: the last one counts.
 It shares the program of `internal/inference`: the relay, the bounds, the record and the removal of every credential of a call work as this chapter says.
 The command is `sealab-svc-llama --name SERVICE [--upstream PATH] [--server PROGRAM] [--server-socket-flag FLAG] [--max-calls 64] [--max-calls-per-realm 16] [-- ARG...]`.
 `--upstream` is an absolute path, and by default `upstream.sock` in the directory for temporary files.

@@ -2,6 +2,8 @@
 
 This page is for an operator who asks what sealab keeps on a host, where, and with what bounds.
 `docs/reference/install.md` says how to install it.
+The host also keeps these, which this page does not describe:
+the telemetry store in `$XDG_STATE_HOME/sealab/services`, the volumes of realms and the images in podman, the keys in `$XDG_CONFIG_HOME/sealab/secrets`, the unit files and the programs.
 
 ## The seccomp profile of tasks
 
@@ -24,11 +26,11 @@ A stop of the task puts an empty file `<id>.stopped` beside it.
 ## A task
 
 A task, attached or detached, with tethers or with none, has one unit, `sealab-realm-...-ID.service`, and no logger.
-The unit's first process is `podman --conmon PATH run --detach`, where PATH is `sealab-tether`: podman starts it in the place of `conmon`, its monitor, and ends.
+The unit's first process is a shell on the unit's line, which runs `podman --conmon PATH run --detach`, where PATH is `sealab-tether`: podman starts it in the place of `conmon`, its monitor, and ends.
 `sealab-tether` is the unit's main process, and no `conmon` runs.
 The unit has `Type=notify` and `NotifyAccess=all`: `sealab-tether` tells systemd its pid before the task can start, so a task that ends at once has its status too.
 It takes its options from the variables of the unit, `SEALAB_TETHER_*`, which do not reach the task.
-podman gives its monitor no `NOTIFY_SOCKET`, so a shell on the unit's line, before podman, gives the path of the unit's notify socket in `SEALAB_TETHER_NOTIFY`.
+podman gives its monitor no `NOTIFY_SOCKET`, so that shell, before podman, gives the path of the unit's notify socket in `SEALAB_TETHER_NOTIFY`.
 `sealab-tether` leaves its pid in `<id>.pid`, which podman reads.
 The unit's `PATH` is that of the user manager.
 It writes the result into `<id>` and the log into `<id>.log`, which the Runner makes first, empty.
@@ -86,7 +88,7 @@ A removal of the task removes the files, and the Runner removes each file of tet
 The size of `<id>` is the count of every byte that the task printed on standard output.
 One limit binds the file and the answer of the log, 1 MiB by default and at most 1 GiB: `sealab runner --output-limit BYTES` changes the figure.
 `<id>` is the task's result, and keeps its first bytes, and the bytes after them are dropped and counted, so that a result is whole or known to be cut.
-`sealab-tether` writes no byte past the bound that it got, at least 4096 bytes, and the Runner counts and sends its own limit of the file.
+`sealab-tether` gets that limit, or 4096 bytes when the limit is smaller, as its bound, which it rounds up to a block (see "A task"), and the Runner counts and sends its own limit of the file.
 The log is the file `<id>.log`, and `Output` of `stderr` gives its end: its last bytes, at most the limit, from the first line that begins among them.
 With a `lines` above 0, it gives at most that many last lines, so that `task list` reads the last 64 lines of each log, enough to pass over blank ones, and not the whole end; a `lines` of 0 sets no bound on lines.
 The Runner reads the file itself, from the first byte that `lseek` with `SEEK_DATA` gives.
@@ -116,6 +118,7 @@ Every process in a task therefore holds the task's socket.
 ## The records of the Linker
 
 The Linker keeps one record for each realm and each task in `$XDG_STATE_HOME/sealab/state` (by default `~/.local/state/sealab/state`), which its unit makes with mode 0700 and mounts at the same path, and which no task mounts.
+The realm `sys`, which the Linker makes, has no record.
 The directory must be on a disk: a realm comes back from its record after a reboot (see `docs/reference/tasks.md`, "A reboot").
 A record holds what a restore needs: what the maker gave for a realm, a daemon or a task, the volumes that a realm owns, and how a task ended.
 The Linker syncs each record to the disk, the file and then the directory, before the call that wrote it answers, and syncs the directory after the removal of a record.
@@ -143,6 +146,7 @@ A `New`, a `Run` or a `Spawn` past a cap gets `unavailable`, and the message nam
 A realm can also have a bound of its own on the live realms and tasks below it, `realm new --live N` or `realm bind --live N` (see `docs/reference/realms.md`, "Names, labels, limits and depth").
 Each realm and each daemon counts, and so does each task that is starting or running.
 So a daemon whose task runs counts as two.
+The realm `sys` and what it holds do not count.
 A task that ended and stays does not count: the host holds at most 512 ended tasks, and a realm or a task at most 64 of its own (see `docs/reference/tasks.md`, "A task's end").
 The removal of a task, also of one that ended, counts until the Runner confirms it.
 
@@ -157,6 +161,10 @@ The Linker writes one line "calls refused" each time a socket reaches that bound
 The Linker also bounds the rate of the asks and of the calls of names that it serves itself, of the tasks of one realm together: 10,000 at once, and 1,000 a second after that.
 One above that waits until its turn (`docs/realm-contract.md`, "The caps").
 The unit passes none of the three flags, so the defaults hold.
+To change a flag of the Linker or of the Runner on a host without the module of Nix, change the line `Exec` of `sealab-linker.container` or `sealab-runner.container` in `~/.config/containers/systemd`.
+Then run `systemctl --user daemon-reload`, and `systemctl --user restart sealab-linker` or `systemctl --user restart sealab-runner`.
+The module of Nix writes these files itself, and has no option for `--output-limit`, `--max-realms`, `--max-starts` or `--max-connections`.
+`sealab host install` and `sealab host uninstall` refuse a unit file that changed after `sealab host install` wrote it.
 
 ## The Runner's socket
 

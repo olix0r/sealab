@@ -69,7 +69,7 @@ Whoever can make a daemon or run a task that serves in that realm can serve the 
 A bind can go on below a server, so that a realm gets a part of what the server serves:
 
 ```
-bin/sealab realm new daftpunk --bind /cider=/peers/apple/cider
+bin/sealab realm bind daftpunk --bind /cider=/peers/apple/cider
 ```
 
 An ask for `/cider/Press` there reaches the server of `/peers/apple` with `/cider/Press` as the `rest` of `CONNECT`.
@@ -83,7 +83,7 @@ Through a bridge the far Linker resolves the path part by part, so the limit the
 
 ```
 bin/sealab realm show
-bin/sealab realm unbind --bind /bsky/write
+bin/sealab realm unbind --bind /bsky/read
 ```
 
 The first command gives each name of the root, with its source.
@@ -108,7 +108,7 @@ The proxy checks the protocol of a model's service (see `docs/reference/agents.m
 | `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version`, `/sys/volume` | `sealab.olix0r.net/realm/v1`, `…/service/v1`, `…/task/v1`, `…/version/v1`, `…/volume/v1` |
 
 `sealab-svc-llama` has a second endpoint, `Decide`, which the protocol does not cover (see `docs/reference/inference.md`, "The llama service").
-The operator runs the program, so its word is the operator's.
+The protocol of a service of the system is the system's word, and the protocol of another server is the word of its task.
 A protocol says what a service speaks, so that a client can find it, and grants no right to call.
 The Linker passes it into the entry of `/sys/service/List` and into the answer of `/sys/realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
 Nothing checks that the program speaks the protocol that it states.
@@ -148,6 +148,8 @@ A full list refuses a new key, so a writer that files new keys in a loop can shu
 A service can live in a repository of its own.
 A Go program outside this repository writes a service with the package `tangled.org/olix0r.net/sealab/service`.
 `go get tangled.org/olix0r.net/sealab/service@latest` adds the package and what it needs.
+`@latest` can name a version that is older than the sealab of the host.
+In that case, give `go get` the commit that `sealab version` prints on the host, in place of `latest`.
 The module needs Go 1.27.
 The least program that serves a name is `Example` in `service/example_test.go`, and `service/servicetest` checks a service in the program's tests.
 The names of the two packages can change until the module has a first version.
@@ -168,6 +170,7 @@ An answer that `service.Handler` states itself, which is a description, the refu
 A server of package `service` ends an HTTP/2 connection, with each of its calls, when its client takes no byte of a write for 30 seconds.
 A server of package `service` gives the connections of the root places of their own, as many as those of all other callers together have, so that no other caller shuts the root out.
 
+`service.Handler` sees each path with the name in front: a client's `POST /File` is `/<service>/File` there.
 `service.Handler` gives a `GET` of `/<service>` the description.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
 A path below any other endpoint gets `not_found`, as does one with an empty part, `.` or `..` after the endpoint.
@@ -184,7 +187,7 @@ A `3xx` or a `101` that the handler writes becomes `internal`, and the handler c
 A handler of `service.Stream` gets a request with no header whose name starts with `Sealab-`, in any case of letters.
 The handler must hold at most 1 MiB of a body or of an answer in memory.
 A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.
-`service.ServeUnix` closes that channel when the service begins to stop, and then waits at most 8 seconds for the calls in progress.
+`service.ServeAt` and `service.ServeNamed` close that channel when the service begins to stop, and then wait at most 8 seconds for the calls in progress.
 A stream that waits on nothing else holds the stop for those 8 seconds, and a container's stop kills the program 2 seconds later.
 
 ## A stream

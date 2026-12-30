@@ -407,7 +407,7 @@ services.sealab.enable = true;
 
 - It makes the account `sealab`, a regular user with its home in `/var/lib/sealab`. `services.sealab.user` names another regular user, which your configuration states. A system user does not serve: journald keeps a journal of its own for a regular user alone, and `journalctl --user` reads there what the units of sealab say.
 - It gives the account linger and a range of sub-ids, and it turns podman on.
-- It places the unit `sealab-apply` where every user manager reads it, with a condition that holds for the account alone. The unit links the unit files of the Linker and the Runner in the home of the account. The account's own user manager runs all three, and no part of sealab runs as root.
+- It places the unit `sealab-apply` where every user manager reads it, with a condition that holds for the account alone. The unit links the unit files of the Linker, the Runner and telemetry in the home of the account. The account's own user manager runs all three, and no part of sealab runs as root.
 - It takes the same description, in the same options, but for `skill` ("The skill of an agent of the host").
 
 A command runs as the account, with the runtime directory of its user manager:

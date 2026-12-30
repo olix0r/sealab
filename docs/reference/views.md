@@ -58,7 +58,7 @@ The tree takes the whole screen above the line of status.
 The last line of each view is a bar of keys and one short fact.
 The keys stand at the left.
 Each key is reversed, and its word after it has the terminal's own colors.
-A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `nN Sibling`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `d Daemon`, `u Usage`, `i Info`, `/ Filter`, `e Ended`.
+A key has the word of what it does in the view: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `nN Sibling`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `d Daemon`, `u Usage`, `i Info`, `/ Filter`, `e Ended`.
 `l` changes: `l Log` in the view of an output and `l Output` in the log.
 `t` changes too: in a small pane of a view of a realm, `t Traces` shows the traces in the place of the part `holds`.
 Tab changes too: in the view of a task, `Tab Detail` stands in the bar of the spans and `Tab Spans` in that of the part `detail`.
@@ -116,6 +116,8 @@ A line that the filter finds shows, also below a fold, and with no filter the fo
 Esc clears the filter, and folds nothing.
 It keeps nothing between two runs, and it stops no task.
 It shows no content that a realm did not send: whether a realm sends prompts and tool output is its maker's choice, by the realm's environment.
+It shows no count of a model call whose server runs in a realm that holds no `/telemetry/write`, because that server sends no span.
+When no other call counts, the view of the usage says `no model calls in this window`, also when such calls were made.
 It shows no count of a model call that the inference service does not count, such as a call that was cut or refused.
 It reads the service at `/telemetry/read`, or else `sealab.telemetry.read`, and no other service of its protocol.
 Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line: the view of a task, the view of a realm, and for `/` the view of the root, which is a view of a realm too.
@@ -125,7 +127,7 @@ A modifier on the key or on the double click chooses the place of the pane (see 
 `t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give, and on the line of a daemon the trace of the task that Enter opens there.
 On another line, on a line that has no spans, on a task with no `trace_id`, and on a daemon with no task in the list, `t` opens nothing, and the line of status says why.
 `p` on the line of a task opens what the task prints (see "The view of an output"), and on the line of a daemon what the task that Enter opens there prints; on another line it opens nothing and says why.
-In each of those views, `o` or `t` on a span opens the view of its trace (see "The view of a trace").
+In the view of a task and in the view of a realm, `o` or `t` on a span opens the view of its trace (see "The view of a trace").
 Tab does nothing.
 In each list a step of the wheel moves the lines and the selection by one line, so the selection stays in sight and a read does not bring the list back to it.
 In the part `holds` of a view of a realm a step moves the selection by one line, as Up and Down do, and the lines move only to keep it in sight.
@@ -169,7 +171,8 @@ In the detail, each line of a value after its first starts with `| `, so no valu
 
 The mark of `brand/` stands in the bottom right corner of the tree, where it covers no text, and goes when it has no room.
 It rests when no task of the tree runs, and one dot of it blinks while one runs.
-It plays when a task starts or ends, and while the Linker is busy: when the calls that ended in the last 2 seconds took 800 ms or more together.
+It plays when a task starts or ends, and while the Linker is busy: when the calls of `/sys/task/Spawn` that ended in the last 2 seconds took 800 ms or more together.
+A call from the host's socket does not count.
 The span of a connection is no such call (see `telemetry.md`, "The store").
 Its form follows the names of the running tasks, so the same work has the same form.
 A double click on it plays it once.
@@ -181,6 +184,9 @@ With no read service it does not show that the Linker is busy.
 The read service gives a caller its own path and what is below it, and a task's own path has nothing below it.
 The tree shows the realms and the tasks that the caller can list, and "The view of a host" says which lines have calls and a view at each socket.
 Inside a task, `List` of `/sys/task` gives no task that the host ran in the task's realm.
+`sealab top` and the views of a task, a realm, a service, a trace, a span and the usage need `/sys/realm`, `/sys/task` and `/sys/service` in the task's realm.
+Without one of them they cannot read the lists.
+Calls, usage and spans need `/telemetry/read` too.
 
 Rex has no scope: a process that holds its socket can type into each pane of the account.
 So a realm never holds that socket, and an agent in a realm opens no pane.
@@ -429,9 +435,12 @@ What the server's span does not state shows as `-`.
 At the path `/`, the view finds a call that a server states by the root's name of the service, as it finds one that the Linker states.
 For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
 The Linker makes no span of a call of `/sys/realm`, `/sys/service`, `/sys/version`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
+The telemetry service sends no span of a call that it serves, so the view of `/telemetry/read` shows no call.
 Of a call that the Linker states, the endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
 The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
-A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.
+`Calls` gives at most the newest 1,000 calls of the name, and a call goes with its row under the bound of the rows.
+A busy realm can also push the calls that the Linker states out of the newest 1,000 exports.
+In each case the view holds fewer calls than were made.
 The view reads the lists and `Show` of the realm each 2 seconds.
 It reads the description once by a name of the root, and with each read of the holders by a path of its own socket.
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads no more.
@@ -445,7 +454,7 @@ The keys are `q Quit`, `Esc Back` in a view that another view opened, `⏎ Open`
 
 ```
 $ sealab view service --realm team bsky.read
-$ sealab view service /telemetry/read
+$ sealab view service /sys/task
 ```
 
 The pane of Rex runs `PROGRAM view service NAME --realm ID` with the label `service NAME`, or for the host `PROGRAM view service NAME`.
@@ -783,7 +792,10 @@ They need no terminal and no Rex, start no screen, and read nothing after their 
 With `--open`, `--json` prints `{"pane":"ID"}`.
 A refusal and the code of an error are those of the same command without `--json`; with `--json` they stand in the object that `--json` prints for an error.
 A read that fails fails the command, and no row is printed.
-A picture is whole or it is an error, because an agent would take a part for the whole.
+A picture can hold a part alone, so an agent reads `omitted` and `"cut"`.
+`view realm` takes its traces from the newest 1,000 exports and from the running tasks.
+`view service` reads at most the newest 1,000 calls of `Calls` and the newest 1,000 exports.
+No member says that a read reached one of these bounds.
 
 `view trace`, `view task` and `view realm` print `{"spans":[...]}`: the rows that the view shows when it opens, in the order of the screen.
 The rows come from the tree and from the functions that write the lines of the screen, so the two say the same.

@@ -50,8 +50,10 @@ The task lists the services of its realm. Next, [run an agent](#run-an-agent).
 ```nix
 inputs.sealab.url = "github:olix0r/sealab/stable";
 ```
+Name `sealab` among the arguments of `outputs`, as you name `home-manager`.
 
 #### 2. Add the module to your configuration
+Add these two members to the list `modules` of your configuration of home-manager.
 ```nix
 sealab.homeModules.default
 {
@@ -64,6 +66,7 @@ sealab.homeModules.default
 ```
 
 #### 3. Switch, and run a task in the realm
+`~/home` stands for the directory of your flake, and `me` for your user.
 ```
 loginctl enable-linger      # keep it running after you log out
 home-manager switch --flake ~/home#me      # or switch your NixOS system
@@ -145,6 +148,8 @@ install -d -m 700 ~/.config/sealab/secrets/anthropic
 ```
 
 #### 2. Add the model's service and a realm
+Add these two members to the same list `modules`.
+`/home/me` stands for your home directory.
 ```nix
 (sealab.lib.fragments.anthropic {
   secret = "/home/me/.config/sealab/secrets/anthropic";
@@ -182,7 +187,9 @@ It needs no root, starts nothing, and does not change your shell's files.
 The easy way is to ask an agent on your host: "Upgrade sealab, as `sealab skill upgrade` says."
 
 By hand, run the commands below, and stop at `sealab skill upgrade` to read what it prints: what the new version asks of you, how to restart daemons, and how to go back.
-The upgrade can end a `sealab task run` that someone is waiting for. Other tasks keep running.
+The upgrade can end a `sealab task run` without `--detach` that v0.1.0-rc.4 or an earlier version started.
+`sealab host install` refuses to restart sealab while such a task runs, and a switch of home-manager does not refuse.
+Other tasks keep running.
 
 ### Script
 ```
@@ -216,6 +223,8 @@ home-manager switch --flake .#me
 ## Uninstall
 Remove your realms first, which stops their tasks: `sealab realm list`, then `sealab realm remove NAME` for each.
 Your secrets, and podman's images and volumes, stay until you delete them.
+The telemetry store in `~/.local/state/sealab/services` also stays.
+Linger stays on, and `loginctl disable-linger` turns it off.
 
 ### Script
 ```

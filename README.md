@@ -11,6 +11,7 @@
 
 An environment is called a *realm*.
 A program that runs in one is a *task*, in a container with no network, or with one that you gave the realm.
+A realm can also hold [*tethers*](docs/reference/install.md#tethers), which give its tasks a network that reaches only what you name, such as TLS to `example.com` on port 443.
 A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
@@ -69,6 +70,7 @@ The *Runner* starts and stops the tasks, and no task can reach it.
 ## What sealab does not do
 
 - **It does not protect you from code on the host.** Everything that runs as your user is trusted. Untrusted code belongs in a task.
+  Do not rely on a tether yet to hold code that you do not trust: no person outside the project has reviewed the security of [sealab-tether](tether/README.md#experimental).
 - **It does not promise that nothing breaks out.** A task is a rootless container, and it shares the kernel of the host. Code that finds a fault in the kernel or in podman can leave its container, and then it can do what your user can, or more.
 - **It does not limit what a service does.** An agent with a service that can post to the internet can post to the internet.
 - **It does not divide a task.** Every process in a task can use the task's socket. To give a tool less, run it in a realm that holds less.
@@ -90,6 +92,9 @@ sealab is young, and its interfaces change without notice.
 You run only the ones that you want, and the core needs none of them.
 
 ## Try it
+
+[Install Sealab](site/install.md) installs a release, and the steps below build sealab from source.
+Take one of the two ways: `sealab host install` refuses the unit files that the steps below copy.
 
 You need Linux 6.12 or later with systemd, git, rootless podman with Quadlet (the part of podman that makes units of systemd from files) and a range of sub-ids for your user, and the version of Go that `go.mod` names, or a later one.
 You also need Rust 1.87 or later with Cargo and a linker (`cc`), for `sealab-tether`, which writes the log of each task.
@@ -128,6 +133,7 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 
 ## Read more
 
+- [How sealab works](site/how/README.md): the design, with sessions.
 - [The reference](docs/README.md): how to install, run and extend sealab.
 - [The changes](CHANGES.md): what an update asks of the operator, and what is new. `sealab skill changes` prints it, and `sealab skill upgrade` gives the steps of an upgrade.
 - [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.

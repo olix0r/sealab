@@ -13,16 +13,21 @@ The host runs the Runner and the Linker, and the root binds `/main.anthropic` to
 The ids differ each time.
 The images are those that `install.md` builds, and the root holds their words (see `install.md`, "The words of the images").
 The lists are whole, as a pipe gets them; a narrower terminal cuts them (see "What a command prints").
+The `task list` below leaves out the daemon that serves `/main.anthropic`, and its task.
 
 ```
 $ sealab service list
-SERVICE          PROTOCOL                      ENDPOINTS
-/main.anthropic  anthropic.com/messages/v1     Messages
-/sys/realm       sealab.olix0r.net/realm/v1    New, List, Show, Explain, Bind, Remove
-/sys/service     sealab.olix0r.net/service/v1  List, Describe
-/sys/task        sealab.olix0r.net/task/v1     Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
-/sys/version     sealab.olix0r.net/version/v1  Get
-/sys/volume      sealab.olix0r.net/volume/v1   New, List, Show, Remove
+SERVICE               PROTOCOL                        ENDPOINTS
+/main.anthropic       anthropic.com/messages/v1       Messages
+/sys/realm            sealab.olix0r.net/realm/v1      New, List, Show, Explain, Bind, Remove
+/sys/service          sealab.olix0r.net/service/v1    List, Describe
+/sys/task             sealab.olix0r.net/task/v1       Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
+/sys/telemetry/read   sealab.olix0r.net/telemetry/v1  Usage, Trace, Calls, Follow
+/sys/telemetry/write  opentelemetry.io/otlp/v1        Traces, Metrics, Logs
+/sys/version          sealab.olix0r.net/version/v1    Get
+/sys/volume           sealab.olix0r.net/volume/v1     New, List, Show, Remove
+/telemetry/read       sealab.olix0r.net/telemetry/v1  Usage, Trace, Calls, Follow
+/telemetry/write      opentelemetry.io/otlp/v1        Traces, Metrics, Logs
 
 $ sealab realm new daftpunk --bind /model/anthropic=/main.anthropic --bind /sys/service \
     --bind /sys/task --image base --image agent
@@ -86,11 +91,13 @@ In these examples, `daftpunk` stands for a realm that you made, and `example.Ser
 `service call` takes its input as `KEY=VALUE` pairs or as a whole JSON body:
 
 ```
-bin/sealab service call /sys/realm/Show realm=daftpunk
-bin/sealab service call /sys/realm/Show '{"realm":"daftpunk"}'
-bin/sealab service call /sys/realm/Show @body.json
-echo '{"realm":"daftpunk"}' | bin/sealab service call /sys/realm/Show -
+sealab service call /sys/realm/Show realm=daftpunk
+sealab service call /sys/realm/Show '{"realm":"daftpunk"}'
+sealab service call /sys/realm/Show @body.json
+echo '{"realm":"daftpunk"}' | sealab service call /sys/realm/Show -
 ```
+
+`body.json`, and `request.json` below, stand for files that you wrote.
 
 `KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./model/anthropic=/main.anthropic`.
 An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
@@ -101,7 +108,7 @@ The last part of `/sys/task/List` is the endpoint.
 When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member, a missing required member, or a member whose value has the wrong type, and prints the command's usage in text mode.
 `sealab service describe SERVICE/ENDPOINT` gives the endpoint's input.
 `call` indents its answer with two spaces on a terminal and prints one line otherwise, and an answer ends with a newline.
-It refuses a body or an answer above 16 MiB.
+For an endpoint with schemas, it refuses a body from a file or standard input, or an answer, above 16 MiB.
 With `--json`, `list`, `describe` and `call` print the socket's answer as it came, for `jq`.
 On the host, `--realm NAME` answers for a realm that the caller made: `service list --realm` lists the realm's names, `describe --realm` shows what a name leads to, and `call --realm` finds what the name leads to in that realm at the moment of the call, and calls that as the caller.
 A path can lead to no name of the root, such as one that leads to an inward name: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
@@ -117,10 +124,10 @@ An endpoint without schemas carries another format, which its description names.
 `service call` sends its body as it is, whole as an argument, from a file or from standard input, or sends no body, and copies the answer to standard output as it arrives:
 
 ```
-bin/sealab service call example.Service/Raw '{"text":"hi"}'
-bin/sealab service call example.Service/Raw @request.json > answer
-bin/sealab service call example.Service/Raw - < request.json
-bin/sealab service call example.Service/Raw
+sealab service call example.Service/Raw '{"text":"hi"}'
+sealab service call example.Service/Raw @request.json > answer
+sealab service call example.Service/Raw - < request.json
+sealab service call example.Service/Raw
 ```
 
 It sends `Content-Type: application/json` with an argument or a file that is one JSON value, as with `@FILE` or `- < FILE`.
@@ -204,6 +211,7 @@ What each value is depends on the build:
   `task list` cuts `LOG` alone, as [tasks.md](tasks.md) says.
 - `realm show`, `realm bind`, `realm unbind` and `realm remove` take several NAMEs, and each realm is a call of its own.
   A NAME given twice counts once, and `--realm` beside more than one NAME is a misuse.
+  `realm bind --exact` takes one NAME.
   A failure of one realm does not stop the others: in text mode, standard error names the realm, and the status is 1 at the end.
   `realm remove` with several NAMEs first checks each with `Show`, and removes nothing when a check fails.
   One removal takes a realm and each realm below it that the command names.
@@ -215,6 +223,8 @@ What each value is depends on the build:
   The CLI can print the message from the Linker, the Runner or a service, or supply its own diagnosis.
   The codes are those of `docs/realm-contract.md`, "Errors", and two of the command line's own: `deadline_exceeded` when `task wait --for` passes, and `canceled` when an interrupt ends `task run`, `task wait`, `task list` or `task output`.
   A misuse has the code `invalid_argument`.
+  In text mode, a refusal of `sealab host install` or `sealab host uninstall` has no code either.
+  It is the line `sealab: host VERB: the checks failed, and nothing changed:`, where VERB is `install` or `uninstall`, and then the lines of each problem, the first of which starts with `- `.
 - The exit status is 0 when the command is done, 1 when a call failed, 2 for a misuse of the command line, and 141 when standard output closed early.
   `realm apply FILE` and `realm apply --check` exit 3 when the text and the realm differ.
   An interrupt ends `task run`, `task wait`, `task list` and `task output` with 130, `sealab top`, `sealab view task`, `sealab view realm`, `sealab view service`, `sealab view trace`, `sealab view span`, `sealab view output` and `sealab view usage` with 0, and another command of a noun with 1.
@@ -224,7 +234,7 @@ What each value is depends on the build:
 - With `--json`, standard output holds what the service answered, unchanged, where one call answers, and standard error stays empty; `task output` is the exception, below.
   An error is one JSON object on standard output: `{"code":...,"message":...}`.
   The object has these two members alone.
-  In JSON mode, a misuse prints only the object with the two members `code` and `message`, except a misuse of `sealab skill` and a flag before the noun, which print the text line.
+  In JSON mode, a misuse prints only the object with the two members `code` and `message`, except a misuse of `sealab skill`, and a `--json` that is the first word with no other `--json` after it, which print the text line.
 - With or without `--follow`, `task output --json` copies each task stream to its own destination, and prints no object.
   If the final Show fails, the command writes the JSON error on standard output after any bytes already copied.
   If a destination pipe closes during the copy, the command exits 141 without an error object.
@@ -252,4 +262,4 @@ It takes no `--realm`.
 The commands `sealab runner` and `sealab linker` run the system's own parts in their units (see `docs/reference/install.md`, "Install").
 `sealab linker --check` starts nothing: it says whether the Linker can start (see `docs/reference/host.md`, "The records of the Linker").
 The binary under the name `sealab-proxy` is the entry wrapper of an image (see `docs/reference/agents.md`, "The proxy").
-`sealab --help` and the guide of `sealab skill` name neither the runner commands nor `sealab-proxy`.
+`sealab --help` and the guide of `sealab skill` name neither the runner commands nor `sealab-proxy`, but for the steps of an upgrade and the entries of `CHANGES.md` that the guide prints.

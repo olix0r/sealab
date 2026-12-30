@@ -19,7 +19,8 @@ Each record that Claude Code exports carries `session.id`, which is the name of 
 
 The Linker sends a span of each ask, of each call of `/sys/task/Spawn` and of each task's life.
 A server sends a span of each call that it serves, with what only it knows, such as the tokens of a model call.
-Each ask passes the Linker, so each connection has a record with no code and no bind.
+Each ask passes the Linker, so the Linker records each connection with no code and no bind.
+The record is a span, and it is best effort: when it is lost, the calls on its connection do not count.
 The Linker's record says who called and which server took the connection, and the server's span counts only by that record.
 So a server states how much and how often, and never who called.
 A server sends to the `/telemetry/write` of its own realm, so it needs that bind.
