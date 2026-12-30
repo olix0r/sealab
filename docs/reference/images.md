@@ -1,39 +1,39 @@
 # A task of an image of your own
 
-With the Runner's flag `--sealab-image`, a task runs any Linux image for the processor of the host, unchanged, except those that "What runs", "The user" and "The mount and the variables" name.
-The Runner mounts the image `sealab` into each task, read-only, and the proxy there starts the program of the task's image.
-The task's image needs no part of sealab.
-Without the flag, an image holds sealab itself, as `images/base` does.
+With the Runner's `--sealab-image` flag, a task runs any Linux image for the host's processor unchanged, except those noted in "What runs", "The user", and "The mount and the variables".
+The Runner mounts the `sealab` image read-only into each task, and the proxy in that mount starts the task image's program.
+The task's image does not need any part of sealab.
+Without the flag, the image contains sealab itself, as `images/base` does.
 
 ## Turn it on
 
-The flag takes the full name of the image `sealab` in the host's storage, which "Install" of `docs/reference/install.md` builds as `localhost/sealab:dev`.
-`sealab host install` writes this flag into the Runner's unit, with the image of the release by its digest.
-Skip this step on a host that it installed: the next `sealab host install` refuses a unit file that you changed.
-Add `--sealab-image localhost/sealab:dev` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`.
-Then start the Runner again:
+The flag takes the full name of the `sealab` image in host storage, which the "Install" section of `docs/reference/install.md` builds as `localhost/sealab:dev`.
+`sealab host install` writes this flag into the Runner's unit, specifying the release image by its digest.
+Skip this step on a host set up with `sealab host install`, because the next `sealab host install` refuses a unit file that you changed.
+Add `--sealab-image localhost/sealab:dev` to the `Exec=` line in `~/.config/containers/systemd/sealab-runner.container`.
+Then restart the Runner:
 
 ```
 systemctl --user daemon-reload
 systemctl --user restart sealab-runner
 ```
 
-The Runner finds the id of the image at its start, and does not start when the host lacks the image.
-Each task gets that id until the Runner starts again, so restart the Runner after each new build of the image.
-A task that runs keeps its copy, also after a new build and a prune.
-With the module of Nix, set `services.sealab.sealabImage = true;` instead (`docs/reference/install.md`, "Install with Nix").
+The Runner looks up the image ID when it starts and does not start if the host does not have the image.
+Each task uses that image ID until the Runner restarts, so restart the Runner after you rebuild the image.
+A running task keeps its copy even after a rebuild and prune.
+With the Nix module, set `services.sealab.sealabImage = true;` instead (`docs/reference/install.md`, "Install with Nix").
 
 ## What an image must bring
 
-| For this job | The image brings |
+| For this job | What the image must include |
 |---|---|
-| Its own static program | Nothing: no shell, no `/tmp`, no entry for its user. |
-| A call to a model or to another service of the realm | Nothing. The call goes through the realm's socket, without TLS. |
-| A TLS connection to the outside, through a network or a tether | Nothing, for a program that reads `SSL_CERT_FILE` or `GIT_SSL_CAINFO`: the task has the certificates of the host ("The certificates of the host"). Else certificates of its own. |
+| Its own static program | Nothing. It does not need a shell, `/tmp`, or a user entry. |
+| Calling a model or another realm service | Nothing. Calls use the realm's socket without TLS. |
+| Making an outbound TLS connection through a network or tether | Nothing for programs that read `SSL_CERT_FILE` or `GIT_SSL_CAINFO`, because the task has the host's certificates ("The certificates of the host"). Otherwise, its own certificates. |
 | `git clone sealab::NAME` | git 2.39 or later. |
-| An agent | The harness, its C library or its build for musl, a shell, and the tools that it uses, such as git. Claude Code asks for bash or zsh. |
+| An agent | The harness, its C library or a musl build, a shell, and the tools it uses, such as git. Claude Code asks for bash or zsh. |
 
-An agent in a public image takes a Containerfile of your own, and no line of it names sealab:
+To run an agent in a public image, write your own Containerfile, no line of which names sealab:
 
 ```
 FROM docker.io/library/node:22-slim
@@ -41,114 +41,114 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && npm inst
 USER agent
 ```
 
-A harness that any other way puts on `PATH`, such as a Feature of a dev container, does the same.
-Claude Code ran in an image of `devcontainer build` with the Feature `claude-code`, and `agy` in `node:22-slim`.
-No one ran Codex in an image of this kind.
+Installing a harness on `PATH` by any other method, such as a dev container Feature, works the same way.
+Claude Code ran in an image built by `devcontainer build` with the `claude-code` Feature, and `agy` ran in `node:22-slim`.
+No one ran Codex in this kind of image.
 
-The image `node` has a user `node` with uid 1000.
-The example removes that user, so `agent` has uid 1000, as the user of the base image does ("The user").
+The `node` image includes a `node` user with UID 1000.
+The example removes that user so `agent` gets UID 1000, matching the base image's user ("The user").
 
 ## What runs
 
-The command is the image's entry point, then the arguments after `--`, or the image's own command when there are none.
-The proxy of the mount runs it (`docs/reference/agents.md`, "The proxy"): it is process 1.
-An entry point whose first word has the base name `sealab-proxy` keeps its other words and gets the proxy of the mount.
-A start of an image that names no entry point and no command, with no arguments, gets `invalid_argument`: `the image names no command: give one after --`.
+The task runs the image's entry point followed by the arguments after `--`, or followed by the image's own command if you do not pass arguments.
+The mounted proxy runs as process 1 (PID 1) and starts that command (`docs/reference/agents.md`, "The proxy").
+If the first word of the entry point has the base name `sealab-proxy`, the task runs the mounted proxy instead and keeps the entry point's other words.
+If an image defines neither an entry point nor a command and you do not pass arguments, starting the task fails with `invalid_argument`: `the image names no command: give one after --`.
 
-The Runner gives the proxy the image's `STOPSIGNAL`, and the proxy sends it to the program when the task stops.
+The Runner passes the image's `STOPSIGNAL` to the proxy, and the proxy sends that signal to the program when the task stops.
 
-An image whose program must be process 1, such as one with s6, does not run.
-Give it another entry point.
+An image whose program must run as PID 1, such as one using s6, does not run.
+Give it a different entry point.
 
-The proxy holds `127.0.0.1:4318` in a realm with telemetry, and `127.0.0.1:11811`, `11812` and `11813` in a realm with the kinds `openai`, `antigravity` and `tinker`.
-A program of the image cannot listen there.
+The proxy listens on `127.0.0.1:4318` in a realm with telemetry, and on `127.0.0.1:11811`, `11812`, and `11813` in a realm with the `openai`, `antigravity`, and `tinker` kinds.
+Programs in the image cannot listen on those addresses.
 
 ## The user
 
-The first of these that names a user is the user of the task:
+The task runs as the first user specified in this order:
 
-1. The image's `USER`, when it is not root.
-   Root is no `USER`, `0` or `root`, with or without a group.
-2. The last `remoteUser` in the label `devcontainer.metadata` of the image, and with none, the last `containerUser`.
+1. The image's `USER`, if it is not root.
+   An omitted `USER`, `0`, or `root` (with or without a group) all mean root.
+2. The last `remoteUser` in the image's `devcontainer.metadata` label, or the last `containerUser` if `remoteUser` is absent.
 3. Root.
 
-The start of an image whose `USER` is root and whose label is no array of objects and no object, or names a user that is no string, gets `invalid_argument`.
-Set the label to `[]` to run as root on a base whose label names another user.
+If an image's `USER` is root and its `devcontainer.metadata` label either is neither an object nor an array of objects or specifies a non-string user, starting the task fails with `invalid_argument`.
+To run as root on a base image whose label names another user, set the label to `[]`.
 
-sealab adds no entry to `/etc/passwd`.
-A uid that the image does not know has an empty `HOME`, `whoami` says `unknown uid`, and `os.userInfo()` of node throws.
-So make the user in the image, as the Containerfile above does: `RUN useradd --create-home NAME` and `USER NAME`.
-A bare `USER 1000:1000` is right only where the image has that uid.
-A name that the image lacks fails the start.
+sealab does not add entries to `/etc/passwd`.
+If the image does not define the UID, `HOME` is empty, `whoami` reports `unknown uid`, and Node's `os.userInfo()` throws an error.
+Create the user in the image, as shown in the Containerfile above: `RUN useradd --create-home NAME` and `USER NAME`.
+A bare `USER 1000:1000` is right only if the image already defines that UID.
+If the image does not define the named user, the task fails to start.
 
-Root in a task is the user of the host, with no capability.
-It cannot write a file of uid 1000 of mode 0644, and uid 1000 cannot write a file of root of that mode.
-So the images that write one volume need one uid.
-Claude Code refuses root with the flag `--dangerously-skip-permissions` of its front.
-The front sets `IS_SANDBOX=1` for uid 0, which lifts the refusal, but no document of the vendor promises that name.
-Give Claude Code a user that is not root.
+Root in a task is the host user with no capabilities.
+Root cannot write to a mode 0644 file owned by UID 1000, and UID 1000 cannot write to a mode 0644 file owned by root.
+Images that write to the same volume therefore need the same UID.
+Claude Code refuses to run as root when its front passes `--dangerously-skip-permissions`.
+The front sets `IS_SANDBOX=1` for UID 0 to lift that refusal, but no vendor documentation guarantees that variable.
+Run Claude Code as a non-root user.
 
 ## The mount and the variables
 
-A task has the image `sealab` at `/run/sealab-bin`, read-only, which hides what the image has there.
-It holds `sealab`, its names `sealab-proxy`, `git-remote-sealab`, `claude`, `codex`, `agy` and `sealab-claude-inbox`, the module `sealab` for Python, and `sealab-agy-login`.
-`/run/sealab-bin` comes first on the `PATH` of the task, and `/run/sealab-bin/python` first on its `PYTHONPATH`.
-Each stands before the value of the task or the realm, else of the image, else of podman's default.
+A task has the `sealab` image mounted read-only at `/run/sealab-bin`, hiding anything the task's image has at that path.
+That mount contains `sealab`, its alternate names (`sealab-proxy`, `git-remote-sealab`, `claude`, `codex`, `agy`, and `sealab-claude-inbox`), the `sealab` Python module, and `sealab-agy-login`.
+`/run/sealab-bin` comes first in the task's `PATH`, and `/run/sealab-bin/python` comes first in its `PYTHONPATH`.
+Each precedes the existing value from the task or realm, or if unset, from the image, or otherwise podman's default.
 
-A login shell of Debian sets `PATH` anew, and then loses `sealab` and the image's own `ENV PATH`.
-The fronts of `claude` and `codex` repair this for their harness, and `agy` keeps the `PATH` (`docs/reference/agents.md`, "The fronts").
+A Debian login shell resets `PATH`, which drops `sealab` and the image's own `ENV PATH`.
+The `claude` and `codex` fronts repair this for their harnesses, while `agy` preserves `PATH` (`docs/reference/agents.md`, "The fronts").
 `/run/sealab-bin/sealab` works in every shell.
 
-For each variable the task wins, then the realm, then the image, then the front of a harness, which sets only what is absent.
-So an image that sets `ANTHROPIC_BASE_URL` sends Claude Code there.
+For each environment variable, the task takes precedence, then the realm, then the image, and finally a harness front, which sets only unset variables.
+As a result, an image that sets `ANTHROPIC_BASE_URL` directs Claude Code to that address.
 
-The root of the task is read-only, so nothing writes in the home.
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `AGY_HOME` name a volume for a record that stays.
+The task's root filesystem is read-only, so nothing can write to the home directory.
+Use `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `AGY_HOME` to point to a volume for persistent records.
 
-A realm or a task gives no `WORKDIR` below `/run`.
-An image's `WORKDIR` below `/run/sealab-bin` gets `invalid_argument`, unless the task or its realm gives a `--workdir`.
+A realm or task cannot set a `WORKDIR` under `/run`.
+An image whose `WORKDIR` is under `/run/sealab-bin` fails with `invalid_argument` unless the task or realm sets `--workdir`.
 
 ## The certificates of the host
 
-A task with a network or with tethers has the host's bundle of certificate authorities, one file, read-only, at `/run/sealab-certs/ca-certificates.crt`.
-A task with neither has no such file and no variable.
-This holds with and without `--sealab-image`.
+A task with a network or tethers has the host's certificate authority (CA) bundle as a single read-only file at `/run/sealab-certs/ca-certificates.crt`.
+A task with neither a network nor tethers does not receive that file or the certificate environment variables.
+This applies with and without `--sealab-image`.
 
-`sealab-proxy` sets `SSL_CERT_FILE`, which Go and OpenSSL read, and `GIT_SSL_CAINFO`, which git reads, for the program that it starts, when the file is there.
-A variable that the image or the task sets stays as it is, also an empty one.
-A container that runs without the proxy has the file and no variable.
+When that file exists, `sealab-proxy` sets `SSL_CERT_FILE` (read by Go and OpenSSL) and `GIT_SSL_CAINFO` (read by git) for the program it starts.
+If the image or task already sets either variable, including to an empty value, `sealab-proxy` leaves it unchanged.
+A container that runs without the proxy has the file but does not get either variable.
 
-The task then trusts whom its host trusts, also a private authority of a company, and it can read that authority's name.
-A program that reads one of the two variables takes the host's file in place of the file that it reads by default.
-Go, OpenSSL and Debian's git also read a directory of certificates, by default `/etc/ssl/certs` on Debian, so they still trust an authority that `update-ca-certificates` added to the image.
-`GIT_SSL_CAINFO` also wins over git's setting `http.sslCAInfo`.
-An image that trusts an authority of its own from another place names its own bundle in both variables with `ENV`.
-A program with a list of its own, such as Node, Python's `certifi` or Java, does not read these variables.
+The task then trusts the same CAs as its host, including a company's private CA, and can read that CA's name.
+A program that reads either variable uses the host's bundle instead of its default certificate file.
+Go, OpenSSL, and Debian's git also read a certificate directory (`/etc/ssl/certs` by default on Debian), so they still trust a CA that `update-ca-certificates` added to the image.
+`GIT_SSL_CAINFO` also overrides git's `http.sslCAInfo` setting.
+To trust its own CA from another location, an image sets both variables to its own bundle with `ENV`.
+Programs with their own certificate list, such as Node, Python's `certifi`, or Java, do not read these variables.
 
-The Runner takes the file from the flag `--ca-file PATH`, by default `/etc/ssl/certs/ca-certificates.crt`.
-On a host whose bundle is at another path, add `--ca-file PATH` to the line `Exec=` of `~/.config/containers/systemd/sealab-runner.container`, and start the Runner again.
-`--ca-file=` turns all of this off.
-On a host of `sealab host install`, the next run of that command refuses the unit file that you changed.
-Remove the file before that run, and add the flag again after it.
-With the module of Nix, set `services.sealab.caFile` instead (`docs/reference/install.md`, "Install with Nix").
-With no file at the path, a task starts without it, and the Runner logs that once at its own start.
-Each start takes the file as it is then.
-A task that runs keeps the file that it started with when the host replaces the bundle by a rename, as `update-ca-certificates` does, and sees the new content when the host writes into the file.
+The Runner reads the bundle path from `--ca-file PATH`, which defaults to `/etc/ssl/certs/ca-certificates.crt`.
+If your host stores its bundle at a different path, add `--ca-file PATH` to the `Exec=` line in `~/.config/containers/systemd/sealab-runner.container` and restart the Runner.
+Setting `--ca-file=` disables all of this.
+On a host set up with `sealab host install`, the next `sealab host install` refuses a unit file that you changed.
+Remove the unit file before running `sealab host install`, and add the flag again afterward.
+With the Nix module, set `services.sealab.caFile` instead (`docs/reference/install.md`, "Install with Nix").
+If no file exists at that path, tasks start without the bundle, and the Runner logs that once when it starts.
+Each task gets the file as it exists when the task starts.
+A running task keeps the file it started with when the host replaces the bundle with a rename (as `update-ca-certificates` does), and sees the new content when the host writes into the file in place.
 
 ## Dev containers
 
-The images of `devcontainer build` run.
-sealab takes the user from the label, `containerEnv`, which `devcontainer build` writes as `ENV`, and the Features as a way to install a harness.
-It reads no `devcontainer.json`.
-These members have no effect: `privileged`, `capAdd`, `securityOpt`, `mounts`, `remoteEnv`, and the lifecycle commands, such as `postCreateCommand`.
-Put such a step in the image, or leave it to the agent.
+Images created by `devcontainer build` run in sealab.
+sealab uses the user from the `devcontainer.metadata` label, `containerEnv` (which `devcontainer build` writes as `ENV`), and the Features as a way to install a harness.
+sealab does not read `devcontainer.json`.
+These properties have no effect: `privileged`, `capAdd`, `securityOpt`, `mounts`, `remoteEnv`, and lifecycle commands such as `postCreateCommand`.
+Put those steps in the image, or leave them to the agent.
 
 ## An image for the git service
 
-A daemon of a realm that runs the git service is a task, so it needs no part of sealab either (`docs/reference/git.md`, "The git service").
-The image needs git, the client of SSH and the static program `sealab-svc-git`.
-Take the program from the files of the release, in `sealab-svc-git-VERSION-linux-amd64.tar.gz`, where VERSION is such as `v0.2.0`, or build it with `CGO_ENABLED=0 go build ./cmd/sealab-svc-git`.
-Put it in an empty directory with this file, `Containerfile`:
+A realm's daemon running the git service is a task, so its image does not need any part of sealab either (`docs/reference/git.md`, "The git service").
+The image needs git, the SSH client, and the static program `sealab-svc-git`.
+Get `sealab-svc-git` from the release files in `sealab-svc-git-VERSION-linux-amd64.tar.gz` (where VERSION is a value such as `v0.2.0`), or build it with `CGO_ENABLED=0 go build ./cmd/sealab-svc-git`.
+Put the program in an empty directory alongside this `Containerfile`:
 
 ```
 FROM docker.io/library/debian:trixie-slim
@@ -159,4 +159,4 @@ ENTRYPOINT ["/usr/local/bin/sealab-svc-git"]
 ```
 
 Then run `podman build -t localhost/sealab-svc-git:dev .` in that directory.
-The image names no user, so the service runs as root, which is the user of the host.
+The image does not specify a user, so the service runs as root, which is the host user.
