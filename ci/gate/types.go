@@ -1,0 +1,61 @@
+package main
+
+// Failure is a test that failed, or a fault of a run outside a test.
+type Failure struct {
+	Package  string `json:"package" jsonschema:"The import path of the package. Empty for gofmt and go vet."`
+	Test     string `json:"test" jsonschema:"The test at the top level. Empty for a fault of the package as a whole, and gofmt or vet for those."`
+	Text     string `json:"text" jsonschema:"The end of what it said."`
+	NewFlaky bool   `json:"new_flaky,omitempty" jsonschema:"true for a test that main lacks, which failed and then passed."`
+}
+
+// Result is the result of the suite on one commit.
+type Result struct {
+	Commit   string    `json:"commit" jsonschema:"The full id of the commit."`
+	Result   string    `json:"result" jsonschema:"passed or failed."`
+	Passed   int       `json:"passed" jsonschema:"The tests and subtests that passed on the first try."`
+	Failed   int       `json:"failed" jsonschema:"The tests and subtests that failed on the first try."`
+	NotRun   int       `json:"not_run" jsonschema:"The tests and subtests that skipped, and the tests of go test -list that have no result."`
+	Seconds  int       `json:"seconds" jsonschema:"The time of the run, in seconds."`
+	Failures []Failure `json:"failures" jsonschema:"What makes the commit fail."`
+	Flaky    []Failure `json:"flaky" jsonschema:"The tests that passed on the second try, and that main has."`
+}
+
+// The values of Result.Result.
+const (
+	passed = "passed"
+	failed = "failed"
+)
+
+// The files of the directory of a run, which the gate and the suite share.
+const (
+	srcDir     = "src"
+	logFile    = "log.txt"
+	reportFile = "report.json"
+	binaryFile = "gate"
+)
+
+// report is what the suite writes for the gate.
+type report struct {
+	// Broken says why the suite could not tell, and is empty when it could.
+	Broken string `json:"broken,omitempty"`
+	Passed int    `json:"passed"`
+	Failed int    `json:"failed"`
+	NotRun int    `json:"not_run"`
+	// Ran are the tests at the top level that have a result.
+	Ran []testName `json:"ran"`
+	// Failures are the tests that failed and the faults outside a test.
+	Failures []failure `json:"failures"`
+}
+
+type testName struct {
+	Package string `json:"package"`
+	Test    string `json:"test"`
+}
+
+// failure is a Failure before the gate judges it.
+type failure struct {
+	testName
+	Text string `json:"text"`
+	// PassedAlone says that the test passed on the second try.
+	PassedAlone bool `json:"passed_alone,omitempty"`
+}

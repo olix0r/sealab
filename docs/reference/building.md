@@ -45,6 +45,7 @@ The packages for external modules to import are `service` and `service/servicete
   The public site serves copies of both files.
 - `brand/`: the mark and its generator (`brand/README.md`).
 - `demo/`: the demos (`docs/reference/demo.md`) and `demo/provider`, a stand-in for a provider.
+- `ci/gate`: the gate program, which runs the whole test suite on a commit (see "The gate").
 - `release/`: the `release/build` and `release/check` commands and their Go programs (`docs/reference/releasing.md`).
 - `gomod/`: populates a Go module proxy for a realm (`docs/reference/agents.md`, "Go modules for a realm").
 - `units/`: Quadlet unit files for the Runner, the Linker, and the telemetry service, plus volume examples.
@@ -170,6 +171,100 @@ Without Nix, you can verify this by copying the directory to a new path `DIR` th
 cp -r tether DIR
 cd DIR
 cargo test --release --locked
+```
+
+## The gate
+
+`ci/gate` is a service that runs the whole test suite on a commit. It is a tool for developing sealab itself.
+It serves one name with four endpoints. Run `sealab service describe` on the name to see what each endpoint does.
+
+| Endpoint | What it does |
+|---|---|
+| `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result |
+| `List` | Returns the current run, the waiting commits in order, and the latest results |
+| `Log` | Returns the whole output of the last run of a commit, followed by each skipped test and its reason |
+| `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
+
+```
+sealab service call /ci/gate/Check commit=3f9c2a1b
+sealab service call /ci/gate/List
+sealab service call /ci/gate/Log commit=3f9c2a1b
+sealab service call /ci/gate/Flakes
+```
+
+A commit must be on a branch or a tag of the remote.
+The gate runs one commit at a time, in the order requested. Callers that request the same commit share its run.
+Ending a call does not stop the run.
+
+### What a run does
+
+Each run is a task with the `dev` image in the `suite` realm, directly under the gate's realm.
+It runs `gofmt -l .`, `go vet ./...`, and `go test -race -count=1 -v -timeout 25m` on every package, all in parallel.
+`internal/linker`, `internal/cli`, and `internal/top` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
+It also runs `TestHeldByAgreesWithExplainOnRandomTrees` without `-race` and with `SEALAB_PROP_CASES=60`.
+The run's realm has no services, network, podman, or systemd, and the run does not build `sealab-tether`.
+A test that requires any of these skips and is counted in `not_run`.
+
+A commit passes if `gofmt` and `go vet` report nothing, every test listed by `go test -list` has a result, and no test fails.
+A failed test runs once more on its own.
+If it then passes, and the remote's `main` at the start of the run has a test with the same package and name, the test is flaky: the commit passes, and `flaky` lists the test.
+A test that `main` does not have is new. It fails the commit, with `new_flaky` set to true and the output of its first try.
+Faults outside a test get no second try: a failed build, a panic or timeout that ends a test binary, and a race that no test reports.
+The `passed`, `failed`, and `not_run` counts come from the first try, so a flaky test is counted in `failed`.
+A result contains at most 50 failures.
+
+A failed commit is a valid result.
+`Check` returns an error if the gate could not determine a result, and no result is kept.
+This happens if the run's task was stopped, a signal ended a shard, or the go command could not start its own programs, for example at the process limit.
+A test that cannot start a program for the same reason fails like any other test, so give the runs' realm enough processes.
+
+The gate keeps the results for the last 200 commits and the output of the last 20 runs. It removes the middle of any output larger than 4 MiB.
+The Go build cache persists in the `work` volume, where Go trims it, and the modules come from the `dev` image.
+A commit that needs another module requires a new image.
+
+If the gate's realm has a name with the protocol `sealab.olix0r.net/items/v1` (`docs/reference/services.md`, "A list of open items"), the gate files the item `flaky-tests` for `sealab` after each run that has a result.
+The item lists the tests that flaked in the last 7 days, worst first, and the gate closes it when there are none.
+A run is not affected if the list does not respond.
+
+### Setup
+
+The `ci` realm owns the volumes, `ci/gate` contains the daemon, and `ci/gate/suite` contains the runs.
+Only the gate has `/git`, so a test cannot push.
+It needs `/sys/realm` as well as `/sys/task` to run a task in `suite`, and `/sys/service` to find an item list.
+The `work` volume has the same path, `/vol/work`, in both of the gate's realms.
+
+The root has the word `dev` (see "The work environment") and the name `/git`.
+On the host, run these commands to serve `/ci/gate`:
+
+```
+sealab realm new ci --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
+  --memory 20G --processes 2048
+sealab volume new state --realm ci
+sealab volume new work --realm ci
+sealab realm new ci/gate --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
+  --volume state:state --volume work:work
+sealab realm new ci/gate/suite --image dev --volume work:work --cpus 6 --memory 16G --processes 1536
+sealab task run --realm ci/gate dev -- sh -c \
+  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
+sealab daemon new gate --realm ci/gate --serve gate dev -- /vol/state/gate --name gate --state /vol/state
+sealab realm bind --bind /ci/gate=./ci/gate/gate
+```
+
+- If the root has the git service at a different path, give it to `ci` with an option such as `--bind /git=/git/sealab`.
+- To file the item, give `ci` and `ci/gate` an item list, for example with `--bind /items/atrt`.
+- To give a realm access to the gate, run `sealab realm bind REALM --bind /ci`, which includes every name under `/ci`.
+
+The program requires `--name`, the name it serves, and `--state`, its state directory.
+`--work` is the runs' volume, `/vol/work` by default.
+`--realm` is the runs' realm (`suite` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::git` by default).
+
+The state directory contains the queue, the results, and the flakes.
+When the gate restarts, it reloads its queue and rejoins the task that was running.
+To deploy a new build of the gate, stop the daemon, run the build command again, and start the daemon:
+
+```
+sealab daemon stop --realm ci/gate gate
+sealab daemon start --realm ci/gate gate
 ```
 
 ## A version
