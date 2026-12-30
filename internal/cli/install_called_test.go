@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // The host of the command holds the path by which the user ran it, from
@@ -45,6 +47,21 @@ func TestTheHelpOfHostInstallSaysHowTheUnitNamesSealabTether(t *testing.T) {
 	} {
 		if !strings.Contains(help, s) {
 			t.Errorf("the help lacks %q:\n%s", s, hostInstallHelp)
+		}
+	}
+}
+
+// Both helps name each unit file that an install writes or removes.
+func TestTheHelpsOfTheInstallNameEachUnitFile(t *testing.T) {
+	files, err := filepath.Glob("../../units/*.container")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("the unit files are %q, %v", files, err)
+	}
+	for _, file := range append(files, "sealab-svc-"+host.TelemetryWriteName+".container") {
+		for name, help := range map[string]string{"install": hostInstallHelp, "uninstall": hostUninstallHelp} {
+			if !strings.Contains(help, filepath.Base(file)) {
+				t.Errorf("the help of host %s lacks %s", name, filepath.Base(file))
+			}
 		}
 	}
 }

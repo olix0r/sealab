@@ -379,7 +379,7 @@ func TestPoint12ExplainGoesIntoSys(t *testing.T) {
 	// The root lost the name team.gone after d was bound to it.
 	f.restart(t, map[string]map[string]any{d: {"services": map[string]string{"/g": "/team.gone", "/sealab.realm": "/sealab.realm"}}})
 	root = rootCaller(f.l)
-	wantExplained(t, root, `{"realm":"d","path":"/g"}`, `{"steps":[{"realm":"d","from":"/g","to":"/team.gone","path":"/team.gone"}],"end":"unavailable"}`, "no daemon or realm")
+	wantExplained(t, root, `{"realm":"d","path":"/g"}`, `{"steps":[{"realm":"d","from":"/g","to":"/team.gone","path":"/team.gone"}],"end":"unavailable"}`, "leads to nothing")
 	wantExplained(t, root, `{"realm":"d","path":"/sealab.realm/Show"}`, `{"steps":[{"realm":"d","from":"/sys/realm","to":"/sys/realm","path":"/sys/realm/Show"},{"from":"/sys","to":"./sys","path":"./sys/realm/Show"}],"end":"server","realm":"sys","name":"realm","rest":"Show"}`, "")
 	wantExplained(t, root, `{"path":"/telemetry/write"}`, `{"steps":[{"from":"/telemetry","to":"./sys/telemetry","path":"./sys/telemetry/write"}],"end":"server","realm":"sys/telemetry","name":"write"}`, "")
 	wantExplained(t, root, `{"path":"./sys/task"}`, `{"steps":[],"end":"server","realm":"sys","name":"task"}`, "")

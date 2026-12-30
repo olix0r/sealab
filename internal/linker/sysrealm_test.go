@@ -121,3 +121,43 @@ func TestTheLinkerReachesTelemetryAtTheSocketOfItsSettings(t *testing.T) {
 		}
 	}
 }
+
+// A bind names a whole service of sys, also by a local path of the root, in New
+// and in each form of Bind. The whole service is a source.
+func TestALocalRightSideBelowAServiceOfSysIsRefused(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	f.realms(t, "svc")
+	f.daemonIn(t, "svc", "srv", "x")
+	newNamed(t, root, `{"name":"r","bind":{"/x":"./svc/x"}}`)
+	for _, to := range []string{"./sys/task/Run", "./sys/telemetry/write/v1"} {
+		for _, c := range []struct{ path, body string }{
+			{"/sys/realm/New", `{"name":"q","bind":{"/x":"TO"}}`},
+			{"/sys/realm/Bind", `{"realm":"r","bind":{"/x":"TO"}}`},
+			{"/sys/realm/Bind", `{"bind":{"/x":"TO"}}`},
+		} {
+			body := strings.Replace(c.body, "TO", to, 1)
+			if m := refusedWith(t, root, c.path, body, "invalid_argument"); !strings.Contains(m, "is to "+to+", which is below a service of the system") {
+				t.Errorf("POST %s %s: the refusal is %q", c.path, body, m)
+			}
+		}
+	}
+	callOK(t, root, "/sys/realm/Bind", `{"bind":{"/x":"./sys/task"}}`)
+}
+
+// The realm sys gains no name while the Linker runs, so each realm that holds a
+// set of it is refused a bind of a path that the set lacks.
+func TestABindOfAPathThatSysLacksIsRefusedInEachRealm(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"w","bind":["/sys","/telemetry"]}`)
+	newNamed(t, root, `{"name":"w/k","bind":["/sys"]}`)
+	for _, body := range []string{
+		`{"name":"w/n","bind":["/sys/nope"]}`,
+		`{"name":"w/n","bind":["/telemetry/nope"]}`,
+		`{"name":"w/k/n","bind":["/sys/nope"]}`,
+	} {
+		refusedWith(t, root, "/sys/realm/New", body, "not_found")
+	}
+	refusedWith(t, root, "/sys/realm/Bind", `{"realm":"w/k","bind":{"/n":"/telemetry/nope"}}`, "not_found")
+}

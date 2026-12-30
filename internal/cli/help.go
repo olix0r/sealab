@@ -999,11 +999,13 @@ this binary. The command refuses a path below /nix/store, which a garbage
 collection removes: add sealab to a Nix profile first.
 
 The command writes sealab-runner.container, sealab-linker.container and
-sealab-svc-sealab.telemetry.write.container in the directory of Quadlet,
-~/.config/containers/systemd. The first line of each says so and holds a sum of
-the rest. A file of one of these names that lacks that line, or changed since,
-stops the command, which shows the difference. So does a host where the module
-of Nix runs sealab. The command changes no realm, volume, key or daemon.
+sealab-telemetry.container in the directory of Quadlet,
+~/.config/containers/systemd. It stops and removes
+sealab-svc-sealab.telemetry.write.container, the unit of telemetry that an
+earlier version wrote. The first line of each says so and holds a sum of the
+rest. A file of one of these names that lacks that line, or changed since, stops
+the command, which shows the difference. So does a host where the module of Nix
+runs sealab. The command changes no realm, volume, key or daemon.
 
 The same command of another version updates the install, or takes it back. It
 changes the units that differ, and restarts only what changed: a run with
@@ -1038,13 +1040,14 @@ The guide to work in a realm: sealab skill
 	hostUninstallHelp = `Remove the units that "sealab host install" wrote.
 
 The command stops and removes sealab-runner.container, sealab-linker.container
-and sealab-svc-sealab.telemetry.write.container, and no other unit. It then
-prints what it leaves, and where: the records, the volumes, the images, the keys
-and the programs. It refuses while a task of a realm runs, and names the realm:
-wait for the task, or stop it with "sealab task stop". Stop the daemon of a
-daemon's task with "sealab daemon stop". It refuses a unit file of one of the
-three names that "sealab host install" did not write, or that changed since, and
-shows the difference. It also refuses a host where the module of Nix runs sealab.
+and sealab-telemetry.container, and sealab-svc-sealab.telemetry.write.container
+of an earlier version, and no other unit. It then prints what it leaves, and
+where: the records, the volumes, the images, the keys and the programs. It
+refuses while a task of a realm runs, and names the realm: wait for the task, or
+stop it with "sealab task stop". Stop the daemon of a daemon's task with
+"sealab daemon stop". It refuses a unit file of one of these names that
+"sealab host install" did not write, or that changed since, and shows the
+difference. It also refuses a host where the module of Nix runs sealab.
 
 Examples:
   sealab host uninstall --dry-run

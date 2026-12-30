@@ -35,7 +35,7 @@ These shapes are tempting, and each fails:
 
 ## HTTP/2 on the realm's socket
 
-A connection to a name below `/sys` takes HTTP/2, which Go's server in the Linker speaks.
+A connection to a name that the Linker serves itself takes HTTP/2, which Go's server in the Linker speaks.
 That server has had faults that exhaust or crash a server.
 The realm's socket is where a task meets the Linker, and a crash of the Linker ends every realm's calls of those names.
 So keep the Go version of the Linker current.

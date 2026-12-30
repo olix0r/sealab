@@ -297,6 +297,7 @@ func TestTheUpgradeTopicGivesTheStepsNixFirst(t *testing.T) {
 		`10. Do "The daemons"`,
 		"### A step back",
 		"the older binary's list in FILE",
+		"Steps 8 and 9: when OLD has no `units/sealab-telemetry.container`",
 		"## The daemons",
 		"podman ps -q --filter name=sealab-task-",
 		"`sealab task list`",

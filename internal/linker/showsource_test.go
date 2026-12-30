@@ -140,3 +140,25 @@ func TestShowOfTheCallersRealmSaysThatNothingServesAName(t *testing.T) {
 	f.restart(t, map[string]map[string]any{f.daemon: {"stopped": true}})
 	check("a/b", "inbox", "nothing serves it now")
 }
+
+// A name that the root binds no more has no source, in the realm that holds it
+// and in one below, and Explain names no local path: nobody wrote one.
+func TestANameThatTheRootUnboundHasNoSource(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	f.realms(t, "svc")
+	f.daemonIn(t, "svc", "srv", "x")
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"/jev":"./svc/x"}}`)
+	newNamed(t, root, `{"name":"r","bind":["/jev"]}`)
+	newNamed(t, root, `{"name":"r/k","bind":["/jev"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"unbind":{"bind":["/jev"]}}`)
+	for _, realm := range []string{"r", "r/k"} {
+		if e := nameEntryOf(t, showOf(t, root, realm), "jev"); e["source"] != nil || e["to"] != "jev" {
+			t.Errorf("Show of %s gives %v, want the to /jev and no source", realm, e)
+		}
+		if _, why := explain(t, root, `{"realm":"`+realm+`","path":"/jev"}`); why != "/jev leads to nothing: a bind leads to nothing" {
+			t.Errorf("Explain in %s gives the reason %q", realm, why)
+		}
+		wantCodeOf(t, mustCall(t, f.taskIn(t, realm), "POST", "/jev/Call", `{}`), 503, "unavailable")
+	}
+}

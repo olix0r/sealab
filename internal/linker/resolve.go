@@ -242,7 +242,9 @@ func (r route) step(depth int) (paths.Step, bool) {
 // A realm above can lack a bind of a name: no check reads a realm that is
 // being removed. The name is then a name of that realm that nothing serves,
 // and the step is the one of its own bind. A path of more parts gets no such
-// step: a local path there could lead to a server that no bind names.
+// step: a local path there could lead to a server that no bind names. Nor does
+// a name that the root lacks: no daemon serves at the root, so the step would
+// be a local path that nobody wrote.
 func (r route) local() (paths.Step, bool) {
 	n := len(r.steps)
 	if n == 0 {
@@ -255,7 +257,7 @@ func (r route) local() (paths.Step, bool) {
 		}
 		return last, true
 	}
-	if r.answer.Kind != paths.Unavailable || len(last.Path.Parts()) != 1 {
+	if r.answer.Kind != paths.Unavailable || len(last.Path.Parts()) != 1 || n == len(r.ids) {
 		return paths.Step{}, false
 	}
 	b := ownBind(last.Path.Parts()[0], "")

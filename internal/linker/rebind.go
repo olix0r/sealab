@@ -456,6 +456,9 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 	for _, name := range give.names() {
 		to := give[name]
 		if rec.Own[name] != to {
+			if local := localPrefix + to; belowSystem(l.heldSetOf(x), local) {
+				return errBelowSystem(name, local)
+			}
 			if err := noSource(to); err != nil {
 				return err
 			}

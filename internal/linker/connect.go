@@ -3,7 +3,7 @@ package linker
 // The ask of sealab.olix0r.net/connect/v1 on a realm's socket:
 // docs/reference/connect.md. A client asks for a name, the Linker resolves it
 // by the realm's binds, and then either hands the client's connection to the
-// server by a delivery, or serves a name below /sys on it.
+// server by a delivery, or serves a name of its own on it.
 
 import (
 	"bufio"
@@ -434,8 +434,8 @@ func (o *oneConn) Close() error {
 
 func (o *oneConn) Addr() net.Addr { return o.addr }
 
-// serveSwitched serves the name below /sys that the ask of the path asked named
-// on its connection: see serveCall. The connection keeps its place in the
+// serveSwitched serves the name of the Linker's own that the ask of the path
+// asked named on its connection: see serveCall. The connection keeps its place in the
 // socket's bound, and ends with the socket and with the Linker. ctx is the context
 // of the ask, whose values each call has: a call learns of the stop of the socket
 // by service.Stopping.

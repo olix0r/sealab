@@ -16,6 +16,7 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 
 The Linker makes and owns the realm `sys`, which holds the names of the system, and refuses each bind into it, each realm and task made in it, and each change of it, also from the root.
 The root's `/sys` and `/telemetry` are binds to `sys` that the Linker holds for the root, so a realm that holds `/telemetry/write` keeps it.
+A realm that holds the whole set `/sys` now also holds `/sys/telemetry/write` and `/sys/telemetry/read`, so its tasks can send telemetry, and read that of their own path and below; bind single paths, such as `/sys/task`, to give less.
 Telemetry is the third unit of the system, `sealab-telemetry`, on the same store as before.
 The Linker reaches it at the socket that its flag `--telemetry SOCKET` names; without the flag, the root holds no `/telemetry`.
 Fixed: `Usage`, `Calls` and `sealab top` count the model calls that a daemon serves; before, the Linker's record of a connection named the realm of the server, and no call of a daemon counted.
@@ -25,7 +26,7 @@ Fixed: `Usage`, `Calls` and `sealab top` count the model calls that a daemon ser
 Before the update, remove a realm of your own named `sys` directly below the root, and make it again under another name.
 Take each bind of the root below `/sys` or `/telemetry` away with `sealab realm unbind --bind /sys/NAME`: the new Linker does not start over such a bind, and `sealab linker --check` names it.
 Install the Linker, the Runner and telemetry together: `sealab host install` does it with a profile, and the switch does it with the module of Nix.
-By hand, build the three images again, copy the three files `units/sealab-*.container` to `~/.config/containers/systemd/`, and stop and remove the unit `sealab-svc-sealab.telemetry.write`.
+By hand, build the images `localhost/sealab:dev` and `localhost/sealab-svc-telemetry:dev` again, copy the three files `units/sealab-*.container` to `~/.config/containers/systemd/`, and stop and remove the unit `sealab-svc-sealab.telemetry.write`.
 Then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-telemetry sealab-runner sealab-linker`.
 Where you have the timer `sealab-agy-login.timer`, stop it with `systemctl --user disable --now sealab-agy-login.timer`, remove its file and `sealab-agy-login.container`, and make the daemon of `docs/reference/inference.md`, "The renewal".
 Make each other unit of the host that serves a name a daemon: stop the unit, remove its file, and run the commands of `docs/reference/services.md`, "A service from start to end", with the image, the hosts and the flags of your service.
@@ -34,12 +35,14 @@ A realm that holds the root's name of the service keeps it, and reaches the daem
 ### Stop using
 
 `sealab host unit`, the flag `--services` of the Linker, the flag `--socket` of each service but telemetry, and the flags `--name` and `--read-name` of `sealab-svc-telemetry`.
-`CheckSocketFlag` of package `service`: a server takes its name alone, with `ServeNamed`.
+`CheckSocketFlag` of package `service`, and the form `ServeAt(ctx, socket, name, srv)`: a daemon or a task serves with `ServeNamed(ctx, name, srv)`, and `ServeAt(ctx, socket, srv, names...)` is for a program that is no task.
 The units `sealab-agy-login.container` and `sealab-agy-login.timer`, and the attribute `sealab.host_service` where only the directory of the services of the host gave it.
 
 ### Going back
 
-Stop `sealab-telemetry` and remove its unit, then install the version before this one: it makes telemetry a service of the host again, on the same store.
+Stop `sealab-telemetry` and remove its unit, then install the version before this one: `sealab host install` and the module of Nix make telemetry a service of the host again, on the same store.
+By hand, make its unit with that version: `bin/sealab host unit sealab.telemetry.write --also sealab.telemetry.read --image localhost/sealab-svc-telemetry:dev --state -- --read-name sealab.telemetry.read > ~/.config/containers/systemd/sealab-svc-sealab.telemetry.write.container`.
+Then run `systemctl --user daemon-reload` and `systemctl --user restart sealab-svc-sealab.telemetry.write sealab-runner sealab-linker`.
 
 ## 2026-12-30: each call goes on a connection of `connect/v1`, and the Linker relays none
 

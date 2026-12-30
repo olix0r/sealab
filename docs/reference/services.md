@@ -6,7 +6,7 @@ A service is a program that serves a name.
 It runs as a daemon in a realm, or as a task that serves (see `docs/reference/tasks.md`, "A daemon" and "A task that serves a name").
 It binds the socket below `/run/sealab/serve` that sealab gives it for the name (`sealab daemon new --serve`).
 A program of an image of this repository takes the name with `--name NAME`.
-The services of the system are the exception: the Linker serves those below `/sys`, and the telemetry unit serves `/telemetry/write` and `/telemetry/read` (see `docs/realm-contract.md`, "The system's paths", and `docs/reference/telemetry.md`).
+The services of the system are the exception: the Linker serves `/sys/realm`, `/sys/service`, `/sys/task`, `/sys/version` and `/sys/volume`, and the telemetry unit serves `/telemetry/write` and `/telemetry/read` (see `docs/realm-contract.md`, "The system's paths", and `docs/reference/telemetry.md`).
 
 The realm of the daemon holds what the program needs, such as a tether, a volume with its key or a device.
 The root holds the name by a bind to the daemon ("A name that the root binds").

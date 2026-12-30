@@ -141,16 +141,24 @@ func (l *Linker) restLocked(r route) []string {
 // belowSystem reports whether the right side to, which the realm of h lends,
 // leads below a service of sys. A bind names a whole one. It reads where the
 // path leads, and not how it is spelled: the same spelling below a server is a
-// path of that server. It takes no lock.
+// path of that server. A local path leads into sys from the root alone. It
+// takes no lock.
 func belowSystem(h *heldSet, to string) bool {
-	if isLocal(to) || noPath(to) {
+	if noPath(to) {
 		return false
 	}
-	s, ok := h.tree().route(to).local()
-	if !ok || len(s.Realm) > 0 {
-		return false
+	way, local := strings.CutPrefix(to, localPrefix)
+	if local {
+		if h.id != RootRealm {
+			return false
+		}
+	} else {
+		s, ok := h.tree().route(to).local()
+		if !ok || len(s.Realm) > 0 {
+			return false
+		}
+		way = strings.Join(s.Path.Parts(), "/")
 	}
-	way := strings.Join(s.Path.Parts(), "/")
 	for _, p := range systemPaths {
 		if whole := systemWay(p.key); way != whole && under(way, whole) {
 			return true
@@ -161,7 +169,10 @@ func belowSystem(h *heldSet, to string) bool {
 
 // errBelowSystem refuses the bind of name to the right side to.
 func errBelowSystem(name, to string) error {
-	return service.Errorf(service.InvalidArgument, "the bind of /%s is to /%s, which is below a service of the system: a bind names a whole service of the system", name, to)
+	if !isLocal(to) {
+		to = "/" + to
+	}
+	return service.Errorf(service.InvalidArgument, "the bind of /%s is to %s, which is below a service of the system: a bind names a whole service of the system", name, to)
 }
 
 // proposedSet returns a held set of the binds bound for the realm id below up,

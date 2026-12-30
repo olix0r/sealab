@@ -109,9 +109,9 @@ The format of a body, the format of an answer and a service's errors are that se
   A task that must give a tool less runs the tool in a realm that holds less.
 - The directory that holds all of these directories has mode 0700. It alone keeps another user of the host from a task, because the modes of a task's directory stop nobody.
 - The Linker bounds the number of open connections to one socket. A connection above the bound gets `unavailable` and is closed. It may wait for its answer while other refusals are in progress. The bound is 256 by default, and `sealab linker --max-connections` sets another; it is the same for every socket, and one socket's connections do not count against another's.
-  A connection that the Linker handed to a server leaves this count, and a connection to a name below `/sys` stays in it until it ends.
-- The Linker bounds the open requests of one socket, on all its connections together, to 256: the asks with no answer yet, and the open calls of names below `/sys`. A request above the bound gets `unavailable`.
-  One HTTP/2 connection to a name below `/sys` carries at most 100 calls at once.
+  A connection that the Linker handed to a server leaves this count, and a connection to a name that the Linker serves itself stays in it until it ends.
+- The Linker bounds the open requests of one socket, on all its connections together, to 256: the asks with no answer yet, and the open calls of names that the Linker serves itself. A request above the bound gets `unavailable`.
+  One HTTP/2 connection to a name that the Linker serves itself carries at most 100 calls at once.
   A request that waits for its turn under the bound on the rate of requests ("The caps") is an open request.
 
 ## Names
@@ -284,6 +284,7 @@ The same spelling below a server, such as `/peers/apple/sys/task`, is a bind bel
 A source lends a path that it holds by a bind of the path, by a bind of a path above it, whether that leads to a set or to a server, or by one bind or more below it.
 A source lends a path below a set or a server that it holds whether something is there or not, because a set can gain a member and a server answers for its own paths.
 So a bind with a wrong spelling is made, and a call answers `unavailable` below a set and the server's own answer below a server.
+The realm `sys` is the exception: it gains no name while the Linker runs, so a right side that leads into it and to no server and no set, such as `/sys/nope`, gets `not_found` at the bind, in each realm that holds the set.
 When the right side leads nowhere above the maker's own realm, `/sys/realm/Explain` of the path says that it leads to nothing or that the server gives no description of it, and `realm show` marks the name.
 When the right side leads above the maker, `Explain` ends at `above`, and `realm show` gives no reason: `--json` gives the right side in `given`.
 A path that it holds in none of these ways gets `not_found` at the bind.
@@ -840,7 +841,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   So does a path that is above or below the left side of any bind of the realm, or of another path of the same call.
   For the root, a path that is `/sys` or `/telemetry`, or that is below one of them, answers `already_exists` too.
   The binds count toward the 128 of the realm, and a call that passes them answers `invalid_argument`.
-  The root counts its two binds to the realm `sys` with them.
+  The root's two binds to the realm `sys` do not count toward them.
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
   On the host it gives the root the words and the tethers of the call alone too, so a call that gives only `bind` and `exact` takes each word and each tether away, and is refused while a realm holds a word or a bind of tethers would give nothing.
   A name that the call gives as the realm holds it stays, whether or not a daemon or a task serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
@@ -935,7 +936,7 @@ A removal asks the Runner nothing.
   A realm with no bound on its path can use them all, so a refusal tells a caller about load outside its scope.
 - An ended task that stays counts toward its own bound ("A task's end").
 - The Linker bounds the rate of the requests of the tasks of one realm together, with a token bucket that holds 10,000 turns, is full at first, and gains 1,000 turns a second.
-  Each request on the socket of a task takes one turn: an ask, also one that the Linker then refuses, and a call on a connection to a name below `/sys`.
+  Each request on the socket of a task takes one turn: an ask, also one that the Linker then refuses, and a call on a connection to a name that the Linker serves itself.
   A call on a connection that the Linker handed to a server takes no turn, because no Linker sees it.
   A request above the bound waits until its turn, and is not refused.
   A request that waits is an open request of its socket ("The socket").
@@ -1351,7 +1352,7 @@ The rules of the paths:
   `Describe` of `/sys` from the host lists `realm`, `service`, `task`, `telemetry`, `version` and `volume`.
 - A realm lends the paths as it lends any path.
   `--bind /sys` lends the set, `--bind /sys/task` lends one service, `--bind /t=/sys/task` lends it under another path, and a bind of a set that holds one of them lends it below that set.
-  A realm that holds the set `/sys` holds `/sys/version` with it, also a realm that was made before the root held that path.
+  A realm that holds the set `/sys` holds `/sys/version`, `/sys/telemetry/write` and `/sys/telemetry/read` with it, also a realm that was made before the root held those paths.
   A realm that holds single paths holds what it binds.
 - No right comes from the spelling of a path.
   A check for a service of the system's asks whether a path of the caller leads to that service of the root, through the binds of each realm above.
@@ -1467,7 +1468,7 @@ Five service names are read as five of the paths:
   "Requests" states the answers of both.
 - The Linker answers the five services, and reads and stops tasks through the Runner in the caller's scope.
   The Runner's own services are the Linker's alone, and no realm holds one.
-- After a restart, the Linker serves each task as soon as it restores it, before the realms and the tasks that it restores later. Until the restore is whole, every call of a service of the system answers `unavailable`, so that no call reads a part of the realms or acts on one that is not restored yet. An ask of telemetry is answered, and so is `GET /` on a connection to a name below `/sys`.
+- After a restart, the Linker serves each task as soon as it restores it, before the realms and the tasks that it restores later. Until the restore is whole, every call of a service of the system answers `unavailable`, so that no call reads a part of the realms or acts on one that is not restored yet. An ask of telemetry is answered, and so is `GET /` on a connection to a name that the Linker serves itself.
 - The description of each endpoint other than `Run` and `Output` gives its input schema with prose on every member, its output schema, and an example.
   `Run` is an ask, and the answer of `Output` is a stream: the prose of each gives its input.
 
@@ -1624,9 +1625,9 @@ The Linker decides on each ask in this order, and the first rule that applies gi
    A path that no bind matches, a path below a set that the set does not hold, and a set get `not_found`.
    A bind that leads to nothing gets `unavailable`: the realm keeps the bind, and what it named may come back.
 3. The parts of the path that follow the server are the rest.
-   Below a service of the system, a rest gets `not_found`, but for the rest `/Run` of the task service.
+   Below a name that the Linker serves itself, a rest gets `not_found`, but for the rest `/Run` of the task service.
    For every other server the Linker reads no part of the rest: the server refuses what it does not serve.
-4. For a name below `/sys`, the Linker answers the `101` and serves the connection itself.
+4. For a name that the Linker serves itself, which is `realm`, `service`, `task`, `version` or `volume` of the realm `sys`, the Linker answers the `101` and serves the connection itself.
    For `/Run` of the task service, it starts the task and hands the connection to the task's `sealab-tether` ("The call that carries a task").
 5. Otherwise the Linker hands the connection to the server, and answers what the server answers: the `101`, or the server's refusal.
 
@@ -1654,7 +1655,7 @@ When it hands a connection to a server:
   From then on it sees no byte of the connection, and cannot cut it.
   A server bounds the connections that it holds, and the time for which nothing moves on one.
 
-On a connection to a name below `/sys`, the Linker is the server, and the rules of "What a service does" bind it:
+On a connection to a name that the Linker serves itself, the Linker is the server, and the rules of "What a service does" bind it:
 
 - A request that asks for an upgrade, and one with a method other than `GET` and `POST`, get `invalid_argument`.
 - Each call resolves the path of the ask again, so a call of a name that the realm holds no more gets `not_found`.
@@ -1672,7 +1673,7 @@ On a connection to a name below `/sys`, the Linker is the server, and the rules 
 
 The trace:
 
-- Each ask has a trace context in the form of W3C Trace Context, version `00`, and so has each call on a connection to a name below `/sys`.
+- Each ask has a trace context in the form of W3C Trace Context, version `00`, and so has each call on a connection to a name that the Linker serves itself.
   Its trace id is the client's, when the client sent exactly one valid `traceparent` of that version.
   Else, on a connection that an ask of `sealab-connect/1` switched, it is the trace id of the ask, and the call is below the Linker's span of the ask.
   Else it is the trace id of the caller's task, and the ask is below the span of the task's life.
@@ -1702,7 +1703,7 @@ The trace:
   A call of the task with no valid `traceparent` is below that span, or below the span of the ask on a connection that an ask switched, and a program of the task that reads the `TRACEPARENT` that the Linker gave is below the span of the task's life.
   `sealab` and the module for Python send the `TRACEPARENT` of their environment, so their calls are below that span too, also in a task whose maker named the variable.
   A task whose record holds no such span has its calls below the span that its trace context names.
-- It says who chose the trace, in `trace_by` on the line of a call of a name below `/sys` and on the span of an ask and of a call: `linker`, `client` or `maker` (`docs/reference/telemetry.md`, "The Linker's spans").
+- It says who chose the trace, in `trace_by` on the line of a call of a name that the Linker serves itself and on the span of an ask and of a call: `linker`, `client` or `maker` (`docs/reference/telemetry.md`, "The Linker's spans").
   The trace of a task is the same for every call of the task that brings no `traceparent`, but for a call on a connection whose ask named another trace.
 
 When the Linker has a socket of telemetry, it sends `/telemetry/write` a span of each ask, in the caller's path: the service, the status of the answer, the server, and the ids of the trace.
@@ -1713,7 +1714,7 @@ The server of a connection sends a span of each call, with its facts ("What a se
 A realm needs no name for this, and a reader of the telemetry service that can read the caller's path reads them.
 An ask does not wait for the telemetry service, and a span that the service does not take is dropped (`docs/reference/telemetry.md`, "The Linker's spans").
 
-When the Linker stops, it takes no new ask, and it ends each connection to a name below `/sys`.
+When the Linker stops, it takes no new ask, and it ends each connection to a name that it serves itself.
 It cuts a followed `Output` and a held `Wait` of the host's socket at once, and every other call of that socket has the grace of the stop.
 A call of a task's socket is cut when the Linker ends.
 A cut answer never reads as whole.
@@ -1723,7 +1724,7 @@ The Linker writes one log line for each ask, `connection`, with `realm`, `servic
 The service is the path by which the realm holds what the ask names, with no `/` first and without the rest.
 It is empty for an ask that gets `invalid_argument` or `not_found` before the Linker finds such a path.
 For a path that leads to a name that the root binds, the line also has `host_service`: that name of the root with no `/` first, such as `bot`, `sys/task` or `telemetry/write`.
-It writes one line `call` for each call of a name below `/sys`: the same members, and `endpoint`, the endpoint that the client asked for.
+It writes one line `call` for each call of a name that it serves itself: the same members, and `endpoint`, the endpoint that the client asked for.
 That line has `parent_span_id` when the call has a parent: the client's span, when the client sent a valid `traceparent`; else the Linker's span of the ask.
 It has `trace_by`, which says who chose the trace that the call is in: `client`, `maker` or `linker`.
 It is absent from a call of a task whose record holds a trace and no word of it.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -196,6 +197,38 @@ func TestAConnectionAboveTheBoundIsRefused(t *testing.T) {
 			t.Fatal("a connection that ended still counts")
 		}
 	}
+}
+
+// Each name of one socket has places of its own, so that the callers of one name
+// take none from another.
+func TestEachNameOfASocketHasItsOwnPlaces(t *testing.T) {
+	t.Cleanup(service.SetMaxConns(1))
+	socket := filepath.Join(connectDir(t), "two.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.ServeAt(ctx, socket, service.NewServer(http.NotFoundHandler()), "read", "write")
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(socket); err == nil {
+			break
+		} else if time.Now().After(end) {
+			t.Fatal(err)
+		}
+	}
+	read := servicetest.Delivery{Caller: "/a", Name: "read"}
+	servicetest.Delivered(t, socket, read)
+	_, above := servicetest.Pair(t)
+	if code, _ := refusal(t, servicetest.Reply(t, servicetest.Send(t, socket, read.Message(), above))); code != "unavailable" {
+		t.Errorf("above the bound of read: %s", code)
+	}
+	servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "write"})
 }
 
 // A call whose client left before the answer began states no status and no

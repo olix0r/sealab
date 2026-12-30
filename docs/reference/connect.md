@@ -11,13 +11,13 @@ The bytes of each call then pass no Linker.
 | Part | What it does |
 |---|---|
 | client | Connects to `/run/sealab/sealab.sock` and sends one ask on each connection. |
-| Linker | Knows the caller by the socket, resolves the name by the realm's binds, and serves the names below `/sys`. |
+| Linker | Knows the caller by the socket, resolves the name by the realm's binds, and serves `realm`, `service`, `task`, `version` and `volume` of the realm `sys`. |
 | server | Binds a `SOCK_SEQPACKET` socket, and takes one delivery for each client connection. |
 
 A server of a daemon or a task binds `/run/sealab/serve/NAME.sock` with mode 0666.
 The telemetry unit serves its two names on one socket of its own, takes the same messages, and reads the name from each `CONNECT`.
 A server holds no connection to the Linker, so a restart of the Linker ends no connection that has switched to a server.
-A connection to a name below `/sys` ends with the Linker.
+A connection to a name that the Linker serves itself ends with the Linker.
 A program that is no server of sealab, such as a model's engine, runs behind one that is.
 
 The Linker speaks this protocol alone, and relays no request.
@@ -83,7 +83,7 @@ The Linker closes the connection after it.
 | 503 | `unavailable` | The name leads to nothing now, the server does not answer, or a bound is full. |
 
 A server's refusal reaches the client with the server's `code` and `message`.
-The Linker holds at most 256 connections of one socket by default: those that have not switched, and those to a name below `/sys` until they end.
+The Linker holds at most 256 connections of one socket by default: those that have not switched, and those to a name that it serves itself until they end.
 
 ## The server's side
 

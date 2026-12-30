@@ -55,8 +55,8 @@ const (
 	handWait = time.Second
 )
 
-// destination is where a name that is a service leads now: the Linker itself, for
-// a name below /sys, or a server, which takes a delivery.
+// destination is where a name that is a service leads now: the Linker, for a
+// name that it serves itself, or a server, which takes a delivery.
 type destination struct {
 	system bool
 	// name is the name as the server serves it, and realm the path of the

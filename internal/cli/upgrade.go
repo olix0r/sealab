@@ -87,6 +87,7 @@ In the checkout.
 3. Do steps 3 to 11 of "By hand", which differ here:
    - Step 4: run ` + "`bin/sealab linker --check`" + ` alone, not ` + "`skill upgrade -`" + `.
    - Step 6: run ` + "`git diff --stat OLD NEW -- tether`" + `.
+   - Steps 8 and 9: when OLD has no ` + "`units/sealab-telemetry.container`" + `, leave ` + "`sealab-telemetry`" + ` out of both, and make the unit of telemetry as the Going back part says.
    - Step 11: do what is left of the Going back parts, not of the Do parts.
 
 ## The daemons

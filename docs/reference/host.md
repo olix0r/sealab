@@ -151,10 +151,10 @@ The bound is the same for every realm, the root's included, and each realm's con
 A connection above the bound gets `unavailable` and is closed, and another realm's socket still answers.
 The Linker writes one line "connections refused" each time a socket reaches its bound.
 A connection that the Linker handed to a server leaves this count.
-The Linker also bounds the asks with no answer yet and the open calls of names below `/sys`, on all connections of a socket, at 256 together.
+The Linker also bounds the asks with no answer yet and the open calls of names that it serves itself, on all connections of a socket, at 256 together.
 One above the bound gets `unavailable`.
 The Linker writes one line "calls refused" each time a socket reaches that bound.
-The Linker also bounds the rate of the asks and of the calls of names below `/sys` of the tasks of one realm together: 10,000 at once, and 1,000 a second after that.
+The Linker also bounds the rate of the asks and of the calls of names that it serves itself, of the tasks of one realm together: 10,000 at once, and 1,000 a second after that.
 One above that waits until its turn (`docs/realm-contract.md`, "The caps").
 The unit passes none of the three flags, so the defaults hold.
 
