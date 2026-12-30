@@ -212,11 +212,19 @@ func fakePodman(t *testing.T, mount bool) (program, calls string) {
 	return program, calls
 }
 
+// release runs the release of the unit on the directory own of a script.
+func release(t *testing.T, own, podman string) {
+	t.Helper()
+	if out, err := exec.Command("/bin/sh", "-c", sandboxReleaseScript, "sh", own, podman, "0123abcd").CombinedOutput(); err != nil {
+		t.Fatalf("the release ended %v: %s", err, out)
+	}
+}
+
 // The script of the sandbox mounts the image sealab, runs podman with the
 // options of the runtime before the word run and the bind of the mount first
-// among the arguments of the run, takes the mount away after the run, and ends
-// with the status of the run. With no image it mounts nothing.
-func TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt(t *testing.T) {
+// among the arguments of the run, and ends with the status of the run. The
+// release then takes the mount away. With no image nothing is mounted.
+func TestTheScriptOfTheSandboxBindsTheMountedImageForTheRelease(t *testing.T) {
 	const runtime = "--runtime=/usr/bin/runsc --runtime-flag=ignore-cgroups --runtime-flag=host-uds=open"
 	for image, want := range map[string]string{
 		"0123abcd": "image mount -- 0123abcd\n" +
@@ -225,8 +233,10 @@ func TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt(t *testing.T) {
 		"": "--conmon=/opt/sealab-tether " + runtime + " run --rm a b\n",
 	} {
 		podman, calls := fakePodman(t, true)
-		cmd := exec.Command("/bin/sh", "-c", sandboxScript, "sh", runtime, image, t.TempDir(), "/opt/sealab-tether", podman, "0", "--rm", "a b")
+		own := t.TempDir()
+		cmd := exec.Command("/bin/sh", "-c", sandboxScript, "sh", runtime, image, own, "/opt/sealab-tether", podman, "0", "--rm", "a b")
 		err := cmd.Run()
+		release(t, own, podman)
 		got, _ := os.ReadFile(calls)
 		if x, _ := err.(*exec.ExitError); x == nil || x.ExitCode() != 7 || string(got) != want {
 			t.Errorf("with the image %q the script ended %v and podman got\n%s\nwant status 7 and\n%s", image, err, got, want)
@@ -304,10 +314,10 @@ func TestAStartUnderSandboxGivesTheScriptThePartsOfItsVolumes(t *testing.T) {
 
 // The script of the sandbox opens each part as partsScript does, binds the
 // descriptor to a directory of its own, without which runsc cannot bind the
-// part, and gives the run that directory beside the bind of the image. It
-// unmounts both after the run. A part that is no directory ends it with the
+// part, and gives the run that directory beside the bind of the image. The
+// release unmounts both. A part that is no directory ends it with the
 // status of that refusal, before any call of podman.
-// TestTheScriptOfTheSandboxBindsTheMountedImageAndUnmountsIt gives the script
+// TestTheScriptOfTheSandboxBindsTheMountedImageForTheRelease gives the script
 // no part.
 func TestTheScriptOfTheSandboxMountsAPartBesideTheImage(t *testing.T) {
 	part, err := filepath.EvalSymlinks(t.TempDir())
@@ -318,6 +328,7 @@ func TestTheScriptOfTheSandboxMountsAPartBesideTheImage(t *testing.T) {
 	own := t.TempDir()
 	fakeMounts(t, calls)
 	err = exec.Command("/bin/sh", "-c", sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", own, "/opt/sealab-tether", podman, "1", part, "dst=/vol/a,ro", "--rm", "a b").Run()
+	release(t, own, podman)
 	got, _ := os.ReadFile(calls)
 	want := regexp.MustCompile(`^mount --no-canonicalize --bind /proc/[0-9]+/fd/3 ` + own + `/3
 image mount -- 0123abcd
@@ -425,9 +436,8 @@ func TestTheScriptOfTheSandboxRunsNoTaskWithAPartThatItCannotBind(t *testing.T) 
 }
 
 // The unit of a task under sandbox releases the script's mounts after its
-// processes end, also when systemd kills the script before its trap. The
-// release unmounts what a killed script left, and a second release does
-// nothing, so that podman's count of mounts of the image falls once. A task
+// processes end. The release unmounts what the script left, and a second
+// release does nothing, so that podman's count of mounts of the image falls once. A task
 // that is not under sandbox has no release.
 func TestTheUnitOfATaskUnderSandboxReleasesItsMountsAfterItsEnd(t *testing.T) {
 	m := newMounted(t)
@@ -463,6 +473,63 @@ func TestTheUnitOfATaskUnderSandboxReleasesItsMountsAfterItsEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(own); err == nil {
 		t.Error("the directory of the task stays")
+	}
+}
+
+// podmanThatKills writes a stand-in for podman that does what that of
+// fakePodman does, and then sends signal to the process $KILL when its command
+// is "image what".
+func podmanThatKills(t *testing.T, what, signal string) (program, calls string) {
+	t.Helper()
+	podman, calls := fakePodman(t, true)
+	program = filepath.Join(t.TempDir(), "podman")
+	script := "#!/bin/sh\n" + podman + " \"$@\"; status=$?\n[ \"$1 $2\" != 'image " + what + "' ] || kill -" + signal + " \"${KILL:-$PPID}\"\nexit $status\n"
+	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return program, calls
+}
+
+// A release that is killed while it unmounts the image sealab has removed its
+// mark, so a second release does not unmount: podman counts the mounts of an
+// image, and a second unmount takes the mount of another task.
+// TestTheUnitOfATaskUnderSandboxReleasesItsMountsAfterItsEnd runs two releases
+// that both end.
+func TestASecondReleaseAfterOneKilledInItsUnmountUnmountsNothing(t *testing.T) {
+	killer, calls := podmanThatKills(t, "unmount", "9")
+	own := t.TempDir()
+	os.WriteFile(filepath.Join(own, "image"), nil, 0o600)
+	first := exec.Command("/bin/sh", "-c", sandboxReleaseScript, "sh", own, killer, "0123abcd")
+	if err := first.Run(); err == nil || first.ProcessState.Exited() {
+		t.Fatalf("the release ended %v, want a kill", err)
+	}
+	err := exec.Command("/bin/sh", "-c", sandboxReleaseScript, "sh", own, killer, "0123abcd").Run()
+	got, _ := os.ReadFile(calls)
+	if want := "image unmount -- 0123abcd\n"; err != nil || string(got) != want {
+		t.Errorf("the second release ended %v and podman got\n%s\nwant\n%s", err, got, want)
+	}
+}
+
+// A SIGTERM that reaches the script of the start during the mount of the image
+// sealab ends the script after the mark of that mount, so the release unmounts
+// the image. The stand-in for podman sends the script SIGTERM in its "image
+// mount". A stop of the unit is another case: it signals the unit's main
+// process, which is `podman unshare` and not the script of the start. systemd
+// then kills the script, so a stop between the mount and the mark leaves the
+// image mounted.
+func TestASIGTERMInTheMountOfTheImageLeavesTheMountToTheRelease(t *testing.T) {
+	podman, calls := podmanThatKills(t, "mount", "TERM")
+	own := filepath.Join(t.TempDir(), "own")
+	// The shell that sets KILL becomes the script by exec.
+	script := exec.Command("/bin/sh", "-c", `export KILL=$$; exec /bin/sh -c "$@"`, "sh",
+		sandboxScript, "sh", "--runtime=/usr/bin/runsc", "0123abcd", own, "/opt/sealab-tether", podman, "0", "--rm")
+	if err := script.Run(); script.ProcessState.ExitCode() != 1 {
+		t.Fatalf("the script ended %v, want status 1 and no run", err)
+	}
+	release(t, own, podman)
+	got, _ := os.ReadFile(calls)
+	if want := "image mount -- 0123abcd\nimage unmount -- 0123abcd\n"; string(got) != want {
+		t.Errorf("podman got\n%s\nwant\n%s", got, want)
 	}
 }
 

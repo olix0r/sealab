@@ -58,7 +58,7 @@ func TestATaskUnderSandboxHasTheImageSealabReadOnly(t *testing.T) {
 	if want := "/run/sealab-bin/sealab\nproxy\nmodule\nread-only\n"; ev.ExitCode == nil || *ev.ExitCode != 0 || out != want {
 		t.Errorf("the task ended %+v and printed %q, want %q", ev, out, want)
 	}
-	// The script of the start took its mount of the image away.
+	// The release of the unit took the mount of the image away.
 	if got := e.podmanOut(t, "unshare", e.podman, "image", "mount", "--format=json"); strings.Contains(got, e.r.sealabID) {
 		t.Errorf("the image sealab is still mounted after the task: %q", got)
 	}

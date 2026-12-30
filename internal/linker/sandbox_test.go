@@ -382,8 +382,14 @@ func TestARealmUnderSandboxRefusesAProcessLimitBelowTheFloor(t *testing.T) {
 	if spawnedUnder(t, f, root, `{"realm":"plain","image":"img"}`) {
 		t.Error("a Spawn with no sandbox starts under it")
 	}
-	// A Bind of another member passes, and one that lifts the limit and sets
-	// sandbox.
+	// A Bind of another member passes, also for a realm under sandbox whose
+	// limit a realm above has lowered since. A Bind that lifts the limit and
+	// sets sandbox passes too.
+	newNamed(t, root, fmt.Sprintf(`{"name":"above","processes_max":%d,"bind":%s}`, floor, spawning))
+	newNamed(t, root, `{"name":"above/s","sandbox":true}`)
+	callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"above","processes_max":%d}`, low))
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"above/s","env":{"A":"1"}}`)
+	refused("Spawn below a lowered limit", post(taskSvc+"/Spawn", `{"realm":"above/s","image":"img"}`))
 	newNamed(t, root, fmt.Sprintf(`{"name":"other","processes_max":%d}`, low))
 	callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"other","sandbox":true,"processes_max":%d}`, floor))
 	if got := sandboxStarts(f); len(got) != 0 {

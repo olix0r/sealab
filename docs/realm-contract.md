@@ -714,7 +714,8 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - If the kernel cannot reclaim enough memory to keep a realm within its limit, it may kill a process in the realm or below it.
 - A realm directly below the root that names no `memory_max` gets 2 GiB, and one that names no `processes_max` gets 512 processes and threads.
   A realm below another realm, which every realm that a task makes is, and also a realm `PARENT/NAME` that the host makes, gets no limit of its own unless its maker names one: the limit of the realm above binds it.
-- `processes_max` is at least 64, and 0 is as if it were absent. Under `sandbox` it is at least 128 ("A realm under `sandbox`").
+- `processes_max` is at least 64, and 0 is as if it were absent.
+  Under `sandbox` it is at least 128 ("A realm under `sandbox`").
 - `New` and `Bind` also take `cpu_max`, a bound on CPU in thousandths of one core: 1000 is one core.
   It binds every task in the realm and below it together.
   No realm gets a default, at any level: a realm that names none has no bound of its own, and a task in a realm with no bound anywhere above it has no bound on CPU.
@@ -752,7 +753,12 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - gVisor's own threads count in the limit on processes of the realm, with the processes and threads of the task.
   A task with too few ends at its start, with no line of sealab.
   On a host of 16 processors with `runsc` release-20261226.0, a task that runs `true` fails at a limit of 72 and starts at 80.
-  The count is believed to grow with the processors of the host, and no flag of sealab bounds it.
+  No flag of `runsc` lowers this need.
+  `--cpu-num-from-quota` is on by default, and does not read the quota of the realm's slice, which is above the unit of the task.
+  The need is believed to grow with the processors of the host.
+  A child process of the task costs about two of the limit.
+  A task that reaches its limit under `sandbox` can end whole, with status 2 and no line in its log.
+  In a task that is not under `sandbox`, the fork alone fails, with `EAGAIN`.
   So the limit that binds a start under `sandbox`, the least nonzero `processes_max` of its realm and of each realm above it, is at least 128.
   `New`, a `Bind` that changes `sandbox` or `processes_max`, `Run`, `Spawn` and each start of a daemon's task get `invalid_argument` for less under `sandbox`, with a message that names 128.
   128 is no promise that a task starts: the threads of every task in the realm count together, and a host with many more processors can need more for each task.
@@ -1114,7 +1120,7 @@ A task is in one of five states.
 | `starting` | The task's container is being made. A task is starting from the moment that `Run` or `Spawn` accepts it. |
 | `running` | The container exists. |
 | `exited` | The task ended with status 0. |
-| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, a `/dev/kvm` that is not there or that the account cannot open with status 4, and a `runsc` that the host cannot run, or an image `sealab` that podman does not mount, for a task under `sandbox` with status 5. |
+| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, a `/dev/kvm` that is not there or that the account cannot open with status 4, and a `runsc` that the host cannot run, an image `sealab` that podman does not mount, or a part of a volume that the start cannot bind, for a task under `sandbox` with status 5. |
 | `stopped` | A stop ended the task while it was starting or running: a `Stop` of the task itself or of a task above it, or the removal of its realm. A task that the host lost, as at a reboot, is `stopped` too. |
 
 The states name nothing of the backend that runs a task.

@@ -84,8 +84,9 @@ func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 }
 
 // sandboxRefusedStatus is the exit status of a unit that starts no task under
-// sandbox: the host cannot run runsc, or podman did not mount the image
-// sealab. It is the status of the task's unit, and so of the task.
+// sandbox: the host cannot run runsc, podman did not mount the image sealab,
+// the script cannot mark that mount, or it cannot bind a part of a volume. It
+// is the status of the task's unit, and so of the task.
 const sandboxRefusedStatus = 5
 
 // MinSandboxProcesses is the least limit on processes and threads that sealab
@@ -119,27 +120,30 @@ func (r *Runner) sandboxDir(id string) string {
 	return filepath.Join(filepath.Dir(r.seccompPath()), sandboxDirName, id)
 }
 
-// releaseFunction is the shell function release, which undoes the mounts of a
-// script of the sandbox: the parts that it bound in the directory $own, and
-// the mount of the image $image, which the file $own/image marks. It removes
-// no file below a part, because it removes directories only when they are
-// empty. A second call does nothing: the call that removes the mark unmounts
-// the image, and podman counts each mount of an image.
-const releaseFunction = `release() {
-	for d in "$own"/[0-9]; do
-		[ ! -d "$d" ] || { umount -l "$d" 2>/dev/null; rmdir "$d"; }
-	done
-	! rm "$own/image" 2>/dev/null || "$podman" image unmount -- "$image" >/dev/null
-	[ ! -d "$own" ] || rmdir "$own"
-}
-`
-
 // sandboxReleaseScript is the script that the unit of a task under sandbox
 // runs after its processes end, in "podman unshare /bin/sh -c". Its arguments
 // are the directory of the task's mounts, podman's path and the id of the
-// image sealab. systemd can kill the script of the start before its trap, and
-// this one then releases what that left.
-const sandboxReleaseScript = "own=$1; podman=$2; image=$3\n" + releaseFunction + "release\n"
+// image sealab. It undoes the mounts of the script of the start: the parts that
+// the script bound in the directory $own, and the mount of the image, which the
+// file $own/image marks. It removes no file below a part, because it removes
+// directories only when they are empty.
+//
+// This script alone unmounts, with one exception: the script of the start
+// unmounts the image when it cannot write its mark. It unmounts nothing else,
+// because systemd kills it when the unit's main process ends, at whatever point
+// it then is.
+//
+// podman counts the mounts of an image, over all tasks, so a second unmount for
+// one mount takes the mount of another task. The mark goes before the unmount:
+// a release that is killed between the two leaves the image mounted, and no
+// second release unmounts it.
+const sandboxReleaseScript = `own=$1; podman=$2; image=$3
+for d in "$own"/[0-9]; do
+	[ ! -d "$d" ] || { umount -l "$d" 2>/dev/null; rmdir "$d"; }
+done
+[ ! -e "$own/image" ] || { rm -f "$own/image" && "$podman" image unmount -- "$image" >/dev/null; }
+[ ! -d "$own" ] || rmdir "$own"
+`
 
 // releaseCommand is the command of the unit of the task id that runs
 // sandboxReleaseScript.
@@ -167,11 +171,17 @@ func (r *Runner) releaseCommand(id string) []string {
 // bind a directory of the host that holds a copy of the files: an install of a
 // new sealab leaves the copy as it is.
 //
-// The trap releases the mounts when podman has returned: the sandbox holds its
-// own binds by then, and a mount that stays would hold the image of an older
-// sealab on the host. The unit runs sandboxReleaseScript too, because systemd
-// can kill this script before the trap. A mount that the script did not see
-// succeed stays, as in imageScript.
+// The unit runs sandboxReleaseScript after its processes end, which takes the
+// mounts away: the sandbox holds its own binds while it runs, and a mount that
+// stays would hold the image of an older sealab on the host.
+//
+// The script mounts the image and writes the mark in one command
+// substitution, so a signal that the shell traps takes effect after the mark.
+// A stop signals the unit's main process, which is `podman unshare` and not
+// this script. systemd then kills the script, so a stop between the mount and
+// the mark leaves the image mounted. A SIGKILL between the two leaves it
+// mounted too. Do not write the mark before the mount: the release then
+// unmounts a mount that the script did not make.
 var sandboxScript = underSandbox(seatPartsScript)
 
 // sandboxListenScript is sandboxScript for a task that listens.
@@ -184,12 +194,12 @@ func underSandbox(script string) string {
 	script = strings.Replace(script, descriptor, refuse.Replace(`mkdir -p "$own/$fd" 2>/dev/null && mount --no-canonicalize --bind "/proc/$$/fd/$fd" "$own/$fd" 2>/dev/null || { echo "sealab: the part of the volume at $at cannot be bound, so no task starts under sandbox" >&2; exit @STATUS@; }
 	set -- "$@" "--mount=type=bind,src=$own/$fd,$2"`), 1)
 	script = strings.Replace(script, run, refuse.Replace(`if [ -n "$image" ]; then
-	bin=$("$podman" image mount -- "$image") || { echo "sealab: podman did not mount the image sealab, so no task starts under sandbox" >&2; exit @STATUS@; }
-	mkdir -p "$own" && true >"$own/image" || { "$podman" image unmount -- "$image" >/dev/null; echo "sealab: the script cannot mark its mount of the image sealab, so no task starts under sandbox" >&2; exit @STATUS@; }
+	bin=$("$podman" image mount -- "$image" || { echo "sealab: podman did not mount the image sealab, so no task starts under sandbox" >&2; exit 1; }
+		mkdir -p "$own" && true >"$own/image" || { "$podman" image unmount -- "$image" >/dev/null; echo "sealab: the script cannot mark its mount of the image sealab, so no task starts under sandbox" >&2; exit 1; }) || exit @STATUS@
 	set -- "--mount=type=bind,src=$bin,dst=`+sealabMount+`,ro" "$@"
 fi
 "$podman" --conmon="$conmon" $runtime run`), 1)
-	return "runtime=$1; image=$2; own=$3; shift 3\n" + releaseFunction + "trap release EXIT\ntrap 'exit 1' HUP INT PIPE TERM\n" + script
+	return "runtime=$1; image=$2; own=$3; shift 3\ntrap 'exit 1' HUP INT PIPE TERM\n" + script
 }
 
 // noRunscScript is the command of the unit of a task under sandbox on a host

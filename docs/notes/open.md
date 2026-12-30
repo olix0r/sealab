@@ -127,11 +127,8 @@ Nobody tried these points.
 - **The error codes of a refused system call** that the contract states in "The socket".
   The contract says nothing of them for a task under `sandbox`.
 - **The threads of gVisor.** The floor of 128 on the limit on processes comes from one host of 16 processors.
-  Does a flag of `runsc` bound the threads by the processors of the realm?
-  `--cpu-num-from-quota` is one to try, and `ignore-cgroups` may leave it no quota to read.
+  Does a host with many more processors need a higher floor?
 - **The Nix module** gives the Runner no `--sealab-runsc`.
-- **The programs at `/run/sealab-bin`.** The unit of the task mounts the image, binds it, and unmounts it after `podman run` returns.
-  Does the sandbox keep the bind for the life of the task, and does `podman run` with `runsc` work in `podman unshare`?
 - **What a task's usage counts.** The memory of a task under `sandbox` counts the sandbox too.
   Does `memory.stat` of the unit count the memory file of gVisor as `anon`, as `file_mapped`, or as neither?
 - **A stop.** Does the end of the unit end each process of the sandbox?
