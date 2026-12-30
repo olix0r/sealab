@@ -135,7 +135,7 @@ func Run(c Config) int {
 	network, address := s.kind.Network, s.kind.LocalAddress(c.Dir)
 	conn, err := net.DialTimeout(network, address, time.Second)
 	if err != nil {
-		return fail(1, fmt.Errorf("the proxy serves no address of the kind %s: the realm needs the service /model/%s", s.kind.Name, s.kind.DefaultService))
+		return fail(1, fmt.Errorf("the proxy serves no address of the kind %s: the realm needs the service /s/%s", s.kind.Name, s.kind.DefaultService))
 	}
 	conn.Close()
 	// From here a signal waits for the harness, so that what the front makes,

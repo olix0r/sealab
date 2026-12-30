@@ -102,9 +102,9 @@ type kindCase struct {
 }
 
 var kindCases = []kindCase{
-	{"anthropic", "/v1/messages", "/anthropic/Messages", readAnthropic,
+	{"anthropic", "/v1/messages", "/messages/Messages", readAnthropic,
 		map[int]string{404: "not_found_error", 503: "api_error", 403: "permission_error", 500: "api_error", 502: "api_error", 409: "conflict_error", 504: "timeout_error", 401: "authentication_error", 413: "request_too_large", 429: "rate_limit_error"}, "not_found_error", false},
-	{"openai", "/v1/responses", "/openai/Responses", readOpenAI,
+	{"openai", "/v1/responses", "/responses/Responses", readOpenAI,
 		map[int]string{404: "invalid_request_error", 503: "server_error", 403: "invalid_request_error", 401: "invalid_request_error", 429: "rate_limit_error", 500: "server_error", 502: "server_error", 409: "invalid_request_error"}, "invalid_request_error", true},
 	{"antigravity", "/v1internal:loadCodeAssist", "/antigravity/LoadCodeAssist", readGoogle,
 		map[int]string{404: "NOT_FOUND", 503: "UNAVAILABLE", 403: "PERMISSION_DENIED", 401: "UNAUTHENTICATED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 502: "UNAVAILABLE", 409: "ABORTED"}, "NOT_FOUND", false},
@@ -270,7 +270,7 @@ func TestEachKindGivesAnErrorOfSealabsOwnInItsForm(t *testing.T) {
 						t.Errorf("the message %q lacks %q", message, want)
 					}
 				}
-				if status == 404 && !strings.Contains(message, "sealab realm bind REALM --bind "+c.name+"=SOURCE") {
+				if status == 404 && !strings.Contains(message, "sealab realm bind REALM --bind "+strings.Split(c.target, "/")[1]+"=SOURCE") {
 					t.Errorf("the message %q says no bind", message)
 				}
 				if lines := notes.Lines(); len(lines) != 1 || !strings.Contains(lines[0], code) {
@@ -646,7 +646,7 @@ func TestASecondProxyOfAnotherNameIsAFailedListenForEachKind(t *testing.T) {
 						second.c.Require = []string{k.Name}
 					}
 					status, err := second.runBounded(t)
-					want := "for the name /model/" + c.holder
+					want := "for the name /s/" + c.holder
 					if c.require || c.secondName != "" {
 						if err == nil || status != 1 || second.ran() || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), want) {
 							t.Errorf("status %d, %v, ran %v, want a line with %q", status, err, second.ran(), want)
@@ -692,7 +692,7 @@ func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/model/anthropic/Messages", "/model/antigravity/LoadCodeAssist", "/model/openai/Responses", "/model/tinker/ClientConfig"}; !slices.Equal(got, want) {
+	if want := []string{"/s/antigravity/LoadCodeAssist", "/s/messages/Messages", "/s/responses/Responses", "/s/tinker/ClientConfig"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 	o := r.kind("openai")
@@ -728,7 +728,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/model/alta/Messages", "/model/alti/LoadCodeAssist", "/model/alto/Responses", "/model/tinke/ClientConfig"}; !slices.Equal(got, want) {
+	if want := []string{"/s/alta/Messages", "/s/alti/LoadCodeAssist", "/s/alto/Responses", "/s/tinke/ClientConfig"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 }
@@ -785,14 +785,14 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 		realm *realm
 		names string
 	}{
-		{"openai absent", kindRealm(a), "openai"},
-		{"anthropic absent", kindRealm(o), "anthropic"},
+		{"openai absent", kindRealm(a), "responses"},
+		{"anthropic absent", kindRealm(o), "messages"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRun(t, standIn(t, c.realm), holdScript)
 			r.c.Require = []string{"anthropic", "openai"}
 			status, err := r.runBounded(t)
-			if err == nil || status != 1 || !strings.Contains(err.Error(), "holds no name /model/"+c.names) || r.ran() {
+			if err == nil || status != 1 || !strings.Contains(err.Error(), "holds no name /s/"+c.names) || r.ran() {
 				t.Errorf("status %d, %v, ran %v", status, err, r.ran())
 			}
 		})

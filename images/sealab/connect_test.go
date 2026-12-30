@@ -219,17 +219,17 @@ except sealab.Error as e:
 func TestAConnectedCallAsksForTheNameAndReusesTheConnection(t *testing.T) {
 	l := startLinker(t, &linker{})
 	connected(t, l, `
-sealab.call("/model/anthropic", "Messages", {"a": 1})
-sealab.call("model/anthropic", "v1/count", {})
+sealab.call("/s/messages", "Messages", {"a": 1})
+sealab.call("s/messages", "v1/count", {})
 sealab.call("graph", "Cluster", {})
 print(json.dumps({}))
 `, "TRACEPARENT="+envTrace)
 	asks, seen, _ := l.state()
-	want := ask{"GET /model/anthropic", envTrace, "sealab-connect/1", "Upgrade", "sealab"}
+	want := ask{"GET /s/messages", envTrace, "sealab-connect/1", "Upgrade", "sealab"}
 	if len(asks) != 2 || asks[0] != want || asks[1].path != "GET /graph" {
 		t.Errorf("the asks are %+v, want %+v and one of /graph", asks, want)
 	}
-	first := linked{1, "/model/anthropic", "POST", "/Messages", envTrace, `{"a": 1}`}
+	first := linked{1, "/s/messages", "POST", "/Messages", envTrace, `{"a": 1}`}
 	if len(seen) != 3 || seen[0] != first || seen[1].conn != 1 || seen[1].path != "/v1/count" || seen[2].conn != 2 || seen[2].path != "/Cluster" {
 		t.Errorf("the calls are %+v", seen)
 	}

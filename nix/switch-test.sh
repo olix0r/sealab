@@ -25,7 +25,7 @@ state=$SEALAB_TEST_STATE
 case "$1 $2" in
   "realm show")
     if [ -e "$state/bound" ]; then
-      echo '{"services":[{"name":"/model","source":"/model"}]}'
+      echo '{"services":[{"name":"/s","source":"/s"}]}'
     else
       echo '{"services":[]}'
     fi
@@ -33,7 +33,7 @@ case "$1 $2" in
   "realm bind")
     echo "bind" >> "$state/calls"
     if [ -e "$state/refuse-bind" ]; then
-      echo "sealab: not_found: the host holds no name /model to bind" >&2
+      echo "sealab: not_found: the host holds no name /s to bind" >&2
       exit 1
     fi
     touch "$state/bound"
@@ -88,7 +88,7 @@ run() {
 }
 
 # The calls of the queues: the bind of the realm `stuck`, and its daemons.
-bind="bind stuck /model"
+bind="bind stuck /s"
 one="daemon stuck one base -- sleep 3600"
 two="daemon stuck two base -- sleep 3600"
 
@@ -112,7 +112,7 @@ touch "$state/refuse-bind" "$state/refuse-daemon-one" "$state/refuse-daemon-two"
 status=$(run refused "$bind" "$one" "$two")
 [ "$status" = 1 ] || fail "refused: the queue ended with $status, and not with 1" "$state/messages"
 grep -q "the description is not made in full" "$state/messages" || fail "refused: no message says that the description is not made" "$state/messages"
-grep -q "the host holds no name /model to bind" "$state/messages" || fail "refused: the refusal of the bind is not printed" "$state/messages"
+grep -q "the host holds no name /s to bind" "$state/messages" || fail "refused: the refusal of the bind is not printed" "$state/messages"
 grep -q "the realm holds no image absent-one" "$state/messages" || fail "refused: the refusal of the first daemon is not printed" "$state/messages"
 grep -q "the realm holds no image absent-two" "$state/messages" || fail "refused: the refusal of the second daemon is not printed" "$state/messages"
 [ "$(grep -c '^sleep$' "$state/calls")" = 9 ] || fail "refused: the queue did not wait nine times" "$state/calls"

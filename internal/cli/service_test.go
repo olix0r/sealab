@@ -47,7 +47,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 	if out := h.must(t, "service", "call", "team.anthropic/Ask", "text=hi"); out != `{"from":"team.anthropic"}`+"\n" {
 		t.Errorf("service call: %q", out)
 	}
-	out = h.must(t, "service", "call", "sealab.realm/New", "name=daftpunk", "bind./model/anthropic=/team.anthropic")
+	out = h.must(t, "service", "call", "sealab.realm/New", "name=daftpunk", "bind./s/messages=/team.anthropic")
 	if !strings.Contains(out, `"name":"daftpunk"`) || !strings.HasSuffix(out, "}\n") {
 		t.Errorf("service call of sealab.realm/New: %q", out)
 	}

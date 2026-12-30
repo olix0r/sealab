@@ -13,7 +13,7 @@ A start that names a network of the realm has that network instead (`docs/refere
 The root of a task with a device other than `/dev/kvm` is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
-bin/sealab realm new team-work --bind /model/anthropic=/main.anthropic --bind /sys/service --bind /sys/task --memory 4G \
+bin/sealab realm new team-work --bind /s/messages=/main.anthropic --bind /sys/service --bind /sys/task --memory 4G \
     --image agent --image base
 bin/sealab task run --realm team-work agent -- claude 'the task'
 bin/sealab task run --detach --realm team-work --label probe base -- \
@@ -34,7 +34,7 @@ Inside a realm, a task with no `--realm` runs in the realm that the caller is in
 A task with `--realm` belongs to that realm, whoever ran it: it holds that realm's services, the limits of that realm bind it, and, with `--detach`, it does not end when the task that ran it ends.
 A task cannot narrow its services: a maker that wants a task to hold less makes a realm that holds less.
 Each task has its own socket, its own realm path toward a service, and its own end, and the limits of each realm above bind all of its tasks together, because slices nest.
-A task that is an agent finds its model at `/model/KIND`, such as `/model/anthropic` (see `docs/reference/agents.md`, "The proxy").
+A task that is an agent finds its model at `/s/NAME`, such as `/s/messages` (see `docs/reference/agents.md`, "The proxy").
 A task that holds `/sys/task` runs a task of its own, and one that holds `/sys/realm` makes realms below the realm that it is in.
 A task that holds `/sys/task` can read itself by its id with `Show`, and its own `List` omits it.
 

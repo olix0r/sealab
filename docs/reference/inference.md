@@ -13,7 +13,7 @@ In this document, "the provider" is the company whose API the service calls.
 Each inference service is the server of a daemon, and the root binds its name (see `docs/reference/services.md`, "A name that the root binds"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in the provider's format.
 Two inference services are two daemons, so two tasks, with two names, and each service but the llama service has a secret of its own, so that realms can draw on two accounts, of one provider or of two.
 A maker binds one or the other into a realm, as it binds any service that it holds, under a path of its choice (`docs/reference/realms.md`, "A realm's services").
-The proxy, `sealab-proxy`, finds the service of a kind at `/model/KIND`, such as `/model/anthropic` (see `docs/reference/agents.md`, "The proxy").
+The proxy, `sealab-proxy`, finds the service of a kind at `/s/NAME`, such as `/s/messages` (see `docs/reference/agents.md`, "The proxy").
 
 `POST /Messages?<query>` of the service becomes `POST https://api.anthropic.com/v1/messages?<query>`; a realm that holds the service as `anthropic` asks for `/anthropic`, and sends `POST /Messages` on that connection.
 The body and the answer are those of the provider's format, and they pass as they arrive, in parts of at most 32 KiB, each part flushed at once.
@@ -300,7 +300,7 @@ bin/sealab daemon new openai --realm openai --serve main.openai svc -- --name ma
 bin/sealab realm bind --bind /main.openai=./openai/main.openai
 ```
 
-A maker binds it into a realm: `bin/sealab realm new codex --bind /model/openai=/main.openai`, or `--bind /model/openai` for a maker that holds that path.
+A maker binds it into a realm: `bin/sealab realm new codex --bind /s/responses=/main.openai`, or `--bind /s/responses` for a maker that holds that path.
 The service ran on a host with an account login, and no call has reached the provider with an API key.
 
 ### An account login
@@ -622,7 +622,7 @@ A task reaches the service through the kind `tinker` of the proxy (see `docs/ref
   The proxy maps each path to the endpoint of that name, and `GET /api/v1/get_server_capabilities` and `GET /api/v1/samplers/ID` to `GetServerCapabilities` and `Samplers?id=ID`.
   Every other request gets 404 in the form `{"detail":"..."}`, and no call goes to the realm socket.
 - The task sets `TINKER_API_KEY=tml-sealab-placeholder`, a key of the form that the SDK needs, which the service removes, and `TINKER_TELEMETRY=0`, because the SDK's own telemetry goes to the provider.
-- A program runs under the proxy with no harness: `sealab-proxy --require tinker -- python train.py`, in a realm that holds the service at `/model/tinker`, or at the path that `SEALAB_PROXY_TINKER_SERVICE` gives.
+- A program runs under the proxy with no harness: `sealab-proxy --require tinker -- python train.py`, in a realm that holds the service at `/s/tinker`, or at the path that `SEALAB_PROXY_TINKER_SERVICE` gives.
 - The tests of the kind run against stand-ins of the realm socket, of the service and of the provider, with the calls that the SDK is known to make.
 
 The form of the service's own errors is `{"detail":"..."}`: the provider's documents give no form of its own, so this one is a guess.
@@ -642,17 +642,17 @@ Build the base image and its stage `lower` first (see `docs/reference/install.md
 podman build -t localhost/sealab-tinker:dev -f images/tinker/Containerfile .
 ```
 
-A realm that holds the service at `/model/tinker` and the image runs a Python program in a task:
+A realm that holds the service at `/s/tinker` and the image runs a Python program in a task:
 
 ```
 sealab realm bind --image tinker=localhost/sealab-tinker:dev
-sealab realm new R --bind /model/tinker=/tinker --image tinker
+sealab realm new R --bind /s/tinker=/tinker --image tinker
 sealab task run -i --realm R tinker -- python3 - < program.py
 ```
 
 The entry point is `sealab-proxy --` with no `--require tinker`.
-In a realm that holds no service at `/model/tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no line that names the missing bind.
-The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with a line that names `/model/tinker`.
+In a realm that holds no service at `/s/tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no line that names the missing bind.
+The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with a line that names `/s/tinker`.
 
 The image is 1.2 GB, mostly torch.
 
@@ -740,7 +740,7 @@ With the model's file in the page cache, the server was ready within some second
 
 On a host with the telemetry service, add `--bind /telemetry/write` to the command `realm new`, so that `sealab top` shows the tokens of the calls.
 
-To give Claude Code this model, bind the service at the path of its kind: `--bind /model/anthropic=/llama`.
+To give Claude Code this model, bind the service at the path of its kind: `--bind /s/messages=/llama`.
 
 The realm's `--memory` bounds the server, whose own part is large even when the GPU holds the model; the pages of the model's file count in it too, and the kernel takes those back.
 

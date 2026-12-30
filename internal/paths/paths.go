@@ -1,7 +1,7 @@
 // Package paths holds the rule that resolves a path in a tree of realms. The
 // tree is plain data, and the package does no input or output.
 //
-// A realm has given paths, such as /model, which its binds make, and local
+// A realm has given paths, such as /s, which its binds make, and local
 // paths, such as ./guard/budget, which lead down by the names of the realms
 // below it to a daemon, and read no bind. A path is split at "/" alone, and a dot has no
 // meaning.

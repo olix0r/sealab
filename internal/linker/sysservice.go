@@ -31,7 +31,7 @@ func (answerObject) JSONSchema() *jsonschema.Schema { return &jsonschema.Schema{
 type listServicesOutput = answerObject
 
 type describeServiceInput struct {
-	Service string `json:"service" jsonschema:"The path of the service, or of a set, as the realm holds it, such as /model/anthropic. At most 1024 bytes."`
+	Service string `json:"service" jsonschema:"The path of the service, or of a set, as the realm holds it, such as /s/messages. At most 1024 bytes."`
 	Realm   string `json:"realm,omitempty" jsonschema:"The id of a realm, whose path service then is. The host alone gives it."`
 }
 

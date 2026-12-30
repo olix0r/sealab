@@ -19,7 +19,7 @@ A maker lends volumes with `--volume SOURCE[/PATH]:NAME[:ro]` at `realm new`, wh
 `/PATH` lends a part of the volume (see "A part of a volume"), and `:rw`, the default, can stand in place of `:ro`:
 
 ```
-bin/sealab realm new dev --bind /model/anthropic=/main.anthropic --bind /sys/realm \
+bin/sealab realm new dev --bind /s/messages=/main.anthropic --bind /sys/realm \
     --image base \
     --volume main.src:src \
     --volume main.gocache:gocache:ro

@@ -133,7 +133,7 @@ sealab realm bind --image agent=localhost/agent:latest
 
 #### 4. Start the agent in a realm
 ```
-sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent
+sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent
 sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
@@ -156,7 +156,7 @@ Add these two members to the same list `modules`.
 })
 {
   services.sealab.realms.reef = {
-    bind = [ "/model/anthropic=/anthropic" "/sys/service" ];
+    bind = [ "/s/messages=/anthropic" "/sys/service" ];
     images = [ "agent" ];
   };
 }

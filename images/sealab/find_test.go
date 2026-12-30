@@ -43,7 +43,7 @@ for name in ("sealab.task", "/sys/task", "sealab.realm", "sealab.volume", "seala
         list(sealab.stream(name, "Follow", {}))
     except sealab.Error:
         pass
-sealab.call("/model/anthropic", "Messages", {})
+sealab.call("/s/messages", "Messages", {})
 print(json.dumps({"ok": True}))
 `
 	for _, l := range findtest.Layouts {
@@ -79,7 +79,7 @@ print(json.dumps({"ok": True}))
 					t.Errorf("saw %v, want %d streams of %s", s.Seen(), calls/2, s.Target(v.name))
 				}
 			}
-			if s.Count("POST /model/anthropic/Messages") != 1 {
+			if s.Count("POST /s/messages/Messages") != 1 {
 				t.Errorf("saw %v", s.Seen())
 			}
 		})

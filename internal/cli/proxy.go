@@ -36,10 +36,10 @@ sealab's own that the realm socket answered, and it comes once for each kind
 and code.
 
 At its start the proxy reads once what the realm holds: the set of models at
-the path /model, and each path that a variable names. It serves a local address
+the path /s, and each path that a variable names. It serves a local address
 for each kind of provider that the realm holds. A realm with no /sys/service
 describes no set: the proxy then looks for each kind at its path. The realm's
-name of a kind is the path /model/ and the name below, or the path that the
+name of a kind is the path /s/ and the name below, or the path that the
 variable of the kind gives. A call of one of the provider's paths on that
 address becomes a call of the realm's name on the realm socket. The kinds are:
 

@@ -15,14 +15,14 @@ A realm can also hold [*tethers*](docs/reference/install.md#tethers), which give
 A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
-$ sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
+$ sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
 realm   reef
 id      rn2ceetx
 limits  memory 2G, processes 512, cpus 2, live -
 
-SERVICE           PROTOCOL                      SOURCE
-/model/anthropic  anthropic.com/messages/v1     /anthropic
-/sys/service      sealab.olix0r.net/service/v1  /sys/service
+SERVICE       PROTOCOL                      SOURCE
+/s/messages   anthropic.com/messages/v1     /anthropic
+/sys/service  sealab.olix0r.net/service/v1  /sys/service
 
 IMAGE  SOURCE
 agent  localhost/sealab-agent:dev
@@ -37,9 +37,9 @@ realm reef removed
 
 The agent talks to its model, and to nothing else.
 Without `2>/dev/null`, a terminal also shows each step of the agent.
-`--bind /model/anthropic=/anthropic` lends the realm the service `/anthropic`.
+`--bind /s/messages=/anthropic` lends the realm the service `/anthropic`.
 A daemon in another realm serves it and holds the API key, so the agent never sees it.
-By convention, a realm holds a model at `/model/KIND`, where KIND is `anthropic` for Claude Code, `openai` for Codex and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
+By convention, a realm holds a model at `/s/NAME`, where NAME is `messages` for Claude Code, `responses` for Codex and `antigravity` for the Antigravity CLI ([agents.md](docs/reference/agents.md#the-proxy)).
 The *root* is the realm of the host itself, and the *operator* is the person who runs sealab there.
 The operator gave the root a short name for the image of the agents, the *word* `agent`, and `reef` takes the image by that word.
 [An agent with a model](docs/reference/install.md#an-agent-with-a-model) makes the service and the word that this example uses.

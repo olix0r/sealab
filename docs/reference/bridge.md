@@ -140,7 +140,7 @@ A harness reaches a model that a peer lends by a bind of the model, or by its pa
 The variable of the proxy names the path (`docs/reference/agents.md`, "The proxy"), in the `--env` of the realm or of the task:
 
 ```
-sealab realm new borrow --bind /model/anthropic=/peers/apple/model --image agent --env SEALAB_PROXY_ANTHROPIC_SERVICE=/model/anthropic
+sealab realm new borrow --bind /s/messages=/peers/apple/model --image agent --env SEALAB_PROXY_ANTHROPIC_SERVICE=/s/messages
 sealab task run --realm borrow agent -- claude -p 'TASK'
 ```
 

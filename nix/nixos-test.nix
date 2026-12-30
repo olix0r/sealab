@@ -327,8 +327,8 @@ pkgs.testers.runNixOSTest {
       ];
       services.sealab.realms.pair = {
         bind = [
-          "/model/openai=/openai"
-          "/model/antigravity=/antigravity"
+          "/s/responses=/openai"
+          "/s/antigravity=/antigravity"
         ];
         images = [ "agent" ];
       };

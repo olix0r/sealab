@@ -118,11 +118,11 @@ realms on one podman network reach each other. No limit bounds the memory of a
 device.
 
 Examples:
-  sealab realm new team --bind /model/anthropic=/team.anthropic
+  sealab realm new team --bind /s/messages=/team.anthropic
   sealab realm new team --image agent --image tools=base
   sealab realm new team --tether /llm --device gpu
   sealab realm new team --tether /llm=/providers/anthropic
-  sealab realm new team/helper --bind /model/anthropic --memory 512M
+  sealab realm new team/helper --bind /s/messages --memory 512M
 
 Usage:
   sealab realm new [options] NAME
@@ -393,7 +393,7 @@ The guide to work in a realm: sealab skill
 	realmExplainHelp = `Say where a path leads, bind by bind.
 
 PATH is a path of the caller's realm, or with --realm of a realm that the caller
-made: a given path such as /model/anthropic, or a local path such as
+made: a given path such as /s/messages, or a local path such as
 ./guard/budget. On the host, with no --realm, it is a path of the root.
 
 The command prints a step for each bind, from the realm up, and then the end:
@@ -403,7 +403,7 @@ no realm there.
 
 Examples:
   sealab realm explain /inbox
-  sealab realm explain /model/anthropic --realm team
+  sealab realm explain /s/messages --realm team
 
 Usage:
   sealab realm explain [options] PATH

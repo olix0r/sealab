@@ -128,7 +128,7 @@ The format of a body, the format of an answer and a service's errors are that se
   The member `serve` of `NewDaemon`, `Run` and `Spawn` takes that form too, at most 84 bytes.
   A path writes a label as it writes any other part, such as `/apple-press`.
 - A part of a service name matches `[A-Za-z][A-Za-z0-9_]*`. The letters are ASCII.
-- A path is one or more parts, each after a `/`, such as `/model/anthropic`.
+- A path is one or more parts, each after a `/`, such as `/s/messages`.
   A part of a path is an ASCII letter, then ASCII letters, digits, `.`, `_` or `-`.
   A dot in a part has no meaning.
   Each side of a bind has at most 32 parts, and `/` alone is no path.
