@@ -5,7 +5,7 @@ host: host {
   realm: realm reef {
     class: box
     task: task {class: held}
-    model: /infer/messages {class: held}
+    model: /s/messages {class: held}
     task -> model: calls {class: live}
   }
   svc: /anthropic {class: held}

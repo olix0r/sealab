@@ -5,7 +5,7 @@ Each program in a realm is a task, running in a rootless podman container as a s
 A task can access only what its realm grants.
 This boundary matters because an agent runs unreviewed code and may follow text placed in its path.
 
-![Host running realm reef. A task in reef calls /infer/messages, which a bind routes to the host's /anthropic service. Because reef has no tether, the task has no network access. The host also has /git/sealab, which reef cannot access.](overview.svg)
+![Host running realm reef. A task in reef calls /s/messages, which a bind routes to the host's /anthropic service. Because reef has no tether, the task has no network access. The host also has /git/sealab, which reef cannot access.](overview.svg)
 
 The sessions below ran in order on one host after [the install guide](../install.md), starting without a realm `reef` (`sealab realm remove reef` removes the one from the guide).
 That host has more than a new install: `curl` and `python3` in its `agent` image, `jq`, a local model at `/inkspren`, a git service at `/git/sealab`, a tether `/net/crates`, and a bridge.
@@ -16,37 +16,33 @@ A realm starts empty.
 A bind is the only way to give it a service (an API that tasks call by path): the bind maps a path in the realm to that service.
 
 ```console
-$ sealab realm new reef --bind /infer/messages=/anthropic --bind /sys/service \
-    --env SEALAB_PROXY_ANTHROPIC_SERVICE=/infer/messages --image agent --memory 2G --cpus 2
+$ sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent --memory 2G --cpus 2
 realm   reef
-id      idulgfbz
+id      chiu622t
 limits  memory 2G, processes 512, cpus 2, live -
 
-SERVICE          PROTOCOL                      SOURCE
-/infer/messages  anthropic.com/messages/v1     /svc/ant/anthropic
-/sys/service     sealab.olix0r.net/service/v1  /sys/service
+SERVICE       PROTOCOL                      SOURCE
+/s/messages   anthropic.com/messages/v1     /svc/ant/anthropic
+/sys/service  sealab.olix0r.net/service/v1  /sys/service
 
 IMAGE  SOURCE
 agent  localhost/sealab-work-agent:dev
 
-VARIABLE                        VALUE
-SEALAB_PROXY_ANTHROPIC_SERVICE  /infer/messages
-
 $ sealab task run --realm reef agent -- claude 'What can you reach from here? Try https://example.com. Answer in two short lines.' 2>/dev/null
-I couldn't reach https://example.com: the name doesn't resolve (curl error 6), and realm `reef` shows no tethers.
-The realm does list two services, `/infer/messages` (the Anthropic Messages API) and `/sys/service` (service discovery); I didn't test calls to the model service.
+`https://example.com` is not reachable: DNS fails (`Could not resolve host`), and my realm (`reef`) shows no tethers.
+It lists only two services, `/s/messages` (Anthropic Messages API) and `/sys/service` (list/describe); I didn't call the messages one.
 ```
 
 `reef` has two services, one image, and three limits: the two you set, and a default of 512 processes for a realm directly below the root.
-`/infer/messages` is the model, and `/sys/service` lets a task list what its realm has.
+`/s/messages` is the model, and `/sys/service` lets a task list what its realm has.
 The agent can reach the model, but it has no network access.
 The host also runs `/git/sealab`, a git service the agent cannot see because you did not bind it into `reef`.
 On this host, `/anthropic` is itself a bind to a daemon (a standing order to run a task) in the realm `svc/ant`, shown under `SOURCE`.
 
-The path `/infer/messages` says what the agent needs: a service that speaks the Messages API.
+The path `/s/messages` says what the agent needs: a service that speaks the Messages API.
 The bind says which service that is.
 Only the service `/anthropic` knows the provider and has its key, so you can bind the same path to [another service](#one-path-another-provider) and the task does not change.
-`sealab-proxy`, which passes the harness's calls to the realm ([Credentials](#credentials)), looks for the model at `/s/messages` unless a variable names another path, which `--env` does here.
+`sealab-proxy`, which passes the harness's calls to the realm ([Credentials](#credentials)), looks for the model at `/s/messages` by convention.
 
 **Each task uses its own Unix socket as its identity.**
 A task calls every service over its own Unix socket, and sealab identifies the caller by that socket and not by a credential in the request.
@@ -58,34 +54,33 @@ Because rootless containers share one host user, a shared socket cannot tell cal
 Bind `/sys/realm` into a realm to let its tasks create child realms, and `/sys/task` to let them run tasks.
 A task can lend a child realm only what its own realm has, or less.
 
-![Child realm helper inside reef. A bind maps /infer/messages in helper to /infer/messages in reef, which binds to /anthropic on the host. The host also has /git/sealab, which reef cannot access or lend to helper.](realms.svg)
+![Child realm helper inside reef. A bind maps /s/messages in helper to /s/messages in reef, which binds to /anthropic on the host. The host also has /git/sealab, which reef cannot access or lend to helper.](realms.svg)
 
 ```console
 $ sealab realm bind reef --bind /sys/realm --bind /sys/task
 …
-SERVICE          PROTOCOL                      SOURCE
-/infer/messages  anthropic.com/messages/v1     /svc/ant/anthropic
-/sys/realm       sealab.olix0r.net/realm/v1    /sys/realm
-/sys/service     sealab.olix0r.net/service/v1  /sys/service
-/sys/task        sealab.olix0r.net/task/v1     /sys/task
+SERVICE       PROTOCOL                      SOURCE
+/s/messages   anthropic.com/messages/v1     /svc/ant/anthropic
+/sys/realm    sealab.olix0r.net/realm/v1    /sys/realm
+/sys/service  sealab.olix0r.net/service/v1  /sys/service
+/sys/task     sealab.olix0r.net/task/v1     /sys/task
 …
 
-$ sealab task run --realm reef agent -- sealab realm new helper --bind /infer/messages --image agent --memory 4G
+$ sealab task run --realm reef agent -- sealab realm new helper --bind /s/messages --image agent --memory 4G
 realm   helper
-id      99ck9fau
+id      9jxa3akg
 limits  memory 4G, processes -, cpus -, live -
 …
 
 $ sealab task run --realm reef agent -- sealab realm bind helper --bind /git/sealab
-sealab: not_found: the caller holds no name /git/sealab to bind; the caller holds /infer/messages, /sys/realm, /sys/service, /sys/task
-task 33yq96uz failed, exit 1
+sealab: not_found: the caller holds no name /git/sealab to bind; the caller holds /s/messages, /sys/realm, /sys/service, /sys/task
+task uw42xqm9 failed, exit 1
 
 $ sealab task run --realm reef/helper agent -- python3 -c 'bytearray(3 << 30)'
-task maqnwqhf failed, exit 137
+task mr89nx31 failed, exit 137
 ```
 
 A task in `reef` creates `helper` and lends it the model.
-`helper` does not get the variables of `reef`, so a harness in `helper` needs the same `--env`.
 It cannot bind `/git/sealab` because `reef` does not have it.
 A nonexistent service returns the same `not_found` error.
 `helper` asks for 4 GiB, but `reef` is capped at 2 GiB, so the kernel OOM-kills the task in `helper` that allocates 3 GiB.
@@ -100,7 +95,7 @@ Each realm is a systemd slice (a cgroup) inside its parent's slice, so any limit
 A provider's inference service reads the provider's credential from a key file on the host, so the agent calling the model never has it.
 It strips any header that could carry a credential, adds the credential, and forwards the call.
 
-![A task in reef has no API key and calls /infer/messages. A bind routes the call to /anthropic, which adds the key before calling api.anthropic.com. The same path can be bound to /inkspren, a local model, instead.](credentials.svg)
+![A task in reef has no API key and calls /s/messages. A bind routes the call to /anthropic, which adds the key before calling api.anthropic.com. The same path can be bound to /inkspren, a local model, instead.](credentials.svg)
 
 ```console
 $ sealab task run --realm reef agent -- claude 'Run this script, and reply with its exact output, with no code fence and no other word:
@@ -117,7 +112,7 @@ files with a key: 0
 The model answers even though the agent has only a placeholder key.
 The script searches environment variables and readable text files for `sk-ant-` (an Anthropic key or token prefix) and finds zero matches.
 `sealab-proxy` is the task's first process.
-The harness sends the provider's HTTP API to the local socket `anthropic.sock`, and `sealab-proxy` passes each call on, over the task's own socket, to `/infer/messages`.
+The harness sends the provider's HTTP API to the local socket `anthropic.sock`, and `sealab-proxy` passes each call on, over the task's own socket, to `/s/messages`.
 
 **Real credentials stay outside the agent's realm.**
 An agent can run any code in its container because its harness (the agent program, such as Claude Code) runs with permission checks disabled.
@@ -131,17 +126,17 @@ This host also runs `/inkspren`, a model on its own GPU.
 Its service speaks the same protocol and needs no key.
 
 ```console
-$ sealab realm bind reef --bind /infer/messages=/inkspren
+$ sealab realm bind reef --bind /s/messages=/inkspren
 …
-SERVICE          PROTOCOL                      SOURCE
-/infer/messages  anthropic.com/messages/v1     /svc/inkspren/inkspren
+SERVICE       PROTOCOL                      SOURCE
+/s/messages   anthropic.com/messages/v1     /svc/inkspren/inkspren
 …
 
 $ sealab task run --realm reef agent -- claude 'Which service is your model? Look, and answer in one short line.' 2>/dev/null
-My model runs through the realm's `/infer/messages` service (protocol `anthropic.com/messages/v1`) — the inference service that proxies to a model server, whose specific model is chosen by the host operator.
+My model is served by the realm's `/s/messages` service (anthropic.com/messages/v1) — the host operator chooses which model it runs.
 
-$ sealab realm explain /infer/messages --realm reef
-step    /infer/messages=/inkspren  (realm reef)
+$ sealab realm explain /s/messages --realm reef
+step    /s/messages=/inkspren  (realm reef)
 step    /inkspren=./svc/inkspren/inkspren
 end     server
 realm   svc/inkspren
@@ -150,7 +145,7 @@ name    inkspren
 ```
 
 One bind changes which service answers the agent.
-The task's image and variables are the same as before, and the local model answers.
+The task and its image are the same as before, and the local model answers.
 `sealab realm explain` follows a path through each bind as far as the caller's own names go: here, on the host, to the daemon that serves it.
 
 **The bind chooses the provider.**
@@ -183,8 +178,8 @@ $ sealab task run --realm reef --label check agent -- sh -c '
 '
 200
 curl: (6) Could not resolve host: example.com
-curl: (7) Failed to connect to index.crates.io port 80 after 0 ms: Could not connect to server
-task 0bymwqq9 failed, exit 7
+curl: (7) Failed to connect to index.crates.io port 80 after 1 ms: Could not connect to server
+task x9eoz7pt failed, exit 7
 
 $ sealab task output --tether --realm reef check | jq -c 'del(.t)'
 …
@@ -220,8 +215,8 @@ $ sealab volume new work
 …
 $ sealab realm bind reef --bind /git=/git/sealab --volume work:work
 …
-SERVICE          PROTOCOL                      SOURCE
-/git             sealab.olix0r.net/git/v1      /svc/git/sealab/git
+SERVICE       PROTOCOL                      SOURCE
+/git          sealab.olix0r.net/git/v1      /svc/git/sealab/git
 …
 VOLUME  PATH       MODE  SOURCE
 work    /vol/work  rw    work
@@ -230,11 +225,11 @@ $ sealab task run --realm reef agent -- sh -c '
   git clone -q sealab::git /vol/work/sealab && cd /vol/work/sealab &&
   git log --format=%h -1 && git push origin HEAD:refs/heads/release
 '
-b5cce59e
+f2de5320
 To sealab::git
  ! [remote rejected]   HEAD -> release (the service pushes no ref refs/heads/release: its configuration allows refs/heads/dev/*)
 error: failed to push some refs to 'sealab::git'
-task d4uwtnpq failed, exit 1
+task 2eoonv5w failed, exit 1
 
 $ sealab task run --realm reef agent -- ls /vol/work
 sealab
@@ -290,12 +285,12 @@ $ sealab service call /peers/gpu/inkspren/Messages '{"model":"inkling-2-mini","m
 pong
 
 $ sealab service call /peers/gpu/git/Refs
-sealab: not_found: /peers/gpu/git leads to the server of /peers/gpu, which refuses it: …
+sealab: not_found: /peers/gpu/git leads to the server of /peers/gpu, which refuses it: not found
 
-$ sealab realm bind reef --bind /infer/messages=/peers/gpu/inkspren
+$ sealab realm bind reef --bind /s/messages=/peers/gpu/inkspren
 …
-SERVICE          PROTOCOL                      SOURCE
-/infer/messages  anthropic.com/messages/v1     /peers/gpu/gpu/inkspren
+SERVICE       PROTOCOL                      SOURCE
+/s/messages   anthropic.com/messages/v1     /peers/gpu/gpu/inkspren
 …
 
 $ sealab task run --realm reef agent -- claude 'Reply with the single word pong.' 2>/dev/null
@@ -305,7 +300,7 @@ pong
 The first `pong` comes from the GPU of `gpu`.
 `gpu` also runs a git service, which `laptop` cannot call because `peers/laptop` does not have it.
 To share it, add one bind to `peers/laptop` on `gpu`.
-The last two commands give the agent in `reef` the model of `gpu`: the agent calls the same path, `/infer/messages`, and the call crosses the bridge.
+The last two commands give the agent in `reef` the model of `gpu`: the agent calls the same path, `/s/messages`, and the call crosses the bridge.
 
 **The realm's binds are the only access list.**
 For each connection from `laptop`, `sealab-bridge` on `gpu` asks the Linker of `gpu` for the path, as any task in `peers/laptop` does.
