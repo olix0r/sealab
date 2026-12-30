@@ -10,6 +10,35 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## v0.1.0-rc.5, 2026-12-30
+
+## 2026-12-30: the steps from the install page of v0.1.0-rc.3 or v0.1.0-rc.4
+
+### New
+
+The section "Run an agent" of the install page of those versions made the unit `sealab-svc-anthropic.service`, or a realm with `bind = [ "/anthropic" ]` in Nix.
+After the update, that unit serves nothing, and an agent finds its model only at `/s/messages`.
+
+### Do
+
+With the script or the Nix profile, run these commands after `sealab host install`, with your realm in the place of `reef`:
+
+```
+systemctl --user stop sealab-svc-anthropic.service
+rm ~/.config/containers/systemd/sealab-svc-anthropic.container
+systemctl --user daemon-reload
+```
+
+Then run the step "Start the model's service" of the new install page, and `sealab realm bind reef --bind /s/messages=/anthropic --bind /sys/service`.
+With home-manager, write `bind = [ "/s/messages=/anthropic" "/sys/service" ]` in the realm of the agent, and switch.
+Then start the daemon of the model again, because a switch starts no daemon again: `sealab daemon stop --realm svc/anthropic anthropic`, and the same with `start`.
+Where a bridge joins two hosts, update both hosts: a host of v0.1.0-rc.4 or older cannot join a host of this version.
+
+### Going back
+
+Before the step back, run `sealab realm bind reef --bind /model/anthropic=/anthropic`.
+After it, bind the word `anthropic` to the image of the earlier version while the daemon is stopped, and start the daemon.
+
 ## 2026-12-30: the Linker and the Runner keep their socket, their state and their power to stop
 
 ### New
