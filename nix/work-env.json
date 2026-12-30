@@ -5,8 +5,8 @@
     "@TRACK@": {
       "bind": [
         "/git",
-        "/model/anthropic",
-        "/model/antigravity",
+        "/s/antigravity",
+        "/s/messages",
         "/sys/realm",
         "/sys/service",
         "/sys/task",

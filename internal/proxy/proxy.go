@@ -166,7 +166,7 @@ func (k Kind) Error(w http.ResponseWriter, status int, code, message string) {
 var Kinds = []Kind{{
 	Name:           "anthropic",
 	Protocol:       anthropic.Protocol,
-	DefaultService: "anthropic",
+	DefaultService: "messages",
 	Network:        "unix",
 	Address:        "anthropic.sock",
 	Calls:          []Call{{Path: "/v1/messages", Endpoint: anthropic.EndpointName}},
@@ -178,7 +178,7 @@ var Kinds = []Kind{{
 	// loopback, which is the task's own.
 	Name:           "openai",
 	Protocol:       openai.Protocol,
-	DefaultService: "openai",
+	DefaultService: "responses",
 	Network:        "tcp",
 	Address:        "127.0.0.1:11811",
 	Calls:          []Call{{Path: "/v1/responses", Endpoint: "Responses"}},
@@ -634,7 +634,7 @@ type realmHolds struct {
 	// Name is the name of the realm, which is "" when the list gives none or is
 	// not read.
 	Name string
-	// Entries are those of the set /model.
+	// Entries are those of the set /s.
 	Entries []entry
 	// NoList says that the realm has no /sys/service, so that it describes no
 	// set and gives no list, and the proxy asks each path that it looks for.
@@ -644,8 +644,9 @@ type realmHolds struct {
 	Telemetry string
 }
 
-// modelSet is the path of the set of the models.
-const modelSet = "/model"
+// modelSet is the path of the set of the models. Its names say what a client
+// needs, such as the API that it speaks, and a bind says who serves it.
+const modelSet = "/s"
 
 // get reads the list of the realm, for the path "/", or the description at
 // path, and waits at most timeout for the answer (see connectclient.Client).
@@ -718,7 +719,7 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 		Entries []entry `json:"entries"`
 	}
 	// A realm with no model answers not_found, and the description of a
-	// service with the name model holds no model. A realm with no /sys/service
+	// service with the name s holds no model. A realm with no /sys/service
 	// answers not_found too: its list says which of the two it is.
 	var root *realmHolds
 	var noList bool

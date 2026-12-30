@@ -61,7 +61,7 @@ A task that serves (`docs/reference/tasks.md`, "A task that serves a name") lose
 The root lends `/bsky/read` as it lends any path, and `service list`, `describe` and `call` on the host take it.
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 The root cannot remove the paths `/sys` and `/telemetry`, nor bind a name below them (see `docs/realm-contract.md`, "The system's paths").
-Lend a set, such as `/model`, only to a realm that may have all that ever comes into it: a bind that the root adds below the set later reaches that realm with no further bind, so a realm that may use two models gets `/model/KIND` for each.
+Lend a set, such as `/s`, only to a realm that may have all that ever comes into it: a bind that the root adds below the set later reaches that realm with no further bind, so a realm that may use two models gets `/s/NAME` for each.
 To bind a name at the root is to trust its server to take the calls of that name.
 It also trusts the server's facts, such as a count of tokens, which the server states in its own span of each call (see `docs/reference/connect.md`, "Records").
 Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `/sys/realm` and `/sys/task`, so give no realm of the path a `/sys/realm` or a `/sys/task` that it does not need.

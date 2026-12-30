@@ -29,7 +29,7 @@ func TestThePythonClientCallsEachNameOnTheSocketOfTheTask(t *testing.T) {
 	}})
 	var mu sync.Mutex
 	var beside []string
-	path := filepath.Join(filepath.Dir(l.socket), "call", "model", "anthropic.sock")
+	path := filepath.Join(filepath.Dir(l.socket), "call", "s", "messages.sock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -50,14 +50,14 @@ func TestThePythonClientCallsEachNameOnTheSocketOfTheTask(t *testing.T) {
 	}
 	program := `
 import sealab
-sealab.call("/model/anthropic", "Count", {})
-print(*[line["n"] for line in sealab.stream("model/anthropic", "Stream", {})])
+sealab.call("/s/messages", "Count", {})
+print(*[line["n"] for line in sealab.stream("s/messages", "Stream", {})])
 `
 	out, err := runPython(py, program, []string{"PYTHONPATH=" + here, "SEALAB_SOCKET=" + l.socket}, pythonLimit)
 	if err != nil || strings.TrimSpace(string(out)) != "1" {
 		t.Errorf("%v: %s", err, out)
 	}
-	want := []string{"1 /model/anthropic POST /Count", "1 /model/anthropic POST /Stream"}
+	want := []string{"1 /s/messages POST /Count", "1 /s/messages POST /Stream"}
 	mu.Lock()
 	defer mu.Unlock()
 	if _, saw := l.paths(); !slices.Equal(saw, want) || len(beside) != 0 {

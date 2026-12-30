@@ -10,6 +10,33 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: a harness finds its model at `/s/NAME`, where the name says the API and not the provider
+
+### New
+
+Changed: `sealab-proxy` reads the set `/s` of a realm in place of `/model`, and looks for no model at `/model`.
+The default names are `/s/messages` for the kind `anthropic`, `/s/responses` for `openai`, `/s/antigravity` for `antigravity` and `/s/tinker` for `tinker`.
+The name says what the client needs, and the bind says who serves it: a provider's API, a local model or a model of another host.
+The names of the kinds, the variables `SEALAB_PROXY_KIND_SERVICE` and the names of the providers' services do not change.
+A bare name in such a variable is now a name of the set `/s`, and a path in it is read as before.
+
+### Do
+
+Before the update, bind the new name beside the old one in each realm that holds an old name, the outer realm first: `sealab realm bind REALM --bind /s/messages=SOURCE`, where SOURCE is the source of the old name, such as `/anthropic`, and the same for `responses`, `antigravity` and `tinker`.
+Where a realm takes the old name from the old name of the realm above it, bind the new name to the new name there: `sealab realm bind REALM/BELOW --bind /s/messages`.
+A bind that adds a name is taken while tasks run.
+After the update, unbind the old names, the deepest realm first: the Linker refuses it while a task that reaches the name runs.
+A description of Nix changes the names in its `bind` lists.
+A task that started before the update keeps its proxy and the old name until it ends.
+
+### Stop using
+
+The names `/model/anthropic`, `/model/openai`, `/model/antigravity` and `/model/tinker` as the names of a harness's model.
+
+### Going back
+
+Before the step back, bind the old names again in each realm that runs a harness, and keep the new ones until the tasks of this version end.
+
 ## 2026-12-30: the Linker owns the realm `sys`, telemetry is a unit of the system, and a unit of the host serves no name
 
 ### New

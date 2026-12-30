@@ -77,7 +77,7 @@ holds '.protocol == "sealab.olix0r.net/realm/v1"'
 holds '.volumes == ["src.demo"]'
 holds '.realms | keys == ["demo"]'
 r='.realms.demo'
-holds "$r.bind == [\"/git\", \"/model/anthropic\", \"/model/antigravity\", \"/sys/realm\", \"/sys/service\", \"/sys/task\", \"/telemetry/write\"]"
+holds "$r.bind == [\"/git\", \"/s/antigravity\", \"/s/messages\", \"/sys/realm\", \"/sys/service\", \"/sys/task\", \"/telemetry/write\"]"
 holds "$r.images == {dev: \"dev\"}"
 holds "$r.tethers == {\"/net/crates\": \"/net/crates\"}"
 holds "$r.volumes == [\"src.demo:src\", \"trace/demo:trace\"]"

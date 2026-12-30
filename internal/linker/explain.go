@@ -22,7 +22,7 @@ const (
 )
 
 type explainInput struct {
-	Path  string `json:"path" jsonschema:"The path to explain: a given path of the realm, such as /model/anthropic, or a local path from it, such as ./guard/budget."`
+	Path  string `json:"path" jsonschema:"The path to explain: a given path of the realm, such as /s/messages, or a local path from it, such as ./guard/budget."`
 	Realm string `json:"realm,omitempty" jsonschema:"The realm whose path it is: a realm that the caller made, as the caller writes its name, or its id. When absent, the caller's own realm, or for the host the root."`
 }
 

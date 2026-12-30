@@ -564,7 +564,7 @@ func viewService(c *client, a *args) error {
 		return err
 	}
 	if _, err := paths.Parse(find.URL(a.pos[0])); err != nil {
-		return usagef("NAME is a path, such as /model/anthropic, and %q is not", a.pos[0])
+		return usagef("NAME is a path, such as /s/messages, and %q is not", a.pos[0])
 	}
 	p, err := viewWhere(c, a, true)
 	if err != nil {

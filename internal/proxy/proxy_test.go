@@ -72,7 +72,7 @@ type realm struct {
 }
 
 // anthropicService is the realm's name that the kind anthropic calls by default.
-const anthropicService = "anthropic"
+const anthropicService = "messages"
 
 // placeholder is the credential that a client sends. It is no key.
 const placeholder = "sealab-placeholder-not-a-key"
@@ -114,13 +114,13 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "daftpunk", "task": "t1"}, "services": entries})
 		return
 	}
-	// Each service that is none of the system's is a model in the set /model.
-	if r.Method == http.MethodGet && r.URL.Path == "/model" {
+	// Each service that is none of the system's is a model in the set /s.
+	if r.Method == http.MethodGet && r.URL.Path == "/s" {
 		var entries []map[string]any
 		for _, s := range rl.services {
 			if !strings.HasPrefix(s, "sealab.") {
 				e := rl.entry(s)
-				e["service"] = "/model/" + s
+				e["service"] = "/s/" + s
 				entries = append(entries, e)
 			}
 		}
@@ -130,7 +130,7 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// As today's Linker, the stand-in has no path of a set or of the system.
-	if r.Method == http.MethodGet && (r.URL.Path == "/model" || r.URL.Path == "/telemetry/write") {
+	if r.Method == http.MethodGet && (r.URL.Path == "/s" || r.URL.Path == "/telemetry/write") {
 		w.WriteHeader(http.StatusNotFound)
 		io.WriteString(w, `{"code":"not_found","message":"not found"}`)
 		return
@@ -227,7 +227,7 @@ func TestAModelCallBecomesACallOfTheInstanceOnTheRealmSocket(t *testing.T) {
 		t.Fatalf("the realm saw %d requests", len(seen))
 	}
 	s := seen[0]
-	if s.method != http.MethodPost || s.uri != "/anthropic/Messages?beta=true" {
+	if s.method != http.MethodPost || s.uri != "/messages/Messages?beta=true" {
 		t.Errorf("the realm saw %s %s", s.method, s.uri)
 	}
 	if s.sum != sha256.Sum256(body) || s.length != int64(len(body)) {
@@ -650,7 +650,7 @@ func TestRunServesTheKindBeforeTheCommandStartsAndExitsWithItsStatus(t *testing.
 	if answer != "the model's answer\n" || r.errput() != "" {
 		t.Errorf("answer %q, stderr %q", answer, r.errput())
 	}
-	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/model/anthropic/Messages?beta=true" {
+	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/s/messages/Messages?beta=true" {
 		t.Errorf("the realm saw %+v", reqs)
 	}
 	info, err := os.Stat(r.c.Dir)
@@ -671,11 +671,11 @@ func TestTheVariableNamesTheRealmsServiceAndAnEmptyOneIsTheDefault(t *testing.T)
 		env  string
 		want string
 	}{
-		{"SEALAB_PROXY_ANTHROPIC_SERVICE=team.anthropic", "/model/team.anthropic/Messages"},
-		{"SEALAB_PROXY_ANTHROPIC_SERVICE=apple-press", "/model/apple-press/Messages"},
-		{"SEALAB_PROXY_ANTHROPIC_SERVICE=", "/model/anthropic/Messages"},
+		{"SEALAB_PROXY_ANTHROPIC_SERVICE=team.anthropic", "/s/team.anthropic/Messages"},
+		{"SEALAB_PROXY_ANTHROPIC_SERVICE=apple-press", "/s/apple-press/Messages"},
+		{"SEALAB_PROXY_ANTHROPIC_SERVICE=", "/s/messages/Messages"},
 	} {
-		rl := holdsAnthropic("anthropic", "team.anthropic", "apple-press")
+		rl := holdsAnthropic("messages", "team.anthropic", "apple-press")
 		sock := standIn(t, rl)
 		r := newRun(t, sock, holdScript)
 		r.c.Environ = append(r.c.Environ, c.env)
@@ -711,24 +711,24 @@ func TestAKindThatIsRequiredAndNotServedEndsBeforeTheCommand(t *testing.T) {
 		contains []string
 		lacks    []string
 	}{
-		{"variable, absent", holdsAnthropic("anthropic"), variable + "=team.anthropic", false,
-			[]string{"holds no name /model/team.anthropic", bindLine + "/model/team.anthropic=SOURCE", anthropic.Protocol, "the realm daftpunk"},
+		{"variable, absent", holdsAnthropic("messages"), variable + "=team.anthropic", false,
+			[]string{"holds no name /s/team.anthropic", bindLine + "/s/team.anthropic=SOURCE", anthropic.Protocol, "the realm daftpunk"},
 			[]string{"bind daftpunk"}},
 		{"variable, another protocol", &realm{services: []string{"team.anthropic"}, protocols: map[string]string{"team.anthropic": "example.org/other/v1"}}, variable + "=team.anthropic", false,
 			[]string{held, "example.org/other/v1", "under another name", variable},
-			[]string{"--bind /model/team.anthropic=", "bind daftpunk", refused}},
+			[]string{"--bind /s/team.anthropic=", "bind daftpunk", refused}},
 		{"variable, no protocol", &realm{services: []string{"team.anthropic"}, protocols: map[string]string{"team.anthropic": ""}}, variable + "=team.anthropic", false,
 			[]string{held, "no protocol", "under another name", variable},
-			[]string{"--bind /model/team.anthropic=", refused}},
+			[]string{"--bind /s/team.anthropic=", refused}},
 		{"variable, down", &realm{services: []string{"team.anthropic"}, down: map[string]string{"team.anthropic": "the service cannot be reached"}}, variable + "=team.anthropic", false,
 			[]string{"unavailable now", "the service cannot be reached"},
 			[]string{"realm bind"}},
 		{"require, default absent", holdsAnthropic("sealab.task", "team.anthropic"), "", true,
-			[]string{"holds no name /model/anthropic", bindLine + "/model/anthropic=SOURCE", "sealab realm show"}, nil},
-		{"require, default of another protocol", &realm{services: []string{"anthropic"}, protocols: map[string]string{"anthropic": "example.org/other/v1"}}, "", true,
+			[]string{"holds no name /s/messages", bindLine + "/s/messages=SOURCE", "sealab realm show"}, nil},
+		{"require, default of another protocol", &realm{services: []string{"messages"}, protocols: map[string]string{"messages": "example.org/other/v1"}}, "", true,
 			[]string{held, "example.org/other/v1", "under another name", variable},
-			[]string{"--bind /model/anthropic=", refused}},
-		{"variable, no valid name", holdsAnthropic("anthropic"), variable + "=x; rm -rf /", false,
+			[]string{"--bind /s/messages=", refused}},
+		{"variable, no valid name", holdsAnthropic("messages"), variable + "=x; rm -rf /", false,
 			[]string{variable, "not a valid name"},
 			[]string{"realm bind", "--bind"}},
 	} {
@@ -783,7 +783,7 @@ func TestADefaultNameThatTheRealmDoesNotHoldIsNoError(t *testing.T) {
 }
 
 func TestADefaultNameOfAnotherProtocolIsNotServedAndIsSaid(t *testing.T) {
-	sock := standIn(t, &realm{services: []string{"anthropic"}, protocols: map[string]string{"anthropic": "example.org/other/v1"}})
+	sock := standIn(t, &realm{services: []string{"messages"}, protocols: map[string]string{"messages": "example.org/other/v1"}})
 	r := newRun(t, sock, `: > "$DIR/ran"; exit 4`)
 	status, err := Run(context.Background(), r.c)
 	if err != nil || status != 4 || !r.ran() {
@@ -1132,7 +1132,7 @@ func TestTheProxyTakesTheRealmSocketThoughItsNameHasASocket(t *testing.T) {
 		})
 	}
 	socket := standIn(t, answer("realm"))
-	name := filepath.Join(filepath.Dir(socket), "call", "model", "anthropic.sock")
+	name := filepath.Join(filepath.Dir(socket), "call", "s", "messages.sock")
 	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1143,11 +1143,11 @@ func TestTheProxyTakesTheRealmSocketThoughItsNameHasASocket(t *testing.T) {
 	srv := &http.Server{Handler: answer("name")}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	h := relayHandler(Kinds[0], upstreamOf(socket), "model/anthropic", nil)
+	h := relayHandler(Kinds[0], upstreamOf(socket), "s/messages", nil)
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader("{}")))
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != 1 || !strings.HasPrefix(got[0], "realm /model/anthropic/") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "realm /s/messages/") {
 		t.Errorf("the sockets got %q", got)
 	}
 }

@@ -18,19 +18,19 @@ import (
 
 const connectTrace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
-// Discovery reads /sys/service, a model call asks for /model/KIND and goes on
+// Discovery reads /sys/service, a model call asks for /s/KIND and goes on
 // the connection, and so does OTLP.
 func TestTheProxyAsksForTheModel(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
-		"/model":           `{"entries":[{"service":"/model/anthropic","protocol":"` + anthropic.Protocol + `"}]}`,
+		"/s":               `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"}]}`,
 		"/telemetry/write": `{"protocol":"` + otlp.Protocol + `"}`,
 	})
 	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		io.WriteString(w, r.Method+" "+r.URL.Path+" "+string(body))
 	})
-	l.Serve("/model/anthropic", "h2c", answer)
+	l.Serve("/s/messages", "h2c", answer)
 	l.Serve("/telemetry/write", "http/1.1", answer)
 	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
 	r.c.Environ = append(r.c.Environ, service.TraceEnv+"="+connectTrace)
@@ -78,7 +78,7 @@ func TestTheProxyAsksForTheModel(t *testing.T) {
 	post("http://localhost/v1/messages", "POST /Messages {}")
 	post("http://localhost/v1/messages", "POST /Messages {}")
 	post("http://otlp/v1/traces", "POST /Traces {}")
-	if got := l.Paths(); !slices.Equal(got, []string{"/sys/service", "/model/anthropic", "/telemetry/write"}) {
+	if got := l.Paths(); !slices.Equal(got, []string{"/sys/service", "/s/messages", "/telemetry/write"}) {
 		t.Errorf("asks %v; %s", got, r.errput())
 	}
 	for _, a := range l.Asks() {
@@ -93,9 +93,9 @@ func TestTheProxyAsksForTheModel(t *testing.T) {
 func TestARefusedModelAskIsAnErrorOfTheProvider(t *testing.T) {
 	l := connecttest.New(t)
 	l.Discovery(`{"services":[]}`, map[string]string{
-		"/model": `{"entries":[{"service":"/model/anthropic","protocol":"` + anthropic.Protocol + `"}]}`,
+		"/s": `{"entries":[{"service":"/s/messages","protocol":"` + anthropic.Protocol + `"}]}`,
 	})
-	l.Refuse("/model/anthropic", service.NotFound, "the model is gone")
+	l.Refuse("/s/messages", service.NotFound, "the model is gone")
 	r := newRun(t, l.Socket, `while [ ! -e "$DIR/done" ]; do sleep 0.05; done`)
 	r.c.otlpAddress = freeAddress(t)
 	ended := make(chan error, 1)
@@ -132,10 +132,10 @@ func TestARefusedModelAskIsAnErrorOfTheProvider(t *testing.T) {
 }
 
 // A realm with no /sys/service describes no set, and each model that it holds
-// describes itself at its path below /model. A service at the name of the model
+// describes itself at its path below /s. A service at the name of the model
 // alone, such as /anthropic, is no model.
 func TestTheProxyFindsAModelInARealmWithoutSysService(t *testing.T) {
-	const path = "/model/anthropic"
+	const path = "/s/messages"
 	l := connecttest.New(t)
 	l.Serve(path, "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -179,7 +179,7 @@ func TestTheProxyFindsAModelInARealmWithoutSysService(t *testing.T) {
 }
 
 // In a realm with no /sys/service, a service at /anthropic alone is no model,
-// and the line says to bind /model/anthropic.
+// and the line says to bind /s/messages.
 func TestAModelAtItsNameAloneIsNotServedWithoutSysService(t *testing.T) {
 	l := connecttest.New(t)
 	l.Serve("/anthropic", "h2c", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -188,7 +188,7 @@ func TestAModelAtItsNameAloneIsNotServedWithoutSysService(t *testing.T) {
 	r := newRun(t, l.Socket, `: > "$DIR/ran"`)
 	r.c.Require = []string{"anthropic"}
 	status, err := r.runBounded(t)
-	if status != 1 || err == nil || !strings.Contains(err.Error(), "holds no name /model/anthropic") {
+	if status != 1 || err == nil || !strings.Contains(err.Error(), "holds no name /s/messages") {
 		t.Errorf("status %d, %v", status, err)
 	}
 }

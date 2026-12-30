@@ -129,11 +129,11 @@ func TestViewServiceTakesAPath(t *testing.T) {
 	withProgram(t)
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "user", "--bind", "/model/a=/team.anthropic", "--bind", "/team.anthropic", "--image", "runs")
+	h.must(t, "realm", "new", "user", "--bind", "/s/a=/team.anthropic", "--bind", "/team.anthropic", "--image", "runs")
 	id := h.realmID(t, "user")
 	s := rextest.New(t, "")
 	var want [][]string
-	for _, name := range []string{"/model/a", "model/a", "/team.anthropic"} {
+	for _, name := range []string{"/s/a", "s/a", "/team.anthropic"} {
 		code, out, errb := inRex(h.root, s, "view", "service", "--open", "right", name, "--realm", "user")
 		if code != 0 {
 			t.Errorf("view service %s: exit %d, %q%q", name, code, out, errb)

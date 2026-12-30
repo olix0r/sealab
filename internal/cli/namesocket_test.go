@@ -34,13 +34,13 @@ func (n *namedTask) handler(socket string) http.Handler {
 		switch r.URL.Path {
 		case "/":
 			io.WriteString(w, `{"about":"A task.","realm":{},"services":[],"images":[{"name":"base"}]}`)
-		case "/model/anthropic":
-			io.WriteString(w, `{"service":"/model/anthropic","description":"A model.","endpoints":[{"name":"Messages","description":"Streams."}]}`)
+		case "/s/messages":
+			io.WriteString(w, `{"service":"/s/messages","description":"A model.","endpoints":[{"name":"Messages","description":"Streams."}]}`)
 		case "/demo.Echo":
 			io.WriteString(w, echoDescription())
 		case "/sys/task":
 			io.WriteString(w, `{"service":"/sys/task","protocol":"`+find.Task.Protocol+`","endpoints":[]}`)
-		case "/Messages", "/model/anthropic/Messages":
+		case "/Messages", "/s/messages/Messages":
 			io.WriteString(w, "one\ntwo\n")
 		case "/Ping", "/demo.Echo/Ping":
 			io.WriteString(w, "{}\n")
@@ -98,7 +98,7 @@ func TestEachCallOfAnEndpointTakesTheSocketOfTheTask(t *testing.T) {
 		name, want string
 		args       []string
 	}{
-		{"model/anthropic", "sealab POST /model/anthropic/Messages", []string{"service", "call", "/model/anthropic/Messages", "{}"}},
+		{"s/messages", "sealab POST /s/messages/Messages", []string{"service", "call", "/s/messages/Messages", "{}"}},
 		{"demo.Echo", "sealab POST /demo.Echo/Ping", []string{"service", "call", "demo.Echo/Ping"}},
 		{"sys/task", "sealab POST /sys/task/List", []string{"task", "list"}},
 		{"sys/task", "sealab POST /sys/task/Run", []string{"task", "run", "base"}},

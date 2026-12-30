@@ -129,12 +129,12 @@ func (s *Stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "work", "task": "t1"}, "services": entries})
 		return
-	case r.URL.Path == "/model" && s.Layout != Names:
+	case r.URL.Path == "/s" && s.Layout != Names:
 		protocol := anthropic
 		if s.Layout == Other {
 			protocol = "example.com/other/v1"
 		}
-		json.NewEncoder(w).Encode(map[string]any{"entries": []any{description("/model/anthropic", protocol)}})
+		json.NewEncoder(w).Encode(map[string]any{"entries": []any{description("/s/messages", protocol)}})
 		return
 	}
 	if protocol, ok := s.Described[r.URL.Path]; ok {

@@ -25,7 +25,7 @@ import (
 // same way, or a local path with its "./".
 //
 // In JSON it is an object from the left side to the right, such as
-// {"/model/anthropic":"/team.anthropic","/bsky":"./svc/bsky"}, or a list of
+// {"/s/messages":"/team.anthropic","/bsky":"./svc/bsky"}, or a list of
 // paths, which binds each under itself. A client gives each side as a path. A
 // list that names a left side twice is refused, because a left side of the
 // realm appears once. It encodes as an object of paths.

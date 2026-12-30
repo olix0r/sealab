@@ -335,7 +335,7 @@ func TestAnEmptyTaskIsRefused(t *testing.T) {
 // The front connects to the address of its kind before it starts the harness.
 // A socket that nobody serves is no address.
 func TestWithNoAddressOfItsKindTheFrontStartsNoHarness(t *testing.T) {
-	kinds := map[string][2]string{"claude": {"anthropic", "anthropic"}, "codex": {"openai", "openai"}, "agy": {"antigravity", "antigravity"}}
+	kinds := map[string][2]string{"claude": {"anthropic", "messages"}, "codex": {"openai", "responses"}, "agy": {"antigravity", "antigravity"}}
 	for name, k := range kinds {
 		for _, stale := range []bool{false, true} {
 			f := standIn(t, recorder)
@@ -353,7 +353,7 @@ func TestWithNoAddressOfItsKindTheFrontStartsNoHarness(t *testing.T) {
 			f.tcp = ln.Addr().String()
 			ln.Close()
 			r := f.run(t, name, goodEnv, "task")
-			want := name + ": the proxy serves no address of the kind " + k[0] + ": the realm needs the service /model/" + k[1] + "\n"
+			want := name + ": the proxy serves no address of the kind " + k[0] + ": the realm needs the service /s/" + k[1] + "\n"
 			if r.status != 1 || r.stderr != want || f.ran() {
 				t.Errorf("%s: status %d, stderr %q, harness ran %v", name, r.status, r.stderr, f.ran())
 			}

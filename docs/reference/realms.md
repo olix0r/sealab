@@ -21,7 +21,7 @@ The maker of a realm gives binds, and a realm also has binds of its own:
 The maker binds a path of the new realm to a path that the maker holds:
 
 ```
-bin/sealab realm new daftpunk --bind /model/anthropic=/main.anthropic --bind /sys/task \
+bin/sealab realm new daftpunk --bind /s/messages=/main.anthropic --bind /sys/task \
     --image base
 bin/sealab realm bind daftpunk --bind /search=/team.search
 bin/sealab realm show daftpunk
@@ -30,7 +30,7 @@ bin/sealab realm show daftpunk
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
 `/main.anthropic` is a name that the root binds to a daemon, and `/team.search` stands for any path that the maker holds.
 `--bind LEFT=RIGHT` binds the realm's path `LEFT` to the maker's path `RIGHT`, and `--bind PATH` binds `PATH` under itself.
-`RIGHT` is a path, such as `/model`, or a local path, such as `./svc/bsky`, which leads down by the names of realms to a name that a daemon or a task serves, or to a realm, which is a set.
+`RIGHT` is a path, such as `/s`, or a local path, such as `./svc/bsky`, which leads down by the names of realms to a name that a daemon or a task serves, or to a realm, which is a set.
 A local path reads no bind: `./c` does not lead through a bind of `c`, and gets `invalid_argument` with a message that names the bind, and the path to give in its place when there is one (see `docs/realm-contract.md`, "A realm's services").
 A side that is a name, with no `/` or `./` first, is refused, and the error gives the path to write: `/a` for `a`, and on the right `./r/s` for `r/s`.
 So `--bind /bsky=./svc/bsky` lends each name below `svc/bsky`, now and later, and `--bind /bsky/read=./svc/bsky/read` lends one.
@@ -78,12 +78,12 @@ It goes as far as your own names go: at a bind of your maker it says `above`, an
 For a local path that meets a bind, it names that bind and says that a local path reads no bind.
 
 ```
-bin/sealab realm explain /model/anthropic --realm daftpunk
+bin/sealab realm explain /s/messages --realm daftpunk
 ```
 
-A task in `daftpunk` asks for `/model/anthropic`, and the Linker hands its connection to `main.anthropic` under that name, so the service sees its own name.
+A task in `daftpunk` asks for `/s/messages`, and the Linker hands its connection to `main.anthropic` under that name, so the service sees its own name.
 The task cannot ask for `/main.anthropic`: it holds no such path, and the Linker answers `not_found`.
-A realm below it, `daftpunk/helper`, binds a path of `daftpunk`, such as `--bind /model/anthropic`, and reaches `main.anthropic` too, through both binds.
+A realm below it, `daftpunk/helper`, binds a path of `daftpunk`, such as `--bind /s/messages`, and reaches `main.anthropic` too, through both binds.
 The Linker checks each bind when it makes it, and again for a realm below when the realm above changes and when a restart restores the realm, and it resolves the path at each ask, one step for each realm on the way up.
 A bind that leads to nothing answers `unavailable`, and a path that no bind matches answers `not_found`.
 
@@ -145,7 +145,7 @@ A maker gives them with `--image WORD[=SOURCE]`, at `realm new` and at `realm bi
 
 ```
 bin/sealab realm new dev \
-    --bind /model/anthropic=/main.anthropic --bind /sys/task --bind /sys/realm \
+    --bind /s/messages=/main.anthropic --bind /sys/task --bind /sys/realm \
     --image agent
 bin/sealab realm bind dev --image base
 ```

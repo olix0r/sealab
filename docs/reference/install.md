@@ -160,7 +160,7 @@ bin/sealab daemon new anthropic --realm anthropic --serve anthropic svc -- --nam
 bin/sealab realm bind --bind /anthropic=./anthropic/anthropic
 
 bin/sealab realm bind --image agent=localhost/sealab-agent:dev
-bin/sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent
+bin/sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent
 bin/sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
@@ -185,7 +185,7 @@ It stands on "An agent with a model".
 
 ```
 bin/sealab volume new notes
-bin/sealab realm new desk --bind /model/anthropic=/anthropic --image base --image agent \
+bin/sealab realm new desk --bind /s/messages=/anthropic --image base --image agent \
   --volume notes:work --workdir /vol/work
 tar -C ~/notes -c . | bin/sealab task run -i --realm desk base -- tar -C /vol/work -x
 bin/sealab task run --realm desk agent -- claude 'Read the files here. Write what is still to do in todo.md.'
@@ -457,7 +457,7 @@ A realm has `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`
 A daemon has `image`, `network`, `devices`, `serve`, `args`, `env`, `workdir` and `cron`.
 
 A service is written as a path, as the commands take it: `/NAME` and `/NAME/NAME` are paths that a realm is given, and `./REALM/NAME` is a local path, to a name below the realm.
-A `bind` is `/PATH`, or `/PATH=/SOURCE` for a path of the maker under another path, such as `/telemetry/write` or `/model/anthropic=/anthropic`.
+A `bind` is `/PATH`, or `/PATH=/SOURCE` for a path of the maker under another path, such as `/telemetry/write` or `/s/messages=/anthropic`.
 An entry of `tethers` of a realm has the same two forms, for a tether of the maker.
 The module checks, when the description is built, that each part of a path is a letter and then letters, digits, `.`, `_` or `-`, and it refuses a local path of one part.
 The Linker makes every other check when the unit runs, and a refusal there ends the unit with the Linker's message.
@@ -477,7 +477,7 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 
 A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent` and `ant`.
 On a host whose module runs the telemetry service, each fragment binds `/telemetry/write` in `svc` and in the realm of its service, so its server sends the span of each call.
-`sealab realm new reef --bind /model/anthropic=/anthropic --bind /sys/service --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
+`sealab realm new reef --bind /s/messages=/anthropic --bind /sys/service --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
 
@@ -500,7 +500,7 @@ The fragment `openai` states the inference service for OpenAI in the same form, 
 - A change of `login` reaches no daemon that is there: remove the daemon and start the unit again, as the text on the fragment `git` below says.
 
 A switch then makes the realm `svc/openai` with a daemon that serves `openai`, and gives the root the service `/openai` and the words `agent` and `oai`.
-`sealab realm new pair --bind /model/openai=/openai --bind /sys/service --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
+`sealab realm new pair --bind /s/responses=/openai --bind /sys/service --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
 
 The fragment `antigravity` states the inference service for the harness `agy`, on a Google account's subscription (`docs/reference/inference.md`, "The Antigravity service"):
 
@@ -525,7 +525,7 @@ podman run --rm -it --pull=never --read-only --tmpfs /tmp --tmpfs /var/tmp \
 
 The program runs `agy login --no-browser`, which prints an address to open and takes a code, and puts the login in the directory as the file `antigravity-oauth-token`.
 On NixOS the account of sealab is that of the module, and "For an account of NixOS" says how to act as it; its directory is below its own home, such as `/var/lib/sealab/secrets/antigravity`.
-`sealab realm new trio --bind /model/antigravity=/antigravity --bind /sys/service --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
+`sealab realm new trio --bind /s/antigravity=/antigravity --bind /sys/service --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
 
 A login ends within the hour, and the service never renews one.
 So the switch also makes the realm `svc/antigravity-login`, which holds the directory writable, with the daemon `renew`.
@@ -594,7 +594,7 @@ services.sealab.images.dev = sealab.lib.shellImage {
 };
 ```
 
-A switch gives the root the word `dev`, and a task of `sealab realm new work --bind /model/anthropic=/anthropic --image dev` has the programs of that shell.
+A switch gives the root the word `dev`, and a task of `sealab realm new work --bind /s/messages=/anthropic --image dev` has the programs of that shell.
 `sealab task run --realm work dev -- go test ./...` runs a program of the shell, and `sealab task run --realm work dev -- claude 'the task'` starts an agent that has the same programs.
 
 - The image holds the programs of the packages that the shell names. A program of the shell stands before a program of the base image with the same name.

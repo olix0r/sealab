@@ -29,16 +29,16 @@ SERVICE               PROTOCOL                        ENDPOINTS
 /telemetry/read       sealab.olix0r.net/telemetry/v1  Usage, Trace, Calls, Follow
 /telemetry/write      opentelemetry.io/otlp/v1        Traces, Metrics, Logs
 
-$ sealab realm new daftpunk --bind /model/anthropic=/main.anthropic --bind /sys/service \
+$ sealab realm new daftpunk --bind /s/messages=/main.anthropic --bind /sys/service \
     --bind /sys/task --image base --image agent
 realm   daftpunk
 id      8azi3trx
 limits  memory 2G, processes 512, cpus -, live -
 
-SERVICE           PROTOCOL                      SOURCE
-/model/anthropic  anthropic.com/messages/v1     /main.anthropic
-/sys/service      sealab.olix0r.net/service/v1  /sys/service
-/sys/task         sealab.olix0r.net/task/v1     /sys/task
+SERVICE       PROTOCOL                      SOURCE
+/s/messages   anthropic.com/messages/v1     /main.anthropic
+/sys/service  sealab.olix0r.net/service/v1  /sys/service
+/sys/task     sealab.olix0r.net/task/v1     /sys/task
 
 IMAGE  SOURCE
 agent  localhost/sealab-agent:dev
@@ -60,7 +60,7 @@ $ sealab task wait --realm daftpunk agent
 task 6f9yphxl exited, exit 0
 
 $ sealab task output --realm daftpunk agent
-This realm holds /model/anthropic, /sys/service and /sys/task.
+This realm holds /s/messages, /sys/service and /sys/task.
 
 $ sealab realm remove daftpunk
 realm daftpunk removed
@@ -99,7 +99,7 @@ echo '{"realm":"daftpunk"}' | sealab service call /sys/realm/Show -
 
 `body.json`, and `request.json` below, stand for files that you wrote.
 
-`KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./model/anthropic=/main.anthropic`.
+`KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./s/messages=/main.anthropic`.
 An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
 `SERVICE` is a path with `/` between its parts, which starts with `/`, such as `/sys/task` or `/anthropic`, or a name, which is the path of that one part.
 The last part of `/sys/task/List` is the endpoint.

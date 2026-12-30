@@ -46,7 +46,7 @@ On this host, `/anthropic` is itself a bind to a daemon (a standing order to run
 The path `/infer/messages` says what the agent needs: a service that speaks the Messages API.
 The bind says which service that is.
 Only the service `/anthropic` knows the provider and has its key, so you can bind the same path to [another service](#one-path-another-provider) and the task does not change.
-`sealab-proxy`, which passes the harness's calls to the realm ([Credentials](#credentials)), looks for the model at `/model/anthropic` unless a variable names another path, which `--env` does here.
+`sealab-proxy`, which passes the harness's calls to the realm ([Credentials](#credentials)), looks for the model at `/s/messages` unless a variable names another path, which `--env` does here.
 
 **Each task uses its own Unix socket as its identity.**
 A task calls every service over its own Unix socket, and sealab identifies the caller by that socket and not by a credential in the request.

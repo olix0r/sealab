@@ -141,7 +141,7 @@ func (f *belowFixture) side(t *testing.T, realm, bind string) side {
 	return side{realm: realm, id: id, task: f.taskIn(t, realm)}
 }
 
-const lentBinds = `"/s/z":"/peers/apple/described","/s/d":"/peers/apple/v1.0","/s/m":"/peers/apple/my-app","/s/h":"/test.A/v1",`
+const lentBinds = `"/k/z":"/peers/apple/described","/k/d":"/peers/apple/v1.0","/k/m":"/peers/apple/my-app","/k/h":"/test.A/v1",`
 
 // A bind below a server answers through one lent set and through two as it
 // answers the realm that holds it, also when the first part below the server
@@ -150,7 +150,7 @@ func TestABindBelowAServerThroughALentSet(t *testing.T) {
 	f := lentBelowFixture(t)
 	drainSpans(t, f)
 	c := f.side(t, "c", lentBinds)
-	d := f.side(t, "c/d", `"/t":"/s",`)
+	d := f.side(t, "c/d", `"/t":"/k",`)
 	e := f.side(t, "c/d/e", `"/u":"/t",`)
 	for _, below := range []struct {
 		side side
@@ -158,12 +158,12 @@ func TestABindBelowAServerThroughALentSet(t *testing.T) {
 	}{{d, "/t"}, {e, "/u"}} {
 		for _, name := range []string{"/z", "/d", "/m", "/h"} {
 			for _, rest := range []string{"", "/foo", "/.foo", "/my-app"} {
-				p := lentPair{above: c, below: below.side, abovePath: "/s" + name + rest, belowPath: below.left + name + rest, aboveLeft: "/s", belowLeft: below.left}
+				p := lentPair{above: c, below: below.side, abovePath: "/k" + name + rest, belowPath: below.left + name + rest, aboveLeft: "/k", belowLeft: below.left}
 				p.compare(t, f.root)
 				p.ownExplain(t)
 			}
 		}
-		set := lentPair{above: c, below: below.side, abovePath: "/s", belowPath: below.left, aboveLeft: "/s", belowLeft: below.left}
+		set := lentPair{above: c, below: below.side, abovePath: "/k", belowPath: below.left, aboveLeft: "/k", belowLeft: below.left}
 		set.compare(t, f.root)
 	}
 	// The pairs compare equal answers, so hold what they are too.
@@ -182,7 +182,7 @@ func TestABindBelowAServerThroughALentSet(t *testing.T) {
 func TestTheLineAndTheSpanOfACallThroughALentSet(t *testing.T) {
 	f := lentBelowFixture(t)
 	f.side(t, "c", lentBinds)
-	d := f.side(t, "c/d", `"/t":"/s",`)
+	d := f.side(t, "c/d", `"/t":"/k",`)
 	e := f.side(t, "c/d/e", `"/u":"/t",`)
 	reaches(t, d.task, "/t/z/foo", "/apple/described/foo")
 	reaches(t, e.task, "/u/h", "/"+serviceA+"/v1")
@@ -255,7 +255,7 @@ func drawLentTree(r *rand.Rand) lentTree {
 	}
 	for _, k := range bound {
 		if k != "l" {
-			tree.binds = append(tree.binds, `"/s/`+k+`":"`+pick(rights)+`",`)
+			tree.binds = append(tree.binds, `"/k/`+k+`":"`+pick(rights)+`",`)
 		}
 	}
 	// A daemon is there in half of the trees with a local bind.
@@ -266,14 +266,14 @@ func drawLentTree(r *rand.Rand) lentTree {
 			tree.local = pick([]string{"./r", "./r/q", "./r/q/a/b/c"})
 		}
 	}
-	// The set that is lent is /s, or /s/c when a bind is below it.
-	tree.lent = "/s"
+	// The set that is lent is /k, or /k/c when a bind is below it.
+	tree.lent = "/k"
 	if r.IntN(3) == 0 && slices.ContainsFunc(bound, func(k string) bool { return strings.HasPrefix(k, "c/") }) {
-		tree.lent = "/s/c"
+		tree.lent = "/k/c"
 	}
 	var names []string
 	for _, k := range bound {
-		if rel, ok := strings.CutPrefix("/s/"+k, tree.lent); ok && strings.HasPrefix(rel, "/") {
+		if rel, ok := strings.CutPrefix("/k/"+k, tree.lent); ok && strings.HasPrefix(rel, "/") {
 			names = append(names, rel)
 		}
 	}
@@ -304,14 +304,14 @@ func (tree lentTree) check(t *testing.T, f *belowFixture, i int, hostNames []str
 		if tree.daemon {
 			f.daemonIn(t, name+"/r", "q", "q")
 		}
-		b := `"/s/l":"` + tree.local + `"`
+		b := `"/k/l":"` + tree.local + `"`
 		binds = append(slices.Clip(binds), b)
 		callOK(t, f.root, realmSvc+"/Bind", `{"realm":"`+name+`","bind":{`+b+`}}`)
 	}
 	c.task = sealed(t, c.task, name, hostNames, []string{"/peers"})
 
 	lent, second, left := tree.lent, tree.second, tree.left
-	above := []string{"/peers", "/s"}
+	above := []string{"/peers", "/k"}
 	first := f.side(t, name+"/d", `"`+left+`":"`+lent+`","/own":"`+lent+second+`",`)
 	first.task = sealed(t, first.task, first.realm, hostNames, above)
 	made = append(made, first.realm)
@@ -328,9 +328,9 @@ func (tree lentTree) check(t *testing.T, f *belowFixture, i int, hostNames []str
 		return lentPair{above: c, below: below, abovePath: aboveLeft + rel, belowPath: belowLeft + rel, aboveLeft: aboveLeft, belowLeft: belowLeft}
 	}
 	// A task's Explain follows its own local bind, and ends at its maker's
-	// bind. At /s/l, c and the realm below so know different things.
+	// bind. At /k/l, c and the realm below so know different things.
 	ownExplain := func(p lentPair) {
-		if p.abovePath != "/s/l" && !strings.HasPrefix(p.abovePath, "/s/l/") {
+		if p.abovePath != "/k/l" && !strings.HasPrefix(p.abovePath, "/k/l/") {
 			p.ownExplain(t)
 		}
 	}
@@ -414,7 +414,7 @@ func TestLentSetsOfBindsBelowServersAnswerAsAbove(t *testing.T) {
 func TestExplainNamesARightSideThatLeadsToNothing(t *testing.T) {
 	f := lentBelowFixture(t)
 	f.side(t, "c", lentBinds+`"/x":"/telemetry/write","/y":"/telemetry","/w":"/peers/none",`)
-	f.side(t, "c/d", `"/t":"/s","/x":"/y",`)
+	f.side(t, "c/d", `"/t":"/k","/x":"/y",`)
 	for path, want := range map[string]string{
 		`{"realm":"c/d","path":"/t/none"}`:   "no bind holds /t/none",
 		`{"realm":"c/d","path":"/x/q"}`:      "there is no daemon or realm at ./sys/telemetry/q",
@@ -431,7 +431,7 @@ func TestExplainNamesARightSideThatLeadsToNothing(t *testing.T) {
 func TestARefusalBelowALentBindNamesNoWrongServer(t *testing.T) {
 	f := lentBelowFixture(t)
 	f.side(t, "c", lentBinds)
-	f.side(t, "c/d", `"/t":"/s",`)
+	f.side(t, "c/d", `"/t":"/k",`)
 	a := mustCall(t, f.root, "POST", realmSvc+"/New", `{"name":"c/d/e","bind":{"/u":"/t/z/sub","/u/v":"/t/z"}}`)
 	if a.status == http.StatusOK || !strings.Contains(string(a.body), "below /u, which leads to a server") {
 		t.Errorf("New answers %d %s", a.status, a.body)
@@ -443,8 +443,8 @@ func TestARefusalBelowALentBindNamesNoWrongServer(t *testing.T) {
 func TestAPathBelowASetOfTheRootThatItLacksIsUnavailable(t *testing.T) {
 	f := lentBelowFixture(t)
 	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"/deep/more":"./peers"}}`)
-	f.side(t, "c", `"/s":"/deep",`)
-	d := f.side(t, "c/d", `"/n":"/s/none",`)
+	f.side(t, "c", `"/k":"/deep",`)
+	d := f.side(t, "c/d", `"/n":"/k/none",`)
 	for _, path := range []string{"/n", "/n/foo"} {
 		for what, a := range map[string]answer{
 			"POST":            mustCall(t, d.task, "POST", path, `{}`),
@@ -464,10 +464,10 @@ func TestARightSideBelowAServerThroughALentSetInABind(t *testing.T) {
 	f := lentBelowFixture(t)
 	drainSpans(t, f)
 	f.side(t, "c", lentBinds)
-	f.side(t, "c/d", `"/t":"/s",`)
+	f.side(t, "c/d", `"/t":"/k",`)
 	e := f.side(t, "c/d/e", `"/v":"/t/d/sub",`)
 	reaches(t, e.task, "/v/foo", "/apple/v1.0/sub/foo")
-	wantExplained(t, f.root, `{"realm":"c/d/e","path":"/v"}`, `{"steps":[{"realm":"c/d/e","from":"/v","to":"/t/d/sub","path":"/t/d/sub"},{"realm":"c/d","from":"/t","to":"/s","path":"/s/d/sub"},{"realm":"c","from":"/s/d","to":"/peers/apple/v1.0","path":"/peers/apple/v1.0/sub"},{"from":"/peers","to":"./peers","path":"./peers/apple/v1.0/sub"}],"end":"server","realm":"peers","daemon":"apple","name":"apple","rest":"v1.0/sub"}`, "/t/d/sub goes on below a server that gives no description of that path")
+	wantExplained(t, f.root, `{"realm":"c/d/e","path":"/v"}`, `{"steps":[{"realm":"c/d/e","from":"/v","to":"/t/d/sub","path":"/t/d/sub"},{"realm":"c/d","from":"/t","to":"/k","path":"/k/d/sub"},{"realm":"c","from":"/k/d","to":"/peers/apple/v1.0","path":"/peers/apple/v1.0/sub"},{"from":"/peers","to":"./peers","path":"./peers/apple/v1.0/sub"}],"end":"server","realm":"peers","daemon":"apple","name":"apple","rest":"v1.0/sub"}`, "/t/d/sub goes on below a server that gives no description of that path")
 }
 
 // A bind that is below a server can have a right side that leads to nothing,
@@ -475,11 +475,11 @@ func TestARightSideBelowAServerThroughALentSetInABind(t *testing.T) {
 func TestExplainNamesTheRightSideOfABindBelowAServer(t *testing.T) {
 	f := lentBelowFixture(t)
 	f.realms(t, "o", "o/r")
-	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"o","bind":{"/s":"./r"}}`)
-	newNamed(t, f.root, `{"name":"o/g","bind":{"/m":"/s/t","/m/x":"/s/none"}}`)
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"o","bind":{"/k":"./r"}}`)
+	newNamed(t, f.root, `{"name":"o/g","bind":{"/m":"/k/t","/m/x":"/k/none"}}`)
 	f.daemonIn(t, "o/r", "t", "t")
 	_, why := explain(t, f.root, `{"realm":"o/g","path":"/m/x"}`)
-	if want := "/s/none leads to nothing: the bind of /m/x is below /m, which leads to a server and is no set"; why != want {
+	if want := "/k/none leads to nothing: the bind of /m/x is below /m, which leads to a server and is no set"; why != want {
 		t.Errorf("Explain gives the reason %q, want %q", why, want)
 	}
 }
