@@ -21,6 +21,9 @@ Fixed: `sealab task stop`, `sealab realm remove` and `sealab daemon stop` stop t
 The realm of such a `realm remove` stays, with its volumes, and the daemon of such a `daemon stop` starts no task until the Linker restarts.
 Fixed: a task that the Runner no longer holds ends as `lost`, and is stopped, also when its end cannot be recorded.
 Fixed: when the Linker itself removes a realm or a task and cannot record that, it removes the records below it too; before, a Linker that restarted then held those records, with their tasks running.
+Fixed: a task whose start ended between its slice and its unit, as when the Runner ends there, is `failed` with the reason `tether` and no exit status; before, it read as `exited` with status 0.
+Fixed: when a write of a task's result fails, as on a full disk, `sealab-tether` fails at the task's end, and the task is `failed` with the reason `tether`; before, the task kept its own state and status, such as `exited` with status 0, over a result that was cut.
+Fixed: a task that a stop ended is `stopped` also when the Runner cannot write the mark of the stop, as on a full disk, until the Runner restarts; before, it read as ended by itself.
 A Linker that finds no record at all, of a realm or of the root, removes nothing that the Runner holds, and logs "the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them" with their paths of ids; before, it removed each of them, with the volumes that the realms own.
 
 ### Do

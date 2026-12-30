@@ -134,6 +134,12 @@ func (f *fakeManager) Start(_ context.Context, unit, slice, description string, 
 		}
 		f.stderrs[unit] = cp
 	}
+	// The monitor leaves its pid before it starts the task.
+	for _, arg := range cmd.Argv {
+		if pidfile, ok := strings.CutPrefix(arg, "--conmon-pidfile="); ok {
+			os.WriteFile(pidfile, []byte("1"), 0o600)
+		}
+	}
 	f.units[unit] = Unit{Name: unit, Description: description, Active: "active"}
 	f.started[unit] = cmd
 	f.sliceOf[unit] = slice

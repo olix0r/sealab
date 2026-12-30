@@ -22,6 +22,7 @@ The directory must be on a disk.
 On a tmpfs, such as `$XDG_RUNTIME_DIR`, the pages of a file count against the memory limit that binds the task that writes them, and every task has one, so a task that prints much is killed by its own output.
 Each task has one file for its standard output, `<id>`, with mode 0600.
 A stop of the task puts an empty file `<id>.stopped` beside it.
+When the Runner cannot write that file, as on a full disk, the Runner that made the stop gives the end as `stopped` all the same, and a Runner that starts later gives it as an end by itself.
 
 ## A task
 
@@ -43,6 +44,9 @@ Before each start the Runner asks the host whether `sealab-tether` is a regular 
 The unit's standard error is `<id>.log`, open for appending.
 So the log also holds what podman says when it cannot start the task, as for an image that is not there, what `sealab-tether` says, and the lines of sealab about a part of a volume and about `/dev/kvm`.
 When `sealab-tether` is killed or fails, the task is `failed` with the reason `tether`, and has no exit status.
+A write of the result that fails, as on a full disk, cuts the result: `sealab-tether` then fails at the task's end, and the task's log says `sealab: the result is cut: a write of it failed`.
+So is a task whose unit systemd does not hold and whose `sealab-tether` left no `<id>.pid` beside the mark `<id>.run`: it never ran, as when the Runner ends between the slice and the unit of a start.
+The Runner makes the mark before the slice, and a unit that ended with status 0, which systemd unloads, has left its pid.
 
 A task with tethers has its network in the same unit.
 `sealab-tether` starts `sealab-tether up` as its child, which makes the task's network in the file `tethers.d/ID`, in the directory of the kept output, and it writes the facts of the tethers into `<id>.facts`.

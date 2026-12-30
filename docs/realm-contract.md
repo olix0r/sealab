@@ -1083,6 +1083,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   An attached task whose caller has not taken the last bytes is `running` until it has, or until its call is cut.
   Its standard error, the task's log, also holds what podman says when it cannot start the task, and what `sealab-tether` says.
   When that program is killed or fails, the task is `failed` with the reason `tether`, has no exit status, and can lack the last bytes of each stream.
+  It fails so at the task's end when a write of the result failed, as on a full disk: the result is cut, and the task's own status would say nothing of that.
   The same holds when the network of a task ends while the task runs, and the task's log then says so.
   A network that does not start fails the start of the task, with the reason `self`.
 - A realm holds at most 64 ended tasks. When one more of its tasks ends, the ended task of that realm that ended first is removed. A task's own scope counts as a realm here: it holds the tasks that the task ran with no realm named.

@@ -927,20 +927,29 @@ fn the_message_of_a_failed_runtime_holds_the_words_of_no_other_writer() {
     assert_eq!(ended(&test).code(), Some(1), "{}", test.text("journal"));
 }
 
-/// The tether's line begins with `sealab: ` for a write that fails too.
+/// The tether's line begins with `sealab: ` for a write that fails too. A
+/// result that a failed write cut, as on a full disk, is no whole result: the
+/// tether fails at the task's end, and writes no status of a task that exited
+/// with 0.
 #[test]
-fn a_write_that_fails_is_a_line_of_the_tether() {
+fn a_result_that_a_failed_write_cut_fails_the_tether() {
     let test = Test::new("full");
     test.task("echo lost");
     let mut command = test.command(&test.line());
     command.env("SEALAB_TETHER_STDOUT", "/dev/full");
     seat(command).started(&test);
-    assert_eq!(ended(&test).code(), Some(0), "{}", test.text("journal"));
+    let end = ended(&test);
     let journal = test.text("journal");
+    assert_eq!(end.signal(), Some(libc::SIGKILL), "{end}: {journal}");
     assert!(
         journal.starts_with("sealab: cannot write /dev/full"),
         "{journal}"
     );
+    assert!(
+        journal.contains("sealab: the result is cut: a write of it failed"),
+        "{journal}"
+    );
+    assert!(!test.path("exits").join(ID).exists(), "a status is written");
 }
 
 /// `up` holds no pipe of the task: its words go to the tether's standard error,

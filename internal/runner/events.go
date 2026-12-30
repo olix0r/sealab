@@ -207,6 +207,9 @@ type events struct {
 	// mu, when it decides an end.
 	keepCode func(id string, code *int) error
 	codeOf   func(id string) *int
+	// neverRan reports whether the task of an id, whose unit is gone, never
+	// ran, from its files. The log calls it under mu, when it decides an end.
+	neverRan func(id string) bool
 	// names are the Runner's names, by which the log reads a unit's name.
 	names names
 	// ready is false until the first reconcile of a Runner that watches.
@@ -256,7 +259,7 @@ func (r *Runner) ev() *events {
 		r.evs = newEvents(r.logSize, r.Watcher == nil)
 		r.evs.names = r.names
 		o := r.outputs()
-		r.evs.reasonOf, r.evs.keepCode, r.evs.codeOf = o.reason, o.keepCode, o.keptCode
+		r.evs.reasonOf, r.evs.keepCode, r.evs.codeOf, r.evs.neverRan = o.reason, o.keepCode, o.keptCode, o.neverRan
 	})
 	return r.evs
 }
@@ -369,9 +372,10 @@ func (e *events) reasonLocked(p service.RealmPath, killed bool) string {
 // clean end goes into the file of the mark when the end is decided, so that a
 // Runner that starts later gives it too.
 //
-// A task with the reason tether is failed, with no status. Any other task that
-// ended clean by itself is exited, with status 0: systemd unloads only a unit
-// that it counts as clean, and the unit's main process, conmon or
+// A task with the reason tether is failed, with no status, and so is a task
+// whose unit is gone and that never ran (see outputs.neverRan). Any other task
+// that ended clean by itself is exited, with status 0: systemd unloads only a
+// unit that it counts as clean, and the unit's main process, conmon or
 // sealab-tether, gets no signal that it counts as clean but at a stop or from
 // outside.
 func (e *events) endLocked(p service.RealmPath, observed string, code *int) (string, *int, string) {
@@ -382,6 +386,12 @@ func (e *events) endLocked(p service.RealmPath, observed string, code *int) (str
 	// The main process did not exit: a signal ended it, which systemd counts
 	// as clean for some signals, or it never ran.
 	killed := observed == StateFailed && code == nil || t != nil && t.execCode != 0 && t.execCode != cldExited
+	// A unit that is gone ended clean only when its monitor ran. Do not read
+	// each slice with no unit as a clean end: a Runner that ends between the
+	// slice and the unit of a Start leaves one.
+	if observed == StateExited && e.neverRan != nil && e.neverRan(p.Last()) {
+		killed = true
+	}
 	reason := e.reasonLocked(p, killed)
 	state := observed
 	if reason == ReasonTether {

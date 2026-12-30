@@ -210,9 +210,10 @@ func TestTheFilesOfATaskWithTethersGoWithIt(t *testing.T) {
 	if got := left("ab12"); len(got) != 0 {
 		t.Errorf("after the Remove: %q", got)
 	}
-	// The result, the log, the facts, the mark and the file of the network.
-	if got := left("cd34"); len(got) != 5 {
-		t.Errorf("the files of the task that stays: %q, want 5", got)
+	// The result, the log, the facts, the pid of the monitor, the mark and the
+	// file of the network.
+	if got := left("cd34"); len(got) != 6 {
+		t.Errorf("the files of the task that stays: %q, want 6", got)
 	}
 	delete(f.units, "sealab-realm-cd34.service")
 	delete(f.units, "sealab-realm-cd34.slice")

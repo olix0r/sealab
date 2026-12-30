@@ -1200,6 +1200,8 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	if err != nil {
 		return startOutput{}, fmt.Errorf("the output of %s cannot be made: %w", in.ID, err)
 	}
+	// started says that the files of the task stay: its unit started, or its
+	// slice may be there still.
 	started := false
 	defer func() {
 		if !started {
@@ -1215,6 +1217,20 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	}
 	if err := r.ensureTop(ctx); err != nil {
 		return startOutput{}, err
+	}
+	// The files of a task with tethers: its facts, and the file of the
+	// network, which podman refuses when it is not there.
+	var more []string
+	if len(in.Tethers) > 0 {
+		facts, _ := o.logPath(in.ID, StreamTether)
+		more = []string{facts, r.tetherPath(in.ID)}
+	}
+	// Before the slice: a slice of a task with no unit, with the mark
+	// <id>.run and no pid of a monitor, is a task that never ran. See
+	// outputs.neverRan.
+	log, err := o.createRun(in.ID, more...)
+	if err != nil {
+		return startOutput{}, fmt.Errorf("the files of %s cannot be made: %w", in.ID, err)
 	}
 	// From here until its unit exists, the task is starting: a reader that
 	// finds its slice with no unit reads it so, and not as exited. See
@@ -1238,20 +1254,9 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	// here, before the unit exists.
 	e.expect(p, in.Label)
 	unit := r.names.stem(p) + serviceSuffix
-	// The files of a task with tethers: its facts, and the file of the
-	// network, which podman refuses when it is not there.
-	var more []string
-	if len(in.Tethers) > 0 {
-		facts, _ := o.logPath(in.ID, StreamTether)
-		more = []string{facts, r.tetherPath(in.ID)}
-	}
-	log, err := o.createRun(in.ID, more...)
 	// The unit's standard error, and not the program's alone: what podman
 	// says at a start that fails is in the task's log.
-	var said *os.File
-	if err == nil {
-		said, err = os.OpenFile(log, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0)
-	}
+	said, err := os.OpenFile(log, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0)
 	if err == nil {
 		// The manager takes its own copy.
 		defer said.Close()
@@ -1276,12 +1281,14 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 		// starting until the Stop returns, so that no reader takes a slice with
 		// no task's unit for a task that exited. A Stop that fails leaves the
 		// slice, and so does a Runner that stops between the slice and the
-		// unit: a reader then takes the slice for a task that exited with
-		// status 0. The caller got an error, and removes it. Only a mark
-		// that outlives the Runner would read it as failed.
+		// unit: the files of the task then stay, and a reader takes the slice
+		// for a task that never ran (outputs.neverRan). The caller got an
+		// error, and removes it.
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 		defer cancel()
-		r.Manager.Stop(stopCtx, r.names.stem(p))
+		if err := r.Manager.Stop(stopCtx, r.names.stem(p)); err != nil && !errors.Is(err, ErrNoUnit) {
+			started = true
+		}
 		if in.Listen {
 			os.Remove(filepath.Join(r.realmDir(in.ID), TaskSocket))
 		}
@@ -1707,14 +1714,15 @@ func (r *Runner) markStopped(realms []*realm) []service.RealmPath {
 		}
 		e.mu.Lock()
 		if t := e.realms[q.path]; t == nil || t.live() && t.reason == "" {
+			// The log holds the mark too, so a mark that cannot be written,
+			// as on a full disk, is lost only to a Runner that starts later.
 			if err := o.mark(q.path.Last()); err != nil {
-				r.log().Warn("a stop cannot be marked; the task's end will show as by itself", slog.String("task", q.path.Last()), slog.Any("error", err))
-			} else {
-				if t != nil {
-					t.marked = true
-				}
-				marked = append(marked, q.path)
+				r.log().Warn("a stop cannot be marked; a Runner that starts later will show the task's end as by itself", slog.String("task", q.path.Last()), slog.Any("error", err))
 			}
+			if t != nil {
+				t.marked = true
+			}
+			marked = append(marked, q.path)
 		}
 		e.mu.Unlock()
 	}
