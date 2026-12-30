@@ -1,6 +1,6 @@
 #!/bin/sh
 # The host test of slices 2 and 6: the facts of the refusals that the
-# island's table makes, and the task's seccomp profile. It holds step 7 of
+# table makes, and the task's seccomp profile. It holds step 7 of
 # "Done" in RFC 0001, and the part of step 8 that the profile carries.
 #
 #   tests/host/slice26.sh TETHER IMAGE
@@ -204,10 +204,10 @@ time.sleep(1)
 PY
 )
 
-# island NAME ALLOWANCES ATTEMPT...: one container in an island, with the
-# probe. Standard input is /dev/null, so no process of the run inherits a
+# task NAME ALLOWANCES ATTEMPT...: one container behind `sealab-tether up`,
+# with the probe. Standard input is /dev/null, so no process of the run inherits a
 # socket.
-island() {
+task() {
     name=$1
     set=$2
     shift 2
@@ -247,14 +247,14 @@ fact_of() {
     fi
 }
 
-# True when the host routes IPv6: the island then has a route for it.
+# True when the host routes IPv6: the task's namespace then has a route for it.
 V6=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | grep -c ' src ')
 
 # --- 1. The facts of the table's refusals.
 ATTEMPTS="tcp,1.1.1.1,22 udp,9.9.9.9,123 udpfree,9.9.9.10,123 ping,8.8.8.8"
 [ "$V6" -gt 0 ] && ATTEMPTS="$ATTEMPTS tcp,2001:db8::7,25"
 # shellcheck disable=SC2086
-island refused "out tls to example.com:443" $ATTEMPTS
+task refused "out tls to example.com:443" $ATTEMPTS
 
 WHY="the probe gave \"$(gave refused)\"; sealab-tether said: $(said refused)"
 check "refusals: a TCP port that no allowance names is refused at once" \
@@ -307,7 +307,7 @@ check "refusals: a few refusals leave no fact out" \
     [ "$(count refused '"left-out"')" -eq 0 ]
 
 # --- 2. Many refusals: the rate of the facts, and the count of the rest.
-island many "out tls to example.com:443" many,1.1.1.1,22,1000
+task many "out tls to example.com:443" many,1.1.1.1,22,1000
 TOOK=$(sed -n 's/^many refused [0-9]* of 1000 in \([0-9]*\)\..*/\1/p' "$WORK/many.out")
 WHY="the probe gave \"$(gave many)\"; sealab-tether said: $(said many)"
 check "many: each of 1,000 connections to a refused port is refused" \
@@ -330,7 +330,7 @@ check "many: the facts and the count hold no more than 1,000 refusals" \
 echo "# note: of 1,000 refusals, $WRITTEN are facts, $COUNTS facts count $LEFT more, and the table's own rate left out $((1000 - WRITTEN - LEFT)) with no count"
 
 # --- 3. The task's seccomp profile.
-island walls "out tls to example.com:443" \
+task walls "out tls to example.com:443" \
     family,40 family,1 family,2 family,10 family,16 family,17 family,38 \
     userns uring fetch,https://example.com/
 WHY="the probe gave \"$(gave walls)\"; sealab-tether said: $(said walls)"
@@ -352,12 +352,12 @@ WHY="the probe gave \"$(gave walls)\"; sealab-tether said: $(said walls); the fa
 check "profile: the task fetches a page under the profile" \
     grep -q '^fetch gives 200 ' "$WORK/walls.out"
 
-# A run leaves no file of its island. A run of another script counts too.
+# A run leaves no file of its namespace. A run of another script counts too.
 left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/sealab-tether-run."$TETHER_RUN_TAG".* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
-    ok "end: no run leaves a file of its island"
+    ok "end: no run leaves a file of its namespace"
 else
-    not_ok "end: no run leaves a file of its island" "there is: $left"
+    not_ok "end: no run leaves a file of its namespace" "there is: $left"
 fi
 
 exit "$FAILED"

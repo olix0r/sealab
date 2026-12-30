@@ -5,7 +5,7 @@
 
 use crate::allow::Set;
 use crate::claim::Claims;
-use crate::island::Families;
+use crate::namespaces::Families;
 use crate::resolver;
 use crate::seat::var;
 use crate::sys::{self, Pass};
@@ -57,7 +57,7 @@ pub fn say_last(reason: &str) {
     write_last(format!("sealab-tether: {reason}\n"), io::stderr());
 }
 
-/// What the caller asks of an island.
+/// What the caller asks of one `sealab-tether up`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub set: Set,
@@ -118,7 +118,8 @@ pub enum Event {
     Gone(usize),
     /// A signal asks `sealab-tether` to end.
     Signal,
-    /// The caller has the word that the island stands, or an error says why not.
+    /// The caller has the word that the task's namespace stands, or an error
+    /// says why not.
     Told(Result<(), String>),
 }
 
@@ -863,8 +864,8 @@ pub mod tests {
             String::from_utf8(out).unwrap()
         };
         assert_eq!(
-            copied(b"the island: no nft\nsealab-tether gate: second\n\nno end"),
-            "sealab-tether gate: the island: no nft\nsealab-tether gate: second\nsealab-tether gate: no end\n"
+            copied(b"the namespaces: no nft\nsealab-tether gate: second\n\nno end"),
+            "sealab-tether gate: the namespaces: no nft\nsealab-tether gate: second\nsealab-tether gate: no end\n"
         );
         assert_eq!(copied(b""), "");
         // No line starts as a fact does, and a terminal gets no byte to act

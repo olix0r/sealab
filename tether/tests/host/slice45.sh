@@ -9,7 +9,7 @@
 # slice1.sh and slice3.sh. It runs slice1.sh first. With TETHER_MISBEHAVE, the
 # path of a binary that is built with the feature "misbehave", it runs
 # slice3.sh first, and slice3.sh runs slice1.sh. TETHER_TEST_ALONE=1 runs
-# neither. The script run.sh beside it starts each container in an island.
+# neither. The script run.sh beside it starts each container behind `sealab-tether up`.
 #
 # The host holds podman, ip, ss and pgrep, and reaches example.com and
 # time.cloudflare.com.
@@ -432,11 +432,12 @@ elif mode == "share":
 PY
 )
 
-# island NAME ALLOWANCES ARGS...: one container in an island, with the probe.
+# task NAME ALLOWANCES ARGS...: one container behind `sealab-tether up`, with
+# the probe.
 # Standard input is /dev/null, so no process of the run inherits a socket.
 # OPTIONS holds more options of podman for the run, split at spaces.
 OPTIONS=
-island() {
+task() {
     name=$1
     set=$2
     shift 2
@@ -472,7 +473,7 @@ facts() {
 # starts NAME ALLOWANCES ARGS...: a task that serves, in the background. It
 # waits until the task says "ready".
 starts() {
-    island "$@" &
+    task "$@" &
     STARTED=$!
     STARTED_NAME=$1
     RUNS="$RUNS $STARTED"
@@ -519,7 +520,7 @@ claims_again() {
 }
 
 # pid_of_run NAME: the pid of the `sealab-tether up` of a run. It is the parent of the
-# four processes, and `island` gives it a text of SEALAB_TETHER_FOR that each row has.
+# four processes, and `task` gives it a text of SEALAB_TETHER_FOR that each row has.
 pid_of_run() {
     for pid in $(pgrep -f "^sealab-tether $WORK/$1: mover\$"); do
         ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' '
@@ -536,7 +537,7 @@ sockets_of() {
 }
 
 # --- 2. UDP out to the host.
-island echo "out udp to host:$PORT" echo "$PORT"
+task echo "out udp to host:$PORT" echo "$PORT"
 WHY="the probe gave \"$(gave echo)\"; sealab-tether said: $(said echo)"
 check "udp out: 3 datagrams to an echo of the host's loopback get 3 answers" \
     grep -q '^echo answers 3 ' "$WORK/echo.out"
@@ -553,15 +554,15 @@ check "udp out: the 3 datagrams are one flow, and the fact of its open names the
 # administratively prohibited. The send succeeds, and the socket, which has
 # a fixed peer, reads the error at its next call: "no route to host", which
 # Python gives as a plain `OSError`.
-island other "out udp to host:$PORT" one host.sealab.internal "$PORT2" other-port
+task other "out udp to host:$PORT" one host.sealab.internal "$PORT2" other-port
 WHY="the probe gave \"$(gave other)\"; the echo heard $(heard other-port)"
 check "udp out: a datagram to a port that no allowance names is refused at once, and does not arrive" \
     sh -c "grep -Eq '^one fails OSError after 0\\.' '$WORK/other.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c 'other-port\$')\" -eq 0 ]"
 
 # An address of the host, under an allowance that names the address and not
-# `host`. The island lets the port pass, and the opener refuses.
+# `host`. The table lets the port pass, and the opener refuses.
 if [ -n "$HOST_ADDR" ]; then
-    island outside "out udp to $HOST_ADDR:$PORT" one "$HOST_ADDR" "$PORT" outside-addr
+    task outside "out udp to $HOST_ADDR:$PORT" one "$HOST_ADDR" "$PORT" outside-addr
     WHY="the probe gave \"$(gave outside)\"; the echo heard $(heard outside-addr)"
     check "udp out: a datagram to the host's outside address gets no answer without \`out udp to host\`, and does not arrive" \
         sh -c "grep -q '^one fails ' '$WORK/outside.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c 'outside-addr\$')\" -eq 0 ]"
@@ -573,24 +574,24 @@ else
 fi
 
 # --- 3. UDP out to the outside, alone and beside TLS (step 4 of "Done").
-island ntp 'out udp to time.cloudflare.com:123' ntp
+task ntp 'out udp to time.cloudflare.com:123' ntp
 WHY="the probe gave \"$(gave ntp)\"; sealab-tether said: $(said ntp)"
 check "udp out: with the UDP allowance alone, time.cloudflare.com:123 gives one answer" \
     grep -q '^ntp answer 48 bytes from-same True$' "$WORK/ntp.out"
 WHY="the probe gave \"$(gave ntp)\""
 check "udp out: with the UDP allowance alone, the task fetches no page" \
     grep -q '^fetch fails ' "$WORK/ntp.out"
-island both 'out tls to public:443; out udp to time.cloudflare.com:123' ntp
+task both 'out tls to public:443; out udp to time.cloudflare.com:123' ntp
 WHY="the probe gave \"$(gave both)\"; sealab-tether said: $(said both)"
 check "udp out: with \`out tls to public:443\` beside it, the task gets the answer and the page" \
     sh -c "grep -q '^ntp answer 48 bytes' '$WORK/both.out' && grep -q '^fetch status 200 ' '$WORK/both.out'"
-island quic 'out tls to public:443' one 1.1.1.1 443 quic
+task quic 'out tls to public:443' one 1.1.1.1 443 quic
 WHY="the probe gave \"$(gave quic)\""
 check "udp out: with \`out tls to public:443\` alone, a datagram to port 443 is refused at once" \
     grep -Eq '^one fails OSError after 0\.' "$WORK/quic.out"
 
 # --- 4. One port of the task is one port of the host.
-island pair "out udp to host:$PORT; out udp to host:$PORT2" pair "$PORT" "$PORT2"
+task pair "out udp to host:$PORT; out udp to host:$PORT2" pair "$PORT" "$PORT2"
 WHY="the probe gave \"$(gave pair)\"; sealab-tether said: $(said pair)"
 check "udp out: two sockets of one local port, to two destinations, leave from one port of the host" \
     sh -c "sed -n 's/^pair ports \\([0-9]*\\) \\([0-9]*\\) words pair-a pair-b\$/\\1 \\2/p' '$WORK/pair.out' | { read -r a b && [ -n \"\$a\" ] && [ \"\$a\" = \"\$b\" ]; }"
@@ -726,7 +727,7 @@ if starts load "in tcp $CLAIM from host; out udp to host:$PORT; out tls to publi
     WHY="the facts hold $opens opens of flows"
     check "load: the facts hold the opens of 100 flows and more, and not of each of the 500" \
         [ "$opens" -ge 100 -a "$opens" -lt 500 ]
-    # Each flow has a socket of the island of its own, which takes the
+    # Each flow has a socket of the tether's namespace of its own, which takes the
     # datagrams of its one source: no flow takes the datagram of another.
     ports=$(podman logs "$ECHO" 2>/dev/null | sed -n 's/^datagram at .* from [0-9.]* \([0-9]*\) quiet-[0-9]*$/\1/p' | sort -u | wc -l)
     WHY="the echo saw $ports different source ports"
@@ -763,7 +764,7 @@ ends
 
 # --- 8. The cost of a connection: 2,000 to a listener of the host, one
 # after the other.
-island serial "out tcp to host:$PORT" serial "$PORT" 2000
+task serial "out tcp to host:$PORT" serial "$PORT" 2000
 echo "#   $(gave serial)"
 WHY="the probe gave \"$(gave serial)\"; sealab-tether said: $(said serial)"
 check "cost: 2,000 connections to a listener of the host pass, one after the other, and none takes 100 ms" \
@@ -797,7 +798,7 @@ if starts beside 'out tls to public:443' beside /word/go; then
         # descriptor to a new container under that container's limit of
         # open descriptors. Each task has the limit of the first, which the
         # host's user already holds in flight. The check passes either way.
-        island third 'out tls to public:443' fetch
+        task third 'out tls to public:443' fetch
         if grep -q '^fetch status 200 ' "$WORK/third.out"; then
             echo "# note: a third container beside the full first one: it starts, and fetches the page"
         else
@@ -816,12 +817,12 @@ else
 fi
 ends
 
-# A run leaves no file of its island. A run of another script counts too.
+# A run leaves no file of its namespace. A run of another script counts too.
 left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/sealab-tether-run."$TETHER_RUN_TAG".* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
-    ok "end: no run leaves a file of its island"
+    ok "end: no run leaves a file of its namespace"
 else
-    not_ok "end: no run leaves a file of its island" "there is: $left"
+    not_ok "end: no run leaves a file of its namespace" "there is: $left"
 fi
 
 exit "$FAILED"

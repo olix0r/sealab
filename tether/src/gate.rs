@@ -1,6 +1,6 @@
-//! The gate: the process in the island. It takes what the kernel hands over,
-//! reads the first bytes of a connection and the task's DNS questions, and
-//! asks the opener. It reads the log of the island's table, and tells the
+//! The gate: the process in the tether's namespace. It takes what the kernel
+//! hands over, reads the first bytes of a connection and the task's DNS
+//! questions, and asks the opener. It reads the log of the table, and tells the
 //! opener each packet that the table refused. It holds no socket of the host
 //! and no allowance.
 
@@ -11,12 +11,12 @@ use crate::confine::{self, Who};
 use crate::decide::Hello;
 use crate::dns::{self, NoQuestion, Question};
 use crate::hello::{self, Found};
-use crate::island::{self, Families, Listeners};
 use crate::join::reset;
 use crate::limits::{
     openings, GATE_CONNECTION_AGE, GATE_HELLO_WAIT, GATE_IN_WAIT, GATE_QUESTION_AGE,
     MAX_CONNECTIONS,
 };
+use crate::namespaces::{self, Families, Listeners};
 use crate::refused::Log;
 use crate::sys;
 use crate::wire::{Chan, Down, Up, MAX_DATAGRAM};
@@ -118,7 +118,7 @@ enum Queued {
     Record(Up),
     /// The accepted socket of this connection passes with its record.
     Sock(u32, TcpStream),
-    /// The island's socket for the opener's request passes with its record.
+    /// The socket for the opener's request passes with its record.
     In(u32, OwnedFd),
 }
 
@@ -146,7 +146,7 @@ pub struct Gate {
     flows: Mutex<Flows>,
     /// The connections of peers that wait for the task's `accept`.
     connecting: AtomicUsize,
-    /// The task's addresses. Another address only in a test, which has no island.
+    /// The task's addresses. Another address only in a test, which has no pair.
     task_v4: IpAddr,
     task_v6: IpAddr,
 }
@@ -256,8 +256,8 @@ impl Gate {
         }
     }
 
-    /// A socket of the island that sends as `from`: transparent, and bound
-    /// to that address, which no interface of the island holds. A second
+    /// A socket of the tether's namespace that sends as `from`: transparent,
+    /// and bound to that address, which no interface need hold. A second
     /// socket may bind the address of a first: a flow that ended a moment
     /// ago, or the socket of one answer.
     fn socket_as(&self, kind: Type, from: SocketAddr) -> io::Result<Socket> {
@@ -383,8 +383,8 @@ impl Gate {
         Ok(())
     }
 
-    /// Hands one datagram of the task to the opener: with a new socket of
-    /// the island for the first of a flow, and with the flow's number for a
+    /// Hands one datagram of the task to the opener: with a new socket of the
+    /// tether's namespace for the first of a flow, and with the flow's number for a
     /// later one that the socket of the flow did not take.
     ///
     /// The socket of a flow is bound to the destination and connected to the
@@ -439,7 +439,7 @@ impl Gate {
             Some(None) => return Vec::new(),
             None => {}
         }
-        // A socket that the island does not give is a datagram lost.
+        // A socket that the gate cannot make is a datagram lost.
         let Ok((socket, early)) = self.flow_socket(to, from) else {
             return Vec::new();
         };
@@ -788,7 +788,7 @@ impl Gate {
         });
     }
 
-    /// Starts the thread that reads the log of the island's table, and tells
+    /// Starts the thread that reads the log of the table, and tells
     /// the opener each refused packet of the task. The thread never waits
     /// for the opener: with a full queue, the refusal is dropped. The rate of
     /// the table's log bounds what the thread reads.
@@ -805,8 +805,8 @@ impl Gate {
         Ok(())
     }
 
-    /// Serves the island until the opener is gone, and then ends the threads
-    /// of the island's sockets and of the sweep.
+    /// Serves the listeners until the opener is gone, and then ends the
+    /// threads of the gate's sockets and of the sweep.
     pub fn serve(self: &Arc<Self>, listeners: Listeners) -> io::Result<()> {
         let tcp: Vec<_> = listeners.tcp.into_iter().map(Arc::new).collect();
         let udp: Vec<_> = listeners.udp.into_iter().map(Arc::new).collect();
@@ -819,7 +819,7 @@ impl Gate {
         served
     }
 
-    /// Starts the threads of the island's sockets, and reads the opener's
+    /// Starts the threads of the gate's sockets, and reads the opener's
     /// records until the opener is gone.
     fn read_opener(
         self: &Arc<Self>,
@@ -884,13 +884,13 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     // The tether's namespace: a new network namespace in podman's user
     // namespace. The gate makes no user namespace of its own.
     sys::unshare_net().map_err(|e| format!("the tether's namespace: {e}"))?;
-    island::make(&set, families, task.as_fd()).map_err(|e| format!("the namespaces: {e}"))?;
+    namespaces::make(&set, families, task.as_fd()).map_err(|e| format!("the namespaces: {e}"))?;
     // The gate holds no descriptor of another namespace from here.
     drop(task);
-    let listeners = island::listeners().map_err(|e| format!("the gate's sockets: {e}"))?;
+    let listeners = namespaces::listeners().map_err(|e| format!("the gate's sockets: {e}"))?;
     // The socket of the table's log. The gate's filter permits no socket of
     // netlink, so this one is made here, and its thread starts behind the walls.
-    let log = Log::open().map_err(|e| format!("the log of the island's table: {e}"))?;
+    let log = Log::open().map_err(|e| format!("the log of the table: {e}"))?;
     // A connection that waits costs one descriptor. The opener says what the
     // bound is when the limit lowers it.
     let limit = sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
@@ -1078,8 +1078,9 @@ mod tests {
         // A connected socket takes an answer only from the address that it asked.
         task.connect(udp).unwrap();
         // Without a transparent socket, the answering socket shares the gate's
-        // port for a moment and can take the next question. In the island the
-        // kernel hands each question to the gate's socket, so only this test asks again.
+        // port for a moment and can take the next question. In the tether's
+        // namespace the kernel hands each question to the gate's socket, so only
+        // this test asks again.
         let exchange = |query: &[u8]| {
             for _ in 0..80 {
                 task.send(query).unwrap();
@@ -1477,7 +1478,7 @@ mod tests {
         assert_eq!(child.wait().unwrap().code(), Some(0));
     }
 
-    /// The gate needs the island, so no test here starts `sealab-tether gate`. This
+    /// The gate needs its namespaces, so no test here starts `sealab-tether gate`. This
     /// test runs the gate's own code in a process of its own, over plain
     /// sockets of loopback, under the gate's seccomp filter in the kernel. The
     /// test itself stands in the place of the opener and of the task.
@@ -1682,7 +1683,7 @@ mod tests {
     }
 
     /// Returns when the gate obeyed each record that the test sent: the gate
-    /// obeys in order, and answers a peer that the island cannot bind.
+    /// obeys in order, and answers a peer that it cannot bind.
     fn obeyed(opener: &Chan, id: u32) {
         let request = Down::InTcp {
             id,
@@ -1695,7 +1696,7 @@ mod tests {
 
     /// The gate's own code under its filter, with the test in the place of
     /// the opener and of the task: a flow of the task, a peer's connection,
-    /// and a peer's flow. Without an island, loopback stands for each
+    /// and a peer's flow. Without the two namespaces, loopback stands for each
     /// address, and `127.0.0.2` and `127.0.0.3` for the peers.
     #[test]
     fn the_gate_makes_a_socket_for_each_flow_and_each_peer_under_its_filter() {
@@ -1804,7 +1805,7 @@ mod tests {
         };
         opener.send(&request.encode()).unwrap();
         assert_eq!(up_big(&opener).0, Up::InNone { id: 71 });
-        // A peer that the island cannot bind: no socket.
+        // A peer that the gate cannot bind: no socket.
         let request = Down::InTcp {
             id: 72,
             peer: "192.0.2.1:40000".parse().unwrap(),
@@ -1845,9 +1846,10 @@ mod tests {
         assert_eq!(status.code(), Some(0), "{status}");
     }
 
-    /// Without an island the socket of a new flow shares the address of the
+    /// Over plain loopback the socket of a new flow shares the address of the
     /// listener, and takes each datagram to it from its `bind` to its
-    /// `connect`. In the island the kernel gives it one in a shorter time.
+    /// `connect`. In the tether's namespace the kernel gives it one in a
+    /// shorter time.
     #[test]
     fn a_datagram_that_the_socket_of_another_flow_took_starts_its_own_flow() {
         let (opener, gate_end) = Chan::pair().unwrap();

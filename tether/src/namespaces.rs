@@ -451,7 +451,7 @@ pub fn make(set_of: &Set, families: Families, task: BorrowedFd<'_>) -> io::Resul
     })
 }
 
-/// The gate's sockets in the island.
+/// The gate's sockets in the tether's namespace.
 pub struct Listeners {
     pub tcp: Vec<TcpListener>,
     pub udp: Vec<Socket>,

@@ -63,8 +63,8 @@ impl Who {
     }
 
     /// The one capability that the process keeps. The gate makes transparent
-    /// sockets in the island for as long as it runs. The task that the seat
-    /// stops can run as another user of podman's user namespace.
+    /// sockets in the tether's namespace for as long as it runs.
+    /// The task that the seat stops can run as another user of podman's user namespace.
     fn capability(self) -> Option<u32> {
         match self {
             Who::Gate => Some(sys::CAP_NET_ADMIN),
@@ -74,7 +74,8 @@ impl Who {
     }
 
     /// True when Landlock handles TCP connect and TCP bind for the process.
-    /// The gate never leaves the island, so Landlock leaves its network alone.
+    /// The gate stays in the tether's namespace, so Landlock leaves its network
+    /// alone.
     fn landlock_net(self) -> bool {
         self != Who::Gate
     }
@@ -525,7 +526,7 @@ fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
 /// allowance of the set names, and no other. The opener asks a nameserver
 /// over UDP alone, so the port of DNS is none of them.
 pub fn opener_ports(set: &crate::allow::Set) -> Vec<Ports> {
-    crate::island::tcp_ports(set)
+    crate::namespaces::tcp_ports(set)
 }
 
 /// The capability that `who` keeps out of its permitted set. The seat runs

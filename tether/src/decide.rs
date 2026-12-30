@@ -7,8 +7,8 @@ use crate::allow::{is_public, Allowance, End, Place, Proto, Set};
 use crate::name::Name;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-/// The addresses that stand for the host in the island. No interface holds them.
-/// A task dials one of them, and the opener connects to the host's loopback.
+/// The addresses that stand for the host. The tether's end of the pair holds
+/// them. A task dials one of them, and the opener connects to the host's loopback.
 pub const HOST_V4: Ipv4Addr = Ipv4Addr::new(10, 255, 255, 1);
 pub const HOST_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x7261, 0, 0, 0, 0, 0, 1);
 
@@ -25,7 +25,8 @@ pub enum Transport {
     Udp,
 }
 
-/// What a task asks for: the destination that the island's kernel gave.
+/// What a task asks for: the destination that the kernel of the
+/// tether's namespace gave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opening {
     pub transport: Transport,
@@ -333,8 +334,8 @@ pub fn maps_name(set: &Set, name: &Name) -> bool {
 
 /// The address under which the task sees an admitted peer. A peer on the
 /// host shows as the address that stands for the host, never as loopback and
-/// never as an address of the host. `None` is a peer that the island cannot
-/// show: the island's own address, the address that stands for the host
+/// never as an address of the host. `None` is a peer that the task cannot
+/// see: the task's own address, the address that stands for the host
 /// when the peer is not on the host, and an address that is no source.
 pub fn shown_peer(peer: IpAddr, on_host: bool) -> Option<IpAddr> {
     let peer = plain(peer);
@@ -356,7 +357,7 @@ pub fn shown_peer(peer: IpAddr, on_host: bool) -> Option<IpAddr> {
     Some(peer)
 }
 
-/// The island's own addresses, which the task holds.
+/// The task's own addresses, on its end of the pair.
 pub const OWN_V4: Ipv4Addr = Ipv4Addr::new(10, 255, 255, 2);
 pub const OWN_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x7261, 0, 0, 0, 0, 0, 2);
 

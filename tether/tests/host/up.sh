@@ -11,10 +11,10 @@
 #
 # The checks need two ports of the host, from 28710 or from the port that
 # TETHER_TEST_PORT_UP names. A listener in a container on the host's network
-# holds the first for TCP on 127.0.0.1. The islands claim the second, for TCP
+# holds the first for TCP on 127.0.0.1. The tasks claim the second, for TCP
 # and for UDP.
 #
-# The islands stand in a directory sealab-tether-up.* below XDG_RUNTIME_DIR. The
+# The files at PATH stand in a directory sealab-tether-up.* below XDG_RUNTIME_DIR. The
 # script starts `sealab-tether up` itself, since the checks need its number. The
 # container that outlives its `sealab-tether up` starts without run.sh, which would
 # remove it.
@@ -107,8 +107,8 @@ ended() {
     ! runs "$1"
 }
 
-# up NAME ARGS...: `sealab-tether up` in the background, with the island NAME, or AT
-# when that is set. LEAD is a program that starts it, or nothing. The shell
+# up NAME ARGS...: `sealab-tether up` in the background, with the PATH $DIR/NAME, or
+# $DIR/AT when AT is set. LEAD is a program that starts it, or nothing. The shell
 # under `podman unshare` writes its number, and becomes `sealab-tether up`.
 LEAD=
 AT=
@@ -171,7 +171,7 @@ holders() {
     ss -Hltnu "sport = :$1" 2>/dev/null
 }
 
-# there NAME: what stands at the island's path, as the host sees it, and as
+# there NAME: what stands at $DIR/NAME, as the host sees it, and as
 # podman's mount namespace sees it.
 there() {
     ls -ld "$DIR/$1" 2>/dev/null
@@ -199,14 +199,14 @@ nothing() {
     check "$1: no process of sealab-tether is left" four_ended
 }
 
-# join NAME ISLAND ARG...: a container in an island, with what the contract
-# asks for. ARG... holds options of podman, the image and its command.
+# join NAME AT ARG...: a container in the task's namespace at $DIR/AT, with
+# what the contract asks for. ARG... holds options of podman, the image and its command.
 join() {
     name=$1
-    island=$2
+    at=$2
     shift 2
     podman run --rm --name "tethertryup-$name-$$" \
-        --network="ns:$DIR/$island" --dns=10.255.255.1 --userns=host --pid=private \
+        --network="ns:$DIR/$at" --dns=10.255.255.1 --userns=host --pid=private \
         --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN \
         --security-opt="seccomp=$HERE/../../examples/podman/seccomp.json" \
         --ulimit=nofile=1024:1024 "$@"
@@ -251,7 +251,7 @@ arguments() {
 }
 
 # --- The command line of `up` and of each of the four processes says what the
-# island serves, for a reader of a process list.
+# tether serves, for a reader of a process list.
 export SEALAB_TETHER_FOR='svc/git git'
 if starts named; then
     rows=$(for pid in $FOUR; do arguments "$pid"; done)
@@ -332,7 +332,7 @@ else
     echo "# note: the host has no program \"setsid\": the check of a signal to the group does not run"
 fi
 
-# --- 3. The end of one process ends the island.
+# --- 3. The end of one process ends `sealab-tether up`.
 for who in gate opener mover resolver; do
     if starts "kill-$who" --allow "$CLAIMS"; then
         victim=$(pgrep -P "$PID" -f ": $who\$")
@@ -377,7 +377,7 @@ sleep 0.5
 PID=$(cat "$WORK/mute.pid")
 FOUR=$(pgrep -P "${PID:-0}" | tr '\n' ' ')
 WHY="it is gone, and says: $(said mute); its processes were: $FOUR"
-check "a full standard output: sealab-tether up holds the island with four processes" \
+check "a full standard output: sealab-tether up holds the two namespaces with four processes" \
     sh -c "kill -0 '$PID' 2>/dev/null && [ $(echo "$FOUR" | wc -w) -eq 4 ]"
 kill -TERM "$PID" 2>/dev/null
 until_true 50 ended "$PID"
@@ -410,7 +410,7 @@ nothing "a full standard output with a late reader" late
 exec 8<&-
 rm -f "$WORK/late.out"
 
-# --- 4. A start that fails: a claimed port that another island holds.
+# --- 4. A start that fails: a claimed port that another `sealab-tether up` holds.
 if starts first --allow "$CLAIMS"; then
     first=$STARTED first_pid=$PID first_four=$FOUR
     : >"$DIR/second"
@@ -575,7 +575,7 @@ accepts() {
 }
 
 # A container that starts right after "ready" has its network with its first
-# call, and tries nothing twice. Five islands give the race five chances.
+# call, and tries nothing twice. Five starts give the race five chances.
 passed=0
 for round in 1 2 3 4 5; do
     if starts "once-$round" --allow "out tcp to host:$PORT"; then
@@ -592,7 +592,7 @@ print("first", s.recv(16).decode(), flush=True)
     waits
 done
 WHY="$passed of 5 pass; the last gave: $(tail -n 2 "$WORK/once-5.got" 2>/dev/null | tr '\n' ' '); sealab-tether said: $(said once-5)"
-check "ready: the first connection of a container that starts after \"ready\" passes, in 5 of 5 islands" \
+check "ready: the first connection of a container that starts after \"ready\" passes, in 5 of 5 starts" \
     [ "$passed" -eq 5 ]
 
 # A second `sealab-tether up` at the path of a living one. The container of the first
@@ -621,7 +621,7 @@ fetch("after")
         grep -q '^before' "$WORK/live.got" || ended "$container"
     }
     until_true 300 fetched
-    island=$(podman unshare stat -c '%d %i' "$DIR/live" 2>&1)
+    net=$(podman unshare stat -c '%d %i' "$DIR/live" 2>&1)
     # The first set claims nothing, and the second claims the port of the first.
     for round in free claimed; do
         # `waits` kills the process PID at its bound, and the first one stays.
@@ -633,9 +633,9 @@ fetch("after")
         AT=
         waits
         now=$(podman unshare stat -c '%d %i' "$DIR/live" 2>&1)
-        WHY="it exits $STATUS and says: $(said "live-$round"); PATH was \"$island\" and is \"$now\""
+        WHY="it exits $STATUS and says: $(said "live-$round"); PATH was \"$net\" and is \"$now\""
         check "a living PATH: a second sealab-tether up with a $round port exits 3 with one line, and leaves the PATH and the lock of the first" \
-            sh -c "[ $STATUS -eq 3 ] && [ ! -s '$WORK/live-$round.out' ] && [ \"\$(wc -l <'$WORK/live-$round.err')\" -eq 1 ] && grep -q 'another \"sealab-tether up\" holds' '$WORK/live-$round.err' && [ '$now' = '$island' ] && [ -e '$DIR/live.lock' ]"
+            sh -c "[ $STATUS -eq 3 ] && [ ! -s '$WORK/live-$round.out' ] && [ \"\$(wc -l <'$WORK/live-$round.err')\" -eq 1 ] && grep -q 'another \"sealab-tether up\" holds' '$WORK/live-$round.err' && [ '$now' = '$net' ] && [ -e '$DIR/live.lock' ]"
     done
     touch "$WORK/second/go"
     until_true 300 ended "$container" || podman rm -f "tethertryup-live-$$" >/dev/null 2>&1

@@ -1753,7 +1753,7 @@ fn a_served_client_of_a_failed_start_gets_the_log_and_then_the_status() {
 fn a_served_client_of_a_network_that_fails_gets_its_words() {
     let test = Test::new("served-network");
     test.task("true");
-    let mut command = test.network("echo cannot make the island >&2; exit 3");
+    let mut command = test.network("echo cannot make the namespace >&2; exit 3");
     // As the unit does: the file of standard error holds the tether's words.
     let log = OpenOptions::new().append(true).open(test.path("stderr"));
     command.stderr(log.unwrap());
@@ -1766,7 +1766,7 @@ fn a_served_client_of_a_network_that_fails_gets_its_words() {
         .flat_map(|f| f.1.clone())
         .collect();
     let log = String::from_utf8_lossy(&log);
-    assert!(log.contains("cannot make the island"), "{log}");
+    assert!(log.contains("cannot make the namespace"), "{log}");
     assert!(log.contains("sealab: the network ended"), "{log}");
     assert_eq!(got.last().map(|f| f.0), Some(3), "{got:?}");
 }

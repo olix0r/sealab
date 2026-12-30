@@ -120,7 +120,7 @@ trap 'end 130' INT
 trap 'end 129' HUP
 trap 'end 131' QUIT
 
-# --- The island. The shell under `podman unshare` writes its number, and
+# --- The namespaces. The shell under `podman unshare` writes its number, and
 # becomes `sealab-tether up`. Standard input is /dev/null, so no process of sealab-tether
 # holds the caller's.
 (
@@ -135,7 +135,7 @@ trap 'end 131' QUIT
     # The words in single quotes are for the shell below.
     # shellcheck disable=SC2016
     exec podman unshare sh -c 'echo "$$" >"$1"; shift; exec "$@"' sh "$DIR/pid" \
-        "$TETHER" up --at "$DIR/island" "$@"
+        "$TETHER" up --at "$DIR/net" "$@"
 ) >"$DIR/out" </dev/null &
 UP=$!
 left=300
@@ -167,7 +167,7 @@ exec 3<&0
 # CAPS holds two options, split at the space.
 # shellcheck disable=SC2086
 podman run \
-    --network="ns:$DIR/island" \
+    --network="ns:$DIR/net" \
     --dns=10.255.255.1 \
     --dns-search=. \
     --hosts-file=none \
