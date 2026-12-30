@@ -163,6 +163,7 @@ impl Running {
     }
 
     /// The number of a process that runs.
+    #[cfg(test)]
     pub fn pid(&self, who: usize) -> u32 {
         self.children[who].as_ref().map_or(0, Child::id)
     }
@@ -495,7 +496,13 @@ impl From<String> for Stop {
 
 /// Starts the four processes of sealab-tether, and waits until each has confined
 /// itself. After an error, some of them may run: `end_processes` ends them.
-pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), Stop> {
+/// `task` is the task's namespace, which the gate joins to its own.
+pub fn start(
+    plan: &Plan,
+    running: &mut Running,
+    claims: &Claims,
+    task: &OwnedFd,
+) -> Result<(), Stop> {
     let text = std::fs::read_to_string("/etc/resolv.conf")
         .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
     let nameservers = resolver::nameservers(&text);
@@ -566,7 +573,7 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
             process(
                 "gate",
                 &[set.clone(), Families::of_host().text()],
-                &[&gate_end, &ready_writers[GATE]],
+                &[&gate_end, &ready_writers[GATE], task],
             )?,
         );
         Ok(())

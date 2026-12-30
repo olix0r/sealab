@@ -7,12 +7,12 @@
 #![forbid(unsafe_code)]
 
 use crate::claim;
-use crate::processes::{self, Event, Plan, Running, Stop, FAILED, GATE, USAGE, WHO};
+use crate::processes::{self, Event, Plan, Running, Stop, FAILED, USAGE, WHO};
 use crate::sys;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -183,16 +183,19 @@ fn clear(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Binds the network namespace of the process `gate` to `path`, at a new
+/// Binds the network namespace of the open file `net` to `path`, at a new
 /// file. `made` says that the file is this process's own.
-fn bind(gate: u32, path: &Path, made: &mut bool) -> io::Result<()> {
+fn bind(net: &OwnedFd, path: &Path, made: &mut bool) -> io::Result<()> {
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(path)?;
     *made = true;
-    sys::bind(Path::new(&format!("/proc/{gate}/ns/net")), path)
+    sys::bind(
+        Path::new(&format!("/proc/self/fd/{}", net.as_raw_fd())),
+        path,
+    )
 }
 
 /// The address of a notify socket: a path, or an abstract name after `@`.
@@ -309,9 +312,12 @@ fn supervise(up: &Up) -> Result<(), String> {
     // leaves no file.
     clear(&up.at)?;
     let mut made = false;
-    let started = processes::start(&up.plan, &mut running, &claims).and_then(|()| {
-        bind(running.pid(GATE), &up.at, &mut made)
-            .map_err(|e| format!("{}: {e}", up.at.display()))?;
+    // The task's namespace. This process is in none of the two: it holds the
+    // task's as a descriptor until the file at `PATH` holds it, and the
+    // tether's lives with the gate.
+    let task = sys::new_net().map_err(|e| format!("the task's network namespace: {e}"))?;
+    let started = processes::start(&up.plan, &mut running, &claims, &task).and_then(|()| {
+        bind(&task, &up.at, &mut made).map_err(|e| format!("{}: {e}", up.at.display()))?;
         announce(
             &running,
             std::env::var_os("NOTIFY_SOCKET"),
@@ -319,8 +325,9 @@ fn supervise(up: &Up) -> Result<(), String> {
         )?;
         Ok(())
     });
-    // The opener holds the claimed sockets now.
-    drop(claims);
+    // The opener holds the claimed sockets now, and the file at `PATH`
+    // holds the task's namespace.
+    drop((claims, task));
     let ended = match started {
         Ok(()) => hold(&mut running),
         Err(Stop::Signal) => Ok(()),

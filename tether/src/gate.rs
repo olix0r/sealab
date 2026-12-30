@@ -862,7 +862,8 @@ impl Gate {
     }
 }
 
-/// The process: `sealab-tether gate SET FAMILIES OPENER READY`.
+/// The process: `sealab-tether gate SET FAMILIES OPENER READY TASK`. `TASK`
+/// is the task's namespace, which the gate holds until the pair stands.
 pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let set = Set::parse(args.first().ok_or("the gate takes a set")?).map_err(|e| e.to_string())?;
     let families = args
@@ -873,17 +874,20 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
         let number = args
             .get(at)
             .and_then(|text| text.parse().ok())
-            .ok_or("the gate takes two descriptors")?;
+            .ok_or("the gate takes three descriptors")?;
         sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
     };
     let opener = Chan::from_fd(fd(2)?);
     let mut ready = std::fs::File::from(fd(3)?);
+    let task = fd(4)?;
     sys::die_with_parent().map_err(|e| e.to_string())?;
-    // The island: a new network namespace in podman's user namespace. The
-    // gate makes no user namespace of its own.
-    sys::unshare_net().map_err(|e| format!("the island's namespace: {e}"))?;
-    island::make(&set, families).map_err(|e| format!("the island: {e}"))?;
-    let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
+    // The tether's namespace: a new network namespace in podman's user
+    // namespace. The gate makes no user namespace of its own.
+    sys::unshare_net().map_err(|e| format!("the tether's namespace: {e}"))?;
+    island::make(&set, families, task.as_fd()).map_err(|e| format!("the namespaces: {e}"))?;
+    // The gate holds no descriptor of another namespace from here.
+    drop(task);
+    let listeners = island::listeners().map_err(|e| format!("the gate's sockets: {e}"))?;
     // The socket of the table's log. The gate's filter permits no socket of
     // netlink, so this one is made here, and its thread starts behind the walls.
     let log = Log::open().map_err(|e| format!("the log of the island's table: {e}"))?;
@@ -1243,12 +1247,11 @@ mod tests {
         let tcp = v4(6, [1, 1, 1, 1], 0, 0, &ports(22));
         let udp = v4(17, [9, 9, 9, 9], 0, 0, &ports(123));
         let ping = v4(1, [8, 8, 8, 8], 0, 0, &[8, 0, 0, 0, 0, 1, 0, 1]);
-        kernel.send(&message(libc::AF_INET, true, &tcp)).unwrap();
-        // The kernel's own packet, and bytes that are no message.
-        kernel.send(&message(libc::AF_INET, false, &ping)).unwrap();
+        kernel.send(&message(libc::AF_INET, &tcp)).unwrap();
+        // Bytes that are no message.
         kernel.send(&[7u8; 40]).unwrap();
-        kernel.send(&message(libc::AF_INET, true, &udp)).unwrap();
-        kernel.send(&message(libc::AF_INET, true, &ping)).unwrap();
+        kernel.send(&message(libc::AF_INET, &udp)).unwrap();
+        kernel.send(&message(libc::AF_INET, &ping)).unwrap();
         for (addr, packet) in [
             ("1.1.1.1", Packet::Tcp(22)),
             ("9.9.9.9", Packet::Udp(123)),

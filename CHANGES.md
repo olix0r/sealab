@@ -10,6 +10,19 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the task of a tether has a network namespace of its own
+
+### New
+
+A task with a tether has a network namespace of its own, which a veth pair joins to the namespace of the tether.
+The tether refuses a UDP datagram that no allowance names with an ICMP error, administratively prohibited.
+The send no longer fails with "operation not permitted": a connected socket reads the error at a later call, and an unconnected one does not read it.
+A `ping`, and a packet of each protocol but TCP and UDP, leaves the task and is dropped, and its send no longer fails.
+
+### Do
+
+Install `sealab-tether` with `sealab`, as at each update, and do nothing more.
+
 ## 2026-12-30: the gate builds sealab-tether and sealab-bridge of the commit under test
 
 ### New
