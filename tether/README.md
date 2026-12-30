@@ -205,6 +205,7 @@ In short: no second network, no network capabilities, its own namespaces except 
 - `rfcs/0001-a-default-deny-network.md`: the problem, the prior art, and what a solution must satisfy.
 - `rfcs/0002-the-island.md`: the mechanism.
 - `rfcs/0003-allowances.md`: the allowance language.
+- `rfcs/0004-a-namespace-for-the-task-alone.md`: a proposal, not built, to give the task a network namespace of its own.
 
 ## Authorship and license
 
