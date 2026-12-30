@@ -1,12 +1,12 @@
 # A release
 
-Two commands make and check the files and the images of a release for `linux/amd64`.
+Two commands build and check the release files and images for `linux/amd64`.
 
 ## The build image
 
-`images/release/Containerfile` holds the toolchains, and the modules and crates of the lock files.
-Its `ARG` lines give the versions and the sums of the toolchains.
-Its build is the one step of a release build that needs a network:
+`images/release/Containerfile` defines the build image, which contains the toolchains and the modules and crates from the lock files.
+Its `ARG` lines specify the toolchain versions and checksums.
+Building this image is the only step in a release build that needs network access:
 
 ```
 podman build -t localhost/sealab-release:dev -f images/release/Containerfile .
@@ -14,78 +14,81 @@ podman build -t localhost/sealab-release:dev -f images/release/Containerfile .
 
 ## Build
 
-`release/build OUT` takes a clean checkout of git, which can be read-only, and an `OUT` that is empty or not there.
+`release/build OUT` takes a clean Git checkout, which can be read-only, and an `OUT` directory that is empty or does not exist.
 
-podman does not make a missing directory for `-v`, so make `OUT` first, outside the checkout:
+Podman does not create a missing directory for `-v`, so create `OUT` outside the checkout first:
 
 ```
 OUT=$(mktemp -d)
 podman run --rm --network none -v "$PWD:/src:ro" -v "$OUT:/out" localhost/sealab-release:dev /src/release/build /out
 ```
 
-Each program is static: `sealab-tether` holds glibc, `sealab-bridge` and `sealab-svc-telemetry` hold musl, and the others are Go alone.
-glibc is under the LGPL 2.1, which gives a user the right to build the program with another glibc: this image and the source are enough for it.
-`release/build` works in the directory of temporary files, `TMPDIR`, which holds the caches of Go and Cargo for the run.
-VERSION is what `sealab version` prints: the tag of the commit, and with no tag a pseudo-version of Go.
-Two runs of one commit, in one build of the image, are meant to give the same `SHA256SUMS`.
+Each binary is statically linked: `sealab-tether` links glibc, `sealab-bridge` and `sealab-svc-telemetry` link musl, and the others use only Go.
+glibc is licensed under the LGPL 2.1, which gives users the right to rebuild `sealab-tether` with a different glibc.
+The build image and the source code are enough to do so.
+`release/build` works in the temporary directory `TMPDIR`, which stores the Go and Cargo caches for the run.
+VERSION is the value that `sealab version` prints: the commit tag, or a Go pseudo-version if the commit has no tag.
+Building a commit twice with the same build image is intended to produce the same `SHA256SUMS`.
 
-| File | Holds |
+| File | Contents |
 |---|---|
 | `sealab-VERSION-linux-amd64.tar.gz` | `bin/sealab`, `bin/sealab-tether`, `bin/sealab-bridge`, `share/sealab/VERSION/sealab.oci.tar`, `share/sealab/VERSION/telemetry.oci.tar`, and the licenses in `share/doc/sealab/` |
 | `sealab-svc-git-VERSION-linux-amd64.tar.gz` | `sealab-svc-git` and its licenses |
-| `sealab-VERSION.cdx.json` | the list of parts, in the format CycloneDX 1.6: each binary with its modules or crates, their versions and sums |
-| `images.txt` | the digest of each image's manifest, one line for each as `HEX  NAME` |
-| `install.sh` | the copy of `site/install.sh` |
-| `SHA256SUMS` | the sum of each file above |
+| `sealab-VERSION.cdx.json` | the list of parts in CycloneDX 1.6 format: each binary with its modules or crates, their versions, and their checksums |
+| `images.txt` | the manifest digest for each image, one per line as `HEX  NAME` |
+| `install.sh` | a copy of `site/install.sh` |
+| `SHA256SUMS` | the SHA-256 checksum of each file above |
 
-`OUT/images/` holds the images, which are no files of the release:
-`images/sealab.oci.tar`, `images/sealab-svc-telemetry.oci.tar`, `images/sealab-svc-anthropic.oci.tar`, `images/sealab-svc-openai.oci.tar`, `images/sealab-svc-antigravity.oci.tar`, `images/sealab-svc-items.oci.tar` and `images/sealab-bridge.oci.tar`.
-The main archive holds the bytes of the first two, so an install needs no registry.
-A release has each image on `ghcr.io`, as `ghcr.io/olix0r/NAME:VERSION`, with no tag `latest`.
+`OUT/images/` contains the images, which are not release files: `images/sealab.oci.tar`, `images/sealab-svc-telemetry.oci.tar`, `images/sealab-svc-anthropic.oci.tar`, `images/sealab-svc-openai.oci.tar`, `images/sealab-svc-antigravity.oci.tar`, `images/sealab-svc-items.oci.tar`, and `images/sealab-bridge.oci.tar`.
+The main archive includes exact copies of the first two images, so installing sealab does not require a registry.
+A release publishes each image to `ghcr.io` as `ghcr.io/olix0r/NAME:VERSION`, without a `latest` tag.
 
-An image is from scratch and holds its program, and `THIRD-PARTY`, the licenses of what is in the program; that of `sealab` also has the files of `images/sealab/Containerfile`.
-No image holds a file of certificate authorities, so a service that calls a provider needs the host's bundle in its container; the program `sealab-bridge` holds its own authorities.
-Each image has the labels `org.opencontainers.image.source`, `org.opencontainers.image.version` and `org.opencontainers.image.revision`.
-`podman load -i FILE` gives the name `localhost/NAME:VERSION`.
+Each image is built from scratch and contains its binary and `THIRD-PARTY` (the licenses for everything in the binary).
+The `sealab` image also includes the files from `images/sealab/Containerfile`.
+The images do not include a certificate authority (CA) bundle, so a service that calls a provider needs the host's bundle in its container.
+The `sealab-bridge` binary includes its own certificate authorities.
+Each image has the labels `org.opencontainers.image.source`, `org.opencontainers.image.version`, and `org.opencontainers.image.revision`.
+`podman load -i FILE` loads the image as `localhost/NAME:VERSION`.
 
-The git service needs git and the client of SSH, so a release has no image of it.
-`images/svc-git/Containerfile` builds one from a directory that holds the binary `sealab-svc-git`.
+The git service requires git and an SSH client, so a release does not include an image for it.
+`images/svc-git/Containerfile` builds an image from a directory containing the `sealab-svc-git` binary.
 
 ## Publish
 
-A tag `v*` that is pushed starts `.github/workflows/release.yml`.
-It builds, and compares the sum of `SHA256SUMS` with that in the tag's message.
-The message holds a line `SHA256SUMS: HEX`, where HEX is the SHA-256 of the file `SHA256SUMS` of a build of the tagged commit.
+Pushing a `v*` tag triggers `.github/workflows/release.yml`.
+The workflow builds the release and compares the checksum of `SHA256SUMS` with the checksum in the tag message.
+The tag message must contain a `SHA256SUMS: HEX` line, where HEX is the SHA-256 checksum of the `SHA256SUMS` file from building the tagged commit.
 The workflow fails without that line.
-It then pushes each image to `ghcr.io`, fails when the registry gives another digest than `images.txt`, attests the files, the images and the list of parts, and publishes the release last.
-Run a failed job again.
-A run by hand builds only.
+The workflow then pushes each image to `ghcr.io` and fails if the registry returns a digest that differs from `images.txt`.
+After that, it attests the files, the images, and the list of parts, and publishes the release last.
+Rerun a failed job.
+A manual run only builds the release.
 
-To make the tag, first commit the version (`docs/reference/building.md`, "A version").
-Then check out that commit, with no change, and build the image of "The build image".
-Make a tag before the build, because the build takes VERSION from it:
+To create the tag, first commit the version (`docs/reference/building.md`, "A version").
+Then check out that commit with no changes and build the image as described in "The build image".
+Create a tag before running the build, because the build reads VERSION from the tag:
 
 ```
 git tag v0.1.0
 ```
 
-Run the commands of "Build".
-In the same shell, put the sum in the tag's message, and push the tag:
+Run the commands in "Build".
+In the same shell, add the checksum to the tag message and push the tag:
 
 ```
 git tag -f -a v0.1.0 -m v0.1.0 -m "SHA256SUMS: $(sha256sum < "$OUT/SHA256SUMS" | cut -d' ' -f1)"
 git push REMOTE v0.1.0
 ```
 
-Here `v0.1.0` stands for the version, and `REMOTE` for the remote of the repository on GitHub.
+Here, `v0.1.0` stands for the version and `REMOTE` for the GitHub repository remote.
 
-A release relies on two settings of the repository:
+A release relies on two repository settings:
 
-- Immutable releases, which must be on before the tag.
-- Private vulnerability reporting, which `SECURITY.md` names.
+- Immutable releases, which must be enabled before tagging.
+- Private vulnerability reporting, which `SECURITY.md` references.
 
-GitHub starts each new package private.
-After the first release with a new image, the operator makes the package of that image public by hand, once.
+GitHub creates each new package as private.
+After the first release that includes a new image, the operator manually makes that image's package public once.
 
 ## Check a file and an image of a release
 
@@ -94,24 +97,25 @@ gh attestation verify FILE --repo olix0r/sealab
 gh attestation verify oci://ghcr.io/olix0r/NAME:VERSION --repo olix0r/sealab
 ```
 
-`FILE` is a file that `SHA256SUMS` lists, and `NAME` is that of an image.
-`SHA256SUMS` itself has no attestation.
+`FILE` is a file listed in `SHA256SUMS`, and `NAME` is an image name.
+`SHA256SUMS` itself does not have an attestation.
 
 ## Look for vulnerabilities
 
-Run `release/check OUT` in the same image with a network, in the checkout of the release.
-Its answer changes with the day, so it is no file of the release:
+Run `release/check OUT` in the build image with network access, from the release checkout.
+Its output changes from day to day, so it is not a release file:
 
 ```
 podman run --rm -v "$PWD:/src:ro" -v "$OUT:/out:ro" localhost/sealab-release:dev /src/release/check /out
 ```
 
-It runs `govulncheck` on each Go binary of the files and the images, and asks `api.osv.dev` for the advisories of RustSec on `bridge/Cargo.lock` and `tether/Cargo.lock`.
-It fails for a Go vulnerability that a binary calls, and for each vulnerability of a crate that a binary holds.
-It says whether SQLite in the telemetry service is the newest release, and does not fail for that.
+`release/check` runs `govulncheck` on each Go binary in the release files and images, and queries `api.osv.dev` for RustSec advisories on `bridge/Cargo.lock` and `tether/Cargo.lock`.
+It fails for a Go vulnerability that a binary calls, and for each vulnerability in a crate that a binary includes.
+It also reports whether SQLite in the telemetry service is the latest release, but does not fail on that check.
 
 ## The branch `stable`
 
-`stable` names the commit of the newest release that is no candidate, and a Nix profile of `github:olix0r/sealab/stable` follows it.
-Move it to the commit of the tag after the files of the release are public.
-A release candidate does not move it.
+The `stable` branch points to the commit of the latest release that is not a release candidate.
+A Nix profile using `github:olix0r/sealab/stable` follows `stable`.
+Move `stable` to the tagged commit after the release files are public.
+Do not move `stable` for a release candidate.
