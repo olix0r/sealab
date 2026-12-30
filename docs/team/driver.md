@@ -63,7 +63,9 @@ Where this file gives a name, a path or a number, this file holds.
    Main can have moved since, and a review from main itself would show main's newer work as taken away.
 
    A worker can take up to 60 minutes.
-   A wait ends at its bound while the task goes on: wait again.
+   Wait with one `sealab task wait LABEL --realm REALM` that runs in the background (`run_in_background`), and end your turn: you wake when it ends.
+   Do not wait by a timer, and do not poll: each wake that finds the task still running costs a call of your whole context.
+   A wait ends at its bound while the task goes on: wait again in the same way.
    The worker's report is its last message, and names a commit.
    Take the commit's whole id for COMMIT, whatever form the report gives: `jj log -r REV --no-graph -T commit_id`, run in the repository.
    If the task failed or the report names no commit, find out why from what the task printed, and start one more worker with what you learned, under a label of its own: `worker2`, then `worker3`.
