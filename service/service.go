@@ -672,14 +672,21 @@ func serveTyped(call func(context.Context, []byte) (any, error), timeout time.Du
 	fail := func(err error) { writeErrorBy(w, err, cmp.Or(timeout, answerTimeout)) }
 	var body []byte
 	var err error
+	began := time.Now()
 	bounded(timeout, rc.SetReadDeadline, func() {
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	})
 	if err != nil {
-		// Nothing reads the rest of the body. net/http tries to, on HTTP/1.1,
-		// before it writes the head of the answer, so a deadline that has
-		// passed stays on the read.
-		rc.SetReadDeadline(time.Unix(1, 0))
+		// Nothing here reads the rest of the body. On HTTP/1.1, net/http reads
+		// some of it, so that a caller that writes its whole body before it
+		// reads still gets the answer. That read has the bound of boundUnread,
+		// and never one after that of the body: after a body that stalls, the
+		// deadline has passed.
+		by := time.Now().Add(cmp.Or(timeout, answerTimeout) / 2)
+		if end := began.Add(timeout); timeout > 0 && end.Before(by) {
+			by = end
+		}
+		rc.SetReadDeadline(by)
 		fail(Errorf(InvalidArgument, "the body cannot be read"))
 		return
 	}

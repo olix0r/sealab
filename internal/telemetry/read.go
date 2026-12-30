@@ -179,7 +179,7 @@ func (s *Service) ReadServices() []service.Service {
 		if e.Name == "Follow" {
 			// The handler bounds its own reads and writes.
 			e.IOTimeout = 0
-			bound += fmt.Sprintf(". A call of Follow counts until it ends, and it ends when a write waits %v for its reader.", writeTimeout)
+			bound += fmt.Sprintf(". A call of Follow counts until it ends, and it ends when a write waits %v for its reader, or when its client takes no byte of its HTTP/2 connection for 30 seconds.", writeTimeout)
 		} else {
 			bound += ", and so does the write of the answer."
 		}

@@ -350,7 +350,13 @@ func (s *Service) take(sig signal) http.Handler {
 		// the call, which can wait for the next receiver. The flush is within
 		// that bound: HTTP/2 holds a small answer until the handler returns, and
 		// no deadline ends that write.
+		//
+		// leave gives the place of the call back, once it has one. The caller
+		// can send its next export as soon as it has the answer, so the place
+		// is free before the write.
+		leave := func() {}
 		answer := func(write func()) {
+			leave()
 			rc.SetWriteDeadline(time.Now().Add(s.bodyTimeout))
 			defer rc.SetWriteDeadline(time.Time{})
 			write()
@@ -367,10 +373,16 @@ func (s *Service) take(sig signal) http.Handler {
 		// refuse is fail for a call whose body nothing has read to its end. On
 		// HTTP/1.1, net/http reads the body before it writes the head of the
 		// answer, so that read has a bound that ends before the one of the
-		// write. It stays after the call, for net/http reads the body again as
-		// it closes it.
+		// write, and never after the one of the body, which bodyBy holds from
+		// the start of the read. It stays after the call, for net/http reads
+		// the body again as it closes it.
+		var bodyBy time.Time
 		refuse := func(err error) {
-			rc.SetReadDeadline(time.Now().Add(s.bodyTimeout / 2))
+			by := time.Now().Add(s.bodyTimeout / 2)
+			if !bodyBy.IsZero() && bodyBy.Before(by) {
+				by = bodyBy
+			}
+			rc.SetReadDeadline(by)
 			fail(err)
 		}
 		speaker := speakerTask
@@ -389,13 +401,15 @@ func (s *Service) take(sig signal) http.Handler {
 			refuse(service.Errorf(service.InvalidArgument, "the header %s is not %s", service.SpeakerHeader, service.SpeakerSystem))
 			return
 		}
-		leave, err := s.intake.enter(scope.String(), speaker == speakerSystem)
+		free, err := s.intake.enter(scope.String(), speaker == speakerSystem)
 		if err != nil {
 			refuse(err)
 			return
 		}
+		leave = sync.OnceFunc(free)
 		defer leave()
-		rc.SetReadDeadline(time.Now().Add(s.bodyTimeout))
+		bodyBy = time.Now().Add(s.bodyTimeout)
+		rc.SetReadDeadline(bodyBy)
 		body, asProtobuf, err := readExport(r)
 		rec.up = int64(len(body))
 		if err != nil {

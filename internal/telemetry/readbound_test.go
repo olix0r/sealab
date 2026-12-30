@@ -417,3 +417,13 @@ func TestAFollowOnAConnectionThatNobodyReadsGivesItsPlaceBack(t *testing.T) {
 	}}
 	freed(t, other, "the calls of a connection that nobody reads")
 }
+
+// The description of Follow states each bound that ends a call of it.
+func TestTheDescriptionOfFollowStatesItsBounds(t *testing.T) {
+	const want = "A call of Follow counts until it ends, and it ends when a write waits 1m0s for its reader, or when its client takes no byte of its HTTP/2 connection for 30 seconds."
+	for _, e := range newFixture(t, nil).s.ReadServices()[0].Endpoints {
+		if e.Name == "Follow" && !strings.HasSuffix(e.Description, want) {
+			t.Errorf("the description of Follow does not end with %q", want)
+		}
+	}
+}

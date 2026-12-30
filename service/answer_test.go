@@ -3,6 +3,7 @@ package service_test
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -128,5 +129,62 @@ func TestACallWhoseBodyStallsOverHTTP1IsAnswered(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// bodyAboveTheBound writes, on a connection of HTTP/1.1 to an endpoint with the
+// IOTimeout, a call whose body is above 1 MiB: first bytes at once, and the rest
+// of the sent ones after the pause. It returns the connection, and the count of
+// the calls that gave their place back.
+func bodyAboveTheBound(t *testing.T, timeout, pause time.Duration, first, sent, length int) (net.Conn, *atomic.Int32) {
+	t.Helper()
+	released := new(atomic.Int32)
+	admit := func(context.Context) (func(), error) { return func() { released.Add(1) }, nil }
+	call := service.Typed(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })
+	socket, _ := serveConnect(t, service.Handler(service.Service{Name: "messages", Description: "d", Endpoints: []service.Endpoint{
+		{Name: "Reads", Description: "d", Call: call, Admit: admit, IOTimeout: timeout},
+	}}))
+	conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/a", Name: "messages"})
+	t.Cleanup(func() { conn.Close() })
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	body := strings.Repeat(" ", sent)
+	if _, err := fmt.Fprintf(conn, "POST /Reads HTTP/1.1\r\nHost: sealab\r\nContent-Length: %d\r\n\r\n%s", length, body[:first]); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(pause)
+	if _, err := io.WriteString(conn, body[first:]); err != nil {
+		t.Fatalf("the body cannot be written: %v", err)
+	}
+	return conn, released
+}
+
+// A caller that writes its whole body before it reads, as sealab.py does, gets
+// the answer of a body that is a little above the bound.
+func TestAWholeBodyAboveTheBoundIsAnsweredOverHTTP1(t *testing.T) {
+	const size = 1<<20 + 240<<10
+	conn, _ := bodyAboveTheBound(t, 0, 0, size, size, size)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("the answer is %d, want 400", resp.StatusCode)
+	}
+}
+
+// A body that goes above the bound late in IOTimeout, and then stalls, keeps its
+// place no longer than IOTimeout. A server in a realm sends a span of the call,
+// and net/http then reads on before the head of the answer, in the call.
+func TestABodyAboveTheBoundThatStallsHasNoSecondBound(t *testing.T) {
+	const timeout = 2 * time.Second
+	newRealm(t, true)
+	began := time.Now()
+	_, released := bodyAboveTheBound(t, timeout, timeout*9/10, 1<<10, 1<<20+1, 1<<20+100<<10)
+	for released.Load() == 0 {
+		if time.Since(began) > timeout*5/4 {
+			t.Fatalf("the call keeps its place after %v", timeout*5/4)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

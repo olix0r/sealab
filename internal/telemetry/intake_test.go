@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,5 +188,68 @@ func TestARefusalOfTheIntakeReachesACallerWhoseBodyStallsOverHTTP1(t *testing.T)
 				t.Errorf("the refusal is %d, want %d", got, c.status)
 			}
 		})
+	}
+}
+
+// A sender that has one export under way at a time is never above the bound of
+// its path: the place of an export is free when its answer comes.
+func TestASenderWithOneExportAtATimeIsNeverRefused(t *testing.T) {
+	f := newFixture(t, nil)
+	client := serveIntake(t, f)
+	c := client("/ab/t1", false)
+	// The first call makes the connection, which the others share.
+	post(t, c)
+	var refused atomic.Int32
+	var senders sync.WaitGroup
+	for range maxPathExports {
+		senders.Add(1)
+		go func() {
+			defer senders.Done()
+			for range 200 {
+				// The answer is closed unread, as service.spanSender does.
+				resp, err := c.Post("http://sealab/Traces", "application/json", strings.NewReader(`{"resourceSpans":[]}`))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					refused.Add(1)
+				}
+			}
+		}()
+	}
+	senders.Wait()
+	if n := refused.Load(); n != 0 {
+		t.Errorf("%d exports are refused", n)
+	}
+}
+
+// Over HTTP/1.1, an export whose body stalls is answered and gives its place
+// back when the bound of the body ends, and not at the end of a second bound.
+func TestAnExportWhoseBodyStallsOverHTTP1HasOneBoundOfTime(t *testing.T) {
+	f := newFixture(t, nil)
+	f.s.bodyTimeout = 2 * time.Second
+	socket, _ := sockets(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.ServeAt(ctx, socket, svcName, service.NewServer(service.Handler(f.s.Services()...)))
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	conn := servicetest.Delivered(t, socket, servicetest.Delivery{Caller: "/ab/t1", Name: svcName})
+	defer conn.Close()
+	began := time.Now()
+	if _, err := io.WriteString(conn, "POST /Traces HTTP/1.1\r\nHost: sealab\r\nContent-Type: application/json\r\nContent-Length: 2000\r\n\r\n{"); err != nil {
+		t.Fatal(err)
+	}
+	if got := answered(t, conn); got != http.StatusBadRequest {
+		t.Errorf("an export whose body stalls gets %d, want 400", got)
+	}
+	f.s.intake.mu.Lock()
+	held := f.s.intake.all
+	f.s.intake.mu.Unlock()
+	if took, most := time.Since(began), f.s.bodyTimeout*5/4; took > most || held != 0 {
+		t.Errorf("after %v the service holds %d exports, want 0 within %v", took, held, most)
 	}
 }
