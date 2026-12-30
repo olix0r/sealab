@@ -62,8 +62,9 @@ func NewServer(h http.Handler) *http.Server {
 }
 
 // ServeUnix serves srv on a unix socket at path until ctx ends, then shuts
-// srv down. A stale socket file at path is replaced. Any other file at path is
-// an error, and ServeUnix leaves it alone. The socket has mode 0600.
+// srv down. A stale socket file at path is replaced. A socket that a program
+// serves and any other file at path are errors, and ServeUnix leaves them
+// alone: see Unserved. The socket has mode 0600.
 func ServeUnix(ctx context.Context, path string, srv *http.Server) error {
 	return ServeUnixWith(ctx, path, srv, nil)
 }
@@ -77,11 +78,39 @@ func ServeUnix(ctx context.Context, path string, srv *http.Server) error {
 // Stopping of each request, and then waits for the calls in progress for at
 // most shutdownGrace. It sets srv.BaseContext.
 func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func(net.Listener) net.Listener) error {
+	if err := Unserved(path); err != nil {
+		return err
+	}
 	ln, err := listenUnix("unix", path, 0o600)
 	if err != nil {
 		return err
 	}
 	return serveOn(ctx, ln, true, srv, wrap)
+}
+
+// servedWait bounds the connect of Unserved.
+const servedWait = 5 * time.Second
+
+// Unserved returns an error when a program serves the unix socket at path, and
+// nil for a path with no file, with a stale socket or with a file that is no
+// socket. A program that owns a socket for a whole host, as the Linker and
+// the Runner do, calls it before it changes anything, and ServeUnix calls it
+// before it replaces the socket: a second such program would take the socket
+// of the first, which then runs on with no caller.
+//
+// A socket that takes no connection within servedWait counts as served: its
+// program is there, and only its queue is full.
+//
+// Two programs that start at one moment can both find the socket stale. A
+// unit of systemd starts one at a time, so only starts by hand can meet so.
+func Unserved(path string) error {
+	c, err := net.DialTimeout("unix", path, servedWait)
+	if err == nil {
+		c.Close()
+	} else if !errors.Is(err, os.ErrDeadlineExceeded) {
+		return nil
+	}
+	return fmt.Errorf("another program serves the socket %s, and this one does not take it: stop that program first", path)
 }
 
 // ServeDir is the directory in a task where a server binds one socket

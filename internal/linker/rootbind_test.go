@@ -387,15 +387,26 @@ func TestANameOfTheRootIsUnavailableBeforeTheRestoreIsWhole(t *testing.T) {
 }
 
 // A record of the root that does not read binds no name and holds no word, and
-// stays as it is: a Bind of the root does not write over it. A realm that takes
-// no word of the root restores, and one that takes a word is held.
+// stays as it is: a Bind of the root that leaves it as bad does not write over
+// it. One that parses refuses the Bind as the root with no name refuses it,
+// because the realm of the source is held. A realm that takes no word of the
+// root restores, and one that takes a word is held.
 func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
-	for name, data := range map[string]string{
-		"no JSON":    `{`,
-		"no target":  `{"id":"root-realm","own":{"bot":"inbox"}}`,
-		"no server":  `{"id":"root-realm","own":{"bot":""}}`,
-		"another id": `{"id":"abcdefgh","own":{"bot":"svc/inbox"}}`,
+	type refusal struct {
+		status int
+		code   string
+	}
+	internal, noRealm := refusal{http.StatusInternalServerError, "internal"}, refusal{http.StatusNotFound, "not_found"}
+	for name, c := range map[string]struct {
+		data string
+		want refusal
+	}{
+		"no JSON":    {`{`, internal},
+		"no target":  {`{"id":"root-realm","own":{"bot":"inbox"}}`, noRealm},
+		"no server":  {`{"id":"root-realm","own":{"bot":""}}`, noRealm},
+		"another id": {`{"id":"abcdefgh","own":{"bot":"svc/inbox"}}`, internal},
 	} {
+		data := c.data
 		t.Run(name, func(t *testing.T) {
 			f := newRootFixture(t)
 			callOK(t, rootCaller(f.l), realmSvc+"/New", `{"name":"bare"}`)
@@ -411,7 +422,7 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 			showOf(t, root, "bare")
 			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"svc"}`), http.StatusNotFound, "not_found")
 			wantCodeOf(t, mustCall(t, root, "POST", "/bot/Call", `{}`), http.StatusNotFound, "not_found")
-			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/new":"./svc/inbox"}}`), http.StatusInternalServerError, "internal")
+			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"/new":"./svc/inbox"}}`), c.want.status, c.want.code)
 			if got, err := os.ReadFile(path); err != nil || string(got) != data {
 				t.Errorf("the record is %s, %v", got, err)
 			}

@@ -424,7 +424,8 @@ func TestARecordWhoseTethersGiveNothingIsHeld(t *testing.T) {
 	wantTethers(t, rootCaller(l), "kept", "/a=out a|/a=/a")
 }
 
-// A record of the root with a bad tether is held, as with a bad word.
+// A record of the root with a bad tether is held, as with a bad word, and a
+// Bind that gives the tether a text that passes repairs it.
 func TestARecordOfTheRootWithABadTetherIsHeld(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTetherLinker(t, fr, nil, map[string]string{"/a": "out a"})
@@ -434,7 +435,9 @@ func TestARecordOfTheRootWithABadTetherIsHeld(t *testing.T) {
 	putRecord(t, l, rootRecordID, map[string]any{"tethers": map[string]string{"/a": "bad"}})
 	l = relink(t, fr, l, nil)
 	wantTethers(t, rootCaller(l), "")
-	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"tethers":{"/a":"out a"}}`), http.StatusInternalServerError, service.Internal)
+	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"tethers":{"/b":"out b"}}`), http.StatusBadRequest, service.InvalidArgument)
+	callOK(t, rootCaller(l), realmSvc+"/Bind", `{"tethers":{"/a":"out a"}}`)
+	wantTethers(t, rootCaller(l), "", "/a=out a")
 }
 
 // A realm whose removal has not landed follows no change, so a Bind above it can

@@ -10,6 +10,23 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-30: the Linker and the Runner keep their socket, their state and their power to stop
+
+### New
+
+A second Linker or Runner refuses to start while the first serves its socket, before it changes anything, and says that another program serves the socket; a socket that no program serves is replaced as before.
+Fixed: while an entry that fails a check holds the record of the root, `sealab realm bind` and `sealab realm unbind` of the root take a change that takes that entry away or replaces it, and the root then holds its names, words and tethers again; before, each change of the root answered `internal`.
+A change that leaves the entry is refused, and a record of the root that does not parse takes no change, as before.
+
+### Do
+
+Update with `sealab host install`, or the switch of the module of Nix.
+After the repair of a held record of the root, restart the Linker: a realm that takes a word or a tether of the root restores only at a start.
+
+### Going back
+
+Install the version before this one.
+
 ## 2026-12-30: the Linker owns the realm `sys`, telemetry is a unit of the system, and a unit of the host serves no name
 
 ### New

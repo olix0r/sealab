@@ -374,8 +374,10 @@ No answer, description, span or log line holds the Linker's own form of the path
 The root holds inward binds too, beside its two binds to the realm `sys`, which no record holds ("The realm `sys`").
 Its record is the file `root-realm.json` in the Linker's state directory, and holds these binds, the words of the root and its tethers ("The words of the root", "A realm's tethers").
 A start reads it before it serves a task, so a path of the root answers `unavailable`, and never `not_found`, until the restore reaches its server.
-A record of the root that does not parse, or that holds a path, a target, a word, a source or a tether that a restore refuses, or an empty target, is held: the root binds no path and holds no word and no tether, the record stays, and a `Bind` of the root answers `internal`.
+A record of the root that does not parse, or that holds a path, a target, a word, a source or a tether that a restore refuses, or an empty target, is held: the root binds no path and holds no word and no tether, and the record stays.
 A realm that takes a word or a tether of the root is then held too, with its record.
+A `Bind` of the root, with `unbind` or without, starts from a held record that parses: one after which the record passes each check is written, and the root binds and holds what the record says; any other is refused, and the record stays.
+A `Bind` of the root over a record that does not parse answers `internal`.
 
 - The root lends each path that it binds in the same way, and the record of the realm that takes it holds the root's path alone.
 - The Linker resolves a path of the root at each ask.

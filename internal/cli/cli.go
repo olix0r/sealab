@@ -121,6 +121,11 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// Before the Runner asks the host for anything, and before its watch
+	// sweeps the output directory of the Runner that serves.
+	if err := service.Unserved(socket); err != nil {
+		return fmt.Errorf("the Runner does not start: %w", err)
+	}
 	m, err := newUserManager(cgroup)
 	if err != nil {
 		return fmt.Errorf("cannot connect to the user manager: %w", err)
@@ -243,6 +248,12 @@ func runLinker(args []string, stdout, stderr io.Writer, getenv Getenv) error {
 	}
 	if f.check {
 		return runCheck(f, stdout, stderr, getenv)
+	}
+	// Before the Linker reads a record: its start writes records, makes and
+	// removes realms, and stops tasks, which are those of the Linker that
+	// serves.
+	if err := service.Unserved(f.socket); err != nil {
+		return fmt.Errorf("the Linker does not start: %w", err)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	ctx, stop := signalContext()

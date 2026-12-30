@@ -265,9 +265,8 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	if x != nil {
 		id, rec, set, source = x.id, x.rec, x.held, heldOf(x.parent)
 		served, starting = l.servedIn(x), l.servedWith(x, true)
-	} else if l.rootHeld {
-		l.log.Error("a Bind of the root cannot be recorded: the record of the root is held")
-		return errNotRecorded
+	} else if rec, err = l.heldRoot(rec); err != nil {
+		return err
 	}
 	own, err := l.planOwn(x, rec, in, starting)
 	if err != nil {
@@ -290,7 +289,11 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 			return err
 		}
 	}
-	if maps.Equal(own, old.Own) && equalWords(old, rec) {
+	if x == nil && l.rootHeld {
+		if err := stillHeld(rec); err != nil {
+			return err
+		}
+	} else if maps.Equal(own, old.Own) && equalWords(old, rec) {
 		return nil
 	}
 	if !maps.Equal(own, old.Own) {
@@ -337,6 +340,32 @@ func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error
 	return nil
 }
 
+// heldRoot returns the record that a change of the root starts from: rec, the
+// record of the root, or the record that holds the root when it parsed. The
+// change then starts from what the operator wrote, and the root has its
+// record again when the change leaves out each entry that fails a check: see
+// stillHeld. A record that does not parse has no entry to take away, so each
+// change is refused, and the operator removes the file. The caller holds l.mu.
+func (l *Linker) heldRoot(rec record) (record, error) {
+	switch {
+	case !l.rootHeld:
+		return rec, nil
+	case l.rootBad == nil:
+		l.log.Error("a change of the root cannot be recorded: the record of the root is held, and it does not parse")
+		return rec, errNotRecorded
+	}
+	return *l.rootBad, nil
+}
+
+// stillHeld refuses a change of a held root after which its record rec fails
+// a check of checkRoot still.
+func stillHeld(rec record) error {
+	if _, _, err := checkRoot(rec); err != nil {
+		return service.Errorf(service.InvalidArgument, "the record of the root is held, and this change does not repair it: %v; take that entry away with this call or with unbind", err)
+	}
+	return nil
+}
+
 // commitOwn writes rec, the record of the caller's own realm x, or of the root
 // for a nil x, and puts in place the binds bound, and below, the new held set
 // of each realm that a change of the root's words or tethers reaches. Of a
@@ -356,6 +385,7 @@ func (l *Linker) commitOwn(x *child, rec record, bound map[string]paths.Bind, be
 		x.rec.Own = rec.Own
 	} else {
 		l.rootRec, w = rec, heldWords{rec.Images, rec.Networks, rec.Devices, rec.Tethers}
+		l.rootHeld, l.rootBad = false, nil
 	}
 	set.store(bound, w, h.volumes...)
 	for c, h := range below {
@@ -370,8 +400,9 @@ func (l *Linker) commitOwn(x *child, rec record, bound map[string]paths.Bind, be
 // daemons and tasks serve or are starting to serve. The root has none.
 //
 // With exact, a name that the call gives as x holds it stays, whether or not its
-// target is there now, and an inward name with the empty target stays:
-// it stands for a daemon of x, and no Bind gave it. A name that a realm
+// target is there now, and an inward name of a realm with the empty target stays:
+// it stands for a daemon of x, and no Bind gave it. The root has no daemon, and
+// only a record that holds it has such a name, which goes. A name that a realm
 // directly below holds does not go, as it would lead nowhere. A name of the
 // root goes all the same: an operator can give it again. The caller holds l.mu.
 func (l *Linker) planOwn(x *child, rec record, in bindInput, others []string) (map[string]string, error) {
@@ -379,7 +410,7 @@ func (l *Linker) planOwn(x *child, rec record, in bindInput, others []string) (m
 	for _, name := range boundNames(rec.Own).names() {
 		_, given := in.Bind[name]
 		switch to := rec.Own[name]; {
-		case !in.Exact || to == "":
+		case !in.Exact || to == "" && x != nil:
 			own[name] = to
 		case !given && x != nil && l.heldBelow(x, name):
 			return nil, l.errHeldBelow(x, name)
@@ -486,7 +517,9 @@ func (l *Linker) offers(x *child, target string, starting bool) bool {
 // not go, and nor does the last tether of a bind of a realm below. The caller
 // holds l.mu.
 func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
-	old := l.root.held.load().heldWords
+	// Not the held set: a root whose record is held holds no word, and the
+	// change starts from the record.
+	old := heldWords{rec.Images, rec.Networks, rec.Devices, rec.Tethers}
 	next := heldWords{in.Images, in.Networks, in.Devices, in.Tethers}
 	if !in.Exact {
 		next = heldWords{merged(old.images, in.Images), merged(old.networks, in.Networks), merged(old.devices, in.Devices), merged(old.tethers, in.Tethers)}

@@ -290,8 +290,11 @@ type Linker struct {
 	// call reads them with no lock.
 	rootRec record
 	// rootHeld says that the record of the root did not restore: it stays, and
-	// no Bind writes over it. restoreRoot alone sets it.
+	// only a Bind that repairs it writes over it. restoreRoot alone sets it, and
+	// commitOwn clears it. rootBad is then the record, when it parsed and
+	// failed a check of checkRoot: see heldRoot. Both are guarded by mu.
 	rootHeld bool
+	rootBad  *record
 	// heldRealms are the records of the realms that are held, by a restore or
 	// a later check. No child stands for such a realm, and the realm above, or
 	// the root, keeps what it takes: see checkHeldRealmsLocked. It is guarded

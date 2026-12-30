@@ -395,9 +395,12 @@ A daemon persists with its realm, and a task does not.
   A held realm whose slice is gone, as after a reboot, leaves each volume that it owns, `sealab-rvol-ID-NAME` with each `.` of NAME written as `-`, which the operator removes with `podman volume rm`.
 - **The record of a task with tethers** holds in `tethers` each path that the task started with, with its text, and `Show` of `/sys/task` gives it.
 - **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds"), its words of images, networks and devices, and its tethers (see `docs/reference/realms.md`, "The words of the root" and "A realm's tethers").
-  One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no tether, and a `realm bind` of the root answers `internal`.
+  One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no tether.
   Each realm that takes a word or a tether of the root is held then, with what is below it, and every other realm restores.
-  To retire it, the operator stops the Linker, removes the file or writes it right, and starts the Linker.
+  A `realm bind` or a `realm unbind` of the root starts from a held record that parses, and repairs it when it takes away or replaces each entry that fails a check: `realm unbind --network WORD`, or `realm bind --exact` with what the root is to hold.
+  The root then holds its names, its words and its tethers again, with no restart.
+  A change that leaves such an entry is refused, and the record stays.
+  A record that does not parse takes no change, and a `realm bind` of the root answers `internal`: the operator stops the Linker, removes the file or writes it right, and starts the Linker.
   A realm that takes a word or a tether of the root restores only from a start at which the root holds it.
 - **An error of I/O at a start,** as of a record that cannot be read or of a realm directory that cannot be made again, fails the start and removes nothing, and systemd starts the Linker again.
 - **A sync of the state directory that fails** after the write of a record fails no call: the Linker logs "a record is written and the state directory did not sync; a crash of the host can bring back the record before it", with the realm's id, and goes on, and the removal of a record logs "a realm record cannot be removed".
