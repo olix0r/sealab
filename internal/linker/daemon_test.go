@@ -1361,6 +1361,20 @@ func TestAStopOfADaemonThatCannotBeRecordedStopsItsTask(t *testing.T) {
 	}
 }
 
+// A StopDaemon that cannot write, and whose stop has not landed, says so: the
+// task runs still.
+func TestAStopOfADaemonThatCannotBeRecordedAndHasNotLandedSaysSo(t *testing.T) {
+	store := &refusing{ops: []string{"write"}}
+	d := newDaemonTest(t, store.config)
+	d.make("live", "")
+	d.starts(1)
+	store.on.Store(true)
+	setNotDone(d.fr, true)
+	a := mustCall(t, d.root, "POST", taskSvc+"/StopDaemon", `{"daemon":"live","realm":"a"}`)
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "daemon live is being stopped, and the stop has not landed", "cannot record")
+}
+
 // A StopDaemon after one whose record could not be written writes the stop,
 // also when the task ended meanwhile: the record on the disk holds it, and the
 // next Linker starts no task. While the record cannot be written, each

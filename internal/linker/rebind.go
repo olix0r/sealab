@@ -361,9 +361,15 @@ func (l *Linker) heldRoot(rec record) (record, error) {
 // a check of checkRoot still.
 func stillHeld(rec record) error {
 	if _, _, err := checkRoot(rec); err != nil {
-		return service.Errorf(service.InvalidArgument, "the record of the root is held, and this change does not repair it: %v; take that entry away with this call or with unbind", err)
+		return errStillHeld(err)
 	}
 	return nil
+}
+
+// errStillHeld refuses a change of a held root that leaves an entry that fails
+// a check: err is that of the check.
+func errStillHeld(err error) error {
+	return service.Errorf(service.InvalidArgument, "the record of the root is held, and this change does not repair it: %v; take that entry away with unbind, or, when a realm takes that word or tether, give it a source that passes the checks with bind", err)
 }
 
 // commitOwn writes rec, the record of the caller's own realm x, or of the root
@@ -525,6 +531,9 @@ func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
 		next = heldWords{merged(old.images, in.Images), merged(old.networks, in.Networks), merged(old.devices, in.Devices), merged(old.tethers, in.Tethers)}
 	}
 	if err := next.checkOffer(); err != nil {
+		if l.rootHeld {
+			return nil, errStillHeld(err)
+		}
 		return nil, err
 	}
 	rec.Images, rec.Networks, rec.Devices, rec.Tethers = next.images, next.networks, next.devices, next.tethers

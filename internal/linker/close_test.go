@@ -786,6 +786,26 @@ func TestAStopThatCannotBeRecordedStopsInTheRunner(t *testing.T) {
 	}
 }
 
+// A Stop of a task and a Remove of a realm that cannot write, and whose stop
+// has not landed, say so: the tasks run still.
+func TestAStopThatCannotBeRecordedAndHasNotLandedSaysSo(t *testing.T) {
+	fr := newFakeRunner()
+	store := &refusing{ops: []string{"write", "remove"}}
+	l, _ := newTestLinker(t, fr, store.config)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"n"}`)
+	tk := spawnIn(t, root, `{"realm":"n","image":"img"}`)
+	store.on.Store(true)
+	setNotDone(fr, true)
+
+	a := mustCall(t, root, "POST", taskSvc+"/Stop", `{"task":"`+tk+`"}`)
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "task "+tk+" is being stopped, and the stop has not landed", "cannot record")
+	a = removeOf(t, root, "n")
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "each task of realm n is being stopped, and the stop has not landed", "cannot record")
+}
+
 // A task that the Runner no longer holds ends, lost, and is stopped in the
 // Runner, also when the record of its end cannot be written.
 func TestALostTaskWhoseEndCannotBeRecordedEnds(t *testing.T) {

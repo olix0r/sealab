@@ -575,8 +575,8 @@ func TestAChangeThatRemovesTheBadEntryRepairsAHeldRoot(t *testing.T) {
 		putRecord(t, l, rootRecordID, c.bad)
 		l = relink(t, fr, l, nil)
 		a := mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"images":{"more":"localhost/more"}}`)
-		if a.status == http.StatusOK || !strings.Contains(messageOf(a), c.says) {
-			t.Errorf("%s: a Bind that keeps the entry answers %d %q, want a refusal with %q", name, a.status, messageOf(a), c.says)
+		if m := messageOf(a); a.status != http.StatusBadRequest || !strings.Contains(m, c.says) || !strings.Contains(m, "the record of the root is held") || !strings.Contains(m, "take that entry away with unbind, or, when a realm takes that word or tether, give it a source that passes the checks with bind") {
+			t.Errorf("%s: a Bind that keeps the entry answers %d %q, want a refusal of a held record with %q", name, a.status, m, c.says)
 		}
 		if a := mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", c.repair); a.status != http.StatusOK {
 			t.Errorf("%s: the repair answers %d %q", name, a.status, messageOf(a))
@@ -591,6 +591,28 @@ func TestAChangeThatRemovesTheBadEntryRepairsAHeldRoot(t *testing.T) {
 		}
 		l = relink(t, fr, l, nil)
 		callOK(t, rootCaller(l), realmSvc+"/Show", `{"realm":"takes"}`)
+	}
+}
+
+// An unbind that leaves the bad entry of a held root is refused, and the record
+// stays.
+func TestAnUnbindThatKeepsTheBadEntryOfAHeldRootIsRefused(t *testing.T) {
+	l, fr, _ := oldLinker(t)
+	giveRoot(t, rootCaller(l), `"images":{"img":"localhost/img","two":"localhost/two"}`)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	putRecord(t, l, rootRecordID, map[string]any{"networks": map[string]string{"n": "host"}})
+	l = relink(t, fr, l, nil)
+	before := readRecordMap(t, l, rootRecordID)
+	a := mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"unbind":{"images":["two"]}}`)
+	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+	wantSays(t, messageOf(a), "the record of the root is held", `"host" is not`)
+	if rec := readRecordMap(t, l, rootRecordID); !jsonEqual(rec, before) {
+		t.Errorf("the record of the root went from %v to %v", before, rec)
+	}
+	if shown := callOK(t, rootCaller(l), realmSvc+"/Show", `{}`); shown["networks"] != nil {
+		t.Errorf("Show of the root gives %v", shown)
 	}
 }
 

@@ -860,7 +860,7 @@ A change does not end a connection that the Linker handed to a server: the clien
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
   On the host it gives the root the words and the tethers of the call alone too, so a call that gives only `bind` and `exact` takes each word and each tether away, and is refused while a realm holds a word or a bind of tethers would give nothing.
   A name that the call gives as the realm holds it stays, whether or not a daemon or a task serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
-  An inward name with the empty target stays.
+  An inward name of a realm with the empty target stays; one in a held record of the root goes.
   In a realm, a call that would take away a name that a realm directly below holds, or the last bind below a path that such a realm holds, answers `invalid_argument`, and nothing changes.
   A call that moves a bind or takes one away gets the same answer when a path that a realm at any depth below holds then leads to no server and no set, where it led to one before.
   A name of the root moves or goes also when a realm holds it: that realm keeps the name, which then answers `unavailable` until the root binds it again.
@@ -912,7 +912,7 @@ A removal does not end a connection that the Linker handed to a server: the clie
 - A name that a daemon or a task of the realm serves is no bind, and gets `invalid_argument`.
 - With `realm`, an inward name goes only when it serves nothing: its path leads to no name that its last realm serves and to no realm, or for the empty target no daemon or task of the realm serves it.
 - With no `realm`, the call follows the rules of a `Bind` with `exact`.
-  An inward name with the empty target stays, and its key gets `invalid_argument`.
+  An inward name of a realm with the empty target stays, and its key gets `invalid_argument`; one in a held record of the root goes.
   In a realm it takes only inward names of the realm, and on the host also the words, the tethers and the inward names of the root.
   It gives no right that a `Bind` with `exact` does not give.
 - A realm directly below that would lose what it holds refuses the call with `invalid_argument`, but a name of the root goes also while a realm holds it.

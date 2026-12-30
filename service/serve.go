@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -98,8 +99,10 @@ const servedWait = 5 * time.Second
 // before it replaces the socket: a second such program would take the socket
 // of the first, which then runs on with no caller.
 //
-// A socket that takes no connection within servedWait counts as served: its
-// program is there, and only its queue is full.
+// Only a connect that says that nobody listens finds no program: it is refused,
+// or there is no file. Each other error counts as served. A full queue answers
+// EAGAIN, and a socket of another type, such as that of a served name, answers
+// EPROTOTYPE.
 //
 // Two programs that start at one moment can both find the socket stale. A
 // unit of systemd starts one at a time, so only starts by hand can meet so.
@@ -107,7 +110,7 @@ func Unserved(path string) error {
 	c, err := net.DialTimeout("unix", path, servedWait)
 	if err == nil {
 		c.Close()
-	} else if !errors.Is(err, os.ErrDeadlineExceeded) {
+	} else if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return fmt.Errorf("another program serves the socket %s, and this one does not take it: stop that program first", path)
