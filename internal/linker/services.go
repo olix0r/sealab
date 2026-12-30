@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -1377,6 +1378,14 @@ func (l *Linker) removeRealm(ctx context.Context, caller *child, ref string) (re
 	// a refusal: a removal that a restart forgets would let the next Linker
 	// serve the realm's tasks again.
 	job, err := l.beginClose(x, "removed by "+caller.name(), true)
+	if errors.Is(err, errNotRecorded) {
+		// The realm stays, with its records and the volumes that it owns.
+		done, err := l.stopUnrecorded(ctx, scopeOf(caller, x), x.id)
+		if err != nil {
+			return removeOutput{}, err
+		}
+		return removeOutput{}, unrecorded(done, "each task of realm "+ref, "the realm is not removed: remove it when the Linker can write")
+	}
 	if err != nil {
 		return removeOutput{}, err
 	}
@@ -1918,14 +1927,25 @@ func (l *Linker) stopTask(ctx context.Context, caller *child, ref, realm string)
 	}
 	// The call is the client's, so it carries a scope of the client's.
 	done, err := l.stopChild(ctx, c, scopeOf(caller, c), "stopped by "+caller.name())
+	if errors.Is(err, errNotRecorded) {
+		err = unrecorded(done, "task "+ref, "the task ends for the Linker when the Runner says so")
+	}
 	return stopOutput{Done: done}, err
 }
 
 // stopChild ends the task c for reason, and has the Runner stop it in scope. It
 // reports whether the stop landed. When it did not, the Linker tries again in
 // the background.
+//
+// When the end cannot be recorded, the Runner stops c all the same: see
+// stopUnrecorded. The error is then errNotRecorded, with whether that stop
+// landed, and the Linker tries nothing again.
 func (l *Linker) stopChild(ctx context.Context, c *child, scope service.RealmPath, reason string) (bool, error) {
 	job, err := l.endTask(c, reason, nil, true, nil)
+	if errors.Is(err, errNotRecorded) {
+		done, err := l.stopUnrecorded(ctx, scope, c.id)
+		return done, cmp.Or(err, errNotRecorded)
+	}
 	if err != nil {
 		return false, err
 	}

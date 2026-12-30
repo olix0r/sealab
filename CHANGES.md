@@ -17,11 +17,18 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 A second Linker or Runner refuses to start while the first serves its socket, before it changes anything, and says that another program serves the socket; a socket that no program serves is replaced as before.
 Fixed: while an entry that fails a check holds the record of the root, `sealab realm bind` and `sealab realm unbind` of the root take a change that takes that entry away or replaces it, and the root then holds its names, words and tethers again; before, each change of the root answered `internal`.
 A change that leaves the entry is refused, and a record of the root that does not parse takes no change, as before.
+Fixed: `sealab task stop`, `sealab realm remove` and `sealab daemon stop` stop the tasks also when the Linker cannot write the record, as on a full disk: the Runner stops them, and the command answers `internal` with a message that says that the tasks are stopped, or that the stop has not landed, and that the Linker cannot record it; before, the command did nothing.
+The realm of such a `realm remove` stays, with its volumes, and the daemon of such a `daemon stop` starts no task until the Linker restarts.
+Fixed: a task that the Runner no longer holds ends as `lost`, and is stopped, also when its end cannot be recorded.
+Fixed: when the Linker itself removes a realm or a task and cannot record that, it removes the records below it too; before, a Linker that restarted then held those records, with their tasks running.
+A Linker that finds no record at all, of a realm or of the root, removes nothing that the Runner holds, and logs "the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them" with their paths of ids; before, it removed each of them, with the volumes that the realms own.
 
 ### Do
 
 Update with `sealab host install`, or the switch of the module of Nix.
 After the repair of a held record of the root, restart the Linker: a realm that takes a word or a tether of the root restores only at a start.
+After a `realm remove` or a `daemon stop` that says that the Linker cannot record it, free the disk and run the command again.
+Where the journal of the Linker has the line "the state directory holds no record", stop the Linker, put the records back or name their directory with `--state`, and start it (`docs/reference/tasks.md`, "A reboot").
 
 ### Going back
 

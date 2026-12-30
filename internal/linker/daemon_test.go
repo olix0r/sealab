@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1330,5 +1331,32 @@ func TestShowOfADaemonWhoseWordIsNotHeldGivesNoImageAndAStartFails(t *testing.T)
 	waitFor(t, func() bool { return d.show("live")["last_state"] == runner.StateFailed })
 	if n := len(d.fr.started()); n != 1 {
 		t.Fatalf("%d tasks started, want only the first", n)
+	}
+}
+
+// A StopDaemon whose record cannot be written, as on a full disk, stops the
+// task of the daemon in the Runner all the same, starts no task after it
+// while this Linker runs, and says that the record failed.
+func TestAStopOfADaemonThatCannotBeRecordedStopsItsTask(t *testing.T) {
+	store := &refusing{ops: []string{"write"}}
+	d := newDaemonTest(t, store.config)
+	d.make("live", "")
+	ids := d.starts(1)
+	store.on.Store(true)
+	a := mustCall(t, d.root, "POST", taskSvc+"/StopDaemon", `{"daemon":"live","realm":"a"}`)
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	wantSays(t, messageOf(a), "daemon live is stopped", "cannot record", "starts it again")
+	if got := d.fr.stopped(); !slices.Equal(got, ids) {
+		t.Fatalf("the Runner was asked to stop %v, want %v", got, ids)
+	}
+	// The end comes from the Runner, and the daemon starts no task after it.
+	store.on.Store(false)
+	d.end(ids[0], "stopped", nil)
+	d.settle("live")
+	if got := d.show("live")["state"]; got != "stopped" {
+		t.Errorf("the daemon is %v, want stopped", got)
+	}
+	if n := len(d.fr.started()); n != 1 {
+		t.Errorf("the Runner had %d starts, want 1", n)
 	}
 }

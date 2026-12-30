@@ -381,6 +381,10 @@ A daemon persists with its realm, and a task does not.
   A record that does not parse, a record whose realm above has no record, a realm whose names no longer pass the checks of `New`, a realm that the Runner says cannot exist, and a realm or a task whose record and the Runner differ on its parent are each held, with everything below it by the records.
   The Linker serves none of them, stops and removes nothing of them, keeps their records and logs `held` with the reason; the next start holds them again, and the operator decides.
   A realm or a task that the Runner holds and no record names is removed at a start that holds no record.
+  A start that finds no record at all, of a realm or of the root, removes none of them, because its state directory can be another one than that of the Linker before, as after a change of `--state`.
+  It logs "the state directory holds no record, and the Runner holds realms or tasks: the start removes none of them", with the directory and the paths of ids of the first ten that it found, and the Linker serves the root.
+  Stop the Linker, put the records back or name their directory with `--state`, and start it.
+  A start that finds one record removes what no record names, and a `realm bind` of the root writes the record of the root: so an operator who means the removal binds a word of the root and restarts the Linker.
   A start that holds a record removes nothing that no record names, and logs "a record is held, so the start removes nothing that no record names": the records between a held realm and a realm above it may be gone, and then the Runner's removal of the realm above would take the volumes that the held realm owns.
   That line names in `strays` each realm and each task that the start would have removed, by its path of ids, the top-most first and at most 10, and counts the others in `rest`; it names no volume.
   No new realm or task gets the id of a realm that a record names above it and that has no record.

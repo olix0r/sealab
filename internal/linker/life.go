@@ -647,6 +647,40 @@ func (l *Linker) tryStopTask(ctx context.Context, job *stopJob, scope service.Re
 	return done, nil
 }
 
+// stopUnrecorded asks the Runner, in scope, to stop every task at id and below
+// it, for a Stop or a Remove whose record cannot be written, as on a full
+// disk. It reports whether the stop landed. An id that the Runner does not
+// hold is stopped.
+//
+// It changes no record and nothing that the Linker holds. Each task ends as
+// one that ended by itself, when the Runner says so (see ended), and the
+// Runner's own mark says that a stop ended it. So the caller keeps the power
+// to stop, and no restart finds a record that states what did not happen. Do
+// not end the task in the Linker here: a Linker that restarts before the stop
+// lands would serve a task that this one called ended, and a name that a
+// realm below holds would go with no record of it in its realm.
+func (l *Linker) stopUnrecorded(ctx context.Context, scope service.RealmPath, id string) (bool, error) {
+	stopCtx, cancel := context.WithTimeout(ctx, l.stopTimeout)
+	defer cancel()
+	done, err := l.runner.Stop(stopCtx, scope, id)
+	if isNotFound(err) {
+		return true, nil
+	}
+	l.log.Error("a stop cannot be recorded; the Runner was asked to stop all the same", slog.String("realm", id), slog.Bool("done", done), slog.Any("error", err))
+	return done, err
+}
+
+// unrecorded is the answer of a call that had the Runner stop what, and could
+// not record it: see stopUnrecorded. done says whether the stop landed, and
+// then tells the rest.
+func unrecorded(done bool, what, then string) error {
+	landed := "is stopped"
+	if !done {
+		landed = "is being stopped, and the stop has not landed"
+	}
+	return service.Errorf(service.Internal, "%s %s, and the Linker cannot record it, as on a full disk: %s", what, landed, then)
+}
+
 // retryStop tries the stop of job again in the background, until it lands,
 // its task is removed or held, or the Linker closes. tries counts the tries so
 // far: with none, the first try is at once. Each try is the Linker's own work,
@@ -772,7 +806,7 @@ func (l *Linker) closeLater(c *child, reason string) {
 // Do not remove the record in place of the intent there: the records below
 // it would then be held at the next start, with no intent left to remove
 // them from. Without mustRecord, the removal goes on through recordClose,
-// and its error is only logged. Every caller but a Remove
+// which then removes those records too, and its error is only logged. Every caller but a Remove
 // removes a child that the Runner no longer holds, or never made, or that
 // its parent's end or removal takes, and a restore reaches the same end
 // again from the Runner's list.
@@ -845,8 +879,6 @@ func (l *Linker) beginCloseWith(c *child, reason string, mustRecord bool, end *r
 			l.log.Error("the intent to close cannot be written; the removal is refused", slog.String("realm", c.id), slog.Any("error", err))
 			return nil, errNotRecorded
 		}
-	} else {
-		l.recordClose(c.rec)
 	}
 	job := &closeJob{id: c.id, label: c.rec.Label, parent: c.parent}
 	// A task that the Linker served and has not seen end ends at its
@@ -902,6 +934,9 @@ func (l *Linker) beginCloseWith(c *child, reason string, mustRecord bool, end *r
 	for _, d := range below {
 		job.below = append(job.below, d.id)
 	}
+	if !mustRecord {
+		l.recordClose(c.rec, job.below)
+	}
 	l.countClosingLocked(job.parent, job.counted)
 	if serves {
 		l.refreshHeldLocked(c.parent)
@@ -919,24 +954,30 @@ func (l *Linker) beginCloseWith(c *child, reason string, mustRecord bool, end *r
 // recordClose records the removal of the child of rec, so that no later Linker
 // serves it again. It writes the intent to close into the record: the next
 // Linker then removes it in the Runner and drops the records. When the write
-// fails, it removes the record in its place: the next Linker then stops the
-// task, which no record names, and removes each child below, whose parent has
-// no record. It returns an error when the removal fails too, and a Linker
-// that started after that would restore the child.
+// fails, it removes the record in its place, after the record of each child in
+// below, which are the ids below rec, each after everything below it: the next
+// Linker then stops the task and each child below, which no record names. It
+// returns an error when a removal fails too, and a Linker that started after
+// that would restore the child, or hold a child below.
 //
 // Do not only log a failed write: the record would stay without the intent,
 // and a Linker that restarts before the removal lands would serve it again.
-func (l *Linker) recordClose(rec record) error {
+// Do not leave a record below either: the next Linker holds a record whose
+// parent has none, with its task running, and a start that holds a record
+// stops nothing that no record names.
+func (l *Linker) recordClose(rec record, below []string) error {
 	intent := rec
 	intent.Closing = true
 	err := l.writeRecord(intent)
 	if err == nil {
 		return nil
 	}
-	l.log.Error("the intent to close cannot be written; the record goes in its place", slog.String("realm", rec.ID), slog.Any("error", err))
-	if err := l.removeRecord(rec.ID); err != nil {
-		l.log.Error("the record of a closing child can be neither written nor removed", slog.String("realm", rec.ID), slog.Any("error", err))
-		return err
+	l.log.Error("the intent to close cannot be written; the record goes in its place, with each record below it", slog.String("realm", rec.ID), slog.Any("below", below), slog.Any("error", err))
+	for _, id := range append(slices.Clone(below), rec.ID) {
+		if err := l.removeRecord(id); err != nil {
+			l.log.Error("the record of a closing child can be neither written nor removed", slog.String("realm", id), slog.Any("error", err))
+			return err
+		}
 	}
 	return nil
 }

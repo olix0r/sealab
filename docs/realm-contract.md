@@ -1213,7 +1213,12 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   A task that has ended while a task below it still runs is removed: the removal is recorded first.
   When the stop below does not land in time, `Remove` answers `unavailable`, and the removal goes on.
 - `/sys/realm/Remove` stops every task in the realm and in every realm below it, waits, and removes the realms with every ended task. Its answer counts the tasks that it stopped, the ended tasks that it removed, and the realms. When the stops do not land in time, `done` is `false`: the removal goes on. No call reaches the removed realm or its tasks again, and its name is free at once.
-- A stop and a removal are recorded before they act. One that cannot be recorded answers `internal`, and nothing changes.
+- A stop and a removal are recorded before they act. One that cannot be recorded, as on a full disk, answers `internal`, and no record changes.
+  A `Stop` of `/sys/task`, a `Remove` of `/sys/realm` and a `StopDaemon` then have the Runner stop the tasks all the same, and the message says that the tasks are stopped, or that the stop has not landed, and that the Linker cannot record it.
+  Each task ends for the Linker when the Runner says so, as a task that ended by itself, with the state `stopped`.
+  The realm of such a `Remove` stays, with its records and the volumes that it owns: remove it when the Linker can write.
+  The daemon of such a `StopDaemon` starts no task while this Linker runs, and a Linker that starts before a stop is recorded starts it again.
+  A `Remove` of `/sys/task` and a `RemoveDaemon` that cannot be recorded change nothing.
 
 ## A daemon
 
