@@ -22,9 +22,10 @@ A bare name in such a variable is now a name of the set `/s`, and a path in it i
 
 ### Do
 
-Before the update, bind the new name beside the old one in each realm whose harness runs: `sealab realm bind REALM --bind /s/messages=SOURCE`, where SOURCE is what the old name leads from, and the same for `responses`, `antigravity` and `tinker`.
+Before the update, bind the new name beside the old one in each realm that holds an old name, the outer realm first: `sealab realm bind REALM --bind /s/messages=SOURCE`, where SOURCE is the source of the old name, such as `/anthropic`, and the same for `responses`, `antigravity` and `tinker`.
+Where a realm takes the old name from the old name of the realm above it, bind the new name to the new name there: `sealab realm bind REALM/BELOW --bind /s/messages`.
 A bind that adds a name is taken while tasks run.
-After the update, unbind the old names.
+After the update, unbind the old names, the deepest realm first: the Linker refuses it while a task that reaches the name runs.
 A description of Nix changes the names in its `bind` lists.
 A task that started before the update keeps its proxy and the old name until it ends.
 
