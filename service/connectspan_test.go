@@ -23,12 +23,13 @@ import (
 // is then the telemetry service on the connection. It gives every other ask
 // not_found.
 type realm struct {
+	socket string
 	mu     sync.Mutex
 	asks   []string
 	bodies []string
 }
 
-func newRealm(t *testing.T, holds bool) *realm {
+func newRealm(t testing.TB, holds bool) *realm {
 	t.Helper()
 	s := &realm{}
 	socket := filepath.Join(connectDir(t), "realm.sock")
@@ -38,6 +39,7 @@ func newRealm(t *testing.T, holds bool) *realm {
 	}
 	t.Cleanup(func() { ln.Close() })
 	t.Cleanup(service.SetRealmSocket(socket))
+	s.socket = socket
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -152,7 +154,7 @@ func TestEachCallOnADeliveredConnectionSendsASpan(t *testing.T) {
 }
 
 // A server of a realm that holds no /telemetry/write serves its calls, and asks
-// once for each span, without another try.
+// once for each export, without another try.
 func TestASpanOfARealmWithNoTelemetryIsNotSentAgain(t *testing.T) {
 	r := newRealm(t, false)
 	socket, stop := serveConnect(t, service.Handler(messages()))

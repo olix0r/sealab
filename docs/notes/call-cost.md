@@ -90,6 +90,9 @@ So a server whose spans all arrive costs the telemetry service at most about 2.7
 
 ## Spans are dropped
 
+The figures of spans in this note measure a sender that built each span before the answer left and posted one span in each export.
+A server now sends the spans that wait in one export of at most 64, and its sender builds them after the answer leaves: `docs/reference/connect.md`, "Records".
+
 The calls rows send no span, so they drop none.
 A service of `service.Handler` at the same rate loses almost each span.
 In two runs of 10 seconds between two tasks, it dropped 130,234 of 130,626 spans and 110,155 of 110,286.

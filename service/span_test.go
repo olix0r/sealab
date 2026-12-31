@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -130,24 +131,27 @@ func sentSpans(t *testing.T, bodies []string) []string {
 		if err := json.Unmarshal([]byte(body), &export); err != nil || path != "/Traces" {
 			t.Fatalf("the export to %s is %s: %v", path, body, err)
 		}
-		sp := export.ResourceSpans[0].ScopeSpans[0].Spans[0]
-		line := sp.Name + " " + sp.TraceID + " " + sp.ParentSpanID
-		for _, l := range sp.Links {
-			line += " " + l.TraceID + " " + l.SpanID
-			for _, a := range l.Attributes {
-				line += " " + a.Key
+		for _, res := range export.ResourceSpans {
+			for _, sp := range res.ScopeSpans[0].Spans {
+				line := sp.Name + " " + sp.TraceID + " " + sp.ParentSpanID
+				for _, l := range sp.Links {
+					line += " " + l.TraceID + " " + l.SpanID
+					for _, a := range l.Attributes {
+						line += " " + a.Key
+					}
+				}
+				for _, a := range sp.Attributes {
+					// The members of the answer have a test of their own.
+					if !strings.HasPrefix(a.Key, "http.") {
+						line += " " + a.Key + "=" + a.Value.StringValue
+					}
+				}
+				if sp.Status.Code != 0 {
+					line += " error"
+				}
+				out = append(out, line)
 			}
 		}
-		for _, a := range sp.Attributes {
-			// The members of the answer have a test of their own.
-			if !strings.HasPrefix(a.Key, "http.") {
-				line += " " + a.Key + "=" + a.Value.StringValue
-			}
-		}
-		if sp.Status.Code != 0 {
-			line += " error"
-		}
-		out = append(out, line)
 	}
 	slices.Sort(out)
 	return out
@@ -231,7 +235,7 @@ func TestEachCallWithAConnectionSendsASpan(t *testing.T) {
 	call("POST", "/main.model/Ask", TraceHeader+": 00-"+clientTrace+"-"+client+"-01\r\n")
 	call("GET", "/main.model")
 	call("POST", "/main.model/Ask", "Alone: 1\r\n")
-	within(t, "five spans", func() bool { return len(stub.got()) >= 5 })
+	within(t, "five spans", func() bool { return len(sentSpans(t, stub.got())) >= 5 })
 	spans.Close()
 
 	want := []string{}
@@ -246,25 +250,184 @@ func TestEachCallWithAConnectionSendsASpan(t *testing.T) {
 	}
 }
 
+// spannedEnd ends one call of endpoint of a server of name that sends its
+// spans with spans.
+func spannedEnd(spans *spanSender, name, endpoint string) {
+	r := httptest.NewRequest("POST", "/", nil)
+	r = r.WithContext(context.WithValue(r.Context(), spannedCallKey{}, spannedCall{sender: spans, service: name, connection: testConnection}))
+	around(httptest.NewRecorder(), r, endpoint, &Facts{}, func(http.ResponseWriter) {})
+}
+
+// namedSpans returns "service/endpoint" for each span of one body that the stub
+// got, and fails for a span that ends after end.
+func namedSpans(t *testing.T, body string, end time.Time) []string {
+	t.Helper()
+	_, body, _ = strings.Cut(body, " ")
+	var export struct {
+		ResourceSpans []struct {
+			Resource struct {
+				Attributes []struct{ Value struct{ StringValue string } }
+			}
+			ScopeSpans []struct {
+				Spans []struct{ Name, EndTimeUnixNano string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &export); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, res := range export.ResourceSpans {
+		for _, sp := range res.ScopeSpans[0].Spans {
+			if at, err := strconv.ParseInt(sp.EndTimeUnixNano, 10, 64); err != nil || at > end.UnixNano() {
+				t.Errorf("the span %s ends at %s, after its call", sp.Name, sp.EndTimeUnixNano)
+			}
+			out = append(out, res.Resource.Attributes[0].Value.StringValue+"/"+sp.Name)
+		}
+	}
+	return out
+}
+
+// held makes the stub keep each answer until the returned function runs.
+func (s *telemetryStub) held() (release func()) {
+	hold := make(chan struct{})
+	s.mu.Lock()
+	s.hold = hold
+	s.mu.Unlock()
+	return sync.OnceFunc(func() { close(hold) })
+}
+
+// lockedLog is a log that a test reads while a sender writes it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// dropped returns the counts of the lines that count dropped spans.
+func (l *lockedLog) dropped() []string {
+	var out []string
+	for line := range strings.Lines(l.String()) {
+		if strings.Contains(line, "dropped") {
+			_, n, _ := strings.Cut(strings.TrimSpace(line), "spans=")
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// The spans that wait go in one export, up to spanBatch of them, each below the
+// name of its service, with the time at which its call ended.
+func TestABurstOfCallsGoesInFewExports(t *testing.T) {
+	stub := newTelemetryStub(t)
+	release := stub.held()
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	spannedEnd(spans, "a", "first")
+	within(t, "first try", func() bool { return len(stub.got()) == 1 })
+	want := []string{"a/first"}
+	for i := range 2*spanBatch + 1 {
+		name := []string{"a", "b"}[i%2]
+		spannedEnd(spans, name, strconv.Itoa(i))
+		want = append(want, name+"/"+strconv.Itoa(i))
+	}
+	ended := time.Now()
+	time.Sleep(10 * time.Millisecond)
+	release()
+	spans.Close()
+	var got []string
+	for _, b := range stub.got() {
+		in := namedSpans(t, b, ended)
+		if len(in) > spanBatch {
+			t.Errorf("an export holds %d spans, above %d", len(in), spanBatch)
+		}
+		got = append(got, in...)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the spans are %q, want %q", got, want)
+	}
+	if n := len(stub.got()); n != 4 {
+		t.Errorf("%d spans went in %d exports, want 4", len(want), n)
+	}
+}
+
+// An export of spanBatch spans of the most facts is below the bound of the
+// intake of the telemetry service, telemetry.MaxExport.
+func TestABatchOfTheLongestSpansFitsAnExport(t *testing.T) {
+	stub := newTelemetryStub(t)
+	release := stub.held()
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	spannedEnd(spans, "model", "first")
+	within(t, "first try", func() bool { return len(stub.got()) == 1 })
+	for range spanBatch {
+		r := httptest.NewRequest("POST", "/", nil)
+		r = r.WithContext(context.WithValue(r.Context(), spannedCallKey{}, spannedCall{sender: spans, service: strings.Repeat("s", 256), connection: testConnection}))
+		facts := &Facts{}
+		for i := range maxFacts {
+			facts.Add(fmt.Sprintf("k%d", i), strings.Repeat("v", maxFactValue))
+		}
+		around(httptest.NewRecorder(), r, strings.Repeat("e", 256), facts, func(http.ResponseWriter) {})
+	}
+	release()
+	spans.Close()
+	got := stub.got()
+	if len(got) != 2 || len(got[1]) > 1<<20 {
+		t.Errorf("%d exports, the last of %d bytes, want 2 with at most 1 MiB", len(got), len(got[len(got)-1]))
+	}
+}
+
+// The end of a call makes no JSON of its span: the sender does that, after the
+// answer can leave.
+func TestTheEndOfACallDoesNotEncodeItsSpan(t *testing.T) {
+	stub := newTelemetryStub(t)
+	release := stub.held()
+	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
+	defer spans.Close()
+	defer release()
+	spannedEnd(spans, "model", "first")
+	within(t, "first try", func() bool { return len(stub.got()) == 1 })
+	r := httptest.NewRequest("POST", "/", nil)
+	spanned := r.WithContext(context.WithValue(r.Context(), spannedCallKey{}, spannedCall{sender: spans, service: "model", connection: testConnection}))
+	w, facts, serve := httptest.NewRecorder(), &Facts{}, func(http.ResponseWriter) {}
+	facts.Add("tokens", "12")
+	plain := testing.AllocsPerRun(100, func() { around(w, r, "Ask", facts, serve) })
+	with := testing.AllocsPerRun(100, func() { around(w, spanned, "Ask", facts, serve) })
+	// The JSON of one span takes about 80 allocations.
+	if with-plain > 20 {
+		t.Errorf("a span adds %v allocations to the end of its call", with-plain)
+	}
+}
+
 // A span that the telemetry service does not take for the moment is sent again,
 // as it is, so that the service counts it once. One that it refuses is not.
 func TestASpanThatFailsIsSentAgain(t *testing.T) {
 	stub := newTelemetryStub(t, http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusOK, http.StatusBadRequest)
 	var log bytes.Buffer
 	spans := newSpanSender(stub.socket, slog.New(slog.NewTextHandler(&log, nil)))
-	spans.send([]byte("one"))
-	spans.send([]byte("two"))
+	spannedEnd(spans, "model", "one")
+	within(t, "first try", func() bool { return len(stub.got()) >= 1 })
+	spannedEnd(spans, "model", "two")
 	within(t, "fourth try", func() bool { return len(stub.got()) >= 4 })
 	spans.Close()
-	var got []string
-	for _, b := range stub.got() {
-		got = append(got, strings.TrimPrefix(b, "/Traces "))
+	got := stub.got()
+	if len(got) != 4 || got[0] != got[1] || got[0] != got[2] ||
+		!slices.Equal(namedSpans(t, got[0], time.Now()), []string{"model/one"}) || !slices.Equal(namedSpans(t, got[3], time.Now()), []string{"model/two"}) {
+		t.Errorf("the service got %q, want one three times and then two", got)
 	}
-	if want := []string{"one", "one", "one", "two"}; !slices.Equal(got, want) {
-		t.Errorf("the service got %q, want %q", got, want)
-	}
-	if n := strings.Count(log.String(), "was not sent"); n != 1 {
-		t.Errorf("the log says %d times that a span was not sent, want once: %s", n, log.String())
+	if n := strings.Count(log.String(), "were not sent"); n != 1 {
+		t.Errorf("the log says %d times that spans were not sent, want once: %s", n, log.String())
 	}
 }
 
@@ -274,51 +437,84 @@ func TestTheSpansGoOnOneConnection(t *testing.T) {
 	stub := newTelemetryStub(t)
 	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
 	const sent = 5
-	for range sent {
-		spans.send([]byte("span"))
+	for i := range sent {
+		spannedEnd(spans, "model", "Ask")
+		within(t, "span", func() bool { return len(stub.got()) > i })
 	}
-	within(t, "five spans", func() bool { return len(stub.got()) >= sent })
 	spans.Close()
 	if n := stub.asks.Load(); n != 1 {
-		t.Errorf("%d spans made %d asks, want 1", sent, n)
+		t.Errorf("%d exports made %d asks, want 1", sent, n)
 	}
 }
 
-// The spans that wait have a bound: a span above it is dropped with a line, and
-// a stop waits for them within its own bound.
-func TestTheSpansThatWaitHaveABound(t *testing.T) {
+// A span that finds the queue full is dropped. One line gives the count of the
+// dropped spans, at most one in spanReport and one at the stop.
+func TestAFullQueueIsOneLineWithTheCount(t *testing.T) {
 	stub := newTelemetryStub(t)
-	stub.hold = make(chan struct{})
-	t.Cleanup(func() { close(stub.hold) })
-	var log bytes.Buffer
-	spans := newSpanSender(stub.socket, slog.New(slog.NewTextHandler(&log, nil)))
-	spans.send([]byte("first"))
-	within(t, "first try", func() bool { return len(stub.got()) == 1 })
-	for range spanQueue + 3 {
-		spans.send([]byte("more"))
+	log := &lockedLog{}
+	spans := newSpanSender(stub.socket, slog.New(slog.NewTextHandler(log, nil)))
+	fill := func(above int) {
+		t.Helper()
+		release, before := stub.held(), len(stub.got())
+		defer release()
+		spannedEnd(spans, "model", "Ask")
+		within(t, "a held export", func() bool { return len(stub.got()) > before })
+		for range spanQueue + above {
+			spannedEnd(spans, "model", "Ask")
+		}
+		if n := len(log.dropped()); n > 1 {
+			t.Errorf("the calls wrote %d lines", n)
+		}
+		release()
+		// The held export and those of the queue.
+		within(t, "the exports", func() bool { return len(stub.got()) == before+1+spanQueue/spanBatch })
 	}
-	if n := strings.Count(log.String(), "dropped"); n != 3 {
-		t.Errorf("the log says %d times that a span was dropped, want 3", n)
+	fill(3)
+	within(t, "the line", func() bool { return slices.Equal(log.dropped(), []string{"3"}) })
+	fill(2)
+	if got := log.dropped(); !slices.Equal(got, []string{"3"}) {
+		t.Errorf("before the stop the lines count %q, want 3 alone", got)
+	}
+	spans.Close()
+	if got := log.dropped(); !slices.Equal(got, []string{"3", "2"}) {
+		t.Errorf("the lines count %q, want 3 and 2", got)
+	}
+}
+
+// A stop waits for the spans that wait within its bound, and counts those that
+// it drops.
+func TestAStopHasABound(t *testing.T) {
+	stub := newTelemetryStub(t)
+	release := stub.held()
+	t.Cleanup(release)
+	log := &lockedLog{}
+	spans := newSpanSender(stub.socket, slog.New(slog.NewTextHandler(log, nil)))
+	spannedEnd(spans, "model", "Ask")
+	within(t, "first try", func() bool { return len(stub.got()) == 1 })
+	for range spanQueue {
+		spannedEnd(spans, "model", "Ask")
 	}
 	began := time.Now()
 	spans.Close()
 	if d := time.Since(began); d < spanDrain || d > spanDrain+2*time.Second {
 		t.Errorf("Close took %v, want about %v", d, spanDrain)
 	}
+	if got, want := log.dropped(), []string{strconv.Itoa(spanQueue)}; !slices.Equal(got, want) {
+		t.Errorf("the lines count %q, want %q", got, want)
+	}
 }
 
 // A stop sends the spans that wait, before Close returns.
 func TestAStopSendsTheSpansThatWait(t *testing.T) {
 	stub := newTelemetryStub(t)
-	stub.hold = make(chan struct{})
+	release := stub.held()
 	spans := newSpanSender(stub.socket, slog.New(slog.DiscardHandler))
-	spans.send([]byte("first"))
+	spannedEnd(spans, "model", "Ask")
 	within(t, "first try", func() bool { return len(stub.got()) == 1 })
-	// So many that a sender that only picks between a span and the stop does
-	// not send them all by chance.
-	const waiting = 40
+	// More than one export holds.
+	const waiting = 2*spanBatch + 1
 	for range waiting {
-		spans.send([]byte("more"))
+		spannedEnd(spans, "model", "Ask")
 	}
 	closed := make(chan struct{})
 	go func() {
@@ -326,9 +522,9 @@ func TestAStopSendsTheSpansThatWait(t *testing.T) {
 		spans.Close()
 	}()
 	<-spans.stop
-	close(stub.hold)
+	release()
 	<-closed
-	if got := len(stub.got()); got != 1+waiting {
+	if got := len(sentSpans(t, stub.got())); got != 1+waiting {
 		t.Errorf("the service got %d spans, want %d", got, 1+waiting)
 	}
 }
@@ -382,7 +578,7 @@ func TestTheSpanOfACallStatesItsStatusAndBytes(t *testing.T) {
 		}
 		want = append(want, c.path+" "+states)
 	}
-	within(t, "the spans", func() bool { return len(stub.got()) >= len(want) })
+	within(t, "the spans", func() bool { return len(statedAnswers(t, stub.got())) >= len(want) })
 	spans.Close()
 
 	got := statedAnswers(t, stub.got())
@@ -416,12 +612,13 @@ func statedAnswers(t *testing.T, bodies []string) []string {
 		if err := json.Unmarshal([]byte(body), &export); err != nil {
 			t.Fatal(err)
 		}
-		sp := export.ResourceSpans[0].ScopeSpans[0].Spans[0]
-		of := map[string]string{}
-		for _, a := range sp.Attributes {
-			of[a.Key] = a.Value.IntValue
+		for _, sp := range export.ResourceSpans[0].ScopeSpans[0].Spans {
+			of := map[string]string{}
+			for _, a := range sp.Attributes {
+				of[a.Key] = a.Value.IntValue
+			}
+			got = append(got, strings.Join([]string{sp.Name, cmp.Or(of["http.response.status_code"], "-"), of["http.request.body.size"], of["http.response.body.size"]}, " "))
 		}
-		got = append(got, strings.Join([]string{sp.Name, cmp.Or(of["http.response.status_code"], "-"), of["http.request.body.size"], of["http.response.body.size"]}, " "))
 	}
 	return got
 }

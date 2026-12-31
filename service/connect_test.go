@@ -24,7 +24,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-func connectDir(t *testing.T) string {
+func connectDir(t testing.TB) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "c")
 	if err != nil {
