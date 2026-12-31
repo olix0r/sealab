@@ -132,14 +132,22 @@ On a host that cannot create tethers (such as one without `nft`), see `docs/refe
 
 A realm or a task with `--sandbox` runs under `runsc`, the runtime of gVisor (`docs/reference/realms.md`, "A realm under sandbox").
 The host needs `runsc` for it, and no other program of gVisor.
-Install `runsc` as the gVisor project says (`https://gvisor.dev/docs/user_guide/install/`), at a path of letters, digits and `.`, `_`, `+`, `-` on the `PATH` of your user, such as `/usr/local/bin/runsc`.
+With the module of Nix (`services.sealab`), set `services.sealab.runscPackage` to a package with `bin/runsc`, and apply the configuration:
+
+```
+services.sealab.runscPackage = pkgs.gvisor;
+```
+
+The Runner's unit then names that `runsc`, so you install no other one and run no `sealab host install`.
+The default is null, and a host with the module then refuses `--sandbox`.
+
+On each other host, install `runsc` as the gVisor project says (`https://gvisor.dev/docs/user_guide/install/`), at a path of letters, digits and `.`, `_`, `+`, `-` on the `PATH` of your user, such as `/usr/local/bin/runsc`.
 sealab runs `runsc` as your user, without root, and it sets each flag of `runsc` itself: you configure nothing for it in podman.
 sealab ran with `runsc` release-20261226.0 on x86-64; other versions and aarch64 are not tested.
 
 Then run `sealab host install` again.
 It writes `--sealab-runsc PATH` into the Runner's unit when the `PATH` holds `runsc`, and says whether it did.
 With the unit files of `units/`, add `--sealab-runsc PATH` to the line `Exec=` of `sealab-runner.container`, and start the Runner again.
-The module of Nix (`services.sealab`) does not give the Runner this option, so a host with the module refuses `--sandbox`.
 
 On a host whose Runner has no such option, `realm new`, `realm bind` and `task run` refuse `--sandbox` with `unavailable`, and the message names this section.
 A realm under `sandbox` stays when `runsc` goes from the host.

@@ -247,6 +247,7 @@ let
     # The unit loads this image before it starts the Runner, and starts the
     # Runner again when the image is new.
     + lib.optionalString cfg.sealabImage "--sealab-image ${fullName cfg.image} "
+    + lib.optionalString (cfg.runscPackage != null) "--sealab-runsc ${cfg.runscPackage}/bin/runsc "
     # "=" keeps an empty path in the one word of its flag.
     + lib.optionalString (cfg.caFile != null) "--ca-file=${cfg.caFile} ";
 

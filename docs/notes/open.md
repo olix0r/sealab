@@ -128,10 +128,8 @@ Nobody tried these points.
   The contract says nothing of them for a task under `sandbox`.
 - **The threads of gVisor.** The floor of 128 on the limit on processes comes from one host of 16 processors.
   Does a host with many more processors need a higher floor?
-- **The Nix module** gives the Runner no `--sealab-runsc`.
 - **What a task's usage counts.** The memory of a task under `sandbox` counts the sandbox too.
   Does `memory.stat` of the unit count the memory file of gVisor as `anon`, as `file_mapped`, or as neither?
-- **A stop.** Does the end of the unit end each process of the sandbox?
 - **A second host, a second version of `runsc`, and aarch64.**
 
 ## A bound on CPU

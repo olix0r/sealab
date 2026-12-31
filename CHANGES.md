@@ -10,6 +10,21 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a host from the Nix modules can run tasks under `sandbox`
+
+### New
+
+The option `services.sealab.runscPackage` of the NixOS module and of the home-manager module gives the Runner the `bin/runsc` of a package, such as `pkgs.gvisor`.
+The default is null: the Runner then has no `runsc`, and sealab refuses `--sandbox`, as before.
+
+### Do
+
+To run tasks under `sandbox` on a host with a module, set `services.sealab.runscPackage = pkgs.gvisor;`, and apply the configuration.
+
+### Going back
+
+Remove `services.sealab.runscPackage` from the configuration before you go back to an earlier sealab, whose modules have no such option.
+
 ## 2026-12-31: a task under `sandbox` with a tether uses gVisor's own network stack
 
 ### New
