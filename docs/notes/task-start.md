@@ -177,7 +177,7 @@ Each measured realm is one level below the realm of the benchmark, so it is deep
 
 A task cannot read the journal of the host.
 These commands split `checks`, `create` and `settle` by their units.
-They were not run for this note.
+The table after them is one run of them, the second start of a warm realm with one empty volume, at a load of about 1.
 
 ```sh
 sealab realm new taskstart --image dev --volume VOLUME:work --cpus 4 --memory 4G
@@ -207,3 +207,20 @@ for i in 1 2 3 4 5; do
   time podman rm --force --ignore no-such-container
 done
 ```
+
+| Step, from the journal of the host | ms |
+|---|---|
+| ask `sealab-volumes-*`: `podman volume ls`, by label of volume | 44 |
+| ask `sealab-volumes-*`: `podman volume ls`, by label of realm | 42 |
+| ask `sealab-image-*`: `podman image inspect` in `podman unshare` | 84 |
+| ask `sealab-seat-*`: the look for `sealab-tether` | 12 |
+| from the first ask to the start of the task's unit | 198 |
+| the task's unit, from its start to "Started" (`podman run` to the container) | 111 |
+| the program, to the exit of the unit's main process | 13 |
+| the first `podman rm` of the stop | 67 |
+| the second `podman rm` of the stop | 45 |
+| from the first ask to the end of the unit | 435 |
+
+The four asks run one after another.
+Alone, the first two `podman` commands take about 20 ms each, and the image inspection about 60 ms: a transient unit adds about 20 ms to each ask.
+
