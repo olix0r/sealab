@@ -19,7 +19,7 @@ func TestTheQueueNeedsItsFlags(t *testing.T) {
 		{[]string{"--name", "merge", "--state", dir, "--gate", "gate"}, "path of a name"},
 		// The queue rewinds the working branch, so it is not main.
 		{[]string{"--name", "merge", "--state", dir, "--try", "main"}, "two different branches"},
-		{[]string{"--name", "merge", "--state", dir, "--main", "dev/merge"}, "two different branches"},
+		{[]string{"--name", "merge", "--state", dir, "--main", "queue/try"}, "two different branches"},
 	} {
 		if err := serve(t.Context(), c.args, io.Discard); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v", c.args, err)
@@ -27,7 +27,7 @@ func TestTheQueueNeedsItsFlags(t *testing.T) {
 	}
 	var help strings.Builder
 	serve(t.Context(), []string{"-h"}, &help)
-	for _, want := range []string{`(default "sealab::git")`, `(default "/ci/gate")`, `(default "main")`, `(default "dev/merge")`} {
+	for _, want := range []string{`(default "sealab::git")`, `(default "/ci/gate")`, `(default "main")`, `(default "queue/try")`} {
 		if !strings.Contains(help.String(), want) {
 			t.Errorf("no %s in:\n%s", want, help.String())
 		}

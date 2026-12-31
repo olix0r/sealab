@@ -120,25 +120,6 @@ func (m *mirror) resolve(ctx context.Context, rev string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// commits gives the number of commits whose ids start with prefix.
-func (m *mirror) commits(ctx context.Context, prefix string) (int, error) {
-	out, err := m.run(ctx, "", "rev-parse", "--disambiguate="+prefix)
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for id := range strings.Lines(out) {
-		kind, err := m.run(ctx, "", "cat-file", "-t", strings.TrimSpace(id))
-		if err != nil {
-			return 0, err
-		}
-		if strings.TrimSpace(kind) == "commit" {
-			n++
-		}
-	}
-	return n, nil
-}
-
 // holds says whether the history of rev has commit.
 func (m *mirror) holds(ctx context.Context, rev, commit string) (bool, error) {
 	_, err := m.run(ctx, "", "merge-base", "--is-ancestor", commit, rev)

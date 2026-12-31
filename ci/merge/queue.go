@@ -164,6 +164,10 @@ func replace(path string, data []byte) error {
 }
 
 var (
+	// Merge takes fullID alone: a branch can come to hold another commit with
+	// the same first digits, which the caller never read. Drop lands nothing,
+	// and takes commitID.
+	fullID     = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	commitID   = regexp.MustCompile(`^[0-9a-f]{4,40}$`)
 	authorForm = regexp.MustCompile(`^[^<>\n\x00]*[\pL\pN][^<>\n\x00]* <[^<>\s\x00]+>$`)
 )
@@ -199,8 +203,8 @@ func (q *queue) share(in mergeInput) *call {
 // merge answers for the commit of in, from the state or from a try.
 func (q *queue) merge(ctx context.Context, in mergeInput) (Answer, error) {
 	switch {
-	case !commitID.MatchString(in.Commit):
-		return Answer{}, service.Errorf(service.InvalidArgument, "commit is not an id: 4 to 40 of 0-9 and a-f")
+	case !fullID.MatchString(in.Commit):
+		return Answer{}, service.Errorf(service.InvalidArgument, "commit is not a full id: give the full id, 40 of 0-9 and a-f")
 	case in.Branch == "" || len(in.Branch) > maxBranch:
 		return Answer{}, service.Errorf(service.InvalidArgument, "branch is not the name of a branch: 1 to %d bytes", maxBranch)
 	case in.Author != "" && !authorForm.MatchString(in.Author):
@@ -297,9 +301,6 @@ func (q *queue) look(ctx context.Context, id string) (full, main string, err err
 	}
 	full, err = q.git.resolve(ctx, id)
 	if err != nil {
-		if n, err := q.git.commits(ctx, id); err == nil && n > 1 {
-			return "", "", service.Errorf(service.InvalidArgument, "the id %s names more than one commit: give more of it", id)
-		}
 		return "", "", service.Errorf(service.NotFound, "no commit %s on a branch of the remote", id)
 	}
 	on, err := q.git.onBranch(ctx, full)
