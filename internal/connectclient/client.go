@@ -316,7 +316,7 @@ func roundTrip(rt http.RoundTripper, req *http.Request) (*http.Response, error) 
 			},
 		}))
 		resp, err := rt.RoundTrip(out)
-		if err == nil || kept == nil || !kept.unsent() || req.Context().Err() != nil {
+		if err == nil || kept == nil || req.Context().Err() != nil || !kept.unsent() {
 			return resp, err
 		}
 		if req.Body != nil && req.Body != http.NoBody {
