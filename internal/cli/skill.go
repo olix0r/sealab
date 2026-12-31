@@ -206,7 +206,7 @@ A project's own files set its team's rules.
 Each agent runs in a realm of its own below yours.
 A worker's realm reaches a model and /sys/task, so the worker can run its own tasks.
 A reviewer's realm reaches a model and ` + "`/sys/service`" + ` alone, so it runs no task.
-A realm below has your images under the same words, and your volumes at the same paths.
+A realm below holds only what you give: ` + "`--image agent`" + ` keeps your word, ` + "`--volume src:src`" + ` your path.
 A realm below gets none of your environment: give it --env. Bound it with --processes, --cpus and --live.
 
 MODEL is the path of a model's service that your realm holds. HARNESS is the program of the agent, such as claude.
@@ -286,7 +286,7 @@ From the host, or from a realm above, send from a task of the realm:
 - Start a Codex agent, and go on: `+"`sealab task run --detach --label helper agent -- codex 'its task'`"+`
 - Start an agy agent, and go on: `+"`sealab task run --detach --label helper agent -- agy 'the task of the agent'`"+`
 
-A Codex agent's model and effort change with `+"`--env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD`"+` before `+"`agent`"+`.
+`+"`--env ANTHROPIC_MODEL=MODEL`"+` before `+"`agent`"+` sets Claude Code's model; `+"`--env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD`"+` Codex's model and effort.
 
 A Claude Code agent or an agy agent prints its final message alone, and writes one line for each step to standard error.
 `+"`sealab task output --follow helper`"+` shows the lines as they come.

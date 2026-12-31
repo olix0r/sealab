@@ -643,13 +643,14 @@ func TestTheTeamTopicHoldsNothingOfOneDeployment(t *testing.T) {
 	}
 }
 
-// The team topic says how to bound a realm below, that such a realm gets no
+// The team topic says what a realm below holds, how to bound it, that it gets no
 // variable of its maker, and where the harnesses of the image find a model: no
-// command of the topic shows the three.
+// command of the topic shows the four.
 func TestTheTeamTopicSaysWhatARealmBelowIsGiven(t *testing.T) {
 	_, team, _ := run("skill", "team")
 	flat := strings.Join(strings.Fields(team), " ")
 	for _, want := range []string{
+		"A realm below holds only what you give: `--image agent` keeps your word, `--volume src:src` your path.",
 		"A realm below gets none of your environment: give it --env.",
 		"Bound it with --processes, --cpus and --live.",
 		"`/s/messages` and `/s/responses` are where",
@@ -657,6 +658,21 @@ func TestTheTeamTopicSaysWhatARealmBelowIsGiven(t *testing.T) {
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the team topic does not say %q", want)
+		}
+	}
+}
+
+// The agent topic names the variable that sets each model: the front of claude
+// and of codex reads it.
+func TestTheAgentTopicNamesTheVariableOfEachModel(t *testing.T) {
+	_, guide, _ := run("skill", "agent")
+	flat := strings.Join(strings.Fields(guide), " ")
+	for _, want := range []string{
+		"`--env ANTHROPIC_MODEL=MODEL` before `agent` sets Claude Code's model",
+		"`--env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD` Codex's model and effort.",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the agent topic does not say %q", want)
 		}
 	}
 }
