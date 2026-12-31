@@ -18,10 +18,15 @@ A part whose brackets include zero is not distinct from the noise.
 | 1. The wrapper of a delivered call, `serveDelivered()` | 2.5 us [-3.1, +5.1] | not measured |
 | 2. The span of the call | none in the calls rows | none in the calls rows |
 | 2. The same for a service of `service.Handler` | 36.9 us [+32.3, +42.7] | 21.6 us [+6.0, +40.3], with almost each span dropped |
-| 3. The timeouts of `service.NewServer` | 0.2 us [-3.3, +12.5] | not measured |
+| 3. The read-header and idle timeouts of `service.NewServer` | 0.2 us [-3.3, +12.5] | not measured |
 | 4. `connectclient` in place of `http.Transport` | 0.0 us [-5.4, +5.8] | 5.8 us [-9.4, +21.8] |
 | 5. A client in another container | does not apply | 4.9 us [-36, +37] |
-| Not in the list: HTTP/2 in place of HTTP/1.1 | 22.1 us [+17.4, +29.9] | 31.9 us [+18.4, +51.8] |
+| Not in the list: HTTP/2 in place of HTTP/1.1 | 20.1 us [+19.0, +20.8] | 27.7 us [+18.4, +42.3] |
+
+The row of HTTP/2 compares two ways that both use `http.Transport`, so the protocol alone differs.
+It is of a later run of those ways, 10 rounds each, at a load of about 1.
+The medians of that run are 44.9 us and 25.1 us in one process, and 71.4 us and 41.1 us between two tasks.
+`WriteByteTimeout`, the third timeout of `service.NewServer`, stays in each way through a delivery.
 
 The handler of the calls rows is not of `service.Handler`, so it builds no span and sends none.
 
@@ -31,7 +36,7 @@ The round trips in one process, in us:
 |---|---|
 | The way of the task row, with each part | 45.0 |
 | without the wrapper | 43.4 |
-| without the timeouts | 42.6 |
+| without the read-header and idle timeouts | 42.6 |
 | without `connectclient` | 45.5 |
 | with HTTP/1.1 | 22.8 |
 | A plain socket, HTTP/1.1 | 21.7 |
@@ -58,7 +63,7 @@ The difference is 3.6 us [-14, +15] with HTTP/2 and 2.1 us [-17, +20] with HTTP/
 - A realm starts no process of the host, so no measure here has a scope of the host.
   Part 5 compares two processes in one task with two processes in two tasks, on the plain socket.
 - The figures of `bench/` in the first paragraph are of another run, under another load.
-  The difference here is about 32 us, and the difference there is about 55 us.
+  The difference here is about 28 us, and the difference there is about 55 us.
   The rest is not explained.
 - The row under `sandbox` is not measured.
 - Why HTTP/2 costs more is not measured.
@@ -81,7 +86,7 @@ The row does not count the post of each span.
 The telemetry service takes about 300 us of processor time for one export of one span.
 The figure is the export to the service, 364 us, less the same export to a handler that only reads it, 63 us, both in one process.
 One export of 100 spans takes 12 ms, at most 120 us for each span.
-So a server whose spans all arrive costs the telemetry service more than three times what its calls cost the server.
+So a server whose spans all arrive costs the telemetry service at most about 2.7 times what its calls cost the server.
 
 ## Spans are dropped
 
@@ -106,7 +111,8 @@ Neither is built.
 
 This removes the bulk of the difference.
 `connectclient` speaks HTTP/1.1 also when the wire is `h2c`, which every server of `h2c` accepts.
-In two tasks, the round trip falls from 82 us to 50 us, and the server's processor time from 80 us to 44 us.
+In two tasks, `http.Transport` with HTTP/1.1 takes 50 us, against 82 us for `connectclient` with HTTP/2, and the server's processor time is 44 us against 80 us.
+`connectclient` with HTTP/1.1 is not measured between two tasks.
 
 The costs:
 

@@ -150,7 +150,8 @@ func cpuTime(b *testing.B) time.Duration {
 }
 
 // BenchmarkCallCost is the round trip of the way of the row "task" of bench,
-// "full", and of the same way with one part taken away.
+// "full", and of the same way with one part taken away. "no-h2" also has no
+// connectclient: compare it with "no-connectclient".
 func BenchmarkCallCost(b *testing.B) {
 	const url = "http://sealab/bench/Echo"
 	newServer := func() *http.Server { return service.NewServer(smallAnswer) }
