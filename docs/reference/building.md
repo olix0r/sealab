@@ -412,6 +412,9 @@ It is the flake's `attrs-refused` check, available only on `x86_64-linux`, and d
 It checks the `/telemetry/write` binds in the `svc` realm and in each realm below it, both with and without the telemetry service.
 It is the flake's `fragments` check, available only on `x86_64-linux`, and does not require a machine: `nix build .#checks.x86_64-linux.fragments`.
 
+`nix/runsc-test.nix` evaluates the NixOS module with `services.sealab.runscPackage` set and unset, and reads the line `Exec=` of the Runner's unit.
+It is the flake's `runsc` check, available only on `x86_64-linux`, and does not require a machine: `nix build .#checks.x86_64-linux.runsc`.
+
 `nix/tether-test.nix` boots two machines and checks what an `in` rule admits to a daemon when the peer is another machine.
 It requires KVM and runs in about a minute as the flake's `tethers` check: build `.#checks.x86_64-linux.tethers.driver` and run it as shown above.
 

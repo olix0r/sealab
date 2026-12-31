@@ -776,6 +776,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   No start under `sandbox` runs with another runtime.
 - When the Runner has a path and the host cannot run `runsc` there, a start under `sandbox` fails as a task, with status 5 and one line in its log that names the path.
   A start for which podman does not mount the image `sealab` fails as a task with status 5 too, and its log holds what podman said and then one line of sealab that says so.
+  A start that cannot mark its mount of the image `sealab` fails as a task with status 5 too, and one line in its log says so.
   A start that cannot bind a part of a volume fails as a task with status 5, and one line in its log names `/vol/NAME`.
 
 A realm that needs one of these does not take `sandbox`:
@@ -1120,7 +1121,7 @@ A task is in one of five states.
 | `starting` | The task's container is being made. A task is starting from the moment that `Run` or `Spawn` accepts it. |
 | `running` | The container exists. |
 | `exited` | The task ended with status 0. |
-| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, a `/dev/kvm` that is not there or that the account cannot open with status 4, and a `runsc` that the host cannot run, an image `sealab` that podman does not mount, or a part of a volume that the start cannot bind, for a task under `sandbox` with status 5. |
+| `failed` | The task ended with another status, could not start, or lost the program that carried its streams. A part of a volume that is no directory of its volume when the start opens it fails the task with status 3, a `/dev/kvm` that is not there or that the account cannot open with status 4, and a `runsc` that the host cannot run, an image `sealab` that podman does not mount, a mount of that image that the start cannot mark, or a part of a volume that the start cannot bind, for a task under `sandbox` with status 5. |
 | `stopped` | A stop ended the task while it was starting or running: a `Stop` of the task itself or of a task above it, or the removal of its realm. A task that the host lost, as at a reboot, is `stopped` too. |
 
 The states name nothing of the backend that runs a task.
