@@ -47,6 +47,7 @@ The packages for external modules to import are `service` and `service/servicete
 - `bench/`: the benchmark of what each way of running costs (see "The benchmark").
 - `demo/`: the demos (`docs/reference/demo.md`) and `demo/provider`, a stand-in for a provider.
 - `ci/gate`: the gate program, which runs the whole test suite on a commit (see "The gate").
+- `ci/merge`: the merge queue, which moves `main` after the gate passes (see "The merge queue").
 - `release/`: the `release/build` and `release/check` commands and their Go programs (`docs/reference/releasing.md`).
 - `units/`: Quadlet unit files for the Runner, the Linker, and the telemetry service, plus volume examples.
 - `flake.nix`, `flake.lock`, `default.nix`, and `nix/`: the packages, modules, and test for Nix (see "A build with Nix").
@@ -544,6 +545,104 @@ sealab realm new sealab/ci/gate/machine --image gate-machine --device kvm \
 sealab task run --realm sealab/ci/gate dev -- sh -c \
   'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
 sealab daemon start --realm sealab/ci/gate gate
+```
+
+## The merge queue
+
+`ci/merge` is a service that brings a finished branch to `main`. It is a tool for developing sealab itself.
+It joins the branch with the latest `main`, asks the gate for the result of the joined commit, and pushes that commit to `main` when the gate passes.
+It is a program and calls no model.
+It serves one name with three endpoints. Run `sealab service describe` on the name to see what each endpoint does.
+
+| Endpoint | What it does |
+|---|---|
+| `Merge` | Takes `branch`, `commit` (a full or short ID), `message`, `author` (`Name <address>`), and `host_checked`. It joins the line, and keeps the call open until there is an answer |
+| `List` | Returns the try under way and its step, the branches that wait in order, and the latest answers |
+| `Drop` | Takes the branch of `commit` out of the line, or ends its try. It cannot end the run of the gate, and says so |
+
+```
+sealab service call /merge/Merge branch=dev/x commit=3f9c2a1b message='x: what it does'
+sealab service call /merge/List
+sealab service call /merge/Drop commit=3f9c2a1b
+```
+
+An answer of `Merge` has the branch, its full commit, `result`, `main`, the seconds that the branch `waited` in the line, and the `seconds` of its try:
+
+| `result` | Meaning | `main` |
+|---|---|---|
+| `merged` | The gate passed. `main` is the ID of the commit that landed. When the gate passed with flaky tests, `flaky` names them | moved |
+| `failed` | The gate failed. `failures` has what the gate said | the same |
+| `conflict` | git cannot join the branch. `files` names the files | the same |
+| `needs_host` | The branch changes a file that the gate does not cover: one below `tether/`, `bridge/`, `nix/`, or `internal/runner/`, or one named `flake.*`. `files` names them. Check them on a host, and call again with `host_checked=true` | the same |
+| `dropped` | A call of `Drop` took the branch out | the same |
+
+### What a try does
+
+The queue tries one branch at a time, in the order requested, with no batches. Callers that ask for the same commit share its try.
+Ending a call does not stop the try.
+To learn the answer after a call broke, call `Merge` again with the same commit.
+You get the kept answer while `main` is where that answer left it, and else the queue tries the commit anew.
+
+The queue takes the commit that the caller names, also when the branch moved since. The commit must be on a branch of the remote.
+A commit that `main` already holds is `merged` at once.
+A commit that holds the tip of `main` lands as it is.
+Else the queue makes a merge commit, with the tip of `main` as the first parent and `message` as the message.
+The author is `author`, or else the author of the branch's commit, and the committer is `merge queue <noreply@sealab.invalid>`.
+`message` can be left out only when the queue needs no merge commit.
+`main` is public, so write no host, path, or realm in `message`.
+
+`CHANGES.md` has a rule of its own, for a conflict in that file alone.
+The entries that the branch adds go above those of `main`.
+The rule holds only when the head of the file is the same on both sides, and each side keeps the entries of the merge base, byte for byte, at the end of its list.
+Each other conflict goes back to the caller.
+The queue joins commits in a bare copy of the remote, so it runs no code of a branch.
+
+The queue pushes the joined commit to the working branch, `dev/merge`, and calls `Check` of the gate with its ID.
+When the gate passes, it pushes that commit to `main` with a lease on the tip that it joined with.
+`main` only goes forward. When `main` moved in the meantime, the try starts again from the new `main`, and the branch keeps its place.
+
+While the gate or the remote is away, the try waits, and `trouble` of `List` says why.
+The queue also waits while the git service refuses a push. `Drop` ends such a wait.
+`Drop` answers `unavailable` while a push of `main` may have landed, and the queue has not yet seen whether it did.
+When the gate cannot tell, or a git command of the queue fails, the queue tries 3 times in all.
+Then `Merge` ends with `unavailable`, the branch leaves the line, and the next one goes on.
+
+The line holds at most 64 branches, and the queue keeps the last 200 answers.
+
+### Setup of the queue
+
+The queue runs in the realm `sealab/ci/merge`, with `/ci/gate` and a git service.
+The git service must allow the branch that `--main` names and the working branch, as with `--allow refs/heads/main --allow 'refs/heads/dev/*'` (`docs/reference/git.md`).
+
+**A realm that holds the queue's name can move `main`, so lend the name with care.**
+The commands below give it to `sealab` as `/merge`, outside `/ci`, so a realm that holds `/ci` does not get it.
+
+After the gate is set up (see "Setup"), run these commands on the host:
+
+```
+sealab realm bind sealab/ci --bind /ci/gate=./gate/gate
+sealab volume new merge --realm sealab/ci
+sealab realm new sealab/ci/merge --image dev --bind /git --bind /ci/gate --volume merge:state
+sealab task run --realm sealab/ci/merge dev -- sh -c \
+  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/merge ./ci/merge'
+sealab daemon new merge --realm sealab/ci/merge --serve merge dev -- /vol/state/merge --name merge --state /vol/state
+sealab realm bind sealab --bind /merge=./ci/merge/merge
+```
+
+To try the queue on another branch, make the branch at the remote, and add `--main dev/merge-trial` to the arguments of the daemon.
+A git service that allows `dev/*` alone is enough for that.
+
+The program requires `--name`, the name it serves, and `--state`, its state directory.
+`--remote` is the git remote (`sealab::git` by default), `--gate` the name of the gate (`/ci/gate` by default), `--main` the branch that the queue moves (`main` by default), and `--try` the working branch (`dev/merge` by default).
+Each try can rewind the working branch, so give it no other use, and give each queue its own.
+
+The state directory contains the line, the step under way, and the answers.
+When the queue restarts, it goes on where it was.
+To deploy a new build of the queue, stop the daemon, run the build command again, and start the daemon:
+
+```
+sealab daemon stop --realm sealab/ci/merge merge
+sealab daemon start --realm sealab/ci/merge merge
 ```
 
 ## A version
