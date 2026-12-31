@@ -131,10 +131,14 @@ type line struct {
 	cron bool
 	// network is the mark of the column NET: heldNetwork or heldTether for a
 	// task or a daemon, and for a realm one of them or both. devices is the
-	// words of the devices of a task or a daemon, or heldDevice, and image the
-	// word of the image of a task or a daemon. Each is empty when the lists say
-	// none.
+	// words of the devices of a task or a daemon, and for a realm the first of
+	// its words with the count of the others. image is the word of the image of
+	// a task or a daemon. Each is empty when the lists say none.
 	network, devices, image string
+	// sandboxed says that the line is of a realm under sandbox, or of a task or
+	// a daemon of one. No list says that a task's own start put it under
+	// sandbox.
+	sandboxed bool
 	// detail is the line that the key i shows for the line, in words.
 	detail string
 	// path is the path of the line's spans, or empty when the
@@ -150,12 +154,13 @@ type line struct {
 	use  use
 }
 
-// heldNetwork stands in the column NET for the network of a line, heldTether for
-// its tethers and heldDevice in the column DEV for the devices of a realm.
+// heldNetwork stands in the column NET for the network of a line and heldTether
+// for its tethers, and sandboxMark stands in the column BOX for a line under
+// sandbox.
 const (
 	heldNetwork = "⇄"
 	heldTether  = "⇢"
-	heldDevice  = "▣"
+	sandboxMark = "▣"
 )
 
 // node is a realm of the tree. Its sums count the calls below it, and its
@@ -170,6 +175,7 @@ type node struct {
 	// networks and devices are the words of what a realm holds.
 	networks, devices []string
 	tethered          bool
+	sandboxed         bool
 	sums              sums
 	use               use
 }
@@ -179,7 +185,7 @@ type node struct {
 type leaf struct {
 	id, label, state, path, trace, network, image string
 	devices                                       []string
-	daemon, failed, tethered                      bool
+	daemon, failed, tethered, sandboxed           bool
 	of                                            daemon
 	sums                                          sums
 	use                                           use
@@ -220,7 +226,8 @@ func (s *snapshot) treeLines(cpu map[string]float64) []line {
 func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 	// The path of a realm is the ids from the root, and its name is the
 	// names from the root, so the two agree part by part.
-	root := &node{}
+	// The root is the caller's own realm: a task with no realm named is in it.
+	root := &node{sandboxed: s.sandboxed}
 	byName := map[string]*node{"": root}
 	idOf := map[string]string{}
 	names := make([]string, 0, len(s.realms))
@@ -244,7 +251,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 			// under its whole name.
 			above, last, parent = root, name, ""
 		}
-		n := &node{name: last, id: idOf[name], key: "realm " + name, tethered: realmOf[name].Tethered}
+		n := &node{name: last, id: idOf[name], key: "realm " + name, tethered: realmOf[name].Tethered, sandboxed: realmOf[name].Sandbox}
 		for _, w := range realmOf[name].Networks {
 			n.networks = append(n.networks, w.Network)
 		}
@@ -282,6 +289,9 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		}
 		l := &leaf{id: t.ID, label: t.Label, state: t.State, network: t.Network, image: t.Word, devices: t.Devices, tethered: t.Tethered, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed, of: t.of}
 		l.use = useOf(t.MemoryBytes, t.CPUUsec, cpu, t.ID)
+		if n, ok := byName[t.Realm]; ok {
+			l.sandboxed = n.sandboxed
+		}
 		leafOf[t.ID] = l
 		placing[t.ID] = true
 		defer delete(placing, t.ID)
@@ -375,7 +385,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l, l), cron: l.of.Cron != "", network: l.netMark(), devices: strings.Join(l.devices, ","), image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
+				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), sandboxed: l.sandboxed, detail: l.of.detail(s.at) + usesText(l, l), cron: l.of.Cron != "", network: l.netMark(), devices: strings.Join(l.devices, ","), image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
 				below := l.below
 				if run := liveTask(l); merge && run != nil {
 					// The live task shares the daemon's line: its use
@@ -400,24 +410,21 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 				walkTasks(below, depth+1)
 				continue
 			}
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l, l), network: l.netMark(), devices: strings.Join(l.devices, ","), image: l.image, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l, l), network: l.netMark(), devices: strings.Join(l.devices, ","), image: l.image, sandboxed: l.sandboxed, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}
 	var walk func(n *node, depth int)
 	walk = func(n *node, depth int) {
 		for _, b := range n.below {
-			network, devices := "", ""
+			network := ""
 			if len(b.networks) > 0 {
 				network = heldNetwork
 			}
 			if b.tethered {
 				network += heldTether
 			}
-			if len(b.devices) > 0 {
-				devices = heldDevice
-			}
-			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, network: network, devices: devices, detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
+			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, network: network, devices: firstWord(b.devices), sandboxed: b.sandboxed, detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
 			walk(b, depth+1)
 		}
 		walkTasks(n.tasks, depth)
@@ -455,7 +462,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		}
 	}
 	if s.self != "" {
-		out = append([]line{{kind: taskLine, name: s.self, label: "this task", path: "/", key: "self", sums: self.sums, counted: true}}, out...)
+		out = append([]line{{kind: taskLine, name: s.self, label: "this task", sandboxed: s.sandboxed, path: "/", key: "self", sums: self.sums, counted: true}}, out...)
 		total = self.sums
 	}
 	if removed.calls != 0 {
@@ -498,6 +505,20 @@ func usesText(l, net *leaf) string {
 		text += ", devices " + strings.Join(l.devices, ", ")
 	}
 	return text
+}
+
+// firstWord is the text of the column DEV for the words of a realm's devices:
+// the first, and "+N" for the N others. A long word is cut, so that the count
+// stays. It is empty for no word.
+func firstWord(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	more := ""
+	if n := len(words) - 1; n > 0 {
+		more = "+" + strconv.Itoa(n)
+	}
+	return bound(words[0], maxDevices-len(more)) + more
 }
 
 // heldText is the detail of a realm: the words of its networks, "tethers" when
