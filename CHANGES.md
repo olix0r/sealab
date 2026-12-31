@@ -10,6 +10,43 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: the root checks an image once, and a task runs it by digest
+
+### New
+
+When the host binds an image word of the root, the Runner resolves the full image name to the id of the image, the digest of its config, and reads the config once.
+Each task of the word runs the image of that id, and a start asks podman nothing about the config of the image.
+A bind of a word whose image the host does not hold, whose image has no layer or whose config is larger than 256 KiB is refused, and the word keeps its old image.
+The Runner gives each bound image a name of its own, `localhost/sealab-bound:ID`, so that `podman image prune` and `podman untag` of your tags leave the image in place.
+The Runner removes that name when no word leads to the image.
+`podman image prune --all` and `podman rmi --force` can still remove a bound image.
+A start of a task of such a word is then refused, or the task fails, until you bind the word again.
+A new image under the same name no longer waits for a task to end, because a bind of the same name changes no realm.
+
+At its first start after the update, the Linker reads the image of each word of the root, so each word keeps the image that its name has then.
+
+With the Nix module, a switch binds each image word of the description again, and removes an image that it replaced only when no word leads to it.
+
+### Do
+
+After you build or pull an image, bind its word again on the host with `sealab realm bind --image WORD=FULL_NAME`, for example `sealab realm bind --image dev=localhost/sealab-dev:dev`.
+Until you do, each task of the word runs the image of the last bind.
+A daemon takes the new image with its next task.
+
+### Stop using
+
+Do not expect a new build under the same name to reach the next task without a bind.
+
+### Going back
+
+The older Linker runs the image that a name has at each start, and it needs no bind.
+It leaves the names `localhost/sealab-bound:ID`, which then keep images that you no longer use.
+After the step back, this removes each such name and no other:
+
+```
+podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/sealab-bound:' | xargs -r -I{} podman untag {} {}
+```
+
 ## 2026-12-31: the tests leave no podman volume behind
 
 ### New

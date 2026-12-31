@@ -401,6 +401,7 @@ type Task struct {
 type StartInput struct {
 	ID           string            `json:"id" jsonschema:"The id of the new task and of its realm: 1 to 32 lower-case letters and digits, unique on the host at any depth. The directory with this id in the realms directory must exist; the task sees it at /run/sealab."`
 	Image        string            `json:"image" jsonschema:"An image that the host already holds, by its full name: host[:port]/path[:tag][@sha256:digest], such as localhost/client:dev or quay.io/fedora/fedora:41. The host has a dot or is localhost. A short name such as ubuntu:24.04, an image id and a name with a transport prefix such as oci-archive: or dir: are refused. The host never pulls an image."`
+	Config       *ImageConfig      `json:"config,omitempty" jsonschema:"What CheckImage answered for the image. The task then runs the image of its id with this config, and the Runner does not ask podman for the config. When absent, the Runner reads the image of the name at the start."`
 	Args         []string          `json:"args,omitempty" jsonschema:"The command and its arguments. When absent, the image's own command is the task's."`
 	Env          map[string]string `json:"env,omitempty" jsonschema:"Environment variables of the task, by name. A name has letters, digits and underscores, and does not start with a digit. Other processes of the host user can read the values, so no value may be a secret."`
 	Label        *string           `json:"label,omitempty" jsonschema:"A name for people, which List and Get show: at most 64 bytes, with no control character. The Runner decides nothing by it. The Linker gives the task's label here, and keeps its own rules for a label. When absent, the task has no label; an empty label is a label."`
@@ -645,6 +646,24 @@ func (r *Runner) Services() []service.Service {
 						Output: `{}`,
 					}},
 					Call: service.Typed(r.checkTethers),
+				},
+				{
+					Name:        "CheckImage",
+					Description: "Reads an image that the host holds, and gives it a name of the Runner's own, so that a removal of its other names leaves it. It answers the config that Start takes. Errors: invalid_argument for a name that is no full name of an image, for an image that the host does not have, for one with no layer and for one whose config is larger than " + strconv.Itoa(maxImageConfig) + " bytes; unavailable when podman gives no config; internal when the name cannot be given.",
+					Examples: []service.Example{{
+						Input:  `{"image":"localhost/client:dev"}`,
+						Output: `{"name":"localhost/client:dev","id":"2f7a7a2c6e0a9d1c8c3b1c6f0d8b9a3b1f0e4d5c6b7a8990a1b2c3d4e5f60718","layers":3,"cmd":["sh"]}`,
+					}},
+					Call: service.Typed(r.checkImageOf),
+				},
+				{
+					Name:        "KeepImages",
+					Description: "Gives each image of the call a name of the Runner's own, when it has none, and takes away each such name of an image that the call does not list. Errors: invalid_argument for an id that is none; internal when a name cannot be given or taken away.",
+					Examples: []service.Example{{
+						Input:  `{"ids":["2f7a7a2c6e0a9d1c8c3b1c6f0d8b9a3b1f0e4d5c6b7a8990a1b2c3d4e5f60718"]}`,
+						Output: `{}`,
+					}},
+					Call: service.Typed(r.keepImages),
 				},
 			},
 		},
@@ -1181,7 +1200,11 @@ func (r *Runner) start(ctx context.Context, in StartInput) (startOutput, error) 
 	if r.CAFile != "" && (in.Network != "" || len(in.Tethers) > 0) {
 		asks.Go(func() { certs, certsErr = r.hasCAFile(ctx) })
 	}
-	asks.Go(func() { image, imageErr = r.readImage(ctx, in.Image) })
+	if in.Config == nil {
+		asks.Go(func() { image, imageErr = r.readImage(ctx, in.Image) })
+	} else {
+		image, imageErr = givenImage(*in.Config)
+	}
 	asks.Go(func() { seatErr = r.checkSeat(ctx) })
 	if in.Sandbox {
 		asks.Go(func() { runsc, runscErr = r.checkRunsc(ctx) })
@@ -1967,7 +1990,7 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		return nil, service.Errorf(service.InvalidArgument, format, args...)
 	}
 	if !ValidImage(in.Image) {
-		return invalid("%q is not an image name: use the full name of an image in local storage, host[:port]/path[:tag][@sha256:digest], such as localhost/client:dev", in.Image)
+		return nil, errImageName(in.Image)
 	}
 	network := "none"
 	if in.Network != "" {
@@ -2105,7 +2128,11 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 	if in.Serve {
 		argv = append(argv, "--volume="+filepath.Join(r.realmDir(in.ID), serveDir)+":"+serveMount+":rw")
 	}
-	argv = append(argv, "--", in.Image)
+	image := in.Image
+	if in.Config != nil {
+		image = in.Config.ID
+	}
+	argv = append(argv, "--", image)
 	return append(argv, in.Args...), nil
 }
 

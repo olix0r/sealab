@@ -313,6 +313,35 @@ echo '{"code":"not_found","message":"no image absent"}' > "$state/new.json"
 [ "$(tethers realm-new-refused "realm svc --image=absent")" = 1 ] || fail "realm-new-refused: the call did not fail" "$state/messages"
 grep -q "no image absent" "$state/messages" || fail "realm-new-refused: no message gives the refusal" "$state/messages"
 
+# A word of an image that the root holds from the stated name is bound again,
+# so that the root takes the build that the unit loaded. A word of a network
+# stays, and so does a word from another source, with a line.
+case_of word-again '{"images":[{"image":"base","source":"localhost/base:dev"},{"image":"other","source":"localhost/old:dev"}],"networks":[{"network":"inet","source":"pasta"}]}' '{}'
+[ "$(tethers word-again "word image base localhost/base:dev; sealab_word image other localhost/new:dev; sealab_word network inet pasta")" = 0 ] || fail "word-again: the call failed" "$state/messages"
+printf '%s\n' "--image=base=localhost/base:dev" > "$state/want"
+cmp -s "$state/want" "$state/calls" || fail "word-again: the calls are others" "$state/calls"
+grep -q "the root holds the image other from localhost/old:dev" "$state/messages" || fail "word-again: no message names the difference" "$state/messages"
+
+# An old image that the Runner names, and no other does, stays on the list, so
+# that a run after the root let go of it removes it. One with no name goes.
+case_of old-bound '{}' '{}'
+printf '%s\n' bbbb cccc > "$state/marks/old-images"
+printf '#!%s\n' "$BASH" > "$work/podman-old"
+cat >> "$work/podman-old" <<'EOF'
+case "$1 $2" in
+  "image exists") ;;
+  "image inspect") [ "$5" != bbbb ] || echo localhost/sealab-bound:bbbb ;;
+  "image rm") echo "${@: -1}" >> "$SEALAB_TEST_STATE/calls" ;;
+esac
+EOF
+chmod +x "$work/podman-old"
+SEALAB_TEST_STATE=$state timeout 20 bash -c 'set -eu -o pipefail
+  sealabPodman=$1 sealabMarks=$2/marks
+  source "$3"
+  sealab_old_images' bash "$work/podman-old" "$state" "$switch" 2> "$state/messages" || fail "old-bound: the call failed" "$state/messages"
+[ "$(cat "$state/calls")" = cccc ] || fail "old-bound: the removals are others" "$state/calls"
+[ "$(cat "$state/marks/old-images")" = bbbb ] || fail "old-bound: the list holds others" "$state/marks/old-images"
+
 # host NAME CALL: runs one call that starts or stops a unit, with a podman whose
 # image has the id in `image` and whose container runs the one in `runs`, and a
 # systemctl that writes each call as a line of `calls`, for the case in
@@ -395,4 +424,4 @@ rm "$state/linker.json"
 [ "$(tethers build build)" = 1 ] || fail "build: a Linker with no /sys/version passed" "$state/messages"
 grep -q "has no /sys/version" "$state/messages" || fail "build: no message says why" "$state/messages"
 
-echo "switch-test: 19 cases pass"
+echo "switch-test: 21 cases pass"

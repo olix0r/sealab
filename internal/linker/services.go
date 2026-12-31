@@ -1586,7 +1586,11 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 				return errNotRecorded
 			}
 		}
-		start := runner.StartInput{ID: id, Image: in.Image, Network: network, Tethers: texts, Devices: devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: held.volumes, Sandbox: sandbox}
+		image, err := l.imageOfStart(ctx, x, word, full)
+		if err != nil {
+			return err
+		}
+		start := runner.StartInput{ID: id, Image: in.Image, Config: &image, Network: network, Tethers: texts, Devices: devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: held.volumes, Sandbox: sandbox}
 		// For a reader of the host's process list, where each task has rows of
 		// its sealab-tether, with tethers or with none.
 		who := c.label
@@ -1598,7 +1602,7 @@ func (l *Linker) runIn(ctx context.Context, caller, holder *child, in runInput, 
 		if who == x.part {
 			start.TetherFor = x.fullName()
 		}
-		err := begin(ctx, holder.realmPath(), start)
+		err = begin(ctx, holder.realmPath(), start)
 		if isNotFound(err) {
 			// The Linker holds each realm and task on the path live, as
 			// launch checked, and the Runner does not: a slice went

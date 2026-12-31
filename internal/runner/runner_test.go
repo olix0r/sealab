@@ -52,9 +52,11 @@ type fakeManager struct {
 	// containers is what the service lists as containers, in podman's JSON, or
 	// no container. podman rm of containers answers their names.
 	containers string
-	asks       [][]string
-	refuse     string
-	volumes    map[string]bool
+	// imageList is what the service lists as images, or no image.
+	imageList string
+	asks      [][]string
+	refuse    string
+	volumes   map[string]bool
 	// stopErr, when set, is the answer of Stop.
 	stopErr error
 	// dirs holds the host's paths that are directories. Ask answers
@@ -837,7 +839,7 @@ func TestBothServicesDescribeThemselvesCompletely(t *testing.T) {
 	h, _, _ := newRunner(t)
 	for name, endpoints := range map[string][]string{
 		ReadService:  {"List", "Get", "Wait", "Output", "Version", "Volumes"},
-		WriteService: {"Start", "Make", "Limit", "Stop", "Remove", "MakeVolume", "RemoveVolume", "CheckTethers"},
+		WriteService: {"Start", "Make", "Limit", "Stop", "Remove", "MakeVolume", "RemoveVolume", "CheckTethers", "CheckImage", "KeepImages"},
 	} {
 		d := servicetest.Check(t, h, name)
 		var got []string

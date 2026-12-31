@@ -432,6 +432,8 @@ func TestARecordIsSyncedBeforeTheCallAnswers(t *testing.T) {
 		}
 	}
 	root := rootCaller(l)
+	// The start of the Linker wrote the checks of the root's images.
+	take()
 	newNamed(t, root, `{"name":"top"}`)
 	top := idsOf(t, l)[0]
 	wantSynced("New", top, true)

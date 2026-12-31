@@ -139,6 +139,14 @@ A name that the root binds has a source of the form `./REALM/.../NAME`, such as 
 - You can give a word a new source with `realm bind` and no realm named, and every realm that has the word gets the new source.
   The command is refused if a task is running in a realm at any depth that reaches the word's target through that word, and the message names a blocking task.
   A waiting daemon does not block the command.
+- A bind of an image word reads the image of its name, also when the name is the same, and each task of the word runs that build until the next bind of the word.
+  So after you build or pull an image, bind its word again, as in `sealab realm bind --image dev=localhost/sealab-dev:dev`.
+  A bind of the same name changes no realm's words, so no running task blocks it.
+  The bind is refused when the host does not have the image or the image has no layer, and the word keeps its old image.
+  A restart of the Linker or of a daemon uses the image of the last bind.
+- The Runner gives each image of a word of the root the name `localhost/sealab-bound:ID` of its own, so `podman image prune` and `podman untag` of your names leave it.
+  It takes that name away when no word leads to the image.
+  `podman image prune --all` and `podman rmi --force` can still remove it; a task of the word then does not start until the word is bound again.
 - `--exact` with no realm named acts on everything the root has: every name, word, and tether path that the command omits is removed.
   For example, `realm bind --exact --bind /PATH=./REALM/.../NAME2` also removes every word and every tether.
   The command is refused without changing anything if any realm has a word that the command omits, or if a realm's tether bind would match nothing.
@@ -165,11 +173,10 @@ A realm can have at most 64 images.
 `SOURCE` takes one of two forms:
 
 - For the root, a full name such as `localhost/sealab-agent:dev` (see "The words of the root").
-  The Linker checks the form of the name during `Bind`.
+  The Linker checks the form of the name during `Bind`, and the Runner reads the image (see "The words of the root").
   A full name has the form `host[:port]/path[:tag][@sha256:DIGEST]`, where the host is `localhost` or contains a dot, so `alpine:latest` returns `invalid_argument`.
   The host does not pull images when starting a task: the operator must load or pull each image first, such as with `podman pull`.
-  If the image is missing when podman starts the task, the task fails and `Wait` reports its status.
-  On a host that mounts the `sealab` image, starting a task with a missing image returns `invalid_argument` instead.
+  A bind of a name that the host does not have returns `invalid_argument`.
 - For a realm (whether made by the host or by a task), a word that its immediate parent has.
   The immediate parent of a realm directly below the root is the root.
   A task in `dev` runs `realm new build --image helper=agent`, and from the host the command is `realm new dev/build --image helper=agent`.
@@ -179,7 +186,7 @@ A realm can have at most 64 images.
 A task already running in the realm can use a new word on its next Run or Spawn.
 Without `--exact`, `realm bind` does not remove any image; use `realm unbind --image` to remove one (see "One thing taken away").
 `realm bind` requires at least one option (see "A change of a realm").
-Binding the same word to the same source changes nothing, and binding a word to a different source that leads to the same full name is accepted while tasks are running.
+Binding the same word to the same source changes nothing in a realm below the root (for a word of the root, see "The words of the root"), and binding a word to a different source that leads to the same full name is accepted while tasks are running.
 A source with the wrong form returns `invalid_argument`, and a word missing from the immediate parent returns `not_found`.
 
 `sealab realm show` prints the realm's images in a separate table with the columns `IMAGE` and `SOURCE` (including inside a realm, where `SOURCE` is the full name that the word leads to).

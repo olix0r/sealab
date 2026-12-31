@@ -60,7 +60,7 @@ The format of a body, the format of an answer and a service's errors are that se
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
 - On a host whose Runner has the flag `--sealab-image`, a task also has the image `sealab` at `/run/sealab-bin`, read-only, and the proxy there starts its command (`docs/reference/images.md`).
-  There, a `Run` or a `Spawn` with no `args` of an image that names no command, one of an image that runs as root with a malformed label `devcontainer.metadata`, and one of an image that the host does not have, get `invalid_argument`, and one of an image whose config the system cannot read gets `unavailable`.
+  There, a `Run` or a `Spawn` with no `args` of an image that names no command, one of an image that runs as root with a malformed label `devcontainer.metadata`, and one of an image that the host does not have, get `invalid_argument`.
 - A task with a network or with tethers also has the host's bundle of certificate authorities, one file, read-only, at `/run/sealab-certs/ca-certificates.crt`, unless the Runner turns this off or the host has no such file at the start.
   A task with neither has nothing there (`docs/reference/images.md`, "The certificates of the host").
 - The Linker makes `serve`, with mode 0777, so that a task of any user binds there, in the directory of each task that serves names, its own or those of its daemon, before it asks the Runner for the task, and it asks with `serve`.
@@ -221,7 +221,8 @@ A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which bin
   It holds each bind of the tethers in the same way.
   A record of an older Linker can hold the member `attrs`, and can bind the name `sealab.telemetry.facts` to itself, written bare and not as two paths: a restore ignores both, and writes nothing.
   For a realm whose source is a realm, a restore resolves each bind, image, network, device, tether and volume again against what the source restored, and a realm for which one fails is held.
-  For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and each bind of its tethers against the tethers of the root, and does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
+  For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and each bind of its tethers against the tethers of the root, and does not ask the host whether it holds a service, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
+  It reads an image only for a word of the root that has no check yet ("The words of the root").
 - A realm whose record names a task as its parent is held: no realm is below a task.
   A realm or a task whose record and the Runner differ on its parent, at a restore or at a later check of the Runner's list, is held.
 - A realm or a task that is held is served no more; the Linker stops no task of it and removes nothing of it in the Runner, its directory and its socket go, its record stays, and it logs `held` with the reason.
@@ -430,6 +431,17 @@ The same `Bind` gives the root its tethers, in the member `tethers`, and the rul
 - `New` and `Bind` of a realm directly below the root refuse with `invalid_argument` a source that is no word, such as a full image name, and with `not_found` a word that the root does not hold.
   The message gives the command that the operator runs on the host first, or the word of the root that leads to the source already.
 - A word of the root is added at any time.
+- A `Bind` of the root that gives an image word has the Runner read the image of its full name, also when the word holds that name already.
+  The record of the root holds the id of the image and its config: `User`, `Env`, `Entrypoint`, `Cmd`, `StopSignal`, the label `devcontainer.metadata`, `WORKDIR` and the count of its layers.
+  Each task of the word runs that id with that config, until the next `Bind` of the word.
+  A `Bind` whose image the host does not have, whose image has no layer or whose config is larger than 256 KiB gets `invalid_argument`, and nothing changes.
+  A new image under the same name changes no realm, so no task hinders the `Bind` that reads it.
+- The Runner gives each image of a word of the root the name `localhost/sealab-bound:ID` of its own, so that `podman image prune` and `podman untag` of another name leave the image.
+  It takes the name away when no word leads to the image.
+- A record from before the root held checks names no image.
+  The Linker has the Runner read the image of each such word at its start, and writes the record of the root.
+  When the read fails, the next task of the word reads the image and records it.
+  A realm directly below the root whose record names a full image name, from before the root held words, is read in the same way, under that name.
 - A `Bind` that gives a word another source changes what each realm that holds the word has, at any depth, and each task that starts after it has the new source.
   It is refused with `invalid_argument` when a task runs or starts in a realm that holds what the word leads to through this word.
   The message names one such task or daemon and its realm. A task of another realm does not hinder the call.
@@ -452,9 +464,8 @@ A word and a service name may be spelled alike.
   A word is therefore never a full image name, which holds `/`.
   A word that breaks the form gets `invalid_argument`.
 - The root takes a full image name as its source, in the form `host[:port]/path[:tag][@sha256:digest]`, whose host and path are lower-case, and whose host is `localhost` or has a dot; a source that is no full name gets `invalid_argument` ("The words of the root").
-  The Linker checks the form of the full image name at the `Bind`, and does not ask whether the host holds the image.
-  If the image is missing when podman starts the task, the task fails and `Wait` reports its status.
-  On a host that mounts the image `sealab`, the start of a task of a missing image gets `invalid_argument` in place of that.
+  The Linker checks the form of the full image name at the `Bind`, and the Runner reads the image then ("The words of the root").
+  A task of a word whose image the host lost after the `Bind` does not start: its `Run` gets `invalid_argument`, or the task fails and `Wait` reports its status.
 - A realm takes a word held by its immediate parent, whether the host or a task makes it. The immediate parent of a realm directly below the root is the root.
   A full image name there gets `invalid_argument`, and below another realm the message says that a realm below takes an image by the word of the realm above.
   A word that the parent does not hold gets `not_found`, with the message "the source holds no image SOURCE", where SOURCE is the word of the realm above, or for the root with the command that gives it.
@@ -472,7 +483,7 @@ A word and a service name may be spelled alike.
   A word that the realm lacks gets `not_found`, and the message lists the realm's images.
   A realm with no images cannot start a new task.
   A task that runs in a realm with no images runs on, and a restart of the Linker does not stop it.
-  The Runner starts the full name.
+  The Runner starts the id of the image that the root read, and asks podman nothing about its config ("The words of the root").
 - The task's record and the answers of `Show`, `List` and `Wait` give the full name in `image`.
   `Show`, `List` and `Wait` include `word` when the task's record holds it and omit it otherwise.
 - `/sys/service/List` gives the realm's images in its member `images` ("Requests").

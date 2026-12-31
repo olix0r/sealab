@@ -1055,3 +1055,10 @@ func quoteArgs(args []string) string {
 	}
 	return strings.Join(q, " ")
 }
+
+// CheckImage gives each image the one id, and one layer.
+func (m *memRunner) CheckImage(_ context.Context, name string) (runner.ImageConfig, error) {
+	return runner.ImageConfig{Name: name, ID: strings.Repeat("a", 64), Layers: 1}, nil
+}
+
+func (m *memRunner) KeepImages(context.Context, []string) error { return nil }

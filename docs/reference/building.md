@@ -846,7 +846,7 @@ The command performs these steps, preserving anything that already exists:
    It also tags the image as `localhost/sealab-dev:dev`.
 2. It binds the word `dev` to `localhost/sealab-dev:dev` in the root, and binds `dev` in the `sealab` realm.
    The word points to the `dev` tag rather than HASH: each commit produces a new image because its `sealab` binary includes the commit, and the Linker refuses to change a word's source while a task runs in a realm that has that word.
-   A running task keeps its current image, and the next task uses the new one.
+   The bind of this step reads the image again, so a running task keeps its current image and the next task uses the new one.
 3. It creates the `src.TRACK` volume, owned by `sealab`.
 4. For a new realm, it creates the `TRACK` directory in the `trace` volume using a temporary `sealab/TRACK-setup` realm, which it then removes.
 5. It applies the text of `nix/work-env.json` to the `sealab` realm using `sealab realm apply` without `--replace` (see `docs/reference/realms.md`, "A realm's inside as a text").

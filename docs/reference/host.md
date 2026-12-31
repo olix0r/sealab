@@ -28,7 +28,9 @@ When the Runner cannot write `<id>.stopped`, as on a full disk, the Runner that 
 
 ## podman's service
 
-The Runner asks podman for the lists of volumes and containers, and for the inspection of an image, through podman's API.
+The Runner asks podman for the lists of volumes, containers and images, and for the inspection of an image, through podman's API.
+It inspects the image of a word of the root when the host binds the word, and not at a start of a task (`docs/reference/realms.md`, "The words of the root").
+It runs `podman tag` and `podman untag` in units, to keep those images.
 At its start, the Runner starts `podman system service --time=0` as the unit `sealab-podman.service`, and waits up to 30 seconds for it to answer before it serves.
 When the service does not answer by then, a Runner with `--sealab-image` does not start, because it cannot read the ID of that image, and systemd starts the Runner again; a Runner without the flag serves, and its log says that the service does not answer yet.
 The service listens on `podman.sock` in the kept output directory, with mode 0600.
