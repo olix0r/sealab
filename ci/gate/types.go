@@ -14,7 +14,8 @@ type Result struct {
 	Result   string    `json:"result" jsonschema:"passed or failed."`
 	Passed   int       `json:"passed" jsonschema:"The tests and subtests that passed on the first try."`
 	Failed   int       `json:"failed" jsonschema:"The tests and subtests that failed on the first try."`
-	NotRun   int       `json:"not_run" jsonschema:"The tests and subtests that skipped, and the tests of go test -list that have no result."`
+	NotRun   int       `json:"not_run" jsonschema:"The tests and subtests that skipped in each place that ran them, the suite and the machine, and the tests of go test -list that have no result."`
+	Machine  string    `json:"machine" jsonschema:"ran when the machine ran the tests that the suite skipped. Else it says that the machine part did not run, and why."`
 	Seconds  int       `json:"seconds" jsonschema:"The time of the run, in seconds."`
 	Failures []Failure `json:"failures" jsonschema:"What makes the commit fail."`
 	Flaky    []Failure `json:"flaky" jsonschema:"The tests that passed on the second try, and that main has."`
@@ -24,6 +25,12 @@ type Result struct {
 const (
 	passed = "passed"
 	failed = "failed"
+)
+
+// The values of Result.Machine.
+const (
+	machineRan = "ran"
+	noMachine  = "the machine part did not run: the gate has no realm for it"
 )
 
 // The files of the directory of a run, which the gate and the suite share.
@@ -41,6 +48,9 @@ type report struct {
 	Passed int    `json:"passed"`
 	Failed int    `json:"failed"`
 	NotRun int    `json:"not_run"`
+	// Covered counts, in the report of the machine, the tests that skipped in
+	// the suite and that the machine ran.
+	Covered int `json:"covered,omitempty"`
 	// Ran are the tests at the top level that have a result.
 	Ran []testName `json:"ran"`
 	// Failures are the tests that failed and the faults outside a test.

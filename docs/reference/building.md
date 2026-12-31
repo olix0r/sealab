@@ -181,7 +181,7 @@ It serves one name with four endpoints. Run `sealab service describe` on the nam
 |---|---|
 | `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result |
 | `List` | Returns the current run, the waiting commits in order, and the latest results |
-| `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, with the middle removed if it exceeds 4 MiB, followed by each skipped test and its reason |
+| `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, then each skipped test and its reason, then what the machine said and each test that ran in neither place, with its reason. The middle is removed if the output exceeds 4 MiB |
 | `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
 
 ```
@@ -198,7 +198,8 @@ If the gate cannot fetch at the start of a run, it uses the commit and `main` fr
 
 ### What a run does
 
-A run is two tasks with the `dev` image, each in a realm directly under the gate's realm: a fetch in `fetch`, then the suite in `suite`.
+A run has up to three tasks, each in a realm directly under the gate's realm: a fetch in `fetch`, the suite in `suite`, and the machine in `machine`.
+The fetch and the suite have the `dev` image.
 A commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml` needs no fetch.
 
 The fetch runs `cargo fetch --locked` for those two manifests, and keeps the crates in the `crates` volume.
@@ -208,6 +209,8 @@ A `.cargo/config.toml` can name programs that cargo runs, and cargo reads it fro
 The fetch starts cargo at the root, outside the tree of the commit.
 When the registry does not answer, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
 The registry does not answer when cargo's error is about crates.io and is one of curl, such as a host that does not resolve, or an HTTP status 429 or 5xx.
+A `cargo fetch` ends after 10 minutes at the latest.
+When cargo then names no such cause, in an error or a warning, the gate tries 3 times in all, and then `Check` returns an error, and the next commit goes on.
 Each other error of the fetch is the commit's fault, such as a lock file that names a crate that does not exist, or a dependency from another registry, which the tether does not reach.
 
 The suite first builds `sealab-tether` and `sealab-bridge` of the commit, each with `cargo build --release --locked --offline` in its directory.
@@ -218,15 +221,16 @@ The Go tests still run, and those that need that program skip.
 Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -race -count=1 -v -timeout 25m` on every package, all in parallel.
 `internal/linker`, `internal/cli`, and `internal/top` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
 It also runs `TestHeldByAgreesWithExplainOnRandomTrees` without `-race` and with `SEALAB_PROP_CASES=60`.
-The run's realm has no services, network, podman, or systemd.
-A test that requires any of these skips and is counted in `not_run`.
+The suite's realm has no services, network, podman, or systemd.
+A test that requires any of these skips there, and the machine runs it (see "The machine").
+`not_run` counts the tests that ran in neither place.
 
 A commit passes if `gofmt` and `go vet` report nothing, every test listed by `go test -list` has a result, and no test fails.
 A failed test runs once more on its own, unless its package's test binary ended before printing its last line, for example after a panic or a timeout.
 If it then passes, and the remote's `main` at the start of the run has a test with the same package and name, the test is flaky: the commit passes, and `flaky` lists the test.
 A test that `main` does not have is new. It fails the commit, with `new_flaky` set to true and the output of its first try.
 Faults outside a test get no second try: a `go.mod` that does not parse, a failed build of a package or of a program, a panic or timeout that ends a test binary, and a race that no failed test reports.
-The `passed`, `failed`, and `not_run` counts come from the first try with `-race`, so a test that flakes there is counted in `failed`.
+The `passed`, `failed`, and `not_run` counts come from the first try, in the suite with `-race`, so a test that flakes there is counted in `failed`.
 The 60-case run of `TestHeldByAgreesWithExplainOnRandomTrees` is not included in any count, and its failure appears in `failures` or `flaky`.
 For a panic, a fatal error or a timeout, the text of a failure begins at the line that says so.
 A result contains at most 50 failures, followed by one entry with no package and no test whose text says how many more there are.
@@ -236,6 +240,7 @@ A failed commit is a valid result.
 This happens if a task of the run was stopped, a signal ended a shard, or the go command could not start its own programs, for example at the process limit.
 It also happens if a signal killed cargo or the compiler, or cargo had no memory, process or disk left.
 A test that cannot start a program for the same reason fails like any other test, so give the runs' realm enough processes.
+"The machine" says when its part gives no result.
 
 The gate keeps the results for the last 200 commits and the output of the last 20 runs. It removes the middle of any output larger than 4 MiB.
 The Go build cache persists in the `work` volume, where Go trims it, and the modules come from the `dev` image.
@@ -252,19 +257,104 @@ If the gate's realm has a name with the protocol `sealab.olix0r.net/items/v1` (`
 The item lists the tests that flaked in the last 7 days, worst first, and the gate closes it when there are none.
 A run is not affected if the list does not respond.
 
+### The machine
+
+The machine is one virtual machine of NixOS with KVM (`nix/gate-machine.nix`).
+The third task of a run boots it with the NixOS test driver and the script of the gate (`ci/gate/machine.py`).
+It runs each test that the suite skipped, whatever its reason, so a new test that needs podman or systemd needs no change of the gate.
+A test that skips there too is in `not_run`, and `Log` gives the reason of the machine.
+
+The suite builds what the machine runs, from the commit: one test binary for each package with a skipped test, `sealab`, `sealab-tether`, and `sealab-bridge`.
+The suite copies the source for the machine before it runs a test, so the machine does not get what a test of the suite writes in the source.
+The test binaries are built with cgo and without `-race`, and `sealab` with `CGO_ENABLED=0`, so the machine runs no test with `-race`.
+The suite gives the machine the skipped tests of each shard when the shard ends.
+The machine gives the programs their variables, and builds two images that hold them: `localhost/sealab:dev`, which `SEALAB_TEST_SEALAB_IMAGE` names, and `localhost/sealab-base:dev`.
+The second is the `COPY` lines of `images/base/Containerfile` on the image `localhost/sealab-base-lower:dev`, because the stage below needs the network.
+The tests run as an ordinary user with linger, in a unit of that user's systemd with `Delegate=yes`.
+
+The rule for flakes is that of the suite: a failed test runs once more, alone, in the same machine.
+`Check` returns an error, and keeps no result, when the machine cannot say what each test did:
+
+- the volume holds no machine, which is when it has no `driver/bin/nixos-test-driver`;
+- the machine does not boot, or the driver ends before its script;
+- a test of the list has no line in the output, or a signal ends a test binary;
+- a program of the commit does not start in the machine, which is then too old: build it again;
+- the machine has no end 40 minutes after the start of the suite.
+
+The suite and the machine run at the same time when the memory limit that binds the gate holds the limits of `suite` and `machine` and 2 GiB more.
+Else the machine runs after the suite, with what is left of the 40 minutes.
+The limit of each realm above `sealab/ci` binds too.
+
+A whole run with KVM on a quiet host took 1007 s, and its machine was up with its images in 41 s.
+The slowest shard of the suite, of `internal/linker`, took 790 s of its 25 minutes.
+No one has measured the peak of memory of this machine: a trial machine of this form reached 5.2 GiB.
+
+A test in the machine can write what it likes in the machine.
+The task mounts the `work` volume read-only and shares none of it with the machine, so a test cannot write the programs or the results of the suite.
+It can write the directory that the driver shares with the machine, which is on the `vm` volume and has no bound, so it can fill the disk of the host.
+It can also forge what the machine says of the commit, as a test of the suite can.
+The task has no service and no network.
+
+These tests run in neither place:
+
+- the tests of the images of the agents and of the work, which the machine does not build, such as those that `SEALAB_TEST_AGENT_IMAGE` enables;
+- the tests of the images of the services, `localhost/sealab-svc-*`, which the machine does not build;
+- the tests that need a model or a measure that a variable asks for;
+- the tests that need a network beyond the machine.
+
+#### Build the machine
+
+The operator builds the machine on the host, in a checkout, and seldom: after a change of `nix/gate-machine.nix` or of `flake.lock`.
+Build it and `dev-image` from one `flake.lock`, so that the machine has the C library that the test binaries, `sealab-tether` and `sealab-bridge` name.
+What the machine needs takes 2.7 GiB: `nix path-info -S -h .#gate-machine` prints the size.
+
+The image of the machine's task changes only with `nix/gate-machine.nix`:
+
+```
+nix build .#gate-machine-image && ./result | podman load
+sealab realm bind --image gate-machine=localhost/sealab-gate-machine:dev --device kvm=/dev/kvm
+sealab realm bind sealab --image gate-machine --device kvm
+```
+
+With no run under way, fill the volume `machine`.
+The command empties it first.
+It writes the driver last, so a fill that ends early leaves a volume that holds no machine.
+
+```
+nix run .#gate-machine-volume | sealab task run -i --realm sealab/ci/gate dev -- \
+  sh -c 'cd /vol/machine && chmod -R u+w . && find . -mindepth 1 -delete && tar -x'
+```
+
+Then give it the images of the operator, which the machine loads at each boot.
+A test whose image is missing skips.
+
+```
+podman pull docker.io/library/ubuntu:24.04
+printf 'FROM quay.io/podman/stable\nUSER 1000\n' | podman build -t localhost/sealab-nonroot:dev -
+mkdir -p bin && cp images/sealab/sealab.py bin/sealab.py
+podman build --target lower -t localhost/sealab-base-lower:dev -f images/base/Containerfile bin
+for image in docker.io/library/ubuntu:24.04 localhost/sealab-nonroot:dev localhost/sealab-base-lower:dev; do
+  name=${image##*/}
+  podman save "$image" | sealab task run -i --realm sealab/ci/gate dev -- sh -c "cat > /vol/machine/images/${name%:*}.tar"
+done
+```
+
 ### Setup
 
-The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `sealab/ci/gate/fetch` contains the fetches, and `sealab/ci/gate/suite` contains the runs.
+The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `sealab/ci/gate/fetch` contains the fetches, `sealab/ci/gate/suite` contains the runs, and `sealab/ci/gate/machine` contains the machines.
+Only `sealab/ci/gate/machine` gives a task the device `kvm`: the realms above hold the word to lend it.
+A gate with no `machine` realm runs no machine, and its results say so.
 `sealab/ci` has `/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
 The tether `/net/deps` goes down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have it.
 The suite reads the `crates` volume and cannot write it.
 A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
-The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch` and `suite`, and `/sys/service` to find an item list.
-The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so has the `crates` volume, `/vol/crates`.
+The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch`, `suite`, and `machine` and to read their limits, and `/sys/service` to find an item list.
+The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so have the `crates` volume, `/vol/crates`, the `machine` volume, `/vol/machine`, and the `vm` volume, `/vol/vm`.
 
 The realm `sealab` has the word `dev`, the name `/git` and the tether `/net/deps` (see "The work environment").
 The tether also reaches Go's module proxy and checksum database, so a task of `sealab/ci/gate` or `sealab/ci/gate/fetch` can fetch a module too.
-On the host, run these commands to serve `/ci/gate` in `sealab`:
+On the host, run these commands to serve `/ci/gate` in `sealab`.
+Then add the machine, as "Add the machine" says.
 
 ```
 sealab realm new sealab/ci --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
@@ -305,13 +395,39 @@ sealab daemon start --realm sealab/ci/gate gate
 The program requires `--name`, the name it serves, and `--state`, its state directory.
 `--work` is the runs' volume, `/vol/work` by default.
 `--realm` is the runs' realm (`suite` by default), `--fetch` is the fetches' realm (`fetch` by default), `--crates` is the volume of the crates (`/vol/crates` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::git` by default).
+`--machine` is the machines' realm (`machine` by default), `--machine-image` the word for their image (`gate-machine` by default), `--vm` the volume that they write (`/vol/vm` by default), and `--machine-files` the volume that holds the machine (`/vol/machine` by default).
 
 The state directory contains the queue, the results, and the flakes.
-When the gate restarts, it reloads its queue and rejoins the task that was running.
+When the gate restarts, it reloads its queue and rejoins the tasks that were running, that of the machine too.
 To deploy a new build of the gate, stop the daemon, run the build command again, and start the daemon:
 
 ```
 sealab daemon stop --realm sealab/ci/gate gate
+sealab daemon start --realm sealab/ci/gate gate
+```
+
+#### Add the machine
+
+The machine needs `/dev/kvm` on the host.
+Build the image of its task and give the words to the root and to `sealab`, as "Build the machine" says.
+Then wait until `List` shows no run, and run these commands.
+
+```
+sealab daemon stop --realm sealab/ci/gate gate
+sealab realm bind sealab/ci --image gate-machine --device kvm --memory 28G
+sealab volume new machine --realm sealab/ci
+sealab volume new vm --realm sealab/ci
+sealab realm bind sealab/ci/gate --image gate-machine --device kvm --volume machine:machine --volume vm:vm
+```
+
+Fill the volume `machine`, as "Build the machine" says.
+Then make the realm, build the gate, and start it:
+
+```
+sealab realm new sealab/ci/gate/machine --image gate-machine --device kvm \
+  --volume work:work:ro --volume machine:machine:ro --volume vm:vm --cpus 4 --memory 8G --processes 1024
+sealab task run --realm sealab/ci/gate dev -- sh -c \
+  'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
 sealab daemon start --realm sealab/ci/gate gate
 ```
 
@@ -414,6 +530,8 @@ It is the flake's `fragments` check, available only on `x86_64-linux`, and does 
 
 `nix/tether-test.nix` boots two machines and checks what an `in` rule admits to a daemon when the peer is another machine.
 It requires KVM and runs in about a minute as the flake's `tethers` check: build `.#checks.x86_64-linux.tethers.driver` and run it as shown above.
+
+`nix/gate-machine.nix` is the machine of the gate, its volume and the image of its task, as the packages `gate-machine`, `gate-machine-volume`, and `gate-machine-image` (see "The machine").
 
 `nix/profile-test.nix` boots one machine without a sealab module and checks that a user can install sealab with a profile even though `/usr/bin` does not contain any of the programs.
 It requires KVM as the flake's `profile` check: build `.#checks.x86_64-linux.profile.driver` and run it as shown above.

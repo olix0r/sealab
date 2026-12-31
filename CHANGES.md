@@ -19,6 +19,20 @@ The kinds of socket that it can open are those of gVisor's stack.
 Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact.
 Without `sandbox`, the send of such a datagram succeeds too, and a socket with a fixed peer reads the tether's ICMP error at a later call, when the tether sends one (`tether/docs/reference.md`, "UDP").
 
+## 2026-12-30: the gate runs the podman and systemd tests in a virtual machine
+
+### New
+
+A run of `ci/gate` has a third task. It boots one virtual machine with KVM, and runs in it the tests that the suite skipped for want of podman, systemd or a program.
+`Check` gives one result for both places. `not_run` counts the tests that ran in neither, and `Log` gives the reason for each.
+A machine that does not boot, or a test with no line in the output, breaks the run: it is never a pass.
+A gate with no realm `machine` works as before, and its result says that the machine part did not run.
+A fetch of the crates that meets its time limit is tried a bounded number of times. Then the run is broken, and the next commit goes on.
+
+### Do
+
+Build the machine and put it in its volume, make the realm `machine`, give `sealab/ci` the memory, and build the gate again, as `docs/reference/building.md`, "The gate", says.
+
 ## 2026-12-30: the task of a tether has a network namespace of its own
 
 ### New

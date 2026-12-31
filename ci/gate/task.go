@@ -20,7 +20,9 @@ const waitSeconds = 60
 // taskClient runs tasks in one realm directly below the gate's.
 type taskClient struct {
 	realm, image string
-	http         *http.Client
+	// devices are the words of the devices of each task.
+	devices []string
+	http    *http.Client
 }
 
 func newTaskClient(cfg config, realm string) *taskClient {
@@ -61,11 +63,16 @@ func (c *taskClient) post(ctx context.Context, url string, in any) ([]byte, erro
 	return answer, nil
 }
 
-// call calls an endpoint of /sys/task, again and again while the Linker does
-// not answer, as at its restart.
+// call calls an endpoint of /sys/task.
 func (c *taskClient) call(ctx context.Context, endpoint string, in, out any) error {
+	return c.callAt(ctx, "/sys/task/"+endpoint, in, out)
+}
+
+// callAt calls url, again and again while the Linker does not answer, as at its
+// restart.
+func (c *taskClient) callAt(ctx context.Context, url string, in, out any) error {
 	for pause := time.Second; ; pause = min(2*pause, 30*time.Second) {
-		answer, err := c.post(ctx, "/sys/task/"+endpoint, in)
+		answer, err := c.post(ctx, url, in)
 		var e *service.Error
 		switch {
 		case err == nil && out == nil:
@@ -103,14 +110,21 @@ func (c *taskClient) state(ctx context.Context, label string) (string, error) {
 
 // spawn starts a task. A task that has the label is that task.
 func (c *taskClient) spawn(ctx context.Context, label, workdir string, env map[string]string, args ...string) error {
-	err := c.call(ctx, "Spawn", map[string]any{
+	in := map[string]any{
 		"realm":   c.realm,
 		"image":   c.image,
 		"label":   label,
 		"args":    args,
-		"env":     env,
 		"workdir": workdir,
-	}, nil)
+	}
+	// The Linker takes no null.
+	if len(env) > 0 {
+		in["env"] = env
+	}
+	if len(c.devices) > 0 {
+		in["devices"] = c.devices
+	}
+	err := c.call(ctx, "Spawn", in, nil)
 	if isCode(err, service.AlreadyExists) {
 		return nil
 	}

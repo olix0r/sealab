@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/json"
@@ -143,6 +144,12 @@ type standin struct {
 	order []string
 	// stopped are the tasks of each Stop.
 	stopped []string
+	// holdOf and endOf are hold and end for the tasks of one command, such as
+	// "suite", by the command.
+	holdOf map[string]chan struct{}
+	endOf  map[string]string
+	// refused is the command of which each Spawn is refused.
+	refused string
 }
 
 type standinTask struct {
@@ -169,8 +176,19 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			service.WriteError(w, service.Errorf(service.AlreadyExists, "the label is taken"))
 			return
 		}
+		if in.Args[1] == s.refused {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "no device kvm"))
+			return
+		}
 		var all map[string]any
 		json.Unmarshal(body, &all)
+		// The Linker takes no env that is not an object, as null is not.
+		if env, ok := all["env"]; ok {
+			if _, object := env.(map[string]any); !object {
+				service.WriteError(w, service.Errorf(service.InvalidArgument, "the body does not fit inputSchema at env: want object"))
+				return
+			}
+		}
 		s.spawns = append(s.spawns, all)
 		if in.Args[1] == "suite" {
 			head, _ := exec.Command("git", "-C", in.Workdir, "rev-parse", "HEAD").Output()
@@ -178,7 +196,7 @@ func (s *standin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		t := &standinTask{state: "running", done: make(chan struct{})}
 		s.tasks[in.Label] = t
-		hold, end := s.hold, s.end
+		hold, end := cmp.Or(s.holdOf[in.Args[1]], s.hold), cmp.Or(s.endOf[in.Args[1]], s.end)
 		go func() {
 			defer close(t.done)
 			if hold != nil {
@@ -321,7 +339,7 @@ func TestACheckRunsTheSuiteOnceAndKeepsTheResult(t *testing.T) {
 	h := newHarness(t)
 	id := h.git("rev-parse", "main")
 	res := h.check(t, id[:8], false)
-	if res.Commit != id || res.Result != passed || res.Passed != 5 || res.Failed != 0 || res.NotRun != 1 || len(res.Failures) != 0 || len(res.Flaky) != 0 {
+	if res.Commit != id || res.Result != passed || res.Passed != 5 || res.Failed != 0 || res.NotRun != 1 || len(res.Failures) != 0 || len(res.Flaky) != 0 || res.Machine != noMachine {
 		t.Errorf("the result: %+v", res)
 	}
 	spawn := h.tasks.spawns[0]
@@ -335,7 +353,7 @@ func TestACheckRunsTheSuiteOnceAndKeepsTheResult(t *testing.T) {
 		t.Errorf("again: %d tasks", h.tasks.started())
 	}
 	out, err := h.g.log(t.Context(), commitInput{Commit: id[:8]})
-	for _, want := range []string{"--- PASS: TestPass", "example.test/m/a TestSkip: ", "no podman here"} {
+	for _, want := range []string{"--- PASS: TestPass", "example.test/m/a TestSkip: ", "no podman here", "== machine\n" + noMachine} {
 		if err != nil || !strings.Contains(out.Log, want) {
 			t.Errorf("Log: %v, no %q in:\n%s", err, want, out.Log)
 		}

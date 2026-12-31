@@ -21,7 +21,7 @@ func suiteOf(t *testing.T, files map[string]string) (report, string) {
 			t.Fatal(err)
 		}
 	}
-	rep := runSuite(t.Context(), dir)
+	rep := runSuite(t.Context(), dir, false)
 	log, _ := os.ReadFile(filepath.Join(dir, logFile))
 	return rep, string(log)
 }

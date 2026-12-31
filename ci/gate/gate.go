@@ -44,6 +44,10 @@ type config struct {
 	// Fetch is the realm of the fetch of the crates, and Crates the volume
 	// that holds them.
 	Fetch, Crates string
+	// Machine is the realm of the machine, MachineImage the word of its image,
+	// VM the volume that it writes, and MachineFiles the volume that holds the
+	// machine, at its path in that realm.
+	Machine, MachineImage, VM, MachineFiles string
 }
 
 // entry is a commit in the queue. The first one runs.
@@ -54,6 +58,11 @@ type entry struct {
 	ID      string    `json:"id,omitempty"`
 	Main    string    `json:"main,omitempty"`
 	Started time.Time `json:"started,omitzero"`
+	// Machine says that the run has a machine, which ends at Deadline.
+	Machine  bool      `json:"machine,omitempty"`
+	Deadline time.Time `json:"deadline,omitzero"`
+	// Late counts the fetches of the crates that met their limit.
+	Late int `json:"late,omitempty"`
 }
 
 // flake is what the gate keeps of one flaky test.
@@ -90,8 +99,9 @@ type gate struct {
 	cfg    config
 	logger *slog.Logger
 	git    *mirror
-	// tasks runs the suites, and fetches the fetches of the crates.
-	tasks, fetches *taskClient
+	// tasks runs the suites, fetches the fetches of the crates, and machines
+	// the machines.
+	tasks, fetches, machines *taskClient
 
 	// wake holds one value when the queue may have a new entry.
 	wake chan struct{}
@@ -106,7 +116,8 @@ type gate struct {
 // newGate reads the state of the directory cfg.State.
 func newGate(cfg config, logger *slog.Logger) (*gate, error) {
 	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[string]*call{},
-		tasks: newTaskClient(cfg, cfg.Realm), fetches: newTaskClient(cfg, cfg.Fetch)}
+		tasks: newTaskClient(cfg, cfg.Realm), fetches: newTaskClient(cfg, cfg.Fetch), machines: newTaskClient(cfg, cfg.Machine)}
+	g.machines.image, g.machines.devices = cfg.MachineImage, []string{"kvm"}
 	if err := os.MkdirAll(filepath.Join(cfg.State, "logs"), 0o700); err != nil {
 		return nil, err
 	}
@@ -268,7 +279,19 @@ func (g *gate) work(ctx context.Context) {
 			err = service.Errorf(service.Unavailable, "the run of %s broke: %v", e.Commit, err)
 		}
 		g.finish(e, res, rep, err)
-		if err := g.tasks.remove(ctx, e.label()); err != nil {
+		// A run that broke can leave its machine under way.
+		if e.Machine {
+			if err := g.machines.end(ctx, e.machineLabel()); err != nil {
+				g.logger.Warn("the task stays", slog.String("task", e.machineLabel()), slog.Any("error", err))
+			}
+		}
+		// A run that broke can leave its suite under way too, and the next
+		// run takes the directory in which it writes.
+		drop := g.tasks.remove
+		if err != nil {
+			drop = g.tasks.end
+		}
+		if err := drop(ctx, e.label()); err != nil {
 			g.logger.Warn("the task stays", slog.String("task", e.label()), slog.Any("error", err))
 		}
 		if err == nil {
@@ -309,12 +332,36 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 		if err := g.fetchCrates(ctx, e, dir); err != nil {
 			return nil, nil, err
 		}
+		has, herr := g.hasMachine(ctx)
+		if herr != nil {
+			return nil, nil, herr
+		}
+		args := []string{filepath.Join(dir, binaryFile), "suite", dir}
+		if has {
+			args = append(args, "machine")
+		}
+		e.Machine, e.Deadline = has, time.Now().UTC().Add(machineLimit).Truncate(time.Second)
+		if err := g.setHead(*e); err != nil {
+			return nil, nil, err
+		}
 		err = g.tasks.spawn(ctx, e.label(), filepath.Join(dir, srcDir),
-			map[string]string{"GOCACHE": filepath.Join(g.cfg.Work, "gocache"), "CARGO_HOME": g.cfg.Crates},
-			filepath.Join(dir, binaryFile), "suite", dir)
+			map[string]string{"GOCACHE": filepath.Join(g.cfg.Work, "gocache"), "CARGO_HOME": g.cfg.Crates}, args...)
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	// With the memory for both, the machine runs beside the suite, and else
+	// after it.
+	if e.Machine {
+		both, err := g.together(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if both {
+			if err := g.startMachine(ctx, e, dir); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	taskState, err := g.tasks.wait(ctx, e.label())
 	if err != nil {
@@ -344,6 +391,15 @@ func (g *gate) runOne(ctx context.Context, e *entry) (*Result, *report, error) {
 	if rep.Broken != "" {
 		return nil, nil, errors.New(rep.Broken)
 	}
+	if e.Machine {
+		said, err := g.joinMachine(ctx, e, dir, rep)
+		g.saveLog(e.Commit, slices.Concat(out, []byte("== machine\n"), said))
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		g.saveLog(e.Commit, append(out, "== machine\n"+noMachine+"\n"...))
+	}
 	res, err := g.judge(ctx, *e, rep)
 	return res, rep, err
 }
@@ -352,8 +408,9 @@ func (e entry) fetchLabel() string { return e.label() + "-fetch" }
 
 // fetchCrates fetches the crates of the source in dir, in a task of the realm
 // of the fetches. While crates.io does not answer, it tries again after a
-// pause, so that the commit stays in the queue. A source with no crate needs
-// no task.
+// pause, so that the commit stays in the queue. A fetch that meets its limit
+// with no such answer is tried fetchTries times in all, and then is an error. A
+// source with no crate needs no task.
 func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
 	if !slices.ContainsFunc(programs, func(p program) bool {
 		_, ok := manifest(filepath.Join(dir, srcDir), p.dir)
@@ -387,10 +444,20 @@ func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
 		if f.Broken != "" {
 			return errors.New(f.Broken)
 		}
-		if f.Network == "" {
+		if f.Late != "" {
+			e.Late++
+			if err := g.setHead(*e); err != nil {
+				return err
+			}
+			if e.Late >= fetchTries {
+				return fmt.Errorf("%s, in %d tries", f.Late, e.Late)
+			}
+		}
+		said := cmp.Or(f.Network, f.Late)
+		if said == "" {
 			return nil
 		}
-		g.logger.Warn("the gate cannot fetch the crates", slog.String("commit", e.Commit), slog.String("error", f.Network))
+		g.logger.Warn("the gate cannot fetch the crates", slog.String("commit", e.Commit), slog.String("error", said))
 		select {
 		case <-time.After(pause):
 		case <-ctx.Done():
@@ -511,17 +578,7 @@ func copyProgram(to string) error {
 	if err != nil {
 		return err
 	}
-	in, err := os.Open(self)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o700)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	return cmp.Or(err, out.Close())
+	return copyFile(self, to)
 }
 
 // judge makes the result of a run from its report. A test that passed on the
@@ -538,7 +595,10 @@ func (g *gate) judge(ctx context.Context, e entry, rep *report) (*Result, error)
 		return nil, err
 	}
 	res := &Result{Commit: e.Commit, Result: passed, Passed: rep.Passed, Failed: rep.Failed, NotRun: rep.NotRun,
-		Seconds: int(time.Since(e.Started).Seconds()), Failures: []Failure{}, Flaky: []Failure{}}
+		Seconds: int(time.Since(e.Started).Seconds()), Machine: noMachine, Failures: []Failure{}, Flaky: []Failure{}}
+	if e.Machine {
+		res.Machine = machineRan
+	}
 	for _, f := range rep.Failures {
 		x := Failure{Package: f.Package, Test: f.Test, Text: f.Text}
 		if f.PassedAlone && inMain[f.testName] {
