@@ -24,6 +24,10 @@ The change is the text after this file.
 - Write the least code that does it, in the words and the shape of the code around it.
   State once what the code states once: add no second list of what a function or a table already holds.
 - For each example and each sentence that you change, name the test that fails without it.
+- A change that adds or touches a bound (a most of bytes, rows, records, streams or connections) has a test at a count near the live one, where the cost of a write at the bound does not grow with the size of the store.
+  For SQLite, check the query plan of each statement on the write path: no scan of a table or an index that grows with the store.
+  For a file or a structure in memory, compare the cost of a write at two sizes far apart.
+  A small bound in a small store is not enough: a removal that cost 0.2 ms at ten thousand rows cost 115 ms at four million.
   Where none does, write one, or say that none does.
   A new test must catch a fault that the nearest test beside it does not: say which.
 - Search also for each literal that builds the thing that you change, in the code and in the tests: a stand-in or an example that leaves the new part out still states the old behavior.

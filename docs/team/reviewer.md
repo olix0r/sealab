@@ -38,6 +38,7 @@ You read their results, and you write your own findings.
 3. Is each new behavior held by a test?
    Read the tests that the change adds, and name each new behavior that a caller can meet and that no test holds.
    A test that was only edited to fit the new output holds less than a test of the rule.
+   A bound that the change adds or touches, with no test that the cost of a write at the bound does not grow with the size of the store (`worker.md`), makes a REPAIR.
    Where the change moves what the code takes and what it refuses, try the cases against the code before and after: the value absent, right, wrong, and malformed.
    Say what is now taken that was refused, and the reverse.
 4. Run `gofmt -l .`, `go vet ./...` and `go test ./...`.
