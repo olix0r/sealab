@@ -896,14 +896,18 @@ func TestSystemdRunsTheStopCommandOnceForAUnitThatEndsByItself(t *testing.T) {
 			if err := start(ctx, m, unit, cmd); err != nil {
 				t.Fatal(err)
 			}
+			// The unit can be absent before systemd lists it, so its absence
+			// alone does not say that it ended: the test waits for the Stop
+			// command's line too.
 			for {
 				u, ok := find(t, ctx, m, unit)
-				if !ok || u.Active == "inactive" || u.Active == "failed" {
+				_, err := os.Stat(file)
+				if err == nil && (!ok || u.Active == "inactive" || u.Active == "failed") {
 					break
 				}
 				select {
 				case <-ctx.Done():
-					t.Fatalf("%s did not end", unit)
+					t.Fatalf("%s did not end with its Stop command", unit)
 				case <-time.After(50 * time.Millisecond):
 				}
 			}
