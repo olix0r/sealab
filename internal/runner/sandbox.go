@@ -38,6 +38,11 @@ func ValidRunsc(path string) bool {
 // task in, in one word with a blank between two options: nothing for a task
 // that is not under sandbox, and for one that is, runsc with its flags or a
 // refusal. They are options of podman and not of run.
+//
+// No option is a network flag of runsc, so each task uses gVisor's own network
+// stack: with a tether, with a network word and with neither. Do not add
+// network=host: it gives the task the socket calls of the host's kernel, which
+// the sandbox exists to keep away.
 func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 	if !in.Sandbox {
 		return "", nil
@@ -72,15 +77,6 @@ func (r *Runner) sandboxRuntime(in StartInput) (string, error) {
 		// process of the host holds. Without "open", runsc refuses the
 		// connect.
 		options = append(options, "--runtime-flag=host-uds=open")
-	}
-	if len(in.Tethers) > 0 {
-		// A task with tethers uses the network stack of the host's kernel,
-		// in the network namespace that sealab-tether makes for the task.
-		// gVisor's own stack on the task's end of the pair is tried with a
-		// stand-in for the gate, and not with the gate
-		// (tether/rfcs/0002-the-two-namespaces.md, "The layout"). A task with
-		// no tether keeps gVisor's own.
-		options = append(options, "--runtime-flag=network=host")
 	}
 	return strings.Join(options, " "), nil
 }

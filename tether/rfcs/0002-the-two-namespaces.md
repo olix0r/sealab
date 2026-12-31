@@ -60,7 +60,7 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 8. The gate holds the task's namespace as a descriptor until the pair stands, and no longer.
 
 Under `runsc` with no network flag, a task uses gVisor's own network stack: that stack owns the task's end of the pair, and the host's kernel gets the frames that it made, and no socket call of the task (tried with a stand-in, for TCP over IPv4).
-sealab's Runner gives `runsc` the flag `network=host` for a task with a tether, so such a task uses the network stack of the host's kernel in the task's namespace.
+sealab's Runner gives `runsc` no network flag, so a task under `sandbox` with a tether uses gVisor's own network stack.
 
 ## The processes
 
@@ -331,4 +331,3 @@ No task runs code that is not ours behind rasta before slice 3.
 - **The cost of the pair.** One more hop for each packet, and one more namespace and one more interface for each task. `tests/host/cost.sh` measures a stream and 2,000 short connections. It ran twice with each layout on one host. The two namespaces gave 2410 and 4635 MiB/s, and 159 and 168 µs for a connection. One namespace gave 2913 and 3929 MiB/s, and 165 and 173 µs. The difference is within the noise of the measure.
 - **One tether's namespace for a realm?** Each task has its own tether's namespace and its own four processes. The layout also permits one tether's namespace for all tasks of a realm, with one pair for each task. A realm's tasks run in one set of allowances, so the table would not differ between them. It would cost answers to these: which task an `in` allowance leads to, how a fact names its task, who starts and ends processes that outlive a task, and whether two tasks of a realm reach each other. A fault of the tether would then end the network of each task of the realm, and not of one. The task's side is the same in both.
 - **No kernel stack on the task's side.** `runsc` has an experimental option that gives the sandbox's frames to a program over a unix socket. The gate would then need a TCP/IP stack of its own, which this RFC chose not to have.
-- **The Runner's flag for a task under `sandbox`.** With the pair, sealab's Runner can give `runsc` no network flag, and the sentence of sealab's contract that a realm with a tether has the host's network stack can go. Neither is done.

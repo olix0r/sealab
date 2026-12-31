@@ -132,9 +132,6 @@ Nobody tried these points.
 - **What a task's usage counts.** The memory of a task under `sandbox` counts the sandbox too.
   Does `memory.stat` of the unit count the memory file of gVisor as `anon`, as `file_mapped`, or as neither?
 - **A stop.** Does the end of the unit end each process of the sandbox?
-- **A tether with gVisor's own network stack.** A task with a tether has the network stack of the host's kernel.
-  The other way is a `runsc` with no network flag, so that gVisor's stack owns the task's end of the pair.
-  It is tried with a stand-in for the gate, and not with the gate (`tether/rfcs/0002-the-two-namespaces.md`, "The layout").
 - **A second host, a second version of `runsc`, and aarch64.**
 
 ## A bound on CPU

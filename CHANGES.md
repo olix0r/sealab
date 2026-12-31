@@ -10,6 +10,14 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a task under `sandbox` with a tether uses gVisor's own network stack
+
+### New
+
+A task under `sandbox` with a tether uses gVisor's own network stack, and no longer makes socket calls to the host's kernel.
+The kinds of socket that it can open are those of gVisor's stack.
+Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact; under `host`, the send fails with an ICMP error.
+
 ## 2026-12-30: the task of a tether has a network namespace of its own
 
 ### New
