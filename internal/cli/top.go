@@ -43,7 +43,8 @@ means neither. The view does not know the network of the task that it runs in,
 so NET is blank there too. DEV holds the words of the devices of a task or a
 daemon, and IMAGE the word of its image in its realm. For a realm, DEV is the
 word of its device, or the first word and +N when it holds N more, as kvm+1,
-and IMAGE is blank.
+and IMAGE is blank. A realm that shares its line with its one task or daemon
+shows the image, the network and the devices of that task or daemon.
 A daemon whose task starts or runs has one line, with the use of that task,
 and the tasks that the task ran stand below it. The key i gives the state of a
 daemon in words, the names that it serves, and the networks, the tethers and

@@ -19,6 +19,7 @@ It holds `▣` on the line of each realm under `sandbox`, and on the line of eac
 A task that its own start put under `sandbox` in a plain realm has no `▣`, because no list says so.
 The column `DEV` no longer holds `▣`.
 The line of a realm shows the words of its devices in `DEV`: one word, or the first and `+N` when it holds more, as in `kvm+1`.
+A realm that shares its line with its one task or daemon, as `lab#lead`, shows the devices of that task or daemon there, as before.
 
 ## 2026-12-30: the task of a tether has a network namespace of its own
 
