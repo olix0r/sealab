@@ -45,6 +45,8 @@ type helperConfig struct {
 	SystemdCat string `json:"systemd_cat"`
 	// SealabTether is the path of sealab-tether.
 	SealabTether string `json:"sealab_tether"`
+	// PodmanSocket is the path of the socket of podman's service.
+	PodmanSocket string `json:"podman_socket"`
 }
 
 func TestMain(m *testing.M) {
@@ -87,6 +89,7 @@ func serveHelper(v string) error {
 		SystemdCat: c.SystemdCat,
 
 		SealabTether: c.SealabTether,
+		PodmanSocket: c.PodmanSocket,
 		names:        names{base: c.Base},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -94,6 +97,9 @@ func serveHelper(v string) error {
 		io.Copy(io.Discard, os.Stdin)
 		cancel()
 	}()
+	if err := r.StartPodman(ctx); err != nil {
+		return err
+	}
 	go r.Watch(ctx)
 	srv := &http.Server{Handler: service.Handler(r.Services()...)}
 	srv.RegisterOnShutdown(r.Close)
@@ -167,7 +173,7 @@ func NewTestHost(t *testing.T, image, socket, realms, output string, log io.Writ
 		}
 	})
 	stopTopsAtEnd(t, m, h.names)
-	c := helperConfig{Base: h.names.baseName(), Socket: socket, Podman: podman, Realms: realms, Output: output, SealabTether: program}
+	c := helperConfig{Base: h.names.baseName(), Socket: socket, Podman: podman, Realms: realms, Output: output, SealabTether: program, PodmanSocket: socketPath(t)}
 	if cat, err := exec.LookPath("systemd-cat"); err == nil {
 		c.SystemdCat = cat
 	}

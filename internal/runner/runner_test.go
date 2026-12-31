@@ -41,18 +41,16 @@ type fakeManager struct {
 	stops []string
 	// ended lists the stems that StopServices was given.
 	ended []string
-	// asked is what Ask answers to podman volume ls, or no volume, and
-	// asks lists each command that it ran. Ask answers podman volume ls
-	// with the volumes of asked that have the label of its filter, as
-	// podman does. It answers create with its last
+	// asked is what the service lists as podman's volumes, or no volume, and
+	// asks lists each command that Ask ran. Ask answers create with its last
 	// argument and rm with each name, one to a line, as podman prints the
 	// names that they act on, unless refuse holds the command's verb among
 	// its words. A create of a name that volumes has answers nothing, and a
 	// create adds its name to volumes, also a refused one, as a create whose
 	// answer is lost.
 	asked string
-	// containers is what Ask answers to podman ps, in podman's JSON, or no
-	// container. podman rm of containers answers their names.
+	// containers is what the service lists as containers, in podman's JSON, or
+	// no container. podman rm of containers answers their names.
 	containers string
 	asks       [][]string
 	refuse     string
@@ -87,6 +85,14 @@ type fakeManager struct {
 	imageAnswer func(argv []string) ([]byte, error)
 	// realms is the Runner's directory of realms.
 	realms string
+	// queries lists each query that the stand-in of podman's service got.
+	queries []string
+	// inspect, when set, answers its inspection of an image.
+	inspect func(name string) (status int, body string)
+	// arrived, when set, gets each query before its answer, with "image" for
+	// an inspection and the filter for a list of volumes, and with ok it
+	// answers in place of the service.
+	arrived func(kind string) (status int, body string, ok bool)
 }
 
 func newFake() *fakeManager {
@@ -150,9 +156,9 @@ func (f *fakeManager) Start(_ context.Context, unit, slice, description string, 
 	return nil
 }
 
-// The ask of an image is kept apart from asks, which hold what a test says of
-// volumes and directories. With no imageAnswer, the answer to an ask of an image
-// is that of one with a layer, no WORKDIR and no link.
+// The check of links of an image is kept apart from asks, which hold what a test
+// says of volumes and directories. With no imageAnswer, its answer is that the
+// image has no link.
 func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -186,13 +192,7 @@ func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, e
 		}
 		return []byte(out.String()), nil
 	}
-	switch argv[1] {
-	case "ps":
-		if f.containers == "" {
-			return []byte("[]"), nil
-		}
-		return []byte(f.containers), nil
-	case "rm":
+	if argv[1] == "rm" {
 		return []byte(strings.Join(argv[slices.Index(argv, "--")+1:], "\n") + "\n"), nil
 	}
 	verb, last := argv[2], argv[len(argv)-1]
@@ -201,20 +201,6 @@ func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, e
 		f.volumes[last] = true
 	}
 	switch {
-	case verb == "ls" && f.asked == "":
-		return []byte("[]"), nil
-	case verb == "ls":
-		var all, out []podmanVolume
-		if err := json.Unmarshal([]byte(f.asked), &all); err != nil {
-			return nil, err
-		}
-		for _, v := range all {
-			key, ok := strings.CutPrefix(last, "--filter=label=")
-			if _, has := v.Labels[key]; !ok || has {
-				out = append(out, v)
-			}
-		}
-		return json.Marshal(out)
 	case slices.Contains(strings.Fields(f.refuse), verb), verb == "create" && exists:
 		return nil, nil
 	case verb == "rm":
@@ -231,17 +217,14 @@ func (f *fakeManager) askImage(ctx context.Context, argv []string) ([]byte, erro
 	if f.imageContext != nil {
 		f.imageContext(ctx)
 	}
-	switch {
-	case f.imageAnswer != nil:
+	if f.imageAnswer != nil {
 		return f.imageAnswer(argv)
-	case argv[4] == inspectScript:
-		return []byte(inspected("")), nil
 	}
 	return []byte("ok\x00"), nil
 }
 
 func (f *fakeManager) Read(ctx context.Context, _ string, argv []string) (io.ReadCloser, error) {
-	if len(argv) > 4 && (argv[4] == inspectScript || argv[4] == configScript || argv[4] == imageScript) {
+	if len(argv) > 4 && argv[4] == imageScript {
 		out, err := f.askImage(ctx, argv)
 		if err != nil {
 			return nil, err
@@ -361,7 +344,7 @@ func newRunner(t *testing.T, ids ...string) (http.Handler, *fakeManager, string)
 		}
 	}
 	f.realms = realms
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: realms, Output: t.TempDir()}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: realms, Output: t.TempDir()}
 	return service.Handler(r.Services()...), f, realms
 }
 

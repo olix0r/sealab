@@ -45,7 +45,7 @@ func TestATaskWhoseUnitNeverRanIsFailed(t *testing.T) {
 	if _, unit := later.units["sealab-realm-a.service"]; unit || later.units["sealab-realm-a.slice"].Name == "" {
 		t.Fatalf("the host held %v, want the slice of the task with no unit", later.units)
 	}
-	next := &Runner{Manager: later, Podman: "/usr/bin/podman", Realms: r.Realms, Output: kept}
+	next := &Runner{PodmanSocket: later.service(t), Manager: later, Podman: "/usr/bin/podman", Realms: r.Realms, Output: kept}
 	h = service.Handler(next.Services()...)
 	want := taskJSON{ID: "a", State: "failed", Reason: "tether"}
 	if got, status := getTask(t, h, "/", "a"); status != http.StatusOK || !reflect.DeepEqual(got, want) {

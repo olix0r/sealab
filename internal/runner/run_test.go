@@ -130,7 +130,7 @@ func TestARunnerThatStartsAfterATetherDiedGivesTheReasonTether(t *testing.T) {
 	r, h, f, out := runRunner(t, 0, "ab12")
 	startDetached(t, h, "ab12")
 	f.units["sealab-realm-ab12.service"] = Unit{Name: "sealab-realm-ab12.service", Description: "sealab task", Active: "failed"}
-	next := &Runner{Manager: f, Podman: r.Podman, Realms: r.Realms, Output: out}
+	next := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: r.Podman, Realms: r.Realms, Output: out}
 	var got listOutput
 	call(t, service.Handler(next.Services()...), "/"+ReadService+"/List", `{}`, &got)
 	if len(got.Tasks) != 1 || got.Tasks[0].Reason != ReasonTether || got.Tasks[0].ExitCode != nil {

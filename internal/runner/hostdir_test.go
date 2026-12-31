@@ -47,13 +47,11 @@ func TestMakeVolumeOfADirectoryMakesAVolumeOfItsFiles(t *testing.T) {
 	f.dirs = map[string]bool{"/": true, "/srv": true, "/srv/a.b_c-D9": true}
 	call(t, h, makeVolume, `{"name":"team.keys","directory":"/srv/a.b_c-D9"}`, &struct{}{})
 	want := [][]string{
-		{"/usr/bin/podman", "volume", "ls", "--format=json", "--filter=label=sealab.volume"},
-		{"/usr/bin/podman", "volume", "ls", "--format=json", "--filter=label=sealab.realm"},
 		{"/usr/bin/podman", "unshare", "stat", "--format=%F %n", "--", "/", "/srv", "/srv/a.b_c-D9"},
 		{"/usr/bin/podman", "volume", "create", "--label=sealab.volume=team.keys", "--uid=0", "--gid=0", "--opt=type=none", "--opt=o=bind", "--opt=device=/srv/a.b_c-D9", "sealab-vol-team-keys"},
 	}
-	if !reflect.DeepEqual(listsInOrder(f.asks), want) {
-		t.Fatalf("the Runner asked\n %q\nwant %q", f.asks, want)
+	if got := listsOf(f); !slices.Equal(got, lists) || !reflect.DeepEqual(f.asks, want) {
+		t.Fatalf("the service got %q, and the units\n %q\nwant %q", got, f.asks, want)
 	}
 }
 

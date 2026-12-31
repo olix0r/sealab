@@ -42,7 +42,7 @@ func sealabTetherRunner(t *testing.T, program string) (http.Handler, *fakeManage
 	f.answer = func(argv []string) ([]byte, error) {
 		return exec.Command(argv[0], argv[1:]...).Output()
 	}
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: t.TempDir(), SealabTether: program}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: t.TempDir(), SealabTether: program}
 	return service.Handler(r.Services()...), f
 }
 
@@ -178,15 +178,9 @@ func tetherStart(t *testing.T) (bus *wireBus, r *Runner) {
 	t.Helper()
 	bus, m := newWireBus(t)
 	answer := func(argv []string) []byte {
-		switch {
-		case slices.Contains(argv, "--filter=label="+VolumeLabel):
-			return []byte(`[{"Name":"sealab-vol-team-src","Mountpoint":"/srv/src","Labels":{"sealab.volume":"team.src"}}]`)
-		case slices.Contains(argv, "--filter=label="+RealmLabel):
-			return []byte("[]")
-		}
 		return []byte(strings.Repeat("directory\n", len(argv)-slices.Index(argv, "--")-1))
 	}
-	r = &Runner{Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: t.TempDir(), Output: t.TempDir(),
+	r = &Runner{PodmanSocket: hostPodman(t, `[{"Name":"sealab-vol-team-src","Mountpoint":"/srv/src","Labels":{"sealab.volume":"team.src"}}]`), Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: t.TempDir(), Output: t.TempDir(),
 		SystemdCat: "/usr/bin/systemd-cat"}
 	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
 		t.Fatal(err)
@@ -350,7 +344,7 @@ func wantThere(t *testing.T, there bool, files []string) {
 
 func TestARemoveRemovesTheFilesOfTheTasksTethers(t *testing.T) {
 	f := newFake()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}
 	f.add("/a", "sealab task", "failed")
 	gone, kept := tethersLeft(t, r.Output, "a"), tethersLeft(t, r.Output, "b")
 	call(t, service.Handler(r.Services()...), "/"+WriteService+"/Remove", `{"id":"a"}`, &struct{}{})
@@ -411,7 +405,7 @@ func TestOutputOfTheTetherStreamGivesTheFactsAsTheLogIsRead(t *testing.T) {
 // answer for a task that does not exist.
 func TestTheFactsHaveTheReadersOfTheLog(t *testing.T) {
 	m := &endable{fakeManager: newFake()}
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}
 	m.add("/maker", "sealab task", "active")
 	m.add("/maker/a", "sealab task", "active")
 	m.add("/other", "sealab task", "active")

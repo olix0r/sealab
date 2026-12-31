@@ -118,7 +118,7 @@ func startedProfile(t *testing.T, r *Runner, f *fakeManager, id string) string {
 func profileRunner(t *testing.T) (*Runner, *fakeManager) {
 	t.Helper()
 	f := newFake()
-	return &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}, f
+	return &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}, f
 }
 
 func readFile(t *testing.T, path string) []byte {
@@ -350,7 +350,7 @@ func TestAStartReplacesAProfileThatIsNotTheRunners(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A Runner that starts again, on the same directories.
-		r = &Runner{Manager: f, Podman: r.Podman, Realms: r.Realms, Output: r.Output}
+		r = &Runner{PodmanSocket: f.service(t), Manager: f, Podman: r.Podman, Realms: r.Realms, Output: r.Output}
 		startedProfile(t, r, f, "again"+string(rune('a'+i)))
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 			t.Fatalf("%d: the profile is no regular file: %v %v", i, info, err)

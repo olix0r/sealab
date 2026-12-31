@@ -26,9 +26,9 @@ func (a askedOf) Ask(_ context.Context, _ string, argv []string) ([]byte, error)
 	return a.answer(argv), nil
 }
 
-// An ask of the image gets the answer of an image that the host does not have.
+// A check of the links answers nothing.
 func (a askedOf) Read(context.Context, string, []string) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader("missing\x00")), nil
+	return io.NopCloser(strings.NewReader("")), nil
 }
 
 // The whole call to systemd of a start that names no tether: each property of
@@ -36,13 +36,10 @@ func (a askedOf) Read(context.Context, string, []string) (io.ReadCloser, error) 
 // expected text in testdata is what a Start with no member tethers makes, so a
 // change to it is a change of every task that has no tether.
 func TestAStartWithNoTetherMakesTheUnitsOfATaskWithNone(t *testing.T) {
+	const volumes = `[{"Name":"sealab-vol-team-src","Mountpoint":"/srv/src","Labels":{"sealab.volume":"team.src"}},` +
+		`{"Name":"sealab-vol-team-cache","Mountpoint":"/srv/cache","Labels":{"sealab.volume":"team.cache"}}]`
 	answer := func(argv []string) []byte {
 		switch {
-		case slices.Contains(argv, "--filter=label="+VolumeLabel):
-			return []byte(`[{"Name":"sealab-vol-team-src","Mountpoint":"/srv/src","Labels":{"sealab.volume":"team.src"}},` +
-				`{"Name":"sealab-vol-team-cache","Mountpoint":"/srv/cache","Labels":{"sealab.volume":"team.cache"}}]`)
-		case slices.Contains(argv, "--filter=label="+RealmLabel):
-			return []byte("[]")
 		case argv[1] == "unshare" && argv[2] == "stat":
 			return []byte(strings.Repeat("directory\n", len(argv)-slices.Index(argv, "--")-1))
 		}
@@ -69,7 +66,7 @@ func TestAStartWithNoTetherMakesTheUnitsOfATaskWithNone(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(realms, c.in.ID, serveDir), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			r := &Runner{Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", Realms: realms, Output: output,
+			r := &Runner{PodmanSocket: hostPodman(t, volumes), Manager: askedOf{m, answer}, Podman: "/usr/bin/podman", Realms: realms, Output: output,
 				SystemdCat: "/usr/bin/systemd-cat", SealabTether: "/opt/sealab-tether"}
 			body, err := json.Marshal(c.in)
 			if err != nil {

@@ -32,11 +32,18 @@ type meeting struct {
 }
 
 func newMeeting(f *fakeManager, kind func([]string) string, want ...string) *meeting {
-	return &meeting{fakeManager: f, kind: kind, want: want, all: make(chan struct{})}
+	m := &meeting{fakeManager: f, kind: kind, want: want, all: make(chan struct{})}
+	f.arrived = func(k string) (int, string, bool) {
+		m.meet(k)
+		return 0, "", false
+	}
+	return m
 }
 
-func (m *meeting) arrive(argv []string) {
-	k := m.kind(argv)
+func (m *meeting) arrive(argv []string) { m.meet(m.kind(argv)) }
+
+// meet holds the ask of the kind k until each of want was made.
+func (m *meeting) meet(k string) {
 	if !slices.Contains(m.want, k) {
 		return
 	}
@@ -73,15 +80,10 @@ func (m *meeting) Read(ctx context.Context, unit string, argv []string) (io.Read
 	return m.fakeManager.Read(ctx, unit, argv)
 }
 
-// askKind names each ask of a start by what it asks: the label of a list of
-// volumes, the script of an ask of the image, or the last word of another.
+// askKind names each ask of a unit: "links" for the check of links, and else
+// its last word.
 func askKind(argv []string) string {
-	switch {
-	case argv[1] == "volume":
-		return argv[len(argv)-1]
-	case len(argv) > 4 && argv[4] == inspectScript:
-		return "image"
-	case len(argv) > 4 && argv[4] == imageScript:
+	if len(argv) > 4 && argv[4] == imageScript {
 		return "links"
 	}
 	return argv[len(argv)-1]
@@ -143,7 +145,7 @@ func dirsOf(paths ...string) map[string]bool {
 	return dirs
 }
 
-// fault is one ask that goes wrong.
+// fault is one ask or query that goes wrong.
 type fault struct {
 	kind   string
 	answer string
@@ -152,16 +154,15 @@ type fault struct {
 	want string
 }
 
-// faulty is a stand-in for systemd at which the asks of faults go wrong. The ask
-// of slow answers after the others.
+// faulty is a stand-in for systemd and for podman's service at which the asks
+// of faults go wrong. The ask of slow answers after the others.
 type faulty struct {
 	*fakeManager
 	faults []fault
 	slow   string
 }
 
-func (m *faulty) fault(argv []string) (fault, bool) {
-	k := askKind(argv)
+func (m *faulty) fault(k string) (fault, bool) {
 	if k == m.slow {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -173,7 +174,7 @@ func (m *faulty) fault(argv []string) (fault, bool) {
 }
 
 func (m *faulty) Ask(ctx context.Context, unit string, argv []string) ([]byte, error) {
-	if f, ok := m.fault(argv); ok {
+	if f, ok := m.fault(askKind(argv)); ok {
 		return []byte(f.answer), f.err
 	}
 	if argv[len(argv)-1] == hostCA {
@@ -183,7 +184,7 @@ func (m *faulty) Ask(ctx context.Context, unit string, argv []string) ([]byte, e
 }
 
 func (m *faulty) Read(ctx context.Context, unit string, argv []string) (io.ReadCloser, error) {
-	if f, ok := m.fault(argv); ok {
+	if f, ok := m.fault(askKind(argv)); ok {
 		return io.NopCloser(strings.NewReader(f.answer)), f.err
 	}
 	return m.fakeManager.Read(ctx, unit, argv)
@@ -213,7 +214,15 @@ func TestStartAnswersWithTheErrorOfTheFirstAskThatFails(t *testing.T) {
 		r, f := sandboxRunner(t)
 		f.asked, f.dirs = listedDirs, dirsOf("/srv/keys/w", "/srv/models/b", src+"/a")
 		r.CAFile = hostCA
-		r.Manager = &faulty{fakeManager: f, faults: bad, slow: slow}
+		m := &faulty{fakeManager: f, faults: bad, slow: slow}
+		r.Manager = m
+		f.arrived = func(k string) (int, string, bool) {
+			x, ok := m.fault(k)
+			if x.err != nil {
+				return http.StatusInternalServerError, x.err.Error(), ok
+			}
+			return http.StatusOK, x.answer, ok
+		}
 		w := call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start",
 			`{"id":"cd34","image":"localhost/i","sandbox":true,"tethers":["out tls to example.com:443"]`+startWithDirectories+`}`, nil)
 		var e service.Error

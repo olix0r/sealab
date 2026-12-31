@@ -290,7 +290,7 @@ bin/sealab volume remove main.scratch
 
 The name of a realm-owned volume (the `NAME` in `sealab volume new NAME`) must be a service name of at most 48 bytes that does not start with `sealab` in any case.
 A realm can own at most 64 volumes, and all realms on the host can own at most 512 volumes in total.
-This limit comes from how the Runner reads podman's volume list, and the operator cannot change it.
+These limits are fixed in sealab, and the operator cannot change them.
 A realm that already has a volume under a name cannot own a volume with the same name.
 A volume's lifetime matches its owner's: removing a realm removes the volumes it owns, while a restart or reboot keeps them.
 Before removing a volume, the Runner removes any stopped container matching its own naming pattern (`sealab-task-ID`) that references the volume, such as the container of a failed task.

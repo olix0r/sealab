@@ -20,12 +20,9 @@ const maxVolumes = 16
 const maxOwnedIn = 64
 
 // maxOwnedVolumes bounds the volumes that realms own, on the whole host,
-// counted over the records of the live realms. The Runner asks podman for the
-// volumes that carry a label with one ask, and Ask reads at most 1 MiB of its
-// answer, so the bound is a fact of that read and not a cap of the operator:
-// the list of a host that holds this many, and the volumes that every
-// realm that the host's cap allows owns, stays below a third of a read. A
-// directory of the host of the greatest length for each keeps it below the read.
+// counted over the records of the live realms. The Runner asks podman's service
+// for the volumes that carry a label with one query, and reads at most 16 MiB of
+// the answer. The list of a host that holds this many stays far below that.
 const maxOwnedVolumes = 512
 
 // volume is a volume of a realm as its maker gave it, SOURCE:NAME[:MODE].

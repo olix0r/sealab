@@ -51,7 +51,8 @@ systemctl --user daemon-reload
 systemctl --user start sealab-telemetry sealab-runner sealab-linker
 ```
 
-These three units are the system units: the Linker, the Runner, and telemetry.
+These three units are the units of the system that you install: the Linker, the Runner, and telemetry.
+The fourth unit of the system is `sealab-podman.service`, the service of `podman`, which the Runner starts at its own start and which needs no install (`docs/reference/host.md`, "podman's service").
 Install and update them together.
 Every other service is a daemon or a task in a realm.
 Building telemetry requires a C compiler and the host's static C library (`docs/reference/telemetry.md`, "The build").

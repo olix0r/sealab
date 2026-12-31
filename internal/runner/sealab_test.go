@@ -1,20 +1,16 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"text/template"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -25,20 +21,25 @@ var (
 	otherID  = strings.Repeat("b", 64)
 )
 
-// config is what a stand-in of podman says of an image: one layer, the id
-// imageID and the command "run", and each member of more in place of these.
-func config(more map[string]any) []byte {
+// config is what the stand-in of podman's service says of an image: one layer,
+// the id imageID and the command "run", and each member of more in place of
+// these.
+func config(more map[string]any) string {
 	c := map[string]any{"Id": imageID, "Layers": 1, "Workdir": "", "User": "", "Env": nil, "Entrypoint": nil, "Cmd": []string{"run"}, "Label": "", "StopSignal": ""}
 	maps.Copy(c, more)
-	data, err := json.Marshal(c)
+	layers := slices.Repeat([]string{"sha256:1"}, c["Layers"].(int))
+	data, err := json.Marshal(map[string]any{"Id": c["Id"], "RootFS": map[string]any{"Layers": layers}, "Config": map[string]any{
+		"WorkingDir": c["Workdir"], "User": c["User"], "Env": c["Env"], "Entrypoint": c["Entrypoint"], "Cmd": c["Cmd"], "StopSignal": c["StopSignal"],
+		"Labels": map[string]any{"devcontainer.metadata": c["Label"]},
+	}})
 	if err != nil {
 		panic(err)
 	}
-	return data
+	return string(data)
 }
 
 // mounted is a Runner that has the image localhost/sealab:dev, on a fake
-// manager that answers each ask of an image with what image gives.
+// manager whose service answers each inspection with what image gives.
 type mounted struct {
 	r      *Runner
 	h      http.Handler
@@ -53,19 +54,19 @@ type mounted struct {
 func newMounted(t *testing.T) *mounted {
 	t.Helper()
 	_, f, realms := newRunner(t, "ef00", "ef01", "ef02", "ef03")
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, SealabImage: "localhost/sealab:dev"}
-	f.answer = func([]string) ([]byte, error) { return []byte(sealabID + "\n"), nil }
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, SealabImage: "localhost/sealab:dev"}
+	m := &mounted{r: r, f: f, links: "ok\x00"}
+	f.inspect = func(name string) (int, string) {
+		if name == "localhost/sealab:dev" {
+			return http.StatusOK, `{"Id":"` + sealabID + `"}`
+		}
+		return http.StatusOK, config(m.image)
+	}
 	if err := r.FindSealabImage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	f.answer = nil
-	m := &mounted{r: r, h: service.Handler(r.Services()...), f: f, links: "ok\x00"}
-	f.imageAnswer = func(argv []string) ([]byte, error) {
-		if argv[4] == configScript {
-			return config(m.image), nil
-		}
-		return []byte(m.links), nil
-	}
+	m.h = service.Handler(r.Services()...)
+	f.imageAnswer = func([]string) ([]byte, error) { return []byte(m.links), nil }
 	return m
 }
 
@@ -111,31 +112,32 @@ func message(t *testing.T, w *httptest.ResponseRecorder) string {
 	return e.Message
 }
 
-// The Runner resolves its image to an id at its start, and does not start
-// without the image.
+// The Runner resolves its image to an id at its start, by podman's service, and
+// does not start without the image.
 func TestTheRunnerFindsItsSealabImageAtItsStart(t *testing.T) {
 	_, f, _ := newRunner(t)
+	socket := f.service(t)
 	for _, c := range []struct {
-		out   string
-		err   error
-		found bool
+		status int
+		body   string
+		found  bool
 	}{
-		{sealabID + "\n", nil, true},
-		{"", errors.New("no such image"), false},
-		{sealabID + "\n", errors.New("unit failed"), false},
-		{"", nil, false},
-		{"--all\n", nil, false},
+		{http.StatusOK, `{"Id":"` + sealabID + `"}`, true},
+		{http.StatusNotFound, noImage, false},
+		{http.StatusInternalServerError, `{"cause":"broken","response":500}`, false},
+		{http.StatusOK, "", false},
+		{http.StatusOK, `{"Id":"--all"}`, false},
 	} {
-		r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), SealabImage: "localhost/sealab:dev"}
-		f.asks = nil
-		f.answer = func([]string) ([]byte, error) { return []byte(c.out), c.err }
+		r := &Runner{Manager: f, PodmanSocket: socket, Podman: "/usr/bin/podman", Output: t.TempDir(), SealabImage: "localhost/sealab:dev"}
+		f.queries = nil
+		f.inspect = func(string) (int, string) { return c.status, c.body }
 		err := r.FindSealabImage(context.Background())
 		if c.found && err != nil || !c.found && (err == nil || !strings.Contains(err.Error(), "localhost/sealab:dev")) {
-			t.Errorf("%q, %v: %v", c.out, c.err, err)
+			t.Errorf("%d %q: %v", c.status, c.body, err)
 		}
-		want := []string{"/usr/bin/podman", "image", "inspect", "--format={{.Id}}", "--", "localhost/sealab:dev"}
-		if len(f.asks) != 1 || !slices.Equal(f.asks[0], want) {
-			t.Errorf("the Runner asked %q, want %q", f.asks, want)
+		want := []string{"/images/localhost/sealab:dev/json"}
+		if !slices.Equal(f.queries, want) || len(f.asks) != 0 {
+			t.Errorf("the service got %q and the units %q, want %q", f.queries, f.asks, want)
 		}
 	}
 }
@@ -268,18 +270,18 @@ func TestStartPutsTheMountFirstOnThePaths(t *testing.T) {
 // user.
 func TestStartRefusesAnImageWhoseConfigPodmanDoesNotGive(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		out  []byte
-		err  error
+		name   string
+		status int
+		body   string
 	}{
-		{"a failure", config(nil), errors.New("unit failed")},
-		{"no answer", nil, nil},
-		{"no id", config(map[string]any{"Id": ""}), nil},
-		{"an id of another form", config(map[string]any{"Id": "--all"}), nil},
+		{"a failure", http.StatusInternalServerError, config(nil)},
+		{"no answer", http.StatusOK, ""},
+		{"no id", http.StatusOK, config(map[string]any{"Id": ""})},
+		{"an id of another form", http.StatusOK, config(map[string]any{"Id": "--all"})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newMounted(t)
-			m.f.imageAnswer = func([]string) ([]byte, error) { return c.out, c.err }
+			m.f.inspect = func(string) (int, string) { return c.status, c.body }
 			w, _ := m.start(t, "")
 			wantCode(t, w, service.Unavailable)
 			if got := message(t, w); !strings.Contains(got, "localhost/client:dev") || len(m.f.started) != 0 {
@@ -293,63 +295,11 @@ func TestStartRefusesAnImageWhoseConfigPodmanDoesNotGive(t *testing.T) {
 // pulls none.
 func TestStartSaysThatTheHostLacksTheImage(t *testing.T) {
 	m := newMounted(t)
-	m.f.imageAnswer = func([]string) ([]byte, error) { return []byte("missing\x00"), nil }
+	m.f.inspect = func(string) (int, string) { return http.StatusNotFound, noImage }
 	w, _ := m.start(t, "")
 	wantCode(t, w, service.InvalidArgument)
 	if got, want := message(t, w), "the host has no image localhost/client:dev"; got != want || len(m.f.started) != 0 {
 		t.Errorf("the refusal %q, want %q, the units %v", got, want, m.f.started)
-	}
-}
-
-// podman runs the template of a script on its own struct, and refuses a field
-// that the struct lacks. The struct here has the names of podman 5.7.0, and no
-// method that podman adds. podman also rewrites the exact form {{.Id}} to
-// {{.ID}}, and no other form.
-func TestTheTemplatesOfTheScriptsNameTheFieldsOfPodman(t *testing.T) {
-	type config struct {
-		User, WorkingDir, StopSignal string
-		Env, Entrypoint, Cmd         []string
-		Labels                       map[string]string
-	}
-	type rootFS struct{ Layers []string }
-	data := struct {
-		ID     string
-		RootFS *rootFS
-		Config *config
-	}{imageID, &rootFS{[]string{"one", "two"}}, &config{
-		User: "u", WorkingDir: "/w", StopSignal: "SIGWINCH",
-		Env: []string{"A=1"}, Entrypoint: []string{"/e"}, Cmd: []string{"c"},
-		Labels: map[string]string{"devcontainer.metadata": "[]"},
-	}}
-	toJSON := func(v any) (string, error) {
-		b, err := json.Marshal(v)
-		return string(b), err
-	}
-	for _, c := range []struct {
-		script string
-		want   taskImage
-	}{
-		{inspectScript, taskImage{Layers: 2, Workdir: "/w"}},
-		{configScript, taskImage{Layers: 2, Workdir: "/w", ID: imageID, User: "u", Label: "[]", StopSignal: "SIGWINCH", Env: []string{"A=1"}, Entrypoint: []string{"/e"}, Cmd: []string{"c"}}},
-	} {
-		_, text, _ := strings.Cut(c.script, "--format '")
-		text, _, found := strings.Cut(text, "' -- ")
-		if !found {
-			t.Fatalf("no template in %q", c.script)
-		}
-		tmpl, err := template.New("").Funcs(template.FuncMap{"json": toJSON}).Parse(text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out bytes.Buffer
-		if err := tmpl.Execute(&out, data); err != nil {
-			t.Error(err)
-			continue
-		}
-		var got taskImage
-		if err := json.Unmarshal(out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, c.want) {
-			t.Errorf("the template gives %s, %v, read as %+v, want %+v", out.Bytes(), err, got, c.want)
-		}
 	}
 }
 
@@ -467,11 +417,8 @@ func TestStartRefusesAWorkdirBelowTheMount(t *testing.T) {
 func TestWithoutASealabImageAStartNamesTheImageByItsName(t *testing.T) {
 	m := newMounted(t)
 	m.r.SealabImage = ""
-	m.f.imageAnswer = func(argv []string) ([]byte, error) {
-		if argv[4] == inspectScript {
-			return config(map[string]any{"Label": `[{"remoteUser":"node"}]`, "StopSignal": "SIGWINCH"}), nil
-		}
-		return []byte("ok\x00"), nil
+	m.f.inspect = func(string) (int, string) {
+		return http.StatusOK, config(map[string]any{"Label": `[{"remoteUser":"node"}]`, "StopSignal": "SIGWINCH"})
 	}
 	for range 2 {
 		argv := m.run(t, "")

@@ -67,7 +67,8 @@ sealab adds names and boundaries and leaves the rest where it is.
   For example, a service can be a *daemon* (a standing order to run a task).
   You bind the service's name in a realm that needs it.
 
-Three sealab units run outside every realm, and you install and update them together.
+Four units of sealab run outside every realm: the Linker, the Runner, telemetry, and the service of podman that the Runner starts and ends.
+You install and update the first three together.
 The *Linker* decides who can reach what: it serves each task's socket, has no network access, and cannot start programs itself.
 The *Runner* starts and stops tasks, and tasks cannot reach it.
 *Telemetry* stores what the Linker and tasks send to it and answers readers.

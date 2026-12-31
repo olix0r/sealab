@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -149,14 +150,27 @@ func (m *tinyManager) Ask(_ context.Context, _ string, argv []string) ([]byte, e
 
 func (m *tinyManager) Usage(context.Context, []runner.Unit) map[string]runner.Usage { return nil }
 
-// Read answers that the host does not have the image that a start asks of, and
-// nothing to every other read.
-func (m *tinyManager) Read(_ context.Context, _ string, argv []string) (io.ReadCloser, error) {
-	answer := ""
-	if len(argv) > 1 && argv[1] == "unshare" {
-		answer = "missing\x00"
+// Read answers nothing.
+func (m *tinyManager) Read(context.Context, string, []string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
+// noImages serves a stand-in of podman's service of a host that has no image,
+// and returns its socket.
+func noImages(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(shortDir(t), "p.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return io.NopCloser(strings.NewReader(answer)), nil
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"cause":"image not known","response":404}`)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return path
 }
 
 func (m *tinyManager) StopServices(_ context.Context, stem string) error {
@@ -195,7 +209,7 @@ func TestRunnerClientStopsAndRemovesATaskOfTheRunner(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(realms, "k3v9x2ma"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r := &runner.Runner{Manager: &tinyManager{units: map[string]runner.Unit{}}, Podman: "/usr/bin/podman", Realms: realms, Output: t.TempDir(), SealabTether: "/opt/sealab-tether"}
+	r := &runner.Runner{Manager: &tinyManager{units: map[string]runner.Unit{}}, Podman: "/usr/bin/podman", Realms: realms, Output: t.TempDir(), SealabTether: "/opt/sealab-tether", PodmanSocket: noImages(t)}
 	socket := filepath.Join(shortDir(t), "r.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

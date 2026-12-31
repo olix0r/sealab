@@ -30,7 +30,7 @@ func outputRunner(t *testing.T, limit int64) (*Runner, http.Handler, *fakeManage
 	t.Helper()
 	f := newFake()
 	out := t.TempDir()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
 	return r, service.Handler(r.Services()...), f, out
 }
 
@@ -307,7 +307,7 @@ func TestGetGivesTheEndOfAStoppedTaskAlsoAfterARestart(t *testing.T) {
 	rm := &realm{path: mustRealmPath(t, "/a"), slice: &Unit{Active: "active"}, service: &Unit{Active: "active"}}
 	r.markStopped([]*realm{rm})
 	f.units["sealab-realm-a.service"] = Unit{Name: "sealab-realm-a.service", Description: "sealab task", Active: "failed", ExitCode: code(137)}
-	r2 := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out}
+	r2 := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out}
 	for _, h := range []http.Handler{h, service.Handler(r2.Services()...)} {
 		var task Task
 		call(t, h, "/"+ReadService+"/Get", `{"id":"a"}`, &task)
@@ -469,7 +469,7 @@ func (e *endable) List(ctx context.Context, patterns ...string) ([]Unit, error) 
 func TestOutputWithFollowStreamsAsTheTaskPrintsAndEndsWithTheTask(t *testing.T) {
 	m := &endable{fakeManager: newFake()}
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
 	m.add("/a", "sealab task", "active")
 	m.r = r
 	runs(r, "/a")
@@ -567,7 +567,7 @@ func TestAFollowSendsTheBytesThatComeWithTheEnd(t *testing.T) {
 func TestAFollowOfARunningTaskAsksSystemdNothingAndEndsWithItsChange(t *testing.T) {
 	m := &listCounter{fakeManager: newFake()}
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
 	m.add("/a", "sealab task", "active")
 	runs(r, "/a")
 	printed(t, out, "a", []byte("x"))
@@ -696,7 +696,7 @@ func TestAFollowThatSeesTheFileShrinkIsCut(t *testing.T) {
 func TestACloseOfTheRunnerCutsEachFollowAndANewRunnerServesTheKeptBytes(t *testing.T) {
 	m := &endable{fakeManager: newFake()}
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
 	m.add("/a", "sealab task", "active")
 	runs(r, "/a")
 	printed(t, out, "a", []byte("one\n"))
@@ -814,7 +814,7 @@ func TestOutputWithFromBeyondTheSizeIsAnErrorThatClaimsNoTruncation(t *testing.T
 func TestAnIdThatComesBackWhileAnOldFollowerHoldsOnHasACheckOfItsOwn(t *testing.T) {
 	m := &endable{fakeManager: newFake()}
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
 	o := r.outputs()
 	m.add("/a", "sealab task", "active")
 	m.r = r
@@ -903,7 +903,7 @@ func (c *cancelAfterWrite) Write(b []byte) (int, error) {
 func TestACloseOfTheRunnerLetsGoOfAFollowerThatReadsNothing(t *testing.T) {
 	m := &endable{fakeManager: newFake()}
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
 	m.add("/a", "sealab task", "active")
 	runs(r, "/a")
 	printed(t, out, "a", sequence(0, DefaultOutputLimit))
@@ -958,7 +958,7 @@ func TestAFollowWithNoWatchAsksOnceAndEndsWhenTheRunnerListsTheEnd(t *testing.T)
 			lm := &lockedList{listCounter: m}
 			w := newFakeWatcher()
 			out := t.TempDir()
-			r := &Runner{Manager: lm, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
+			r := &Runner{PodmanSocket: m.service(t), Manager: lm, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10}
 			r.Watcher = w
 			var refuse *refusing
 			if name == "it cannot subscribe again" {
@@ -1073,7 +1073,7 @@ func TestAFollowWhoseCheckOfTheEndFailsAfterItsFirstBytesIsCut(t *testing.T) {
 	m := &failable{fakeManager: newFake()}
 	w := newFakeWatcher()
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10, Watcher: w}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: 1 << 10, Watcher: w}
 	m.add("/a", "sealab task", "active")
 	printed(t, out, "a", []byte("one\n"))
 	sock := servicetest.Listen(t, service.Handler(r.Services()...))

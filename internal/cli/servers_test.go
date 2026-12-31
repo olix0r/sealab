@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -174,6 +176,33 @@ func TestTheRunnerTakesThePathOfItsCertificates(t *testing.T) {
 	}
 }
 
+// podmanSocket is the socket of podman's service of the last Runner that
+// started one on a stand-in. A Runner writes it from its own goroutine.
+var podmanSocket atomic.Value
+
+// startService serves a stand-in of podman's service, which has no image, on
+// the socket that is the last word of cmd, as the unit of the service does.
+func startService(cmd runner.Command) error {
+	socket := cmd.Argv[len(cmd.Argv)-1]
+	podmanSocket.Store(socket)
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "/_ping") {
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"cause":"image not known","response":404}`)
+	}))
+	return nil
+}
+
+func (bare) Start(_ context.Context, _, _, _ string, cmd runner.Command) error {
+	return startService(cmd)
+}
+
 // bare is a user manager of a host that has no file that the Runner asks for.
 type bare struct {
 	runner.Manager
@@ -218,8 +247,8 @@ type lacking struct {
 	runner.Watcher
 }
 
-func (lacking) Ask(context.Context, string, []string) ([]byte, error) {
-	return nil, errors.New("no such image")
+func (lacking) Start(_ context.Context, _, _, _ string, cmd runner.Command) error {
+	return startService(cmd)
 }
 
 func (lacking) Close() error { return nil }
@@ -329,6 +358,11 @@ func servingRunner(t *testing.T, args ...string) string {
 // a file past the limit as it is.
 func TestARunnerAtRestDoesNothingForWhatATaskPrints(t *testing.T) {
 	output := servingRunner(t, "--output-limit", "4096")
+	// The Runner started podman's service before it served, on a socket in
+	// the output directory.
+	if got, want := podmanSocket.Load(), filepath.Join(output, "podman.sock"); got != want {
+		t.Errorf("the service serves %q, want %q", got, want)
+	}
 	const size = 1 << 20
 	p := filepath.Join(output, "a")
 	if err := os.WriteFile(p, bytes.Repeat([]byte("x"), size), 0o600); err != nil {

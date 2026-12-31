@@ -22,7 +22,7 @@ func logRunner(t *testing.T, limit int64) (r *Runner, m *endable, sock, out stri
 	t.Helper()
 	m = &endable{fakeManager: newFake()}
 	out = t.TempDir()
-	r = &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
+	r = &Runner{PodmanSocket: m.service(t), Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
 	m.add("/a", "sealab task", "active")
 	m.r = r
 	runs(r, "/a")
@@ -342,7 +342,7 @@ func TestAStartOverALeftOverLogIsRefused(t *testing.T) {
 	for _, name := range []string{"ab12.log", "ab12.facts"} {
 		f := newFake()
 		out := t.TempDir()
-		r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
+		r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
 		os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700)
 		appendLog(t, out, name, "earlier\n")
 		w := call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i"}`, nil)

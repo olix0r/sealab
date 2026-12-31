@@ -3,8 +3,8 @@ package runner
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -29,18 +29,17 @@ const podmanPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 // The host keeps an image that a container uses, such as that of the Runner,
 // through a prune.
 func (r *Runner) FindSealabImage(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, checkBound)
-	defer cancel()
-	unit := r.names.baseName() + "-image-" + strings.ToLower(rand.Text()) + serviceSuffix
-	out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "image", "inspect", "--format={{.Id}}", "--", r.SealabImage})
-	id := strings.TrimSpace(string(out))
-	if err == nil && !idRE.MatchString(id) {
-		err = fmt.Errorf("podman gave no id")
+	image, err := r.inspect(ctx, r.SealabImage)
+	if err == nil && !idRE.MatchString(image.ID) {
+		err = errors.New("podman gave no id")
+	}
+	if down := (*service.Error)(nil); errors.As(err, &down) {
+		return fmt.Errorf("the Runner cannot read the image %s: %s", r.SealabImage, down.Message)
 	}
 	if err != nil {
 		return fmt.Errorf("the host does not show the image %s: build it, or take --sealab-image away: %w", r.SealabImage, err)
 	}
-	r.sealabID = id
+	r.sealabID = image.ID
 	return nil
 }
 

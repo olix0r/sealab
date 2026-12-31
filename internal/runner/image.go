@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"errors"
 	"io"
 	"path/filepath"
 	"regexp"
@@ -26,33 +26,11 @@ const checkBound = time.Minute
 // working directories and the mounts that fill them.
 const maxLinkAnswers = 1024
 
-// inspectScript, configScript and imageScript are the scripts that the Runner
-// runs in "podman unshare /bin/sh -c", with podman's path and the image as their
-// first arguments.
-//
-// inspectScript prints the image's count of layers and its WORKDIR as JSON,
-// which keeps each byte of it: the shell drops a NUL. It cuts a WORKDIR after
-// 1025 characters, which is still too long for the Runner. For an image that
-// the host does not have it prints "missing".
-const inspectScript = inspectHead + inspectWorkdir + inspectTail
-
-// configScript is inspectScript with what a start with the mount of sealab
-// reads too: the image's id, and the parts of its config that the Runner gives
-// podman in the image's place.
-const configScript = inspectHead + inspectWorkdir + `,"Id":{{json .ID}},"User":{{json .Config.User}},"Env":{{json .Config.Env}},"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}},"Label":{{json (index .Config.Labels "devcontainer.metadata")}},"StopSignal":{{json .Config.StopSignal}}` + inspectTail
-
-const (
-	inspectHead    = `"$1" image inspect --format '{`
-	inspectWorkdir = `"Layers":{{len .RootFS.Layers}},"Workdir":{{json (printf "%.1025s" .Config.WorkingDir)}}`
-	inspectTail    = `}' -- "$2" && exit
-"$1" image exists "$2"
-[ $? = 1 ] && printf 'missing\0'
-`
-)
-
-// imageScript looks at each part of each path of its other arguments, which are
-// clean. At the first part that is a link in the image it prints "link", that
-// part and where it leads. With no link it prints "ok". Each word ends by a
+// imageScript is the script that the Runner runs in "podman unshare /bin/sh
+// -c", with podman's path and the image as its first arguments. It looks at
+// each part of each path of its other arguments, which are clean. At the first
+// part that is a link in the image it prints "link", that part and where it
+// leads. With no link it prints "ok". Each word ends by a
 // NUL, which no path holds.
 //
 // A link of the image is absolute in the image and not on the host, so the
@@ -82,12 +60,11 @@ done
 printf 'ok\0'
 `
 
-// taskImage is what a read of an image gives. A read by inspectScript gives
-// the layers and the WORKDIR alone.
+// taskImage is what a read of an image gives.
 type taskImage struct {
 	Layers                  int
 	Workdir                 string
-	ID                      string `json:"Id"`
+	ID                      string
 	User, Label, StopSignal string
 	Env, Entrypoint, Cmd    []string
 }
@@ -95,28 +72,31 @@ type taskImage struct {
 // idRE is the form of the id of an image.
 var idRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// readImage reads the image name. For an image that the host does not have it
-// returns nil without the mount of sealab, and podman says so at the start.
-// With the mount, the start needs the config: it gets invalid_argument for such
-// an image, and unavailable when podman gives no config.
+// readImage reads the image name from podman's service. For an image that the
+// host does not have it returns nil without the mount of sealab, and podman
+// says so at the start. With the mount, the start needs the config: it gets
+// invalid_argument for such an image, and unavailable when podman gives no
+// config.
 func (r *Runner) readImage(ctx context.Context, name string) (*taskImage, error) {
-	script, refusal := inspectScript, service.Errorf(service.Internal, "podman did not answer what the image %s holds", name)
+	image, err := r.inspect(ctx, name)
+	refusal := service.Errorf(service.Internal, "podman did not answer what the image %s holds", name)
 	if r.SealabImage != "" {
-		script, refusal = configScript, service.Errorf(service.Unavailable, "podman gave no config of the image %s", name)
+		refusal = service.Errorf(service.Unavailable, "podman gave no config of the image %s", name)
 	}
-	out, err := r.askImage(ctx, script, name)
-	var image taskImage
+	down := (*service.Error)(nil)
 	switch {
-	case err == nil && string(out) == "missing\x00" && r.SealabImage == "":
+	case errors.Is(err, errNotThere) && r.SealabImage == "":
 		return nil, nil
-	case err == nil && string(out) == "missing\x00":
+	case errors.Is(err, errNotThere):
 		return nil, service.Errorf(service.InvalidArgument, "the host has no image %s", name)
-	case err != nil || json.Unmarshal(out, &image) != nil || r.SealabImage != "" && !idRE.MatchString(image.ID):
+	case errors.As(err, &down):
+		return nil, down
+	case err != nil || r.SealabImage != "" && !idRE.MatchString(image.ID):
 		return nil, refusal
 	case image.Layers == 0:
 		return nil, service.Errorf(service.InvalidArgument, "the image %s has no layer, so it holds no file: give an image with a program", name)
 	}
-	return &image, nil
+	return image, nil
 }
 
 // checkImage refuses a start whose image, as readImage gave it, would have the runtime make a

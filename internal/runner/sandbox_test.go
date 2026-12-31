@@ -29,7 +29,7 @@ func sandboxRunner(t *testing.T) (*Runner, *fakeManager) {
 		t.Fatal(err)
 	}
 	f.realms = realms
-	return &Runner{Manager: f, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Runsc: testRunsc, Realms: realms, Output: t.TempDir()}, f
+	return &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Runsc: testRunsc, Realms: realms, Output: t.TempDir()}, f
 }
 
 // startUnder starts the task cd34 of r with the members of body, and returns the
