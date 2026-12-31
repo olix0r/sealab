@@ -206,13 +206,14 @@ PY
 
 # task NAME ALLOWANCES ATTEMPT...: one container behind `sealab-tether up`,
 # with the probe. Standard input is /dev/null, so no process of the run inherits a
-# socket.
+# socket. The container joins group 0, which alone makes a ping socket in the
+# task's namespace; an image can run as another group.
 task() {
     name=$1
     set=$2
     shift 2
     sh "$HERE/run.sh" --allow "$set" --facts "$WORK/$name.facts" -- \
-        podman run --rm --name "tethertry26-$name-$$" "$IMAGE" \
+        podman run --rm --name "tethertry26-$name-$$" --group-add 0 "$IMAGE" \
         python3 -c "$PROBE" "$@" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
     echo "$?" >"$WORK/$name.status"

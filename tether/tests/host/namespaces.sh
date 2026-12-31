@@ -15,13 +15,13 @@
 # holds it for UDP on 127.0.0.1, and prints one line for each datagram.
 #
 # The container of this script holds NET_ADMIN and NET_RAW, which the
-# contract takes from a container. The two count over the task's namespace
-# alone: the table is in the tether's.
+# contract takes from a container. The two count over both namespaces. The
+# table is in the tether's, which the task is not in, so neither changes it.
 #
 # What the script does not check:
 # - an interface that the task puts into the tether's namespace through
 #   rtnetlink, by the number that the kernel gives the pair's far namespace.
-#   The image holds no program that writes such a message.
+#   The probe writes no such message.
 #
 # What the script cannot check, and why:
 # - a host with `net.ipv4.conf.all.src_valid_mark` 1, when the host has 0.
@@ -48,7 +48,8 @@ ECHO="tetherns-echo-$$"
 TASK="tetherns-task-$$"
 RUN=
 cleanup() {
-    [ -n "$RUN" ] && pkill -TERM -P "$RUN" 2>/dev/null
+    # RUN is run.sh itself, which ends its container and `sealab-tether up`.
+    [ -n "$RUN" ] && kill -TERM "$RUN" 2>/dev/null && wait "$RUN" 2>/dev/null
     podman rm -f "$ECHO" "$TASK" >/dev/null 2>&1
     rm -rf "$WORK"
 }
@@ -313,7 +314,7 @@ WHY="the counter of the chain last shows \"$PASSED\""
 check "the tether's namespace: no packet came to pass through it" [ "$PASSED" = 0 ]
 echo "# note: the counters of the chain refuse: $(tether nft list chain inet tether refuse 2>&1 | grep 'saddr' | tr -s ' \t' ' ' | tr '\n' ';')"
 
-pkill -TERM -P "$RUN" 2>/dev/null
+kill -TERM "$RUN" 2>/dev/null
 wait "$RUN" 2>/dev/null
 RUN=
 left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/sealab-tether-run."$TETHER_RUN_TAG".* 2>/dev/null | tr '\n' ' ')

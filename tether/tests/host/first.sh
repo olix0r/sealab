@@ -40,7 +40,8 @@ ECHO="tetherfirst-echo-$$"
 TASK="tetherfirst-task-$$"
 RUN=
 cleanup() {
-    [ -n "$RUN" ] && pkill -TERM -P "$RUN" 2>/dev/null
+    # RUN is run.sh itself, which ends its container and `sealab-tether up`.
+    [ -n "$RUN" ] && kill -TERM "$RUN" 2>/dev/null && wait "$RUN" 2>/dev/null
     podman rm -f "$ECHO" "$TASK" >/dev/null 2>&1
     rm -rf "$WORK"
 }
@@ -170,7 +171,8 @@ def refused_udp(key, family, addr):
     except OSError as e:
         say(key, "fails", type(e).__name__, e.strerror)
 
-# An echo request from a ping socket.
+# An echo request from a ping socket. The task's namespace gives one to
+# group 0 alone, so the container of the task joins that group.
 def ping(key):
     try:
         s = socket.socket(V4, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
@@ -257,7 +259,7 @@ PY
 
 SET="out tls to example.com:443; out udp to host:$PORT; in tcp $CLAIM from host; in udp $CLAIM from host"
 sh "$HERE/run.sh" --allow "$SET" --facts "$WORK/facts" -- \
-    podman run --rm --name "$TASK" "$IMAGE" \
+    podman run --rm --name "$TASK" --group-add 0 "$IMAGE" \
     python3 -c "$PROBE" "$PORT" "$CLAIM" "${ROUTES6:+6}" \
     >"$WORK/task" 2>"$WORK/task.err" </dev/null &
 RUN=$!
