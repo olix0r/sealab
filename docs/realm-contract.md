@@ -785,8 +785,10 @@ A realm that needs one of these does not take `sandbox`:
 - A task has no device. A `Run` or a `Spawn` under `sandbox` that names a device gets `invalid_argument`, and `/dev/kvm` does not open.
   `NewDaemon` takes a device in a realm under `sandbox`, and each start of the daemon's task is refused: the daemon waits and tries again, as after any start that fails.
 - A task receives a descriptor over a unix socket, and cannot send one: the send gets `EINVAL`.
-- A task with a tether uses the network stack of the host's kernel, in the task's network namespace, which `sealab-tether` makes.
-  A task with no tether uses gVisor's network stack, also a task with a network word.
+- A task uses gVisor's own network stack, with a tether, with a network word, and with neither.
+  Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact.
+  The tether bounds the rate of these facts (`tether/docs/reference.md`, "The facts").
+  Without `sandbox`, the send of such a datagram succeeds too, and a socket with a fixed peer reads the tether's ICMP error at a later call, when the tether sends one (`tether/docs/reference.md`, "UDP").
 - A task reads the kernel release `4.19.0-gvisor`, and not the release of the host.
 - `memory_bytes` and `cpu_usec` of a task under `sandbox` count the processes of the sandbox with those of the task: gVisor's kernel and its file server run in the task's unit, and no cgroup of the task alone exists.
   The limits of the realm bind these processes too.

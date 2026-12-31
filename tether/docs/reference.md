@@ -500,7 +500,8 @@ The kernel must permit `reject` in the hook `prerouting`, as Linux 5.9 and later
 - The table lets a datagram to a UDP port pass only if an `out udp` allowance names the port, the port is 53, or the datagram leaves from a claimed port.
   It refuses each other datagram with an ICMP error, administratively prohibited.
   The send of a refused datagram succeeds.
-  A socket with a fixed peer reads the error at a later call: "no route to host" over IPv4, and "permission denied" over IPv6.
+  On the network stack of the host's kernel, a socket with a fixed peer reads the error at a later call: "no route to host" over IPv4, and "permission denied" over IPv6.
+  On gVisor's own network stack, no socket reads the error.
   A socket with no fixed peer reads no error.
   The kernel bounds the rate of ICMP errors, so of a burst of refused datagrams the first get the error.
   UDP to port 443 requires its own `out udp` allowance; `out tls` does not permit UDP.

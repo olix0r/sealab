@@ -173,7 +173,7 @@ func TestTheGuideSaysWhatDiffersUnderSandbox(t *testing.T) {
 		"/dev/kvm and each device are absent",
 		"cannot send a descriptor",
 		"4.19.0-gvisor",
-		"with a tether the network stack is the host's",
+		"the network stack is gVisor's",
 	} {
 		if !strings.Contains(topic, s) {
 			t.Errorf("the topic task of the guide does not say %q", s)
