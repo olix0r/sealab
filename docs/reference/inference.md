@@ -147,6 +147,7 @@ After you rename the new file into place, the service sends the new key starting
 This works because the volume is the key's directory: mounting only the file pins the old file until a restart.
 Writing a new key directly into the same file, as in the second command above, creates a window during which calls fail; renaming leaves no such window.
 Nothing protects the key at rest: anyone who can read the file as the host user has the key.
+`docs/reference/volumes.md`, "A secret for a daemon", says which realms can reach it.
 
 ## The count of tokens
 

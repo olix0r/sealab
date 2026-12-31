@@ -34,6 +34,7 @@ bin/sealab service list
 ```
 
 `docs/reference/inference.md`, "Install a service", explains what each command does.
+`docs/reference/volumes.md`, "A secret for a daemon", says how to hold the key when the service is below another realm.
 `sealab service list` then shows `jev` with its protocol, `typesafe.ai/systemone/v1`, and its endpoint, `SystemOne`.
 `bin/sealab task list --realm jev` lists the daemon's task, and `bin/sealab task output --realm jev TASK` prints the last lines of its log.
 After you run `bin/sealab daemon stop --realm jev jev`, calls to that name return `unavailable`.

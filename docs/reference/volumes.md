@@ -165,7 +165,7 @@ The files keep their host ownership, and a task gets only the permissions its us
   It cannot read that key, and it cannot read anything inside a mode 0700 directory ("Permission denied").
   A task running as a non-root user needs either an image that runs as root or files whose mode or owner grants its user read access.
 
-Every task in a realm can read all of the realm's volumes, so put a secret in a realm that contains only the daemon that uses it.
+Every task in a realm can read all of the realm's volumes, so put a secret in a realm that contains only the daemon that uses it (see "A secret for a daemon").
 
 Before starting a task, the Runner queries podman once, in podman's user namespace, for the type of each path component of every host-directory volume the task mounts.
 If a directory is missing or a symbolic link appears on its path, `Spawn` returns `unavailable`, names `/vol/NAME`, and does not start the task.
@@ -313,6 +313,59 @@ A held realm counts as well, except one whose record fails to parse or is marked
 On the host without `--realm`, `volume list` lists the volumes offered by the host first, followed by those of every realm.
 With `--realm`, or when run inside a task, `volume list` does not include volumes offered by the host.
 Each volume shows its owner relative to the caller's realm, with no owner name for the caller's own realm or the host.
+
+## A secret for a daemon
+
+A secret, such as a key or a login, reaches a daemon as a file in a volume.
+The realm directly above the daemon owns the volume, and the daemon runs alone in a realm that has only its part of it.
+The volume is named `secrets` by convention.
+In this example, the daemon `api` uses a token, and the daemon `renew` keeps the token fresh with a login that `api` never sees.
+The realm `svc` exists already and has the image word `mail`:
+
+```
+install -d -m 0700 ~/mail-secrets ~/mail-secrets/token ~/mail-secrets/login
+# put each secret in its directory as the file key, of mode 0600
+bin/sealab realm new svc/mail --image mail
+bin/sealab volume new secrets --realm svc/mail --dir ~/mail-secrets
+bin/sealab realm new svc/mail/api --image mail --volume secrets/token:token:ro
+bin/sealab realm new svc/mail/renew --image mail --volume secrets/token:token --volume secrets/login:login
+```
+
+These commands create the realms; start the daemon in each one with `sealab daemon new` (`docs/reference/tasks.md`, "A daemon").
+`api` reads `/vol/token/key` and has no other part of the volume.
+`renew` reads and writes both `/vol/token/key` and `/vol/login/key`.
+A task in `svc/mail` has neither file, because tasks do not receive a volume that their realm owns.
+Only the host can pass `--dir`, so the operator creates the volume.
+
+Follow these rules:
+
+- **Run nothing else in the daemon's realm.**
+  Every task in a realm can read all of the realm's volumes.
+- **Run the daemon as root in its image.**
+  Only a task that runs as root can read a file of mode 0600 that belongs to the host user; a task that runs as another user gets "Permission denied".
+- **Do not run a task that has `/sys/realm` in the owner or in any realm above it.**
+  Such a task can create another realm below the owner and lend it the volume.
+  If the task also has `/sys/task`, it can run a task there that reads the secret.
+  Keep secrets in a tree where no agent runs, such as `svc`.
+- **Replace the file, not the directory.**
+  Write a new file in the same directory and rename it over the old one.
+  A running task reads the new value the next time it opens the file, but a program that reads its secret only at startup needs a restart.
+  A task keeps the directory that it started with, so a running task does not see a directory that replaces it.
+- **Give a program that renews a secret its own parts, not the whole volume.**
+  Whoever can write to the directory above a part decides what the part resolves to at the next start.
+
+A realm directly below the root has no realm above it to own the volume.
+There, the host offers the volume, as in `docs/reference/services.md`, "A service from start to end".
+Below another realm, prefer an owned volume: the realms above the owner do not have it, and removing the owner removes it.
+
+This arrangement has limits:
+
+- You cannot change which volumes a realm has while a task runs in the realm or below it.
+- Read-write access includes read access.
+- `api` and `renew` share the token's directory, so "What a volume shares" applies to them.
+- sealab does not record when a task reads the file.
+- The secret is a plain file on the host's disk, and every program that runs as the host user can read it.
+- Removing the owner removes the volume but leaves the directory and the secret on the host.
 
 ## A volume that is gone
 
