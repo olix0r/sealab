@@ -13,7 +13,7 @@
         "/telemetry/write"
       ],
       "images": {"dev": "dev"},
-      "tethers": {"/net/crates": "/net/crates"},
+      "tethers": {"/net/deps": "/net/deps"},
       "volumes": ["src.@TRACK@:src", "trace/@TRACK@:trace"],
       "env": {
         "ANTIGRAVITY_OTEL_ENABLED": "true",
@@ -24,6 +24,7 @@
         "CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH": "4096",
         "CLAUDE_CODE_PROPAGATE_TRACEPARENT": "1",
         "GOCACHE": "/vol/src/gocache",
+        "GOMODCACHE": "/vol/src/gomodcache",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
         "OTEL_LOGS_EXPORTER": "otlp",
         "OTEL_LOG_TOOL_CONTENT": "1",

@@ -47,7 +47,6 @@ The packages for external modules to import are `service` and `service/servicete
 - `demo/`: the demos (`docs/reference/demo.md`) and `demo/provider`, a stand-in for a provider.
 - `ci/gate`: the gate program, which runs the whole test suite on a commit (see "The gate").
 - `release/`: the `release/build` and `release/check` commands and their Go programs (`docs/reference/releasing.md`).
-- `gomod/`: populates a Go module proxy for a realm (`docs/reference/agents.md`, "Go modules for a realm").
 - `units/`: Quadlet unit files for the Runner, the Linker, and the telemetry service, plus volume examples.
 - `flake.nix`, `flake.lock`, `default.nix`, and `nix/`: the packages, modules, and test for Nix (see "A build with Nix").
 - `docs/`: the documentation.
@@ -83,8 +82,6 @@ When a test fails, it prints its seed.
 Give a long run its own timeout, because `go test` stops a test binary after 10 minutes: `SEALAB_TREE_SEQUENCES=20000 go test -timeout 60m -run TestTheLinkerAgreesWithTheModelOfTheTree -count=1 ./internal/linker/`.
 
 The tests for the `sealab` Python module in `images/sealab` require `python3` and skip without it.
-
-The `gomod` tests run `gomod/fill.sh` against the Go module proxy and checksum database, and skip when the proxy does not respond (for example, inside a task).
 
 Tests that inspect a built image require the images from the current build, and skip when podman or an image is missing.
 These tests check the structure of an image rather than verifying that its binary comes from the current build, so rebuild the images after changing the code they contain (see `docs/reference/install.md`, "Install").
@@ -257,24 +254,25 @@ A run is not affected if the list does not respond.
 
 The `sealab/ci` realm owns the volumes, `sealab/ci/gate` contains the daemon, `sealab/ci/gate/fetch` contains the fetches, and `sealab/ci/gate/suite` contains the runs.
 `sealab/ci` has `/git` only so it can give it to `sealab/ci/gate`. `sealab/ci/gate/suite` does not have it, so a test cannot push.
-The tether `/net/crates` goes down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have it.
+The tether `/net/deps` goes down to `sealab/ci/gate/fetch`, and `sealab/ci/gate/suite` does not have it.
 The suite reads the `crates` volume and cannot write it.
 A test can write to the runs' volume, so a result proves nothing about a commit that sets out to deceive the gate.
 The gate needs `/sys/realm` as well as `/sys/task` to run a task in `fetch` and `suite`, and `/sys/service` to find an item list.
 The `work` volume has the same path, `/vol/work`, in each realm of the gate that has it, and so has the `crates` volume, `/vol/crates`.
 
-The realm `sealab` has the word `dev`, the name `/git` and the tether `/net/crates` (see "The work environment").
+The realm `sealab` has the word `dev`, the name `/git` and the tether `/net/deps` (see "The work environment").
+The tether also reaches Go's module proxy and checksum database, so a task of `sealab/ci/gate` or `sealab/ci/gate/fetch` can fetch a module too.
 On the host, run these commands to serve `/ci/gate` in `sealab`:
 
 ```
 sealab realm new sealab/ci --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
-  --tether /net/crates --memory 20G --processes 2048
+  --tether /net/deps --memory 20G --processes 2048
 sealab volume new state --realm sealab/ci
 sealab volume new work --realm sealab/ci
 sealab volume new crates --realm sealab/ci
 sealab realm new sealab/ci/gate --image dev --bind /git --bind /sys/realm --bind /sys/service --bind /sys/task \
-  --tether /net/crates --volume state:state --volume work:work --volume crates:crates
-sealab realm new sealab/ci/gate/fetch --image dev --tether /net/crates --volume work:work --volume crates:crates
+  --tether /net/deps --volume state:state --volume work:work --volume crates:crates
+sealab realm new sealab/ci/gate/fetch --image dev --tether /net/deps --volume work:work --volume crates:crates
 sealab realm new sealab/ci/gate/suite --image dev --volume work:work --volume crates:crates:ro \
   --cpus 6 --memory 16G --processes 1536
 sealab task run --realm sealab/ci/gate dev -- sh -c \
@@ -292,10 +290,10 @@ Wait until `List` shows no run, and run these commands:
 
 ```
 sealab daemon stop --realm sealab/ci/gate gate
-sealab realm bind sealab/ci --tether /net/crates
+sealab realm bind sealab/ci --tether /net/deps
 sealab volume new crates --realm sealab/ci
-sealab realm bind sealab/ci/gate --tether /net/crates --volume crates:crates
-sealab realm new sealab/ci/gate/fetch --image dev --tether /net/crates --volume work:work --volume crates:crates
+sealab realm bind sealab/ci/gate --tether /net/deps --volume crates:crates
+sealab realm new sealab/ci/gate/fetch --image dev --tether /net/deps --volume work:work --volume crates:crates
 sealab realm bind sealab/ci/gate/suite --volume crates:crates:ro
 sealab task run --realm sealab/ci/gate dev -- sh -c \
   'git clone -q sealab::git /tmp/sealab && cd /tmp/sealab && CGO_ENABLED=0 go build -o /vol/state/gate ./ci/gate'
@@ -395,7 +393,7 @@ On a slow machine, set `SEALAB_TEST_SLOW=4` for that command so `made()` and `un
 `nix flake check` runs the same test inside a Nix daemon build.
 On Ubuntu, a Nix build user cannot open `/dev/kvm`, so the machines would run without KVM, which no one has tested; `nix flake check --no-build` evaluates every output without running any tests.
 
-`nix/dev-image-test.nix` unpacks `dev-image`, runs its tools, builds a small package with Cargo, and runs `go vet ./...` and `go build ./cmd/...` on the flake's tree using the image's module cache.
+`nix/dev-image-test.nix` unpacks `dev-image`, reads the variables that lead `go` to the public proxy and the checksum database, runs its tools, builds a small package with Cargo, and runs `go vet ./...` and `go build ./cmd/...` on the flake's tree with no network, from the image's modules.
 It is the flake's `dev-image` check, available only on `x86_64-linux`, and does not require a machine: `nix build .#checks.x86_64-linux.dev-image`.
 It does not start a container.
 
@@ -473,7 +471,14 @@ It cannot contain `-` because `src.TRACK` is a volume name.
 The root already has:
 
 - The `sealab` realm, with `/git`, `/s/antigravity`, `/s/messages`, `/sys/realm`, `/sys/service`, `/sys/task`, and `/telemetry/write`.
-- The `/net/crates` tether and the `trace` volume in that realm.
+- The `/net/deps` tether and the `trace` volume in that realm.
+
+This command on the host makes the tether, and gives it to `sealab`:
+
+```
+sealab realm bind --tether /net/deps='out tls to proxy.golang.org:443; out tls to sum.golang.org:443; out tls to index.crates.io:443; out tls to static.crates.io:443'
+sealab realm bind sealab --tether /net/deps
+```
 
 The command performs these steps, preserving anything that already exists:
 
@@ -490,8 +495,9 @@ The command performs these steps, preserving anything that already exists:
 
 The realm has one image, `dev`, for every task: agents of any harness, plain commands, Go, and Rust.
 The word `dev` replaces the `agent`, `work`, and `base` words used in other realms.
-Go reads modules from the image, so the realm has no `gomod` volume.
-Any module not listed in `go.mod` requires a new image.
+The image holds the modules of `go.mod`.
+The realm holds `/net/deps`, so `go get MODULE@VERSION` fetches any other module (`docs/reference/agents.md`, "Go modules for a realm").
+`GOMODCACHE=/vol/src/gomodcache` keeps the modules for the next task, and for a realm below that has the `src` volume and the same variable.
 
 The realm has `/s/antigravity` for `agy` and `/s/messages` for `claude`.
 `codex` requires `/s/responses`, which a track does not have.
@@ -505,7 +511,7 @@ To see what an existing realm has, run `sealab task run --realm sealab IMAGE -- 
 The command exits with status 3 if any difference remains, and lists each remaining difference:
 
 - While a task runs in `sealab/TRACK` or in a realm below it, the Linker refuses any change that removes something from the realm, leaving the realm unchanged.
-- While a realm below `sealab/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume, the Linker refuses the change even when no task is running.
+- While a realm below `sealab/TRACK` has something that the text removes, such as the `agent` word or the `gomod` volume of an earlier team, the Linker refuses the change even when no task is running.
   The `work` and `review` realms from an earlier team are examples of this: after reading their reports, remove them with `sealab realm remove sealab/TRACK/work` and `sealab realm remove sealab/TRACK/review`.
 
 Run the command again after those tasks have ended and those realms are removed.
