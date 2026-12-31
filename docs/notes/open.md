@@ -117,8 +117,6 @@ Nobody tried these points.
 
 - **A device.** A GPU, or any CDI device, is not tried under `runsc`.
   A start under `sandbox` that names a device is refused with `invalid_argument` until one is tried.
-- **A task that serves a name, and a daemon, through the Linker.**
-  The start gives `runsc` the flag `host-uds=all` for a task that serves.
 - **An attached task.** Its input is not tried.
   Its start has `host-uds=all` too.
   Is `host-uds=open` enough, since the socket that the host makes is `sealab-tether`'s and not the task's?
