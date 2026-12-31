@@ -1,10 +1,9 @@
 package linker
 
 import (
-	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -254,32 +253,28 @@ func TestAnInwardNameSurvivesTheRemovalOfWhatItLeadsTo(t *testing.T) {
 // place for descriptions is free: the answer lacks the protocols.
 func TestInwardBindThatIsRecordedAnswersWithNoError(t *testing.T) {
 	f := newOwnFixture(t)
-	release := make(chan struct{})
-	entered := make(chan struct{}, 2*maxDescribing)
-	hostIn(f.l).put("test.B", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			entered <- struct{}{}
-			<-release
-		}
-		io.WriteString(w, `{}`)
-	}))
 	// No start of a daemon's task makes a Realm after this: each runs.
 	f.daemonLive(t, f.daemon)
 	f.daemonLive(t, f.daemon2)
 	f.l.describeTimeout = 100 * time.Millisecond
-	task := f.inA(t)
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer close(release)
+	m := realmAt(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`)))
+	// Take each place here, and not with requests: a request gives its place
+	// back when its describeTimeout ends, and that can be before it reaches its
+	// server.
 	for range maxDescribing {
-		wg.Go(func() { task("GET", "/test.B", "") })
+		m.describing <- struct{}{}
 	}
-	for range maxDescribing {
-		<-entered
-	}
-	a := bindOwn(t, task, `{"bind":{"/bot":"./b/inbox"}}`)
+	// The task's socket serves another Realm, with places of its own, so the
+	// Bind goes to m.
+	a := newAnswerBuffer()
+	bind := httptest.NewRequest("POST", "/Bind", strings.NewReader(`{"bind":{"/bot":"./b/inbox"}}`))
+	bind.Header.Set("Content-Type", "application/json")
+	m.serveCall(a, bind, m.readParts([]string{RealmService}), callTrace{})
 	if got := ownOf(t, f); got["bot"] == "b/inbox" && a.status != http.StatusOK {
-		t.Fatalf("the record of a holds bot=b/inbox, and Bind answered %d %s", a.status, a.body)
+		t.Fatalf("the record of a holds bot=b/inbox, and Bind answered %d %s", a.status, a.body.Bytes())
+	}
+	if !strings.Contains(f.log.String(), "the answer of a change lacks the protocols, which could not be read") {
+		t.Errorf("the Bind answered %d %s, and no description lacks: a place was free", a.status, a.body.Bytes())
 	}
 }
 
