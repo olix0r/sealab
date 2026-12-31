@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -299,6 +300,8 @@ type suite struct {
 	// offers is what the suite gives the machine, or nil when the gate has
 	// none.
 	offers *offers
+	// choice is what the run runs.
+	choice choice
 
 	mu  sync.Mutex
 	log *os.File
@@ -357,6 +360,10 @@ func runSuite(ctx context.Context, dir string, machine bool) report {
 	}
 	defer log.Close()
 	s.log = log
+	if s.choice, err = readChoice(dir); err != nil {
+		s.rep.Broken = err.Error()
+		return s.rep
+	}
 	if machine {
 		if s.offers, err = newOffers(dir); err != nil {
 			s.rep.Broken = err.Error()
@@ -401,7 +408,15 @@ func (s *suite) plan() ([]*job, error) {
 	if len(pkgs) == 0 {
 		return nil, errors.New("go list gives no package")
 	}
-	d, err = s.command(s.src, nil, goTest("-list", ".", "./...")...)
+	listing := []string{"./..."}
+	if s.choice.Run != nil {
+		pkgs = slices.DeleteFunc(pkgs, func(name string) bool {
+			_, ok := s.choice.Run[name]
+			return !ok
+		})
+		listing = pkgs
+	}
+	d, err = s.command(s.src, nil, goTest(append([]string{"-list", "."}, listing...)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -423,13 +438,29 @@ func (s *suite) plan() ([]*job, error) {
 	}
 
 	s.module = module
-	jobs := []*job{
-		{name: "gofmt", dir: s.src, args: []string{"gofmt", "-l", "."}},
-		{name: "vet", dir: s.src, args: []string{"go", "vet", "./..."}},
+	var jobs []*job
+	if s.choice.Lint {
+		jobs = []*job{
+			{name: "gofmt", dir: s.src, args: []string{"gofmt", "-l", "."}},
+			{name: "vet", dir: s.src, args: []string{"go", "vet", "./..."}},
+		}
 	}
 	var slow []*job
 	rest := &job{name: "rest", dir: s.src, args: goTest(), want: tests}
+	// one is a job of the tests mine of the package name.
+	one := func(job_, name string, mine []string) {
+		slow = append(slow, &job{name: job_, dir: s.src,
+			args: goTest("-run", "^("+strings.Join(mine, "|")+")$", name), pkgs: []string{name}, want: map[string][]string{name: mine}})
+	}
 	for _, name := range pkgs {
+		// A package whose patterns name none of its tests runs whole.
+		if patterns := s.choice.Run[name]; patterns != nil && list.pkgs[name].end != "fail" {
+			re := regexp.MustCompile(strings.Join(patterns, "|"))
+			if mine := slices.DeleteFunc(slices.Clone(tests[name]), func(t string) bool { return !re.MatchString(t) }); len(mine) > 0 {
+				one("only-"+path.Base(name), name, mine)
+				continue
+			}
+		}
 		i := slices.IndexFunc(shards, func(sh struct {
 			pkg      string
 			patterns []string
@@ -454,8 +485,7 @@ func (s *suite) plan() ([]*job, error) {
 			}
 			left = others
 			if len(mine) > 0 {
-				slow = append(slow, &job{name: fmt.Sprintf("%s-%d", filepath.Base(shards[i].pkg), n), dir: s.src,
-					args: goTest("-run", "^("+strings.Join(mine, "|")+")$", name), pkgs: []string{name}, want: map[string][]string{name: mine}})
+				one(fmt.Sprintf("%s-%d", filepath.Base(shards[i].pkg), n), name, mine)
 			}
 		}
 	}
@@ -502,7 +532,9 @@ func (s *suite) run() error {
 	}
 	var trees done
 	var treesErr error
-	all.Go(func() { trees, treesErr = s.trees() })
+	if patterns, ok := s.choice.Run[s.module+"/"+treesPkg]; s.choice.Run == nil || ok && patterns == nil {
+		all.Go(func() { trees, treesErr = s.trees() })
+	}
 	all.Wait()
 
 	var skips, lost strings.Builder

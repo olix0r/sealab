@@ -6,6 +6,7 @@
 |---|---|
 | The command line: verbs, a first session, calling an endpoint, and what commands print | [reference/command-line.md](reference/command-line.md) |
 | Repository layout, building, and testing | [reference/building.md](reference/building.md) |
+| Which tests a change needs | [reference/testing.md](reference/testing.md) |
 | Host requirements, installing, running an agent on your files, installing with Nix, updating, and uninstalling | [reference/install.md](reference/install.md) |
 | The first hour with Nix: starting without sealab and ending with your agent using sealab | [reference/nix-first-hour.md](reference/nix-first-hour.md) |
 | What sealab keeps on a host, where, and with what bounds | [reference/host.md](reference/host.md) |

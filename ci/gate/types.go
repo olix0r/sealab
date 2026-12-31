@@ -19,6 +19,7 @@ type Result struct {
 	Seconds  int       `json:"seconds" jsonschema:"The time of the run, in seconds."`
 	Failures []Failure `json:"failures" jsonschema:"What makes the commit fail."`
 	Flaky    []Failure `json:"flaky" jsonschema:"The tests that passed on the second try, and that main has."`
+	Covers   *Covers   `json:"covers" jsonschema:"What the run covered. The counts are of the tests that it ran."`
 }
 
 // The values of Result.Result.
@@ -31,6 +32,7 @@ const (
 const (
 	machineRan = "ran"
 	noMachine  = "the machine part did not run: the gate has no realm for it"
+	noSkip     = "the machine part did not run: no test of the run skipped"
 )
 
 // The files of the directory of a run, which the gate and the suite share.
@@ -51,6 +53,8 @@ type report struct {
 	// Covered counts, in the report of the machine, the tests that skipped in
 	// the suite and that the machine ran.
 	Covered int `json:"covered,omitempty"`
+	// NoBatch says that the machine had no test to run, and did not boot.
+	NoBatch bool `json:"no_batch,omitempty"`
 	// Ran are the tests at the top level that have a result.
 	Ran []testName `json:"ran"`
 	// Failures are the tests that failed and the faults outside a test.

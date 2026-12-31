@@ -41,6 +41,9 @@ const recent = 7 * 24 * time.Hour
 // config is what the flags give, and the socket of the realm.
 type config struct {
 	Name, State, Work, Realm, Image, Remote, Socket string
+	// Daily is how often the gate runs the whole suite on a main that moved,
+	// or 0 for never.
+	Daily time.Duration
 	// Fetch is the realm of the fetch of the crates, and Crates the volume
 	// that holds them.
 	Fetch, Crates string
@@ -63,6 +66,26 @@ type entry struct {
 	Deadline time.Time `json:"deadline,omitzero"`
 	// Late counts the fetches of the crates that met their limit.
 	Late int `json:"late,omitempty"`
+	// Full asks for the whole suite, and Daily says that the gate asked for
+	// the run itself.
+	Full  bool `json:"full,omitempty"`
+	Daily bool `json:"daily,omitempty"`
+	// Choice is what the run runs, and nil until it is known.
+	Choice *choice `json:"choice,omitempty"`
+}
+
+// key names the run of e: a run that must be whole is not one that may not be.
+type key struct {
+	commit string
+	full   bool
+}
+
+func (e entry) key() key { return key{e.Commit, e.Full} }
+
+// whole is the last whole run of main.
+type whole struct {
+	Commit string    `json:"commit"`
+	At     time.Time `json:"at"`
 }
 
 // flake is what the gate keeps of one flaky test.
@@ -86,6 +109,12 @@ type state struct {
 	Flakes  []*flake `json:"flakes"`
 	// Logs are the commits whose output is kept.
 	Logs []string `json:"logs"`
+	// Whole is the last whole run of main, and Since holds what each run of a
+	// part left out since then, the oldest first.
+	Whole whole    `json:"whole,omitzero"`
+	Since []Covers `json:"since,omitempty"`
+	// Tried is when the gate last asked for a run of main itself.
+	Tried time.Time `json:"tried,omitzero"`
 }
 
 // call is a run that callers wait for.
@@ -110,12 +139,12 @@ type gate struct {
 	// others.
 	mu    sync.Mutex
 	st    state
-	calls map[string]*call
+	calls map[key]*call
 }
 
 // newGate reads the state of the directory cfg.State.
 func newGate(cfg config, logger *slog.Logger) (*gate, error) {
-	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[string]*call{},
+	g := &gate{cfg: cfg, logger: logger, wake: make(chan struct{}, 1), calls: map[key]*call{},
 		tasks: newTaskClient(cfg, cfg.Realm), fetches: newTaskClient(cfg, cfg.Fetch), machines: newTaskClient(cfg, cfg.Machine)}
 	g.machines.image, g.machines.devices = cfg.MachineImage, []string{"kvm"}
 	if err := os.MkdirAll(filepath.Join(cfg.State, "logs"), 0o700); err != nil {
@@ -135,8 +164,15 @@ func newGate(cfg config, logger *slog.Logger) (*gate, error) {
 			return nil, fmt.Errorf("the file %s does not parse: %v", g.stateFile(), err)
 		}
 	}
+	for i := range g.st.Results {
+		// A result of a gate that ran only the whole suite.
+		if g.st.Results[i].Covers == nil {
+			covers := wholeCovers()
+			g.st.Results[i].Covers = &covers
+		}
+	}
 	for _, e := range g.st.Queue {
-		g.calls[e.Commit] = &call{done: make(chan struct{})}
+		g.calls[e.key()] = &call{done: make(chan struct{})}
 	}
 	return g, nil
 }
@@ -208,14 +244,14 @@ func (g *gate) check(ctx context.Context, in checkInput) (Result, error) {
 	g.mu.Lock()
 	r, ok := g.result(full)
 	g.mu.Unlock()
-	if ok && !in.Again {
+	if ok && answers(r, in.Again, in.Full) {
 		return r, nil
 	}
 	full, err := g.resolve(ctx, in.Commit)
 	if err != nil {
 		return Result{}, err
 	}
-	c, r, err := g.join(full, in.Again)
+	c, r, err := g.join(full, in.Again, in.Full)
 	if c == nil {
 		return r, err
 	}
@@ -228,24 +264,31 @@ func (g *gate) check(ctx context.Context, in checkInput) (Result, error) {
 	return Result{}, service.Errorf(service.Unavailable, "the call ends before the run of %s, which goes on", full)
 }
 
+// answers says whether the kept result r answers a call with again and full.
+func answers(r Result, again, full bool) bool { return !again && (!full || r.Covers.Whole) }
+
 // join returns the run of the commit, which it puts in the queue when it is
-// not there, or no run and the result that there is.
-func (g *gate) join(commit string, again bool) (*call, Result, error) {
+// not there, or no run and the result that there is. With full it joins no run
+// that may be of a part.
+func (g *gate) join(commit string, again, full bool) (*call, Result, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if r, ok := g.result(commit); ok && !again {
+	if r, ok := g.result(commit); ok && answers(r, again, full) {
 		return nil, r, nil
 	}
-	if c := g.calls[commit]; c != nil {
-		return c, Result{}, nil
+	for _, e := range g.st.Queue {
+		if e.Commit == commit && (e.Full || !full) {
+			return g.calls[e.key()], Result{}, nil
+		}
 	}
-	g.st.Queue = append(g.st.Queue, entry{Commit: commit})
+	e := entry{Commit: commit, Full: full}
+	g.st.Queue = append(g.st.Queue, e)
 	if err := g.save(); err != nil {
 		g.st.Queue = g.st.Queue[:len(g.st.Queue)-1]
 		return nil, Result{}, service.Errorf(service.Unavailable, "the gate cannot write its state: %v", err)
 	}
 	c := &call{done: make(chan struct{})}
-	g.calls[commit] = c
+	g.calls[e.key()] = c
 	select {
 	case g.wake <- struct{}{}:
 	default:
@@ -264,8 +307,16 @@ func (g *gate) work(ctx context.Context) {
 		}
 		g.mu.Unlock()
 		if e.Commit == "" {
+			if g.daily(ctx) {
+				continue
+			}
+			var tick <-chan time.Time
+			if g.cfg.Daily > 0 {
+				tick = time.After(g.cfg.Daily / 24)
+			}
 			select {
 			case <-g.wake:
+			case <-tick:
 			case <-ctx.Done():
 			}
 			continue
@@ -278,7 +329,7 @@ func (g *gate) work(ctx context.Context) {
 			g.logger.Error("the run broke", slog.String("commit", e.Commit), slog.Any("error", err))
 			err = service.Errorf(service.Unavailable, "the run of %s broke: %v", e.Commit, err)
 		}
-		g.finish(e, res, rep, err)
+		since := g.finish(e, res, rep, err)
 		// A run that broke can leave its machine under way.
 		if e.Machine {
 			if err := g.machines.end(ctx, e.machineLabel()); err != nil {
@@ -296,11 +347,46 @@ func (g *gate) work(ctx context.Context) {
 		}
 		if err == nil {
 			g.fileItem(ctx)
+			if res.Covers.Whole && (e.Daily || e.Commit == e.Main) {
+				g.fileMain(ctx, *res, since)
+			}
 		}
 	}
 }
 
 func (e entry) label() string { return "gate-" + e.ID }
+
+// daily puts main in the queue, to run whole, when the last whole run of main
+// is a day old and main has moved since. It runs when the queue is empty, so a
+// run that somebody asked for goes first. It says whether it put it there.
+func (g *gate) daily(ctx context.Context) bool {
+	g.mu.Lock()
+	last, tried := g.st.Whole, g.st.Tried
+	g.mu.Unlock()
+	if g.cfg.Daily == 0 || time.Since(last.At) < g.cfg.Daily || time.Since(tried) < g.cfg.Daily {
+		return false
+	}
+	if err := g.git.fetch(ctx); err != nil {
+		g.logger.Warn("the gate cannot fetch", slog.Any("error", err))
+		return false
+	}
+	main, err := g.git.resolve(ctx, "refs/heads/main")
+	if err != nil || main == last.Commit {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.st.Queue) > 0 {
+		return false
+	}
+	e := entry{Commit: main, Full: true, Daily: true}
+	g.st.Queue, g.st.Tried = []entry{e}, time.Now().UTC()
+	g.calls[e.key()] = &call{done: make(chan struct{})}
+	if err := g.save(); err != nil {
+		g.logger.Error("the gate cannot write its state", slog.Any("error", err))
+	}
+	return true
+}
 
 // setHead writes e, the first entry of the queue.
 func (g *gate) setHead(e entry) error {
@@ -412,9 +498,13 @@ func (e entry) fetchLabel() string { return e.label() + "-fetch" }
 // with no such answer is tried fetchTries times in all, and then is an error. A
 // source with no crate needs no task.
 func (g *gate) fetchCrates(ctx context.Context, e *entry, dir string) error {
+	c, err := readChoice(dir)
+	if err != nil {
+		return err
+	}
 	if !slices.ContainsFunc(programs, func(p program) bool {
 		_, ok := manifest(filepath.Join(dir, srcDir), p.dir)
-		return ok
+		return ok && c.builds(p)
 	}) {
 		return nil
 	}
@@ -531,7 +621,19 @@ func (g *gate) prepare(ctx context.Context, e *entry, dir string) error {
 	if err := g.setHead(*e); err != nil {
 		return err
 	}
-	if err := g.git.export(ctx, e.Commit, filepath.Join(dir, srcDir)); err != nil {
+	src := filepath.Join(dir, srcDir)
+	if err := g.git.export(ctx, e.Commit, src); err != nil {
+		return err
+	}
+	c, err := g.choose(ctx, e.Commit, main, src, dir, e.Full)
+	if err != nil {
+		return err
+	}
+	e.Choice = &c
+	if err := g.setHead(*e); err != nil {
+		return err
+	}
+	if err := writeJSON(dir, choiceFile, c); err != nil {
 		return err
 	}
 	return copyProgram(filepath.Join(dir, binaryFile))
@@ -598,7 +700,15 @@ func (g *gate) judge(ctx context.Context, e entry, rep *report) (*Result, error)
 		Seconds: int(time.Since(e.Started).Seconds()), Machine: noMachine, Failures: []Failure{}, Flaky: []Failure{}}
 	if e.Machine {
 		res.Machine = machineRan
+		if rep.NoBatch {
+			res.Machine = noSkip
+		}
 	}
+	covers := wholeCovers()
+	if e.Choice != nil {
+		covers = e.Choice.Covers
+	}
+	res.Covers = &covers
 	for _, f := range rep.Failures {
 		x := Failure{Package: f.Package, Test: f.Test, Text: f.Text}
 		if f.PassedAlone && inMain[f.testName] {
@@ -613,11 +723,13 @@ func (g *gate) judge(ctx context.Context, e entry, rep *report) (*Result, error)
 }
 
 // finish takes e out of the queue, keeps what its run gave, and answers its
-// callers. A run with an error gives no result.
-func (g *gate) finish(e entry, res *Result, rep *report, err error) {
+// callers. A run with an error gives no result. It returns what the runs since
+// the last whole run of main left out, before this one.
+func (g *gate) finish(e entry, res *Result, rep *report, err error) (since []Covers) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.st.Queue = slices.DeleteFunc(g.st.Queue, func(q entry) bool { return q.Commit == e.Commit })
+	g.st.Queue = slices.DeleteFunc(g.st.Queue, func(q entry) bool { return q.key() == e.key() })
+	since = slices.Clone(g.st.Since)
 	var kept Result
 	if err == nil {
 		g.recordFlakes(*res, rep.Ran)
@@ -628,15 +740,24 @@ func (g *gate) finish(e entry, res *Result, rep *report, err error) {
 		g.st.Results = append(g.st.Results, *res)
 		g.st.Results = g.st.Results[max(len(g.st.Results)-maxResults, 0):]
 		kept = *res
+		switch c := res.Covers; {
+		case c == nil:
+		case c.Whole && (e.Daily || e.Commit == e.Main):
+			g.st.Whole, g.st.Since = whole{e.Commit, time.Now().UTC()}, nil
+		case !c.Whole:
+			g.st.Since = append(g.st.Since, *c)
+			g.st.Since = g.st.Since[max(len(g.st.Since)-maxResults, 0):]
+		}
 	}
 	if serr := g.save(); serr != nil {
 		g.logger.Error("the gate cannot write its state", slog.Any("error", serr))
 	}
-	if c := g.calls[e.Commit]; c != nil {
+	if c := g.calls[e.key()]; c != nil {
 		c.res, c.err = kept, err
-		delete(g.calls, e.Commit)
+		delete(g.calls, e.key())
 		close(c.done)
 	}
+	return since
 }
 
 // recordFlakes records each test of res that failed and then passed, and

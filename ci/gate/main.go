@@ -1,5 +1,5 @@
-// Command gate runs the whole suite of sealab on a commit, and serves the
-// results under one name. It is a tool of sealab's own development.
+// Command gate runs on a commit the tests of sealab that its change needs, and
+// serves the results under one name. It is a tool of sealab's own development.
 // docs/reference/building.md, "The gate", says how to run it and call it.
 //
 // "gate fetch DIR" is the program of the first task of a run: it fetches the
@@ -82,6 +82,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs.StringVar(&cfg.VM, "vm", "/vol/vm", "the volume that the machine writes, at this path in the gate's realm and in that of the machine")
 	fs.StringVar(&cfg.MachineFiles, "machine-files", "/vol/machine", "the volume that holds the machine, at this path in the realm of the machine")
 	fs.StringVar(&cfg.Remote, "remote", "sealab::git", "the git remote of the commits")
+	fs.DurationVar(&cfg.Daily, "daily", 24*time.Hour, "how often the gate runs the whole suite on a main that moved; 0 for never")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

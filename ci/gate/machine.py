@@ -91,58 +91,72 @@ def failed(said):
     return [e["Test"] for e in events if e["Action"] == "fail" and "/" not in e.get("Test", "/")]
 
 
-host.start()
-host.wait_for_unit("multi-user.target")
-host.wait_for_unit("user@1000.service")
-for archive in host.succeed("ls /images").split():
-    if archive.endswith(".tar"):
-        host.succeed(tester(["podman", "load", "-i", "/images/" + archive]), timeout=None)
+def run():
+    """Boots the machine and runs each batch."""
+    host.start()
+    host.wait_for_unit("multi-user.target")
+    host.wait_for_unit("user@1000.service")
+    for archive in host.succeed("ls /images").split():
+        if archive.endswith(".tar"):
+            host.succeed(tester(["podman", "load", "-i", "/images/" + archive]), timeout=None)
 
-host.succeed("mkdir -p /inputs/bin /inputs/src")
-# The suite writes the source after its builds, which can take longer than the
-# boot. A suite that ends with no source writes "done" alone.
+    host.succeed("mkdir -p /inputs/bin /inputs/src")
+    # The suite writes the source after its builds, which can take longer than the
+    # boot. A suite that ends with no source writes "done" alone.
+    while True:
+        done = (given / "done").exists()
+        if (given / "src.tar").exists():
+            host.copy_from_host(str(given / "src.tar"), "/inputs/src.tar")
+            host.succeed("tar -C /inputs/src -xf /inputs/src.tar")
+            break
+        if done:
+            break
+        time.sleep(1)
+    host.succeed("chown -R tester /inputs")
+
+    (out / "out").mkdir(exist_ok=True)
+    images = None
+    n = 1
+    while True:
+        # The suite writes "done" after its last batch.
+        done = (given / "done").exists()
+        batch = given / f"batch-{n}.json"
+        if not batch.exists():
+            if done:
+                break
+            time.sleep(1)
+            continue
+        batch = json.loads(batch.read_text())
+        env = {name: "/inputs/" + value for name, value in batch["env"].items()}
+        for name in set(batch["env"].values()):
+            copy(name)
+            # A program that does not start here is of a machine that is too old,
+            # and not of the commit.
+            status, said = host.execute(f"timeout 10 /inputs/{name} --help </dev/null 2>&1")
+            if status in (126, 127):
+                raise Exception(f"the machine cannot run {name}: build the machine again: {said}")
+        if images is None:
+            images = build_images()
+        for i, t in enumerate(batch["tests"]):
+            copy(t["binary"])
+            args = (t["package"], t["binary"])
+            cwd = "/inputs/src/" + t["dir"]
+            said = test(*args, t["run"], cwd, {**env, **images}, f"{n}-{i}")
+            # One more try for each failed test, alone, in the same machine.
+            for name in failed(said):
+                test(*args, f"^{name}$", cwd, {**env, **images}, f"{n}-{i}.again.{name}")
+        n += 1
+
+
+# A suite that skipped no test gives no batch, and the machine does not boot.
+# The suite writes "done" after its last batch.
 while True:
     done = (given / "done").exists()
-    if (given / "src.tar").exists():
-        host.copy_from_host(str(given / "src.tar"), "/inputs/src.tar")
-        host.succeed("tar -C /inputs/src -xf /inputs/src.tar")
+    if (given / "batch-1.json").exists():
+        run()
         break
     if done:
         break
     time.sleep(1)
-host.succeed("chown -R tester /inputs")
-
-(out / "out").mkdir(exist_ok=True)
-images = None
-n = 1
-while True:
-    # The suite writes "done" after its last batch.
-    done = (given / "done").exists()
-    batch = given / f"batch-{n}.json"
-    if not batch.exists():
-        if done:
-            break
-        time.sleep(1)
-        continue
-    batch = json.loads(batch.read_text())
-    env = {name: "/inputs/" + value for name, value in batch["env"].items()}
-    for name in set(batch["env"].values()):
-        copy(name)
-        # A program that does not start here is of a machine that is too old,
-        # and not of the commit.
-        status, said = host.execute(f"timeout 10 /inputs/{name} --help </dev/null 2>&1")
-        if status in (126, 127):
-            raise Exception(f"the machine cannot run {name}: build the machine again: {said}")
-    if images is None:
-        images = build_images()
-    for i, t in enumerate(batch["tests"]):
-        copy(t["binary"])
-        args = (t["package"], t["binary"])
-        cwd = "/inputs/src/" + t["dir"]
-        said = test(*args, t["run"], cwd, {**env, **images}, f"{n}-{i}")
-        # One more try for each failed test, alone, in the same machine.
-        for name in failed(said):
-            test(*args, f"^{name}$", cwd, {**env, **images}, f"{n}-{i}.again.{name}")
-    n += 1
 
 (out / "finished").write_text("")

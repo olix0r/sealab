@@ -107,9 +107,13 @@ func noAnswer(said string) bool {
 // of the manifest. So it starts at the root.
 func fetch(ctx context.Context, dir string) fetched {
 	out := fetched{Failed: map[string]string{}}
+	c, err := readChoice(dir)
+	if err != nil {
+		return fetched{Broken: err.Error()}
+	}
 	for _, p := range programs {
 		path, ok := manifest(filepath.Join(dir, srcDir), p.dir)
-		if !ok {
+		if !ok || !c.builds(p) {
 			continue
 		}
 		limited, cancel := context.WithTimeout(ctx, fetchLimit)
@@ -165,7 +169,7 @@ func (s *suite) build(failed map[string]string) error {
 		}
 	}
 	for _, p := range programs {
-		if _, ok := manifest(s.src, p.dir); !ok {
+		if _, ok := manifest(s.src, p.dir); !ok || !s.choice.builds(p) {
 			continue
 		}
 		text, ok := failed[p.name]

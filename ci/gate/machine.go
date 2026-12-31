@@ -285,7 +285,8 @@ func tally(rep *report, log io.Writer, in, out string) error {
 	}
 	defer outRoot.Close()
 	var notRun strings.Builder
-	for n := 1; ; n++ {
+	n := 1
+	for ; ; n++ {
 		var b batch
 		if err := readJSON(inRoot, batchFile(n), &b); errors.Is(err, fs.ErrNotExist) {
 			break
@@ -298,6 +299,7 @@ func tally(rep *report, log io.Writer, in, out string) error {
 			}
 		}
 	}
+	rep.NoBatch = n == 1
 	if _, err := inRoot.Stat(doneFile); err != nil {
 		return errors.New("the suite did not finish its batches")
 	}
@@ -436,6 +438,7 @@ func (r *report) merge(m report) {
 	r.Failed += m.Failed
 	r.NotRun += m.NotRun - m.Covered
 	r.Ran = append(r.Ran, m.Ran...)
+	r.NoBatch = m.NoBatch
 	r.Failures = append(r.Failures, m.Failures...)
 }
 

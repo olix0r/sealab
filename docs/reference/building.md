@@ -46,7 +46,7 @@ The packages for external modules to import are `service` and `service/servicete
 - `brand/`: the mark and its generator (`brand/README.md`).
 - `bench/`: the benchmark of what each way of running costs (see "The benchmark").
 - `demo/`: the demos (`docs/reference/demo.md`) and `demo/provider`, a stand-in for a provider.
-- `ci/gate`: the gate program, which runs the whole test suite on a commit (see "The gate").
+- `ci/gate`: the gate program, which runs on a commit the tests that its change needs (see "The gate").
 - `ci/merge`: the merge queue, which moves `main` after the gate passes (see "The merge queue").
 - `release/`: the `release/build` and `release/check` commands and their Go programs (`docs/reference/releasing.md`).
 - `units/`: Quadlet unit files for the Runner, the Linker, and the telemetry service, plus volume examples.
@@ -60,6 +60,8 @@ The packages for external modules to import are `service` and `service/servicete
 go build ./...
 go test -race ./...
 ```
+
+`docs/reference/testing.md` says which tests a change needs.
 
 `go test -race` requires cgo and therefore a C compiler.
 With `CGO_ENABLED=0` (the default on a host without a C compiler), it fails with "-race requires cgo".
@@ -264,12 +266,7 @@ Three sets of tests require the host:
 
 See `tether/docs/reference.md`, "Tests", for how to run each test set.
 
-What you change determines which tests you need to run:
-
-- Changes only under `tether/`: run the `sealab-tether` tests.
-  If you also change `tether/docs/reference.md`, run `go test ./internal/runner ./service ./internal/host/install`, because those tests read that document.
-- Changes only in Go code: you do not need to run the `sealab-tether` tests.
-- Changes to how the Runner calls `sealab-tether`, starts a task, or reads a log: run the Go tests with `SEALAB_TEST_TETHER` set to the built binary.
+`docs/reference/testing.md` says which tests a change needs.
 
 Each task runs `sealab-tether` to carry its streams or write its logs, so the `internal/runner` tests that start real tasks require that binary.
 These tests run when `SEALAB_TEST_TETHER` is set to the absolute path of the binary, and skip if the variable is unset.
@@ -292,18 +289,19 @@ cargo test --release --locked
 
 ## The gate
 
-`ci/gate` is a service that runs the whole test suite on a commit. It is a tool for developing sealab itself.
+`ci/gate` is a service that runs on a commit the tests that its change needs. It is a tool for developing sealab itself.
 It serves one name with four endpoints. Run `sealab service describe` on the name to see what each endpoint does.
 
 | Endpoint | What it does |
 |---|---|
-| `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result |
+| `Check` | Returns the result for the commit `commit`, a full or short ID. It joins the run for that commit, or starts one, and keeps the call open until the result is ready. `again=true` reruns a commit that already has a result. `full=true` asks for the whole suite |
 | `List` | Returns the current run, the waiting commits in order, and the latest results |
 | `Log` | Returns the output of the last run of a commit: the builds, then the checks and the tests, then each skipped test and its reason, then what the machine said and each test that ran in neither place, with its reason. The middle is removed if the output exceeds 4 MiB |
 | `Flakes` | Returns each flaky test: how often it flaked, the number of runs, when it last flaked, on which commits, and its output |
 
 ```
 sealab service call /ci/gate/Check commit=3f9c2a1b
+sealab service call /ci/gate/Check commit=3f9c2a1b full=true
 sealab service call /ci/gate/List
 sealab service call /ci/gate/Log commit=3f9c2a1b
 sealab service call /ci/gate/Flakes
@@ -314,11 +312,29 @@ The gate runs one commit at a time, in the order requested. Callers that request
 Ending a call does not stop the run.
 If the gate cannot fetch at the start of a run, it uses the commit and `main` from its own copy of the repository. If the copy lacks either one, the commit stays in the queue, and the gate retries after a delay that grows to at most 1 minute.
 
+### A run of a part
+
+A run has the tests that the table of `docs/reference/testing.md` gives for the files that the change has.
+The gate reads the table from the commit, and it chooses before the first task.
+A commit on `main` gets the whole suite, and so does each case of doubt that the document names.
+The result says in `covers` what ran, and its counts are of those tests alone.
+A kept result of a part answers a call without `full`, and not a call with it.
+A kept whole result answers both.
+
+Once a day, when `main` moved since the last whole run of `main`, the gate runs the whole suite on `main`.
+It starts this run when no other run waits.
+When a whole run of `main` fails, the gate files the item `main-fails` for `sealab`.
+The item names each failed test, and in how many of the runs since the last whole run of `main` the test was left out.
+The next whole run of `main` that passes closes the item.
+
 ### What a run does
+
+The next paragraphs say what a whole run does.
+A run of a part does the same with its packages.
 
 A run has up to three tasks, each in a realm directly under the gate's realm: a fetch in `fetch`, the suite in `suite`, and the machine in `machine`.
 The fetch and the suite have the `dev` image.
-A commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml` needs no fetch.
+A run that builds neither `sealab-tether` nor `sealab-bridge` needs no fetch, as for a commit with neither `tether/Cargo.toml` nor `bridge/Cargo.toml`.
 
 The fetch runs `cargo fetch --locked` for those two manifests, and keeps the crates in the `crates` volume.
 When the crates of the two `Cargo.lock` are there already, `cargo fetch --offline` passes, and the fetch uses no network.
@@ -331,12 +347,13 @@ A `cargo fetch` ends after 10 minutes at the latest.
 When cargo then names no such cause, in an error or a warning, the gate tries 3 times in all, and then `Check` returns an error, and the next commit goes on.
 Each other error of the fetch is the commit's fault, such as a lock file that names a crate that does not exist, or a dependency from another registry, which the tether does not reach.
 
-The suite first builds `sealab-tether` and `sealab-bridge` of the commit, each with `cargo build --release --locked --offline` in its directory.
+The suite first builds `sealab-tether` and `sealab-bridge` of the commit, when the run needs them, each with `cargo build --release --locked --offline` in its directory.
 It gives each later command the path of each program that it built: `SEALAB_TEST_TETHER` and `SEALAB_TETHER_BIN` for `sealab-tether`, and `SEALAB_TEST_BRIDGE` and `SEALAB_BRIDGE_BIN` for `sealab-bridge`.
 A build or a fetch that fails fails the commit: `failures` has an entry with no package, the program as its test, and the error of cargo.
 The Go tests still run, and those that need that program skip.
 
 Then the suite runs `gofmt -l .`, `go vet ./...`, and `go test -race -count=1 -v -timeout 25m` on every package, all in parallel.
+A run of a part runs the packages of its choice, and `gofmt` and `go vet` only when the change has a Go file.
 `internal/linker`, `internal/cli`, and `internal/top` are split into shards, and each test runs exactly once (`ci/gate/suite.go`, `shards`).
 It also runs `TestHeldByAgreesWithExplainOnRandomTrees` without `-race` and with `SEALAB_PROP_CASES=60`.
 The suite's realm has no services, network, podman, or systemd.
@@ -379,7 +396,8 @@ A run is not affected if the list does not respond.
 
 The machine is one virtual machine of NixOS with KVM (`nix/gate-machine.nix`).
 It holds podman, systemd, gVisor's `runsc`, and the other programs that the tests call.
-The third task of a run boots it with the NixOS test driver and the script of the gate (`ci/gate/machine.py`).
+The third task of a run starts the NixOS test driver with the script of the gate (`ci/gate/machine.py`).
+The script boots the machine when the suite gives it the first test.
 It runs each test that the suite skipped, whatever its reason, so a new test that needs podman or systemd needs no change of the gate.
 A test that skips there too is in `not_run`, and `Log` gives the reason of the machine.
 
@@ -514,6 +532,7 @@ sealab daemon start --realm sealab/ci/gate gate
 The program requires `--name`, the name it serves, and `--state`, its state directory.
 `--work` is the runs' volume, `/vol/work` by default.
 `--realm` is the runs' realm (`suite` by default), `--fetch` is the fetches' realm (`fetch` by default), `--crates` is the volume of the crates (`/vol/crates` by default), `--image` is the word for their image (`dev` by default), and `--remote` is the git remote that has the commits (`sealab::git` by default).
+`--daily` is how often the gate runs the whole suite on a `main` that moved (`24h` by default), and 0 means never.
 `--machine` is the machines' realm (`machine` by default), `--machine-image` the word for their image (`gate-machine` by default), `--vm` the volume that they write (`/vol/vm` by default), and `--machine-files` the volume that holds the machine (`/vol/machine` by default).
 
 The state directory contains the queue, the results, and the flakes.

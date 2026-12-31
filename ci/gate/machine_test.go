@@ -605,7 +605,7 @@ func TestACommitThatFailsEarlyHoldsNoMachine(t *testing.T) {
 	h := newMachineHarness(t, nil)
 	id := h.commit("change", map[string]string{"go.mod": "module example.test/m\n\nnonsense x\n"})
 	res := h.check(t, id, false)
-	if res.Result != failed || !slices.Equal(names(res.Failures), []string{" go.mod"}) || res.Machine != machineRan {
+	if res.Result != failed || !slices.Equal(names(res.Failures), []string{" go.mod"}) || res.Machine != noSkip {
 		t.Errorf("the result: %+v", res)
 	}
 }

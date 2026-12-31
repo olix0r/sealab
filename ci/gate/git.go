@@ -62,7 +62,7 @@ func git(ctx context.Context, args ...string) (string, error) {
 	// A remote helper that outlives a killed git holds standard error open.
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, tail(stderr.String()))
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, tail(stderr.String()))
 	}
 	return out.String(), nil
 }

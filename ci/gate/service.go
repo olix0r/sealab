@@ -18,6 +18,7 @@ const lastResults = 20
 type checkInput struct {
 	Commit string `json:"commit" jsonschema:"The id of a commit, full or short."`
 	Again  bool   `json:"again,omitempty" jsonschema:"Runs a commit that has a result once more."`
+	Full   bool   `json:"full,omitempty" jsonschema:"Asks for the whole suite. A kept result of a part does not answer such a call."`
 }
 
 type commitInput struct {
@@ -121,17 +122,20 @@ func (g *gate) flakes(context.Context, none) (flakesOutput, error) {
 func (g *gate) services() []service.Service {
 	const commit = "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345"
 	const result = `{"commit":"` + commit + `","result":"passed","passed":4680,"failed":1,"not_run":40,"seconds":900,"machine":"ran","failures":[],` +
-		`"flaky":[{"package":"tangled.org/olix0r.net/sealab/internal/cli","test":"TestA","text":"a_test.go:5: no answer"}]}`
+		`"flaky":[{"package":"tangled.org/olix0r.net/sealab/internal/cli","test":"TestA","text":"a_test.go:5: no answer"}],` +
+		`"covers":{"whole":false,"rows":["Site"],"left_out":["tangled.org/olix0r.net/sealab/internal/linker"],"host":[]}}`
 	return []service.Service{{
 		Name: g.cfg.Name,
-		Description: "Runs the whole suite of sealab on a commit: the builds of sealab-tether and sealab-bridge, gofmt, go vet and each test with -race. " +
+		Description: "Runs on a commit the tests of sealab that its change needs, by the table of docs/reference/testing.md: the builds of sealab-tether and sealab-bridge, gofmt, go vet and each test with -race, or the part of these that the change needs. " +
+			"A commit on main, a change that the table does not cover, and full get the whole suite, and covers of a result says what ran. " +
+			"Once a day the gate itself runs the whole suite on a main that moved. " +
 			"A gate with a realm for a virtual machine runs there, without -race, the tests that the suite skipped. " +
 			"One run is under way at a time, first come, first served.",
 		Endpoints: []service.Endpoint{
 			{
 				Name: "Check",
 				Description: "Gives the result of a commit that is on a branch or a tag of the remote. It joins the run of the commit, or starts one, and holds the call until the result is there. " +
-					"A commit with a result gets it at once, unless again is true. A failed commit is an answer. The end of the call ends no run. " +
+					"A commit with a result gets it at once, unless again is true, or full is true and the result is of a part. A failed commit is an answer. The end of the call ends no run. " +
 					"While crates.io does not answer, the commit stays in the queue. A dependency from another registry fails the commit. " +
 					"A test that failed runs once more, alone, unless a panic or a timeout ended the test binary of its package; a test of the machine runs once more in the same machine. A machine that could not run a test that the suite skipped breaks the run. When each failed test passes then, main has each, and nothing else failed, the commit passes and flaky names them. " +
 					"invalid_argument: commit is not an id, or it names more than one commit. not_found: the remote has no such commit. unavailable: the gate could not tell, as when the run broke, and keeps no result.",

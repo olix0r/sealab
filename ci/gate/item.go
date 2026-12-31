@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -14,10 +15,12 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// itemKey is the key of the gate's one item, and maxWhat bounds its text below
-// the bound of a list.
+// itemKey is the key of the gate's item of the flaky tests, and mainKey that
+// of the item of a main that fails. maxWhat bounds the text of one below the
+// bound of a list.
 const (
 	itemKey = "flaky-tests"
+	mainKey = "main-fails"
 	maxWhat = 4000
 )
 
@@ -59,10 +62,56 @@ func (g *gate) whatFlaked() string {
 	return what
 }
 
-// fileItem files the item of the flaky tests in the list of items that the
-// realm holds, or closes it when no test flaked. A realm with no list, or a
-// list that does not answer, breaks nothing.
-func (g *gate) fileItem(ctx context.Context) {
+// leftOut says whether a run that covered c left out the test.
+func leftOut(c Covers, t testName) bool {
+	if patterns, ok := c.Only[t.Package]; ok && t.Test != "" {
+		return !slices.ContainsFunc(patterns, func(p string) bool { return regexp.MustCompile(p).MatchString(t.Test) })
+	}
+	return slices.Contains(c.LeftOut, t.Package)
+}
+
+// whatFails is the text of the item of main: each test that failed in the
+// whole run of res, and how many of the runs since the last whole one had left
+// it out.
+func whatFails(res Result, since []Covers) string {
+	what := "main fails at " + res.Commit + ":"
+	for i, f := range res.Failures {
+		line := "\n" + strings.TrimSpace(f.Package+" "+f.Test)
+		if f.Package != "" {
+			n := 0
+			for _, c := range since {
+				if leftOut(c, testName{f.Package, f.Test}) {
+					n++
+				}
+			}
+			line += fmt.Sprintf(": left out by %d of %d runs since the last whole run", n, len(since))
+		}
+		if len(what)+len(line) > maxWhat {
+			return what + fmt.Sprintf("\nand %d more", len(res.Failures)-i)
+		}
+		what += line
+	}
+	return what
+}
+
+// fileItem files the item of the flaky tests, or closes it when no test
+// flaked.
+func (g *gate) fileItem(ctx context.Context) { g.file(ctx, itemKey, g.whatFlaked()) }
+
+// fileMain files the item of a main that fails, or closes it when the whole
+// run of main passed.
+func (g *gate) fileMain(ctx context.Context, res Result, since []Covers) {
+	what := ""
+	if res.Result == failed {
+		what = whatFails(res, since)
+	}
+	g.file(ctx, mainKey, what)
+}
+
+// file files the item key in the list of items that the realm holds, or closes
+// it when what is "". A realm with no list, or a list that does not answer,
+// breaks nothing.
+func (g *gate) file(ctx context.Context, key, what string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	answer, err := g.tasks.post(ctx, "/sys/service/List", struct{}{})
@@ -80,9 +129,9 @@ func (g *gate) fileItem(ctx context.Context) {
 		if s.Protocol != itemservice.Protocol {
 			continue
 		}
-		if what := g.whatFlaked(); what != "" {
-			_, err = g.tasks.post(ctx, s.Service+"/File", map[string]string{"key": itemKey, "for": "sealab", "what": what})
-		} else if _, err = g.tasks.post(ctx, s.Service+"/Close", map[string]string{"key": itemKey}); isCode(err, service.NotFound) {
+		if what != "" {
+			_, err = g.tasks.post(ctx, s.Service+"/File", map[string]string{"key": key, "for": "sealab", "what": what})
+		} else if _, err = g.tasks.post(ctx, s.Service+"/Close", map[string]string{"key": key}); isCode(err, service.NotFound) {
 			err = nil
 		}
 		if err != nil {

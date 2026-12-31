@@ -825,7 +825,7 @@ func TestACommitWaitsForARemoteThatDoesNotAnswer(t *testing.T) {
 	h.stop()
 	id := h.git("rev-parse", "main")
 	// The queue holds the commit, and the copy of the gate does not.
-	if _, _, err := h.g.join(id, false); err != nil {
+	if _, _, err := h.g.join(id, false, false); err != nil {
 		t.Fatal(err)
 	}
 	away := h.repo.dir + ".away"
