@@ -413,6 +413,21 @@ fn make_task(families: Families) -> io::Result<()> {
     set("ipv4/ping_group_range", "0 0")
 }
 
+/// Runs `work` in the network namespace `away`, on this thread, and comes back
+/// to `home`. A thread of its own would be simpler and is wrong: the kernel
+/// still counts a thread for a moment after its join, and the gate confines
+/// itself only with one thread.
+fn visit(
+    enter: impl Fn(BorrowedFd<'_>) -> io::Result<()>,
+    away: BorrowedFd<'_>,
+    home: BorrowedFd<'_>,
+    work: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    enter(away)?;
+    let done = work();
+    done.and(enter(home))
+}
+
 /// Makes the two sides in the network namespace of this process, which
 /// becomes the tether's namespace, and in the namespace of the open file
 /// `task`, which becomes the task's. The table stands before the pair does.
@@ -441,14 +456,8 @@ pub fn make(set_of: &Set, families: Families, task: BorrowedFd<'_>) -> io::Resul
     // task asked. It keeps `CAP_NET_ADMIN` alone, so the namespace lets a
     // process with no capability bind each port.
     set("ipv4/ip_unprivileged_port_start", "0")?;
-    // A thread of its own enters the task's namespace, and ends there: no
-    // thread of the gate stays in it.
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| sys::enter_net(task).and_then(|()| make_task(families)))
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("the thread of the task's namespace fails")))
-    })
+    let tether = std::fs::File::open("/proc/thread-self/ns/net")?;
+    visit(sys::enter_net, task, tether.as_fd(), || make_task(families))
 }
 
 /// The gate's sockets in the tether's namespace.
@@ -512,6 +521,39 @@ pub fn listeners() -> io::Result<Listeners> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visit_to_the_tasks_namespace_stays_on_one_thread_and_comes_back() {
+        let [away, home] = [(); 2].map(|()| std::fs::File::open("/dev/null").unwrap());
+        // Each step: the descriptor that it enters, or none for the work.
+        let steps = std::sync::Mutex::new(Vec::new());
+        let step = |net| {
+            let on = std::thread::current().id();
+            steps.lock().unwrap().push((net, on));
+        };
+        let enter = |net: BorrowedFd<'_>| {
+            step(Some(net.as_raw_fd()));
+            Ok(())
+        };
+        let failed = visit(enter, away.as_fd(), home.as_fd(), || {
+            step(None);
+            Err(io::Error::other("the work fails"))
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "the work fails");
+        let here = std::thread::current().id();
+        assert_eq!(
+            *steps.lock().unwrap(),
+            [Some(away.as_raw_fd()), None, Some(home.as_raw_fd())].map(|net| (net, here))
+        );
+
+        // A gate that cannot come back must not go on.
+        let stuck = |net: BorrowedFd<'_>| match net.as_raw_fd() == home.as_raw_fd() {
+            true => Err(io::Error::other("no way back")),
+            false => Ok(()),
+        };
+        let error = visit(stuck, away.as_fd(), home.as_fd(), || Ok(())).unwrap_err();
+        assert_eq!(error.to_string(), "no way back");
+    }
 
     fn refuse_line(set: &str) -> String {
         let text = nft_text(&Set::parse(set).unwrap());
