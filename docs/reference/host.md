@@ -116,6 +116,8 @@ The unit of such a task is the unit of "A task", with these differences:
   `ignore-cgroups`: `runsc` makes no cgroup, and its processes stay in the unit of the task, where the limits of the realm bind them and a stop or a kill of the unit ends them.
   `host-uds=open`: the task connects to its socket, which a process of the host holds.
   `host-uds=all` in its place for a task that serves a name, so that the host connects to the socket that the task binds, and for an attached task.
+  `network=none`: a task with neither a tether nor a network word has gVisor's own network stack with a loopback interface, `lo`, alone.
+  A task with a tether or with a network word has no network flag of `runsc`, and its stack takes the interfaces of the task's namespace.
 - The image `sealab` comes to `/run/sealab-bin` by a bind, read-only.
   podman gives an image mount to the runtime as a mount of the type `overlay`, and `runsc` does not make it.
   So the unit's shell mounts the image with `podman image mount` and gives the run a bind of that mount.

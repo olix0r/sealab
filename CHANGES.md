@@ -10,6 +10,15 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a task under `sandbox` with no tether and no network has a loopback
+
+### New
+
+A task under `sandbox` with no tether and no network word has a loopback interface, `lo`, and no other interface.
+A program in the task can listen on `127.0.0.1` and `::1`, and connect to it.
+Before this change, such a task had no interface, and a bind of these addresses failed.
+A task with a tether or with a network word starts as before.
+
 ## 2026-12-31: `sealab skill team` holds nothing of one deployment
 
 ### New

@@ -60,7 +60,7 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 8. The gate holds the task's namespace as a descriptor until the pair stands, and no longer.
 
 Under `runsc` with no network flag, a task uses gVisor's own network stack: that stack owns the task's end of the pair, and the host's kernel gets the frames that it made, and no socket call of the task (tried with a stand-in, for TCP over IPv4).
-sealab's Runner gives `runsc` no network flag, so a task under `sandbox` with a tether uses gVisor's own network stack.
+sealab's Runner gives `runsc` no network flag for a task with a tether, so such a task under `sandbox` uses gVisor's own network stack.
 
 ## The processes
 

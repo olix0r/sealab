@@ -787,6 +787,7 @@ A realm that needs one of these does not take `sandbox`:
   `NewDaemon` takes a device in a realm under `sandbox`, and each start of the daemon's task is refused: the daemon waits and tries again, as after any start that fails.
 - A task receives a descriptor over a unix socket, and cannot send one: the send gets `EINVAL`.
 - A task uses gVisor's own network stack, with a tether, with a network word, and with neither.
+  With neither, it has a loopback interface, `lo`, and no other interface.
   Under `sandbox`, a UDP datagram that a tether refuses gets no answer and no error, and the tether writes its fact.
   The tether bounds the rate of these facts (`tether/docs/reference.md`, "The facts").
   Without `sandbox`, the send of such a datagram succeeds too, and a socket with a fixed peer reads the tether's ICMP error at a later call, when the tether sends one (`tether/docs/reference.md`, "UDP").
