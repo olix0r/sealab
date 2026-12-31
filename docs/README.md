@@ -64,6 +64,7 @@ Two notes explain reasons you need to know when changing the code:
   Read this note before you change that transport.
 
 [notes/open.md](notes/open.md) contains the points that are not settled.
+[notes/call-cost.md](notes/call-cost.md) says where the time of one small call goes.
 
 ## The rules of work
 

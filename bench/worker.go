@@ -435,10 +435,19 @@ func (w work) calls() (map[string]float64, error) {
 	return map[string]float64{"call-rtt": rtt * 1e6 / rttN, "call-count": float64(count), "call-open": open * 1e6 / openN}, nil
 }
 
+// smallAnswer is the handler of the calls rows. It is not of service.Handler,
+// so its calls send no span.
+var smallAnswer = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	io.Copy(io.Discard, r.Body)
+	rw.Header().Set("Content-Type", "application/json")
+	io.WriteString(rw, "{}")
+})
+
 // serveCalls is the service of the calls rows. A task of another realm reaches
-// the name bench through the Linker, whose socket takes the deliveries of
-// connect/v1. A process of the host reaches the plain socket beside it. Both
-// speak HTTP/1.1.
+// the name bench through the Linker, and speaks HTTP/2 on the connection that
+// the server takes as a delivery of connect/v1. A process of the host reaches
+// the plain socket beside it, and speaks HTTP/1.1. So the rows compare the two
+// protocols too: docs/notes/call-cost.md.
 func serveCalls(cpus string) error {
 	list, err := cpuList(cpus)
 	if err != nil {
@@ -450,17 +459,12 @@ func serveCalls(cpus string) error {
 	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
-	handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
-		rw.Header().Set("Content-Type", "application/json")
-		io.WriteString(rw, "{}")
-	})
 	l, err := service.ListenNamed(service.ServeDir, "plain")
 	if err != nil {
 		return err
 	}
-	go (&http.Server{Handler: handler, Protocols: protocols}).Serve(l)
-	srv := service.NewServer(handler)
+	go (&http.Server{Handler: smallAnswer, Protocols: protocols}).Serve(l)
+	srv := service.NewServer(smallAnswer)
 	srv.Protocols = protocols
 	return service.ServeNamed(context.Background(), "bench", srv)
 }

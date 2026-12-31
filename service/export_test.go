@@ -1,6 +1,11 @@
 package service
 
-import "time"
+import (
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+)
 
 // SetRealmSocket sets the socket of the realm that a server sends its spans
 // through, and returns the function that puts the earlier one back.
@@ -39,3 +44,17 @@ var ServeNamedIn = serveNamed
 
 // A test sends no span to the realm that it runs in.
 func init() { realmSocket = "/nonexistent/sealab.sock" }
+
+// ListenUnwrapped returns the listener of ListenServed for srv, and leaves the
+// handler of srv as it is, so that a benchmark can take the wrapper of a
+// delivered call away.
+func ListenUnwrapped(path string, srv *http.Server, name string) (net.Listener, error) {
+	ln, err := listenUnix("unixpacket", path, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	srv.Protocols = new(http.Protocols)
+	srv.Protocols.SetHTTP1(true)
+	srv.Protocols.SetUnencryptedHTTP2(true)
+	return newDeliveries(ln.(*net.UnixListener), []string{name}, func(string) bool { return true }, slog.Default()), nil
+}
