@@ -15,8 +15,10 @@ The binary carries this file, and `sealab skill upgrade` gives the steps of an u
 ### New
 
 A task with a tether has a network namespace of its own, which a veth pair joins to the namespace of the tether.
-The tether refuses a UDP datagram that no allowance names with an ICMP error, administratively prohibited.
-The send no longer fails with "operation not permitted".
+The tether answers a UDP datagram to a port that no `out udp` allowance names with an ICMP error, administratively prohibited.
+A datagram to port 53, or from a port that an `in udp` allowance claims, gets no such error.
+A datagram to a port that an allowance names, at an address that none permits, is dropped with no error, as before.
+The send of a refused datagram no longer fails with "operation not permitted".
 A connected socket reads the error at a later call, as "no route to host" over IPv4 and "permission denied" over IPv6, and an unconnected one does not read it.
 The kernel bounds the rate of these errors, so of a burst of refused datagrams the first get one.
 A `ping` of a process in group 0, and a packet of each protocol but TCP and UDP, leaves the task and is dropped, and its send no longer fails.
