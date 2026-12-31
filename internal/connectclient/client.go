@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
@@ -273,7 +274,7 @@ func (c *Client) send(req *http.Request, rt http.RoundTripper, path, endpoint st
 	out.URL.Scheme, out.URL.Host = "http", "sealab"
 	out.URL.Path, out.URL.RawPath, out.URL.Opaque = "/"+endpoint, "", ""
 	out.Host = "sealab"
-	resp, err := rt.RoundTrip(out)
+	resp, err := roundTrip(rt, out)
 	var refused *Refusal
 	if errors.As(err, &refused) {
 		// The transport asked for one more connection, and the Linker
@@ -294,6 +295,42 @@ func (c *Client) send(req *http.Request, rt http.RoundTripper, path, endpoint st
 	}
 	resp.Request = req
 	return resp, nil
+}
+
+// roundTrip sends req on rt. A server that stops, or that ends an idle
+// connection, can close a kept connection of HTTP/1.1 at the moment when a call
+// takes it. When no byte of the call went out, the server did not see it, so
+// roundTrip sends it again, on another connection. http.Transport does that for
+// the methods without an effect alone. A call whose body cannot be read again
+// (no GetBody) keeps its error.
+func roundTrip(rt http.RoundTripper, req *http.Request) (*http.Response, error) {
+	for {
+		var kept *answered
+		out := req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				kept = nil
+				if a, ok := info.Conn.(*answered); ok && info.Reused {
+					a.begin()
+					kept = a
+				}
+			},
+		}))
+		resp, err := rt.RoundTrip(out)
+		if err == nil || kept == nil || !kept.unsent() || req.Context().Err() != nil {
+			return resp, err
+		}
+		if req.Body != nil && req.Body != http.NoBody {
+			if req.GetBody == nil {
+				return nil, err
+			}
+			body, bodyErr := req.GetBody()
+			if bodyErr != nil {
+				return nil, err
+			}
+			req = req.Clone(req.Context())
+			req.Body = body
+		}
+	}
 }
 
 // forget drops what the client keeps of the service at path, when it still
@@ -415,6 +452,11 @@ func clientConn(ctx context.Context, conn *Conn) (*http.ClientConn, error) {
 	return cc, err
 }
 
+// idleTimeout is how long the client keeps a connection of HTTP/1.1 that has no
+// call. It is below the bound of a server of package service, two minutes, so
+// that the client closes first and no call meets the server's close.
+const idleTimeout = 90 * time.Second
+
 // pool returns the transport of the HTTP/1.1 connections of the service at
 // path. It takes the connection of first, and then asks for each more.
 func (c *Client) pool(path string, first chan *Conn) *http.Transport {
@@ -424,7 +466,7 @@ func (c *Client) pool(path string, first chan *Conn) *http.Transport {
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			select {
 			case conn := <-first:
-				return answered{conn}, nil
+				return &answered{Conn: conn}, nil
 			default:
 			}
 			conn, err := c.ask(ctx, path, nil)
@@ -436,7 +478,7 @@ func (c *Client) pool(path string, first chan *Conn) *http.Transport {
 				return nil, &Refusal{http.StatusServiceUnavailable, &service.Error{Code: service.Unavailable,
 					Message: "the server of " + path + " now speaks " + conn.Wire}}
 			}
-			return answered{conn}, nil
+			return &answered{Conn: conn}, nil
 		},
 		Protocols:          protocols,
 		DisableCompression: true,
@@ -445,17 +487,53 @@ func (c *Client) pool(path string, first chan *Conn) *http.Transport {
 		// address of sealab proxy, and so on the calls that it passes on at
 		// once for a kind without HTTP2.
 		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     idleTimeout,
 	}
 }
 
 // answered is a connection of HTTP/1.1 on which a write does not fail after
 // the server closed it. http.Transport gives up a call at a failed write, also
 // when the server's answer waits to be read: the read says how the call ends.
-type answered struct{ net.Conn }
+// The first write of a call on a kept connection is the exception: the server
+// has nothing to answer yet, so its failure shows that the call did not go out.
+type answered struct {
+	net.Conn
 
-func (a answered) Write(p []byte) (int, error) {
+	mu sync.Mutex
+	// kept says that a call took the connection after another call, and that
+	// no byte of it went out yet.
+	kept bool
+	// dead says that no more may go out: the call goes on another connection.
+	dead bool
+}
+
+// begin notes that a call takes the kept connection.
+func (a *answered) begin() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.kept = true
+}
+
+// unsent says whether no byte of the call that began went out, and if so, lets
+// none go out later.
+func (a *answered) unsent() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.dead = a.dead || a.kept
+	return a.kept
+}
+
+func (a *answered) Write(p []byte) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.dead {
+		return 0, net.ErrClosed
+	}
 	n, err := a.Conn.Write(p)
-	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+	if n > 0 {
+		a.kept = false
+	}
+	if !a.kept && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
 		return len(p), nil
 	}
 	return n, err

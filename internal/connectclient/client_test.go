@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,6 +121,43 @@ func TestACallRunsBesideAHeldOne(t *testing.T) {
 		}
 		close(release)
 		held.Body.Close()
+	}
+}
+
+// A POST that meets a kept connection which the server has just closed goes on
+// another one: the call did not go out. The client can learn of the close only
+// when it writes, so the test makes the call at once.
+func TestACallRightAfterTheServerClosesGoesOut(t *testing.T) {
+	l := connecttest.New(t)
+	l.Serve("/s", "h2c", echo)
+	c := newClient(t, l)
+	for i := range 300 {
+		if status, got := do(t, c, "POST", "/s/One", "hi"); status != 200 || !strings.HasSuffix(got, "|hi") {
+			t.Fatalf("call %d: %d %q", i, status, got)
+		}
+		l.Cut()
+	}
+}
+
+// A call that the server took, and that ended with no answer, does not go
+// again: the server may have done it.
+func TestACallThatTheServerTookGoesOnce(t *testing.T) {
+	l := connecttest.New(t)
+	var calls atomic.Int32
+	l.Serve("/s", "h2c", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/Lost" {
+			calls.Add(1)
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	c := newClient(t, l)
+	// The second call takes the connection of the first.
+	do(t, c, "POST", "/s/One", "")
+	if resp, err := post(c, t.Context(), "/s/Lost"); err == nil {
+		t.Errorf("a call that the server dropped answers %d", resp.StatusCode)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("the server took the call %d times, want 1", n)
 	}
 }
 
