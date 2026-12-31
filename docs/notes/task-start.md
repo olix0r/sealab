@@ -1,6 +1,6 @@
 # Where the time of a task's start goes
 
-Two proposals of this note are built: the Runner makes its independent asks at the same time, and a task that ends by itself has one `podman rm`.
+Three proposals of this note are built: the Runner makes its independent asks at the same time, it asks a service of `podman` for the volumes and the image, and a task that ends by itself has one `podman rm`.
 Each figure in this note is of the Runner before them.
 No figure of the Runner with them exists: a task's start runs the Runner that the host has installed, so only the host can measure it.
 "What only the host can measure" gives the commands.
@@ -49,8 +49,7 @@ Each row is a realm that differs from the others in one property, in ms.
 | no volume, a tether | 125 | 85 | 99 | 135 | 454 |
 | no volume, sandbox | 123 | 126 | 84 | 205 | 560 |
 
-Each question of the checks is a transient unit (`runner.go`, `start()`).
-The measured Runner asks one question at a time.
+In the measured Runner, each question of the checks is a transient unit (`runner.go`, `start()`), and it asks one question at a time.
 These are the asks, and what the rows give for them.
 
 - **Volumes**: `podman volume ls` two times, one for each label (`volume.go`, `volumes()`).
@@ -88,7 +87,7 @@ The measure gives the 134 ms of `settle` as one figure, and does not split it.
 
 ## Proposals
 
-Two are built, and each says so.
+Three are built, and each says so.
 Each saving is an estimate from the figures above, and not a measure.
 
 ### Checks
@@ -104,10 +103,14 @@ Each saving is an estimate from the figures above, and not a measure.
    Cost: the Runner keeps no list of volumes now, on purpose.
    A stale volume list lets `podman` make an empty volume in silence.
    A stale image answer runs the old image after a build or a pull.
-3. **Ask a service of `podman`.** A long-lived `podman system service` answers without the start of a process.
-   This saves part of each 45 ms, and the figure is not known.
+3. **Ask a service of `podman`.** Built (`podman.go`, `StartPodman()` and `queryPodman()`).
+   A long-lived `podman system service` answers without the start of a process.
+   It takes the two lists of volumes, the list of the containers of a volume, and the inspection of an image.
+   On the host, with the service running, the volumes of a label take about 1 ms in place of 44, and the config of an image of 99 layers takes about 13 to 23 ms in place of 84 to 98.
    Cost: one more daemon, and a socket that gives all of the account's `podman`.
-4. **Ask the host for `sealab-tether` once.** The ask is made beside slower ones, so this saves little or no time.
+4. **Ask the host for `sealab-tether` once.** Not built.
+   The ask is made beside slower ones, so this saves little or no time.
+   `podman` takes its own monitor for a missing path, and what a task's unit then does is not known (`service_podman_test.go`, `TestWhatAStartDoesWithoutItsMonitorOrRuntime()`).
    Cost: a host that loses the program is found at the task's start, and not at the call.
 
 ### Settle
@@ -204,7 +207,8 @@ sealab realm remove taskstart
 ```
 
 `VOLUME` is a volume of `sealab volume list`.
-In the journal, each ask is a unit `sealab-volumes-*`, `sealab-directory-*`, `sealab-image-*` or `sealab-seat-*`.
+In the journal of the measured Runner, each ask is a unit `sealab-volumes-*`, `sealab-directory-*`, `sealab-image-*` or `sealab-seat-*`.
+A Runner with `podman`'s service has no unit `sealab-volumes-*`, and its `sealab-image-*` is the check for links alone.
 The task is a unit `sealab-realm-*.service`, and its stop commands show between the end of its main process and the end of the unit.
 
 These give the cost of one `podman` process of each kind:

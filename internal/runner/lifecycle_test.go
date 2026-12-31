@@ -325,7 +325,7 @@ func TestALargerLimitAfterARestartShowsNoHoleOfStandardOutputAsKeptBytes(t *test
 	if err := os.Truncate(filepath.Join(out, "a"), total); err != nil {
 		t.Fatal(err)
 	}
-	r2 := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out, OutputLimit: large}
+	r2 := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out, OutputLimit: large}
 	h2 := service.Handler(r2.Services()...)
 	code, hdr, got := outputOf(t, h2, "/", "a")
 	if code != http.StatusOK || int64(len(got)) > small+int64(4096) || !bytes.Equal(got, sequence(0, int64(len(got)))) || hdr.Get(OutputDroppedHeader) != "0" {
@@ -372,7 +372,7 @@ func TestATaskWhoseUnitDoesNotExistYetIsStarting(t *testing.T) {
 	f := newFake()
 	realms := t.TempDir()
 	os.Mkdir(filepath.Join(realms, "a"), 0o700)
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms}
 	r.ev().reconcile(nil, true)
 	h := service.Handler(r.Services()...)
 	cur := waitAs(t, h, "/", WaitInput{}).Cursor
@@ -399,7 +399,7 @@ func TestTheFirstReconcileDuringAStartLosesNoEventOfTheTask(t *testing.T) {
 	f := newFake()
 	realms := t.TempDir()
 	os.Mkdir(filepath.Join(realms, "a"), 0o700)
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, Watcher: newFakeWatcher()}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, Watcher: newFakeWatcher()}
 	r.Manager = &startHook{fakeManager: f, before: func() {
 		units, _ := f.List(context.Background(), names{}.patterns(service.RootPath())...)
 		r.ev().reconcile(units, true)
@@ -421,7 +421,7 @@ func TestAnInactiveUnitBeforeItsStartIsNoEnd(t *testing.T) {
 	f := newFake()
 	realms := t.TempDir()
 	os.Mkdir(filepath.Join(realms, "a"), 0o700)
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, Watcher: newFakeWatcher()}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, Watcher: newFakeWatcher()}
 	r.Manager = &startHook{fakeManager: f, before: func() {
 		units, _ := f.List(context.Background(), names{}.patterns(service.RootPath())...)
 		r.ev().reconcile(units, true)

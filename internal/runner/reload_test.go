@@ -93,7 +93,7 @@ func TestARunnerThatStartsDuringAReloadKeepsTheOutputOfATaskThatLives(t *testing
 	m := &listHook{fakeManager: f}
 	w := newFakeWatcher()
 	out := t.TempDir()
-	r := &Runner{Manager: m, Realms: t.TempDir(), Watcher: w, Output: out}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Realms: t.TempDir(), Watcher: w, Output: out}
 	printed(t, out, "a", []byte("hello\n"))
 	printed(t, out, "gone", []byte("of a task that is gone\n"))
 	m.set(func(units []Unit) []Unit {
@@ -129,7 +129,7 @@ func TestTwoReloadsInARowRemoveNoTask(t *testing.T) {
 	f.add("/d", `sealab task "d"`, "")
 	m := &listHook{fakeManager: f}
 	w := newFakeWatcher()
-	r := &Runner{Manager: m, Realms: t.TempDir(), Watcher: w}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Realms: t.TempDir(), Watcher: w}
 	h := service.Handler(r.Services()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -186,7 +186,7 @@ func TestASubscriptionLostDuringAReloadRemovesNoTask(t *testing.T) {
 	f.add("/d", `sealab task "d"`, "")
 	m := &listHook{fakeManager: f}
 	w := newFakeWatcher()
-	r := &Runner{Manager: m, Realms: t.TempDir(), Watcher: w}
+	r := &Runner{PodmanSocket: m.service(t), Manager: m, Realms: t.TempDir(), Watcher: w}
 	h := service.Handler(r.Services()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -234,7 +234,7 @@ func TestTheStatusOfAStoppedTaskThatExitedCleanSurvivesARestart(t *testing.T) {
 	if before.State != StateStopped || before.ExitCode == nil || *before.ExitCode != 0 {
 		t.Fatalf("before the restart: %+v", before)
 	}
-	r2 := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out}
+	r2 := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: r.Realms, Output: out}
 	var after Task
 	call(t, service.Handler(r2.Services()...), "/"+ReadService+"/Get", `{"id":"a"}`, &after)
 	if after.State != StateStopped || after.ExitCode == nil || *after.ExitCode != 0 || after.Reason != ReasonStopped {

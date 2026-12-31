@@ -166,7 +166,7 @@ func TestTheRunnerSaysAtItsStartThatTheHostLacksItsCertificates(t *testing.T) {
 		_, f, _ := newRunner(t)
 		f.answer = func([]string) ([]byte, error) { return []byte(c.answer), c.err }
 		var log strings.Builder
-		r := &Runner{Manager: f, CAFile: c.file, Log: slog.New(slog.NewTextHandler(&log, nil))}
+		r := &Runner{PodmanSocket: f.service(t), Manager: f, CAFile: c.file, Log: slog.New(slog.NewTextHandler(&log, nil))}
 		r.FindCAFile(context.Background())
 		if len(f.asks) != c.asks || strings.Count(log.String(), "\n") != c.lines || c.lines > 0 && !strings.Contains(log.String(), hostCA) {
 			t.Errorf("%q, %q, %v: asked %q, logged %q", c.file, c.answer, c.err, f.asks, log.String())
@@ -195,7 +195,7 @@ func TestTheScriptOfTheCertificatesTellsAFile(t *testing.T) {
 func TestStartGivesTheCertificatesWithoutASealabImageToo(t *testing.T) {
 	_, f, _ := newRunner(t, "ef56")
 	f.answer = func([]string) ([]byte, error) { return []byte("yes\n"), nil }
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: f.realms, CAFile: hostCA}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: f.realms, CAFile: hostCA}
 	var out startOutput
 	call(t, service.Handler(r.Services()...), "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev","network":"pasta"}`, &out)
 	if argv := f.started["sealab-realm-ef56.service"].Argv; !slices.Contains(argv, caMount) {

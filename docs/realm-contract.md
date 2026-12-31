@@ -38,7 +38,7 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
   It holds the realm's services under the same paths, and has the network that its start names, or else the realm's tethers ("A task").
 - The root realm, the host's own socket, is the one exception: no maker lends to it.
   It holds what its own binds lead to, down to the realms directly below it, and the names of the system by its binds to the realm `sys` ("The realm `sys`").
-- Three units of the system run outside the realms: the Linker, the Runner and telemetry.
+- Four units of the system run outside the realms: the Linker, the Runner, telemetry, and the service of `podman` that the Runner starts.
   Each other server is a daemon or a task in a realm.
 - The Linker serves each task that runs on a socket of its own.
 

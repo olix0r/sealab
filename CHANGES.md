@@ -10,6 +10,18 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: the Runner asks podman's own service
+
+### New
+
+The Runner starts `podman system service` at its own start, as a unit of systemd that ends when the Runner ends.
+It asks this service for the lists of volumes and containers and for the inspection of an image, so a task starts sooner.
+While the service does not run, a call that needs such an ask gets `unavailable`, and the Runner's log says so once.
+The service's socket has the mode 0600.
+The unit is `sealab-podman.service`, and the socket is `podman.sock` in the Runner's output directory.
+The path of the socket is at most 107 bytes.
+The units need no new mount and no new flag, and an install needs no new step.
+
 ## 2026-12-31: a task starts and ends sooner
 
 ### New

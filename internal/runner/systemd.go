@@ -280,6 +280,18 @@ func serviceProps(slice, description string, cmd Command) []property {
 		{"KillMode", dbus.MakeVariant("mixed")},
 		{"TimeoutStopUSec", dbus.MakeVariant(uint64(stopStepTimeout / time.Microsecond))},
 	}
+	if cmd.Daemon {
+		props = slices.DeleteFunc(props, func(p property) bool { return p.Name == "Type" || p.Name == "NotifyAccess" })
+		props = append(props,
+			property{"Type", dbus.MakeVariant("exec")},
+			property{"Restart", dbus.MakeVariant("on-failure")},
+			property{"RestartUSec", dbus.MakeVariant(uint64(time.Second / time.Microsecond))},
+			// With no limit, a podman that fails for a while is tried until
+			// it serves.
+			property{"StartLimitIntervalUSec", dbus.MakeVariant(uint64(0))},
+			property{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
+		)
+	}
 	if len(cmd.Env) > 0 {
 		// systemd takes each value as it is: it reads no specifier and no
 		// variable in one.

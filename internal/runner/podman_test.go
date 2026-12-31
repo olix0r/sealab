@@ -63,11 +63,16 @@ func testPodman(t *testing.T) *podmanEnv {
 	n := hostNames(t, m)
 	// The output is on a tmpfs here, where it counts against a task's
 	// memory. No test here gives a task a memory limit and much output.
-	r := &Runner{Manager: m, Podman: podman, Realms: t.TempDir(), Watcher: m, Output: t.TempDir(), SealabTether: program, names: n}
+	r := &Runner{PodmanSocket: socketPath(t), Manager: m, Podman: podman, Realms: t.TempDir(), Watcher: m, Output: t.TempDir(), SealabTether: program, names: n}
 	if cat, err := exec.LookPath("systemd-cat"); err == nil {
 		r.SystemdCat = cat
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	// The service ends when the Runner's end of its pipe closes.
+	if err := r.StartPodman(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.podmanHold.Close() })
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

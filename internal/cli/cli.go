@@ -135,6 +135,9 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	r.Manager, r.Watcher, r.Log = m, m, log
 	ctx, stop := signalContext()
 	defer stop()
+	if err := r.StartPodman(ctx); err != nil {
+		return fmt.Errorf("the Runner does not start: %w", err)
+	}
 	if r.SealabImage != "" {
 		if err := r.FindSealabImage(ctx); err != nil {
 			return fmt.Errorf("the Runner does not start: %w", err)
@@ -159,7 +162,7 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 	socket := fs.String("socket", "", "the unix socket to serve")
 	podman := fs.String("podman", "/usr/bin/podman", "the path of podman on the host")
 	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
-	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
+	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, of the seccomp profile of the tasks, and of podman.sock, the socket of podman's service, whose path is at most 107 bytes; at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, at most 1 GiB, and the bound of an answer with the end of its log")
 	sealabTether := fs.String("sealab-tether", "", "the absolute path of sealab-tether on the host, which carries the streams of each task in the place of podman's monitor, and makes a task's network from its tethers; the Runner does not start without it")
 	sealabRunsc := fs.String("sealab-runsc", "", "the absolute path of gVisor's runsc on the host, under which each task under sandbox runs; without it, the Runner refuses each such task")
@@ -224,6 +227,9 @@ func parseRunner(args []string, stdout, stderr io.Writer) (r *runner.Runner, soc
 		Realms:       *realms,
 		Output:       *output,
 		OutputLimit:  *limit,
+		// No task mounts the output directory, and no other unit of sealab
+		// does: the socket gives all of the account's podman.
+		PodmanSocket: filepath.Join(*output, "podman.sock"),
 		SystemdCat:   *systemdCat,
 	}, *socket, *cgroup, nil
 }

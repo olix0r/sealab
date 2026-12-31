@@ -22,8 +22,8 @@ func TestARunnerTakesNoUnitOfARunnerWithOtherNames(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(realms, "a1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mine := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms}
-	other := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, names: names{base: "sealabother"}}
+	mine := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms}
+	other := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir(), Realms: realms, names: names{base: "sealabother"}}
 	hm, ho := service.Handler(mine.Services()...), service.Handler(other.Services()...)
 
 	call(t, hm, "/"+WriteService+"/Start", `{"id":"a1","image":"localhost/i"}`, &startOutput{})

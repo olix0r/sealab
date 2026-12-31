@@ -160,7 +160,7 @@ func TestAStartWithDevKVMChecksItFirst(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(realms, "cd34"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			r := &Runner{Manager: f, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: realms, Output: t.TempDir()}
+			r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", SealabTether: "/opt/sealab-tether", Realms: realms, Output: t.TempDir()}
 			call(t, service.Handler(r.Services()...), "/sealab.runner.Write/Start",
 				`{"id":"cd34","image":"localhost/i","devices":["/dev/kvm"],"volumes":[{"name":"team.src","path":"/vol/a","part":"a"}],`+c.members+`}`, &struct{}{})
 			got := f.started["sealab-realm-cd34.service"].Argv

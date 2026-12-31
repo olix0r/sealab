@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -60,25 +61,6 @@ func TestTheImageScriptUnmountsAtASignal(t *testing.T) {
 	}
 }
 
-// The script of the inspect gives what podman prints of the image, "missing"
-// for an image that the host does not have, and nothing for one that podman
-// holds and does not show.
-func TestTheInspectScriptTellsAMissingImage(t *testing.T) {
-	run, _ := scriptRunner(t, t.TempDir())
-	for _, c := range []struct {
-		env  []string
-		want string
-	}{
-		{[]string{"INSPECT={}"}, "{}\n"},
-		{[]string{"INSPECT_FAILS=1", "EXISTS=1"}, "missing\x00"},
-		{[]string{"INSPECT_FAILS=1", "EXISTS=0"}, ""},
-	} {
-		if out, _ := run(inspectScript, c.env); out != c.want {
-			t.Errorf("with %q the script printed %q, want %q", c.env, out, c.want)
-		}
-	}
-}
-
 // imageRoot returns a directory with the files of an image that has the
 // directories of its links, and each link of links, by its path.
 func imageRoot(t *testing.T, links map[string]string) string {
@@ -107,12 +89,10 @@ func scriptRunner(t *testing.T, root string) (run func(script string, env []stri
 	podman := `#!/bin/sh
 echo "$*" >>` + calls + `
 case "$1 $2" in
-"image inspect") [ -z "$INSPECT_FAILS" ] || exit 125; printf '%s\n' "$INSPECT" ;;
 "image mount")
 	[ -z "$MOUNT_FAILS" ] || exit 125
 	[ -z "$MOUNT_SIGNAL" ] || kill -s "$MOUNT_SIGNAL" $PPID
 	echo ` + root + ` ;;
-"image exists") exit "$EXISTS" ;;
 esac
 `
 	if err := os.WriteFile(fake, []byte(podman), 0o755); err != nil {
@@ -129,11 +109,11 @@ esac
 	}, calls
 }
 
-// inspected is what the stand-in of podman prints of an image of one layer with
-// the WORKDIR workdir.
+// inspected is what the stand-in of podman's service says of an image of one
+// layer with the WORKDIR workdir.
 func inspected(workdir string) string {
 	w, _ := json.Marshal(workdir)
-	return `{"Layers":1,"Workdir":` + string(w) + `}`
+	return `{"Id":"` + imageID + `","RootFS":{"Layers":["sha256:1"]},"Config":{"WorkingDir":` + string(w) + `}}`
 }
 
 // startImage starts a task with the working directory own, of an image with the
@@ -144,10 +124,10 @@ func startImage(t *testing.T, workdir, own string, links map[string]string, ro, 
 	t.Helper()
 	h, f, _ := newRunner(t, "ef56")
 	run, _ := scriptRunner(t, imageRoot(t, links))
+	f.inspect = func(string) (int, string) { return http.StatusOK, inspected(workdir) }
 	f.imageAnswer = func(argv []string) ([]byte, error) {
 		// The arguments after podman's path and the image.
-		// An environment holds no NUL, so the stand-in gets the JSON of it.
-		out, err := run(argv[4], []string{"INSPECT=" + inspected(workdir)}, argv[8:]...)
+		out, err := run(argv[4], nil, argv[8:]...)
 		return []byte(out), err
 	}
 	var vols, listed []string
@@ -283,7 +263,7 @@ func TestStartRefusesAnImagesWorkingDirectoryOfAnotherForm(t *testing.T) {
 			if body := w.Body.String(); !strings.Contains(body, "--workdir") {
 				t.Errorf("the refusal %s does not say to give --workdir", body)
 			}
-			if len(f.imageAsks) != 1 || len(f.started) != 0 {
+			if len(f.imageAsks) != 0 || len(f.started) != 0 {
 				t.Errorf("the Runner asked %q and started %v", f.imageAsks, f.started)
 			}
 			if w, _ := startImage(t, workdir, "/srv", nil, []string{"src"}, nil); w.Code != 200 {
@@ -300,10 +280,10 @@ func TestStartRefusesAnImagesWorkingDirectoryOfAnotherForm(t *testing.T) {
 // refusal that says so.
 func TestStartRefusesAnImageOfNoLayer(t *testing.T) {
 	h, f, _ := newRunner(t, "ef56")
-	f.imageAnswer = func([]string) ([]byte, error) { return []byte(`{"Layers":0,"Workdir":""}`), nil }
+	f.inspect = func(string) (int, string) { return http.StatusOK, `{"RootFS":{"Layers":[]}}` }
 	w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, nil)
 	wantCode(t, w, service.InvalidArgument)
-	if body := w.Body.String(); !strings.Contains(body, "no layer") || len(f.imageAsks) != 1 || len(f.started) != 0 {
+	if body := w.Body.String(); !strings.Contains(body, "no layer") || len(f.imageAsks) != 0 || len(f.started) != 0 {
 		t.Errorf("the refusal %s, the asks %q, the units %v", body, f.imageAsks, f.started)
 	}
 }
@@ -322,17 +302,12 @@ func TestStartNamesTheRealmDirectoryForAWorkingDirectoryBelowIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, f2, _ := newRunner(t)
-	f2.imageAnswer = func(argv []string) ([]byte, error) {
-		if argv[4] == inspectScript {
-			return []byte(inspected("/run/sealab/x")), nil
-		}
-		return []byte("ok\x00"), nil
-	}
+	f2.inspect = func(string) (int, string) { return http.StatusOK, inspected("/run/sealab/x") }
 	w = call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, nil)
 	wantCode(t, w, service.InvalidArgument)
 }
 
-// Each ask of an image runs in a unit that ends with its context, which has a
+// The check of the links of an image runs in a unit that ends with its context, which has a
 // bound in time and ends with the call. An ask that the end cuts short is no
 // answer, also with all its output.
 func TestAnAskOfAnImageEndsWithItsContext(t *testing.T) {
@@ -340,7 +315,7 @@ func TestAnAskOfAnImageEndsWithItsContext(t *testing.T) {
 	var asks []context.Context
 	f.imageContext = func(ctx context.Context) { asks = append(asks, ctx) }
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, &struct{}{})
-	if len(asks) != 2 {
+	if len(asks) != 1 {
 		t.Fatalf("%d asks read the image", len(asks))
 	}
 	for _, ctx := range asks {
@@ -350,8 +325,8 @@ func TestAnAskOfAnImageEndsWithItsContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir()}
-	if out, err := r.askImage(ctx, inspectScript, "localhost/client:dev"); err == nil {
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Output: t.TempDir()}
+	if out, err := r.askImage(ctx, imageScript, "localhost/client:dev"); err == nil {
 		t.Errorf("an ask with an ended context answered %q", out)
 	}
 }
@@ -373,12 +348,7 @@ func TestStartStartsNoTaskWhenPodmanDoesNotAnswerWhatTheImageHolds(t *testing.T)
 			h, f, _ := newRunner(t, "ef56")
 			f.asked = listed
 			// The inspect answers, and then the check of the links does not.
-			f.imageAnswer = func(argv []string) ([]byte, error) {
-				if argv[4] == inspectScript {
-					return []byte(inspected("")), nil
-				}
-				return []byte(c.out), c.err
-			}
+			f.imageAnswer = func([]string) ([]byte, error) { return []byte(c.out), c.err }
 			w := call(t, h, "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev"}`, nil)
 			wantCode(t, w, service.Internal)
 			if len(f.started) != 0 {
@@ -388,7 +358,7 @@ func TestStartStartsNoTaskWhenPodmanDoesNotAnswerWhatTheImageHolds(t *testing.T)
 	}
 }
 
-// The asks of an image name the image, and each path of a mount of the task,
+// The check of the links names the image, and each path of a mount of the task,
 // with those that podman makes itself, and the working directory. No health
 // check of the image runs.
 func TestStartAsksOfTheImageAndRunsNoHealthCheck(t *testing.T) {
@@ -398,7 +368,7 @@ func TestStartAsksOfTheImageAndRunsNoHealthCheck(t *testing.T) {
 	script := func(script string, args ...string) []string {
 		return append([]string{"/usr/bin/podman", "unshare", "/bin/sh", "-c", script, "sh", "/usr/bin/podman", "localhost/client:dev"}, args...)
 	}
-	want := [][]string{script(inspectScript), script(imageScript, "/run/sealab", "/run/sealab/serve", "/vol/src",
+	want := [][]string{script(imageScript, "/run/sealab", "/run/sealab/serve", "/vol/src",
 		"/dev", "/dev/shm", "/dev/pts", "/dev/mqueue", "/proc", "/sys", "/tmp", "/var/tmp", "/run", "/run/secrets", "/run/.containerenv",
 		"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/srv")}
 	if !reflect.DeepEqual(f.imageAsks, want) {

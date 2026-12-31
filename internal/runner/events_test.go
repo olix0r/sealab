@@ -33,7 +33,7 @@ const waitPath = "/" + ReadService + "/Wait"
 func watched(t *testing.T, size int) (*Runner, http.Handler, *fakeManager) {
 	t.Helper()
 	f := newFake()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir(), logSize: size}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir(), logSize: size}
 	return r, service.Handler(r.Services()...), f
 }
 
@@ -499,7 +499,7 @@ func waitUntil(t *testing.T, cond func() bool) {
 func TestWaitIsUnavailableUntilTheRunnerHasListedOnceAndThatListingMakesNoEvent(t *testing.T) {
 	f := newFake()
 	w := newFakeWatcher()
-	r := &Runner{Manager: f, Realms: t.TempDir(), Watcher: w}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Realms: t.TempDir(), Watcher: w}
 	h := service.Handler(r.Services()...)
 	f.add("/a", "sealab task", "active")
 	f.add("/b", "sealab task", "failed")
@@ -532,7 +532,7 @@ func TestTheInactiveStateOfAUnitBeforeItsStartIsNotAnEndAfterAListing(t *testing
 			f := newFake()
 			m := &listHook{fakeManager: f}
 			w := newFakeWatcher()
-			r := &Runner{Manager: m, Realms: t.TempDir(), Watcher: w}
+			r := &Runner{PodmanSocket: m.service(t), Manager: m, Realms: t.TempDir(), Watcher: w}
 			h := service.Handler(r.Services()...)
 			// starts makes the task's slice and unit as a Start does,
 			// while the Runner lists, and puts the signals that systemd
@@ -606,7 +606,7 @@ func TestTheInactiveStateOfAUnitBeforeItsStartIsNotAnEndAfterAListing(t *testing
 func TestAfterTheSubscriptionBreaksTheRunnerListsAndReconciles(t *testing.T) {
 	f := newFake()
 	w := newFakeWatcher()
-	r := &Runner{Manager: f, Realms: t.TempDir(), Watcher: w}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Realms: t.TempDir(), Watcher: w}
 	h := service.Handler(r.Services()...)
 	for _, p := range []string{"/a", "/b", "/c", "/d", "/e"} {
 		f.add(p, `sealab task "`+p[1:]+`"`, "active")
@@ -700,7 +700,7 @@ func mkdirs(t *testing.T, dir string, ids ...string) {
 func TestAReloadOfSystemdRemovesNoTask(t *testing.T) {
 	f := newFake()
 	w := newFakeWatcher()
-	r := &Runner{Manager: f, Realms: t.TempDir(), Watcher: w}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Realms: t.TempDir(), Watcher: w}
 	h := service.Handler(r.Services()...)
 	f.add("/a", `sealab task "a"`, "active")
 	f.add("/b", `sealab task "b"`, "")

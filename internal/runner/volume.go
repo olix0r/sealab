@@ -3,7 +3,6 @@ package runner
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -156,8 +155,8 @@ func (v podmanVolume) files() filesDir {
 // The Runner keeps no list: podman's is the one, so a volume that the
 // operator makes or removes counts at the next call.
 //
-// It asks once for each label, and podman lists only the volumes that have
-// it, so that the answer stays below what Ask reads whatever other volumes
+// It asks podman's service once for each label, and podman lists only the
+// volumes that have it, so that the answer stays small whatever other volumes
 // the host holds. podman takes two label filters in one ask as both, and
 // not as either. A volume that has both labels is in both answers, and
 // counts once. The two asks are made at the same time, and their answers are
@@ -166,21 +165,17 @@ func (r *Runner) volumes(ctx context.Context) (offered, owned map[string]string,
 	var all []podmanVolume
 	seen := map[string]bool{}
 	labels := []string{VolumeLabel, RealmLabel}
-	outs, errs := make([][]byte, len(labels)), make([]error, len(labels))
+	lists, errs := make([][]podmanVolume, len(labels)), make([]error, len(labels))
 	var asks sync.WaitGroup
 	for i, label := range labels {
 		asks.Go(func() {
-			outs[i], errs[i] = r.Manager.Ask(ctx, r.names.once("volumes"), []string{r.Podman, "volume", "ls", "--format=json", "--filter=label=" + label})
+			errs[i] = r.queryPodman(ctx, "/volumes/json", podmanFilter("label", label), &lists[i])
 		})
 	}
 	asks.Wait()
-	for i, out := range outs {
+	for i, some := range lists {
 		if err := errs[i]; err != nil {
 			return nil, nil, nil, fmt.Errorf("podman's volumes cannot be listed: %w", err)
-		}
-		var some []podmanVolume
-		if err := json.Unmarshal(out, &some); err != nil {
-			return nil, nil, nil, fmt.Errorf("podman's list of volumes cannot be read: %w", err)
 		}
 		for _, v := range some {
 			if !seen[v.Name] {
@@ -463,15 +458,16 @@ func (r *Runner) removeScopeVolume(ctx context.Context, in volumeNameInput) (str
 // container stays, and so does a container of another name: the removal of the
 // volume then fails as podman fails it.
 func (r *Runner) clearVolume(ctx context.Context, volume string) error {
-	out, err := r.Manager.Ask(ctx, r.names.once("volume"), []string{r.Podman, "ps", "--all", "--format=json", "--filter=volume=" + volume})
-	if err != nil {
-		return service.Errorf(service.Internal, "podman did not list the containers of the volume %s", volume)
-	}
 	var all []struct {
 		Names []string
 		State string
 	}
-	if err := json.Unmarshal(out, &all); err != nil {
+	query := podmanFilter("volume", volume)
+	query.Set("all", "true")
+	if err := r.queryPodman(ctx, "/containers/json", query, &all); err != nil {
+		if e := (*service.Error)(nil); errors.As(err, &e) {
+			return e
+		}
 		return service.Errorf(service.Internal, "podman did not list the containers of the volume %s", volume)
 	}
 	argv := []string{r.Podman, "rm", "--"}

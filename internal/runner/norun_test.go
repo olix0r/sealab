@@ -299,7 +299,7 @@ func outputRunnerAt(t *testing.T) (*Runner, *fakeManager, string) {
 	t.Helper()
 	f := newFake()
 	out := t.TempDir()
-	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
+	r := &Runner{PodmanSocket: f.service(t), Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out}
 	if !strings.HasPrefix(out, "/") {
 		t.Fatal("no absolute directory")
 	}
