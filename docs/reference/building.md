@@ -44,6 +44,7 @@ The packages for external modules to import are `service` and `service/servicete
 - `site/`: `install.sh`, which installs a release, along with its page `install.md` and their tests.
   The public site serves copies of both files.
 - `brand/`: the mark and its generator (`brand/README.md`).
+- `bench/`: the benchmark of what each way of running costs (see "The benchmark").
 - `demo/`: the demos (`docs/reference/demo.md`) and `demo/provider`, a stand-in for a provider.
 - `ci/gate`: the gate program, which runs the whole test suite on a commit (see "The gate").
 - `release/`: the `release/build` and `release/check` commands and their Go programs (`docs/reference/releasing.md`).
@@ -99,6 +100,118 @@ SEALAB_TEST_SEALAB_IMAGE=localhost/sealab:dev go test -run Mount ./internal/runn
 ```
 
 `TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner` runs a real Claude Code session, and runs only when the caller sets the three variables named in `telemetry_path_test.go`.
+
+## The benchmark
+
+`bench/` measures the same workloads in each way that sealab can run them and in the bare host.
+It prints one table with each measure in each way, its ratio to the bare host, and the spread of its runs.
+Run it on a host, in a checkout:
+
+```
+go run ./bench
+```
+
+The host needs Go, `git`, `tar`, podman with `crun`, systemd, and a running sealab.
+The `+tether` columns need `sealab-tether`, and the `sandbox` columns need `runsc` (`docs/reference/install.md`, "Tethers" and "The sandbox").
+A way that the host cannot run is a column that says why.
+
+| Option | What it sets |
+|---|---|
+| `--realm NAME` | The realm that the run makes, uses and removes (default `bench`) |
+| `--cpus N` | The processors of each way (default 4); fewer than the host has |
+| `--quick` | One run of each row, and `go build` with a warm cache only, for a try in a few minutes |
+| `--out DIR` | The folder for the JSON file of every run, with the processor, kernel, podman, `runsc` and sealab of the host (default `bin/bench`). The version of `runsc` is that of the `runsc` in `PATH`, which can differ from the Runner's, and is `not known` when `PATH` has none. |
+| `--image NAME` | An image with Go, `git` and `tar`, in place of one that the run builds from `golang` |
+| `--src DIR` | The checkout of sealab that the program is built from, and whose tree the files rows and the build rows use (default `.`) |
+
+The run makes these things and removes them at its end, also after an interrupt:
+
+- the realm `NAME` and the realms below it;
+- the volume `NAME.work`, the image word `NAME` of the root, and the tether `/NAME/host` of the root, with `_` for each `-` in the volume and the path;
+- the image `localhost/sealab-bench:NAME`, unless `--image` names one, and the podman volume `sealab-bench-NAME`;
+- transient scopes of systemd, a folder below the user's cache directory, and a folder below `/dev/shm`.
+
+It does not start when the realm, the volume, the word, the tether or the image is there already.
+The `podman` column cannot run when the podman volume is there already.
+An interrupted run prints no table and writes no file.
+The first build of the image pulls `golang` of the version of the host's Go, and that image stays.
+
+### The columns
+
+| Column | The workload is |
+|---|---|
+| `bare` | a process of the host, in a scope of systemd |
+| `podman` | in a container of the image under rootless `podman run` with `crun`, a read-only root and the network of `pasta`, in a scope of systemd; the start and idle memory rows have no network, as a task has none, and the start row has no scope |
+| `task` | in a task of a realm, with no network |
+| `task+tether` | in a task of a realm with a tether |
+| `sandbox` | in a task of a realm under `sandbox`, with no network |
+| `sandbox+tether` | in a task of a realm under `sandbox` with a tether |
+
+The `+tether` columns measure the network rows only.
+
+### The rows and their sources
+
+The program builds itself as a static binary, and that binary is the workload in every way.
+
+| Row | Workload |
+|---|---|
+| start | The time of one `true` from its start to its exit: the host's `true`, `podman run`, or `sealab task run` |
+| idle memory | The anonymous and mapped memory of the scope or the task's unit while it runs `sleep`, as `sealab task show` counts it |
+| SHA-256 | The program hashes 1 GiB of zeros |
+| read and write pairs | The program reads 1 byte of `/dev/zero` and writes it to `/dev/null`, one million times |
+| forks and execs | The program runs itself as `true`, 200 times |
+| files | `tar` unpacks the tree of the checkout with its `.git`, `git status` reads it, and the program removes it, on a volume and on `/tmp` |
+| `go build` | `go build ./...` of the tree with vendored modules and `CGO_ENABLED=0`, with an empty cache and then with the cache that it left |
+| stream | 512 MiB from a server that the benchmark runs on the host's loopback |
+| short connection | 2,000 connections to that server, each with 1 byte there and back; the row is the mean of one |
+| round trip | The mean of 1,000 calls on one connection to a service that a task serves |
+| calls in 10 s | The calls to that service on one connection, one after another |
+| open a connection | From no connection to the answer of the first call, the mean of 100 |
+
+For the calls rows, `task` and `sandbox` call the service from a task of another realm through the Linker.
+`bare` calls the same server on a plain socket of its task.
+`podman` has no Linker.
+
+### The method
+
+Each row runs 5 times, after one run that warms the caches and is not counted.
+The JSON file holds that run too.
+A row runs in each way before the next row runs.
+All runs of a row in one way run before the next way starts, so a load that comes or goes between two ways changes their ratio, and the spread does not show it.
+Run the benchmark on a quiet host, and compare only runs of a quiet host.
+The files rows and the build rows measure the tree of `--src`, with its untracked files.
+To compare two versions of sealab, give both runs the same checkout with `--src`.
+The JSON file holds the id of that tree.
+The realm of each way has `--cpus N` and `--memory 4G`.
+The scope of `bare` and of `podman` has `CPUQuota`, `AllowedCPUs` and `MemoryMax` to match.
+The program also sets its own affinity to the first N processors that it has, and `GOMAXPROCS` to N.
+A realm has a quota of processors and no set of them, so the affinity is what holds a task to the same processors.
+Under `sandbox` the affinity is that of gVisor's kernel, and only the quota binds.
+The start rows run with no affinity and no bound of their own: the realm bounds a task, and nothing bounds `true` or `podman run`.
+`/tmp` of `bare` is below `/dev/shm`, because `/tmp` of a task is memory.
+The volume of `bare` is a folder below the user's cache directory, so the volume rows compare only when that folder and podman's storage are on one disk.
+`bare` runs the host's Go and `git`, and a note below the table says when a version differs from the image's.
+
+### What it does not measure
+
+- The processor time and memory of the Linker, the Runner, and the server of the network rows.
+- A pull or a build of an image, and the first start after a reboot.
+- Many tasks at once, a realm near its limits, and writes that reach the disk.
+- UDP, a connection that a tether refuses, a device, and a call to a model.
+
+### In a realm
+
+In a task, the program measures `task` and `sandbox` alone, and the table has no ratios.
+A task starts no process of the host, and it cannot make a tether to the server of the benchmark, because only the host gives the root the text of a tether.
+The realm needs `/sys/realm` and `/sys/task`, and `--volume` names an empty directory of one of its volumes, which the run empties at its end:
+
+```
+mkdir -p bin/bench-work
+go run ./bench --quick --volume src/sealab/bin/bench-work
+```
+
+Here the volume `src` has the checkout at `sealab`.
+There, `--image` is a word of the realm's images with Go, `git` and `tar` (default `dev`).
 
 ## The bridge
 

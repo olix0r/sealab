@@ -10,6 +10,15 @@ No heading on `main` changes: `sealab skill upgrade -` compares two lists by the
 
 The binary carries this file, and `sealab skill upgrade` gives the steps of an update, and of a step back.
 
+## 2026-12-31: a benchmark of what each way of running costs
+
+### New
+
+`go run ./bench` on a host measures the same workloads in the bare host, in plain `podman`, in a task, and in a task under `sandbox`.
+The network workloads also run in a task and in a task under `sandbox` with a tether.
+It prints one table with each measure in each way and its ratio to the bare host, and writes one JSON file of every run.
+`docs/reference/building.md`, "The benchmark", says how to run it and what it does not measure.
+
 ## 2026-12-31: the machine of the gate holds gVisor's `runsc`
 
 ### New
